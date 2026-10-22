@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `pigeon-guards [--manifest-path <Cargo.toml>] [--require-all-members]`
+//! `pigeon-guards [--manifest-path <Cargo.toml>] [--require-all-members] [--loc-script <loc.py>] [--no-file-size]`
 //!
 //! Exit code 0: every rule of spec §2.2 and ADR 0001 rule 9 holds. 1: violations (listed on
 //! stderr). 2: the check could not run.
 
-use pigeon_guards::{Options, check_workspace};
+use pigeon_guards::{Options, Report, check_workspace, filesize};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let mut manifest = PathBuf::from("Cargo.toml");
     let mut options = Options::default();
+    let mut loc_script: Option<PathBuf> = None;
+    let mut file_size = true;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -19,27 +21,40 @@ fn main() -> ExitCode {
                 None => return usage("--manifest-path needs a value"),
             },
             "--require-all-members" => options.require_all_members = true,
+            "--loc-script" => match args.next() {
+                Some(path) => loc_script = Some(PathBuf::from(path)),
+                None => return usage("--loc-script needs a value"),
+            },
+            "--no-file-size" => file_size = false,
             "-h" | "--help" => {
                 println!(
-                    "usage: pigeon-guards [--manifest-path <Cargo.toml>] [--require-all-members]"
+                    "usage: pigeon-guards [--manifest-path <Cargo.toml>] [--require-all-members] [--loc-script <loc.py>] [--no-file-size]"
                 );
                 return ExitCode::SUCCESS;
             }
             other => return usage(&format!("unknown argument `{other}`")),
         }
     }
-    match check_workspace(&manifest, &options) {
+    let checked = check_workspace(&manifest, &options).and_then(|mut report| {
+        if file_size {
+            add_file_sizes(&manifest, loc_script, &mut report)?;
+        }
+        report.finish();
+        Ok(report)
+    });
+    match checked {
         Err(error) => {
             eprintln!("guards: error: {error}");
             ExitCode::from(2)
         }
         Ok(report) if report.violations.is_empty() => {
             println!(
-                "guards: OK — {} members, {} direct dependencies, {} locked packages, {} Rust source files checked (spec §2.2, ADR 0001 rule 9)",
+                "guards: OK — {} members, {} direct dependencies, {} locked packages, {} Rust source files checked, {} files sized (spec §2.2, ADR 0001 rule 9, handbook file size)",
                 report.members.len(),
                 report.deps_checked,
                 report.locked_packages_checked,
-                report.files_scanned
+                report.files_scanned,
+                report.files_sized
             );
             ExitCode::SUCCESS
         }
@@ -48,7 +63,7 @@ fn main() -> ExitCode {
                 eprintln!("guards: {violation}");
             }
             eprintln!(
-                "guards: FAIL — {} violation(s) of spec §2.2 or ADR 0001 rule 9 in {}",
+                "guards: FAIL — {} violation(s) of spec §2.2, ADR 0001 rule 9 or the file-size limit in {}",
                 report.violations.len(),
                 manifest.display()
             );
@@ -57,9 +72,26 @@ fn main() -> ExitCode {
     }
 }
 
+/// Runs the file-size rule (PS-111) with `tools/refactor/loc.py` next to the
+/// manifest, unless `--loc-script` names another copy.
+fn add_file_sizes(
+    manifest: &std::path::Path,
+    loc_script: Option<PathBuf>,
+    report: &mut Report,
+) -> Result<(), pigeon_guards::Error> {
+    let root = manifest
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let script = loc_script.unwrap_or_else(|| root.join("tools/refactor/loc.py"));
+    let sized = filesize::check(&script, root, report)?;
+    report.files_sized = sized;
+    Ok(())
+}
+
 fn usage(message: &str) -> ExitCode {
     eprintln!(
-        "guards: {message}\nusage: pigeon-guards [--manifest-path <Cargo.toml>] [--require-all-members]"
+        "guards: {message}\nusage: pigeon-guards [--manifest-path <Cargo.toml>] [--require-all-members] [--loc-script <loc.py>] [--no-file-size]"
     );
     ExitCode::from(2)
 }

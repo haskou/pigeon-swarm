@@ -45,6 +45,9 @@ pub enum Rule {
     PlatformTestSupport,
     /// Unknown or missing workspace member.
     Membership,
+    /// A non-test Rust file over the line limit of the handbook ("Readability
+    /// and maintainability"); see [`crate::filesize`].
+    FileSize,
 }
 
 impl fmt::Display for Rule {
@@ -62,6 +65,7 @@ impl fmt::Display for Rule {
             Rule::SecurityRandom => "security-random",
             Rule::PlatformTestSupport => "platform-test-support",
             Rule::Membership => "membership",
+            Rule::FileSize => "file-size",
         })
     }
 }
@@ -108,6 +112,9 @@ pub struct Report {
     pub locked_packages_checked: usize,
     /// Distinct Rust files scanned, over all members.
     pub files_scanned: usize,
+    /// Files whose non-test lines were counted by the file-size rule (0 when
+    /// the rule did not run).
+    pub files_sized: usize,
     /// Everything that failed, sorted, without duplicates.
     pub violations: Vec<Violation>,
 }
@@ -124,7 +131,7 @@ impl Report {
 
     /// Sorts the violations and drops exact duplicates (a file reached
     /// twice reports its problems once).
-    pub(crate) fn finish(&mut self) {
+    pub fn finish(&mut self) {
         self.violations.sort_by(|a, b| {
             (a.rule, &a.crate_name, &a.detail).cmp(&(b.rule, &b.crate_name, &b.detail))
         });

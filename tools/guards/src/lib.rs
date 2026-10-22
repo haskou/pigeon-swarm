@@ -44,6 +44,9 @@
 //!   cannot resolve, an `include*` builtin named without `!` (renamed or
 //!   re-exported), or a symbolic link (not followed); see [`scope`] for how
 //!   the module tree is followed;
+//! - [`Rule::FileSize`]: a non-test Rust file over 400 lines, counted by
+//!   `tools/refactor/loc.py` itself so the two tools cannot disagree (see
+//!   [`filesize`]; PS-111);
 //! - [`Rule::Membership`]: a workspace member the rules do not know, or (with
 //!   `require_all_members`) a known crate missing from the workspace.
 //!
@@ -62,6 +65,7 @@
 
 pub mod cfgscan;
 pub mod error;
+pub mod filesize;
 pub mod lexer;
 pub mod lockfile;
 pub mod randscan;

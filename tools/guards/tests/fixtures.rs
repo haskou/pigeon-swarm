@@ -560,6 +560,9 @@ fn binary_exit_codes() {
         let output = Command::new(bin)
             .arg("--manifest-path")
             .arg(manifest(expectation.fixture))
+            // The fixtures hold no `tools/refactor/loc.py`; the file-size rule
+            // has its own tests in `tests/file_size.rs`.
+            .arg("--no-file-size")
             .output()
             .expect("run pigeon-guards");
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -589,6 +592,7 @@ fn binary_exits_with_two_when_the_check_cannot_run() {
     let status = Command::new(env!("CARGO_BIN_EXE_pigeon-guards"))
         .arg("--manifest-path")
         .arg(manifest(fixture))
+        .arg("--no-file-size")
         .output()
         .expect("run pigeon-guards")
         .status;

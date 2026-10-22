@@ -32,8 +32,11 @@
 //!
 //! The scan is lexical. It cannot see a forbidden name built by a macro
 //! (`paste!`, `concat_idents!`), a `ThreadRng` reached through a
-//! dependency's own wrapper function, or an import alias made in another
-//! file of the crate (`pub use rand as r;` there is reported in that file).
+//! dependency's own wrapper function, or a use of an import alias made in
+//! another file of the crate: `pub use rand as r;` is reported in the file
+//! that makes it, but `crate::alias::r::random()` in a second file is not.
+//! Both are pinned by fixtures (`paste-built-rand-path`,
+//! `cross-file-rand-alias` in `fixtures/adversarial/`).
 
 use crate::lexer::{Token, strip_comments, tokens};
 use crate::rules::{NON_SECURITY_RANDOM_ALLOW, THREAD_RNG_FUNCTIONS, THREAD_RNG_NAMES};

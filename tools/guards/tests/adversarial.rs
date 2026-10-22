@@ -25,6 +25,8 @@ const FIXTURES: &[&str] = &[
     "macro-mod-token",
     "macro-mod-token-named",
     "cfg-test-positions",
+    "paste-built-rand-path",
+    "cross-file-rand-alias",
 ];
 
 fn adversarial_root() -> PathBuf {
@@ -216,6 +218,43 @@ fn cfg_test_on_less_than_an_item_does_not_hide_normal_code() {
         .collect();
     let needles: Vec<&str> = needles.iter().map(String::as_str).collect();
     assert_reports("cfg-test-positions", &expected, &needles);
+}
+
+#[test]
+fn paste_built_rand_path_is_a_known_limitation() {
+    // See tools/guards/src/randscan.rs, "Known limitations": the scan never
+    // expands macros, so `rand::[<ran dom>]()` inside `paste!` is invisible.
+    // Only the plain spelling on line 11 is reported. If the guard learns to
+    // see through `paste!`, expect a second finding on line 6 and update
+    // this test on purpose.
+    assert_reports(
+        "paste-built-rand-path",
+        &[(Rule::SecurityRandom, "pigeon-node")],
+        &["pigeon-node: src/lib.rs:11: `rand::random` draws from `ThreadRng`"],
+    );
+    let (_, text) = summary(&run("paste-built-rand-path"));
+    assert!(
+        !text.contains("src/lib.rs:6:"),
+        "limitation closed:\n{text}"
+    );
+}
+
+#[test]
+fn cross_file_rand_alias_is_reported_where_it_is_made() {
+    // The use in src/user.rs (`crate::alias::r::random()`) is a known
+    // limitation: the scan is per file and resolves no imports. The alias
+    // in src/alias.rs is refused, which closes the escape for any use.
+    assert_reports(
+        "cross-file-rand-alias",
+        &[(Rule::SecurityRandom, "pigeon-node")],
+        &["pigeon-node: src/alias.rs:4: alias `as r` in a `use` from rand"],
+    );
+    let report = run("cross-file-rand-alias");
+    let (_, text) = summary(&report);
+    assert!(!text.contains("user.rs"), "limitation closed:\n{text}");
+    // lib.rs, alias.rs and user.rs are all read: the silence on user.rs is
+    // the limitation, not a file the guard never reached.
+    assert_eq!(report.files_scanned, 3, "{text}");
 }
 
 #[test]

@@ -295,6 +295,44 @@ fn platform_test_support_outside_dev_dependencies_fails() {
 }
 
 #[test]
+fn rand_0_9_outside_crypto_fails() {
+    let report = run("bad-rand09-outside-crypto", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![
+            (Rule::Rand09OutsideCrypto, "pigeon-cli"),
+            (Rule::Rand09OutsideCrypto, "pigeon-core"),
+            (Rule::Rand09OutsideCrypto, "pigeon-net"),
+            (Rule::Rand09OutsideCrypto, "pigeon-node"),
+            (Rule::Rand09OutsideCrypto, "pigeon-platform"),
+            (Rule::Rand09OutsideCrypto, "pigeon-sdk"),
+        ],
+        "{text}"
+    );
+    for needle in [
+        // `rand09 = { workspace = true }`.
+        "pigeon-node: Cargo.toml: depends on rand `^0.9.4` as `rand09` (normal)",
+        // `rand = "0.9"` in `[dev-dependencies]`.
+        "pigeon-sdk: Cargo.toml: depends on rand `^0.9` (dev)",
+        // An optional `rand09` behind a feature still counts.
+        "pigeon-core: Cargo.toml: depends on rand `^0.9.4` as `rand09` (normal)",
+        // A target-specific entry is refused here too (the platform-cfg
+        // rule exempts pigeon-platform).
+        "pigeon-platform: Cargo.toml: depends on rand `^0.9.4` as `rand09` (normal)",
+        // A loose requirement is not proven to be 0.10.
+        "pigeon-cli: Cargo.toml: depends on rand `>=0.9` (normal)",
+        // `rand_nine = { package = "rand", version = "0.9.4" }`.
+        "pigeon-net: Cargo.toml: depends on rand `^0.9.4` as `rand_nine` (build)",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // pigeon-crypto names the same `rand09` key, which is the one crate
+    // that may.
+    assert!(!text.contains("pigeon-crypto: "), "{text}");
+}
+
+#[test]
 fn thread_rng_randomness_outside_crypto_fails() {
     let report = run("bad-security-random", false);
     let (pairs, text) = summary(&report);
@@ -376,6 +414,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-path-dep", "path-dep"),
     fails_with("bad-sources", "source-scope"),
     fails_with("bad-crypto-rand", "crypto-rand"),
+    fails_with("bad-rand09-outside-crypto", "rand09-outside-crypto"),
     fails_with("bad-crypto-rename", "crypto-rename"),
     fails_with("bad-security-random", "security-random"),
     fails_with("bad-platform-test-support", "platform-test-support"),

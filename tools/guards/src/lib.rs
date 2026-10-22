@@ -32,6 +32,8 @@
 //! - [`Rule::CryptoRename`]: `pigeon-crypto` renames a dependency
 //!   (`alias = { package = … }`, in any kind) other than the workspace key
 //!   `rand09` (see [`rules::CRYPTO_ALLOWED_RENAMES`]);
+//! - [`Rule::Rand09OutsideCrypto`]: a crate other than `pigeon-crypto` names
+//!   `rand` outside the 0.10 series, e.g. `rand09` (ADR 0001 rule 9);
 //! - [`Rule::SecurityRandom`]: outside `pigeon-crypto`, non-test code that
 //!   draws from `ThreadRng` (`rand::rng()`, `rand::random()`, `ThreadRng`,
 //!   …) without an allow comment stating the value has no security role

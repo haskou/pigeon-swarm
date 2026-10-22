@@ -2,7 +2,8 @@
 //! The dependency rules: direction ([`Rule::Direction`]), path dependencies
 //! ([`Rule::PathDep`]), local packages of the resolved graph
 //! ([`Rule::LocalPackage`]), cryptographic libraries ([`Rule::Crypto`]),
-//! the `rand` series of `pigeon-crypto` ([`Rule::CryptoRand`]), the
+//! the `rand` series of `pigeon-crypto` ([`Rule::CryptoRand`]) and of every
+//! other crate ([`Rule::Rand09OutsideCrypto`]), the
 //! dependency renames of `pigeon-crypto` ([`Rule::CryptoRename`]) and
 //! target-specific dependencies ([`Rule::PlatformCfg`]).
 
@@ -71,6 +72,9 @@ pub(crate) fn check_dependency(
     if crate_name == rules::CRYPTO_CRATE && dependency_name == rules::RAND_PACKAGE {
         check_crypto_rand(dependency, kind, report)?;
     }
+    if crate_name != rules::CRYPTO_CRATE && dependency_name == rules::RAND_PACKAGE {
+        check_other_rand(crate_name, dependency, kind, report)?;
+    }
     if crate_name == rules::CRYPTO_CRATE {
         check_crypto_rename(dependency_name, dependency, kind, report)?;
     }
@@ -130,6 +134,38 @@ fn check_crypto_rand(dependency: &Value, kind: &str, report: &mut Report) -> Res
         rules::CRYPTO_CRATE,
         format!(
             "Cargo.toml: depends on rand `{requirement}`{alias} ({kind}); ADR 0001 rule 9 lets {} name only rand {major}.{minor} (one `^`, `~` or `=` requirement in that series, the workspace key `rand09`), never 0.10",
+            rules::CRYPTO_CRATE
+        ),
+    );
+    Ok(())
+}
+
+/// ADR 0001 rule 9 (amendment A3): a crate other than `pigeon-crypto` names
+/// `rand` only in the 0.10 series; the 0.9 that libsignal's signatures take
+/// stays inside `pigeon-crypto`. Like [`check_crypto_rand`] it reads the
+/// resolved requirement of `cargo metadata`, so the workspace key `rand09`,
+/// a renamed `package = "rand"` entry and a direct `rand = "0.9"` are one
+/// case, in every dependency kind. A loose requirement (`>=0.9`, `*`) is
+/// refused too: the guard does not prove what it resolves to.
+fn check_other_rand(
+    crate_name: &str,
+    dependency: &Value,
+    kind: &str,
+    report: &mut Report,
+) -> Result<(), Error> {
+    let requirement = string_field(dependency, "req")?;
+    if rules::requirement_stays_in_series(requirement, rules::OTHER_RAND_SERIES) {
+        return Ok(());
+    }
+    let alias = optional_string_field(dependency, "rename")?
+        .map(|alias| format!(" as `{alias}`"))
+        .unwrap_or_default();
+    let (major, minor) = rules::OTHER_RAND_SERIES;
+    report.push(
+        Rule::Rand09OutsideCrypto,
+        crate_name,
+        format!(
+            "Cargo.toml: depends on rand `{requirement}`{alias} ({kind}); ADR 0001 rule 9 lets only {} name rand 0.9 (the workspace key `rand09`); other crates name only rand {major}.{minor} (one `^`, `~` or `=` requirement in that series)",
             rules::CRYPTO_CRATE
         ),
     );

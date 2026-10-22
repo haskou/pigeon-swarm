@@ -186,6 +186,11 @@ pub const RAND_PACKAGE: &str = "rand";
 /// (ADR 0001 rule 9, amendment A3: its `Cargo.toml` never names 0.10).
 pub const CRYPTO_RAND_SERIES: (&str, &str) = ("0", "9");
 
+/// The only `rand` series every other crate may name, as `(major, minor)`:
+/// 0.10 (ADR 0001 rule 9, amendment A3). The 0.9 of the workspace key
+/// `rand09` belongs to [`CRYPTO_CRATE`] alone.
+pub const OTHER_RAND_SERIES: (&str, &str) = ("0", "10");
+
 /// The only dependency renames [`CRYPTO_CRATE`] may have, as
 /// `(alias, package)`: the workspace key `rand09` for `rand` 0.9 (ADR 0001
 /// rule 9, amendment A3). Any other `alias = { package = … }` entry is
@@ -281,8 +286,8 @@ pub fn is_known_crate(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ALLOWED_EDGES, CRYPTO_CRATE, CRYPTO_RAND_SERIES, PLATFORM_CRATE, allowed_deps,
-        is_crypto_package, is_platform_cfg_ident, requirement_stays_in_series,
+        ALLOWED_EDGES, CRYPTO_CRATE, CRYPTO_RAND_SERIES, OTHER_RAND_SERIES, PLATFORM_CRATE,
+        allowed_deps, is_crypto_package, is_platform_cfg_ident, requirement_stays_in_series,
     };
     use std::collections::BTreeSet;
 
@@ -467,6 +472,32 @@ mod tests {
         ] {
             assert!(
                 !requirement_stays_in_series(requirement, CRYPTO_RAND_SERIES),
+                "{requirement} should be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn other_rand_requirement_admits_only_the_0_10_series() {
+        for requirement in ["0.10", "^0.10.3", "~0.10", "=0.10.3"] {
+            assert!(
+                requirement_stays_in_series(requirement, OTHER_RAND_SERIES),
+                "{requirement} should be allowed"
+            );
+        }
+        for requirement in [
+            "0.9",
+            "0.1",
+            "0.100",
+            "0",
+            "~0",
+            ">=0.10",
+            "*",
+            "0.10.*",
+            ">=0.10, <0.11",
+        ] {
+            assert!(
+                !requirement_stays_in_series(requirement, OTHER_RAND_SERIES),
                 "{requirement} should be refused"
             );
         }

@@ -24,6 +24,10 @@ pub enum Rule {
     SourceScope,
     /// `pigeon-crypto` names a `rand` other than 0.9 (ADR 0001 rule 9).
     CryptoRand,
+    /// A crate other than `pigeon-crypto` names a `rand` outside the 0.10
+    /// series, e.g. the 0.9 of the workspace key `rand09`, which only
+    /// `pigeon-crypto` may name (ADR 0001 rule 9, amendment A3).
+    Rand09OutsideCrypto,
     /// `pigeon-crypto` renames a dependency (`alias = { package = … }`)
     /// other than the allowed ones: its public-inventory test finds libsignal
     /// by name, which an alias would hide.
@@ -51,6 +55,7 @@ impl fmt::Display for Rule {
             Rule::PlatformCfg => "platform-cfg",
             Rule::SourceScope => "source-scope",
             Rule::CryptoRand => "crypto-rand",
+            Rule::Rand09OutsideCrypto => "rand09-outside-crypto",
             Rule::CryptoRename => "crypto-rename",
             Rule::SecurityRandom => "security-random",
             Rule::PlatformTestSupport => "platform-test-support",

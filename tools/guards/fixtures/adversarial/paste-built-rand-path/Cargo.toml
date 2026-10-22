@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-142, KNOWN LIMITATION): `rand::random` built by
+# `paste!` from pieces (`[<ran dom>]`). The guard is lexical and never
+# expands macros, so it sees no `random` segment. Pinned by
+# `paste_built_rand_path_is_a_known_limitation` in tests/adversarial.rs.
+[workspace]
+resolver = "3"
+members = [
+    "crates/node",
+]

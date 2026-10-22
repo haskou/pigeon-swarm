@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `SQLite` adapter: one database file, one connection, two responsibilities.
+//!
+//! [`SqliteMailboxStore`] implements the [`MailboxStore`](super::MailboxStore)
+//! port in `blobs` and the
+//! [`MailboxRegistry`](crate::registry::MailboxRegistry) port in `registry`.
+//! Both share the connection opened here, so a blob write and a key
+//! registration are serialized by the same lock and the same `SQLite` file.
+
+mod blobs;
+mod registry;
+
+use std::{path::Path, sync::Mutex};
+
+use rusqlite::Connection;
+
+use super::{StoreError, StoreLimits};
+
+/// `SQLite` store (file in the node's data directory).
+#[derive(Debug)]
+pub struct SqliteMailboxStore {
+    limits: StoreLimits,
+    inner: Mutex<SqliteInner>,
+}
+
+/// State behind the lock: the connection and the blob byte total that the
+/// quota check reads on every write (kept in memory, restored on open).
+#[derive(Debug)]
+struct SqliteInner {
+    conn: Connection,
+    total_bytes: u64,
+}
+
+impl SqliteMailboxStore {
+    /// Opens (and creates, if needed) the database at `path`.
+    ///
+    /// Safe to open from a second process for inspection: the database is in
+    /// WAL mode and writes are serialized by `SQLite`.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the file cannot be opened or initialized.
+    pub fn open(path: &Path, limits: StoreLimits) -> Result<Self, StoreError> {
+        let conn = Connection::open(path)?;
+        Self::init(conn, limits)
+    }
+
+    fn init(conn: Connection, limits: StoreLimits) -> Result<Self, StoreError> {
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // `journal_mode` returns a row, so it cannot go through `execute_batch`.
+        conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        conn.execute_batch("PRAGMA synchronous = NORMAL;")?;
+        conn.execute_batch(blobs::SCHEMA)?;
+        conn.execute_batch(registry::SCHEMA)?;
+        let total_bytes = blobs::stored_total_bytes(&conn)?;
+        Ok(Self {
+            limits,
+            inner: Mutex::new(SqliteInner { conn, total_bytes }),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{
+        MailboxStore as _, PutOutcome,
+        tests::{LIMITS, id},
+    };
+
+    /// A store on a fresh database in a temporary directory, which lives as
+    /// long as the returned guard.
+    pub(super) fn sqlite() -> (tempfile::TempDir, SqliteMailboxStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteMailboxStore::open(&dir.path().join("mailboxes.db"), LIMITS).unwrap();
+        (dir, store)
+    }
+
+    #[test]
+    fn sqlite_store_can_be_read_by_a_second_handle_while_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mailboxes.db");
+        let writer = SqliteMailboxStore::open(&path, LIMITS).unwrap();
+        let reader = SqliteMailboxStore::open(&path, LIMITS).unwrap();
+        assert_eq!(writer.put(&id(1), b"hello").unwrap(), PutOutcome::Stored);
+        assert_eq!(
+            reader.get(&id(1), 10, 1000).unwrap(),
+            vec![b"hello".to_vec()]
+        );
+    }
+}

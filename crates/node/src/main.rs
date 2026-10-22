@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `pigeon-node`: runs a node of the public network.
+//!
+//! Prints one `LISTEN <multiaddr>` line on stdout per active listen address
+//! (the harness and the tests read them); everything else goes to the log on
+//! stderr, which never contains blobs, proofs or keys.
+//!
+//! `pigeon-node health` does not run a node: it exits 0 only if the node on the
+//! same data directory is listening and its store is writable (see
+//! `pigeon_node::health`).
+
+mod startup;
+
+use std::{process::ExitCode, sync::Arc};
+
+use clap::Parser as _;
+use pigeon_node::{
+    challenge_auth::SignedChallengeAuth,
+    clock::NodeClock,
+    config::{Command, Config},
+    health,
+    node::{Node, NodeEvent},
+    status::unix_now,
+    status_file::remove_status,
+    status_publisher::StatusPublisher,
+    store::SqliteMailboxStore,
+};
+use pigeon_platform::Hardening;
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    sync::mpsc,
+};
+use tracing_subscriber::EnvFilter;
+
+const DB_FILE: &str = "mailboxes.db";
+
+/// The status file of a previous run could not be removed.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot remove the status file left by a previous run: {0}")]
+struct StaleStatusError(std::io::Error);
+
+/// Not `#[tokio::main]`: the process guards run before the runtime starts its
+/// worker threads (see [`startup`]).
+fn main() -> ExitCode {
+    let hardening = match startup::secure_process() {
+        Ok(hardening) => hardening,
+        Err(err) => {
+            eprintln!("pigeon-node: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let config = Config::parse();
+    if config.command == Some(Command::Health) {
+        // Quiet on purpose: a healthcheck runs every few seconds.
+        return run_health(&config);
+    }
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_writer(std::io::stderr)
+        .init();
+    if hardening == Hardening::Unsupported {
+        tracing::warn!("this platform cannot disable core dumps for the node process");
+    }
+    let outcome = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(Box::<dyn std::error::Error>::from)
+        .and_then(|runtime| runtime.block_on(run(config)));
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("pigeon-node: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `pigeon-node health`: one line on stdout when healthy, the reason on stderr
+/// otherwise; the exit code is what a container healthcheck reads.
+fn run_health(config: &Config) -> ExitCode {
+    if let Err(err) = config.validate() {
+        eprintln!("pigeon-node health: {err}");
+        return ExitCode::FAILURE;
+    }
+    let now = unix_now(&NodeClock);
+    match health::check(&config.data_dir, now, config.status_max_age_secs) {
+        Ok(()) => {
+            println!("healthy");
+            ExitCode::SUCCESS
+        }
+        Err(reason) => {
+            eprintln!("pigeon-node health: unhealthy: {reason}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    config.validate()?;
+    std::fs::create_dir_all(&config.data_dir)?;
+    // A status left by a crashed predecessor must not vouch for this process
+    // while the store opens (PS-099, PS-097): discard it before anything else.
+    remove_status(&config.data_dir).map_err(StaleStatusError)?;
+    let store: Arc<SqliteMailboxStore> = Arc::new(SqliteMailboxStore::open(
+        &config.data_dir.join(DB_FILE),
+        config.store_limits(),
+    )?);
+    let publisher = StatusPublisher::new(
+        config.data_dir.clone(),
+        store.clone(),
+        config.status_interval(),
+        Arc::new(NodeClock),
+    );
+    // A `Get` needs a one-time challenge signed by the key the mailbox was
+    // registered with (in this database; `mailbox_keys`). A `Register` needs
+    // the same kind of proof for the key it registers, and the owner's
+    // `--allow-new-mailboxes` and `--max-mailboxes`.
+    let auth = SignedChallengeAuth::new(
+        store.clone(),
+        Arc::new(NodeClock),
+        config.challenge_limits(),
+    )?
+    .with_admission(config.admission_policy());
+    let node = Node::new(&config, store, Arc::new(auth))?;
+
+    let (events, report) = mpsc::unbounded_channel();
+    let publishing = tokio::spawn(publisher.run(report, |event| {
+        if let NodeEvent::Listening(addr) = event {
+            println!("LISTEN {addr}");
+        }
+    }));
+
+    let mut terminate = signal(SignalKind::terminate())?;
+    let shutdown = async {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = terminate.recv() => {}
+        }
+    };
+    node.run(shutdown, events).await;
+    // The node dropped its sender: the publisher removes the status file and ends.
+    publishing.await?;
+    Ok(())
+}

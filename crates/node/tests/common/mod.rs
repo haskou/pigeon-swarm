@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Test helpers: a client that speaks `/pigeon/mailbox/0`, and node processes.
+#![allow(dead_code, reason = "each test binary uses a subset")]
+
+use std::{
+    collections::HashSet,
+    io::{BufRead as _, BufReader},
+    path::Path,
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{Mutex, mpsc},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use libp2p::{
+    Multiaddr, PeerId, Swarm,
+    futures::StreamExt as _,
+    request_response::{self, OutboundFailure},
+    swarm::SwarmEvent,
+};
+use pigeon_crypto::{clock::Clock, device_auth::DeviceAuthKey};
+use pigeon_node::node::{Behaviour, BehaviourEvent, build_swarm};
+use pigeon_proto::{
+    challenge::{ChallengeNonce, ChallengeRequest, get_proof_message, register_proof_message},
+    mailbox::{Get, MailboxId, Register, Request, Response},
+};
+
+pub const WAIT: Duration = Duration::from_secs(30);
+
+/// A fresh random 256-bit mailbox id (what a client picks for a new mailbox).
+pub fn random_mailbox() -> MailboxId {
+    MailboxId::new(rand::random())
+}
+
+/// The peer id at the end of a `/p2p/` address.
+pub fn peer_of(addr: &Multiaddr) -> PeerId {
+    match addr.iter().last() {
+        Some(libp2p::multiaddr::Protocol::P2p(id)) => id,
+        other => panic!("address without /p2p: {other:?}"),
+    }
+}
+
+/// A clock the test moves by hand, so no test waits for a real time to pass.
+pub struct ManualClock(Mutex<SystemTime>);
+
+impl ManualClock {
+    /// A clock showing `secs` seconds after the Unix epoch.
+    pub fn at_unix_secs(secs: u64) -> Self {
+        Self(Mutex::new(UNIX_EPOCH + Duration::from_secs(secs)))
+    }
+
+    /// Moves the clock forward.
+    pub fn advance(&self, by: Duration) {
+        *self.0.lock().unwrap() += by;
+    }
+}
+
+impl Clock for ManualClock {
+    fn now(&self) -> SystemTime {
+        *self.0.lock().unwrap()
+    }
+}
+
+/// The `Get` that answers `nonce` (issued by `node` for `mailbox`) with `key`.
+pub fn signed_get(
+    node: PeerId,
+    mailbox: MailboxId,
+    nonce: &ChallengeNonce,
+    key: &DeviceAuthKey,
+) -> Request {
+    let message = get_proof_message(&node.to_bytes(), &mailbox, nonce).unwrap();
+    Request::Get(Get {
+        mailbox_id: mailbox,
+        auth_proof: key.sign(&message).unwrap().as_bytes().to_vec(),
+        challenge_nonce: *nonce,
+    })
+}
+
+/// The `Register` that answers `nonce` (issued by `node` for `mailbox`): the
+/// proof of possession is made with `key` over the register message for `node`,
+/// and the request carries the public key of `key`.
+///
+/// `node` must be a peer id the client's connection authenticated, never one
+/// read from a message: use [`TestClient::register_mailbox`] unless a test
+/// needs to forge a wrong value on purpose.
+pub fn signed_register(
+    node: PeerId,
+    mailbox: MailboxId,
+    nonce: &ChallengeNonce,
+    key: &DeviceAuthKey,
+) -> Request {
+    let public_key = key.public_key().unwrap().serialize();
+    let message = register_proof_message(&node.to_bytes(), &mailbox, &public_key, nonce).unwrap();
+    Request::Register(Register {
+        mailbox_id: mailbox,
+        public_key,
+        proof: key.sign(&message).unwrap().as_bytes().to_vec(),
+        challenge_nonce: *nonce,
+    })
+}
+
+/// A minimal client: same swarm as the node, no store.
+pub struct TestClient {
+    swarm: Swarm<Behaviour>,
+    /// Peers whose identity a completed handshake proved: the only source of
+    /// the node peer id that goes into a signed message.
+    authenticated: HashSet<PeerId>,
+}
+
+impl TestClient {
+    pub fn new() -> Self {
+        Self {
+            swarm: build_swarm(Duration::from_secs(30), Duration::from_secs(60)).unwrap(),
+            authenticated: HashSet::new(),
+        }
+    }
+
+    /// The peer id of a node this client is connected to, as the handshake
+    /// authenticated it. Panics for a peer the client never connected to, so a
+    /// test cannot sign for a peer id it made up or copied from a message.
+    pub fn authenticated_peer(&self, peer: PeerId) -> PeerId {
+        assert!(
+            self.authenticated.contains(&peer),
+            "{peer} was not authenticated by a connection of this client"
+        );
+        peer
+    }
+
+    /// Dials `addr` (ending in `/p2p/..`) and waits until connected.
+    pub async fn connect(&mut self, addr: &Multiaddr) -> PeerId {
+        let peer = peer_of(addr);
+        self.swarm.dial(addr.clone()).unwrap();
+        tokio::time::timeout(WAIT, async {
+            loop {
+                if let SwarmEvent::ConnectionEstablished { peer_id, .. } =
+                    self.swarm.select_next_some().await
+                    && peer_id == peer
+                {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("timed out connecting");
+        self.authenticated.insert(peer);
+        peer
+    }
+
+    /// Asks `node` for a challenge to read `mailbox`.
+    pub async fn challenge(&mut self, node: PeerId, mailbox: MailboxId) -> ChallengeNonce {
+        let request = Request::Challenge(ChallengeRequest {
+            mailbox_id: mailbox,
+        });
+        match self.request(node, request).await.unwrap() {
+            Response::Challenge { nonce } => nonce,
+            other => panic!("expected a challenge, got {other:?}"),
+        }
+    }
+
+    /// An honest reader: asks `node` for a challenge, signs it with `key` and
+    /// sends the `Get`. Returns the node's answer.
+    pub async fn read_mailbox(
+        &mut self,
+        node: PeerId,
+        mailbox: MailboxId,
+        key: &DeviceAuthKey,
+    ) -> Response {
+        let nonce = self.challenge(node, mailbox).await;
+        self.request(node, signed_get(node, mailbox, &nonce, key))
+            .await
+            .unwrap()
+    }
+
+    /// An honest registrant: asks `node` for a challenge, proves possession of
+    /// `key` for it and sends the `Register`. The node peer id in the signed
+    /// message is the one the connection authenticated. Returns the node's
+    /// answer.
+    pub async fn register_mailbox(
+        &mut self,
+        node: PeerId,
+        mailbox: MailboxId,
+        key: &DeviceAuthKey,
+    ) -> Response {
+        let node = self.authenticated_peer(node);
+        let nonce = self.challenge(node, mailbox).await;
+        self.request(node, signed_register(node, mailbox, &nonce, key))
+            .await
+            .unwrap()
+    }
+
+    /// Sends one request and waits for its response.
+    pub async fn request(
+        &mut self,
+        peer: PeerId,
+        request: Request,
+    ) -> Result<Response, OutboundFailure> {
+        let id = self
+            .swarm
+            .behaviour_mut()
+            .mailbox
+            .send_request(&peer, request);
+        tokio::time::timeout(WAIT, async {
+            loop {
+                match self.swarm.select_next_some().await {
+                    SwarmEvent::Behaviour(BehaviourEvent::Mailbox(
+                        request_response::Event::Message {
+                            message:
+                                request_response::Message::Response {
+                                    request_id,
+                                    response,
+                                },
+                            ..
+                        },
+                    )) if request_id == id => return Ok(response),
+                    SwarmEvent::Behaviour(BehaviourEvent::Mailbox(
+                        request_response::Event::OutboundFailure {
+                            request_id, error, ..
+                        },
+                    )) if request_id == id => return Err(error),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for a response")
+    }
+}
+
+/// A `pigeon-node` child process. Killed when dropped.
+pub struct NodeProcess {
+    child: Child,
+    stdout: mpsc::Receiver<String>,
+    stderr: mpsc::Receiver<String>,
+}
+
+fn pump(reader: impl std::io::Read + Send + 'static) -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+impl NodeProcess {
+    /// Starts the node binary with `args`, data in `data_dir`.
+    pub fn spawn(data_dir: &Path, args: &[&str]) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
+            .args(args)
+            .arg("--data-dir")
+            .arg(data_dir)
+            .env("NO_COLOR", "1")
+            .env("RUST_LOG", "info")
+            // The node refuses to start with a TLS key log (PS-097).
+            .env_remove("SSLKEYLOGFILE")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("cannot start pigeon-node");
+        let stdout = pump(child.stdout.take().unwrap());
+        let stderr = pump(child.stderr.take().unwrap());
+        Self {
+            child,
+            stdout,
+            stderr,
+        }
+    }
+
+    /// The operating-system process id of the node.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// The first `LISTEN` address containing `needle` (for example `/tcp/`).
+    pub fn listen_addr(&self, needle: &str) -> Multiaddr {
+        let deadline = Instant::now() + WAIT;
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            let Ok(line) = self.stdout.recv_timeout(left) else {
+                break;
+            };
+            if let Some(addr) = line.strip_prefix("LISTEN ")
+                && addr.contains("127.0.0.1")
+                && addr.contains(needle)
+            {
+                return addr.parse().unwrap();
+            }
+        }
+        panic!("node did not report a listen address containing {needle}");
+    }
+
+    /// Waits for a log line on stderr containing every string in `needles`.
+    pub fn wait_log(&self, needles: &[&str]) {
+        let deadline = Instant::now() + WAIT;
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            let Ok(line) = self.stderr.recv_timeout(left) else {
+                break;
+            };
+            if needles.iter().all(|needle| line.contains(needle)) {
+                return;
+            }
+        }
+        panic!("log line with {needles:?} not seen");
+    }
+}
+
+impl NodeProcess {
+    /// SIGKILL: the node gets no chance to clean up (a crash).
+    pub fn kill_abruptly(&mut self) {
+        self.child.kill().expect("cannot kill the node");
+        self.child.wait().expect("cannot wait for the node");
+    }
+
+    /// SIGTERM, as `docker stop` sends it; waits for the node to exit.
+    pub fn stop_gracefully(&mut self) -> ExitStatus {
+        let sent = Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .status()
+            .expect("cannot run kill");
+        assert!(sent.success(), "kill -TERM failed");
+        self.child.wait().expect("cannot wait for the node")
+    }
+}
+
+impl Drop for NodeProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}

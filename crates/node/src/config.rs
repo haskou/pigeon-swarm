@@ -13,6 +13,12 @@ use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 
 use crate::{challenge::ChallengeLimits, registration::AdmissionPolicy, store::StoreLimits};
 
+/// Largest `--challenge-ttl-secs`: user decision of 2026-10-22 (spec §1, §4.5).
+pub const MAX_CHALLENGE_TTL_SECS: u64 = 300;
+
+/// Largest `--max-challenges`: user decision of 2026-10-22 (spec §1, §4.5).
+pub const MAX_CHALLENGES_CAP: usize = 262_144;
+
 /// The `Multiaddr` of a peer to dial, plus the `PeerId` it must authenticate as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerAddr {
@@ -102,18 +108,17 @@ pub struct Config {
     #[arg(long, env = "PIGEON_IDLE_TIMEOUT_SECS", default_value_t = 60)]
     pub idle_timeout_secs: u64,
 
-    /// Seconds a read challenge stays valid after the node issues it. A value
-    /// that overflows the system clock range stops the node at startup. No
-    /// upper bound is set yet: the user decides it in card PS-132.
+    /// Seconds a read challenge stays valid after the node issues it. At most
+    /// 300 (user decision 2026-10-22, spec §4.5). A value that overflows the
+    /// system clock range stops the node at startup.
     #[arg(long, env = "PIGEON_CHALLENGE_TTL_SECS", default_value_t = 30)]
     pub challenge_ttl_secs: u64,
 
     /// Most read challenges open at once over all peers. At the limit the oldest
     /// challenge is dropped whatever its age, so many fresh peer ids can make
     /// other readers ask again; this is bounded memory, not flood protection
-    /// (card PS-128). No upper bound is set yet: the user decides it in card
-    /// PS-132.
-    #[arg(long, env = "PIGEON_MAX_CHALLENGES", default_value_t = 4096)]
+    /// (card PS-128). At most 262144 (user decision 2026-10-22, spec §4.5).
+    #[arg(long, env = "PIGEON_MAX_CHALLENGES", default_value_t = 65536)]
     pub max_challenges: usize,
 
     /// Most read challenges open at once for one peer; beyond it that peer's
@@ -186,6 +191,16 @@ impl Config {
         }
         if self.max_challenges_per_peer == 0 {
             return Err("--max-challenges-per-peer must be greater than zero".to_owned());
+        }
+        if self.challenge_ttl_secs > MAX_CHALLENGE_TTL_SECS {
+            return Err(format!(
+                "--challenge-ttl-secs must not exceed {MAX_CHALLENGE_TTL_SECS}"
+            ));
+        }
+        if self.max_challenges > MAX_CHALLENGES_CAP {
+            return Err(format!(
+                "--max-challenges must not exceed {MAX_CHALLENGES_CAP}"
+            ));
         }
         if self.max_challenges_per_peer > self.max_challenges {
             return Err("--max-challenges-per-peer must not exceed --max-challenges".to_owned());
@@ -436,7 +451,7 @@ mod tests {
             config.challenge_limits(),
             ChallengeLimits {
                 ttl: Duration::from_secs(30),
-                max_outstanding: 4096,
+                max_outstanding: 65536,
                 max_per_peer: 16,
             }
         );
@@ -468,6 +483,38 @@ mod tests {
         let mut config = valid;
         config.max_challenges_per_peer = 0;
         assert!(config.validate().unwrap_err().contains("per-peer"));
+    }
+
+    #[test]
+    fn challenge_limits_at_the_caps_are_valid_and_above_them_are_refused() {
+        let mut config = Config::try_parse_from(["pigeon-node"]).unwrap();
+        config.challenge_ttl_secs = MAX_CHALLENGE_TTL_SECS;
+        config.max_challenges = MAX_CHALLENGES_CAP;
+        config.validate().unwrap();
+        config.challenge_ttl_secs = MAX_CHALLENGE_TTL_SECS + 1;
+        let message = config.validate().unwrap_err();
+        assert!(
+            message.contains("--challenge-ttl-secs must not exceed 300"),
+            "{message}"
+        );
+        config.challenge_ttl_secs = 30;
+        config.max_challenges = MAX_CHALLENGES_CAP + 1;
+        let message = config.validate().unwrap_err();
+        assert!(
+            message.contains("--max-challenges must not exceed 262144"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn challenge_caps_are_enforced_when_parsed_from_the_command_line() {
+        for args in [
+            ["--challenge-ttl-secs", "301"],
+            ["--max-challenges", "262145"],
+        ] {
+            let config = Config::try_parse_from(["pigeon-node", args[0], args[1]]).unwrap();
+            assert!(config.validate().is_err(), "{args:?}");
+        }
     }
 
     #[test]

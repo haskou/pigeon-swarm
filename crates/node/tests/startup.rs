@@ -3,21 +3,45 @@
 
 use std::process::Command;
 
-#[test]
-fn a_challenge_time_to_live_that_overflows_the_clock_stops_the_node_at_startup() {
+/// Runs the node with `args` and returns what it printed on stderr after it
+/// refused to start.
+fn refused_start_stderr(args: &[&str]) -> String {
     let data_dir = tempfile::tempdir().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
-        .args(["--challenge-ttl-secs", "18446744073709551615"])
+        .args(args)
         .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
         .arg("--data-dir")
         .arg(data_dir.path())
         .env("NO_COLOR", "1")
         .output()
         .expect("cannot start pigeon-node");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "the node must not start");
-    assert!(stderr.contains("time to live"), "{stderr}");
-    assert!(stderr.contains("overflows"), "{stderr}");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        !output.status.success(),
+        "the node must not start: {stderr}"
+    );
+    stderr
+}
+
+// A time to live that overflows the clock is now stopped by the 300 s cap
+// before the book is built; the book's own overflow check has a unit test in
+// `challenge.rs`.
+#[test]
+fn a_challenge_time_to_live_above_the_cap_stops_the_node_at_startup() {
+    let stderr = refused_start_stderr(&["--challenge-ttl-secs", "18446744073709551615"]);
+    assert!(
+        stderr.contains("--challenge-ttl-secs must not exceed 300"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_total_challenge_limit_above_the_cap_stops_the_node_at_startup() {
+    let stderr = refused_start_stderr(&["--max-challenges", "262145"]);
+    assert!(
+        stderr.contains("--max-challenges must not exceed 262144"),
+        "{stderr}"
+    );
 }
 
 #[test]

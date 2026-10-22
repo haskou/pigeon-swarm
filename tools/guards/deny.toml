@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# cargo-deny policy for the guard tool workspace (tools/guards, own lockfile).
+# Same policy as the root deny.toml minus the product-only exceptions: no
+# [[bans.skip]] entries and no allow-git, because this workspace has no
+# duplicate versions and no git dependencies, and unmatched exceptions would
+# print `unmatched-skip` / unmatched allow-git warnings here (PS-122).
+# The [licenses] section MUST stay identical to the root deny.toml: `just deny`
+# diffs the two and fails on drift. Schema: cargo-deny 0.20.
+
+[graph]
+all-features = true
+
+[advisories]
+unmaintained = "workspace"
+yanked = "warn"
+ignore = []
+
+[licenses]
+# Licences whose terms allow distribution of the combined work under
+# AGPL-3.0-only. Not on the list (fail): GPL-2.0-only, the old OpenSSL and
+# SSLeay licences, CDDL, EPL, SSPL, BUSL and any non-free or unknown licence.
+# Adding a licence here needs a technical-director review.
+allow = [
+    "AGPL-3.0-only",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+    "LGPL-2.1-or-later",
+    "MPL-2.0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "MIT-0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.93
+# The list is written ahead of the dependencies that will need it.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Our own crates are checked like any other (they say AGPL-3.0-only).
+ignore = false
+
+[bans]
+multiple-versions = "deny"
+highlight = "all"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

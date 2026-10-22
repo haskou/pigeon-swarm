@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "hash-helper"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+# Not a workspace member: it could wrap any crypto crate unseen.

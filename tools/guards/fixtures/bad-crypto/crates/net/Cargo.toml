@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-net"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+libp2p = "0.56"
+libp2p-noise = "0.46"
+dalek = { package = "ed25519-dalek", version = "2" }

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (CR-PS011-r4 N1): a bare `mod` token passed to a macro
+# that expands it into `mod x;` inside `mod node_modules { … }`. rustc reads
+# src/node_modules/x.rs, a directory the walk skips.
+[workspace]
+resolver = "3"
+members = [
+    "crates/sdk",
+]

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture (ADR 0001 rule 9): ThreadRng randomness in non-test code
+# outside pigeon-crypto, through every form the guard knows, next to the
+# allowed and exempt forms (allow comment with a reason, `#[cfg(test)]`,
+# `tests/`, pigeon-crypto).
+[workspace]
+resolver = "3"
+members = ["crates/crypto", "crates/net", "crates/node"]
+
+[workspace.dependencies]
+rand = "0.10.3"

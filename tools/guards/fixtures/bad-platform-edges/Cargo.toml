@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: negative control of ADR 0004. crypto -> platform is allowed,
+# but platform stays a leaf (no edge to proto, and no dev edge back to crypto,
+# a cycle cargo accepts) and core never names platform directly.
+[workspace]
+resolver = "3"
+members = [
+    "crates/proto",
+    "crates/crypto",
+    "crates/platform",
+    "crates/core",
+]

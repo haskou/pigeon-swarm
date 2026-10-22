@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (CR-PS011-r2 #2): `include!` renamed by `use`, so the
+# call site has no `include` token. rustc reads ../../../outside.rs.
+[workspace]
+resolver = "3"
+members = [
+    "crates/sdk",
+]

@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The rules of spec §2.2, written down as data.
+//!
+//! Changing anything here changes the architecture: it needs a technical
+//! director review (and an ADR when it adds an edge the spec does not name).
+
+/// The only crate allowed to depend directly on cryptographic libraries.
+pub const CRYPTO_CRATE: &str = "pigeon-crypto";
+
+/// The only crate allowed to contain platform `cfg` (sources, build script
+/// and target-specific dependencies). Every other workspace member is
+/// scanned (spec §2.2, handbook: "only `platform` has platform `cfg`").
+pub const PLATFORM_CRATE: &str = "pigeon-platform";
+
+/// Allowed internal edges: `(crate, crates it may depend on)`.
+///
+/// Every workspace member must appear here; any internal edge not listed
+/// fails. The table is ADR 0004 (`docs/adr/0004-crate-graph.md`, section 3,
+/// one justification per edge); `tests/adr_graph.rs` fails when the two
+/// differ. Spec §2.2 fixes `crypto` ← `core` ← `sdk` ← {`client`, `cli`,
+/// `sdk-node`} and `node` → {`proto`, `crypto`, `net`}, never `core` or
+/// `sdk`. ADR 0004 adds:
+/// - `proto` and `platform` are leaves; `platform` being a leaf is what keeps
+///   `crypto -> platform` acyclic (it may never depend on `crypto`, not even
+///   as a dev-dependency, which cargo would accept as a cycle).
+/// - `crypto` may use `proto` (signed records) and `platform` (the
+///   locked-allocation port of ADR 0001 rule 11, and the `Clock` trait it
+///   re-exports).
+/// - `store` and `net` are I/O adapters: they may use `crypto`, `proto` and
+///   `platform`, never `core` or `sdk`.
+/// - `core` has no direct I/O (§2.1): only `crypto` and `proto`; it defines
+///   ports as traits, and `sdk` wires the adapters (`store`, `net`,
+///   `platform`) into them. It reaches `platform` only through `crypto`.
+/// - `client` and `cli` reach everything through `sdk`; platform differences
+///   come from `platform` (§2.2). `sdk-node` only translates `sdk` types.
+/// - `node` may also use `platform` for process hardening (`harden_process`,
+///   PS-017).
+pub const ALLOWED_EDGES: &[(&str, &[&str])] = &[
+    ("pigeon-proto", &[]),
+    ("pigeon-platform", &[]),
+    ("pigeon-crypto", &["pigeon-proto", "pigeon-platform"]),
+    (
+        "pigeon-store",
+        &["pigeon-crypto", "pigeon-proto", "pigeon-platform"],
+    ),
+    (
+        "pigeon-net",
+        &["pigeon-crypto", "pigeon-proto", "pigeon-platform"],
+    ),
+    ("pigeon-core", &["pigeon-crypto", "pigeon-proto"]),
+    (
+        "pigeon-sdk",
+        &[
+            "pigeon-core",
+            "pigeon-crypto",
+            "pigeon-proto",
+            "pigeon-store",
+            "pigeon-net",
+            "pigeon-platform",
+        ],
+    ),
+    ("pigeon-client", &["pigeon-sdk", "pigeon-platform"]),
+    ("pigeon-cli", &["pigeon-sdk", "pigeon-platform"]),
+    ("pigeon-sdk-node", &["pigeon-sdk"]),
+    (
+        "pigeon-node",
+        &[
+            "pigeon-proto",
+            "pigeon-crypto",
+            "pigeon-net",
+            "pigeon-platform",
+        ],
+    ),
+];
+
+/// Package names that count as cryptographic libraries (spec §2.2 list plus
+/// the usual neighbours). A trailing `*` matches any suffix.
+///
+/// Matched against the real package name of a *direct* dependency (a
+/// renamed dependency is matched by its package, not its alias). Transitive
+/// dependencies do not count: Rust code can only name crates it depends on
+/// directly, so a direct-dependency check is exactly "who can call crypto
+/// APIs". Counting transitive ones would forbid `libp2p` in `net`/`node`
+/// (it pulls `ring`, `ed25519-dalek`, `sha2` for its own transport security)
+/// and `SQLCipher` in `store`, which the spec requires.
+pub const CRYPTO_PATTERNS: &[&str] = &[
+    // Protocol libraries.
+    "libsignal-*",
+    "openmls*",
+    "libcrux*",
+    "hpke",
+    "hpke-rs*",
+    "snow",
+    // Ciphers, AEADs and MACs.
+    "aes*",
+    "chacha20*",
+    "xchacha20*",
+    "salsa20",
+    "xsalsa20poly1305",
+    "poly1305",
+    "ghash",
+    "polyval",
+    "hmac*",
+    "cipher",
+    "aead",
+    "universal-hash",
+    "crypto_box",
+    "crypto_secretbox",
+    // Curves, signatures and key exchange.
+    "ed25519*",
+    "x25519*",
+    "curve25519*",
+    "ed448*",
+    "x448",
+    "p256",
+    "p384",
+    "p521",
+    "k256",
+    "ecdsa",
+    "elliptic-curve",
+    "rsa",
+    "signature",
+    "ml-kem",
+    "ml-dsa",
+    "kyber*",
+    "pqcrypto*",
+    "secp256k1*",
+    // Hashes and KDFs.
+    "sha1*",
+    "sha-1",
+    "sha2*",
+    "sha3*",
+    "md5",
+    "md-5",
+    "blake2*",
+    "blake3",
+    "digest",
+    "hkdf",
+    "ripemd",
+    "keccak",
+    "tiny-keccak",
+    "argon2*",
+    "scrypt",
+    "pbkdf2",
+    "bcrypt",
+    // Building blocks: constant-time helpers, big integers, key and
+    // certificate encodings.
+    "crypto-common",
+    "crypto-bigint",
+    "subtle",
+    "der",
+    "spki",
+    "sec1",
+    "pkcs*",
+    "x509*",
+    "rcgen",
+    // Whole-toolkit and TLS libraries.
+    "ring",
+    "rustls*",
+    "tokio-rustls",
+    "hyper-rustls",
+    "openssl*",
+    "boring*",
+    "aws-lc*",
+    "native-tls",
+    "tokio-native-tls",
+    "sodiumoxide",
+    "libsodium-sys*",
+    "orion",
+    // libp2p's transport-security crates: `net`/`node` use them through the
+    // `libp2p` facade features, never by name.
+    "libp2p-noise",
+    "libp2p-tls",
+];
+
+/// The `rand` package (ADR 0001 rule 9, amendment A3).
+pub const RAND_PACKAGE: &str = "rand";
+
+/// The only `rand` series [`CRYPTO_CRATE`] may name, as `(major, minor)`:
+/// 0.9, the version libsignal's `generate` and `CryptoRng` signatures take
+/// (ADR 0001 rule 9, amendment A3: its `Cargo.toml` never names 0.10).
+pub const CRYPTO_RAND_SERIES: (&str, &str) = ("0", "9");
+
+/// `rand` items that are or build a `ThreadRng`, named anywhere outside
+/// [`CRYPTO_CRATE`] (ADR 0001 rule 9: `ThreadRng` panics when an OS reseed
+/// fails and is not reseeded after fork). `thread_rng` is the pre-0.9 name
+/// of `rand::rng`.
+pub const THREAD_RNG_NAMES: &[&str] = &["ThreadRng", "thread_rng"];
+
+/// Functions of `rand` 0.9/0.10 that draw from (or seed from) `ThreadRng`
+/// (checked against `rand` 0.10.3 `src/lib.rs`): reported when a path that
+/// starts at a `rand` crate name reaches one of them, or a `use` imports one.
+pub const THREAD_RNG_FUNCTIONS: &[&str] = &[
+    "rng",
+    "thread_rng",
+    "random",
+    "random_iter",
+    "random_range",
+    "random_bool",
+    "random_ratio",
+    "fill",
+    "make_rng",
+];
+
+/// The comment, alone on the line before a reported use, that states the
+/// value has no security role; a non-empty reason must follow it.
+pub const NON_SECURITY_RANDOM_ALLOW: &str = "pigeon-guards: allow(non-security-random):";
+
+/// Whether a `cargo metadata` version requirement admits only versions of
+/// `series` (`(major, minor)`): one caret, tilde or exact comparator with
+/// that major and minor (`^0.9.4`, `~0.9`, `=0.9.4`; cargo writes a bare
+/// `0.9.4` as `^0.9.4`). Anything else, including ranges, `*`, wildcards and
+/// several comparators, is refused: the guard does not prove what a wider
+/// requirement resolves to.
+#[must_use]
+pub fn requirement_stays_in_series(requirement: &str, series: (&str, &str)) -> bool {
+    let requirement = requirement.trim();
+    let version = ['^', '~', '=']
+        .iter()
+        .find_map(|operator| requirement.strip_prefix(*operator))
+        .unwrap_or(requirement)
+        .trim_start();
+    let parts: Vec<&str> = version.split('.').collect();
+    let numeric = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let patch_ok = parts.get(2).is_none_or(|patch| {
+        let number = patch.split(['-', '+']).next().unwrap_or_default();
+        numeric(number)
+    });
+    parts.len() <= 3
+        && parts.first() == Some(&series.0)
+        && parts.get(1) == Some(&series.1)
+        && patch_ok
+}
+
+/// Identifiers that make a `cfg` predicate platform-specific: any `target_*`
+/// key, plus the `unix` and `windows` shorthands.
+#[must_use]
+pub fn is_platform_cfg_ident(ident: &str) -> bool {
+    ident.starts_with("target_") || ident == "unix" || ident == "windows"
+}
+
+/// Whether `package` is a cryptographic library per [`CRYPTO_PATTERNS`].
+#[must_use]
+pub fn is_crypto_package(package: &str) -> bool {
+    CRYPTO_PATTERNS.iter().any(|pattern| {
+        pattern
+            .strip_suffix('*')
+            .map_or(package == *pattern, |prefix| package.starts_with(prefix))
+    })
+}
+
+/// The crates `member` may depend on, or `None` if `member` is not a known
+/// workspace crate.
+#[must_use]
+pub fn allowed_deps(member: &str) -> Option<&'static [&'static str]> {
+    ALLOWED_EDGES
+        .iter()
+        .find(|(name, _)| *name == member)
+        .map(|(_, deps)| *deps)
+}
+
+/// Whether `name` is one of the crates in [`ALLOWED_EDGES`].
+#[must_use]
+pub fn is_known_crate(name: &str) -> bool {
+    allowed_deps(name).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ALLOWED_EDGES, CRYPTO_CRATE, CRYPTO_RAND_SERIES, PLATFORM_CRATE, allowed_deps,
+        is_crypto_package, is_platform_cfg_ident, requirement_stays_in_series,
+    };
+    use std::collections::BTreeSet;
+
+    /// Every crate reachable from `start` through allowed edges.
+    fn closure(start: &str) -> BTreeSet<&'static str> {
+        let mut seen = BTreeSet::new();
+        let mut todo: Vec<&str> = allowed_deps(start).unwrap().to_vec();
+        while let Some(next) = todo.pop() {
+            if seen.insert(next) {
+                todo.extend_from_slice(allowed_deps(next).unwrap());
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn graph_covers_spec_2_1_crates_and_names_only_known_ones() {
+        let names: BTreeSet<_> = ALLOWED_EDGES.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names.len(), 11, "spec §2.1 lists 11 crates");
+        for (_, deps) in ALLOWED_EDGES {
+            for dep in *deps {
+                assert!(names.contains(dep), "unknown crate {dep} in graph");
+            }
+        }
+        assert!(names.contains(CRYPTO_CRATE) && names.contains(PLATFORM_CRATE));
+    }
+
+    #[test]
+    fn graph_is_acyclic() {
+        for (name, _) in ALLOWED_EDGES {
+            assert!(!closure(name).contains(name), "{name} reaches itself");
+        }
+    }
+
+    #[test]
+    fn graph_follows_spec_2_2_direction() {
+        // crypto <- core <- sdk <- {client, cli, sdk-node}
+        assert!(
+            allowed_deps("pigeon-core")
+                .unwrap()
+                .contains(&"pigeon-crypto")
+        );
+        assert!(allowed_deps("pigeon-sdk").unwrap().contains(&"pigeon-core"));
+        for top in ["pigeon-client", "pigeon-cli", "pigeon-sdk-node"] {
+            assert!(allowed_deps(top).unwrap().contains(&"pigeon-sdk"));
+        }
+        // Nothing below reaches back up.
+        assert!(!closure("pigeon-crypto").contains("pigeon-core"));
+        assert!(!closure("pigeon-core").contains("pigeon-sdk"));
+        // node: proto, crypto, net (spec §2.2) and platform (ADR 0004);
+        // never core or sdk, not even transitively.
+        assert_eq!(
+            allowed_deps("pigeon-node").unwrap(),
+            &[
+                "pigeon-proto",
+                "pigeon-crypto",
+                "pigeon-net",
+                "pigeon-platform"
+            ]
+        );
+        let node = closure("pigeon-node");
+        assert!(!node.contains("pigeon-core") && !node.contains("pigeon-sdk"));
+        // core has no direct I/O: no direct store, net or platform edge, and
+        // no path to store or net (platform is reached only through crypto,
+        // ADR 0004 decision 5; Rust code can name only direct dependencies).
+        let core_direct = allowed_deps("pigeon-core").unwrap();
+        for io in ["pigeon-store", "pigeon-net", "pigeon-platform"] {
+            assert!(!core_direct.contains(&io), "core depends on {io}");
+        }
+        let core = closure("pigeon-core");
+        for io in ["pigeon-store", "pigeon-net"] {
+            assert!(!core.contains(io), "core reaches {io}");
+        }
+        // proto is a leaf.
+        assert_eq!(allowed_deps("pigeon-proto"), Some(&[] as &[&str]));
+    }
+
+    #[test]
+    fn platform_is_a_leaf_so_crypto_to_platform_closes_no_cycle() {
+        // ADR 0004 decisions 1 and 2.
+        assert_eq!(allowed_deps("pigeon-platform"), Some(&[] as &[&str]));
+        assert!(closure("pigeon-platform").is_empty());
+        assert!(
+            allowed_deps("pigeon-crypto")
+                .unwrap()
+                .contains(&"pigeon-platform")
+        );
+        assert!(!closure("pigeon-crypto").contains("pigeon-crypto"));
+    }
+
+    #[test]
+    fn crypto_patterns_match_spec_examples_and_spare_others() {
+        for name in [
+            "libsignal-protocol",
+            "openmls",
+            "openmls_rust_crypto",
+            "aes-gcm",
+            "ed25519-dalek",
+            "x25519-dalek",
+            "curve25519-dalek",
+            "argon2",
+            "hkdf",
+            "hmac",
+            "sha2",
+            "sha3",
+            "blake3",
+            "chacha20poly1305",
+            "ring",
+            "rustls",
+            "secp256k1",
+            "x509-parser",
+            "x509-cert",
+            "rcgen",
+            "pkcs8",
+            "pkcs1",
+            "der",
+            "spki",
+            "sec1",
+            "ripemd",
+            "keccak",
+            "subtle",
+            "libp2p-noise",
+            "libp2p-tls",
+        ] {
+            assert!(is_crypto_package(name), "{name} should be crypto");
+        }
+        for name in [
+            "libp2p",
+            "serde",
+            "zeroize",
+            "rand",
+            "getrandom",
+            "rusqlite",
+            "ringbuf",
+            "prost",
+            "pigeon-crypto",
+            "derive_more",
+            "derivative",
+            "libp2p-tcp",
+            "libp2p-identify",
+            "subtle-ish",
+        ] {
+            assert!(!is_crypto_package(name), "{name} should not be crypto");
+        }
+    }
+
+    #[test]
+    fn crypto_rand_requirement_admits_only_the_0_9_series() {
+        for requirement in [
+            "^0.9.4",
+            "^0.9",
+            "~0.9",
+            "~0.9.4",
+            "=0.9.4",
+            "=0.9",
+            "0.9.4",
+            "=0.9.4-rc",
+        ] {
+            assert!(
+                requirement_stays_in_series(requirement, CRYPTO_RAND_SERIES),
+                "{requirement} should be allowed"
+            );
+        }
+        for requirement in [
+            "^0.10.3",
+            "0.10",
+            "=0.10.0",
+            "~0.10",
+            "*",
+            ">=0.9",
+            ">=0.9, <0.11",
+            "^0.9, ^0.10",
+            "<0.10",
+            "^0",
+            "~0",
+            "0.9.*",
+            "0.9.x",
+            "^0.9.4.1",
+            "",
+            "^1.9",
+            "^0.90",
+        ] {
+            assert!(
+                !requirement_stays_in_series(requirement, CRYPTO_RAND_SERIES),
+                "{requirement} should be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn platform_cfg_idents() {
+        for ident in [
+            "target_os",
+            "target_arch",
+            "target_family",
+            "target_env",
+            "target_pointer_width",
+            "unix",
+            "windows",
+        ] {
+            assert!(is_platform_cfg_ident(ident));
+        }
+        for ident in ["test", "feature", "debug_assertions", "not", "any", "all"] {
+            assert!(!is_platform_cfg_ident(ident));
+        }
+    }
+}

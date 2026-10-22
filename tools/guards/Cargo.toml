@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Architecture guards of spec §2.2, run by `just guards` (part of `just ci`).
+# A tool, not a product crate: excluded from the root workspace
+# (`exclude = ["tools"]`), with its own lockfile.
+[package]
+name = "pigeon-guards"
+description = "CI checks for the dependency and platform-cfg rules of spec §2.2."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99.1"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+serde_json = "1"
+thiserror = "2"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

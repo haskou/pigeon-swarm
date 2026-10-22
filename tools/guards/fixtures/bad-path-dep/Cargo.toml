@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: path dependencies on crates that are not workspace members
+# (a local helper could launder crypto; product crates must not import spikes).
+[workspace]
+resolver = "3"
+members = [
+    "crates/core",
+    "crates/sdk",
+]
+exclude = ["helpers", "spikes"]

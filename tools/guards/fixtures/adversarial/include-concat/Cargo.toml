@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (CR-PS011-r2 probe): `include!(concat!("../../", "x.rs"))`
+# builds the path from pieces the guard cannot resolve.
+[workspace]
+resolver = "3"
+members = [
+    "crates/sdk",
+]

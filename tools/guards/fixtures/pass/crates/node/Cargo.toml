@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-node"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+pigeon-proto = { path = "../proto" }
+pigeon-crypto = { path = "../crypto" }
+pigeon-net = { path = "../net" }
+# ADR 0001 rule 9: rand 0.10 is allowed outside pigeon-crypto.
+rand = "0.10.3"

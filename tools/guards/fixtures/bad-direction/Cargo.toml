@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: violates the dependency direction of spec §2.2.
+[workspace]
+resolver = "3"
+members = [
+    "crates/core",
+    "crates/crypto",
+    "crates/sdk",
+    "crates/node",
+]

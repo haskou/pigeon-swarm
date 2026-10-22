@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The dependency rules: direction ([`Rule::Direction`]), path dependencies
+//! ([`Rule::PathDep`]), local packages of the resolved graph
+//! ([`Rule::LocalPackage`]), cryptographic libraries ([`Rule::Crypto`]),
+//! the `rand` series of `pigeon-crypto` ([`Rule::CryptoRand`]) and
+//! target-specific dependencies ([`Rule::PlatformCfg`]).
+
+use crate::error::{Error, FileAction};
+use crate::lockfile;
+use crate::metadata::{Member, array_field, dependency_kind, optional_string_field, string_field};
+use crate::report::{Report, Rule};
+use crate::rules;
+use crate::scope::resolve;
+use serde_json::Value;
+use std::path::Path;
+
+/// Checks one direct dependency of `member` against the direction, path and
+/// crypto rules.
+pub(crate) fn check_dependency(
+    member: &Member<'_>,
+    dependency: &Value,
+    members: &[Member<'_>],
+    report: &mut Report,
+) -> Result<(), Error> {
+    let crate_name = member.name;
+    let allowed = rules::allowed_deps(crate_name);
+    let dependency_name = string_field(dependency, "name")?;
+    let kind = dependency_kind(dependency)?;
+    let internal = rules::is_known_crate(dependency_name)
+        || members.iter().any(|other| other.name == dependency_name)
+        || dependency_name.starts_with("pigeon-");
+    if internal && !allowed.is_some_and(|edges| edges.contains(&dependency_name)) {
+        report.push(
+            Rule::Direction,
+            crate_name,
+            format!(
+                "depends on {dependency_name} ({kind}), against spec §2.2; allowed: [{}]",
+                allowed.unwrap_or(&[]).join(", ")
+            ),
+        );
+    }
+    if let Some(path) = optional_string_field(dependency, "path")? {
+        let location = resolve(Path::new(path));
+        let is_member = members
+            .iter()
+            .any(|other| other.name == dependency_name && other.directory == location);
+        if !is_member {
+            report.push(
+                Rule::PathDep,
+                crate_name,
+                format!(
+                    "path dependency on {dependency_name} ({kind}) at {path}, which is not a workspace member: only members may be path dependencies (no local helpers, no spike code)"
+                ),
+            );
+        }
+    }
+    if crate_name != rules::CRYPTO_CRATE && rules::is_crypto_package(dependency_name) {
+        let alias = optional_string_field(dependency, "rename")?
+            .map(|alias| format!(" (as `{alias}`)"))
+            .unwrap_or_default();
+        report.push(
+            Rule::Crypto,
+            crate_name,
+            format!(
+                "depends on cryptographic library {dependency_name}{alias} ({kind}); only {} may (spec §2.2)",
+                rules::CRYPTO_CRATE
+            ),
+        );
+    }
+    if crate_name == rules::CRYPTO_CRATE && dependency_name == rules::RAND_PACKAGE {
+        check_crypto_rand(dependency, kind, report)?;
+    }
+    Ok(())
+}
+
+/// ADR 0001 rule 9 (amendment A3): `pigeon-crypto` names `rand` only in the
+/// 0.9 series. `cargo metadata` gives every dependency entry by its real
+/// package name with its requirement already resolved, so this one check
+/// covers `rand = "0.10"`, `rand = { workspace = true }` when the workspace
+/// entry is 0.10, and a renamed `package = "rand"` entry. Every kind counts
+/// (normal, build and dev), like every other dependency rule.
+fn check_crypto_rand(dependency: &Value, kind: &str, report: &mut Report) -> Result<(), Error> {
+    let requirement = string_field(dependency, "req")?;
+    if rules::requirement_stays_in_series(requirement, rules::CRYPTO_RAND_SERIES) {
+        return Ok(());
+    }
+    let alias = optional_string_field(dependency, "rename")?
+        .map(|alias| format!(" as `{alias}`"))
+        .unwrap_or_default();
+    let (major, minor) = rules::CRYPTO_RAND_SERIES;
+    report.push(
+        Rule::CryptoRand,
+        rules::CRYPTO_CRATE,
+        format!(
+            "Cargo.toml: depends on rand `{requirement}`{alias} ({kind}); ADR 0001 rule 9 lets {} name only rand {major}.{minor} (one `^`, `~` or `=` requirement in that series, the workspace key `rand09`), never 0.10",
+            rules::CRYPTO_CRATE
+        ),
+    );
+    Ok(())
+}
+
+/// The names under which `member`'s code can reach the `rand` crate: `rand`
+/// itself (also reachable through a dependency that re-exports it) and the
+/// alias of every renamed `package = "rand"` entry, sorted.
+pub(crate) fn rand_crate_names(member: &Member<'_>) -> Result<Vec<String>, Error> {
+    let mut names = vec![rules::RAND_PACKAGE.to_owned()];
+    for dependency in array_field(member.package, "dependencies")? {
+        if string_field(dependency, "name")? == rules::RAND_PACKAGE
+            && let Some(alias) = optional_string_field(dependency, "rename")?
+        {
+            names.push(alias.to_owned());
+        }
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+/// A dependency under `[target.'…'.dependencies]` is a platform difference.
+pub(crate) fn check_target_dependency(
+    crate_name: &str,
+    dependency: &Value,
+    report: &mut Report,
+) -> Result<(), Error> {
+    if let Some(target) = optional_string_field(dependency, "target")? {
+        report.push(
+            Rule::PlatformCfg,
+            crate_name,
+            format!(
+                "Cargo.toml: target-specific dependency {} ({}) under [target.'{target}'] (spec §2.2: platform differences go in {})",
+                string_field(dependency, "name")?,
+                dependency_kind(dependency)?,
+                rules::PLATFORM_CRATE
+            ),
+        );
+    }
+    Ok(())
+}
+
+/// Every source-less package of `<workspace root>/Cargo.lock` must be a
+/// workspace member, and every member must be in the lock.
+///
+/// Returns the number of locked packages checked.
+pub(crate) fn check_local_packages(
+    workspace_root: &Path,
+    members: &[Member<'_>],
+    report: &mut Report,
+) -> Result<usize, Error> {
+    let path = workspace_root.join("Cargo.lock");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|source| Error::io(FileAction::Read, &path, source))?;
+    let packages = lockfile::packages(&text).map_err(|format| Error::MalformedLock {
+        path: path.clone(),
+        line: format.line,
+        reason: format.reason,
+    })?;
+    let local = |name: &str, version: &str| {
+        packages.iter().any(|package| {
+            package.source.is_none() && package.name == name && package.version == version
+        })
+    };
+    if let Some(missing) = members
+        .iter()
+        .find(|member| !local(member.name, member.version))
+    {
+        return Err(Error::MemberNotInLock {
+            crate_name: missing.name.to_owned(),
+            version: missing.version.to_owned(),
+        });
+    }
+    for package in packages.iter().filter(|package| package.source.is_none()) {
+        let is_member = members
+            .iter()
+            .any(|member| member.name == package.name && member.version == package.version);
+        if !is_member {
+            report.push(
+                Rule::LocalPackage,
+                &package.name,
+                format!(
+                    "Cargo.lock:{}: local package {} {} (no source) is not a workspace member: a path dependency, [patch] or [replace] entry points at local code that no guard scans",
+                    package.line, package.name, package.version
+                ),
+            );
+        }
+    }
+    Ok(packages.len())
+}

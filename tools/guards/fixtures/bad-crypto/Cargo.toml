@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: a crate other than pigeon-crypto depends on cryptographic libraries.
+[workspace]
+resolver = "3"
+members = [
+    "crates/crypto",
+    "crates/core",
+    "crates/net",
+]

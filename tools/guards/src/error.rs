@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Why a guard run could not complete. A rule violation is not an error:
+//! it is a [`crate::Violation`] in the report. An error means the guard
+//! could not look, so it must never be read as a pass.
+
+use std::path::PathBuf;
+
+/// What the guard was doing with a file when the operating system refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileAction {
+    /// Reading a file's contents.
+    Read,
+    /// Listing a directory.
+    List,
+    /// Reading a directory entry's type.
+    Inspect,
+    /// Resolving a crate directory.
+    OpenCrateDirectory,
+}
+
+impl std::fmt::Display for FileAction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            FileAction::Read => "read",
+            FileAction::List => "list",
+            FileAction::Inspect => "inspect",
+            FileAction::OpenCrateDirectory => "open crate directory",
+        })
+    }
+}
+
+/// A run that could not complete.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// `cargo` could not be started.
+    #[error("cannot run cargo metadata: {0}")]
+    CargoNotStarted(#[source] std::io::Error),
+    /// `cargo metadata` exited with an error.
+    #[error("cargo metadata failed for {manifest}:\n{stderr}")]
+    CargoMetadataFailed {
+        /// The manifest it was run on.
+        manifest: PathBuf,
+        /// Its standard error, unchanged.
+        stderr: String,
+    },
+    /// `cargo metadata` printed something that is not JSON.
+    #[error("cargo metadata output is not JSON: {0}")]
+    MetadataNotJson(#[source] serde_json::Error),
+    /// A required field is absent from the metadata.
+    #[error("cargo metadata: missing {expected} field `{field}`")]
+    MissingField {
+        /// The field name.
+        field: String,
+        /// The JSON type it must have.
+        expected: &'static str,
+    },
+    /// A field has the wrong JSON type.
+    #[error("cargo metadata: field `{field}` is not a {expected}: {found}")]
+    WrongFieldType {
+        /// The field name.
+        field: String,
+        /// The JSON type it must have.
+        expected: &'static str,
+        /// The value found, as JSON.
+        found: String,
+    },
+    /// The workspace has no members, so every rule would pass vacuously.
+    #[error("no workspace members found: nothing to check")]
+    NoMembers,
+    /// A member id appears twice in `workspace_members`.
+    #[error("cargo metadata: workspace member `{0}` is listed twice")]
+    DuplicateMemberId(String),
+    /// A member id has no package entry, or more than one.
+    #[error("cargo metadata: workspace member `{0}` does not have exactly one package entry")]
+    MemberPackageCount(String),
+    /// Two members share a package name.
+    #[error("cargo metadata: two workspace members are named `{0}`")]
+    DuplicateMemberName(String),
+    /// A manifest path without a parent directory.
+    #[error("cargo metadata: manifest path {0} has no parent directory")]
+    BadManifestPath(PathBuf),
+    /// A member without targets, so nothing of it would be scanned.
+    #[error("{crate_name}: cargo metadata lists no targets")]
+    NoTargets {
+        /// The member.
+        crate_name: String,
+    },
+    /// A member directory without Rust files, so the source checks would
+    /// pass vacuously.
+    #[error(
+        "{crate_name}: no Rust files found under {}: the source checks would pass vacuously",
+        directory.display()
+    )]
+    NoRustFiles {
+        /// The member.
+        crate_name: String,
+        /// Its directory.
+        directory: PathBuf,
+    },
+    /// A file or directory the guard must read cannot be read.
+    #[error("cannot {action} {}: {source}", path.display())]
+    Io {
+        /// What the guard was doing.
+        action: FileAction,
+        /// The file or directory.
+        path: PathBuf,
+        /// The operating system error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// `Cargo.lock` is not in the format the guard reads.
+    #[error("{}:{line}: malformed Cargo.lock: {reason}", path.display())]
+    MalformedLock {
+        /// The lock file.
+        path: PathBuf,
+        /// 1-based line.
+        line: usize,
+        /// What is wrong.
+        reason: String,
+    },
+    /// A member is not a source-less package of `Cargo.lock`, so the lock
+    /// does not describe this workspace.
+    #[error(
+        "Cargo.lock does not list workspace member {crate_name} {version} as a local package: the lock is stale (any `--locked` cargo command shows why)"
+    )]
+    MemberNotInLock {
+        /// The member.
+        crate_name: String,
+        /// Its version.
+        version: String,
+    },
+}
+
+impl Error {
+    /// An [`Error::Io`] for `path`.
+    pub(crate) fn io(action: FileAction, path: impl Into<PathBuf>, source: std::io::Error) -> Self {
+        Error::Io {
+            action,
+            path: path.into(),
+            source,
+        }
+    }
+}

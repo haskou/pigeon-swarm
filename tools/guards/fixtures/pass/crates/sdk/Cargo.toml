@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-sdk"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+pigeon-core = { path = "../core" }
+pigeon-crypto = { path = "../crypto" }
+pigeon-proto = { path = "../proto" }
+pigeon-store = { path = "../store" }
+pigeon-net = { path = "../net" }
+pigeon-platform = { path = "../platform" }

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (CR-PS011-r2 probe): `#[path]` into node_modules/, a
+# directory the walk skips; the module tree must still reach the file.
+[workspace]
+resolver = "3"
+members = [
+    "crates/sdk",
+]

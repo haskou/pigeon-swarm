@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: ADR 0004 edge crypto -> platform (locked-allocation port, ADR 0001 rule 11) is allowed.
+[workspace]
+resolver = "3"
+members = [
+    "crates/proto",
+    "crates/platform",
+    "crates/crypto",
+]

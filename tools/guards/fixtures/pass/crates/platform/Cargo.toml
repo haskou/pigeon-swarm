@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-platform"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+# Only pigeon-platform may have target-specific dependencies.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (CR-PS011-r2 #5), KNOWN LIMITATION: the build script
+# assembles the probe name and the rustc-cfg directive at run time, which a
+# lexical scan cannot see (tools/guards/src/cfgscan.rs, "Known limitations").
+# The test pins that the guard passes it, so a fix must update the test.
+[workspace]
+resolver = "3"
+members = [
+    "crates/net",
+]

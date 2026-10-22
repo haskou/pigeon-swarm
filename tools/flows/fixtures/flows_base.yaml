@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Fixture: skeleton (M0) and F01 (M1) have tests; everything else is pending.
+
+milestones: [M0, M1, M2, M3, M4, M5]
+closed: []
+
+flows:
+  - id: skeleton
+    title: "Skeleton: two CLIs exchange an E2EE payload through a mailbox, with a canary"
+    milestone: M0
+    card: PS-016
+    test: skeleton_two_cli_roundtrip
+  - id: F01
+    title: "Create an identity on a node that allows it"
+    milestone: M1
+    card: PS-022
+    test: f01_create_identity
+  - id: F02
+    title: "A node refuses to create the identity; it is created on another node and then enters the first one"
+    milestone: M2
+    card: PS-034
+    test: pending
+  - id: F03
+    title: "Enter another node of the same network and see the same state"
+    milestone: M2
+    card: PS-034
+    test: pending
+  - id: F04
+    title: "Unlock with password + factor; a wrong factor fails"
+    milestone: M1
+    card: PS-023
+    test: pending
+  - id: F05
+    title: "Change the local password"
+    milestone: M1
+    card: PS-023
+    test: pending
+  - id: F06
+    title: "Link a device by QR with confirmation of the safety number"
+    milestone: M1
+    card: PS-024
+    test: pending
+  - id: F07
+    title: "Revoke a device; contacts stop accepting it"
+    milestone: M1
+    card: PS-025
+    test: pending
+  - id: F08
+    title: "Recover with the seed on a new device, including the account history"
+    milestone: M1
+    card: PS-026
+    test: pending
+  - id: F09
+    title: "Verify the fingerprint; a change of a verified identity blocks sending"
+    milestone: M1
+    card: PS-027
+    test: pending
+  - id: F10
+    title: "Claim a node with the first-start code"
+    milestone: M3
+    card: PS-040
+    test: pending
+  - id: F11
+    title: "Configure the node from the UI; a value locked by the file cannot be changed"
+    milestone: M3
+    card: PS-040
+    test: pending
+  - id: F12
+    title: "A node joins and leaves the public network"
+    milestone: M3
+    card: PS-041
+    test: pending
+  - id: F13
+    title: "Create a private network"
+    milestone: M3
+    card: PS-043
+    test: pending
+  - id: F14
+    title: "A node requests to join a private network and is approved by threshold"
+    milestone: M3
+    card: PS-043
+    test: pending
+  - id: F15
+    title: "Add and remove administrators with quorum; an operation without quorum is rejected"
+    milestone: M3
+    card: PS-044
+    test: pending
+  - id: F16
+    title: "Expel a node and rotate the key; the expelled node cannot get back in"
+    milestone: M3
+    card: PS-044
+    test: pending
+  - id: F17
+    title: "An identity enters a private network according to its policy"
+    milestone: M3
+    card: PS-043
+    test: pending
+  - id: F18
+    title: "A client sees only the node ∩ identity intersection, with a notice of the unavailable networks"
+    milestone: M2
+    card: PS-035
+    test: pending
+  - id: F19
+    title: "Propagation between networks by the client"
+    milestone: M2
+    card: PS-036
+    test: pending
+  - id: F20
+    title: "Propagation by bridge node; with the bridge disabled, nothing propagates"
+    milestone: M2
+    card: PS-036
+    test: pending
+  - id: F21
+    title: "Quota full: explicit rejection and retry on another node"
+    milestone: M2
+    card: PS-033
+    test: pending
+  - id: F22
+    title: "A swarm node goes down and the swarm repairs itself"
+    milestone: M2
+    card: PS-032
+    test: pending
+  - id: F23
+    title: "A Node.js bot creates its identity, connects and receives events"
+    milestone: M4
+    card: PS-055
+    test: pending
+  - id: F24
+    title: "The web serves the same UI: smoke test of flows F01 and F06"
+    milestone: M4
+    card: PS-056
+    test: pending
+  - id: F25
+    title: "A large file (≥100 MB) is uploaded, replicated and downloaded from another node over the data plane; the relay counters confirm it did not go through the relay"
+    milestone: M2
+    card: PS-031
+    test: pending
+  - id: F26
+    title: "A new node joins with only the addresses of an invitation (no public DHT, no mDNS); after a restart, it reconnects with only its peer cache"
+    milestone: M2
+    card: PS-030
+    test: pending
+  - id: F27
+    title: "The nodes of a private network find each other through the derived rendezvous point; a node without the secret cannot enumerate them"
+    milestone: M2
+    card: PS-030
+    test: pending
+  - id: F28
+    title: "The network switches from full replication to k copies as it grows, and back as it shrinks, without losing data (T reduced in the test configuration)"
+    milestone: M2
+    card: PS-032
+    test: pending

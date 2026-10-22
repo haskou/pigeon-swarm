@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Architecture guards for spec §2.2, checked in CI (`just guards`).
+//!
+//! Reads `cargo metadata --no-deps` and `Cargo.lock` for one workspace and
+//! reports:
+//! - [`Rule::Direction`]: an internal edge not in [`rules::ALLOWED_EDGES`];
+//! - [`Rule::PathDep`]: a direct path dependency on a crate that is not a
+//!   workspace member (product crates must never import spike code or local
+//!   helpers);
+//! - [`Rule::LocalPackage`]: a package of the resolved graph without a
+//!   source (a local crate) that is not a workspace member. This closes
+//!   `[patch]`/`[replace]` with `path` entries, in `Cargo.toml` or in a
+//!   cargo config file, which `cargo metadata --no-deps` does not show: a
+//!   patched `serde` pointing at `helpers/serde` would otherwise launder
+//!   crypto or platform code past every other rule. The choice (rather than
+//!   rejecting path entries in the root manifest) covers every way cargo
+//!   has to substitute local code, since all of them end up as a
+//!   source-less package in the lock. Git and registry substitutes keep a
+//!   source and are limited by cargo-deny's `[sources]` (`deny.toml`);
+//! - [`Rule::Crypto`]: a direct dependency on a cryptographic library from
+//!   any crate other than `pigeon-crypto`;
+//! - [`Rule::PlatformCfg`]: in every member except `pigeon-platform`, a
+//!   platform `cfg` in its Rust sources, a target-specific dependency in its
+//!   manifest, or a build script that reads the target platform or emits
+//!   `rustc-cfg`;
+//! - [`Rule::CryptoRand`]: `pigeon-crypto` names `rand` other than 0.9
+//!   (ADR 0001 rule 9, amendment A3), in any dependency kind;
+//! - [`Rule::SecurityRandom`]: outside `pigeon-crypto`, non-test code that
+//!   draws from `ThreadRng` (`rand::rng()`, `rand::random()`, `ThreadRng`,
+//!   …) without an allow comment stating the value has no security role
+//!   (ADR 0001 rule 9; see [`randscan`]);
+//! - [`Rule::SourceScope`]: a file the crate compiles or includes that lies
+//!   outside the crate directory or does not exist, a reference the guard
+//!   cannot resolve, an `include*` builtin named without `!` (renamed or
+//!   re-exported), or a symbolic link (not followed); see [`scope`] for how
+//!   the module tree is followed;
+//! - [`Rule::Membership`]: a workspace member the rules do not know, or (with
+//!   `require_all_members`) a known crate missing from the workspace.
+//!
+//! Only workspace members are scanned: `--no-deps` lists exactly those, so
+//! spikes and `tools/` (excluded from the root workspace) are never read.
+//! Every dependency kind (normal, build, dev) and every target counts.
+//! `Cargo.lock` is taken as current: every other `just ci` step runs cargo
+//! with `--locked`, which fails when the lock does not match the manifests,
+//! and the guard fails when a member is missing from it. See [`cfgscan`]
+//! and [`srcscan`] for what a lexical scan cannot see (in particular, a
+//! macro from a dependency can emit `#[path]` or `include!` that the guard
+//! never reads, because it reads only the crate's own sources and does not
+//! expand macros); `paths` overrides in a cargo config
+//! file keep the registry source in the lock, so they are not seen either
+//! (a new top-level `.cargo/` fails `just reuse`'s scope check first).
+
+pub mod cfgscan;
+pub mod error;
+pub mod lexer;
+pub mod lockfile;
+pub mod randscan;
+pub mod report;
+pub mod rules;
+pub mod srcscan;
+pub mod testcode;
+
+mod deps;
+mod metadata;
+mod scope;
+
+pub use error::{Error, FileAction};
+pub use report::{Options, Report, Rule, Violation};
+
+use metadata::{Member, array_field, string_field};
+use serde_json::Value;
+use std::path::Path;
+
+/// Runs `cargo metadata --no-deps` for `manifest_path` and checks it.
+///
+/// # Errors
+/// If `cargo metadata` fails or its output is not as expected, or any
+/// reason of [`check_metadata`].
+pub fn check_workspace(manifest_path: &Path, options: &Options) -> Result<Report, Error> {
+    check_metadata(&metadata::cargo_metadata(manifest_path)?, options)
+}
+
+/// Checks already-parsed `cargo metadata --no-deps` output, reading the
+/// workspace's `Cargo.lock` and every member's sources from disk.
+///
+/// # Errors
+/// If the metadata is malformed (missing or mistyped fields, a member
+/// without a package entry, duplicate members), has no members, a member has
+/// no targets or no Rust file, `Cargo.lock` is missing, malformed or does
+/// not list a member, or a source file cannot be read.
+pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Error> {
+    let members = metadata::members(metadata)?;
+    let mut report = Report {
+        members: members
+            .iter()
+            .map(|member| member.name.to_owned())
+            .collect(),
+        ..Report::default()
+    };
+    report.members.sort();
+    if options.require_all_members {
+        check_all_members_present(&mut report);
+    }
+    let workspace_root = Path::new(string_field(metadata, "workspace_root")?);
+    report.locked_packages_checked =
+        deps::check_local_packages(workspace_root, &members, &mut report)?;
+    for member in &members {
+        check_member(member, &members, &mut report)?;
+    }
+    report.finish();
+    Ok(report)
+}
+
+fn check_all_members_present(report: &mut Report) {
+    for (name, _) in rules::ALLOWED_EDGES {
+        if !report.members.iter().any(|member| member == name) {
+            report.push(
+                Rule::Membership,
+                name,
+                "crate of spec §2.1 is not a workspace member".into(),
+            );
+        }
+    }
+}
+
+fn check_member(
+    member: &Member<'_>,
+    members: &[Member<'_>],
+    report: &mut Report,
+) -> Result<(), Error> {
+    if rules::allowed_deps(member.name).is_none() {
+        report.push(
+            Rule::Membership,
+            member.name,
+            "workspace member is not in the allowed graph (tools/guards/src/rules.rs)".into(),
+        );
+    }
+    let is_platform = member.name == rules::PLATFORM_CRATE;
+    for dependency in array_field(member.package, "dependencies")? {
+        report.deps_checked += 1;
+        deps::check_dependency(member, dependency, members, report)?;
+        if !is_platform {
+            deps::check_target_dependency(member.name, dependency, report)?;
+        }
+    }
+    let rand_names = if member.name == rules::CRYPTO_CRATE {
+        None
+    } else {
+        Some(deps::rand_crate_names(member)?)
+    };
+    let checks = scope::SourceChecks {
+        platform_cfg: !is_platform,
+        security_random: rand_names.as_deref(),
+    };
+    scope::scan_sources(member, checks, report)
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (SL-PS130 probe E1, E2, C4): a `#[cfg(test)]` that is
+# not on an item (generic parameter, inline const block, closure parameter,
+# match arm, enum variant) must not hide the normal code after it.
+[workspace]
+resolver = "3"
+members = [
+    "crates/node",
+]

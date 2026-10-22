@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (CR-PS011-r3 #2): `#[$attribute] mod leaked;` with
+# `declare!(path = "../../outside.rs")`. The guard saw a plain `mod leaked;`
+# (satisfied by the decoy src/leaked.rs); rustc reads crates/outside.rs.
+[workspace]
+resolver = "3"
+members = [
+    "crates/sdk",
+]

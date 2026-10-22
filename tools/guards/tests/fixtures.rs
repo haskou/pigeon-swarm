@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Each rule of spec §2.2 against a fixture workspace that breaks it, plus
+//! one that keeps every rule (so a pass is never vacuous). Bypasses found
+//! in review live in `tests/adversarial.rs`.
+
+mod common;
+
+use pigeon_guards::{Options, Report, Rule, check_workspace};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn manifest(fixture: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures")
+        .join(fixture)
+        .join("Cargo.toml")
+}
+
+fn run(fixture: &str, require_all_members: bool) -> Report {
+    check_workspace(
+        &manifest(fixture),
+        &Options {
+            require_all_members,
+        },
+    )
+    .unwrap_or_else(|e| panic!("guard could not run on {fixture}: {e}"))
+}
+
+/// `(rule, crate)` of every violation, and the violations as text.
+fn summary(report: &Report) -> (Vec<(Rule, &str)>, String) {
+    let pairs = report
+        .violations
+        .iter()
+        .map(|violation| (violation.rule, violation.crate_name.as_str()))
+        .collect();
+    let text = report
+        .violations
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    (pairs, text)
+}
+
+#[test]
+fn pass_fixture_keeps_every_rule() {
+    let report = run("pass", true);
+    let (_, text) = summary(&report);
+    assert!(
+        report.violations.is_empty(),
+        "unexpected violations:\n{text}"
+    );
+    assert_eq!(report.members.len(), 11);
+    assert!(report.deps_checked >= 26, "checked {}", report.deps_checked);
+    // One file per crate, plus proto's build.rs and `#[path]` module and
+    // platform's build.rs.
+    assert_eq!(report.files_scanned, 14);
+}
+
+#[test]
+fn direction_violation_fails() {
+    let report = run("bad-direction", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![
+            (Rule::Direction, "pigeon-crypto"),
+            (Rule::Direction, "pigeon-node")
+        ],
+        "{text}"
+    );
+    assert!(
+        text.contains("pigeon-crypto: depends on pigeon-core (normal)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("pigeon-node: depends on pigeon-sdk (dev)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn crypto_outside_crypto_crate_fails() {
+    let report = run("bad-crypto", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![
+            (Rule::Crypto, "pigeon-core"),
+            (Rule::Crypto, "pigeon-core"),
+            (Rule::Crypto, "pigeon-net"),
+            (Rule::Crypto, "pigeon-net")
+        ],
+        "{text}"
+    );
+    assert!(text.contains("library sha2 (normal)"), "{text}");
+    assert!(text.contains("library subtle (normal)"), "{text}");
+    assert!(
+        text.contains("library ed25519-dalek (as `dalek`)"),
+        "{text}"
+    );
+    assert!(text.contains("library libp2p-noise (normal)"), "{text}");
+}
+
+#[test]
+fn platform_cfg_outside_platform_fails() {
+    let report = run("bad-platform-cfg", false);
+    let (pairs, text) = summary(&report);
+    let expected: Vec<(Rule, &str)> = [("pigeon-client", 3), ("pigeon-net", 3), ("pigeon-sdk", 1)]
+        .iter()
+        .flat_map(|(crate_name, count)| {
+            std::iter::repeat_n((Rule::PlatformCfg, *crate_name), *count)
+        })
+        .collect();
+    assert_eq!(pairs, expected, "{text}");
+    for needle in [
+        // apps/client: source and manifest.
+        "pigeon-client: src/main.rs:4: platform cfg `#[cfg(target_os = \"macos\")]`",
+        "pigeon-client: src/main.rs:8: platform cfg `if cfg!(windows) {`",
+        "pigeon-client: Cargo.toml: target-specific dependency winapi (normal) under [target.'cfg(windows)']",
+        // Any other member: library source, manifest, build script.
+        "pigeon-sdk: src/lib.rs:4: platform cfg `#[cfg(unix)]`",
+        "pigeon-net: Cargo.toml: target-specific dependency nix (normal) under [target.'cfg(target_os = \"linux\")']",
+        "pigeon-net: build.rs:5: build-time platform probe `let os = std::env::var(\"CARGO_CFG_TARGET_OS\")",
+        "pigeon-net: build.rs:7: build-time platform probe `println!(\"cargo::rustc-cfg=linux_like\");`",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // pigeon-platform holds the same constructs and is exempt.
+    assert!(!text.contains("] pigeon-platform:"), "{text}");
+}
+
+#[test]
+fn require_all_members_flags_missing_crates() {
+    let report = run("bad-platform-cfg", true);
+    let missing = report
+        .violations
+        .iter()
+        .filter(|violation| violation.rule == Rule::Membership)
+        .count();
+    assert_eq!(missing, 7, "11 crates of spec §2.1, fixture has 4");
+}
+
+#[test]
+fn path_dependency_outside_workspace_fails() {
+    let report = run("bad-path-dep", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![
+            (Rule::Direction, "pigeon-sdk"),
+            (Rule::PathDep, "pigeon-core"),
+            (Rule::PathDep, "pigeon-sdk"),
+            (Rule::LocalPackage, "hash-helper"),
+            (Rule::LocalPackage, "pigeon-spike-s1")
+        ],
+        "{text}"
+    );
+    assert!(
+        text.contains("pigeon-core: path dependency on hash-helper (normal)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("pigeon-sdk: path dependency on pigeon-spike-s1 (dev)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("hash-helper: Cargo.lock:11: local package hash-helper 0.0.0 (no source)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn sources_outside_crate_dir_fail() {
+    let report = run("bad-sources", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![
+            (Rule::PlatformCfg, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-cli"),
+            (Rule::SourceScope, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk")
+        ],
+        "{text}"
+    );
+    for needle in [
+        "pigeon-sdk: src/.gen/hidden.rs:4: platform cfg `#[cfg(windows)]`",
+        "pigeon-cli: target `pigeon` (bin) has its source",
+        "pigeon-sdk: src/lib.rs:4: #[path] mod pulls in \"../../../outside/escape.rs\", outside",
+        "pigeon-sdk: src/lib.rs:7: include! pulls in \"../../../outside/inc.rs\", outside",
+        "pigeon-sdk: src/lib.rs:9: include_str! pulls in \"../../../outside/data.txt\", outside",
+        "pigeon-sdk: src/lib.rs:13: include!: inside a `macro_rules!` body",
+        "pigeon-sdk: src/lib.rs:24: include_str! pulls in \"$CARGO_MANIFEST_DIR/../../outside/data.txt\", outside",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // The outside file holds `#[cfg(unix)]`: reported as out of scope, not scanned.
+    assert!(!text.contains("escape.rs:"), "{text}");
+}
+
+#[test]
+fn crypto_naming_rand_0_10_fails() {
+    let report = run("bad-crypto-rand", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![(Rule::CryptoRand, "pigeon-crypto"); 3],
+        "{text}"
+    );
+    for needle in [
+        // `rand = "0.10"`.
+        "pigeon-crypto: Cargo.toml: depends on rand `^0.10` (normal)",
+        // `rand = { workspace = true }` with the workspace `rand` at 0.10.
+        "pigeon-crypto: Cargo.toml: depends on rand `^0.10.3` (build)",
+        // `rand10 = { package = "rand", version = "0.10.3" }`.
+        "pigeon-crypto: Cargo.toml: depends on rand `^0.10.3` as `rand10` (dev)",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // pigeon-node uses the same workspace `rand` 0.10, which ADR 0001 rule 9
+    // allows outside pigeon-crypto.
+    assert!(!text.contains("pigeon-node"), "{text}");
+}
+
+#[test]
+fn thread_rng_randomness_outside_crypto_fails() {
+    let report = run("bad-security-random", false);
+    let (pairs, text) = summary(&report);
+    let expected: Vec<(Rule, &str)> = [("pigeon-net", 2), ("pigeon-node", 9)]
+        .iter()
+        .flat_map(|(crate_name, count)| {
+            std::iter::repeat_n((Rule::SecurityRandom, *crate_name), *count)
+        })
+        .collect();
+    assert_eq!(pairs, expected, "{text}");
+    for needle in [
+        "pigeon-node: src/lib.rs:4: `ThreadRng` draws from `ThreadRng`",
+        "pigeon-node: src/lib.rs:7: `rand::random` draws from `ThreadRng`",
+        "pigeon-node: src/lib.rs:10: `ThreadRng` draws from `ThreadRng`",
+        "pigeon-node: src/lib.rs:11: `rand::rng` draws from `ThreadRng`",
+        "pigeon-node: src/lib.rs:15: `thread_rng` draws from `ThreadRng`",
+        "pigeon-node: src/lib.rs:18: alias `as r` in a `use` from rand",
+        "pigeon-node: src/lib.rs:25: allow(non-security-random) comment without a reason",
+        "pigeon-node: src/lib.rs:26: `rand::random` draws from `ThreadRng`",
+        "pigeon-node: src/lib.rs:34: allow(non-security-random) comment with no `ThreadRng` use",
+        // A manifest rename of rand is followed, and a glob import refused.
+        "pigeon-net: src/lib.rs:5: `r10::random` draws from `ThreadRng`",
+        "pigeon-net: src/lib.rs:8: glob `use` from rand",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // The allowed use (line 31), `#[cfg(test)]` code, `src/tests.rs`,
+    // `tests/` and pigeon-crypto are not reported.
+    for absent in [
+        "src/lib.rs:31:",
+        "src/lib.rs:48:",
+        "tests.rs",
+        "integration.rs",
+        "] pigeon-crypto:",
+    ] {
+        assert!(!text.contains(absent), "`{absent}` reported:\n{text}");
+    }
+}
+
+/// What the `pigeon-guards` binary must do on one fixture workspace.
+struct BinaryExpectation {
+    /// Directory name under `fixtures/`.
+    fixture: &'static str,
+    /// Expected exit code: 0 pass, 1 violations (`src/main.rs`).
+    exit_code: i32,
+    /// The rule that must appear in the report of a failing run, as its
+    /// `[rule]` tag; `None` for a passing run.
+    rule: Option<&'static str>,
+}
+
+const fn passes(fixture: &'static str) -> BinaryExpectation {
+    BinaryExpectation {
+        fixture,
+        exit_code: 0,
+        rule: None,
+    }
+}
+
+const fn fails_with(fixture: &'static str, rule: &'static str) -> BinaryExpectation {
+    BinaryExpectation {
+        fixture,
+        exit_code: 1,
+        rule: Some(rule),
+    }
+}
+
+/// Every workspace fixture directly under `fixtures/`. A new directory
+/// needs a row here; [`every_fixture_directory_has_a_binary_expectation`]
+/// fails until it has one. This is the only exit-code table: `tests/edges.rs`
+/// checks the `edge-*` fixtures through the library, not the binary.
+const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
+    passes("pass"),
+    passes("edge-crypto-platform"),
+    passes("edge-node-platform"),
+    fails_with("bad-direction", "direction"),
+    fails_with("bad-platform-edges", "direction"),
+    fails_with("bad-crypto", "crypto"),
+    fails_with("bad-platform-cfg", "platform-cfg"),
+    fails_with("bad-path-dep", "path-dep"),
+    fails_with("bad-sources", "source-scope"),
+    fails_with("bad-crypto-rand", "crypto-rand"),
+    fails_with("bad-security-random", "security-random"),
+];
+
+/// Directories of `fixtures/` that are not workspaces themselves but hold
+/// more of them; `tests/adversarial.rs` runs the ones inside.
+const FIXTURE_CONTAINERS: &[&str] = &["adversarial"];
+
+fn fixtures_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
+}
+
+/// The names `fixtures/` is expected to hold: the table plus the containers.
+fn expected_fixture_names() -> BTreeSet<String> {
+    let table = common::unique_names(
+        "BINARY_EXPECTATIONS",
+        BINARY_EXPECTATIONS.iter().map(|row| row.fixture),
+    );
+    let containers = common::unique_names("FIXTURE_CONTAINERS", FIXTURE_CONTAINERS.iter().copied());
+    let both: Vec<&str> = table
+        .intersection(&containers)
+        .map(String::as_str)
+        .collect();
+    assert!(
+        both.is_empty(),
+        "both a workspace and a container: {both:?}"
+    );
+    table.union(&containers).cloned().collect()
+}
+
+#[test]
+fn every_fixture_directory_has_a_binary_expectation() {
+    let on_disk = common::directory_names(&fixtures_root());
+    if let Err(problem) = common::compare_in_both_directions(
+        "BINARY_EXPECTATIONS",
+        &on_disk,
+        &expected_fixture_names(),
+    ) {
+        panic!("{problem}");
+    }
+}
+
+#[test]
+fn fixture_containers_are_not_workspaces() {
+    for container in FIXTURE_CONTAINERS {
+        let manifest = fixtures_root().join(container).join("Cargo.toml");
+        assert!(
+            !manifest.exists(),
+            "{container} holds a Cargo.toml: move it to BINARY_EXPECTATIONS"
+        );
+    }
+}
+
+#[test]
+fn a_fixture_missing_from_the_table_is_named_in_the_failure() {
+    let on_disk: BTreeSet<String> = ["pass", "bad-new"].map(str::to_owned).into();
+    let listed: BTreeSet<String> = ["pass"].map(str::to_owned).into();
+    let message = common::compare_in_both_directions("TABLE", &on_disk, &listed)
+        .expect_err("an unlisted fixture must fail");
+    assert_eq!(message, "fixture directories missing from TABLE: bad-new");
+}
+
+#[test]
+fn a_table_entry_missing_on_disk_is_named_in_the_failure() {
+    let on_disk: BTreeSet<String> = ["pass"].map(str::to_owned).into();
+    let listed: BTreeSet<String> = ["pass", "bad-gone"].map(str::to_owned).into();
+    let message = common::compare_in_both_directions("TABLE", &on_disk, &listed)
+        .expect_err("a listed fixture without a directory must fail");
+    assert_eq!(
+        message,
+        "entries of TABLE with no fixture directory: bad-gone"
+    );
+}
+
+#[test]
+fn both_directions_are_reported_together() {
+    let on_disk: BTreeSet<String> = ["a", "b"].map(str::to_owned).into();
+    let listed: BTreeSet<String> = ["b", "c"].map(str::to_owned).into();
+    let message = common::compare_in_both_directions("TABLE", &on_disk, &listed)
+        .expect_err("both differences must fail");
+    assert!(message.contains("missing from TABLE: a"), "{message}");
+    assert!(message.contains("no fixture directory: c"), "{message}");
+}
+
+#[test]
+fn identical_lists_compare_equal() {
+    let names: BTreeSet<String> = ["a", "b"].map(str::to_owned).into();
+    assert_eq!(
+        common::compare_in_both_directions("TABLE", &names, &names),
+        Ok(())
+    );
+}
+
+#[test]
+fn binary_exit_codes() {
+    let bin = env!("CARGO_BIN_EXE_pigeon-guards");
+    for expectation in BINARY_EXPECTATIONS {
+        let output = Command::new(bin)
+            .arg("--manifest-path")
+            .arg(manifest(expectation.fixture))
+            .output()
+            .expect("run pigeon-guards");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(expectation.exit_code),
+            "{}:\n{stderr}",
+            expectation.fixture
+        );
+        if let Some(rule) = expectation.rule {
+            assert!(
+                stderr.contains(&format!("guards: [{rule}] ")),
+                "{}: no [{rule}] violation reported:\n{stderr}",
+                expectation.fixture
+            );
+        }
+    }
+}
+
+#[test]
+fn binary_exits_with_two_when_the_check_cannot_run() {
+    let fixture = "does-not-exist";
+    assert!(
+        !fixtures_root().join(fixture).exists(),
+        "{fixture} must stay absent for this test to mean anything"
+    );
+    let status = Command::new(env!("CARGO_BIN_EXE_pigeon-guards"))
+        .arg("--manifest-path")
+        .arg(manifest(fixture))
+        .output()
+        .expect("run pigeon-guards")
+        .status;
+    assert_eq!(status.code(), Some(2));
+}

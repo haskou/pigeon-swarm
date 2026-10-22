@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: platform cfg outside pigeon-platform (sources, manifests,
+# build script); pigeon-platform itself holds the same constructs and passes.
+[workspace]
+resolver = "3"
+members = [
+    "crates/platform",
+    "crates/net",
+    "crates/sdk",
+    "apps/client",
+]

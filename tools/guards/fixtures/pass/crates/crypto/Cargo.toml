@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-crypto"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+pigeon-proto = { path = "../proto" }
+sha2 = "0.10"
+hkdf = "0.12"
+# ADR 0001 rule 9: rand 0.9 only, under the workspace key `rand09`.
+rand09 = { package = "rand", version = "0.9.4" }
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.0.0" }

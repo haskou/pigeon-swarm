@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What a guard run reports: the rules, each violation, and the counts that
+//! prove the run looked at something.
+
+use std::fmt;
+
+/// Which rule a violation breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rule {
+    /// Internal dependency against spec §2.2.
+    Direction,
+    /// Path dependency on a crate outside the workspace.
+    PathDep,
+    /// A source-less package in `Cargo.lock` that is not a workspace member
+    /// (a local crate reached through a path dependency, `[patch]` or
+    /// `[replace]`).
+    LocalPackage,
+    /// Cryptographic library outside `pigeon-crypto`.
+    Crypto,
+    /// Platform `cfg` outside `pigeon-platform`.
+    PlatformCfg,
+    /// A compiled or included file outside the crate directory, one the
+    /// guard cannot locate, or one that does not exist.
+    SourceScope,
+    /// `pigeon-crypto` names a `rand` other than 0.9 (ADR 0001 rule 9).
+    CryptoRand,
+    /// Outside `pigeon-crypto`, non-test code draws from `ThreadRng`
+    /// (`rand::rng()`, `rand::random()`, `ThreadRng`, …) without a comment
+    /// stating the value has no security role, or such a comment is
+    /// malformed or unused (ADR 0001 rule 9).
+    SecurityRandom,
+    /// Unknown or missing workspace member.
+    Membership,
+}
+
+impl fmt::Display for Rule {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Rule::Direction => "direction",
+            Rule::PathDep => "path-dep",
+            Rule::LocalPackage => "local-package",
+            Rule::Crypto => "crypto",
+            Rule::PlatformCfg => "platform-cfg",
+            Rule::SourceScope => "source-scope",
+            Rule::CryptoRand => "crypto-rand",
+            Rule::SecurityRandom => "security-random",
+            Rule::Membership => "membership",
+        })
+    }
+}
+
+/// One broken rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Violation {
+    /// The rule.
+    pub rule: Rule,
+    /// The crate that breaks it: a workspace member, or for
+    /// [`Rule::LocalPackage`] the local package of `Cargo.lock`.
+    pub crate_name: String,
+    /// What exactly is wrong.
+    pub detail: String,
+}
+
+impl fmt::Display for Violation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "[{}] {}: {}",
+            self.rule, self.crate_name, self.detail
+        )
+    }
+}
+
+/// Options for [`crate::check_workspace`].
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Fail when a crate of [`crate::rules::ALLOWED_EDGES`] is not a member
+    /// (used for the real workspace; fixtures hold only the crates they
+    /// need).
+    pub require_all_members: bool,
+}
+
+/// What a run looked at, so a pass is never vacuous.
+#[derive(Debug, Clone, Default)]
+pub struct Report {
+    /// Workspace members checked, sorted.
+    pub members: Vec<String>,
+    /// Direct dependencies checked (all members, all kinds).
+    pub deps_checked: usize,
+    /// Packages of `Cargo.lock` checked.
+    pub locked_packages_checked: usize,
+    /// Distinct Rust files scanned, over all members.
+    pub files_scanned: usize,
+    /// Everything that failed, sorted, without duplicates.
+    pub violations: Vec<Violation>,
+}
+
+impl Report {
+    /// Records a violation of `rule` by `crate_name`.
+    pub(crate) fn push(&mut self, rule: Rule, crate_name: &str, detail: String) {
+        self.violations.push(Violation {
+            rule,
+            crate_name: crate_name.to_owned(),
+            detail,
+        });
+    }
+
+    /// Sorts the violations and drops exact duplicates (a file reached
+    /// twice reports its problems once).
+    pub(crate) fn finish(&mut self) {
+        self.violations.sort_by(|a, b| {
+            (a.rule, &a.crate_name, &a.detail).cmp(&(b.rule, &b.crate_name, &b.detail))
+        });
+        self.violations.dedup();
+    }
+}

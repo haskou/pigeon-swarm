@@ -1,0 +1,150 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# ./dev <cmd...>  — run any command inside the pinned Pigeon Swarm toolchain
+# container. Nothing is installed on the host. See docs/dev.md.
+#
+#   ./dev cargo build --locked      ./dev just ci       ./dev bash
+#   ./dev @help | @build | @image | @clean [--volumes | --all]
+set -eu
+
+# --- locate the repo root (resolve symlinks to this script) -----------------
+src="$0"
+while [ -h "$src" ]; do
+  d=$(cd "$(dirname "$src")" && pwd -P)
+  src=$(readlink "$src")
+  case "$src" in /*) ;; *) src="$d/$src" ;; esac
+done
+ROOT=$(cd "$(dirname "$src")" && pwd -P)
+CTX="$ROOT/tools/dev"
+
+# --- names (override with env for tests) ------------------------------------
+IMAGE_REPO="${DEV_IMAGE_REPO:-pigeon-dev}"
+VOL_REGISTRY="${DEV_VOL_REGISTRY:-pigeon-cargo-registry}"
+VOL_GIT="${DEV_VOL_GIT:-pigeon-cargo-git}"
+VOL_TARGET="${DEV_VOL_TARGET:-pigeon-target}"
+PLATFORM="${DEV_PLATFORM:-}"   # e.g. linux/amd64 to force amd64 under emulation
+
+die() { echo "dev: $*" >&2; exit 1; }
+command -v docker >/dev/null 2>&1 || die "docker not found in PATH"
+
+# --- image tag = hash of everything that goes into the image ----------------
+hash_cmd() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi
+}
+HASH=$(cat "$CTX/Dockerfile" "$CTX/entrypoint.sh" | hash_cmd | cut -c1-12)
+TAG="$HASH"
+[ -n "$PLATFORM" ] && TAG="$HASH-$(echo "$PLATFORM" | tr '/:' '--')"
+IMAGE="$IMAGE_REPO:$TAG"
+
+build_image() {
+  echo "dev: building $IMAGE (first time takes several minutes) ..." >&2
+  if [ -n "$PLATFORM" ]; then
+    docker build --platform "$PLATFORM" -t "$IMAGE" "$CTX" >&2
+  else
+    docker build -t "$IMAGE" "$CTX" >&2
+  fi
+}
+
+ensure_image() {
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build_image
+}
+
+# --- built-in subcommands (prefixed with @ so they never clash) -------------
+if [ $# -eq 0 ]; then set -- @help; fi
+case "$1" in
+  @help|-h|--help)
+    cat <<USAGE
+usage: ./dev <command...>      run a command in the toolchain container (/w = repo)
+       ./dev @build            (re)build the image $IMAGE
+       ./dev @image            print the image tag for the current Dockerfile
+       ./dev @clean [--volumes | --all]
+                               remove the target volume ($VOL_TARGET);
+                               --volumes also removes the cargo registry/git volumes
+                               ($VOL_REGISTRY, $VOL_GIT) and touches no image;
+                               --all is --volumes plus old $IMAGE_REPO images
+                               (never the active $IMAGE)
+env:   CARGO_BUILD_JOBS=4         parallel rustc jobs (default 4; Docker VM RAM is small)
+       CARGO_PROFILE_DEV_DEBUG / CARGO_PROFILE_TEST_DEBUG
+                                  debuginfo level (default line-tables-only; saves RAM)
+       DEV_PLATFORM=linux/amd64   force a platform (default: host native)
+       DEV_SCRATCH=<host dir>     mount that dir read-only at /scratch (outside the repo)
+       DEV_DOCKER_ARGS="..."      extra 'docker run' args (e.g. -p 8080:8080)
+       DEV_VOL_TARGET / DEV_VOL_REGISTRY / DEV_VOL_GIT   volume names (see docs/dev.md)
+USAGE
+    exit 0 ;;
+  @image) echo "$IMAGE"; exit 0 ;;
+  @build) build_image; exit 0 ;;
+  @clean)
+    shift
+    WITH_VOLS=0; WITH_IMGS=0
+    for a in "$@"; do
+      case "$a" in
+        --volumes) WITH_VOLS=1 ;;
+        --all) WITH_VOLS=1; WITH_IMGS=1 ;;
+        *) die "@clean: unknown option '$a' (try ./dev @help)" ;;
+      esac
+    done
+    docker volume rm "$VOL_TARGET" >/dev/null 2>&1 && echo "removed volume $VOL_TARGET" || echo "volume $VOL_TARGET not present"
+    if [ "$WITH_VOLS" = 1 ]; then
+      for v in "$VOL_REGISTRY" "$VOL_GIT"; do
+        docker volume rm "$v" >/dev/null 2>&1 && echo "removed volume $v" || echo "volume $v not present or in use"
+      done
+    fi
+    if [ "$WITH_IMGS" = 1 ]; then
+      for i in $(docker images --format '{{.Repository}}:{{.Tag}}' "$IMAGE_REPO"); do
+        [ "$i" = "$IMAGE" ] || { docker rmi "$i" >/dev/null 2>&1 && echo "removed image $i"; }
+      done
+      echo "kept active image $IMAGE"
+    fi
+    exit 0 ;;
+  @*) die "unknown built-in '$1' (try ./dev @help)" ;;
+esac
+
+# --- optional read-only probe directory (DEV_SCRATCH -> /scratch:ro) ---------
+SCRATCH_MOUNT=""
+if [ -n "${DEV_SCRATCH+set}" ]; then
+  # shellcheck source=tools/dev/scratch-mount.sh
+  . "$CTX/scratch-mount.sh"
+  SCRATCH_DIR=$(scratch_resolve "$DEV_SCRATCH" "$ROOT") || exit 1
+  SCRATCH_MOUNT="$SCRATCH_DIR:/scratch:ro"
+fi
+
+ensure_image
+
+# --- workdir: caller's subdirectory if inside the repo ----------------------
+CWD=$(pwd -P)
+case "$CWD" in
+  "$ROOT")   WORKDIR=/w ;;
+  "$ROOT"/*) WORKDIR="/w${CWD#"$ROOT"}" ;;
+  *)         WORKDIR=/w ;;
+esac
+
+# --- TTY only when interactive; stdin always open so pipes work -------------
+TTY_FLAGS="-i"
+if [ -t 0 ] && [ -t 1 ]; then TTY_FLAGS="-it"; fi
+
+# Optional passthrough of a few harmless variables (set only when defined).
+ENV_FLAGS=""
+for v in RUST_BACKTRACE RUST_LOG CARGO_TERM_COLOR; do
+  eval "val=\${$v+set}"
+  [ -n "$val" ] && ENV_FLAGS="$ENV_FLAGS -e $v"
+done
+
+PLAT_FLAGS=""
+[ -n "$PLATFORM" ] && PLAT_FLAGS="--platform $PLATFORM"
+
+# shellcheck disable=SC2086
+exec docker run --rm --security-opt no-new-privileges $TTY_FLAGS $PLAT_FLAGS $ENV_FLAGS \
+  -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
+  -e CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}" \
+  -e CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-line-tables-only}" \
+  -e DEV_UID="$(id -u)" -e DEV_GID="$(id -g)" \
+  -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/w \
+  -v "$ROOT":/w \
+  -v "$VOL_REGISTRY":/usr/local/cargo/registry \
+  -v "$VOL_GIT":/usr/local/cargo/git \
+  -v "$VOL_TARGET":/target \
+  ${SCRATCH_MOUNT:+-v "$SCRATCH_MOUNT"} \
+  -w "$WORKDIR" \
+  ${DEV_DOCKER_ARGS:-} \
+  "$IMAGE" "$@"

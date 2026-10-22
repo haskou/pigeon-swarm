@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Pigeon Swarm workspace — layout per spec §2.1, dependency rules per §2.2.
+# Package names carry a `pigeon-` prefix (a package named `core` would shadow
+# the `core` built-in crate); directory names follow the spec.
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/proto",
+    "crates/crypto",
+    "crates/store",
+    "crates/net",
+    "crates/core",
+    "crates/platform",
+    "crates/sdk",
+    "crates/sdk-node",
+    "crates/cli",
+    "crates/node",
+    "apps/client",
+]
+# Spikes are throwaway and never part of the product; the dev self-test crate
+# is the toolchain's own cache check.
+exclude = ["spikes", "tools"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99.1"
+license = "AGPL-3.0-only"
+publish = false
+
+# Internal crates, so members depend on each other with `{ workspace = true }`.
+# Declaring them here adds no dependency edge; edges must follow spec §2.2.
+[workspace.dependencies]
+pigeon-proto = { path = "crates/proto" }
+pigeon-crypto = { path = "crates/crypto" }
+pigeon-store = { path = "crates/store" }
+pigeon-net = { path = "crates/net" }
+pigeon-core = { path = "crates/core" }
+pigeon-platform = { path = "crates/platform" }
+pigeon-sdk = { path = "crates/sdk" }
+
+# External dependencies shared by several members (PS-015: node and proto;
+# PS-017: zeroize and rustix, plus serde, serde_json and trybuild as
+# dev-dependencies of crypto only).
+# libp2p is pinned to the version evaluated in spike S3.
+clap = { version = "4.6.7", features = ["derive", "env"] }
+# `js-sys` reads the browser clock in `pigeon-platform` on wasm32 only
+# (PS-115, ADR 0004 section 4); 0.3.85 is the version already in the lockfile.
+js-sys = "0.3.85"
+libp2p = { version = "=0.57.1", default-features = false, features = [
+    "tokio", "tcp", "quic", "noise", "yamux", "request-response", "identify",
+    "ping", "macros", "ed25519",
+] }
+prost = "0.14.4"
+prost-build = "0.14.4"
+rand = "0.10.3"
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+# `rustix` is the safe wrapper over `setrlimit` and `prctl` (platform crate,
+# process hardening); `process` is the only feature used.
+rustix = { version = "1.1.5", default-features = false, features = ["std", "process"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+trybuild = "1.0.122"
+zeroize = "1.9.1"
+
+# Cryptographic dependencies of `pigeon-crypto` only (PS-014; the architecture
+# guard rejects them in any other crate). ADR 0001 section 2.8 pins libsignal by
+# commit (tag v0.105.4, not by the tag, which can be moved) and rule 9 fixes
+# `hkdf`, `sha2` and `rand` 0.9 (the version libsignal's signatures use). The
+# `rand09` key renames the same `rand` package so it does not collide with the
+# `rand` 0.10 entry above, which crypto must never name (ADR 0001 rule 9).
+# `hmac` is a direct dependency only to switch on its `zeroize` feature for
+# `hkdf`'s inner state (rule 10); `async-trait` implements libsignal's
+# `#[async_trait(?Send)]` store traits.
+async-trait = "0.1.92"
+hkdf = "0.13.0"
+hmac = { version = "0.13.0", features = ["zeroize"] }
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
+rand09 = { package = "rand", version = "0.9.4" }
+sha2 = { version = "0.11.1", features = ["zeroize"] }
+
+[workspace.lints.rust]
+# `crypto` may relax this later only through an ADR.
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }

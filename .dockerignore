@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Build context of the node image (Dockerfile at the repo root): allow-list.
+# Everything is excluded, then only what `cargo build -p pigeon-node` needs
+# comes back in. Keeps secrets, the board, specs, spikes and build output out
+# of the image build.
+*
+!rust-toolchain.toml
+!Cargo.toml
+!Cargo.lock
+!crates/
+!apps/
+# Build output and editor/OS noise inside the allowed dirs.
+**/target
+**/.DS_Store
+**/*.pcap

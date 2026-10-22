@@ -1,0 +1,30 @@
+# app-studio
+.kw-review/
+.kw-work/
+planning/out/
+planning/board-state.json.tmp
+__pycache__/
+
+# Pigeon Swarm
+target/
+node_modules/
+!tools/guards/fixtures/**/node_modules/
+e2e/.cache/
+e2e/artifacts/
+.DS_Store
+.claude/settings.local.json
+
+# Studio material: stays on disk for the studio, never versioned (PS-150, docs/dev.md "Studio-only folders").
+.studio/
+.claude/
+planning/
+internal/
+spikes/
+/kw
+/kw.cmd
+/studio
+/studio.cmd
+tools/kanban/
+tools/studio/
+AGENTS.md
+CLAUDE.md

@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# `just ci` is what CI runs (spec §7.4). Run it through the toolchain
+# container: `./dev just ci`. Later cards add steps (fuzz, coverage, e2e, ...).
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# List recipes.
+default:
+    @just --list
+
+# Stages `just ci` runs, in spec §7.4 order. Adding a stage is one word here.
+ci_stages := "fmt clippy deny reuse guards flows doc test"
+
+# Unlike a dependency chain it keeps going after a red stage and streams every
+# stage's output (tools/dev/ci-stages.sh).
+# Everything CI checks; one PASS/FAIL line per stage, fails if any failed.
+ci:
+    CI_STAGE_CMD={{ quote(just_executable()) }} bash tools/dev/ci-stages.sh {{ ci_stages }}
+
+# Docker-free self-test of the `ci` stage runner, with planted-bug controls.
+ci-selftest:
+    bash tools/dev/ci-stages-selftest.sh
+    bash tools/dev/scratch-mount-selftest.sh
+
+# Rustdoc for the whole workspace, warnings are errors (broken or private intra-doc links).
+doc:
+    RUSTDOCFLAGS=-Dwarnings cargo doc --workspace --no-deps --locked
+
+# Formatting check (no rewrite).
+fmt:
+    cargo fmt --all --check
+
+# Lints, warnings are errors.
+clippy:
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+
+# Unit and integration tests; an empty workspace passes.
+test:
+    cargo nextest run --workspace --locked --no-tests=pass
+
+# Flow registry (spec section 7.4), no generated output in the tree, Markdown and HTML links resolve (site/ included), no Spanish left in docs, landing-page static checks.
+# Checkers' own tests first, so a broken checker cannot pass. Closed milestones
+# come from `closed:` in docs/flows.yaml (the board is not reachable from ./dev).
+flows:
+    python3 -B -m unittest discover -s tools/flows
+    python3 -B tools/flows/check_flows.py
+    python3 -B tools/flows/check_generated.py
+    python3 -B tools/flows/check_links.py
+    python3 -B tools/flows/check_language.py
+    python3 -B tools/flows/check_studio_paths.py
+    python3 -B site/check_site.py
+
+# Same flow-registry check with the live board: closed milestones are those whose
+# Gate card is Done. Run on the host (`just flows-board`, not through ./dev): the
+# board server is at http://127.0.0.1:4748. Without `just`:
+# `./kw list --json | python3 -B tools/flows/check_flows.py --kw-json -`
+flows-board:
+    ./kw list --json | python3 -B tools/flows/check_flows.py --kw-json -
+
+# Builds a clean clone (git ls-files --cached --others --exclude-standard, so ignored
+# and studio-only files are absent) in /tmp, runs `./dev just ci` there, removes it.
+# HOST ONLY: inside ./dev git cannot see the worktree and the script stops with a
+# message (tools/dev/clean-clone-ci.sh). Without just on the host: `bash tools/dev/clean-clone-ci.sh`.
+clean-clone-ci:
+    bash tools/dev/clean-clone-ci.sh
+
+# Multi-node e2e: build the node image, bring up nodes + DHT + tcpdump, check, collect the pcap, tear down.
+# Needs Docker: from the host run e2e/harness/run.sh, or through ./dev with the
+# opt-in passthrough (docs/dev.md, "Docker from ./dev").
+e2e:
+    e2e/harness/run.sh
+
+# Licences compatible with AGPL-3.0-only, advisories (RustSec, fetched
+# read-only), duplicate versions, sources. Policy: deny.toml, for the product
+# workspace and for the guard tool (its own workspace and lockfile).
+deny:
+    # Unmatched skips/git allowances are an error: stale exceptions must go.
+    cargo deny --locked check -D unmatched-skip -D unmatched-source
+    # The guard workspace has its own config without the product-only skips and
+    # git allowances (they would warn as unmatched there). Its [licenses]
+    # section must equal the root one: diff fails on drift.
+    diff <(sed -n '/^\[licenses\]/,/^\[bans\]/p' deny.toml | sed '$d') <(sed -n '/^\[licenses\]/,/^\[bans\]/p' tools/guards/deny.toml | sed '$d')
+    cargo deny --manifest-path tools/guards/Cargo.toml --config tools/guards/deny.toml --locked check -D unmatched-skip -D unmatched-source
+
+# REUSE 3.3 compliance of the repository minus studio tooling and build
+# output, with negative controls (see tools/guards/reuse-lint.sh).
+reuse:
+    bash tools/guards/reuse-lint.sh
+
+# Architecture rules of spec §2.2: the guard tool's own checks and fixture
+# tests first (so a broken guard cannot pass), then the real workspace.
+guards:
+    cargo fmt --manifest-path tools/guards/Cargo.toml --check
+    cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings
+    cargo nextest run --manifest-path tools/guards/Cargo.toml --locked
+    cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members

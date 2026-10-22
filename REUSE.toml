@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# REUSE 3.3 licensing information for files that do not carry it in a header.
+# Checked by `just reuse` (part of `just ci`, spec §7.4 step 4) over the whole
+# repository minus the exclusions in tools/guards/reuse-lint.sh.
+version = 1
+SPDX-PackageName = "Pigeon Swarm"
+
+# Studio material (internal/, spikes/, .studio/, planning/, ...) is not in git
+# and is excluded by tools/guards/reuse-lint.sh, so it needs no annotation.
+# Generated e2e output (e2e/artifacts/, e2e/.cache/) is not listed here: REUSE
+# has no exclusion key, so tools/guards/reuse-lint.sh leaves both out of the
+# copy it lints, and an e2e run cannot turn `just reuse` red.
+
+# Project code and build files: each states its licence in its own SPDX
+# header (handbook rule); this adds only the copyright line, so a new file
+# without a licence header still fails the lint.
+[[annotations]]
+path = [
+    "Cargo.toml",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+    "justfile",
+    "deny.toml",
+    "dev",
+    "Dockerfile",
+    ".dockerignore",
+    "crates/**",
+    "apps/**",
+    "e2e/**",
+    "site/**",
+    "tools/guards/**",
+    "tools/dev/**",
+    "tools/flows/**",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Pigeon Swarm contributors"
+
+# Project documentation (prose written before headers were required, and the
+# dev image's ignore file): copyright and licence.
+[[annotations]]
+path = ["README.md", "docs/**", "tools/dev/.dockerignore"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Pigeon Swarm contributors"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+# Project logo (the author's own work; binary, cannot carry a header).
+[[annotations]]
+path = ["docs/assets/logo.png"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Pigeon Swarm contributors"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+# Files that cannot carry a header: generated lockfiles, the licence text and
+# the repository's ignore file.
+# Last on purpose: when several annotations match, the last one wins.
+[[annotations]]
+path = [
+    "Cargo.lock",
+    "tools/guards/Cargo.lock",
+    "tools/dev/selftest/Cargo.lock",
+    "LICENSE",
+    ".gitignore",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Pigeon Swarm contributors"
+SPDX-License-Identifier = "AGPL-3.0-only"

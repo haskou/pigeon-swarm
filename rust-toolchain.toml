@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Must equal the Rust version of tools/dev/Dockerfile (RUSTUP_AUTO_INSTALL=0
+# there: a mismatch fails fast instead of downloading a toolchain).
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

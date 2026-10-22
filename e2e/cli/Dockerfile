@@ -1,0 +1,61 @@
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
+# SPDX-License-Identifier: AGPL-3.0-only
+# Pigeon Swarm CLI image for the e2e skeleton flow (PS-016). Same pinned bases
+# and build recipe as the node image (Dockerfile at the repo root); the build
+# context is the repo root, so run it from there:
+#
+#   docker build -f e2e/cli/Dockerfile -t pigeon-cli:e2e .
+#
+# e2e/harness/run.sh does exactly that. The image is for tests only: it is not
+# published and nothing in it is a product artifact.
+
+ARG RUST_IMAGE=rust:1.99.1-bookworm@sha256:48b7f435b8fc6378ce43b44f15e3a47fd8919b2825f835c39bd4bd3da50af5b8
+ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+
+FROM ${RUST_IMAGE} AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      protobuf-compiler \
+      clang libclang-dev lld cmake pkg-config \
+      golang-go perl \
+ && rm -rf /var/lib/apt/lists/*
+
+ARG CARGO_BUILD_JOBS=4
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
+    CARGO_TERM_COLOR=never \
+    RUSTUP_AUTO_INSTALL=0 \
+    RUSTFLAGS="--remap-path-prefix=/build=/src --remap-path-prefix=/usr/local/cargo=/cargo"
+
+WORKDIR /build
+COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
+COPY crates ./crates
+COPY apps ./apps
+
+# Own cache ids: the node image build and this one never share a target dir
+# lock, and each keeps its own warm dependency build.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-cli-registry \
+    --mount=type=cache,target=/usr/local/cargo/git,id=pigeon-cli-git \
+    --mount=type=cache,target=/build/target,id=pigeon-cli-target \
+    cargo build --locked --release -p pigeon-cli \
+ && install -D -m 0755 target/release/pigeon-cli /out/pigeon-cli
+
+# /share is the only writable place of the CLI container: the public contact
+# card goes there. Created here (no shell in the runtime stage) and owned by the
+# runtime uid, so a fresh named volume mounted on /share inherits the ownership.
+RUN install -d -m 0700 -o 65532 -g 65532 /out/share
+
+FROM ${RUNTIME_IMAGE} AS runtime
+
+LABEL org.opencontainers.image.title="pigeon-cli-e2e" \
+      org.opencontainers.image.description="Pigeon Swarm CLI, e2e test image" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
+COPY --from=builder /out/pigeon-cli /usr/local/bin/pigeon-cli
+COPY --from=builder --chown=65532:65532 /out/share /share
+
+USER 65532:65532
+WORKDIR /share
+VOLUME ["/share"]
+ENTRYPOINT ["/usr/local/bin/pigeon-cli"]

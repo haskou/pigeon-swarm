@@ -1,0 +1,436 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# Docker-free self-test of the e2e check functions (checks.sh), PS-013.
+# Every check must (a) pass a good input and (b) FAIL each silent-pass case:
+# empty input, root among several processes, extra mounts, etc.
+#
+#   e2e/harness/selftest.sh            exit 0 = all cases behave, 1 = a case is wrong
+#   e2e/harness/selftest.sh --control  planted-bug control: runs the SAME cases against
+#                                      the deliberately buggy matchers of checks-buggy.sh.
+#                                      Expected result: exit 1 (every planted bug was
+#                                      caught by at least one case). Exit 0 = nothing
+#                                      caught, exit 3 = some planted bug slipped through:
+#                                      both mean the cases are too weak. Exit 2 = setup.
+#
+# run.sh runs both first (normal must exit 0, control must exit exactly 1).
+# `just e2e` goes through run.sh; neither needs Docker.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+CONTROL=0
+case "${1:-}" in
+  "") ;;
+  --control) CONTROL=1 ;;
+  *) echo "usage: selftest.sh [--control]" >&2; exit 64 ;;
+esac
+# shellcheck source=checks.sh
+. "$HERE/checks.sh"
+# shellcheck source=canary.sh
+. "$HERE/canary.sh"
+if [ "$CONTROL" = 1 ]; then
+  # shellcheck source=checks-buggy.sh
+  . "$HERE/checks-buggy.sh" || { echo "selftest: cannot load checks-buggy.sh" >&2; exit 2; }
+  [ -n "${PLANTED:-}" ] || { echo "selftest: checks-buggy.sh defines no PLANTED groups" >&2; exit 2; }
+  for g in $PLANTED; do eval "WRONG_$g=0"; done
+fi
+
+PASSED=0
+BAD=0
+G=""
+USED=""
+# grp <name>: the cases below belong to this check function (a planted-bug group).
+grp() {
+  G=$1
+  USED="$USED $1"
+  if [ "$CONTROL" = 1 ]; then
+    case " $PLANTED " in *" $1 "*) ;; *) echo "selftest: group '$1' has no planted bug in checks-buggy.sh" >&2; exit 2 ;; esac
+  fi
+}
+# bad <message>: one wrong case; in control mode it is counted for its group.
+bad() {
+  BAD=$((BAD + 1))
+  if [ "$CONTROL" = 1 ]; then eval "WRONG_$G=\$((WRONG_$G + 1))"; else echo "selftest: FAIL $1" >&2; fi
+}
+# expect_ok <name> <cmd...> / expect_fail <name> <cmd...>
+expect_ok() {
+  n=$1; shift
+  if "$@"; then PASSED=$((PASSED + 1)); else bad "$n: expected pass, got fail"; fi
+}
+expect_fail() {
+  n=$1; shift
+  if "$@"; then bad "$n: expected fail, got pass (silent pass)"; else PASSED=$((PASSED + 1)); fi
+}
+nl='
+'
+
+grp user
+expect_ok   "user 65532:65532" ck_user_ok "65532:65532"
+expect_ok   "user 1000"        ck_user_ok "1000"
+expect_ok   "user 1000:1000"   ck_user_ok "1000:1000"
+expect_fail "user empty"       ck_user_ok ""
+expect_fail "user 0"           ck_user_ok "0"
+expect_fail "user 00"          ck_user_ok "00"
+expect_fail "user 0:0"         ck_user_ok "0:0"
+expect_fail "user 0:65532"     ck_user_ok "0:65532"
+expect_fail "user 65532:0"     ck_user_ok "65532:0"
+expect_fail "user 65532:00"    ck_user_ok "65532:00"
+expect_fail "user root"        ck_user_ok "root"
+expect_fail "user root:root"   ck_user_ok "root:root"
+expect_fail "user nonroot"     ck_user_ok "nonroot"
+expect_fail "user bare colon"  ck_user_ok ":65532"
+expect_fail "user trailing :"  ck_user_ok "65532:"
+expect_fail "user two colons"  ck_user_ok "65532:65532:65532"
+
+# ck_uids_ok (the reviewer's case: sort puts 0 first)
+grp uids
+expect_ok   "uids 65532"           ck_uids_ok "65532"
+expect_ok   "uids two non-root"    ck_uids_ok "65532 65533"
+expect_ok   "uids newline list"    ck_uids_ok "65532${nl}65533"
+expect_fail "uids empty"           ck_uids_ok ""
+expect_fail "uids blank"           ck_uids_ok "  "
+expect_fail "uids 0 only"          ck_uids_ok "0"
+expect_fail "uids 0 then 65532"    ck_uids_ok "0 65532"
+expect_fail "uids 65532 then 0"    ck_uids_ok "65532 0"
+expect_fail "uids 65532 0 65533"   ck_uids_ok "65532 0 65533"
+expect_fail "uids 00"              ck_uids_ok "00 65532"
+expect_fail "uids name root"       ck_uids_ok "root 65532"
+expect_fail "uids header word"     ck_uids_ok "UID 65532"
+
+# ck_mounts_ok (exactly one mount: NAMED volume /data rw)
+grp mounts
+good='volume:/data:true:pigeon-e2e_node1-data'
+anon64='0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+expect_ok   "mounts only /data"        ck_mounts_ok "$good"
+expect_ok   "mounts trailing newline"  ck_mounts_ok "$good${nl}"
+expect_ok   "mounts short name"        ck_mounts_ok "volume:/data:true:abc"
+expect_fail "mounts empty"             ck_mounts_ok ""
+expect_fail "mounts /data then socket" ck_mounts_ok "$good${nl}bind:/var/run/docker.sock:true:"
+expect_fail "mounts socket then /data" ck_mounts_ok "bind:/var/run/docker.sock:true:${nl}$good"
+expect_fail "mounts /data then tmpfs"  ck_mounts_ok "$good${nl}tmpfs:/tmp:true:"
+expect_fail "mounts /data twice"       ck_mounts_ok "$good${nl}$good"
+expect_fail "mounts /data read-only"   ck_mounts_ok "volume:/data:false:abc"
+expect_fail "mounts bind on /data"     ck_mounts_ok "bind:/data:true:"
+expect_fail "mounts nameless /data"    ck_mounts_ok "volume:/data:true:"
+expect_fail "mounts anonymous volume"  ck_mounts_ok "volume:/data:true:$anon64"
+expect_fail "mounts other dest"        ck_mounts_ok "volume:/var/lib:true:abc"
+expect_fail "mounts /data2"            ck_mounts_ok "volume:/data2:true:abc"
+
+# ck_tmpfs_ok: compose `tmpfs:` goes to HostConfig.Tmpfs, never to .Mounts
+grp tmpfs
+expect_ok   "tmpfs null"           ck_tmpfs_ok "null"
+expect_ok   "tmpfs empty map"      ck_tmpfs_ok "{}"
+expect_fail "tmpfs empty input"    ck_tmpfs_ok ""
+expect_fail "tmpfs /tmp"           ck_tmpfs_ok '{"/tmp":""}'
+expect_fail "tmpfs /run with opts" ck_tmpfs_ok '{"/run":"rw,noexec,size=1m"}'
+expect_fail "tmpfs two"            ck_tmpfs_ok '{"/run":"","/tmp":""}'
+expect_fail "tmpfs word"           ck_tmpfs_ok "false"
+
+# ck_caps_ok
+grp caps
+expect_ok   "caps drop ALL"        ck_caps_ok "ALL " ""
+expect_ok   "caps drop ALL bare"   ck_caps_ok "ALL" ""
+expect_fail "caps empty drop"      ck_caps_ok "" ""
+expect_fail "caps ALL + add"       ck_caps_ok "ALL " "NET_RAW "
+expect_fail "caps partial drop"    ck_caps_ok "NET_RAW " ""
+expect_fail "caps ALL plus other"  ck_caps_ok "ALL NET_RAW " ""
+expect_fail "caps NET_ADMIN add"   ck_caps_ok "ALL " "NET_ADMIN"
+
+# ck_secopt_ok
+grp secopt
+expect_ok   "secopt nnp"            ck_secopt_ok "no-new-privileges "
+expect_ok   "secopt nnp:true"       ck_secopt_ok "no-new-privileges:true "
+expect_ok   "secopt nnp=true"       ck_secopt_ok "no-new-privileges=true "
+expect_ok   "secopt with seccomp"   ck_secopt_ok "seccomp=default no-new-privileges:true "
+expect_fail "secopt empty"          ck_secopt_ok ""
+expect_fail "secopt seccomp only"   ck_secopt_ok "seccomp=unconfined "
+expect_fail "secopt nnp:false"      ck_secopt_ok "no-new-privileges:false "
+expect_fail "secopt nnp=false"      ck_secopt_ok "no-new-privileges=false "
+expect_fail "secopt true then false" ck_secopt_ok "no-new-privileges:true no-new-privileges:false "
+expect_fail "secopt false then true" ck_secopt_ok "no-new-privileges:false no-new-privileges:true "
+expect_fail "secopt nnp:TRUE"       ck_secopt_ok "no-new-privileges:TRUE "
+expect_fail "secopt nnp: empty val" ck_secopt_ok "no-new-privileges: "
+expect_fail "secopt lookalike"      ck_secopt_ok "no-new-privileges-x "
+expect_fail "secopt prefixed"       ck_secopt_ok "xno-new-privileges "
+expect_fail "secopt false + other"  ck_secopt_ok "seccomp=default no-new-privileges:false "
+
+# ck_networks_ok
+grp networks
+expect_ok   "nets exact"        ck_networks_ok "pigeon-e2e-swarm " "pigeon-e2e-swarm"
+expect_fail "nets empty"        ck_networks_ok "" "pigeon-e2e-swarm"
+expect_fail "nets plus bridge"  ck_networks_ok "bridge pigeon-e2e-swarm " "pigeon-e2e-swarm"
+expect_fail "nets other"        ck_networks_ok "bridge " "pigeon-e2e-swarm"
+expect_fail "nets no expected"  ck_networks_ok "" ""
+
+# ck_no_shared_volumes
+grp vols
+expect_ok   "vols distinct"     ck_no_shared_volumes "a b c"
+expect_fail "vols duplicate"    ck_no_shared_volumes "a b a"
+expect_fail "vols empty"        ck_no_shared_volumes ""
+
+# ck_pcap_magic_ok
+grp pcap
+expect_ok   "pcap LE"           ck_pcap_magic_ok "d4c3b2a1"
+expect_ok   "pcap BE"           ck_pcap_magic_ok "a1b2c3d4"
+expect_fail "pcap empty"        ck_pcap_magic_ok ""
+expect_fail "pcap pcapng"       ck_pcap_magic_ok "0a0d0d0a"
+expect_fail "pcap zeros"        ck_pcap_magic_ok "00000000"
+
+# ck_connected_ok + strip_ansi
+grp connected
+ESC=$(printf '\033')
+id=12D3KooWDhtPeerIdExample1111111111111111111111111
+ok_line="2026-10-22T13:00:00Z  INFO pigeon_node::node: connected peer_id=$id"
+ansi_line="2026-10-22T13:00:00Z ${ESC}[32m INFO${ESC}[0m pigeon_node::node: connected ${ESC}[3mpeer_id${ESC}[0m${ESC}[2m=${ESC}[0m$id"
+expect_ok   "connected plain"       ck_connected_ok "$ok_line" "$id"
+expect_fail "connected raw ANSI"    ck_connected_ok "$ansi_line" "$id"
+expect_fail "connected empty log"   ck_connected_ok "" "$id"
+expect_fail "connected empty id"    ck_connected_ok "$ok_line" ""
+expect_fail "connected other peer"  ck_connected_ok "$ok_line" "12D3KooWSomebodyElse"
+expect_fail "disconnected only"     ck_connected_ok "2026 INFO pigeon_node::node: disconnected peer_id=$id" "$id"
+expect_fail "id prefix only"        ck_connected_ok "2026 INFO x: connected peer_id=${id}EXTRA" "$id"
+grp strip_ansi
+expect_ok   "connected after strip" ck_connected_ok "$(printf '%s\n' "$ansi_line" | strip_ansi)" "$id"
+expect_ok   "strip leaves plain"    test "$(printf '%s\n' "$ok_line" | strip_ansi)" = "$ok_line"
+
+# ck_health_ok: real mode asserts `healthy`; an absent healthcheck is a failure there
+grp health
+expect_ok   "health real healthy"          ck_health_ok "healthy" real
+expect_ok   "health stub empty"            ck_health_ok "" stub
+expect_ok   "health stub healthy"          ck_health_ok "healthy" stub
+expect_fail "health real empty (no check)" ck_health_ok "" real
+expect_fail "health real starting"         ck_health_ok "starting" real
+expect_fail "health real unhealthy"        ck_health_ok "unhealthy" real
+expect_fail "health real none"             ck_health_ok "none" real
+expect_fail "health real Healthy"          ck_health_ok "Healthy" real
+expect_fail "health real healthy+junk"     ck_health_ok "healthy unhealthy" real
+expect_fail "health stub unhealthy"        ck_health_ok "unhealthy" stub
+expect_fail "health unknown mode"          ck_health_ok "healthy" other
+expect_fail "health no mode"               ck_health_ok "healthy" ""
+
+# ck_healthcmd_ok: the healthcheck is `pigeon-node health` in exec form
+grp healthcmd
+expect_ok   "healthcmd exec form"     ck_healthcmd_ok '["CMD","/usr/local/bin/pigeon-node","health"]'
+expect_fail "healthcmd null"          ck_healthcmd_ok "null"
+expect_fail "healthcmd empty"         ck_healthcmd_ok ""
+expect_fail "healthcmd NONE"          ck_healthcmd_ok '["NONE"]'
+expect_fail "healthcmd shell form"    ck_healthcmd_ok '["CMD-SHELL","/usr/local/bin/pigeon-node health"]'
+expect_fail "healthcmd shell || true" ck_healthcmd_ok '["CMD-SHELL","/usr/local/bin/pigeon-node health || true"]'
+expect_fail "healthcmd true"          ck_healthcmd_ok '["CMD","true"]'
+expect_fail "healthcmd other binary"  ck_healthcmd_ok '["CMD","/usr/local/bin/pigeon-idle","health"]'
+expect_fail "healthcmd extra arg"     ck_healthcmd_ok '["CMD","/usr/local/bin/pigeon-node","health","--help"]'
+expect_fail "healthcmd no subcommand" ck_healthcmd_ok '["CMD","/usr/local/bin/pigeon-node"]'
+
+# ck_count_ok
+grp count
+expect_ok   "count 0 == 0"      ck_count_ok 0 0
+expect_fail "count 1 != 0"      ck_count_ok 1 0
+expect_fail "count empty"       ck_count_ok "" 0
+expect_fail "count text"        ck_count_ok "Error" 0
+
+# volume_leaks: the whole leak computation of run.sh, fed with RAW docker output.
+# before = `docker volume ls -q` before the run (ALL volumes), after = `docker
+# volume ls -q -f dangling=true` after teardown. Exit 0 no leak, 1 leaks (printed),
+# 2 malformed input.
+grp volume_leaks
+# leaks_case <name> <want exit> <want printed> <before> <after>; stderr is part of
+# the captured text, so a case with exit 0/1 also proves nothing is said on stderr.
+leaks_case() {
+  lc_rc=0
+  lc_out=$(volume_leaks "$4" "$5" 2>&1) || lc_rc=$?
+  if [ "$lc_rc" -ne "$2" ]; then bad "$1: exit $lc_rc, expected $2 (output: $lc_out)"; return 0; fi
+  if [ "$2" -eq 2 ]; then PASSED=$((PASSED + 1)); return 0; fi
+  if [ "$lc_out" = "$3" ]; then PASSED=$((PASSED + 1)); else bad "$1: printed '$lc_out', expected '$3'"; fi
+}
+all_before="kept_in_use${nl}other"
+leaks_case "leak: nothing new"                   0 ""        "a${nl}b" "a${nl}b"
+leaks_case "leak: nothing dangling"              0 ""        "$all_before" ""
+leaks_case "leak: both empty"                    0 ""        "" ""
+# The dangling-only baseline bug: a volume that existed (in use) before the run and
+# only turned dangling during it is not a leak. A baseline built from the dangling
+# volumes alone would report it.
+leaks_case "leak: pre-existing, now dangling"    0 ""        "$all_before" "kept_in_use"
+leaks_case "leak: all pre-existing dangling"     0 ""        "$all_before" "other${nl}kept_in_use"
+leaks_case "leak: new anonymous volume"          1 "$anon64" "$all_before" "$anon64"
+leaks_case "leak: only the new of several"       1 "$anon64" "$all_before" "kept_in_use${nl}$anon64${nl}other"
+leaks_case "leak: two new, one per line"         1 "x1${nl}x2" "$all_before" "x1${nl}kept_in_use${nl}x2"
+leaks_case "leak: empty baseline, one dangling"  1 "x"       "" "x"
+leaks_case "leak: raw trailing newlines"         1 "x"       "kept_in_use${nl}" "kept_in_use${nl}x${nl}"
+leaks_case "leak: duplicate reported once"       1 "x"       "$all_before" "x${nl}x"
+leaks_case "leak: lookalike is not pre-existing" 1 "node1-data2" "node1-data" "node1-data2"
+leaks_case "leak: error text in before"          2 ""        "Error response from daemon: boom" ""
+leaks_case "leak: error text in after"           2 ""        "$all_before" "Cannot connect to the Docker daemon"
+leaks_case "leak: glob character"                2 ""        "$all_before" "*"
+leaks_case "leak: name with a space"             2 ""        "$all_before" "a b"
+leaks_case "leak: leading dash"                  2 ""        "$all_before" "-x"
+
+# ---------------------------------------------------------------- canary ----
+# The skeleton flow (PS-016) plants a payload and two seeds and scans disk, logs
+# and traffic for them. The scan is only worth something if it FINDS a planted
+# copy in every spelling a leak could take, and if it says "nothing proven" (2)
+# instead of "clean" (0) when it could not look.
+CAN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/e2e-canary-selftest.XXXXXX") || { echo "selftest: mktemp failed" >&2; exit 2; }
+trap 'rm -rf "$CAN_TMP"' EXIT
+SECRET='PS016-CANARY-0123456789abcdef'
+OTHER='PS016-SEEDLIKE-zyxwvutsrqponm'
+# rc_of <cmd...>: the exit code of a command, its output discarded.
+rc_of() { ro_rc=0; "$@" >/dev/null 2>&1 || ro_rc=$?; return "$ro_rc"; }
+quiet() { "$@" >/dev/null; }
+is_rc() { want=$1; shift; got=0; rc_of "$@" || got=$?; [ "$got" -eq "$want" ]; }
+
+grp canary_variants
+variant_count() { canary_variants "$1" | wc -l | tr -d ' '; }
+expect_ok   "variants: eight spellings"      test "$(variant_count "$SECRET")" = 8
+expect_ok   "variants: raw first"            test "$(canary_variants "$SECRET" | sed -n 1p)" = "$SECRET"
+expect_ok   "variants: lower hex present"    sh -c '. "$1"; canary_variants "$2" | grep -q -x 50533031362d43414e4152592d30313233343536373839616263646566' _ "$HERE/canary.sh" "$SECRET"
+expect_ok   "variants: upper hex present"    sh -c '. "$1"; canary_variants "$2" | grep -q -x 50533031362D43414E4152592D30313233343536373839616263646566' _ "$HERE/canary.sh" "$SECRET"
+expect_ok   "variants: decimal list present" sh -c '. "$1"; canary_variants "$2" | grep -q -x "80, 83, 48, 49, 54, 45, 67, 65, 78, 65, 82, 89, 45, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102"' _ "$HERE/canary.sh" "$SECRET"
+expect_ok   "variants: hex list present"     sh -c '. "$1"; canary_variants "$2" | grep -q -x "50, 53, 30, 31, 36, 2d, 43, 41, 4e, 41, 52, 59, 2d, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 61, 62, 63, 64, 65, 66"' _ "$HERE/canary.sh" "$SECRET"
+expect_ok   "variants: no empty line"        sh -c '. "$1"; ! canary_variants "$2" | grep -q "^$"' _ "$HERE/canary.sh" "$SECRET"
+expect_ok   "variants: too short is 2"       is_rc 2 canary_variants "short"
+expect_ok   "variants: empty is 2"           is_rc 2 canary_variants ""
+expect_ok   "variants: newline is 2"         is_rc 2 canary_variants "0123456789abcdef${nl}0123456789abcdef"
+
+grp canary_patterns
+canary_patterns_file "$CAN_TMP/pat" "$SECRET" "$OTHER" || bad "patterns file for two secrets"
+expect_ok   "patterns: two secrets, sixteen lines" test "$(wc -l <"$CAN_TMP/pat" | tr -d ' ')" = 16
+expect_ok   "patterns: no secrets is 2"      is_rc 2 canary_patterns_file "$CAN_TMP/none"
+expect_ok   "patterns: no output file is 2"  is_rc 2 canary_patterns_file ""
+expect_ok   "patterns: a bad secret is 2"    is_rc 2 canary_patterns_file "$CAN_TMP/bad" "$SECRET" "short"
+
+grp canary_scan
+mkdir -p "$CAN_TMP/debugdec" "$CAN_TMP/debughex" "$CAN_TMP/clean/sub" "$CAN_TMP/raw/sub" "$CAN_TMP/lower" "$CAN_TMP/upper" "$CAN_TMP/b64a" "$CAN_TMP/b64b" "$CAN_TMP/b64c" "$CAN_TMP/second" "$CAN_TMP/binary"
+printf 'nothing to see here, a sqlite header and some padding\n' >"$CAN_TMP/clean/a.txt"
+head -c 4096 /dev/zero >"$CAN_TMP/clean/sub/zeros.bin"
+printf 'before %s after' "$SECRET" >"$CAN_TMP/raw/sub/leak.log"
+{ head -c 100 /dev/zero; printf '%s' "$SECRET"; head -c 100 /dev/zero; } >"$CAN_TMP/binary/leak.db"
+printf 'x=%s;' "$(printf '%s' "$SECRET" | od -An -v -tx1 | tr -d ' \n')" >"$CAN_TMP/lower/leak"
+printf 'x=%s;' "$(printf '%s' "$SECRET" | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F')" >"$CAN_TMP/upper/leak"
+printf '%s' "ab${SECRET}cd" | base64 | tr -d '\n' >"$CAN_TMP/b64a/leak"
+printf '%s' "a${SECRET}cd" | base64 | tr -d '\n' >"$CAN_TMP/b64b/leak"
+printf '%s' "${SECRET}cd" | base64 | tr -d '\n' >"$CAN_TMP/b64c/leak"
+printf 'clean\n' >"$CAN_TMP/second/c"
+printf 'buffer: [1, 2, %s, 3]\n' "$(printf '%s' "$SECRET" | od -An -v -tu1 | tr -s ' \n' '\n\n' | grep -v '^$' | paste -s -d, - | sed 's/,/, /g')" >"$CAN_TMP/debugdec/leak"
+printf 'buffer: [1, 2, %s, 3]\n' "$(printf '%s' "$SECRET" | od -An -v -tx1 | tr -s ' \n' '\n\n' | grep -v '^$' | sed 's/^0//' | paste -s -d, - | sed 's/,/, /g')" >"$CAN_TMP/debughex/leak"
+printf '%s' "$OTHER" >"$CAN_TMP/second/leak-of-the-second-secret"
+expect_ok   "scan: clean tree is 0"            is_rc 0 canary_scan "$CAN_TMP/pat" "$CAN_TMP/clean"
+expect_ok   "scan: raw leak is 1"              is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/raw"
+expect_ok   "scan: binary leak is 1"           is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/binary"
+expect_ok   "scan: lower hex leak is 1"        is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/lower"
+expect_ok   "scan: upper hex leak is 1"        is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/upper"
+expect_ok   "scan: base64 alignment 2 leak is 1" is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/b64a"
+expect_ok   "scan: base64 alignment 1 leak is 1" is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/b64b"
+expect_ok   "scan: base64 alignment 0 leak is 1" is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/b64c"
+expect_ok   "scan: Debug decimal list leak is 1" is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/debugdec"
+expect_ok   "scan: Debug hex list leak is 1"   is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/debughex"
+expect_ok   "scan: leak of the second secret"  is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/second"
+expect_ok   "scan: a single file path"         is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/raw/sub/leak.log"
+expect_ok   "scan: leak only in the last path" is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/clean" "$CAN_TMP/clean/a.txt" "$CAN_TMP/raw"
+expect_ok   "scan: names the leaking file"     test "$(canary_scan "$CAN_TMP/pat" "$CAN_TMP/raw" 2>/dev/null)" = "$CAN_TMP/raw/sub/leak.log"
+expect_ok   "scan: no paths is 2"              is_rc 2 canary_scan "$CAN_TMP/pat"
+expect_ok   "scan: missing path is 2"          is_rc 2 canary_scan "$CAN_TMP/pat" "$CAN_TMP/clean" "$CAN_TMP/does-not-exist"
+expect_ok   "scan: missing patterns is 2"      is_rc 2 canary_scan "$CAN_TMP/no-patterns" "$CAN_TMP/clean"
+: >"$CAN_TMP/empty-patterns"
+expect_ok   "scan: empty patterns is 2"        is_rc 2 canary_scan "$CAN_TMP/empty-patterns" "$CAN_TMP/raw"
+printf '%s\n\n' "$SECRET" >"$CAN_TMP/blank-line-patterns"
+expect_ok   "scan: blank pattern line is 2"    is_rc 2 canary_scan "$CAN_TMP/blank-line-patterns" "$CAN_TMP/clean"
+printf 'short\n' >"$CAN_TMP/short-patterns"
+expect_ok   "scan: short pattern is 2"         is_rc 2 canary_scan "$CAN_TMP/short-patterns" "$CAN_TMP/raw"
+expect_ok   "scan: unreadable tree is 2"       sh -c 'd="$1/locked"; mkdir -p "$d"; printf "%s" "$3" >"$d/f"; chmod 000 "$d/f"; rc=0; (. "$2"; canary_scan "$1/pat" "$d") >/dev/null 2>&1 || rc=$?; chmod 600 "$d/f"; [ "$(id -u)" = 0 ] || [ "$rc" = 2 ]' _ "$CAN_TMP" "$HERE/canary.sh" "$SECRET"
+
+grp listen_addr
+good_listen="LISTEN /ip4/10.231.77.2/tcp/4001/p2p/12D3KooWAbc123"
+quic_listen="LISTEN /ip4/10.231.77.2/udp/4001/quic-v1/p2p/12D3KooWAbc123"
+loop_listen="LISTEN /ip4/127.0.0.1/tcp/4001/p2p/12D3KooWAbc123"
+expect_ok   "listen: plain line"              test "$(node_listen_addr "$good_listen" 4001)" = "/ip4/10.231.77.2/tcp/4001/p2p/12D3KooWAbc123"
+expect_ok   "listen: skips quic and loopback" test "$(node_listen_addr "$quic_listen${nl}$loop_listen${nl}$good_listen" 4001)" = "/ip4/10.231.77.2/tcp/4001/p2p/12D3KooWAbc123"
+expect_fail "listen: empty"                   quiet node_listen_addr "" 4001
+expect_fail "listen: quic only"               quiet node_listen_addr "$quic_listen" 4001
+expect_fail "listen: loopback only"           quiet node_listen_addr "$loop_listen" 4001
+expect_fail "listen: other port"              quiet node_listen_addr "$good_listen" 4002
+expect_fail "listen: no peer suffix"          quiet node_listen_addr "LISTEN /ip4/10.231.77.2/tcp/4001" 4001
+expect_fail "listen: not a LISTEN line"       quiet node_listen_addr "listening /ip4/10.231.77.2/tcp/4001/p2p/12D3KooWAbc123" 4001
+expect_fail "listen: log text"                quiet node_listen_addr "INFO LISTEN /ip4/10.231.77.2/tcp/4001/p2p/12D3KooWAbc123" 4001
+expect_fail "listen: no port"                 quiet node_listen_addr "$good_listen" ""
+expect_fail "listen: non-numeric port"        quiet node_listen_addr "$good_listen" "40.1"
+
+grp payload_match
+expect_ok   "match: the line"                 ck_payload_match_ok "payload matches"
+expect_ok   "match: among other lines"        ck_payload_match_ok "log${nl}payload matches${nl}more"
+expect_fail "match: empty"                    ck_payload_match_ok ""
+expect_fail "match: mismatch"                 ck_payload_match_ok "payload mismatch"
+expect_fail "match: negated"                  ck_payload_match_ok "no payload matches"
+expect_fail "match: suffix"                   ck_payload_match_ok "payload matches!"
+expect_fail "match: upper case"               ck_payload_match_ok "PAYLOAD MATCHES"
+
+# AND-OR chains: `a AND b OR c` runs c when b fails, not only when a fails.
+# Fixtures are assembled from the operator variables so that this file holds
+# no chain itself (the scan below reads it too).
+grp andor
+AND='&&'
+OR='||'
+andor_silent() {
+  as_rc=0
+  as_out=$(ck_no_andor_chains "$1" 2>&1) || as_rc=$?
+  return "$as_rc"
+}
+expect_ok   "andor plain and"            andor_silent "make $AND make install"
+expect_ok   "andor plain or"             andor_silent "make $OR exit 1"
+expect_ok   "andor if/else"              andor_silent "if make; then a; else b; fi"
+expect_ok   "andor two lines"            andor_silent "a $AND b${nl}c $OR d"
+expect_ok   "andor comment holds both"   andor_silent "# a $AND b $OR c${nl}make"
+expect_ok   "andor continued or only"    andor_silent "make \\${nl}  $OR exit 1"
+expect_fail "andor chain"                andor_silent "a $AND b $OR c"
+expect_fail "andor chain or first"       andor_silent "a $OR b $AND c"
+expect_fail "andor chain indented"       andor_silent "  if x; then${nl}    a $AND b $OR c${nl}  fi"
+expect_fail "andor chain in command subst" andor_silent "echo \"\$([ -n \"\$c\" ] $AND ls $OR echo none)\""
+expect_fail "andor chain continued"      andor_silent "a $AND b \\${nl}  $OR c"
+expect_fail "andor chain after operator" andor_silent "a $AND${nl}  b $OR c"
+expect_fail "andor chain before operator" andor_silent "a $AND b $OR${nl}  c"
+expect_fail "andor empty text"           andor_silent ""
+expect_fail "andor blank text"           andor_silent "  ${nl}${nl}"
+expect_ok   "andor names the offender"   test "$(andor_chain_lines "ok${nl}  a $AND b \\${nl}  $OR c")" = "2: a $AND b $OR c"
+# The real harness: no chain may remain in any e2e/harness/*.sh.
+scanned=0
+for f in "$HERE"/*.sh; do
+  if [ ! -f "$f" ]; then bad "andor scan: no script matches $HERE/*.sh"; continue; fi
+  scanned=$((scanned + 1))
+  src=$(cat "$f") || { echo "selftest: cannot read $f" >&2; exit 2; }
+  expect_ok "andor scan $(basename "$f")" andor_silent "$src"
+done
+if [ "$scanned" -lt 5 ]; then bad "andor scan: only $scanned scripts found in $HERE, expected at least 5"; fi
+# The flow scripts hold the same shell and obey the same rule.
+flow_scripts=0
+for f in "$HERE"/../flows/*/flow.sh; do
+  if [ ! -f "$f" ]; then bad "andor scan: no flow script matches $HERE/../flows/*/flow.sh"; continue; fi
+  flow_scripts=$((flow_scripts + 1))
+  src=$(cat "$f") || { echo "selftest: cannot read $f" >&2; exit 2; }
+  expect_ok "andor scan flow $(basename "$(dirname "$f")")" andor_silent "$src"
+done
+if [ "$flow_scripts" -lt 1 ]; then bad "andor scan: no flow script found"; fi
+
+# ------------------------------------------------------------------ result ----
+if [ "$CONTROL" = 0 ]; then
+  if [ "$BAD" -ne 0 ]; then echo "selftest: $BAD wrong case(s), $PASSED ok" >&2; exit 1; fi
+  echo "selftest: PASS $PASSED cases in $(printf '%s\n' $USED | wc -l | tr -d ' ') groups" >&2
+  exit 0
+fi
+
+# Control: the planted-bug matchers are active. Every PLANTED group must have
+# been used, and at least one of its cases must have gone wrong.
+missed=""
+caught=0
+for g in $PLANTED; do
+  case " $USED " in *" $g "*) ;; *) echo "selftest: control: planted group '$g' has no cases" >&2; missed="$missed $g"; continue ;; esac
+  eval "w=\$WRONG_$g"
+  if [ "$w" -gt 0 ]; then caught=$((caught + 1)); echo "selftest: control: bug in $g caught by $w case(s)" >&2
+  else missed="$missed $g"; echo "selftest: control: bug in $g NOT caught by any case" >&2; fi
+done
+if [ -n "$missed" ]; then
+  echo "selftest: control FAILED TO CATCH:$missed (cases too weak)" >&2
+  exit 3
+fi
+if [ "$BAD" -eq 0 ]; then
+  echo "selftest: control: no case failed with buggy matchers (control is inert)" >&2
+  exit 0
+fi
+echo "selftest: control: all $caught planted bugs caught ($BAD wrong cases); this failure is the expected result" >&2
+exit 1

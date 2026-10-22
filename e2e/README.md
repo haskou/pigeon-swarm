@@ -1,0 +1,292 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# e2e: multi-node harness (spec §7.1 item 4, §7.3)
+
+Docker-only. Nothing here runs on the host except the `docker` CLI.
+
+```sh
+e2e/harness/run.sh                # from the host shell (recommended)
+E2E_NODES=6 e2e/harness/run.sh    # 1..6 node services
+just e2e                          # same script, inside ./dev; needs the Docker passthrough (docs/dev.md)
+e2e/harness/selftest.sh           # docker-free self-test of the check functions (also run first by run.sh)
+e2e/harness/selftest.sh --control # planted-bug control: MUST fail (exit 1); run.sh runs it too
+```
+
+One run: build the node image (`Dockerfile` at the repo root, tag `pigeon-node:e2e`),
+create the internal network, start the `tcpdump` sidecar, start `dht` and the
+nodes, run the checks, stop the capture and copy the pcap out, `down -v`,
+verify nothing is left. Exit code 0 = all checks passed. About 30 s warm.
+
+## Topology (`compose.yml`)
+
+| Service | Image | Notes |
+| --- | --- | --- |
+| `dht` | node image | local bootstrap/DHT stand-in; another node instance until the Kademlia container of §7.1 exists |
+| `node1`..`node4` (`node5`, `node6` for `E2E_NODES>4`) | node image | each with its own named volume on `/data`; nothing is shared between nodes |
+| `tcpdump` | `e2e/tcpdump` (alpine 3.23.7 by digest, tcpdump 4.99.5-r1) | writes `/artifacts/capture.pcap` into the `artifacts` volume |
+
+All containers except `tcpdump` run as uid 65532, `read_only: true`,
+`cap_drop: ALL`, `no-new-privileges`, with one writable mount (`/data`). The
+network `pigeon-e2e-swarm` (10.231.77.0/24, override with `E2E_SUBNET`) is
+`internal: true`: no route to the Internet, no published ports. The fixed name
+lets later cards attach CLI/bot containers: `docker run --network pigeon-e2e-swarm ...`.
+
+Node configuration (`crates/node/src/config.rs`): every node and the `dht` listen
+on `tcp/4001` and `udp/4001/quic-v1` (`PIGEON_LISTEN`); the image sets
+`PIGEON_DATA_DIR=/data`. A libp2p peer id is random per start, so the harness
+starts `dht` first, reads its `LISTEN /ip4/<dht ip>/tcp/4001/p2p/<id>` line from
+stdout and starts the nodes with `PIGEON_PEERS` set to it. The `dht` has the
+fixed address `E2E_DHT_IP` (10.231.77.10). Until the Kademlia container of §7.1
+exists, `dht` is just another node instance.
+
+## Checks the harness runs
+
+Per container, through `docker inspect`/`docker top`: running (and still running
+after all checks), `healthy` (real mode: required, see "Health"), numeric non-root `User`
+(uid and gid, `65532:0` fails), `ReadonlyRootfs`, all capabilities dropped,
+`no-new-privileges` set to true (`:false`/`=false` fail), exactly one mount (a
+NAMED volume on `/data`, rw; an anonymous volume, a 64-hex name, fails), an
+empty `HostConfig.Tmpfs` (compose `tmpfs:` is reported there and never in
+`.Mounts`, so the mount check alone cannot see it), only the swarm network, no
+process with uid 0. Real mode: every node logs `connected peer_id=<dht peer id>`. Across
+containers: no volume shared; network internal. Capture: `capture.pcap` has a
+valid pcap header and holds IP packets between containers (in real mode: the
+nodes dialling the `dht`). After `down -v`, teardown must leave nothing, looked
+up by compose label, by name, by image ancestor, by the volume names the
+containers used, and as any dangling volume that did not exist at all when the
+run started. That last computation is one sourced function, `volume_leaks`
+(`harness/checks.sh`): `run.sh` hands it the raw `docker volume ls -q` taken
+before the run and the raw `docker volume ls -q -f dangling=true` taken after
+teardown, and it prints the leaked names (exit 0 none, 1 leaks, 2 malformed
+input such as an error message in the listing). The baseline is every volume
+present before the run, so a volume that was in use before and turned dangling
+during it is ignored; a baseline of dangling volumes only would report it, and
+the selftest group `volume_leaks` holds that case with a planted twin in
+`checks-buggy.sh`. Nothing is ever removed. The Docker daemon is shared: if another card creates a container
+during the run and removes it without `-v`, its anonymous volume is new and
+dangling, and the final check fails loudly (it names the volumes and removes
+none); re-run when the daemon is quiet.
+
+The matchers are pure functions in `harness/checks.sh`. `harness/selftest.sh`
+(no Docker, runs first in `run.sh`, also callable alone) feeds them fixed inputs
+and proves each one fails on the silent-pass cases: empty input, a root process
+next to a non-root one (`0 65532`), extra mounts after `/data`, a tmpfs, an
+anonymous volume, `no-new-privileges:false`, partial cap drops, `disconnected`
+instead of `connected`, and so on.
+
+`selftest.sh --control` is the planted-bug control. It loads
+`harness/checks-buggy.sh`, which replaces each matcher with a deliberately buggy
+one (substring match, last item only, never looks at `Tmpfs`, ...), and runs the
+same cases. Every planted bug must be caught by at least one case: exit 1 is the
+expected result (0 = control inert, 3 = a bug slipped through, 2 = setup error).
+`run.sh` runs the normal selftest (must exit 0) and then the control (must exit
+exactly 1) before touching Docker, and keeps the control output in
+`selftest-control.log` of the run directory. Adding a matcher means adding its
+cases, a buggy twin in `checks-buggy.sh` and its group name to `PLANTED`.
+
+### Shell conventions of the harness scripts
+
+* No AND-OR chains. `a && b || c` runs `c` when `b` fails, not only when `a`
+  fails. Use `if a; then b; else c; fi`. The selftest scans every
+  `e2e/harness/*.sh` with `ck_no_andor_chains` (group `andor`: fixtures for
+  single-line, backslash-continued and operator-at-end-of-line chains, and a
+  planted twin that looks at physical lines only and must be caught).
+* Expected non-zero exits are captured with `|| rc=$?` so that `set -e` does not
+  abort the script and the code can be asserted afterwards:
+
+  ```sh
+  rc=0; e2e/harness/selftest.sh --control 2>"$LOG" || rc=$?
+  if [ "$rc" -ne 1 ]; then ...; fi
+  ```
+
+  Initialise `rc=0` first (an old value must not survive), assert the exact code
+  (not just "non-zero"), and keep stderr: send it to a file or let it through.
+  Do not use `|| true` where the exit code carries information.
+
+Guards never discard stderr: `docker top`, the `tcpdump -r` read-back, `docker cp`,
+`docker logs`, `docker build` (always `--progress=plain`, last 150 lines shown on
+failure) write their stdout and stderr to files in the run directory
+(`top-<svc>.err`, `pcap-read.err`, `cp-pcap.log`, `build-*.log`, ...), and a
+command that fails is a failed check with its message shown, never "0 packets"
+or an empty uid list. Presence after teardown is read from full `docker volume ls`
+/ `docker network ls` listings, not from `inspect` errors treated as "gone".
+
+### Node mode: `real` by default, `stub` only on request
+
+`E2E_NODE_MODE=real` (default) runs the shipped `pigeon-node`. A node that
+exits, even with code 0, fails the run (`up --wait`, the `running` checks and the
+final "still running" check). There is no automatic fallback.
+
+`E2E_NODE_MODE=stub` is opt-in, for debugging the topology and the capture
+without a node: it builds `e2e/stub` (`pigeon-node-idle:e2e` = the node image
+with `pigeon-idle` as entrypoint). `pigeon-idle` (`stub/idle.rs`) is an echo
+server on :4001 plus `--probe` / `--ping`, which gives stub mode two runtime
+proofs that `docker inspect` cannot: inside the container `/`, `/etc`, `/tmp`
+are `EROFS`, `/data` is writable, there is no shell; and a TCP probe
+node1 -> node2 carrying a marker that must show up in the pcap (proof that
+inter-container traffic is captured). pigeon-node does not run in stub mode, so a
+green stub run says nothing about the node. Delete `e2e/stub/` once nobody needs it.
+
+Real nodes get docker-inspect checks, the health checks below and the log check
+(the image has no shell, so there is no `pigeon-idle`-style runtime probe).
+
+## Health
+
+The node image has no shell, so the container healthcheck is the node binary in
+exec form: `pigeon-node health`. The root `Dockerfile` bakes it in as
+`HEALTHCHECK CMD ["/usr/local/bin/pigeon-node","health"]`, and `compose.yml`
+(anchor `x-node`, so `dht` and every node have it) repeats it with the timings
+of the e2e run. The nodes `depends_on` the `dht` with `condition:
+service_healthy` (anchor `x-after-dht`), so none starts before the dht listens;
+in stub mode, which has no healthcheck, `run.sh` sets `E2E_DHT_CONDITION=service_started`. It exits 0 **only** when the node on the same data
+directory is listening and its store is writable; otherwise it prints the
+reason on stderr (`pigeon-node health: unhealthy: ...`, visible in
+`docker inspect` under `.State.Health.Log`) and exits 1.
+
+How a separate process learns that (`crates/node/src/health.rs`,
+`status*.rs`): the running node rewrites a small status file,
+`/data/node-status.txt`, atomically on every change of its listen addresses and
+every `PIGEON_STATUS_INTERVAL_SECS` (5). It holds only a timestamp, the number
+of listen addresses and whether a real write probe against the store worked
+(one row of the `write_probe` table, not a mailbox), at most 100 bytes:
+
+```
+pigeon-node-status v1
+updated_unix_secs=1761140000
+listen_addresses=2
+store_writable=true
+```
+
+`health` reads it (never more than 1 KiB, strict parser) and passes only when
+the file exists and parses, is at most `PIGEON_STATUS_MAX_AGE_SECS` (15) old
+and not from the future, `listen_addresses >= 1` and `store_writable=true`.
+A hung or killed node stops refreshing the file, so it turns unhealthy within
+that age; a node removes the file at start (a crashed predecessor's file must
+not vouch for it) and at a clean stop. No address, key or blob is in the file.
+`health` takes `--data-dir` / `PIGEON_DATA_DIR` (the image sets `/data`) and the
+two timing values from the same flags or environment as the node, which is how
+the healthcheck, running in the container, sees the node's configuration. The
+age limit must be larger than the refresh interval (both validated).
+
+Compose: `interval 3s`, `timeout 5s`, `retries 3`, `start_period 20s` with
+`start_interval 1s`, so a node is `healthy` about one second after it listens.
+
+What the harness asserts in **real** mode (`ck_health_ok`, `ck_healthcmd_ok`
+in `harness/checks.sh`, wired in `run.sh`):
+
+* every service reports `healthy`. A container without any healthcheck (docker
+  prints no health status) **fails** the run; before this check an absent
+  healthcheck was skipped;
+* the healthcheck is exactly `["CMD","/usr/local/bin/pigeon-node","health"]`,
+  so `healthy` cannot come from `CMD true` or a shell form;
+* negative control: `docker exec node1 pigeon-node --data-dir /nonexistent health`
+  must exit 1 with `unhealthy` on stderr (a `health` that always exits 0 would
+  otherwise pass everything above).
+
+Selftest groups `health` and `healthcmd` hold the cases (empty, `starting`,
+`unhealthy`, lookalikes, shell forms, wrong binary, extra arguments);
+`checks-buggy.sh` plants the old behaviour (empty status passes, substring
+match) and a substring command match, and `selftest.sh --control` must catch
+them. In **stub** mode there is no node to ask: `run.sh` exports
+`E2E_HEALTH_DISABLE=true`, which turns the compose healthcheck off, and an empty
+health status is the expected one.
+
+The unit and process tests of the command itself are in `crates/node`
+(`tests/health.rs`, module tests of `health`, `status*`). To inspect a
+running node: `docker inspect -f '{{json .State.Health}}' pigeon-e2e-node1-1`
+(with `E2E_KEEP=1`).
+
+## Skeleton flow: two CLIs, one mailbox, a canary (PS-016)
+
+`e2e/flows/skeleton_two_cli_roundtrip/flow.sh` is the `skeleton` entry of
+`docs/flows.yaml`. `run.sh` sources it; it runs only in `real` node mode with at
+least 2 nodes. The nodes of `compose.yml` accept new mailboxes
+(`PIGEON_ALLOW_NEW_MAILBOXES`, `PIGEON_MAX_MAILBOXES=16`); the `dht` does not.
+
+1. `run.sh` builds the CLI image (`e2e/cli/Dockerfile`, tag `pigeon-cli:e2e`,
+   `E2E_CLI_IMAGE`; `E2E_SKIP_BUILD=1` reuses it). The image, like the node image,
+   is non-root with a read-only root; its one writable path is `/share`.
+2. The harness draws a random payload (`PS016-CANARY-...`) and two random recovery
+   seeds (the test keys). They live in shell variables only and reach the CLI
+   containers on standard input, never as a file, an argument or an environment
+   variable. The CLIs keep every key in memory for one run; nothing secret is
+   written anywhere.
+3. CLI `b` (container `pigeon-ps016-cli-b`, on node2) registers a mailbox
+   (challenge, proof of possession), writes its public contact card to the
+   volume `pigeon-ps016-share` and waits. CLI `a` (on node1) reads the card
+   through a read-only mount, starts a libsignal session from the card's prekey
+   bundle and stores the padded, encrypted blob in `b`'s mailbox. How the card
+   travels (a shared volume) is the out-of-band channel of the skeleton; node
+   discovery through the DHT is a later card. The card names node2, so `a`
+   writes to node2 directly and replication between nodes is not exercised.
+4. `b` decrypts and compares with the payload it was given on standard input;
+   it prints only `payload matches` (`--expect-stdin`), so the payload is not in
+   its output either.
+5. Canary, after the capture is collected: the payload and both seeds, as raw
+   bytes, hex (lower and upper case) and base64 (three alignments), must not be in
+   (a) the disk of every node (`docker cp /data`) and the shared volume, (b) any
+   log (node logs, CLI stdout/stderr, `docker logs`), (c) `capture.pcap`. Before
+   the real scans, a **control** plants a copy of each canary in each of the three
+   places and the scan must find it (exit 1); a scan that cannot is a failed run.
+   The scan itself is `canary_scan` in `harness/canary.sh`: exit 0 clean, 1 hit,
+   2 "nothing proven" (no paths, a missing path, an empty or too short pattern,
+   grep failure). Its docker-free cases, and the buggy twins that the cases must
+   catch, are in `selftest.sh` and `checks-buggy.sh` like every other matcher.
+
+What the canary cannot say: the transport is Noise-encrypted, so the pcap scan
+is a cheap guard against a plaintext regression, not proof by itself; the
+disk, log and control checks are what carry the claim. The private identity and
+mailbox keys never exist outside the CLI process, so only the seeds (their
+root) are searched for.
+
+## Traffic capture for the canary test (§7.3)
+
+`tcpdump` runs in the Docker VM's network namespace (`network_mode: host`),
+listens on `any` and filters on the e2e subnet. A bridge device does not show
+unicast frames forwarded between its ports, but each container's veth does, so
+every frame is recorded twice (leaving one veth, entering the other); fine for
+scanning bytes. The harness waits `E2E_CAPTURE_GRACE` (2 s) before sending
+SIGINT because tcpdump does not drain packets still queued in the kernel.
+
+Output: `e2e/artifacts/<UTC run id>/capture.pcap`, plus `tcpdump.log`,
+per-container logs, build logs, `teardown.log`; `e2e/artifacts/latest` points to
+the last run. Node volumes disappear at `down -v`; a test that needs to scan
+them must do it before teardown (`E2E_KEEP=1` leaves the stack up). A canary
+scan is `grep -a -F -f canaries.txt capture.pcap` (also search hex and base64
+forms of each canary). `e2e/.gitignore` keeps `artifacts/` and `.cache/` out
+of any future git; there is no git yet.
+
+## Environment
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `E2E_NODES` | `4` | node services, 1..6 |
+| `E2E_NODE_MODE` | `real` | `real` or `stub` (opt-in; see above) |
+| `E2E_SKIP_BUILD` | unset | reuse the existing `$E2E_IMAGE` |
+| `E2E_KEEP` | unset | `1` leaves the stack and volumes up |
+| `E2E_IMAGE` | `pigeon-node:e2e` | node image tag |
+| `E2E_CLI_IMAGE` | `pigeon-cli:e2e` | CLI image tag of the skeleton flow |
+| `E2E_ARTIFACTS` | `e2e/artifacts` | output dir |
+| `E2E_NODE_MEM` | `256m` | memory limit per node container |
+| `E2E_SUBNET` | `10.231.77.0/24` | swarm network subnet (also the capture filter) |
+| `E2E_DHT_IP` | `10.231.77.10` | fixed address of `dht`; must lie inside `E2E_SUBNET` |
+| `E2E_CAPTURE_GRACE` | `2` | seconds before the capture is stopped |
+| `E2E_HEALTH_DISABLE` | `false` | set to `true` by `run.sh` in stub mode only: switches the compose healthcheck off |
+| `E2E_DHT_CONDITION` | `service_healthy` | `depends_on` condition of the nodes on `dht`; `run.sh` sets `service_started` in stub mode only (no healthcheck there) |
+
+Ad-hoc containers and the share volume of the skeleton flow are named `pigeon-ps016-*` and removed by the flow (also on failure, from the teardown trap).
+
+Only one run at a time (single-flight): project name `pigeon-e2e`, network and
+subnet are fixed, and `run.sh` refuses to start when the project exists. Ad-hoc
+containers the harness starts itself are named `pigeon-ps013-*`. The Docker VM
+has ~3.9 GiB: check `docker ps` before a heavy build.
+
+## Risks
+
+* The `tcpdump` sidecar shares the Docker VM's network namespace and holds
+  `NET_RAW` (+ `SETUID`/`SETGID` to drop to `nobody` after opening the
+  interfaces; `-i any` needs no `NET_ADMIN`). It sees all VM traffic (filtered to the e2e subnet on write).
+  Use only on a development machine or a dedicated CI runner.
+* Running `just e2e` through `./dev` needs the Docker socket, which is
+  root-equivalent (docs/dev.md). Prefer `e2e/harness/run.sh` from the host.
+* `apt`/`apk` packages in builder/sidecar images are not mirrored: a build can
+  fail when a distro drops the pinned version (the tcpdump apk is pinned exactly).

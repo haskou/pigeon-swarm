@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Run output of the e2e harness: pcaps and logs, never committed.
+artifacts/
+.cache/

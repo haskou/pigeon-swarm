@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Multi-node e2e topology (spec §7.1 item 4). Driven by e2e/harness/run.sh,
+# which sets PIGEON_NODE_IMAGE and the project name; see e2e/README.md.
+#
+#   dht ........ local bootstrap/DHT stand-in (same node image for now)
+#   node1..4 ... nodes of the shipped image; node5/node6 only for E2E_NODES>4
+#   tcpdump .... capture sidecar, writes /artifacts/capture.pcap
+#
+# Health: every node service has the `pigeon-node health` healthcheck (see
+# x-node below).
+#
+# Isolation rules: every node has its OWN named volume on /data (no volume is
+# shared between nodes), the swarm network is internal (no route to the
+# Internet) and nothing is published on the host.
+
+x-node: &node
+  image: ${PIGEON_NODE_IMAGE:-pigeon-node:e2e}
+  read_only: true                    # rootfs read-only; /data is the only writable path
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true                         # reap/forward signals; the image has no init
+  restart: "no"
+  pids_limit: 256
+  mem_limit: ${E2E_NODE_MEM:-256m}
+  stop_grace_period: 10s
+  networks: [swarm]
+  # `pigeon-node health` (crates/node/src/health.rs): exit 0 only when the node
+  # is listening and its store is writable. Exec form, because the distroless
+  # image has no shell. It reads PIGEON_DATA_DIR and the status timing from the
+  # container environment, like the node itself. The harness asserts `healthy`
+  # for every node in real mode (e2e/README.md, "Health"). Stub mode runs
+  # pigeon-idle instead of a node, so run.sh sets E2E_HEALTH_DISABLE=true there.
+  healthcheck:
+    test: ["CMD", "/usr/local/bin/pigeon-node", "health"]
+    disable: ${E2E_HEALTH_DISABLE:-false}
+    interval: 3s
+    timeout: 5s
+    retries: 3
+    start_period: 20s                # failures while the node starts do not count
+    start_interval: 1s               # probe every second during start_period
+
+# Start order: the nodes wait until the dht is healthy, so they never dial a dht
+# that is not listening yet. Stub mode has no healthcheck (E2E_HEALTH_DISABLE),
+# and compose refuses `service_healthy` on a container without one, so run.sh
+# sets E2E_DHT_CONDITION=service_started there.
+x-after-dht: &after-dht
+  dht:
+    condition: ${E2E_DHT_CONDITION:-service_healthy}
+
+# Node configuration (crates/node/src/config.rs): fixed listen port so the
+# harness can address peers; PIGEON_PEERS is passed through from the harness
+# environment only when set (a libp2p peer id is random per start, so run.sh
+# reads the dht's `LISTEN` line and builds /ip4/<dht ip>/tcp/4001/p2p/<id>).
+x-node-env: &node-env
+  PIGEON_LISTEN: /ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1
+  PIGEON_PEERS:
+  # The skeleton flow (PS-016) registers one mailbox per CLI on its node. The
+  # node owner opts in and sets a limit (the spec gives no number: crates/node
+  # config.rs); the `dht` does not take clients, so it has neither.
+  PIGEON_ALLOW_NEW_MAILBOXES: "true"
+  PIGEON_MAX_MAILBOXES: "16"
+
+services:
+  dht:
+    <<: *node
+    hostname: dht
+    environment:
+      PIGEON_LISTEN: /ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1
+    networks:
+      swarm:
+        ipv4_address: ${E2E_DHT_IP:-10.231.77.10}   # must lie inside E2E_SUBNET
+    volumes: ["dht-data:/data"]
+
+  node1:
+    <<: *node
+    hostname: node1
+    environment: *node-env
+    volumes: ["node1-data:/data"]
+    depends_on: *after-dht
+  node2:
+    <<: *node
+    hostname: node2
+    environment: *node-env
+    volumes: ["node2-data:/data"]
+    depends_on: *after-dht
+  node3:
+    <<: *node
+    hostname: node3
+    environment: *node-env
+    volumes: ["node3-data:/data"]
+    depends_on: *after-dht
+  node4:
+    <<: *node
+    hostname: node4
+    environment: *node-env
+    volumes: ["node4-data:/data"]
+    depends_on: *after-dht
+  node5:
+    <<: *node
+    hostname: node5
+    environment: *node-env
+    volumes: ["node5-data:/data"]
+    depends_on: *after-dht
+    profiles: [wide]
+  node6:
+    <<: *node
+    hostname: node6
+    environment: *node-env
+    volumes: ["node6-data:/data"]
+    depends_on: *after-dht
+    profiles: [wide]
+
+  # Packet capture of all container-to-container traffic. It must join the
+  # Docker VM's network namespace to see the bridge, so it is root-in-VM with
+  # NET_RAW (+SETUID/SETGID to drop to `nobody`; `-i any` needs no NET_ADMIN):
+  # e2e use only (see e2e/README.md, "Risks").
+  tcpdump:
+    build: ./tcpdump
+    image: pigeon-e2e-tcpdump:e2e
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    stop_signal: SIGINT              # tcpdump flushes and closes the pcap on SIGINT
+    stop_grace_period: 10s
+    environment:
+      CAPTURE_SUBNET: ${E2E_SUBNET:-10.231.77.0/24}
+    volumes: ["artifacts:/artifacts"]
+    profiles: [capture]              # started explicitly (before the nodes) by the harness
+
+networks:
+  swarm:
+    name: pigeon-e2e-swarm           # fixed: later cards attach CLI/bot containers to it
+    internal: true
+    ipam:
+      config:
+        - subnet: ${E2E_SUBNET:-10.231.77.0/24}      # fixed: the capture filters on it
+
+volumes:
+  dht-data:
+  node1-data:
+  node2-data:
+  node3-data:
+  node4-data:
+  node5-data:
+  node6-data:
+  artifacts:

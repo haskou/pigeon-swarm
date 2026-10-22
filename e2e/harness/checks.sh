@@ -1,0 +1,238 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Pure check functions of the e2e harness (PS-013). Sourced by run.sh and by
+# selftest.sh; no function here talks to Docker, so selftest.sh can prove with
+# fixed inputs that each one fails on the silent-pass cases.
+#
+# Convention: `ck_*` return 0 = the property holds, 1 = it does not. Empty or
+# malformed input never passes.
+# POSIX sh only (the harness runs on macOS and in busybox/dash).
+
+# ck_user_ok <Config.User>: a numeric non-root uid, optionally ":gid" with a
+# numeric non-root gid ("65532:0" puts the process in the root group: refused).
+# Names are refused on purpose: "nonroot" cannot be verified without /etc/passwd.
+ck_user_ok() {
+  case "${1:-}" in
+    ""|*[!0-9:]*|*:*:*|:*|*:) return 1 ;;
+  esac
+  uid=${1%%:*}
+  [ "$uid" -gt 0 ] || return 1
+  case "$1" in
+    *:*) gid=${1#*:}; [ "$gid" -gt 0 ] ;;
+  esac
+}
+
+# ck_uids_ok <uids>: whitespace/newline separated uids of every process in the
+# container. Fails when empty, when ANY entry is not a positive number, in
+# particular any 0 ("0 65532" must fail, the sort order puts 0 first).
+ck_uids_ok() {
+  seen=0
+  for u in ${1:-}; do
+    case "$u" in
+      ""|*[!0-9]*) return 1 ;;
+      *) [ "$u" -gt 0 ] || return 1 ;;
+    esac
+    seen=$((seen + 1))
+  done
+  [ "$seen" -gt 0 ]
+}
+
+# ck_mounts_ok <mounts>: one line per mount, "type:destination:rw:name". Passes
+# only for EXACTLY ONE mount: a NAMED volume on /data, read-write. An anonymous
+# volume (the image declares VOLUME /data, so a compose file that forgets the
+# volume gets one) has a 64-hex-digit name and is refused: it is not the
+# per-node named volume the topology promises. Docker lists the `tmpfs:`
+# shorthand in HostConfig.Tmpfs, not in .Mounts: see ck_tmpfs_ok.
+ck_mounts_ok() {
+  count=0
+  okline=0
+  # shellcheck disable=SC2162
+  while IFS= read line; do
+    [ -n "$line" ] || continue
+    count=$((count + 1))
+    case "$line" in
+      volume:/data:true:?*)
+        name=${line#volume:/data:true:}
+        if ! printf '%s\n' "$name" | grep -E -q '^[0-9a-f]{64}$'; then okline=1; fi ;;
+    esac
+  done <<EOF
+${1:-}
+EOF
+  [ "$count" -eq 1 ] && [ "$okline" -eq 1 ]
+}
+
+# ck_tmpfs_ok <`{{json .HostConfig.Tmpfs}}`>: no tmpfs mount at all. Compose
+# `tmpfs:` lands in HostConfig.Tmpfs, NOT in .Mounts, so ck_mounts_ok cannot
+# see it; a writable tmpfs would break "writable only on /data". The json
+# template prints `null` (unset) or `{}`; anything else fails, and so does
+# empty input (the inspect failed: nothing was proven).
+ck_tmpfs_ok() {
+  case "${1:-}" in
+    null|"{}") return 0 ;;
+  esac
+  return 1
+}
+
+# ck_caps_ok <CapDrop> <CapAdd>: drop is exactly ALL, nothing added.
+ck_caps_ok() {
+  drop=$(printf '%s' "${1:-}" | tr -s ' \n' '  ' | sed 's/^ //; s/ $//')
+  add=$(printf '%s' "${2:-}" | tr -d ' \n')
+  [ "$drop" = ALL ] && [ -z "$add" ]
+}
+
+# ck_secopt_ok <SecurityOpt, whitespace separated>: no-new-privileges is set to
+# true, spelled exactly `no-new-privileges`, `no-new-privileges:true` or
+# `no-new-privileges=true`. `:false`/`=false`, any other value, a lookalike
+# (`no-new-privileges-x`) and a contradictory second entry fail.
+ck_secopt_ok() {
+  seen=0
+  for o in ${1:-}; do
+    case "$o" in
+      no-new-privileges|no-new-privileges:true|no-new-privileges=true) seen=1 ;;
+      no-new-privileges*) return 1 ;;
+    esac
+  done
+  [ "$seen" -eq 1 ]
+}
+
+# ck_networks_ok <networks> <expected>: the container is on exactly one network
+# and it is the expected one.
+ck_networks_ok() {
+  have=$(printf '%s' "${1:-}" | tr -s ' \n' '  ' | sed 's/^ //; s/ $//')
+  [ -n "${2:-}" ] && [ "$have" = "$2" ]
+}
+
+# ck_no_shared_volumes <volume names, whitespace separated>: no name repeats.
+# An empty list fails (nothing was collected, so nothing was proven).
+ck_no_shared_volumes() {
+  [ -n "$(printf '%s' "${1:-}" | tr -d ' \n')" ] || return 1
+  dups=$(printf '%s\n' ${1:-} | sort | uniq -d | wc -l | tr -d ' ')
+  [ "$dups" = 0 ]
+}
+
+# ck_pcap_magic_ok <first 4 bytes as lowercase hex>
+ck_pcap_magic_ok() {
+  case "${1:-}" in
+    d4c3b2a1|a1b2c3d4|4d3cb2a1|a1b23c4d) return 0 ;;
+  esac
+  return 1
+}
+
+# ck_connected_ok <log text> <peer id>: the log has a `connected peer_id=<id>`
+# line (the node logs it with tracing). "disconnected" does not count, an empty
+# peer id never matches. ANSI colour codes must be stripped by the caller
+# (strip_ansi).
+ck_connected_ok() {
+  [ -n "${2:-}" ] || return 1
+  printf '%s\n' "${1:-}" | grep -E -q "(^|[ :])connected peer_id=$2([^A-Za-z0-9]|\$)"
+}
+
+# ck_health_ok <State.Health.Status> <mode>: the container reports `healthy`.
+# In real mode an EMPTY status fails: it means the container has no healthcheck
+# at all (docker prints nothing for .State.Health), which used to read as "no
+# healthcheck defined, nothing to assert". `starting`, `unhealthy` and any
+# lookalike fail too. Stub mode has no node to ask, so there the healthcheck is
+# switched off (E2E_HEALTH_DISABLE) and an empty status is the expected one.
+ck_health_ok() {
+  case "${2:-}" in
+    real) [ "${1:-}" = healthy ] ;;
+    stub) [ -z "${1:-}" ] || [ "$1" = healthy ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# ck_healthcmd_ok <`{{json .Config.Healthcheck.Test}}`>: the healthcheck is
+# exactly the exec form of the node's own subcommand. A shell form (`CMD-SHELL`,
+# the image has no shell), `CMD true` or a different binary would make
+# `healthy` prove nothing about the node.
+ck_healthcmd_ok() {
+  [ "${1:-}" = '["CMD","/usr/local/bin/pigeon-node","health"]' ]
+}
+
+# strip_ansi: stdin -> stdout without ESC [ ... m sequences.
+strip_ansi() {
+  esc=$(printf '\033')
+  sed "s/${esc}\\[[0-9;]*m//g"
+}
+
+# ck_count_ok <n> <expected>: both numeric and equal (counts of leftovers).
+ck_count_ok() {
+  case "${1:-}" in ""|*[!0-9]*) return 1 ;; esac
+  case "${2:-}" in ""|*[!0-9]*) return 1 ;; esac
+  [ "$1" -eq "$2" ]
+}
+
+# ck_volume_names_ok <raw `docker volume ls -q` text>: every non-blank line is a
+# valid docker volume name ([A-Za-z0-9][A-Za-z0-9_.-]*). Anything else (an error
+# message that reached stdout, a name with a glob character or a space) fails:
+# volume_leaks splits the lists on whitespace, so a malformed line must never get
+# that far. grep exits 1 when every line is fine, and 0 or 2 are both a failure.
+ck_volume_names_ok() {
+  vn_rc=0
+  vn_bad=$(printf '%s\n' "${1:-}" | grep -v -E '^([A-Za-z0-9][A-Za-z0-9_.-]*)?$') || vn_rc=$?
+  if [ "$vn_rc" -eq 1 ]; then return 0; fi
+  if [ "$vn_rc" -eq 0 ]; then
+    echo "ck_volume_names_ok: not volume names: $(printf '%s' "$vn_bad" | tr '\n' ' ')" >&2
+  else
+    echo "ck_volume_names_ok: grep failed with exit code $vn_rc" >&2
+  fi
+  return 1
+}
+
+# volume_leaks <before> <after>: the whole leak computation of a run.
+#   <before>  raw `docker volume ls -q`: EVERY volume that existed before the run
+#   <after>   raw `docker volume ls -q -f dangling=true`, taken after teardown
+# Prints the dangling volumes that did not exist at all before the run, one per
+# line. Exit 0 = no leak, 1 = leaks (printed), 2 = malformed input (reason on
+# stderr; nothing was proven). The baseline must be ALL volumes, not only the
+# dangling ones: a volume that was in use before and turned dangling during the
+# run (another card's container exited on the shared daemon) is not new, and a
+# dangling-only baseline reports it as a leak.
+volume_leaks() {
+  ck_volume_names_ok "${1:-}" || return 2
+  ck_volume_names_ok "${2:-}" || return 2
+  vl_new=$({ printf '%s\n' "${1:-}" | sed 's/^/b /'; printf '%s\n' "${2:-}" | sed 's/^/a /'; } |
+    awk '$1 == "b" && NF == 2 { seen[$2] = 1 } $1 == "a" && NF == 2 && !($2 in seen) && !($2 in out) { out[$2] = 1; print $2 }')
+  if [ -z "$vl_new" ]; then return 0; fi
+  printf '%s\n' "$vl_new"
+  return 1
+}
+
+# Operator spellings, kept in variables so no line of this file (the harness
+# scans its own scripts) holds both operators.
+ANDOR_AND='&&'
+ANDOR_OR='||'
+
+# andor_chain_lines <script text>: "<line>: <command>" for every command that
+# holds both the AND operator and the OR operator. `a AND b OR c` is not
+# if/else (c also runs when b fails). The command is the logical line: a
+# backslash continuation and a line that ends in an operator are joined to the
+# next one; comment-only lines are skipped. Conservative on purpose: operators
+# inside a string or a $( ) count too, reword the line instead of excusing it.
+andor_chain_lines() {
+  printf '%s\n' "${1:-}" | awk -v a="$ANDOR_AND" -v o="$ANDOR_OR" '
+    function flush() { if (index(cmd, a) && index(cmd, o)) print first ": " cmd; cmd = "" }
+    /^[ \t]*#/ { next }
+    {
+      line = $0
+      sub(/^[ \t]+/, "", line)
+      sub(/[ \t]+$/, "", line)
+      if (cmd == "") first = NR
+      more = 0
+      if (line ~ /\\$/) { sub(/\\$/, "", line); sub(/[ \t]+$/, "", line); more = 1 }
+      else if (line ~ /(&&|\|\|)$/) more = 1
+      cmd = (cmd == "") ? line : cmd " " line
+      if (!more) flush()
+    }
+    END { if (cmd != "") flush() }'
+}
+
+# ck_no_andor_chains <script text>: the script has no AND-OR chain (see
+# andor_chain_lines; offenders are listed on stderr). Empty text fails: an
+# unreadable script proved nothing.
+ck_no_andor_chains() {
+  [ -n "$(printf '%s' "${1:-}" | tr -d ' \t\n')" ] || return 1
+  ac_found=$(andor_chain_lines "$1")
+  if [ -z "$ac_found" ]; then return 0; fi
+  printf '%s\n' "$ac_found" >&2
+  return 1
+}

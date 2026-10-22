@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-client"
+description = "Dioxus UI (desktop and web from the same code)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# ADR 0004: `SSLKEYLOGFILE` refusal at start-up (PS-097), and later
+# `harden_process` and the other platform adapters.
+[dependencies]
+pigeon-platform = { workspace = true }

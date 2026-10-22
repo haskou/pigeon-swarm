@@ -12,9 +12,7 @@ mod common;
 use std::sync::Arc;
 
 use clap::Parser as _;
-use common::{
-    ManualClock, NodeProcess, TestClient, WAIT, random_mailbox, signed_get, signed_register,
-};
+use common::{NodeProcess, TestClient, WAIT, random_mailbox, signed_get, signed_register};
 use libp2p::{Multiaddr, PeerId};
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_node::{
@@ -24,6 +22,7 @@ use pigeon_node::{
     registry::{MailboxRegistry, MemoryMailboxRegistry},
     store::MemoryMailboxStore,
 };
+use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::register_proof_message,
     mailbox::{ErrorCode, MailboxId, Put, Register, Request, Response},
@@ -114,6 +113,29 @@ async fn a_registered_mailbox_can_be_read_with_a_signed_get() {
         Response::Get {
             blobs: vec![BLOB.to_vec()]
         }
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_challenge_issued_to_one_peer_cannot_be_used_by_another_to_register() {
+    let node = serve(OPEN).await;
+    let mut owner = TestClient::new();
+    let owner_peer = owner.connect(&node.addr).await;
+    let mut thief = TestClient::new();
+    let thief_peer = thief.connect(&node.addr).await;
+    let (mailbox, key) = (random_mailbox(), DeviceAuthKey::generate().unwrap());
+
+    let nonce = owner.challenge(owner_peer, mailbox).await;
+    let register = signed_register(owner_peer, mailbox, &nonce, &key);
+    assert_eq!(
+        thief.request(thief_peer, register.clone()).await.unwrap(),
+        denied()
+    );
+    assert_eq!(node.registry.read_key(&mailbox).unwrap(), None);
+    // The refusal did not spend it: the owner registers with the same nonce.
+    assert_eq!(
+        owner.request(owner_peer, register).await.unwrap(),
+        Response::Register
     );
 }
 

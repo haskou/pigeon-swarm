@@ -3,9 +3,7 @@
 //!
 //! [`Clock`] moved here from `pigeon-crypto`, which re-exports it as
 //! `pigeon_crypto::clock::Clock`, so every crate takes the time from the same
-//! injected trait. [`SystemClock`] is the adapter that reads the real time
-//! (`pigeon-node` still has its own temporary `NodeClock` until card PS-125
-//! replaces it with this one):
+//! injected trait. [`SystemClock`] is the adapter that reads the real time:
 //!
 //! - native targets call `std::time::SystemTime::now`, the single allowed call
 //!   site (`crates/platform/clippy.toml` forbids every other one in this crate);

@@ -179,7 +179,7 @@ pub fn unix_now(clock: &dyn Clock) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clock::ManualClock;
+    use pigeon_platform::clock::ManualClock;
 
     const GOOD: NodeStatus = NodeStatus {
         updated_unix_secs: 1_761_140_000,

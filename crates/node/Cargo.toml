@@ -38,6 +38,8 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+# `test-support` exposes the platform clock doubles (`ManualClock`) to the tests.
+pigeon-platform = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 
 [lints]

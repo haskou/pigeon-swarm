@@ -7,8 +7,8 @@ use std::{
     io::{BufRead as _, BufReader},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
-    sync::{Mutex, mpsc},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::mpsc,
+    time::{Duration, Instant},
 };
 
 use libp2p::{
@@ -17,7 +17,7 @@ use libp2p::{
     request_response::{self, OutboundFailure},
     swarm::SwarmEvent,
 };
-use pigeon_crypto::{clock::Clock, device_auth::DeviceAuthKey};
+use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_node::node::{Behaviour, BehaviourEvent, build_swarm};
 use pigeon_proto::{
     challenge::{ChallengeNonce, ChallengeRequest, get_proof_message, register_proof_message},
@@ -36,27 +36,6 @@ pub fn peer_of(addr: &Multiaddr) -> PeerId {
     match addr.iter().last() {
         Some(libp2p::multiaddr::Protocol::P2p(id)) => id,
         other => panic!("address without /p2p: {other:?}"),
-    }
-}
-
-/// A clock the test moves by hand, so no test waits for a real time to pass.
-pub struct ManualClock(Mutex<SystemTime>);
-
-impl ManualClock {
-    /// A clock showing `secs` seconds after the Unix epoch.
-    pub fn at_unix_secs(secs: u64) -> Self {
-        Self(Mutex::new(UNIX_EPOCH + Duration::from_secs(secs)))
-    }
-
-    /// Moves the clock forward.
-    pub fn advance(&self, by: Duration) {
-        *self.0.lock().unwrap() += by;
-    }
-}
-
-impl Clock for ManualClock {
-    fn now(&self) -> SystemTime {
-        *self.0.lock().unwrap()
     }
 }
 

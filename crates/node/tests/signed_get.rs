@@ -12,7 +12,7 @@ mod common;
 use std::{sync::Arc, time::Duration};
 
 use clap::Parser as _;
-use common::{ManualClock, TestClient, WAIT, random_mailbox, signed_get};
+use common::{TestClient, WAIT, random_mailbox, signed_get};
 use libp2p::Multiaddr;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_node::{
@@ -22,6 +22,7 @@ use pigeon_node::{
     registry::{MailboxRegistry as _, MemoryMailboxRegistry},
     store::{MailboxStore as _, MemoryMailboxStore},
 };
+use pigeon_platform::clock::ManualClock;
 use pigeon_proto::mailbox::{ErrorCode, MailboxId, Put, Request, Response};
 use tokio::sync::{mpsc, oneshot};
 
@@ -141,6 +142,25 @@ async fn a_peer_over_its_challenge_budget_loses_only_its_own_old_challenges() {
             .await,
         the_blob()
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_challenge_issued_to_one_peer_cannot_be_used_by_another_for_a_get() {
+    let node = serve(&[]).await;
+    let mut owner = TestClient::new();
+    let owner_peer = owner.connect(&node.addr).await;
+    let mut thief = TestClient::new();
+    let thief_peer = thief.connect(&node.addr).await;
+
+    let nonce = owner.challenge(owner_peer, node.mailbox).await;
+    // The thief has the nonce and a perfect proof, but is another peer.
+    let get = signed_get(thief_peer, node.mailbox, &nonce, &node.owner_key);
+    assert_eq!(
+        thief.request(thief_peer, get.clone()).await.unwrap(),
+        Response::Error(ErrorCode::Denied)
+    );
+    // The refusal did not spend it: the owner still reads with the same nonce.
+    assert_eq!(owner.request(owner_peer, get).await.unwrap(), the_blob());
 }
 
 #[tokio::test(flavor = "multi_thread")]

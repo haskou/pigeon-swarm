@@ -12,9 +12,9 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Exposes `clock::FixedClock`, the deterministic test double, to the tests of
-# other crates. Enable it under `[dev-dependencies]` only, never in a product
-# build.
+# Exposes the deterministic clock doubles `clock::FixedClock` and
+# `clock::ManualClock` to the tests of other crates. Enable it under
+# `[dev-dependencies]` only, never in a product build.
 test-support = []
 
 # `rustix` wraps `setrlimit` (unix) and `prctl(PR_SET_DUMPABLE)` (Linux and

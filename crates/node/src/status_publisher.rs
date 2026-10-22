@@ -51,15 +51,6 @@ impl StatusPublisher {
         }
     }
 
-    /// Deletes a status left by a previous process. Call it before the node
-    /// starts listening: a crashed predecessor's fresh-looking file must not
-    /// vouch for the new process.
-    pub fn discard_previous_status(&self) {
-        if let Err(err) = remove_status(&self.data_dir) {
-            tracing::warn!(%err, "cannot remove the previous status file");
-        }
-    }
-
     /// Updates the set of listen addresses. Returns whether it changed.
     pub fn observe(&mut self, event: &NodeEvent) -> bool {
         match event {
@@ -132,11 +123,11 @@ impl StatusPublisher {
 mod tests {
     use std::time::Instant;
 
+    use pigeon_platform::clock::SystemClock;
     use pigeon_proto::mailbox::MailboxId;
 
     use super::*;
     use crate::{
-        clock::NodeClock,
         health::{self, Unhealthy},
         status::STATUS_FILE,
         store::{MemoryMailboxStore, PutOutcome, StoreError, StoreLimits},
@@ -204,12 +195,12 @@ mod tests {
             dir.path().to_owned(),
             store,
             Duration::from_millis(20),
-            Arc::new(NodeClock),
+            Arc::new(SystemClock),
         )
     }
 
     fn verdict(dir: &tempfile::TempDir) -> Result<(), Unhealthy> {
-        health::check(dir.path(), unix_now(&NodeClock), MAX_AGE)
+        health::check(dir.path(), unix_now(&SystemClock), MAX_AGE)
     }
 
     #[test]
@@ -273,19 +264,6 @@ mod tests {
         )));
         publisher.publish();
         assert_eq!(verdict(&dir), Err(Unhealthy::NotListening));
-    }
-
-    #[test]
-    fn a_status_left_by_a_previous_process_is_discarded() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = SwitchableStore::new();
-        let mut previous = publisher(&dir, store.clone());
-        previous.observe(&NodeEvent::Listening(address("/ip4/127.0.0.1/tcp/1")));
-        previous.publish();
-        assert_eq!(verdict(&dir), Ok(()));
-
-        publisher(&dir, store).discard_previous_status();
-        assert_eq!(verdict(&dir), Err(Unhealthy::StatusMissing));
     }
 
     async fn eventually(mut condition: impl FnMut() -> bool) {

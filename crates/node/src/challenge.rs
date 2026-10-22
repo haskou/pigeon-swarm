@@ -6,6 +6,9 @@
 //!
 //! - **Single use.** [`ChallengeBook::redeem`] removes the nonce whether or not
 //!   the rest of the proof turns out valid, so a nonce can be tried once.
+//! - **Bound to the requesting peer.** Only the peer a challenge was issued to
+//!   can redeem it. Another peer's attempt is refused without touching the
+//!   challenge, so a leaked nonce can neither be used nor burned by a thief.
 //! - **Expiry.** A nonce is good for [`ChallengeLimits::ttl`]. The time comes
 //!   from the injected [`Clock`]; a clock that moves backwards expires the
 //!   challenges it passed instead of extending them.
@@ -282,12 +285,33 @@ impl ChallengeBook {
         None
     }
 
-    /// Spends `nonce`: returns whether it was open, unexpired and issued for
-    /// `mailbox_id`. The nonce is removed in every case, so it can be tried
-    /// exactly once.
-    pub fn redeem(&self, nonce: &ChallengeNonce, mailbox_id: &MailboxId) -> bool {
+    /// Spends `nonce`: returns whether it was open, unexpired and issued to
+    /// `requester` for `mailbox_id`.
+    ///
+    /// `requester` is the peer the transport authenticated for the request,
+    /// never an id read from the message. A nonce issued to another peer is
+    /// refused and **left in place**: spending it would let anyone who learns
+    /// a nonce burn the owner's challenge. From the right peer, the nonce is
+    /// removed whatever the outcome (wrong mailbox, expired), so the owner can
+    /// try it exactly once.
+    pub fn redeem(
+        &self,
+        nonce: &ChallengeNonce,
+        mailbox_id: &MailboxId,
+        requester: &PeerId,
+    ) -> bool {
         let now = self.clock.now();
-        self.state().remove(nonce).is_some_and(|challenge| {
+        let mut state = self.state();
+        // A read-only check first: an unknown nonce and another peer's nonce
+        // get the same refusal and change nothing.
+        if state
+            .by_nonce
+            .get(nonce)
+            .is_none_or(|challenge| challenge.requested_by != *requester)
+        {
+            return false;
+        }
+        state.remove(nonce).is_some_and(|challenge| {
             challenge.mailbox_id == *mailbox_id && challenge.is_live_at(now)
         })
     }
@@ -310,7 +334,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
     use super::*;
-    use crate::{clock::ManualClock, nonce_source::NonceSourceError};
+    use crate::nonce_source::NonceSourceError;
+    use pigeon_platform::clock::ManualClock;
 
     const LIMITS: ChallengeLimits = ChallengeLimits {
         ttl: Duration::from_secs(30),
@@ -330,10 +355,25 @@ mod tests {
     #[test]
     fn a_challenge_is_redeemed_once_for_its_mailbox() {
         let (_clock, book) = book();
-        let nonce = book.issue(&mailbox(1), &PeerId::random()).unwrap();
-        assert!(book.redeem(&nonce, &mailbox(1)));
-        assert!(!book.redeem(&nonce, &mailbox(1)), "second use must fail");
+        let peer = PeerId::random();
+        let nonce = book.issue(&mailbox(1), &peer).unwrap();
+        assert!(book.redeem(&nonce, &mailbox(1), &peer));
+        assert!(
+            !book.redeem(&nonce, &mailbox(1), &peer),
+            "second use must fail"
+        );
         assert_eq!(book.open_challenges(), 0);
+    }
+
+    #[test]
+    fn a_challenge_cannot_be_redeemed_by_another_peer_and_stays_open_for_its_owner() {
+        let (_clock, book) = book();
+        let (owner, thief) = (PeerId::random(), PeerId::random());
+        let nonce = book.issue(&mailbox(1), &owner).unwrap();
+        assert!(!book.redeem(&nonce, &mailbox(1), &thief));
+        assert_eq!(book.open_challenges(), 1, "the thief did not spend it");
+        assert_eq!(book.open_challenges_for(&owner), 1);
+        assert!(book.redeem(&nonce, &mailbox(1), &owner));
     }
 
     #[test]
@@ -348,15 +388,20 @@ mod tests {
     #[test]
     fn a_nonce_that_was_never_issued_is_refused() {
         let (_clock, book) = book();
-        assert!(!book.redeem(&ChallengeNonce::new([9; 32]), &mailbox(1)));
+        let peer = PeerId::random();
+        assert!(!book.redeem(&ChallengeNonce::new([9; 32]), &mailbox(1), &peer));
     }
 
     #[test]
     fn a_challenge_for_one_mailbox_is_refused_for_another_and_is_spent() {
         let (_clock, book) = book();
-        let nonce = book.issue(&mailbox(1), &PeerId::random()).unwrap();
-        assert!(!book.redeem(&nonce, &mailbox(2)));
-        assert!(!book.redeem(&nonce, &mailbox(1)), "the failed try spent it");
+        let peer = PeerId::random();
+        let nonce = book.issue(&mailbox(1), &peer).unwrap();
+        assert!(!book.redeem(&nonce, &mailbox(2), &peer));
+        assert!(
+            !book.redeem(&nonce, &mailbox(1), &peer),
+            "the failed try spent it"
+        );
     }
 
     #[test]
@@ -366,17 +411,18 @@ mod tests {
         let valid = book.issue(&mailbox(1), &peer).unwrap();
         let expired = book.issue(&mailbox(1), &peer).unwrap();
         clock.advance(Duration::from_secs(30) - Duration::from_millis(1));
-        assert!(book.redeem(&valid, &mailbox(1)));
+        assert!(book.redeem(&valid, &mailbox(1), &peer));
         clock.advance(Duration::from_millis(1));
-        assert!(!book.redeem(&expired, &mailbox(1)));
+        assert!(!book.redeem(&expired, &mailbox(1), &peer));
     }
 
     #[test]
     fn a_clock_that_goes_backwards_does_not_revive_or_extend_a_challenge() {
         let (clock, book) = book();
-        let nonce = book.issue(&mailbox(1), &PeerId::random()).unwrap();
+        let peer = PeerId::random();
+        let nonce = book.issue(&mailbox(1), &peer).unwrap();
         clock.set_back(Duration::from_secs(5));
-        assert!(!book.redeem(&nonce, &mailbox(1)));
+        assert!(!book.redeem(&nonce, &mailbox(1), &peer));
     }
 
     #[test]
@@ -399,25 +445,31 @@ mod tests {
         let oldest = book.issue(&mailbox(1), &flooder).unwrap();
         let middle = book.issue(&mailbox(1), &flooder).unwrap();
         let newest = book.issue(&mailbox(1), &flooder).unwrap();
-        assert!(!book.redeem(&oldest, &mailbox(1)), "dropped");
-        assert!(book.redeem(&middle, &mailbox(1)));
-        assert!(book.redeem(&newest, &mailbox(1)));
-        assert!(book.redeem(&readers_nonce, &mailbox(1)), "untouched");
+        assert!(!book.redeem(&oldest, &mailbox(1), &flooder), "dropped");
+        assert!(book.redeem(&middle, &mailbox(1), &flooder));
+        assert!(book.redeem(&newest, &mailbox(1), &flooder));
+        assert!(
+            book.redeem(&readers_nonce, &mailbox(1), &reader),
+            "untouched"
+        );
     }
 
     #[test]
     fn the_total_limit_drops_the_oldest_and_keeps_the_book_bounded() {
         let (_clock, book) = book();
-        let nonces: Vec<ChallengeNonce> = (0..10)
-            .map(|_| book.issue(&mailbox(1), &PeerId::random()).unwrap())
+        let issued: Vec<(PeerId, ChallengeNonce)> = (0..10)
+            .map(|_| {
+                let peer = PeerId::random();
+                (peer, book.issue(&mailbox(1), &peer).unwrap())
+            })
             .collect();
         assert_eq!(book.open_challenges(), LIMITS.max_outstanding);
-        let (dropped, kept) = nonces.split_at(nonces.len() - LIMITS.max_outstanding);
-        for nonce in dropped {
-            assert!(!book.redeem(nonce, &mailbox(1)));
+        let (dropped, kept) = issued.split_at(issued.len() - LIMITS.max_outstanding);
+        for (peer, nonce) in dropped {
+            assert!(!book.redeem(nonce, &mailbox(1), peer));
         }
-        for nonce in kept {
-            assert!(book.redeem(nonce, &mailbox(1)));
+        for (peer, nonce) in kept {
+            assert!(book.redeem(nonce, &mailbox(1), peer));
         }
     }
 
@@ -436,8 +488,8 @@ mod tests {
             (2, 1)
         );
         // Redeem, successful or not, lowers the count once.
-        assert!(book.redeem(&first, &mailbox(1)));
-        assert!(!book.redeem(&first, &mailbox(1)));
+        assert!(book.redeem(&first, &mailbox(1), &alice));
+        assert!(!book.redeem(&first, &mailbox(1), &alice));
         assert_eq!(book.open_challenges_for(&alice), 1);
         // Per-peer eviction keeps the peer at its limit.
         let _ = book.issue(&mailbox(1), &alice).unwrap();
@@ -558,15 +610,18 @@ mod tests {
     fn a_failing_random_source_issues_nothing_and_leaves_the_book_unchanged() {
         let (source, book) = switchable_book();
         // Fill the book to its total limit so that an eviction would be visible.
-        let nonces: Vec<ChallengeNonce> = (0..LIMITS.max_outstanding)
-            .map(|_| book.issue(&mailbox(1), &PeerId::random()).unwrap())
+        let issued: Vec<(PeerId, ChallengeNonce)> = (0..LIMITS.max_outstanding)
+            .map(|_| {
+                let peer = PeerId::random();
+                (peer, book.issue(&mailbox(1), &peer).unwrap())
+            })
             .collect();
         source.failing.store(true, Ordering::SeqCst);
         assert_eq!(book.issue(&mailbox(1), &PeerId::random()), None);
         assert_eq!(book.open_challenges(), LIMITS.max_outstanding);
         // Every challenge issued before the failure is still good.
-        for nonce in &nonces {
-            assert!(book.redeem(nonce, &mailbox(1)));
+        for (peer, nonce) in &issued {
+            assert!(book.redeem(nonce, &mailbox(1), peer));
         }
         // The source recovers: issuing works again.
         source.failing.store(false, Ordering::SeqCst);
@@ -581,8 +636,8 @@ mod tests {
         let second = book.issue(&mailbox(1), &peer).unwrap();
         source.failing.store(true, Ordering::SeqCst);
         assert_eq!(book.issue(&mailbox(1), &peer), None);
-        assert!(book.redeem(&first, &mailbox(1)));
-        assert!(book.redeem(&second, &mailbox(1)));
+        assert!(book.redeem(&first, &mailbox(1), &peer));
+        assert!(book.redeem(&second, &mailbox(1), &peer));
     }
 
     #[test]

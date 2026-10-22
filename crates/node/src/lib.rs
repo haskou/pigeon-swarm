@@ -16,7 +16,6 @@
 pub mod auth;
 pub mod challenge;
 pub mod challenge_auth;
-pub mod clock;
 pub mod codec;
 pub mod config;
 pub mod health;

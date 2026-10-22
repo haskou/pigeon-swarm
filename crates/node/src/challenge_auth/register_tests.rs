@@ -7,6 +7,7 @@ use std::{num::NonZeroU64, sync::Arc, time::Duration};
 
 use libp2p::PeerId;
 use pigeon_crypto::device_auth::DeviceAuthKey;
+use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::{ChallengeNonce, REGISTER_PROOF_DOMAIN, get_proof_message, register_proof_message},
     mailbox::{MAILBOX_PUBLIC_KEY_BYTES, MailboxId},
@@ -16,7 +17,6 @@ use super::SignedChallengeAuth;
 use crate::{
     auth::{AuthDecision, GetAuthRequest, MailboxAuth as _},
     challenge::ChallengeLimits,
-    clock::ManualClock,
     registration::{AdmissionPolicy, RegisterAuthRequest, RegisterDecision},
     registry::{MailboxRegistry as _, MemoryMailboxRegistry},
 };
@@ -316,6 +316,55 @@ fn a_challenge_is_single_use_for_registration() {
         fx.decide(&mailbox(1), &public_key, &proof, &nonce),
         RegisterDecision::Denied
     );
+}
+
+#[test]
+fn a_challenge_issued_to_another_peer_is_denied_and_stays_usable_by_its_owner() {
+    let fx = Fixture::new(open(10));
+    let key = new_key();
+    let public_key = key.public_key().unwrap().serialize();
+    let nonce = fx.challenge(&mailbox(1));
+    let proof = sign(&key, &fx.message(&mailbox(1), &public_key, &nonce));
+    let thief = PeerId::random();
+    let mailbox_id = mailbox(1);
+    let stolen = RegisterAuthRequest::new(
+        &mailbox_id,
+        &public_key,
+        &proof,
+        &nonce,
+        &fx.node_peer,
+        &thief,
+    );
+    // Even a perfect proof does not help the thief, and it registers nothing.
+    assert_eq!(fx.auth.register_mailbox(&stolen), RegisterDecision::Denied);
+    assert_eq!(fx.registry.read_key(&mailbox(1)).unwrap(), None);
+    // The owner's challenge was not spent.
+    assert_eq!(
+        fx.decide(&mailbox(1), &public_key, &proof, &nonce),
+        RegisterDecision::Registered
+    );
+}
+
+#[test]
+fn a_challenge_issued_to_another_peer_is_denied_before_the_admission_check() {
+    // A closed node answers `Closed` to a valid challenge; a stolen one must
+    // not even reach that answer.
+    let fx = Fixture::new(AdmissionPolicy::Closed);
+    let key = new_key();
+    let public_key = key.public_key().unwrap().serialize();
+    let nonce = fx.challenge(&mailbox(1));
+    let proof = sign(&key, &fx.message(&mailbox(1), &public_key, &nonce));
+    let thief = PeerId::random();
+    let mailbox_id = mailbox(1);
+    let stolen = RegisterAuthRequest::new(
+        &mailbox_id,
+        &public_key,
+        &proof,
+        &nonce,
+        &fx.node_peer,
+        &thief,
+    );
+    assert_eq!(fx.auth.register_mailbox(&stolen), RegisterDecision::Denied);
 }
 
 #[test]

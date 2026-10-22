@@ -16,7 +16,6 @@ use std::{process::ExitCode, sync::Arc};
 use clap::Parser as _;
 use pigeon_node::{
     challenge_auth::SignedChallengeAuth,
-    clock::NodeClock,
     config::{Command, Config},
     health, logging,
     node::{Node, NodeEvent},
@@ -25,7 +24,7 @@ use pigeon_node::{
     status_publisher::StatusPublisher,
     store::SqliteMailboxStore,
 };
-use pigeon_platform::Hardening;
+use pigeon_platform::{Hardening, clock::SystemClock};
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
@@ -89,7 +88,7 @@ fn run_health(config: &Config) -> ExitCode {
         eprintln!("pigeon-node health: {err}");
         return ExitCode::FAILURE;
     }
-    let now = unix_now(&NodeClock);
+    let now = unix_now(&SystemClock);
     match health::check(&config.data_dir, now, config.status_max_age_secs) {
         Ok(()) => {
             println!("healthy");
@@ -116,7 +115,7 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         config.data_dir.clone(),
         store.clone(),
         config.status_interval(),
-        Arc::new(NodeClock),
+        Arc::new(SystemClock),
     );
     // A `Get` needs a one-time challenge signed by the key the mailbox was
     // registered with (in this database; `mailbox_keys`). A `Register` needs
@@ -124,7 +123,7 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // `--allow-new-mailboxes` and `--max-mailboxes`.
     let auth = SignedChallengeAuth::new(
         store.clone(),
-        Arc::new(NodeClock),
+        Arc::new(SystemClock),
         config.challenge_limits(),
     )?
     .with_admission(config.admission_policy());

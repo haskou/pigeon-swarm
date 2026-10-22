@@ -23,12 +23,17 @@
 //!   a cache entry or a dedupe record: `XEdDSA` signatures are randomized and
 //!   malleable, so two different byte strings can be valid proofs of the same
 //!   challenge. The single-use nonce makes the second one useless anyway.
-//! - **The nonce is spent first and always.** A wrong signature burns the
-//!   challenge, so one challenge gives one verification attempt.
+//! - **The nonce is spent first.** A wrong signature burns the challenge, so
+//!   one challenge gives one verification attempt.
+//! - **A challenge belongs to the peer it was issued to.** The book compares
+//!   the issuing peer with `remote_peer`, the peer the transport authenticated.
+//!   Another peer is denied and does not spend the challenge: a thief gains
+//!   nothing and cannot burn the owner's attempt.
 //! - **One answer for every failure.** Unknown mailbox, expired or reused
 //!   challenge, malformed or wrong signature all return [`AuthDecision::Deny`].
 //! - **No work for a challenge that is not valid.** A `Get` whose challenge is
-//!   unknown, spent, expired or for another mailbox is denied at once, without
+//!   unknown, spent, expired, for another mailbox or issued to another peer is
+//!   denied at once, without
 //!   a registry lookup or a verification: the sender chose that case, so the
 //!   shortcut tells it nothing about the mailbox.
 //! - **Unknown mailbox costs the same as a bad signature.** Once the challenge
@@ -160,12 +165,13 @@ impl MailboxAuth for SignedChallengeAuth {
     }
 
     fn authorize_get(&self, request: &GetAuthRequest<'_>) -> AuthDecision {
-        // The nonce is spent first and always; with no valid challenge there is
-        // nothing to look up or verify.
-        if !self
-            .challenges
-            .redeem(request.challenge_nonce, request.mailbox_id)
-        {
+        // The nonce is spent first; with no valid challenge for this peer there
+        // is nothing to look up or verify.
+        if !self.challenges.redeem(
+            request.challenge_nonce,
+            request.mailbox_id,
+            request.remote_peer,
+        ) {
             return AuthDecision::Deny;
         }
         let registered_key = self.registered_key(request.mailbox_id);
@@ -184,11 +190,12 @@ impl MailboxAuth for SignedChallengeAuth {
     }
 
     fn register_mailbox(&self, request: &RegisterAuthRequest<'_>) -> RegisterDecision {
-        // The nonce is spent first and always, like for a `Get`.
-        if !self
-            .challenges
-            .redeem(request.challenge_nonce, request.mailbox_id)
-        {
+        // The nonce is spent first, like for a `Get`.
+        if !self.challenges.redeem(
+            request.challenge_nonce,
+            request.mailbox_id,
+            request.remote_peer,
+        ) {
             return RegisterDecision::Denied;
         }
         // Admission is the owner's public policy; telling a requester that the
@@ -222,11 +229,11 @@ mod register_tests;
 mod tests {
     use std::time::Duration;
 
+    use pigeon_platform::clock::ManualClock;
     use pigeon_proto::{challenge::GET_PROOF_DOMAIN, mailbox::MAX_AUTH_PROOF_BYTES};
 
     use super::*;
     use crate::{
-        clock::ManualClock,
         registry::{MemoryMailboxRegistry, RegisterOutcome},
         store::StoreError,
     };
@@ -362,6 +369,19 @@ mod tests {
         let proof = sign(&fx.owner_key, &fx.message(&nonce));
         fx.clock.advance(LIMITS.ttl);
         assert_eq!(fx.decide(&fx.mailbox, &proof, &nonce), AuthDecision::Deny);
+    }
+
+    #[test]
+    fn a_challenge_issued_to_another_peer_is_denied_and_stays_usable_by_its_owner() {
+        let fx = Fixture::new();
+        let nonce = fx.challenge();
+        let proof = sign(&fx.owner_key, &fx.message(&nonce));
+        let thief = PeerId::random();
+        let stolen = GetAuthRequest::new(&fx.mailbox, &proof, &nonce, &fx.node_peer, &thief);
+        // Even a perfect proof does not help the thief, and it does not spend
+        // the owner's challenge.
+        assert_eq!(fx.auth.authorize_get(&stolen), AuthDecision::Deny);
+        assert_eq!(fx.decide(&fx.mailbox, &proof, &nonce), AuthDecision::Allow);
     }
 
     #[test]

@@ -17,10 +17,10 @@ use std::{
 
 use common::{NodeProcess, WAIT};
 use pigeon_node::{
-    clock::NodeClock,
     status::{NodeStatus, STATUS_FILE, unix_now},
     status_file::write_status,
 };
+use pigeon_platform::clock::SystemClock;
 
 /// Runs `pigeon-node health` on `data_dir` with a clean `PIGEON_*` environment
 /// and the default timing (refresh 5 s, age limit 15 s).
@@ -58,7 +58,7 @@ fn stderr(output: &Output) -> String {
 
 fn publish(dir: &Path, listen_addresses: u32, store_writable: bool, age_secs: u64) {
     let status = NodeStatus {
-        updated_unix_secs: unix_now(&NodeClock) - age_secs,
+        updated_unix_secs: unix_now(&SystemClock) - age_secs,
         listen_addresses,
         store_writable,
     };

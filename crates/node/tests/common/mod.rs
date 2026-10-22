@@ -244,15 +244,30 @@ fn pump(reader: impl std::io::Read + Send + 'static) -> mpsc::Receiver<String> {
     rx
 }
 
+/// Every remaining line of a stream whose writer has exited, newline-joined.
+fn drain(lines: &mpsc::Receiver<String>) -> String {
+    let mut text = String::new();
+    while let Ok(line) = lines.recv_timeout(Duration::from_secs(5)) {
+        text.push_str(&line);
+        text.push('\n');
+    }
+    text
+}
+
 impl NodeProcess {
-    /// Starts the node binary with `args`, data in `data_dir`.
+    /// Starts the node binary with `args`, data in `data_dir`, logging at `info`.
     pub fn spawn(data_dir: &Path, args: &[&str]) -> Self {
+        Self::spawn_with_log(data_dir, args, "info")
+    }
+
+    /// Like [`NodeProcess::spawn`] with `rust_log` as the value of `RUST_LOG`.
+    pub fn spawn_with_log(data_dir: &Path, args: &[&str], rust_log: &str) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
             .args(args)
             .arg("--data-dir")
             .arg(data_dir)
             .env("NO_COLOR", "1")
-            .env("RUST_LOG", "info")
+            .env("RUST_LOG", rust_log)
             // The node refuses to start with a TLS key log (PS-097).
             .env_remove("SSLKEYLOGFILE")
             .stdin(Stdio::null())
@@ -307,6 +322,17 @@ impl NodeProcess {
 }
 
 impl NodeProcess {
+    /// Stops the node with SIGTERM and returns everything it still had to say:
+    /// `(stdout, stderr)`. Lines already consumed by [`NodeProcess::listen_addr`]
+    /// or [`NodeProcess::wait_log`] are not included.
+    pub fn stop_and_collect_output(&mut self) -> (String, String) {
+        assert!(
+            self.stop_gracefully().success(),
+            "the node did not stop cleanly"
+        );
+        (drain(&self.stdout), drain(&self.stderr))
+    }
+
     /// SIGKILL: the node gets no chance to clean up (a crash).
     pub fn kill_abruptly(&mut self) {
         self.child.kill().expect("cannot kill the node");

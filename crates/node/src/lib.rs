@@ -8,6 +8,8 @@
 //! in the [`registry`].
 //! PS-123 adds `Register`: a mailbox is registered over the wire with a proof
 //! of possession of its key, subject to the owner's [`registration`] policy.
+//! PS-143 adds [`logging`]: the node's log filter, with the audited dependency
+//! caps that `RUST_LOG` cannot raise.
 //! PS-099 adds `pigeon-node health`: [`status`], [`status_file`] and
 //! [`status_publisher`] on the node side, [`health`] on the checker side.
 
@@ -18,6 +20,7 @@ pub mod clock;
 pub mod codec;
 pub mod config;
 pub mod health;
+pub mod logging;
 pub mod node;
 pub mod nonce_source;
 pub mod registration;

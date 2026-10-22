@@ -18,7 +18,7 @@ use pigeon_node::{
     challenge_auth::SignedChallengeAuth,
     clock::NodeClock,
     config::{Command, Config},
-    health,
+    health, logging,
     node::{Node, NodeEvent},
     status::unix_now,
     status_file::remove_status,
@@ -30,7 +30,6 @@ use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
 };
-use tracing_subscriber::EnvFilter;
 
 const DB_FILE: &str = "mailboxes.db";
 
@@ -54,10 +53,18 @@ fn main() -> ExitCode {
         // Quiet on purpose: a healthcheck runs every few seconds.
         return run_health(&config);
     }
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .with_writer(std::io::stderr)
-        .init();
+    // Not `.init()`: that would also bridge the `log` crate. The node drops
+    // those records for now (yamux prints frame bodies at `trace`); see
+    // `pigeon_node::logging`.
+    let filter = std::env::var("RUST_LOG").ok();
+    let installed = tracing::subscriber::set_global_default(logging::subscriber(
+        std::io::stderr,
+        filter.as_deref(),
+    ));
+    if let Err(err) = installed {
+        eprintln!("pigeon-node: cannot install the log filter: {err}");
+        return ExitCode::FAILURE;
+    }
     if hardening == Hardening::Unsupported {
         tracing::warn!("this platform cannot disable core dumps for the node process");
     }

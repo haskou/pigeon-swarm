@@ -352,7 +352,7 @@ fn thread_rng_randomness_outside_crypto_fails() {
         "pigeon-node: src/lib.rs:18: alias `as r` in a `use` from rand",
         "pigeon-node: src/lib.rs:25: allow(non-security-random) comment without a reason",
         "pigeon-node: src/lib.rs:26: `rand::random` draws from `ThreadRng`",
-        "pigeon-node: src/lib.rs:34: allow(non-security-random) comment with no `ThreadRng` use",
+        "pigeon-node: src/lib.rs:34: allow(non-security-random) comment with no flagged random-number use",
         // A manifest rename of rand is followed, and a glob import refused.
         "pigeon-net: src/lib.rs:5: `r10::random` draws from `ThreadRng`",
         "pigeon-net: src/lib.rs:8: glob `use` from rand",
@@ -370,6 +370,49 @@ fn thread_rng_randomness_outside_crypto_fails() {
     ] {
         assert!(!text.contains(absent), "`{absent}` reported:\n{text}");
     }
+}
+
+#[test]
+fn non_os_and_seeded_generators_outside_crypto_fail_and_os_forms_pass() {
+    let report = run("bad-security-random-nonos", false);
+    let (pairs, text) = summary(&report);
+    // Line 12 holds two findings: the `Xoshiro` name and `seed_from_u64`.
+    let lines = [
+        4, 5, 7, 8, 11, 12, 12, 16, 20, 24, 28, 32, 36, 39, 40, 43, 44, 47, 48, 51, 52, 55, 56,
+    ];
+    let expected = vec![(Rule::SecurityRandom, "pigeon-node"); lines.len()];
+    assert_eq!(pairs, expected, "{text}");
+    for needle in [
+        "src/lib.rs:4: `SmallRng` is a non-cryptographic generator",
+        "src/lib.rs:5: `Xoshiro256PlusPlus` is a non-cryptographic generator",
+        "src/lib.rs:12: `seed_from_u64` seeds a generator",
+        "src/lib.rs:16: `seed_from_u64` seeds a generator",
+        "src/lib.rs:20: `from_seed` seeds a generator",
+        "src/lib.rs:24: `from_rng` seeds from something other than exactly `&mut SysRng`",
+        "src/lib.rs:28: `from_rng` is not called directly",
+        "src/lib.rs:32: `seed_from_u64` seeds a generator",
+        "src/lib.rs:36: `deserialize_state` seeds a generator",
+        "src/lib.rs:39: `Pcg64` is a non-cryptographic generator",
+        "src/lib.rs:40: `Pcg64` is a non-cryptographic generator",
+        "src/lib.rs:44: `Pcg64Mcg` is a non-cryptographic generator",
+        "src/lib.rs:48: `Lcg64Xsh32` is a non-cryptographic generator",
+        "src/lib.rs:52: `Pcg32` is a non-cryptographic generator",
+        "src/lib.rs:56: `XorShiftRng` is a non-cryptographic generator",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // Must-pass corpus: the allowed use (61), `try_from_rng(&mut SysRng)` in
+    // its plain, qualified and rooted spellings, `SysRng` followed by
+    // `.try_fill_bytes` on the next line, `use rand::{TryRng as _, …}`, the
+    // identifier `from_seed_bytes`, the `#[cfg(test)]` module and
+    // pigeon-crypto are not reported.
+    for line in 58..=110 {
+        assert!(
+            !text.contains(&format!("src/lib.rs:{line}:")),
+            "line {line} reported:\n{text}"
+        );
+    }
+    assert!(!text.contains("] pigeon-crypto:"), "{text}");
 }
 
 /// What the `pigeon-guards` binary must do on one fixture workspace.
@@ -417,6 +460,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-rand09-outside-crypto", "rand09-outside-crypto"),
     fails_with("bad-crypto-rename", "crypto-rename"),
     fails_with("bad-security-random", "security-random"),
+    fails_with("bad-security-random-nonos", "security-random"),
     fails_with("bad-platform-test-support", "platform-test-support"),
 ];
 

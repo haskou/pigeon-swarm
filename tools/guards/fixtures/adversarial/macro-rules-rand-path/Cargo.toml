@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-146): `rand::$f()` built by a `macro_rules!`
+# fragment. The function is chosen by the invocation, which the guard never
+# expands, so the guard refuses the `rand::$…` path in the macro body (fail
+# closed). A crate path handed in as a fragment (`$krate::random()`) is the
+# KNOWN LIMITATION. Pinned by tests in tests/adversarial.rs.
+[workspace]
+resolver = "3"
+members = [
+    "crates/node",
+]

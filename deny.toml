@@ -84,6 +84,40 @@ highlight = "all"
 wildcards = "deny"
 allow-wildcard-paths = true
 
+# Security randomness comes only from the OS CSPRNG (ADR 0001 rule 9, A3;
+# PS-146). These small generators are not cryptographic, so no crate of ours
+# may depend on them; a crate of ours that needs random numbers names `rand`
+# (`SysRng`), which tools/guards checks. `fastrand` is allowed only as a
+# dependency of `tempfile` (temporary file names, not secrets); a direct use
+# by our crates fails because `wrappers` lists the only allowed parent.
+# Negative controls: tools/guards/tests/deny_rng_bans.rs.
+[[bans.deny]]
+crate = "fastrand"
+wrappers = ["tempfile"]
+
+[[bans.deny]]
+crate = "oorandom"
+
+[[bans.deny]]
+crate = "nanorand"
+
+# `rand_pcg` (quinn-proto's connection ids) and `rand_xorshift` (proptest's
+# test-case generation) are in the lockfile; each is allowed below that one
+# parent only. `rand_xoshiro` and `rand_isaac` are not in the tree.
+[[bans.deny]]
+crate = "rand_pcg"
+wrappers = ["quinn-proto"]
+
+[[bans.deny]]
+crate = "rand_xorshift"
+wrappers = ["proptest"]
+
+[[bans.deny]]
+crate = "rand_xoshiro"
+
+[[bans.deny]]
+crate = "rand_isaac"
+
 # Old RustCrypto generation (digest 0.10, cipher 0.4, curve25519-dalek 4).
 # Reached only through `snow` 0.10.0, which libp2p-noise (via libp2p) uses;
 # libsignal, libp2p-identity and pigeon-crypto are on the newer generation.

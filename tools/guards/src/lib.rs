@@ -36,7 +36,8 @@
 //!   `rand` outside the 0.10 series, e.g. `rand09` (ADR 0001 rule 9);
 //! - [`Rule::SecurityRandom`]: outside `pigeon-crypto`, non-test code that
 //!   draws from `ThreadRng` (`rand::rng()`, `rand::random()`, `ThreadRng`,
-//!   …) without an allow comment stating the value has no security role
+//!   …), or from `SmallRng`, `Xoshiro*` or a `StdRng`/`ChaCha*Rng` seeded from
+//!   a non-OS source (PS-146), without an allow comment stating the value has no security role
 //!   (ADR 0001 rule 9; see [`randscan`]);
 //! - [`Rule::SourceScope`]: a file the crate compiles or includes that lies
 //!   outside the crate directory or does not exist, a reference the guard

@@ -220,6 +220,53 @@ pub const THREAD_RNG_FUNCTIONS: &[&str] = &[
     "make_rng",
 ];
 
+/// Generators that are not the OS CSPRNG whatever their seed (ADR 0001 rule
+/// 9, amendment A3 as extended by PS-146): `SmallRng` is a fast non-crypto
+/// generator and is exactly named here; the families are matched by prefix
+/// in [`NON_OS_RNG_PREFIXES`].
+pub const NON_OS_RNG_NAMES: &[&str] = &["SmallRng"];
+
+/// Prefixes of non-cryptographic generator type names (`Xoshiro256PlusPlus`,
+/// `Xoroshiro128Plus`; `rand_pcg`'s `Pcg64`, `Pcg64Mcg`, `Lcg64Xsh32`,
+/// `Mcg128Xsl64`; `rand_xorshift`'s `XorShiftRng`).
+pub const NON_OS_RNG_PREFIXES: &[&str] = &["Xoshiro", "Xoroshiro", "Pcg", "Lcg", "Mcg", "XorShift"];
+
+/// `SeedableRng` constructors whose seed the guard cannot prove comes from
+/// the OS, so they are refused wherever they are called: `seed_from_u64` is
+/// deterministic, `from_seed` takes bytes of unknown origin and
+/// `deserialize_state` restores a stored state. They are
+/// matched by name, not by the type before them, so `StdRng`, every
+/// `ChaCha*Rng`, an alias of either and a generic `T: SeedableRng` are all
+/// covered. The OS-seeded way is `try_from_rng(&mut SysRng)`
+/// (`rand_core` 0.10.1 has no `from_os_rng`).
+pub const SEED_CONSTRUCTORS: &[&str] = &["seed_from_u64", "from_seed", "deserialize_state"];
+
+/// `SeedableRng` constructors that seed from another generator: fine only
+/// when their argument names an OS source ([`OS_RNG_SOURCE`], exactly `&mut SysRng`).
+pub const FROM_RNG_CONSTRUCTORS: &[&str] = &["from_rng", "try_from_rng"];
+
+/// The OS CSPRNG type of `rand` 0.10.3, `rand::rngs::SysRng` (there is no
+/// `OsRng` in 0.10). [`crate::randscan`] accepts it only as the exact
+/// argument `&mut SysRng` or `&mut rand::rngs::SysRng`, and refuses any
+/// definition, alias or binding of the name.
+pub const OS_RNG_SOURCE: &str = "SysRng";
+
+/// Package names that `deny.toml` bans as direct dependencies of our crates
+/// (PS-146): non-cryptographic generators that must never supply a security
+/// value. Three stay allowed below one third-party parent each (see the root
+/// `deny.toml`): `fastrand` below `tempfile` (file names), `rand_pcg` below
+/// `quinn-proto` and `rand_xorshift` below `proptest`. The others are not in
+/// the tree.
+pub const BANNED_RNG_PACKAGES: &[&str] = &[
+    "fastrand",
+    "oorandom",
+    "nanorand",
+    "rand_pcg",
+    "rand_xorshift",
+    "rand_xoshiro",
+    "rand_isaac",
+];
+
 /// The comment, alone on the line before a reported use, that states the
 /// value has no security role; a non-empty reason must follow it.
 pub const NON_SECURITY_RANDOM_ALLOW: &str = "pigeon-guards: allow(non-security-random):";

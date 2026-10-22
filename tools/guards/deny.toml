@@ -58,6 +58,30 @@ highlight = "all"
 wildcards = "deny"
 allow-wildcard-paths = true
 
+# Security randomness comes only from the OS CSPRNG (ADR 0001 rule 9, A3;
+# PS-146): the same bans as the root deny.toml, with no `fastrand` wrapper
+# because this workspace does not depend on `tempfile`.
+[[bans.deny]]
+crate = "fastrand"
+
+[[bans.deny]]
+crate = "oorandom"
+
+[[bans.deny]]
+crate = "nanorand"
+
+[[bans.deny]]
+crate = "rand_pcg"
+
+[[bans.deny]]
+crate = "rand_xorshift"
+
+[[bans.deny]]
+crate = "rand_xoshiro"
+
+[[bans.deny]]
+crate = "rand_isaac"
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

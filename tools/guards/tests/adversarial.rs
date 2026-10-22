@@ -26,6 +26,8 @@ const FIXTURES: &[&str] = &[
     "macro-mod-token-named",
     "cfg-test-positions",
     "paste-built-rand-path",
+    "macro-rules-rand-path",
+    "sysrng-lookalikes",
     "cross-file-rand-alias",
 ];
 
@@ -237,6 +239,58 @@ fn paste_built_rand_path_is_a_known_limitation() {
         !text.contains("src/lib.rs:6:"),
         "limitation closed:\n{text}"
     );
+}
+
+#[test]
+fn macro_rules_rand_fragment_is_reported_in_the_macro_body() {
+    // PS-146: `rand::$function()` (line 8) is refused where the macro is
+    // defined, whatever the invocation passes. The plain draw on line 31 is
+    // reported too.
+    assert_reports(
+        "macro-rules-rand-path",
+        &[
+            (Rule::SecurityRandom, "pigeon-node"),
+            (Rule::SecurityRandom, "pigeon-node"),
+        ],
+        &[
+            "pigeon-node: src/lib.rs:8: `rand::$…`: a macro fragment names the function",
+            "pigeon-node: src/lib.rs:31: `rand::random` draws from `ThreadRng`",
+        ],
+    );
+}
+
+#[test]
+fn macro_rules_crate_path_fragment_is_a_known_limitation() {
+    // `$krate::random()` (line 20, invoked as `draw_from!(rand)` on line 26)
+    // names no `rand` crate in the source the guard reads, and it does not
+    // expand macros. If the guard learns to see it, expect a finding on
+    // line 20 and update this test on purpose.
+    let (_, text) = summary(&run("macro-rules-rand-path"));
+    for hidden in ["src/lib.rs:20:", "src/lib.rs:26:"] {
+        assert!(!text.contains(hidden), "limitation closed:\n{text}");
+    }
+}
+
+#[test]
+fn sysrng_lookalikes_do_not_count_as_the_os_generator() {
+    // SL-PS146: a decoy block (5), a decoy `if` (9), a local `struct SysRng`
+    // (12), `use … as SysRng` (18), a parameter named `SysRng` (20, and the
+    // call it feeds, 21), two bindings (25, 26) and a local `struct OsRng`
+    // used as the argument (32). The genuine `&mut rand::rngs::SysRng` on
+    // line 36 and the `&mut SysRng` on line 15 (the name is already refused
+    // where it is defined) add nothing.
+    let lines = [5, 9, 12, 18, 20, 21, 25, 26, 32];
+    let expected = vec![(Rule::SecurityRandom, "pigeon-node"); lines.len()];
+    let needles: Vec<String> = lines
+        .iter()
+        .map(|line| format!("pigeon-node: src/lib.rs:{line}: "))
+        .collect();
+    let needles: Vec<&str> = needles.iter().map(String::as_str).collect();
+    assert_reports("sysrng-lookalikes", &expected, &needles);
+    let (_, text) = summary(&run("sysrng-lookalikes"));
+    for quiet in ["src/lib.rs:15:", "src/lib.rs:29:", "src/lib.rs:36:"] {
+        assert!(!text.contains(quiet), "{quiet} reported:\n{text}");
+    }
 }
 
 #[test]

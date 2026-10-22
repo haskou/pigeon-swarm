@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-146, review SL-PS146): `from_rng` / `try_from_rng`
+# arguments that mention `SysRng` without being `rand::rngs::SysRng`: a
+# decoy block, a decoy `if`, and a local `SysRng` or `OsRng` that shadows,
+# aliases or binds the name. Every one must be reported.
+[workspace]
+resolver = "3"
+members = [
+    "crates/node",
+]

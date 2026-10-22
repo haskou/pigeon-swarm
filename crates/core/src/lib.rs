@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Account, device, network and sync logic; no direct I/O (ports and traits).
+//!
+//! Skeleton slice (PS-016): the pieces two devices need to exchange one
+//! end-to-end encrypted message through a mailbox, with no network, disk or
+//! clock of their own (the clock is injected, the bytes go in and out as
+//! values):
+//!
+//! - [`account`]: the identity of a device, derived from the recovery seed;
+//! - [`contact`]: the public card a device hands out so others can write to it;
+//! - [`envelope`]: what travels inside a mailbox blob next to the ciphertext;
+//! - [`padding`]: the padded plaintext sizes behind the blob buckets of spec section 4.5;
+//! - [`outbound`] and [`inbox`]: the sending and the receiving state machines.
+//!
+//! Module graph, without cycles: [`padding`], [`envelope`], [`contact`] ←
+//! [`error`] ← [`account`] ← [`outbound`], [`inbox`].
+
+#![deny(missing_docs)]
+
+pub mod account;
+pub mod contact;
+pub mod envelope;
+pub mod error;
+pub mod inbox;
+pub mod outbound;
+pub mod padding;

@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! PS-016: the messenger over an in-memory network. The cryptography is the
+//! real one (libsignal sessions through `pigeon-core`); only the nodes are
+//! stand-ins that keep blobs in a map. The real node is exercised by the
+//! Docker e2e flow `skeleton_two_cli_roundtrip`.
+
+#![expect(
+    clippy::unused_async_trait_impl,
+    reason = "the in-memory stand-ins implement async trait methods with nothing to await"
+)]
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use pigeon_crypto::{clock::Clock, device_auth::DeviceAuthKey};
+use pigeon_proto::mailbox::{ErrorCode, MailboxId};
+use pigeon_sdk::{
+    Account, Messenger,
+    error::{SdkError, TransportError},
+    port::{MailboxNode, NodeConnector},
+};
+
+const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
+const NODE_A: &str = "node-a";
+const NODE_B: &str = "node-b";
+const MARKER: &[u8] = b"PS016-SDK-MARKER-9f2c41d7";
+
+struct TestClock;
+
+impl Clock for TestClock {
+    fn now(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(1_700_000_000)
+    }
+}
+
+/// The blobs of every node, by node address and mailbox.
+#[derive(Default)]
+struct Network {
+    blobs: HashMap<(String, MailboxId), Vec<Vec<u8>>>,
+    registered: HashSet<(String, MailboxId)>,
+}
+
+#[derive(Clone, Default)]
+struct FakeNetwork(Arc<Mutex<Network>>);
+
+impl FakeNetwork {
+    fn stored(&self, node: &str) -> Vec<Vec<u8>> {
+        let network = self.0.lock().unwrap();
+        network
+            .blobs
+            .iter()
+            .filter(|((address, _), _)| address == node)
+            .flat_map(|(_, blobs)| blobs.clone())
+            .collect()
+    }
+
+    fn put_raw(&self, node: &str, mailbox: MailboxId, blob: Vec<u8>) {
+        let mut network = self.0.lock().unwrap();
+        network
+            .blobs
+            .entry((node.to_owned(), mailbox))
+            .or_default()
+            .push(blob);
+    }
+}
+
+struct FakeNode {
+    network: FakeNetwork,
+    address: String,
+}
+
+impl NodeConnector for FakeNetwork {
+    type Node = FakeNode;
+
+    async fn connect(&self, address: &str) -> Result<FakeNode, TransportError> {
+        Ok(FakeNode {
+            network: self.clone(),
+            address: address.to_owned(),
+        })
+    }
+}
+
+impl MailboxNode for FakeNode {
+    async fn register(
+        &mut self,
+        mailbox: &MailboxId,
+        _key: &DeviceAuthKey,
+    ) -> Result<(), TransportError> {
+        let mut network = self.network.0.lock().unwrap();
+        network.registered.insert((self.address.clone(), *mailbox));
+        Ok(())
+    }
+
+    async fn put(&mut self, mailbox: &MailboxId, blob: Vec<u8>) -> Result<(), TransportError> {
+        self.network.put_raw(&self.address, *mailbox, blob);
+        Ok(())
+    }
+
+    async fn fetch(
+        &mut self,
+        mailbox: &MailboxId,
+        _key: &DeviceAuthKey,
+    ) -> Result<Vec<Vec<u8>>, TransportError> {
+        let network = self.network.0.lock().unwrap();
+        let slot = (self.address.clone(), *mailbox);
+        if !network.registered.contains(&slot) {
+            return Err(TransportError::Rejected(ErrorCode::Denied));
+        }
+        Ok(network.blobs.get(&slot).cloned().unwrap_or_default())
+    }
+}
+
+fn messenger(network: &FakeNetwork, seed: &[u8; 64]) -> Messenger<FakeNetwork> {
+    Messenger::new(
+        network.clone(),
+        Account::from_seed_bytes(seed).unwrap(),
+        Arc::new(TestClock),
+    )
+}
+
+#[tokio::test]
+async fn a_message_crosses_from_a_sender_on_one_node_to_a_receiver_on_another() {
+    let network = FakeNetwork::default();
+    let alice = messenger(&network, ALICE_SEED);
+    let bob = messenger(&network, BOB_SEED);
+    let (mut bob_inbox, bob_card) = bob.publish_inbox(NODE_B).await.unwrap();
+    let (_alice_inbox, _alice_card) = alice.publish_inbox(NODE_A).await.unwrap();
+
+    alice.send(&bob_card, MARKER).await.unwrap();
+    let received = bob_inbox
+        .receive(Duration::from_secs(5), Duration::from_millis(10))
+        .await
+        .unwrap();
+
+    assert_eq!(received.as_slice(), MARKER);
+}
+
+#[tokio::test]
+async fn the_node_holds_a_blob_of_the_first_bucket_without_the_plaintext() {
+    let network = FakeNetwork::default();
+    let alice = messenger(&network, ALICE_SEED);
+    let bob = messenger(&network, BOB_SEED);
+    let (_bob_inbox, bob_card) = bob.publish_inbox(NODE_B).await.unwrap();
+
+    alice.send(&bob_card, MARKER).await.unwrap();
+
+    let stored = network.stored(NODE_B);
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].len() <= 4 * 1024, "first bucket");
+    assert!(
+        !stored[0]
+            .windows(MARKER.len())
+            .any(|window| window == MARKER),
+        "the node must hold ciphertext only"
+    );
+}
+
+#[tokio::test]
+async fn polling_does_not_deliver_the_same_message_twice() {
+    let network = FakeNetwork::default();
+    let alice = messenger(&network, ALICE_SEED);
+    let bob = messenger(&network, BOB_SEED);
+    let (mut bob_inbox, bob_card) = bob.publish_inbox(NODE_B).await.unwrap();
+    alice.send(&bob_card, MARKER).await.unwrap();
+
+    assert!(bob_inbox.poll().await.unwrap().is_some());
+    assert!(bob_inbox.poll().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_blob_that_does_not_open_is_skipped_and_the_next_one_is_delivered() {
+    let network = FakeNetwork::default();
+    let alice = messenger(&network, ALICE_SEED);
+    let bob = messenger(&network, BOB_SEED);
+    let (mut bob_inbox, bob_card) = bob.publish_inbox(NODE_B).await.unwrap();
+    network.put_raw(NODE_B, *bob_card.mailbox_id(), b"garbage".to_vec());
+    alice.send(&bob_card, MARKER).await.unwrap();
+
+    let received = bob_inbox.poll().await.unwrap();
+
+    assert_eq!(received.unwrap().as_slice(), MARKER);
+}
+
+#[tokio::test]
+async fn receiving_with_nothing_sent_times_out() {
+    let network = FakeNetwork::default();
+    let bob = messenger(&network, BOB_SEED);
+    let (mut bob_inbox, _card) = bob.publish_inbox(NODE_B).await.unwrap();
+
+    let result = bob_inbox
+        .receive(Duration::from_millis(100), Duration::from_millis(10))
+        .await;
+
+    assert_eq!(result.err(), Some(SdkError::NothingReceived));
+}

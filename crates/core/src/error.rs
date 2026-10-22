@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The error of the domain layer. No variant carries a key, a seed or a
+//! plaintext (handbook security rules).
+
+use pigeon_crypto::error::{CryptoError, SeedError};
+
+use crate::{contact::ContactError, envelope::EnvelopeError, padding::PaddingError};
+
+/// Everything the domain logic can fail with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CoreError {
+    /// The recovery seed is not canonical.
+    #[error("invalid recovery seed: {0}")]
+    InvalidSeed(SeedError),
+    /// A cryptographic operation failed.
+    #[error(transparent)]
+    Crypto(#[from] CryptoError),
+    /// The padded blob is not valid.
+    #[error(transparent)]
+    Padding(#[from] PaddingError),
+    /// The envelope inside the blob is not valid.
+    #[error(transparent)]
+    Envelope(#[from] EnvelopeError),
+    /// The contact card is not valid.
+    #[error(transparent)]
+    Contact(#[from] ContactError),
+    /// A first message arrived but the prekeys were already used by a session.
+    #[error("no unused prekeys are left to accept a new session")]
+    NoPrekeysLeft,
+}

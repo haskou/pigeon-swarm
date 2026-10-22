@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-sdk"
+description = "Stable public API and event stream."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# ADR 0004: `sdk` wires `core` to the platform. `pigeon-crypto` is named for the
+# mailbox key (`DeviceAuthKey`) and the injected `Clock`; `pigeon-proto` for the
+# wire types of the mailbox protocol. `libp2p` is the client-to-node transport
+# (an adapter behind the `port` traits; it moves to `pigeon-net` when that
+# crate gets its card). `rand` supplies mailbox ids from the operating-system
+# source only (ADR 0001 rule 9).
+[dependencies]
+libp2p = { workspace = true }
+pigeon-core = { workspace = true }
+pigeon-crypto = { workspace = true }
+pigeon-proto = { workspace = true }
+rand = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }

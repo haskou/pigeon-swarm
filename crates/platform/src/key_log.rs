@@ -9,6 +9,15 @@
 //! the variable is present closes that path for every binary through one
 //! implementation (this module), before any transport exists.
 //!
+//! The dependency is not hypothetical: `libp2p-tls` (0.7.0 when this was
+//! reviewed) always sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())`
+//! in both its client and server configuration builders, with no option to
+//! turn it off. So every libp2p TLS or QUIC handshake would write its secrets
+//! to `SSLKEYLOGFILE` if the variable were set; this guard exists because of
+//! that. The test `libp2p_tls_is_the_reviewed_version` fails when the locked
+//! `libp2p-tls` version changes, so that an upgrade forces a re-read of its
+//! key log use (and of this guard) before the expected version is updated.
+//!
 //! The variable counts as present when it is set at all, even to an empty
 //! string. Its value is never read into a message: it is a file path and is
 //! treated as sensitive.
@@ -71,6 +80,69 @@ mod tests {
     /// environment of the developer's shell.
     const CHILD_MARKER: &str = "PIGEON_PS097_KEY_LOG_CHILD";
     const CHILD_TEST: &str = "key_log::tests::child_reports_the_real_environment";
+
+    /// The `libp2p-tls` version whose key log use was reviewed (PS-144): it
+    /// unconditionally installs `rustls::KeyLogFile`, which reads
+    /// `SSLKEYLOGFILE`. `platform` cannot depend on libp2p, so the lock file
+    /// is read as text.
+    const REVIEWED_LIBP2P_TLS_VERSION: &str = "0.7.0";
+
+    /// Versions of the `libp2p-tls` package listed in `lock_text`.
+    fn locked_libp2p_tls_versions(lock_text: &str) -> Vec<String> {
+        let mut versions = Vec::new();
+        let mut lines = lock_text.lines();
+        while let Some(line) = lines.next() {
+            if line.trim() != "name = \"libp2p-tls\"" {
+                continue;
+            }
+            let version = lines
+                .next()
+                .and_then(|next| next.strip_prefix("version = \""))
+                .and_then(|rest| rest.strip_suffix('"'))
+                .unwrap_or_else(|| panic!("`libp2p-tls` entry has no version line"));
+            versions.push(version.to_owned());
+        }
+        versions
+    }
+
+    fn assert_libp2p_tls_reviewed(lock_text: &str, reviewed: &str) {
+        let versions = locked_libp2p_tls_versions(lock_text);
+        assert!(
+            !versions.is_empty(),
+            "libp2p-tls is missing from Cargo.lock; if libp2p dropped it, review whether \
+             the SSLKEYLOGFILE start-up guard in key_log.rs is still needed"
+        );
+        assert!(
+            versions.iter().all(|version| version == reviewed),
+            "locked libp2p-tls {versions:?} differs from the reviewed {reviewed}. \
+             libp2p-tls always installs rustls::KeyLogFile (reads SSLKEYLOGFILE). Re-read \
+             its key_log use in src/lib.rs, confirm the start-up guard in key_log.rs still \
+             covers it, then update REVIEWED_LIBP2P_TLS_VERSION"
+        );
+    }
+
+    #[test]
+    fn libp2p_tls_is_the_reviewed_version() {
+        let lock_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock");
+        let lock_text = std::fs::read_to_string(lock_path).expect("read the workspace Cargo.lock");
+        assert_libp2p_tls_reviewed(&lock_text, REVIEWED_LIBP2P_TLS_VERSION);
+    }
+
+    #[test]
+    #[should_panic(expected = "differs from the reviewed")]
+    fn a_changed_libp2p_tls_version_demands_a_review() {
+        let lock = "[[package]]\nname = \"libp2p-tls\"\nversion = \"0.8.0\"\n";
+        assert_libp2p_tls_reviewed(lock, "0.7.0");
+    }
+
+    #[test]
+    #[should_panic(expected = "missing from Cargo.lock")]
+    fn a_missing_libp2p_tls_entry_fails_loudly() {
+        assert_libp2p_tls_reviewed(
+            "[[package]]\nname = \"other\"\nversion = \"1.0.0\"\n",
+            "0.7.0",
+        );
+    }
 
     #[test]
     fn an_unset_variable_is_accepted() {

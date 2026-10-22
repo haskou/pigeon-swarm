@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Clippy configuration of `pigeon-platform` (PS-115, ADR 0004 section 4).
+#
+# `clock::SystemClock` is the only code in the workspace that may read the
+# system clock, through one function marked
+# `#[expect(clippy::disallowed_methods)]`. The `expect` is the negative control:
+# if this entry stopped firing (file moved, path misspelled), the expectation
+# would be unfulfilled and `clippy -D warnings` would fail.
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; read the time through `clock::SystemClock` (ADR 0004 section 4)" },
+]

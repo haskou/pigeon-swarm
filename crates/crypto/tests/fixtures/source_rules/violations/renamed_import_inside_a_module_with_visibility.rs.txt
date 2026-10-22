@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A `use` right after `{`, after an attribute and after `pub(crate)` is still a use.
+mod hidden {
+    #[cfg(test)]
+    pub(crate) use libsignal_protocol::message_decrypt as open_quietly;
+}
+mod other { use libsignal_protocol::message_decrypt as open_too; }

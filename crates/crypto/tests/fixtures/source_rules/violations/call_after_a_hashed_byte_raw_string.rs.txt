@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A `br#"..."#` string may hold quotes and slashes; the call after it is code.
+fn open(m: &[u8]) -> Vec<u8> {
+    let _b = br#"a "q" // x"#; let plain = message_decrypt(m);
+    plain
+}

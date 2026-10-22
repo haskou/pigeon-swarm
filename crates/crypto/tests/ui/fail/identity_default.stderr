@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `IdentityPrivateKey` in the current scope
+ --> tests/ui/fail/identity_default.rs:6:29
+  |
+6 |         IdentityPrivateKey::default()
+  |                             ^^^^^^^ associated function or constant not found in `IdentityPrivateKey`

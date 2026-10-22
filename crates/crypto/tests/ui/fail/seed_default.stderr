@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `Seed` in the current scope
+ --> tests/ui/fail/seed_default.rs:6:15
+  |
+6 |         Seed::default()
+  |               ^^^^^^^ associated function or constant not found in `Seed`
+  |
+note: if you're trying to build a new `Seed`, consider using `Seed::from_provisioning` which returns `Result<Seed, SeedError>`
+ --> src/seed.rs
+  |
+  |     pub fn from_provisioning(payload: &[u8]) -> Result<Self, SeedError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

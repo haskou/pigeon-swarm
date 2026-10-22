@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&Seed`
+ --> tests/ui/fail/seed_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &Seed
+  |         |
+  |         &Seed
+  |
+note: `Seed` does not implement `PartialEq`
+ --> src/seed.rs
+  |
+  | pub struct Seed(Secret<[u8; SEED_LEN]>);
+  | ^^^^^^^^^^^^^^^ `Seed` is defined in another crate

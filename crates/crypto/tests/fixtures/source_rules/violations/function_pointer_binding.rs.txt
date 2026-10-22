@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Binding the function to a name lets it be called unwrapped later.
+fn pick() {
+    let open = message_decrypt;
+    let _ = open;
+}

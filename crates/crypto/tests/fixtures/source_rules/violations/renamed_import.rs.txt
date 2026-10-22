@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A rename hides the name the rule looks for.
+use libsignal_protocol::message_decrypt as open_message;
+
+async fn open(m: &CiphertextMessage) -> Result<Vec<u8>, SignalProtocolError> {
+    open_message(m, &remote, &local, &mut s, &mut i, &mut p, &sp, &mut k, &mut rng).await
+}

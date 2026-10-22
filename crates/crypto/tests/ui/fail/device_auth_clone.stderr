@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `DeviceAuthKey: Clone` is not satisfied
+ --> tests/ui/fail/device_auth_clone.rs:8:20
+  |
+8 |     assert_clone::<DeviceAuthKey>();
+  |                    ^^^^^^^^^^^^^ the trait `Clone` is not implemented for `DeviceAuthKey`
+  |
+note: required by a bound in `assert_clone`
+ --> tests/ui/fail/device_auth_clone.rs:4:20
+  |
+4 | fn assert_clone<T: Clone>() {}
+  |                    ^^^^^ required by this bound in `assert_clone`
+
+error[E0599]: no method named `clone` found for struct `DeviceAuthKey` in the current scope
+  --> tests/ui/fail/device_auth_clone.rs:12:24
+   |
+12 |         let _ = secret.clone();
+   |                        ^^^^^ method not found in `DeviceAuthKey`

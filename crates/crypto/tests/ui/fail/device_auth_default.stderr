@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `DeviceAuthKey` in the current scope
+ --> tests/ui/fail/device_auth_default.rs:6:24
+  |
+6 |         DeviceAuthKey::default()
+  |                        ^^^^^^^ associated function or constant not found in `DeviceAuthKey`
+  |
+note: if you're trying to build a new `DeviceAuthKey`, consider using `DeviceAuthKey::generate` which returns `Result<DeviceAuthKey, CryptoError>`
+ --> src/device_auth.rs
+  |
+  |     pub fn generate() -> Result<Self, CryptoError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

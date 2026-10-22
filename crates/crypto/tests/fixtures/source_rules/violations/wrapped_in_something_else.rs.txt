@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Only Zeroizing::new counts; a plain Box or Some does not wipe anything.
+async fn open(m: &CiphertextMessage) -> Option<Box<Vec<u8>>> {
+    Some(Box::new(message_decrypt(m, &remote, &local, &mut s, &mut i, &mut p, &sp, &mut k, &mut rng).await.ok()?))
+}

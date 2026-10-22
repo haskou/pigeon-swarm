@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&DeviceAuthKey`
+ --> tests/ui/fail/device_auth_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &DeviceAuthKey
+  |         |
+  |         &DeviceAuthKey
+  |
+note: `DeviceAuthKey` does not implement `PartialEq`
+ --> src/device_auth.rs
+  |
+  | pub struct DeviceAuthKey(Secret<[u8; DEVICE_KEY_LEN]>);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^ `DeviceAuthKey` is defined in another crate

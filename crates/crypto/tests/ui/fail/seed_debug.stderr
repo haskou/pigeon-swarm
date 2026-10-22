@@ -1,0 +1,8 @@
+error[E0277]: `Seed` doesn't implement `Debug`
+ --> tests/ui/fail/seed_debug.rs:6:18
+  |
+6 |         format!("{secret:?}")
+  |                  ^^^^^^^^^^ `Seed` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `Seed`
+  = note: required for `&Seed` to implement `Debug`

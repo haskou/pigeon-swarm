@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use libsignal_protocol::{
+    message_decrypt, message_decrypt_prekey, message_decrypt_signal, message_encrypt,
+};
+
+/// Docs may say message_decrypt(..) and `as` in prose.
+// message_decrypt(a) is mentioned here, and so is message_decrypt_prekey(b).
+/* message_decrypt_signal(c) */
+fn text() -> &'static str {
+    "message_decrypt(x) is only text here"
+}

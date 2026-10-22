@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Clippy configuration of `pigeon-crypto` (PS-014; ADR 0002 section 2.4 adds its
+# Argon2 entries here in the KDF card).
+#
+# It sits in the crate, not at the workspace root, because it applies to this
+# crate only: `pigeon-node` reads the system clock on purpose (status.rs), and
+# the paths below must resolve in every crate that sees the file.
+#
+# `std::time::SystemTime::now` panics on `wasm32-unknown-unknown`, and
+# libsignal's `KyberPreKeyRecord::generate` calls it internally. This crate
+# takes the time from an injected `Clock` (`clock.rs`) and builds Kyber prekeys
+# with `KyberPreKeyRecord::new`. `tests/clippy_disallowed.rs` proves both
+# entries fire (negative control `examples/forbidden_calls.rs`).
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; take the time from an injected `Clock` (spike S1)" },
+  { path = "libsignal_protocol::KyberPreKeyRecord::generate", reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; use KyberPreKeyRecord::new with a Clock timestamp (spike S1)" },
+]

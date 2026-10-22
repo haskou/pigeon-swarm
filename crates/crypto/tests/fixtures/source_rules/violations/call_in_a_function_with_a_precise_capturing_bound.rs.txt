@@ -1,0 +1,3 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// `use<'a>` is a precise-capturing bound, not a `use` declaration; the call is bare.
+fn open<'a>(m: &'a [u8]) -> impl Sized + use<'a> { message_decrypt(m) }

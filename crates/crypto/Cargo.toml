@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-crypto"
+description = "Facade over libsignal, OpenMLS and KDF/AEAD; the only crate with cryptographic dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Compiles `examples/forbidden_calls.rs`, the negative control of the clippy
+# `disallowed-methods` list in `clippy.toml`. It must NOT build clean, so it is
+# off by default and only `tests/clippy_disallowed.rs` turns it on (it runs
+# clippy with this feature and expects exactly the two disallowed-method errors).
+lint-negative-controls = []
+
+[[example]]
+name = "forbidden_calls"
+required-features = ["lint-negative-controls"]
+
+[dependencies]
+async-trait = { workspace = true }
+hkdf = { workspace = true }
+# Only here to switch on `zeroize` for the HMAC state inside `hkdf` (ADR 0001
+# rule 10, by Cargo feature unification); crypto never calls it directly.
+hmac = { workspace = true }
+libsignal-protocol = { workspace = true }
+# Owner of the `Clock` trait that `clock` re-exports (ADR 0004 section 4).
+pigeon-platform = { workspace = true }
+rand09 = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+# serde and serde_json only exist so the compile-fail tests can try to
+# serialize a secret type; they must never become normal dependencies.
+# `syn` and `quote` read the crate's own source in the public-inventory test
+# (ADR 0001 section 2.7 rule 1); `proptest` drives the one-value-one-encoding
+# property (section 2.9).
+[dev-dependencies]
+proptest = "1.7"
+quote = "1.0.40"
+serde = { workspace = true }
+serde_json = { workspace = true }
+syn = { version = "2.0.98", features = ["full"] }
+tempfile = { workspace = true }
+trybuild = { workspace = true }

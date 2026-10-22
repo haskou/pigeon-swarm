@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `IdentityPublicKey` in the current scope
+ --> tests/ui/fail/identity_public_key_default.rs:5:32
+  |
+5 |     let _ = IdentityPublicKey::default();
+  |                                ^^^^^^^ associated function or constant not found in `IdentityPublicKey`
+  |
+note: if you're trying to build a new `IdentityPublicKey`, consider using `IdentityPublicKey::from_serialized` which returns `Result<IdentityPublicKey, IdentityKeyError>`
+ --> src/identity.rs
+  |
+  |     pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

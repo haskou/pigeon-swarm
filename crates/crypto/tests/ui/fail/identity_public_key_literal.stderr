@@ -1,0 +1,12 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/ui/fail/identity_public_key_literal.rs:6:13
+  |
+6 |     let _ = IdentityPublicKey([0_u8; 33]);
+  |             ^^^^^^^^^^^^^^^^^
+  |
+  = note: a struct named `IdentityPublicKey` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> src/identity.rs
+  |
+  | pub struct IdentityPublicKey(PublicKeyBytes);
+  |                              ^^^^^^^^^^^^^^ private field

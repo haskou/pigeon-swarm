@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A precise-capturing bound and a raw identifier `r#use` do not hide the wrapper,
+// and a real `use` declaration (with attribute and visibility) is still a use.
+mod imports {
+    #[cfg(test)]
+    pub(crate) use libsignal_protocol::message_decrypt;
+}
+fn open<'a>(r#use: &'a [u8]) -> impl Sized + use<'a> { Zeroizing::new(message_decrypt(r#use)) }

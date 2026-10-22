@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&IdentityPrivateKey`
+ --> tests/ui/fail/identity_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &IdentityPrivateKey
+  |         |
+  |         &IdentityPrivateKey
+  |
+note: `IdentityPrivateKey` does not implement `PartialEq`
+ --> src/identity.rs
+  |
+  | pub struct IdentityPrivateKey(Secret<[u8; IDENTITY_KEY_LEN]>);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `IdentityPrivateKey` is defined in another crate

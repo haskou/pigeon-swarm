@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Byte and C raw strings are blanked, and a wrapped call after them is accepted.
+fn open(m: &[u8]) -> Zeroizing<Vec<u8>> {
+    let _b = br"\"; let _c = cr#"a "q""#; let plain = Zeroizing::new(message_decrypt(m));
+    plain
+}

@@ -24,11 +24,21 @@
 //! trait is public and the self type is not a private type of the crate (a
 //! blanket `impl<T> Local for T`); its generics and its associated types
 //! (`{type Item=u32}`) are part of the line, and the types its members name
-//! are checked like a public signature.
+//! are checked like a public signature. A private type or trait named in a
+//! public signature (`<Private as Tr>::Item`, or `-> Private` with an
+//! `impl Deref for Private`) brings in every trait impl that names it, and
+//! those are checked the same way although they have no line.
+//!
+//! A method or associated const of an inherent impl with generics carries
+//! them in its line (`fn keys::W<T>::get(&self) in impl<T:Clone> where
+//! T:Send`), so a changed impl bound changes the list; an impl without
+//! generics keeps the plain `fn keys::Seed::parse(..)` line.
 //!
 //! What the parser refuses instead of guessing, so it cannot pass silently:
 //! a source directory without `lib.rs`, a file it cannot parse, a `.rs` file that
 //! no `mod` declaration reaches, any `macro_rules!` or macro in item position,
+//! a macro in type position of a public signature (`-> m!()`; the never type
+//! `!` is a type and passes),
 //! a `pub use` with a glob or a group and a `pub extern crate` (it cannot see
 //! what they bring in), a path it cannot resolve (`super` above the root, a
 //! name no module binds, a name a private glob import might bind, an alias

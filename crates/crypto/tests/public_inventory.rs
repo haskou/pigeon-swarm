@@ -1092,3 +1092,206 @@ const CODE_REVIEW_PROBES: &[(&str, &str, Expect)] = &[
 fn every_code_review_probe_of_the_resolver_is_refused() {
     assert_probes(CODE_REVIEW_PROBES);
 }
+
+// ------------------------------------------------------ PS-145 fixtures
+
+const MACRO: Expect = Expect::Refused("in type position");
+
+/// Criterion 1: a macro in type position of a public signature hides the
+/// type it expands to (and its tokens are not paths), so it is refused in
+/// every kind of public signature, with every delimiter, also through a
+/// private type alias; the never type `!` keeps passing.
+#[test]
+fn a_macro_in_type_position_of_a_public_signature_is_refused() {
+    assert_probes(&[
+        ("fn argument", "pub fn f(x: m!()) { let _ = x; }", MACRO),
+        ("fn return", "pub fn f() -> m!() { loop {} }", MACRO),
+        (
+            "nested in a generic",
+            "pub fn f() -> Vec<m![]> { loop {} }",
+            MACRO,
+        ),
+        (
+            "brace delimiter and path",
+            "pub fn f() -> a::m!{} { loop {} }",
+            MACRO,
+        ),
+        (
+            "array length",
+            "pub fn f(x: [u8; m!()]) { let _ = x; }",
+            MACRO,
+        ),
+        ("where clause", "pub fn f<T>() where T: Tr<m!()> {}", MACRO),
+        ("named field", "pub struct S { pub x: m!() }", MACRO),
+        ("tuple field", "pub struct S(pub m!());", MACRO),
+        ("generic default", "pub struct S<T = m!()>(pub T);", MACRO),
+        ("enum variant", "pub enum E { A(m!()) }", MACRO),
+        ("pub type alias", "pub type T = m!();", MACRO),
+        (
+            "private type alias",
+            "type T = m!();\npub fn f() -> T { loop {} }",
+            MACRO,
+        ),
+        ("const", "pub const C: m!() = 0;", MACRO),
+        ("static", "pub static S: m!() = 0;", MACRO),
+        (
+            "trait method",
+            "pub trait Tr { fn f(&self) -> m!(); }",
+            MACRO,
+        ),
+        (
+            "trait type default",
+            "pub trait Tr { type A = m!(); }",
+            MACRO,
+        ),
+        (
+            "generic associated type where clause",
+            "pub trait Tr { type A<T> where T: Bound<m!()>; }",
+            MACRO,
+        ),
+        (
+            "method",
+            "pub struct S;\nimpl S { pub fn f(&self) -> m!() { loop {} } }",
+            MACRO,
+        ),
+        (
+            "associated type of a surface impl",
+            "pub struct S;\nimpl Iterator for S { type Item = m!(); fn next(&mut self) -> Option<Self::Item> { None } }",
+            MACRO,
+        ),
+        // The never type `!` is a type, not a macro.
+        (
+            "never return",
+            "pub fn f() -> ! { loop {} }",
+            Expect::Passes,
+        ),
+        (
+            "never in a fn pointer",
+            "pub fn f(x: fn() -> !) { let _ = x; }",
+            Expect::Passes,
+        ),
+        (
+            "never in a bound",
+            "pub fn f<F: Fn() -> !>(x: F) { let _ = x; }",
+            Expect::Passes,
+        ),
+        (
+            "never in an alias",
+            "pub type Exit = fn(u8) -> !;",
+            Expect::Passes,
+        ),
+        (
+            "never method",
+            "pub struct S;\nimpl S { pub fn f(&mut self) -> ! { loop {} } }",
+            Expect::Passes,
+        ),
+    ]);
+}
+
+/// Criterion 2: the generics and where clause of an inherent impl are part of
+/// every member line, so a changed bound fails the list; an impl without
+/// generics keeps the plain line.
+#[test]
+fn inherent_impl_generics_appear_in_member_lines() {
+    let keys = "pub struct W<T>(T);\nimpl<T: Clone> W<T> where T: Send { pub fn get(&self) -> u8 { 0 } pub const C: u8 = 0; }\nimpl<'a> W<&'a u8> { pub fn borrowed(&self) {} }\nimpl W<u8> { pub fn plain(&self) {} }\n";
+    let lines = verdict("pub mod keys;\n", &[("keys.rs", keys)]).expect("the fixture passes");
+    for expected in [
+        "fn keys::W<T>::get(&self)->u8 in impl<T:Clone> where T:Send",
+        "const keys::W<T>::C:u8 in impl<T:Clone> where T:Send",
+        "fn keys::W<&'a u8>::borrowed(&self) in impl<'a>",
+        "fn keys::W<u8>::plain(&self)",
+    ] {
+        assert!(
+            lines.iter().any(|line| line == expected),
+            "missing {expected}: {lines:#?}"
+        );
+    }
+    // A loosened bound is a new line, not a silent pass.
+    let dir = TempDir::new().expect("temporary directory");
+    let src = dir.path().join("src");
+    fs::create_dir(&src).expect("src dir");
+    fs::write(src.join("lib.rs"), "pub mod keys;\n").expect("lib.rs");
+    fs::write(
+        src.join("keys.rs"),
+        keys.replace("impl<T: Clone> W<T> where T: Send", "impl<T> W<T>"),
+    )
+    .expect("keys.rs");
+    let error = check(&src, &format!("{}\n", lines.join("\n")))
+        .expect_err("a loosened impl bound must fail the list");
+    assert!(
+        error.contains("fn keys::W<T>::get(&self)->u8 in impl<T>"),
+        "{error}"
+    );
+}
+
+/// Criterion 4: a public signature that names a private type or trait
+/// (`<Private as Tr>::Item`, or `-> Private` with a `Deref` impl) reaches the
+/// trait impls that name it, although no impl line lists them; those impls
+/// are checked like a public signature (SL-PS134). rustc's
+/// `private_interfaces` lint also stops this, but only under `-D warnings`.
+#[test]
+fn a_projection_through_an_impl_of_a_private_type_is_checked() {
+    assert_probes(&[
+        (
+            "projection on a private type, public trait",
+            "pub trait Tr { type Item; }\nstruct Private;\nimpl Tr for Private { type Item = libsignal_protocol::Timestamp; }\npub fn f() -> <Private as Tr>::Item { loop {} }",
+            THROUGH,
+        ),
+        (
+            "projection on a foreign type, private trait",
+            "trait Tr { type Item; }\nimpl Tr for u8 { type Item = libsignal_protocol::Timestamp; }\npub fn f() -> <u8 as Tr>::Item { loop {} }",
+            THROUGH,
+        ),
+        (
+            "projection through a private alias of the crate",
+            "use libsignal_protocol as lp;\npub trait Tr { type Item; }\nstruct Private;\nimpl Tr for Private { type Item = lp::Timestamp; }\npub fn f() -> <Private as Tr>::Item { loop {} }",
+            THROUGH,
+        ),
+        (
+            "projection on a type alias of the private type",
+            "pub trait Tr { type Item; }\nstruct Private;\ntype P = Private;\nimpl Tr for Private { type Item = libsignal_protocol::Timestamp; }\npub fn f() -> <P as Tr>::Item { loop {} }",
+            THROUGH,
+        ),
+        (
+            "impl written on a type alias of the private type",
+            "pub trait Tr { type Item; }\nstruct Private;\ntype P = Private;\nimpl Tr for P { type Item = libsignal_protocol::Timestamp; }\npub fn f() -> <Private as Tr>::Item { loop {} }",
+            THROUGH,
+        ),
+        (
+            "shorthand projection",
+            "pub trait Tr { type Item; }\nstruct Private;\nimpl Tr for Private { type Item = libsignal_protocol::Timestamp; }\npub fn f() -> Private::Item { loop {} }",
+            THROUGH,
+        ),
+        (
+            "private type returned with a Deref impl",
+            "struct Private;\nimpl core::ops::Deref for Private { type Target = libsignal_protocol::Timestamp; fn deref(&self) -> &Self::Target { loop {} } }\npub fn f() -> Private { Private }",
+            THROUGH,
+        ),
+        (
+            "two private hops",
+            "pub trait Tr { type Item; }\nstruct First;\nstruct Second;\nimpl Tr for First { type Item = Second; }\nimpl core::ops::Deref for Second { type Target = libsignal_protocol::Timestamp; fn deref(&self) -> &Self::Target { loop {} } }\npub fn f() -> <First as Tr>::Item { loop {} }",
+            THROUGH,
+        ),
+        (
+            "macro in the impl a projection reaches",
+            "pub trait Tr { type Item; }\nstruct Private;\nimpl Tr for Private { type Item = m!(); }\npub fn f() -> <Private as Tr>::Item { loop {} }",
+            MACRO,
+        ),
+        // Positive controls.
+        (
+            "benign projection on a private type",
+            "pub trait Tr { type Item; }\nstruct Private;\nimpl Tr for Private { type Item = u32; }\npub fn f() -> <Private as Tr>::Item { loop {} }",
+            Expect::Passes,
+        ),
+        (
+            "private impl that no public signature names",
+            "struct Hidden;\nimpl Iterator for Hidden { type Item = libsignal_protocol::Timestamp; fn next(&mut self) -> Option<Self::Item> { None } }\npub fn f() -> u8 { 0 }",
+            Expect::Passes,
+        ),
+        (
+            "public trait named, its impl on a private type is not reached",
+            "pub trait Tr { type Item; }\nstruct Hidden;\nimpl Tr for Hidden { type Item = libsignal_protocol::Timestamp; }\npub fn f(x: &dyn Tr<Item = u8>) { let _ = x; }",
+            Expect::Passes,
+        ),
+    ]);
+}

@@ -134,6 +134,35 @@ pub(super) fn self_type_text(ty: &Type) -> Result<String, String> {
     Ok(text)
 }
 
+/// The path of the first macro invocation in `text` (normalized by
+/// [`compact`]), such as `m` in `Vec<m!()>` or `a::m` in `[u8; a::m![]]`.
+///
+/// A macro call is `path ! delimited-group` (Rust reference, "Macro
+/// invocation"), and [`compact`] drops the spaces around `!`, so a call is an
+/// identifier character, `!`, then `(`, `[` or `{`. The never type `!` is
+/// never written right after an identifier and before an opening delimiter
+/// (`-> !`, `fn() -> !`, `&mut !`), so it is not taken for a macro; neither is
+/// `!=` in a const expression.
+pub(super) fn macro_in(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let is_path_char = |c: char| c.is_alphanumeric() || c == '_' || c == ':' || c == '#';
+    for (index, &c) in chars.iter().enumerate() {
+        let after_word = index
+            .checked_sub(1)
+            .and_then(|before| chars.get(before))
+            .is_some_and(|&before| before.is_alphanumeric() || before == '_');
+        let opens_group = matches!(chars.get(index + 1), Some('(' | '[' | '{'));
+        if c == '!' && after_word && opens_group {
+            let start = chars[..index]
+                .iter()
+                .rposition(|&before| !is_path_char(before))
+                .map_or(0, |position| position + 1);
+            return Some(chars[start..index].iter().collect());
+        }
+    }
+    None
+}
+
 /// Whether `text` names one of `names` as a whole identifier.
 pub(super) fn mentions_any(text: &str, names: &HashSet<String>) -> bool {
     text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -228,7 +257,28 @@ pub(super) fn paths_in(text: &str) -> Vec<WrittenPath> {
 
 #[cfg(test)]
 mod tests {
-    use super::{WrittenPath, paths_in};
+    use super::{WrittenPath, macro_in, paths_in};
+
+    #[test]
+    fn macro_in_finds_a_call_with_any_delimiter_and_path() {
+        assert_eq!(macro_in("Vec<m!()>").as_deref(), Some("m"));
+        assert_eq!(macro_in("[u8;a::m![]]").as_deref(), Some("a::m"));
+        assert_eq!(macro_in("&r#m!{}").as_deref(), Some("r#m"));
+    }
+
+    #[test]
+    fn macro_in_accepts_the_never_type_and_not_equal() {
+        for text in [
+            "!",
+            "fn()->!",
+            "&mut!",
+            "F:Fn()->!",
+            "[u8;{N!=0}]",
+            "->! (u8,u8)",
+        ] {
+            assert_eq!(macro_in(text), None, "{text}");
+        }
+    }
 
     fn texts(text: &str) -> Vec<String> {
         paths_in(text).iter().map(WrittenPath::text).collect()

@@ -20,7 +20,7 @@ use syn::{Ident, Item, Visibility};
 
 use super::scope::Scopes;
 use super::text::{WrittenPath, compact, is_public, self_type_text, test_only};
-use members::TraitImplMembers;
+use members::{InherentImpl, TraitImplMembers, inherent_impl_suffix};
 use signature::{field_types, fn_line, generics_text, signature_types};
 
 /// A trait impl, kept until every public type and trait is known.
@@ -62,6 +62,10 @@ pub(super) struct Walker {
     public_types: HashSet<String>,
     /// Names of every type and trait the crate defines, public or not.
     local_types: HashSet<String>,
+    /// Crate paths (`keys::Seed`) of the public types, traits and type
+    /// aliases: a private one named in a public signature brings in the trait
+    /// impls that name it (`finish`).
+    public_paths: HashSet<String>,
     impls: Vec<TraitImpl>,
     watched: Vec<Watched>,
     reexports: Vec<Reexport>,
@@ -84,6 +88,7 @@ impl Walker {
             visited: HashSet::new(),
             public_types: HashSet::new(),
             local_types: HashSet::new(),
+            public_paths: HashSet::new(),
             impls: Vec::new(),
             watched: Vec::new(),
             reexports: Vec::new(),
@@ -173,10 +178,13 @@ impl Walker {
         self.scopes.scope_mut(path).items.insert(name);
     }
 
-    /// Remembers a public type or trait name, to decide which impls count.
-    fn define_public_type(&mut self, visibility: &Visibility, name: &Ident) {
+    /// Remembers a public type or trait of module `path`, to decide which
+    /// impls count.
+    fn define_public_type(&mut self, visibility: &Visibility, path: &str, name: &Ident) {
         if is_public(visibility) {
-            self.public_types.insert(name.unraw().to_string());
+            let name = name.unraw().to_string();
+            self.public_paths.insert(join(path, &name));
+            self.public_types.insert(name);
         }
     }
 
@@ -235,7 +243,7 @@ impl Walker {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 self.define(path, &definition.ident, true);
-                self.define_public_type(&definition.vis, &definition.ident);
+                self.define_public_type(&definition.vis, path, &definition.ident);
                 let name = join(path, &definition.ident.to_string());
                 let generics = generics_text(&definition.generics);
                 self.record(
@@ -253,7 +261,7 @@ impl Walker {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 self.define(path, &definition.ident, true);
-                self.define_public_type(&definition.vis, &definition.ident);
+                self.define_public_type(&definition.vis, path, &definition.ident);
                 let name = join(path, &definition.ident.to_string());
                 let generics = generics_text(&definition.generics);
                 self.record(
@@ -282,7 +290,7 @@ impl Walker {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 self.define(path, &definition.ident, true);
-                self.define_public_type(&definition.vis, &definition.ident);
+                self.define_public_type(&definition.vis, path, &definition.ident);
                 let name = join(path, &definition.ident.to_string());
                 let header = format!(
                     "{} {}",
@@ -307,7 +315,7 @@ impl Walker {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 self.define(path, &alias.ident, true);
-                self.define_public_type(&alias.vis, &alias.ident);
+                self.define_public_type(&alias.vis, path, &alias.ident);
                 let name = join(path, &alias.ident.to_string());
                 let line = format!("type {name}={}", compact(&alias.ty));
                 let signature =
@@ -366,7 +374,12 @@ impl Walker {
                     return Ok(());
                 }
                 let header = format!("{} {self_text}", generics_text(&block.generics));
-                self.inherent_impl_members(&block.items, &owner, public, path, &header)
+                let inherent = InherentImpl {
+                    owner,
+                    line_suffix: inherent_impl_suffix(&block.generics),
+                    header,
+                };
+                self.inherent_impl_members(&block.items, &inherent, public, path)
             }
             Item::Use(import) => self.use_item(import, path, public),
             Item::Macro(invocation) => {

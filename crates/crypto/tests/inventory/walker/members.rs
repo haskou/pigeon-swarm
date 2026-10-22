@@ -3,7 +3,7 @@
 //!
 //! Every arm that returns `Ok` without a list line says why it adds no surface.
 
-use syn::{Attribute, Fields, ImplItem, TraitItem, Visibility};
+use syn::{Attribute, Fields, Generics, ImplItem, TraitItem, Visibility};
 
 use super::super::text::{compact, derives, is_public, test_only};
 use super::Walker;
@@ -15,6 +15,32 @@ pub(super) struct TraitImplMembers {
     pub(super) associated_types: Vec<String>,
     /// The types every member names, watched when the impl is surface.
     pub(super) signatures: String,
+}
+
+/// What an inherent impl block gives each of its member lines.
+pub(super) struct InherentImpl {
+    /// The self type prefixed by the module path of the impl.
+    pub(super) owner: String,
+    /// ` in impl<..> where ..` when the impl has generics or a where clause,
+    /// otherwise empty ([`inherent_impl_suffix`]).
+    pub(super) line_suffix: String,
+    /// The impl generics and the self type, watched with every member.
+    pub(super) header: String,
+}
+
+/// The impl's own parameters and bounds, appended to every member line
+/// (` in impl<T:Clone> where T:Send`): the self type `W<T>` alone does not
+/// say which `T` the methods exist for, so a changed bound changes the line
+/// (PS-145). Empty for an impl without generics, so those lines read as
+/// before.
+pub(super) fn inherent_impl_suffix(generics: &Generics) -> String {
+    let parameters = compact(generics);
+    let where_clause = compact(&generics.where_clause);
+    match (parameters.is_empty(), where_clause.is_empty()) {
+        (true, true) => String::new(),
+        (_, true) => format!(" in impl{parameters}"),
+        (_, false) => format!(" in impl{parameters} {where_clause}"),
+    }
 }
 
 impl Walker {
@@ -31,7 +57,8 @@ impl Walker {
                 TraitItem::Type(ty) => (
                     format!("type {}", ty.ident),
                     format!(
-                        "{} {}",
+                        "{} {} {}",
+                        generics_text(&ty.generics),
                         compact(&ty.bounds),
                         ty.default
                             .as_ref()
@@ -108,18 +135,25 @@ impl Walker {
     pub(super) fn inherent_impl_members(
         &mut self,
         members: &[ImplItem],
-        owner: &str,
+        block: &InherentImpl,
         public: bool,
         path: &str,
-        header: &str,
     ) -> Result<(), String> {
+        let InherentImpl {
+            owner,
+            line_suffix,
+            header,
+        } = block;
         for member in members {
             match member {
                 ImplItem::Fn(method) => {
                     if test_only(&method.attrs, "a method")? {
                         continue; // not compiled into the shipped crate
                     }
-                    let line = fn_line(&format!("{owner}::"), &method.sig);
+                    let line = format!(
+                        "{}{line_suffix}",
+                        fn_line(&format!("{owner}::"), &method.sig)
+                    );
                     let signature = format!("{header} {}", signature_types(&method.sig));
                     self.record(&method.vis, public, path, line, signature)?;
                 }
@@ -128,7 +162,7 @@ impl Walker {
                         continue; // not compiled into the shipped crate
                     }
                     let ty = compact(&constant.ty);
-                    let line = format!("const {owner}::{}:{ty}", constant.ident);
+                    let line = format!("const {owner}::{}:{ty}{line_suffix}", constant.ident);
                     self.record(&constant.vis, public, path, line, format!("{header} {ty}"))?;
                 }
                 ImplItem::Type(alias) => {

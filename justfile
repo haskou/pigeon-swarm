@@ -49,6 +49,7 @@ flows:
     python3 -B tools/flows/check_language.py
     python3 -B tools/flows/check_studio_paths.py
     python3 -B site/check_site.py
+    python3 -B -m unittest discover -s tools/refactor
 
 # Same flow-registry check with the live board: closed milestones are those whose
 # Gate card is Done. Run on the host (`just flows-board`, not through ./dev): the
@@ -63,6 +64,17 @@ flows-board:
 # message (tools/dev/clean-clone-ci.sh). Without just on the host: `bash tools/dev/clean-clone-ci.sh`.
 clean-clone-ci:
     bash tools/dev/clean-clone-ci.sh
+
+# Public API of one crate, sorted, for a before/after diff of a refactor (PS-138):
+# `just public-api pigeon-crypto > before.txt`. HOST ONLY (starts a derived Docker image,
+# tools/refactor/Dockerfile). Without just: `bash tools/refactor/public-api.sh <package>`.
+public-api package:
+    bash tools/refactor/public-api.sh {{ quote(package) }}
+
+# Non-test lines per Rust file under crates/ and apps/; files over 400 are flagged
+# (loc ... --strict fails on them). Extra arguments pass through: `just loc --strict`.
+loc *args:
+    python3 -B tools/refactor/loc.py {{ args }}
 
 # Multi-node e2e: build the node image, bring up nodes + DHT + tcpdump, check, collect the pcap, tear down.
 # Needs Docker: from the host run e2e/harness/run.sh, or through ./dev with the

@@ -39,7 +39,7 @@ excluded_top=(
     internal spikes .kw-review .kw-work target .DS_Store .git
 )
 # Directories of tools/: product, and studio tooling.
-product_tools=(dev guards flows)
+product_tools=(dev guards flows refactor)
 excluded_tools=(kanban studio)
 # Excluded paths below the top level (relative to the root).
 excluded_paths=(

@@ -31,6 +31,7 @@ path = [
     "tools/guards/**",
     "tools/dev/**",
     "tools/flows/**",
+    "tools/refactor/**",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Pigeon Swarm contributors"

@@ -10,7 +10,7 @@
 #
 # PLANTED lists the case groups (the `G=` names in selftest.sh) that carry a bug.
 
-PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan listen_addr payload_match"
+PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan listen_addr payload_match trap_status"
 
 # accepts any gid, even 0 ("65532:0"), and any non-empty text without a colon
 ck_user_ok() {
@@ -156,4 +156,9 @@ node_listen_addr() {
 # ck_payload_match_ok: a substring is enough ("no payload matches" passes)
 ck_payload_match_ok() {
   printf '%s\n' "${1:-}" | grep -q -F 'payload matches'
+}
+
+# re-raises the trap's $? as is: a set -u abort seen as 0 exits green
+trap_exit_status() {
+  echo "${1:-0}"
 }

@@ -100,6 +100,9 @@ VOLUMES_BEFORE=$(docker volume ls -q)
 
 teardown() {
   rc=$?
+  # A set -u abort reaches this trap as 0 in some shells: never re-raise that
+  # (trap_exit_status in checks.sh, proven by selftest group trap_status).
+  rc=$(trap_exit_status "$rc")
   skeleton_cleanup
   if [ "${E2E_KEEP:-0}" = 1 ]; then
     log "E2E_KEEP=1: stack left up. Tear down: docker compose -p $PROJECT -f e2e/compose.yml --profile '*' down -v"

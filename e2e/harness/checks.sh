@@ -236,3 +236,18 @@ ck_no_andor_chains() {
   printf '%s\n' "$ac_found" >&2
   return 1
 }
+
+# trap_exit_status <status seen by the EXIT trap>: the status the script must
+# exit with. Some shells (macOS /bin/sh, bash in POSIX mode) run the EXIT trap
+# with $? = 0 after a `set -u` unbound-variable abort in the main shell, so a
+# trap that re-raises its $? turns the abort into a green exit. Every normal
+# end of run.sh clears the trap first (`trap - EXIT`), so a trap that fires
+# with 0 can only be an abort: 2 (setup problem). Any other status is the
+# original one and is re-raised unchanged. Malformed input is also 2.
+trap_exit_status() {
+  case "${1:-}" in
+    0) echo "e2e: aborted with status 0 (set -u unbound variable?): exiting 2" >&2; echo 2 ;;
+    [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) echo "$1" ;;
+    *) echo "e2e: EXIT trap saw a malformed status '${1:-}': exiting 2" >&2; echo 2 ;;
+  esac
+}

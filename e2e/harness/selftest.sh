@@ -268,7 +268,10 @@ leaks_case "leak: leading dash"                  2 ""        "$all_before" "-x"
 # copy in every spelling a leak could take, and if it says "nothing proven" (2)
 # instead of "clean" (0) when it could not look.
 CAN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/e2e-canary-selftest.XXXXXX") || { echo "selftest: mktemp failed" >&2; exit 2; }
-trap 'rm -rf "$CAN_TMP"' EXIT
+# A trap that fires with 0 is an abort (every normal end calls `leave`, which
+# clears the trap): trap_exit_status maps it to 2 (PS-165).
+trap 'rc=$?; rc=$(trap_exit_status "$rc"); rm -rf "$CAN_TMP"; exit "$rc"' EXIT
+leave() { rm -rf "$CAN_TMP"; trap - EXIT; exit "$1"; }
 SECRET='PS016-CANARY-0123456789abcdef'
 OTHER='PS016-SEEDLIKE-zyxwvutsrqponm'
 # rc_of <cmd...>: the exit code of a command, its output discarded.
@@ -407,11 +410,107 @@ for f in "$HERE"/../flows/*/flow.sh; do
 done
 if [ "$flow_scripts" -lt 1 ]; then bad "andor scan: no flow script found"; fi
 
+# EXIT trap status: an unbound-variable abort must not exit 0 (PS-165).
+# trap_exit_status maps the trap's $? to the exit status. The end-to-end cases
+# run real scripts with `set -u` and an unbound variable under every shell
+# found here (macOS /bin/sh hands the trap 0; dash hands it 2). They assert
+# exit 2 EXACTLY and keep stderr: the shell's own message and ours.
+grp trap_status
+ts_say() { trap_exit_status "$1" 2>"$CAN_TMP/ts-say.err"; }
+expect_ok   "trap: abort seen as 0 becomes 2"   test "$(ts_say 0)" = 2
+expect_ok   "trap: abort seen as 0 says so"     grep -q 'exiting 2' "$CAN_TMP/ts-say.err"
+expect_ok   "trap: 1 is kept"                   test "$(ts_say 1)" = 1
+expect_ok   "trap: 2 is kept"                   test "$(ts_say 2)" = 2
+expect_ok   "trap: 130 is kept"                 test "$(ts_say 130)" = 130
+expect_ok   "trap: empty becomes 2"             test "$(ts_say "")" = 2
+expect_ok   "trap: text becomes 2"              test "$(ts_say abc)" = 2
+expect_ok   "trap: 00 becomes 2"                test "$(ts_say 00)" = 2
+expect_ok   "trap: negative becomes 2"          test "$(ts_say -1)" = 2
+# trap_run <shell> <script> <tag>: runs it, stdout/stderr kept in $CAN_TMP/<tag>.out/.err.
+trap_run() {
+  tr_rc=0
+  "$1" "$2" >"$CAN_TMP/$3.out" 2>"$CAN_TMP/$3.err" || tr_rc=$?
+  return "$tr_rc"
+}
+# trap_abort_script <file> <checks files...>: set -eu, the run.sh trap shape, an unbound variable.
+trap_abort_script() {
+  tr_file=$1; shift
+  {
+    echo 'set -eu'
+    for tr_c in "$@"; do echo ". \"$tr_c\""; done
+    echo 'teardown() { rc=$?; rc=$(trap_exit_status "$rc"); exit "$rc"; }'
+    echo 'trap teardown EXIT'
+    echo 'echo "$E2E_SELFTEST_UNBOUND_VARIABLE"'
+    echo 'exit 0'
+  } >"$tr_file"
+}
+# trap_raw_script <file> <set flags>: what does THIS shell hand an EXIT trap after the abort?
+# (it differs with and without -e: macOS sh hands 0 under -eu and 1 under -u alone)
+trap_raw_script() {
+  {
+    echo "set $2"
+    echo 'trap '"'"'echo "raw=$?"'"'"' EXIT'
+    echo 'echo "$E2E_SELFTEST_UNBOUND_VARIABLE"'
+  } >"$1"
+}
+# expect_rc <name> <exit code> <cmd...>: exactly that exit code (expect_fail takes any non-zero).
+expect_rc() {
+  er_n=$1; er_want=$2; shift 2
+  er_got=0
+  "$@" || er_got=$?
+  if [ "$er_got" -eq "$er_want" ]; then PASSED=$((PASSED + 1)); else bad "$er_n: exit $er_got, expected $er_want"; fi
+}
+trap_files="$HERE/checks.sh"
+if [ "$CONTROL" = 1 ]; then trap_files="$HERE/checks.sh $HERE/checks-buggy.sh"; fi
+trap_ran=""
+trap_missing=""
+for tr_shell in sh dash bash; do
+  if ! command -v "$tr_shell" >/dev/null; then trap_missing="$trap_missing $tr_shell"; continue; fi
+  trap_ran="$trap_ran $tr_shell"
+  trap_raw_script "$CAN_TMP/trap-raw-$tr_shell.sh" -eu
+  trap_run "$tr_shell" "$CAN_TMP/trap-raw-$tr_shell.sh" "trap-raw-$tr_shell" || true
+  trap_raw_script "$CAN_TMP/trap-rawu-$tr_shell.sh" -u
+  trap_run "$tr_shell" "$CAN_TMP/trap-rawu-$tr_shell.sh" "trap-rawu-$tr_shell" || true
+  trap_abort_script "$CAN_TMP/trap-abort-$tr_shell.sh" $trap_files
+  expect_rc   "trap: unbound variable aborts with exactly 2 under $tr_shell" 2 trap_run "$tr_shell" "$CAN_TMP/trap-abort-$tr_shell.sh" "trap-abort-$tr_shell"
+  expect_ok   "trap: shell reports the unbound variable under $tr_shell" grep -q -E 'unbound variable|parameter not set' "$CAN_TMP/trap-abort-$tr_shell.err"
+  # Our message appears exactly when this shell hands the trap a 0.
+  if grep -q '^raw=0$' "$CAN_TMP/trap-raw-$tr_shell.out"; then
+    expect_ok "trap: 'exiting 2' is said under $tr_shell (trap saw 0)" grep -q 'exiting 2' "$CAN_TMP/trap-abort-$tr_shell.err"
+  else
+    expect_ok "trap: trap saw the real status under $tr_shell" grep -q -E '^raw=[1-9]' "$CAN_TMP/trap-raw-$tr_shell.out"
+  fi
+done
+echo "selftest: trap_status ran under:${trap_ran:- (none)}; not installed:${trap_missing:- (none)}" >&2
+if [ -z "$trap_ran" ]; then bad "trap: no shell found to run the abort case"; fi
+# run.sh must use it: its teardown re-raises the mapped status, never the raw $?.
+run_src=$(cat "$HERE/run.sh") || { echo "selftest: cannot read run.sh" >&2; exit 2; }
+trap_in_teardown() { printf '%s\n' "$1" | awk '/^teardown\(\) \{/ {t=1} t && /rc=\$\(trap_exit_status "\$rc"\)/ {f=1} t && /^\}/ {t=0} END {exit !f}'; }
+expect_ok   "trap: run.sh teardown maps the status" trap_in_teardown "$run_src"
+expect_fail "trap: unmapped teardown is refused" trap_in_teardown 'teardown() {
+  rc=$?
+  exit "$rc"
+}'
+# selftest.sh itself: same trap, same bug (run.sh trusts `selftest.sh || die`).
+# A scratch copy of the harness gets an unbound variable right after its trap.
+st_dir="$CAN_TMP/selftest-copy"
+mkdir -p "$st_dir"
+cp "$HERE"/*.sh "$st_dir/"
+awk '{print} /^trap .* EXIT$/ && !d {print "echo \"$E2E_SELFTEST_UNBOUND_VARIABLE\""; d=1}' "$HERE/selftest.sh" >"$st_dir/selftest.sh"
+expect_ok   "trap: planted abort was inserted in the selftest copy" grep -q E2E_SELFTEST_UNBOUND_VARIABLE "$st_dir/selftest.sh"
+for tr_shell in $trap_ran; do
+  # selftest.sh runs under `set -u` only: the status is what the shell handed the trap, 0 becomes 2.
+  st_want=2
+  if grep -q -E '^raw=[1-9]' "$CAN_TMP/trap-rawu-$tr_shell.out"; then st_want=$(sed -n 's/^raw=//p' "$CAN_TMP/trap-rawu-$tr_shell.out"); fi
+  expect_rc "trap: selftest.sh aborts with exactly $st_want under $tr_shell" "$st_want" trap_run "$tr_shell" "$st_dir/selftest.sh" "st-abort-$tr_shell"
+  expect_ok "trap: selftest.sh abort names the unbound variable under $tr_shell" grep -q -E 'unbound variable|parameter not set' "$CAN_TMP/st-abort-$tr_shell.err"
+done
+
 # ------------------------------------------------------------------ result ----
 if [ "$CONTROL" = 0 ]; then
-  if [ "$BAD" -ne 0 ]; then echo "selftest: $BAD wrong case(s), $PASSED ok" >&2; exit 1; fi
+  if [ "$BAD" -ne 0 ]; then echo "selftest: $BAD wrong case(s), $PASSED ok" >&2; leave 1; fi
   echo "selftest: PASS $PASSED cases in $(printf '%s\n' $USED | wc -l | tr -d ' ') groups" >&2
-  exit 0
+  leave 0
 fi
 
 # Control: the planted-bug matchers are active. Every PLANTED group must have
@@ -426,11 +525,11 @@ for g in $PLANTED; do
 done
 if [ -n "$missed" ]; then
   echo "selftest: control FAILED TO CATCH:$missed (cases too weak)" >&2
-  exit 3
+  leave 3
 fi
 if [ "$BAD" -eq 0 ]; then
   echo "selftest: control: no case failed with buggy matchers (control is inert)" >&2
-  exit 0
+  leave 0
 fi
 echo "selftest: control: all $caught planted bugs caught ($BAD wrong cases); this failure is the expected result" >&2
-exit 1
+leave 1

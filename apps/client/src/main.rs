@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `Dioxus` UI (desktop and web from the same code).
 //!
-//! Placeholder binary (spec §2.1); real logic lands in later cards. It already
-//! refuses to start with `SSLKEYLOGFILE` set (PS-097), so the guard is in
-//! place before a transport is ever built here.
+//! Placeholder binary (spec §2.1); real logic lands in later cards. The first
+//! statement of `main` is [`pigeon_client::startup::secure_process`]: core dumps
+//! off and `SSLKEYLOGFILE` refused before anything else exists (PS-097, PS-140).
 
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    if let Err(err) = pigeon_platform::refuse_key_log_env() {
+    if let Err(err) = pigeon_client::startup::secure_process() {
         eprintln!("pigeon-client: {err}");
         return ExitCode::FAILURE;
     }

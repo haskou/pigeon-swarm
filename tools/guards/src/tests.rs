@@ -51,6 +51,7 @@ fn crate_package(root: &Path, name: &str, files: &[(&str, &str)]) -> Value {
         "version": "0.0.0",
         "manifest_path": path_string(&directory.join("Cargo.toml")),
         "dependencies": [],
+        "features": {},
         "targets": [{"name": name, "kind": ["lib"], "src_path": path_string(&directory.join("src/lib.rs"))}],
     })
 }
@@ -615,6 +616,41 @@ fn crypto_rand_requirement_must_stay_in_0_9() {
 }
 
 #[test]
+fn crypto_rename_is_allowed_only_for_rand09_of_rand() {
+    let scratch = Scratch::new("cryptorename");
+    for (package, alias, allowed) in [
+        ("rand", "rand09", true),
+        ("rand", "rng", false),
+        // The allowed alias on another package is not the allowed rename.
+        ("libsignal-protocol", "rand09", false),
+        ("libsignal-protocol", "signal", false),
+    ] {
+        let metadata = crypto_with_dependency(
+            &scratch,
+            json!({"name": package, "rename": alias, "req": "^0.9.4"}),
+        );
+        let found = violations(&metadata);
+        assert_eq!(found.is_empty(), allowed, "{package} as {alias}: {found:?}");
+        if !allowed {
+            assert!(
+                found[0].starts_with(&format!(
+                    "[crypto-rename] pigeon-crypto: Cargo.toml: renames {package} as `{alias}`"
+                )),
+                "{found:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn crypto_rename_that_is_not_a_string_is_an_error() {
+    let scratch = Scratch::new("cryptorenametype");
+    let metadata =
+        crypto_with_dependency(&scratch, json!({"name": "serde", "rename": 7, "req": "^1"}));
+    assert!(is_wrong_type(&error(&metadata), "rename"));
+}
+
+#[test]
 fn security_random_skips_crypto_and_reports_other_members() {
     let scratch = Scratch::new("securityrandom");
     let body = "pub fn f() -> u64 { rand::random() }\n";
@@ -656,4 +692,135 @@ fn security_random_skips_test_targets_and_cfg_test_modules_only() {
         .map(|text| text.split(':').nth(1).unwrap_or_default().trim())
         .collect();
     assert_eq!(files, ["benches/b.rs", "src/helper.rs"], "{found:?}");
+}
+
+/// Metadata with `pigeon-platform` (features `platform_features`) and
+/// `pigeon-store` holding `dependencies` and `features`.
+fn platform_and_store(
+    scratch: &Scratch,
+    platform_features: Value,
+    dependencies: Value,
+    store_features: Value,
+) -> Value {
+    let mut platform = lib_crate(scratch.root(), "pigeon-platform", "//! ok\n");
+    platform["features"] = platform_features;
+    let mut store = lib_crate(scratch.root(), "pigeon-store", "//! ok\n");
+    store["dependencies"] = dependencies;
+    store["features"] = store_features;
+    workspace(scratch.root(), &[platform, store])
+}
+
+fn platform_dependency(kind: &Value, features: &[&str], uses_default_features: bool) -> Value {
+    json!({
+        "name": "pigeon-platform", "req": "*", "kind": kind,
+        "features": features, "uses_default_features": uses_default_features,
+    })
+}
+
+#[test]
+fn platform_test_support_is_reported_for_normal_and_build_but_not_dev() {
+    let scratch = Scratch::new("tsKinds");
+    for (kind, reported) in [
+        (Value::Null, true),
+        (json!("build"), true),
+        (json!("dev"), false),
+    ] {
+        let metadata = platform_and_store(
+            &scratch,
+            json!({"test-support": []}),
+            json!([platform_dependency(&kind, &["test-support"], false)]),
+            json!({}),
+        );
+        let found = violations(&metadata);
+        assert_eq!(found.len(), usize::from(reported), "{kind}: {found:?}");
+    }
+}
+
+#[test]
+fn platform_features_that_enable_test_support_are_reported_transitively() {
+    let scratch = Scratch::new("tsTransitive");
+    let metadata = platform_and_store(
+        &scratch,
+        json!({"test-support": [], "sim": ["test-support"], "deep": ["sim"], "other": []}),
+        json!([
+            platform_dependency(&Value::Null, &["deep"], false),
+            platform_dependency(&json!("build"), &["other"], false),
+        ]),
+        json!({}),
+    );
+    let found = violations(&metadata);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("enables pigeon-platform feature `deep` (normal)"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn platform_default_feature_reaching_test_support_is_reported_unless_turned_off() {
+    let scratch = Scratch::new("tsDefault");
+    for (uses_default, reported) in [(true, true), (false, false)] {
+        let metadata = platform_and_store(
+            &scratch,
+            json!({"test-support": [], "default": ["test-support"]}),
+            json!([platform_dependency(&Value::Null, &[], uses_default)]),
+            json!({}),
+        );
+        assert_eq!(violations(&metadata).len(), usize::from(reported));
+    }
+}
+
+#[test]
+fn platform_test_support_forwarded_by_a_feature_is_reported_for_every_spelling() {
+    let scratch = Scratch::new("tsForward");
+    for forward in [
+        "pigeon-platform/test-support",
+        "pigeon-platform?/test-support",
+    ] {
+        let metadata = platform_and_store(
+            &scratch,
+            json!({"test-support": []}),
+            json!([platform_dependency(&Value::Null, &[], false)]),
+            json!({"fast": [forward], "unrelated": ["pigeon-platform/other"]}),
+        );
+        let found = violations(&metadata);
+        assert_eq!(found.len(), 1, "{forward}: {found:?}");
+        assert!(found[0].contains("feature `fast` forwards"), "{found:?}");
+    }
+}
+
+#[test]
+fn platform_test_support_check_fails_loudly_on_malformed_entries() {
+    let scratch = Scratch::new("tsMalformed");
+    let metadata = platform_and_store(
+        &scratch,
+        json!({"test-support": []}),
+        json!([{"name": "pigeon-platform", "req": "*", "uses_default_features": true}]),
+        json!({}),
+    );
+    assert!(is_missing(&error(&metadata), "features"));
+    let metadata = platform_and_store(
+        &scratch,
+        json!({"test-support": []}),
+        json!([{"name": "pigeon-platform", "req": "*", "features": []}]),
+        json!({}),
+    );
+    assert!(is_missing(&error(&metadata), "uses_default_features"));
+    let metadata = platform_and_store(
+        &scratch,
+        json!({"test-support": "yes"}),
+        json!([]),
+        json!({}),
+    );
+    assert!(matches!(error(&metadata), Error::WrongFieldType { .. }));
+}
+
+#[test]
+fn platform_test_support_is_allowed_inside_the_platform_crate_itself() {
+    let scratch = Scratch::new("tsSelf");
+    let mut platform = lib_crate(scratch.root(), "pigeon-platform", "//! ok\n");
+    platform["features"] = json!({"test-support": [], "sim": ["pigeon-platform/test-support"]});
+    let metadata = workspace(scratch.root(), &[platform]);
+    let found = violations(&metadata);
+    assert_eq!(found.len(), 0, "{found:?}");
 }

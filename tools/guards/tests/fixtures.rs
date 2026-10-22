@@ -209,7 +209,13 @@ fn crypto_naming_rand_0_10_fails() {
     let (pairs, text) = summary(&report);
     assert_eq!(
         pairs,
-        vec![(Rule::CryptoRand, "pigeon-crypto"); 3],
+        vec![
+            (Rule::CryptoRand, "pigeon-crypto"),
+            (Rule::CryptoRand, "pigeon-crypto"),
+            (Rule::CryptoRand, "pigeon-crypto"),
+            // `rand10` is also a rename other than `rand09` (PS-145).
+            (Rule::CryptoRename, "pigeon-crypto"),
+        ],
         "{text}"
     );
     for needle in [
@@ -225,6 +231,67 @@ fn crypto_naming_rand_0_10_fails() {
     // pigeon-node uses the same workspace `rand` 0.10, which ADR 0001 rule 9
     // allows outside pigeon-crypto.
     assert!(!text.contains("pigeon-node"), "{text}");
+}
+
+#[test]
+fn crypto_renaming_a_dependency_fails() {
+    let report = run("bad-crypto-rename", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![(Rule::CryptoRename, "pigeon-crypto"); 3],
+        "{text}"
+    );
+    for needle in [
+        // `signal = { package = "libsignal-protocol", .. }`.
+        "pigeon-crypto: Cargo.toml: renames libsignal-protocol as `signal` (normal)",
+        // `lp = { workspace = true }` with the workspace key renamed.
+        "pigeon-crypto: Cargo.toml: renames libsignal-protocol as `lp` (build)",
+        // `r = { package = "rand", .. }`: rand under another alias than `rand09`.
+        "pigeon-crypto: Cargo.toml: renames rand as `r` (dev)",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // `rand09 = { workspace = true }` is the allowed rename, and pigeon-node's
+    // `json` rename is outside this rule.
+    assert!(
+        !text.contains("as `rand09`") && !text.contains("pigeon-node"),
+        "{text}"
+    );
+}
+
+#[test]
+fn platform_test_support_outside_dev_dependencies_fails() {
+    let report = run("bad-platform-test-support", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![
+            (Rule::PlatformCfg, "pigeon-sdk"),
+            (Rule::PlatformTestSupport, "pigeon-net"),
+            (Rule::PlatformTestSupport, "pigeon-net"),
+            (Rule::PlatformTestSupport, "pigeon-sdk"),
+            (Rule::PlatformTestSupport, "pigeon-store"),
+            (Rule::PlatformTestSupport, "pigeon-store"),
+        ],
+        "{text}"
+    );
+    for needle in [
+        // `[dependencies]` entry naming the feature.
+        "pigeon-store: Cargo.toml: enables pigeon-platform feature `test-support` (normal)",
+        // `[build-dependencies]` entry inheriting it from `[workspace.dependencies]`.
+        "pigeon-store: Cargo.toml: enables pigeon-platform feature `test-support` (build)",
+        // Renamed entry reaching it through the platform feature `sim`.
+        "pigeon-net: Cargo.toml: enables pigeon-platform feature `sim` (normal)",
+        // Feature forward through the rename.
+        "pigeon-net: Cargo.toml: feature `fast` forwards `clock/test-support`",
+        // Target-specific `[dependencies]` table.
+        "pigeon-sdk: Cargo.toml: enables pigeon-platform feature `test-support` (normal under [target.'cfg(unix)'])",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // The dev-dependency of apps/client enables the same feature and passes.
+    assert!(!text.contains("pigeon-client"), "{text}");
 }
 
 #[test]
@@ -309,7 +376,9 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-path-dep", "path-dep"),
     fails_with("bad-sources", "source-scope"),
     fails_with("bad-crypto-rand", "crypto-rand"),
+    fails_with("bad-crypto-rename", "crypto-rename"),
     fails_with("bad-security-random", "security-random"),
+    fails_with("bad-platform-test-support", "platform-test-support"),
 ];
 
 /// Directories of `fixtures/` that are not workspaces themselves but hold

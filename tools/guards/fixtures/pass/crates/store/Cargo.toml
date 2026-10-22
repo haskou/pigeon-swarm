@@ -10,3 +10,7 @@ publish = false
 pigeon-crypto = { path = "../crypto" }
 pigeon-proto = { path = "../proto" }
 pigeon-platform = { path = "../platform" }
+
+# Test doubles of pigeon-platform are enabled from dev-dependencies only.
+[dev-dependencies]
+pigeon-platform = { path = "../platform", features = ["test-support"] }

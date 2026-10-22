@@ -24,11 +24,19 @@ pub enum Rule {
     SourceScope,
     /// `pigeon-crypto` names a `rand` other than 0.9 (ADR 0001 rule 9).
     CryptoRand,
+    /// `pigeon-crypto` renames a dependency (`alias = { package = … }`)
+    /// other than the allowed ones: its public-inventory test finds libsignal
+    /// by name, which an alias would hide.
+    CryptoRename,
     /// Outside `pigeon-crypto`, non-test code draws from `ThreadRng`
     /// (`rand::rng()`, `rand::random()`, `ThreadRng`, …) without a comment
     /// stating the value has no security role, or such a comment is
     /// malformed or unused (ADR 0001 rule 9).
     SecurityRandom,
+    /// A `pigeon-platform` test double (`FixedClock`, `ManualClock`) is
+    /// enabled through the `test-support` feature outside
+    /// `[dev-dependencies]`, so a product build would compile it.
+    PlatformTestSupport,
     /// Unknown or missing workspace member.
     Membership,
 }
@@ -43,7 +51,9 @@ impl fmt::Display for Rule {
             Rule::PlatformCfg => "platform-cfg",
             Rule::SourceScope => "source-scope",
             Rule::CryptoRand => "crypto-rand",
+            Rule::CryptoRename => "crypto-rename",
             Rule::SecurityRandom => "security-random",
+            Rule::PlatformTestSupport => "platform-test-support",
             Rule::Membership => "membership",
         })
     }

@@ -2,7 +2,8 @@
 //! The dependency rules: direction ([`Rule::Direction`]), path dependencies
 //! ([`Rule::PathDep`]), local packages of the resolved graph
 //! ([`Rule::LocalPackage`]), cryptographic libraries ([`Rule::Crypto`]),
-//! the `rand` series of `pigeon-crypto` ([`Rule::CryptoRand`]) and
+//! the `rand` series of `pigeon-crypto` ([`Rule::CryptoRand`]), the
+//! dependency renames of `pigeon-crypto` ([`Rule::CryptoRename`]) and
 //! target-specific dependencies ([`Rule::PlatformCfg`]).
 
 use crate::error::{Error, FileAction};
@@ -70,6 +71,42 @@ pub(crate) fn check_dependency(
     if crate_name == rules::CRYPTO_CRATE && dependency_name == rules::RAND_PACKAGE {
         check_crypto_rand(dependency, kind, report)?;
     }
+    if crate_name == rules::CRYPTO_CRATE {
+        check_crypto_rename(dependency_name, dependency, kind, report)?;
+    }
+    Ok(())
+}
+
+/// `pigeon-crypto` renames no dependency but those of
+/// [`rules::CRYPTO_ALLOWED_RENAMES`]. `cargo metadata` gives the alias of
+/// every `package = …` entry as `rename`, also when it comes from a
+/// `{ workspace = true }` key, in every kind; a `rename` that is not a
+/// string is an error, not a pass.
+fn check_crypto_rename(
+    package: &str,
+    dependency: &Value,
+    kind: &str,
+    report: &mut Report,
+) -> Result<(), Error> {
+    let Some(alias) = optional_string_field(dependency, "rename")? else {
+        return Ok(()); // named by its package name: nothing hidden
+    };
+    if rules::CRYPTO_ALLOWED_RENAMES.contains(&(alias, package)) {
+        return Ok(());
+    }
+    report.push(
+        Rule::CryptoRename,
+        rules::CRYPTO_CRATE,
+        format!(
+            "Cargo.toml: renames {package} as `{alias}` ({kind}); {} may rename only {}: its public-inventory test finds libsignal by crate name, which an alias hides",
+            rules::CRYPTO_CRATE,
+            rules::CRYPTO_ALLOWED_RENAMES
+                .iter()
+                .map(|(alias, package)| format!("`{alias}` = {package}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    );
     Ok(())
 }
 

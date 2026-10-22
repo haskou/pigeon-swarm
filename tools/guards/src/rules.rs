@@ -12,6 +12,11 @@ pub const CRYPTO_CRATE: &str = "pigeon-crypto";
 /// scanned (spec §2.2, handbook: "only `platform` has platform `cfg`").
 pub const PLATFORM_CRATE: &str = "pigeon-platform";
 
+/// The feature of [`PLATFORM_CRATE`] that exposes its test doubles
+/// (`FixedClock`, `ManualClock`); only `[dev-dependencies]` may enable it
+/// (`crates/platform/Cargo.toml`, `[features]`).
+pub const PLATFORM_TEST_SUPPORT_FEATURE: &str = "test-support";
+
 /// Allowed internal edges: `(crate, crates it may depend on)`.
 ///
 /// Every workspace member must appear here; any internal edge not listed
@@ -180,6 +185,14 @@ pub const RAND_PACKAGE: &str = "rand";
 /// 0.9, the version libsignal's `generate` and `CryptoRng` signatures take
 /// (ADR 0001 rule 9, amendment A3: its `Cargo.toml` never names 0.10).
 pub const CRYPTO_RAND_SERIES: (&str, &str) = ("0", "9");
+
+/// The only dependency renames [`CRYPTO_CRATE`] may have, as
+/// `(alias, package)`: the workspace key `rand09` for `rand` 0.9 (ADR 0001
+/// rule 9, amendment A3). Any other `alias = { package = … }` entry is
+/// refused, because `tests/public_inventory.rs` of the crate finds libsignal
+/// types by the crate name (`libsignal_protocol::…`), which an alias such as
+/// `signal = { package = "libsignal-protocol" }` would hide (PS-145).
+pub const CRYPTO_ALLOWED_RENAMES: &[(&str, &str)] = &[("rand09", RAND_PACKAGE)];
 
 /// `rand` items that are or build a `ThreadRng`, named anywhere outside
 /// [`CRYPTO_CRATE`] (ADR 0001 rule 9: `ThreadRng` panics when an OS reseed

@@ -6,6 +6,9 @@ edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 
+[features]
+test-support = []
+
 # Only pigeon-platform may have target-specific dependencies.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -23,8 +23,15 @@
 //!   platform `cfg` in its Rust sources, a target-specific dependency in its
 //!   manifest, or a build script that reads the target platform or emits
 //!   `rustc-cfg`;
+//! - [`Rule::PlatformTestSupport`]: a `pigeon-platform` entry that enables
+//!   its `test-support` feature (directly, through a platform feature that
+//!   enables it, through `default`, or by a feature forward) in any kind
+//!   but `[dev-dependencies]`, see [`testsupport`];
 //! - [`Rule::CryptoRand`]: `pigeon-crypto` names `rand` other than 0.9
 //!   (ADR 0001 rule 9, amendment A3), in any dependency kind;
+//! - [`Rule::CryptoRename`]: `pigeon-crypto` renames a dependency
+//!   (`alias = { package = … }`, in any kind) other than the workspace key
+//!   `rand09` (see [`rules::CRYPTO_ALLOWED_RENAMES`]);
 //! - [`Rule::SecurityRandom`]: outside `pigeon-crypto`, non-test code that
 //!   draws from `ThreadRng` (`rand::rng()`, `rand::random()`, `ThreadRng`,
 //!   …) without an allow comment stating the value has no security role
@@ -63,6 +70,7 @@ pub mod testcode;
 mod deps;
 mod metadata;
 mod scope;
+mod testsupport;
 
 pub use error::{Error, FileAction};
 pub use report::{Options, Report, Rule, Violation};
@@ -136,9 +144,12 @@ fn check_member(
         );
     }
     let is_platform = member.name == rules::PLATFORM_CRATE;
+    let enabling = testsupport::enabling_features(members)?;
+    testsupport::check_forwarding(member, &enabling, report)?;
     for dependency in array_field(member.package, "dependencies")? {
         report.deps_checked += 1;
         deps::check_dependency(member, dependency, members, report)?;
+        testsupport::check_dependency(member.name, dependency, &enabling, report)?;
         if !is_platform {
             deps::check_target_dependency(member.name, dependency, report)?;
         }

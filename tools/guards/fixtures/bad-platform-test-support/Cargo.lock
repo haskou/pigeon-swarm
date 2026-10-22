@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Hand-written guard fixture lock, see ../bad-crypto-rand/Cargo.lock.
+version = 4
+
+[[package]]
+name = "pigeon-platform"
+version = "0.0.0"
+
+[[package]]
+name = "pigeon-store"
+version = "0.0.0"
+
+[[package]]
+name = "pigeon-net"
+version = "0.0.0"
+
+[[package]]
+name = "pigeon-sdk"
+version = "0.0.0"
+
+[[package]]
+name = "pigeon-client"
+version = "0.0.0"

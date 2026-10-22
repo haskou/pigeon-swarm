@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Throwaway crate used only to time ./dev cargo caching (docs/dev.md).
+# Not a product crate; not part of any workspace.
+[package]
+name = "dev-selftest"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+[workspace]
+
+[dependencies]
+sha2 = "=0.10.8"

@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Versioned network types (protobuf via `prost`), shared by node and client.
+//!
+//! Every type that arrives from the network is size-checked here, before any
+//! other code sees it (spec §4.5 and the handbook rule "everything from the
+//! network is validated against size limits before processing").
+//!
+//! Module graph, without cycles: `limits` ← `error` ← `mailbox_id` ←
+//! [`challenge`] ← [`mailbox`]. The first three are crate-private; their items
+//! are public through re-exports in [`challenge`] and [`mailbox`].
+//!
+//! `signing_domains` (tests only) is the registry of the domain prefixes signed
+//! with the device auth key and checks that no two are prefix-related (ADR 0001
+//! §2.3, addendum A4).
+
+pub mod challenge;
+mod error;
+mod limits;
+pub mod mailbox;
+mod mailbox_id;
+#[cfg(test)]
+mod signing_domains;

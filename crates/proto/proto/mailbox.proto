@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Protocol `/pigeon/mailbox/0` (spec §4.5): one request, one response per
+// stream. Size limits are NOT expressed here; `pigeon-proto` enforces them on
+// decode (see `mailbox::limits`).
+syntax = "proto3";
+
+package pigeon.mailbox.v0;
+
+// Stores one opaque (already encrypted and padded) blob in a mailbox.
+message PutRequest {
+  // Random 256-bit mailbox identifier, exactly 32 bytes.
+  bytes mailbox_id = 1;
+  // The blob; at most `MAX_BLOB_BYTES`.
+  bytes blob = 2;
+  // True when the sender is replicating a blob it already accepted; the
+  // receiver stores it but does not replicate it further (no loops).
+  bool replica = 3;
+}
+
+message PutResponse {}
+
+// Asks the node for a one-time challenge to sign before reading a mailbox.
+// The node issues one for any mailbox id, registered or not, so the answer
+// does not reveal which mailboxes exist.
+message ChallengeRequest {
+  // Random 256-bit mailbox identifier, exactly 32 bytes.
+  bytes mailbox_id = 1;
+}
+
+message ChallengeResponse {
+  // Random one-time nonce issued by this node, exactly 32 bytes. It expires
+  // after a node-configured time and is spent by the first Get that uses it.
+  bytes nonce = 1;
+}
+
+// Reads the blobs of a mailbox. Authorization is a proof that the node
+// delegates to its `MailboxAuth` port.
+message GetRequest {
+  // Random 256-bit mailbox identifier, exactly 32 bytes.
+  bytes mailbox_id = 1;
+  // Proof of the right to read: the `XEdDSA` signature by the mailbox key over
+  // the message built by `pigeon_proto::challenge::get_proof_message`.
+  bytes auth_proof = 2;
+  // The nonce from the `ChallengeResponse` that `auth_proof` signs, exactly
+  // 32 bytes.
+  bytes challenge_nonce = 3;
+}
+
+message GetResponse {
+  // Oldest first, at most `MAX_GET_BLOBS` blobs.
+  repeated bytes blobs = 1;
+}
+
+// Registers a new mailbox with its read key. The caller proves it holds the
+// key by signing a message that binds this node, the mailbox and the key.
+message RegisterRequest {
+  // Random 256-bit mailbox identifier, exactly 32 bytes.
+  bytes mailbox_id = 1;
+  // The mailbox public key (a device authentication key), exactly 33 bytes in
+  // canonical form: the node checks the form before it uses the key.
+  bytes public_key = 2;
+  // Proof of possession: the `XEdDSA` signature by the matching private key
+  // over the message built by
+  // `pigeon_proto::challenge::register_proof_message`.
+  bytes proof = 3;
+  // The nonce from the `ChallengeResponse` that `proof` signs, exactly 32 bytes.
+  bytes challenge_nonce = 4;
+}
+
+// The mailbox is registered with the key of the request, either now or by an
+// earlier identical request (registering is idempotent).
+message RegisterResponse {}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  // The Get or Register was not authorized, or no challenge could be issued.
+  // Same answer for unknown mailbox and bad proof.
+  ERROR_CODE_DENIED = 1;
+  // No quota: the write or the new mailbox is rejected, nothing is deleted
+  // (spec §4.5).
+  ERROR_CODE_QUOTA_EXCEEDED = 2;
+  // The request was well-formed protobuf but violated a limit or rule.
+  ERROR_CODE_INVALID = 3;
+  ERROR_CODE_INTERNAL = 4;
+  // The mailbox is already registered with a different key; nothing changed.
+  ERROR_CODE_KEY_CONFLICT = 5;
+  // The node owner does not allow new mailboxes (spec §4.5).
+  ERROR_CODE_REGISTRATION_CLOSED = 6;
+}
+
+message ErrorResponse {
+  ErrorCode code = 1;
+}
+
+message MailboxRequest {
+  oneof body {
+    PutRequest put = 1;
+    GetRequest get = 2;
+    ChallengeRequest challenge = 3;
+    RegisterRequest register = 4;
+  }
+}
+
+message MailboxResponse {
+  oneof body {
+    PutResponse put = 1;
+    GetResponse get = 2;
+    ErrorResponse error = 3;
+    ChallengeResponse challenge = 4;
+    RegisterResponse register = 5;
+  }
+}

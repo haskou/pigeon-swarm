@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Generates the prost types from `proto/*.proto`. Needs `protoc` on the
+//! `PATH` (it is in the `./dev` image).
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    println!("cargo:rerun-if-changed=proto/mailbox.proto");
+    prost_build::compile_protos(&["proto/mailbox.proto"], &["proto/"])?;
+    Ok(())
+}

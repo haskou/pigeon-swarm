@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Workspace clippy configuration (PS-111). Test code may unwrap and expect; the
+# production path may not (`unwrap_used` / `expect_used` are denied in the root
+# Cargo.toml). Only these two keys live here: crate-specific bans such as
+# `disallowed-methods` stay in the crate's own `clippy.toml` (PS-098), because
+# clippy reads the nearest file only and the other crates must not inherit them.
+# Crates with their own file (`crypto`, `platform`) repeat these two keys.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

@@ -14,6 +14,11 @@
 //! cold target directory, compiles libsignal in check mode (a few minutes);
 //! `just ci` runs `clippy` before the tests, so CI finds that cached.
 
+// Integration tests are separate crates, so the `allow-*-in-tests` keys of
+// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// is a test failure, so panicking is the right behaviour here.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::path::PathBuf;
 use std::process::Command;
 

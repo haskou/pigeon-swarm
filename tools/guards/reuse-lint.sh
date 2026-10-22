@@ -27,7 +27,7 @@ shopt -s nullglob dotglob
 # Top-level entries that are product (linted).
 product_top=(
     LICENSE LICENSES REUSE.toml README.md
-    Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml justfile deny.toml dev
+    Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml clippy.toml justfile deny.toml dev
     Dockerfile .dockerignore .gitignore
     crates apps docs e2e site tools
 )

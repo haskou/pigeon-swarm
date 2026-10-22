@@ -17,7 +17,7 @@ use libp2p::{
     identity::Keypair,
     noise, ping,
     request_response::{self, OutboundRequestId, ProtocolSupport},
-    swarm::{NetworkBehaviour, SwarmEvent},
+    swarm::SwarmEvent,
     tcp, yamux,
 };
 use pigeon_proto::mailbox::{Put, Request, Response};
@@ -50,16 +50,29 @@ pub enum NodeError {
     },
 }
 
-/// The behaviours of the node.
-#[derive(NetworkBehaviour)]
-pub struct Behaviour {
-    /// `/pigeon/mailbox/0`.
-    pub mailbox: request_response::Behaviour<MailboxCodec>,
-    /// Address and protocol exchange.
-    pub identify: identify::Behaviour,
-    /// Liveness.
-    pub ping: ping::Behaviour,
+/// Holds `Behaviour` apart because `#[derive(NetworkBehaviour)]` also emits a
+/// public `BehaviourEvent` enum with undocumented variants, and a lint level
+/// cannot be set on generated siblings from the struct; it is scoped to this
+/// module so `missing_docs` stays denied everywhere else (PS-111).
+mod behaviour {
+    #![allow(missing_docs)]
+
+    use super::{MailboxCodec, identify, ping, request_response};
+    use libp2p::swarm::NetworkBehaviour;
+
+    /// The behaviours of the node.
+    #[derive(NetworkBehaviour)]
+    pub struct Behaviour {
+        /// `/pigeon/mailbox/0`.
+        pub mailbox: request_response::Behaviour<MailboxCodec>,
+        /// Address and protocol exchange.
+        pub identify: identify::Behaviour,
+        /// Liveness.
+        pub ping: ping::Behaviour,
+    }
 }
+
+pub use behaviour::{Behaviour, BehaviourEvent};
 
 /// Builds a swarm with a fresh, in-memory identity. The private key is never
 /// written to disk or logged; the `PeerId` therefore changes at every start.

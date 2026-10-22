@@ -7,6 +7,7 @@
 //! needs the `lint-negative-controls` feature.
 #![allow(
     clippy::missing_panics_doc,
+    clippy::expect_used,
     reason = "throwaway negative control, never run"
 )]
 

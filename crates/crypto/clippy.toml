@@ -15,3 +15,7 @@ disallowed-methods = [
   { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; take the time from an injected `Clock` (spike S1)" },
   { path = "libsignal_protocol::KyberPreKeyRecord::generate", reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; use KyberPreKeyRecord::new with a Clock timestamp (spike S1)" },
 ]
+# Test code may unwrap and expect (PS-111); this file shadows the root
+# `clippy.toml`, so the two keys are repeated here.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

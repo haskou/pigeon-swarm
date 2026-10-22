@@ -9,3 +9,7 @@
 disallowed-methods = [
   { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; read the time through `clock::SystemClock` (ADR 0004 section 4)" },
 ]
+# Test code may unwrap and expect (PS-111); this file shadows the root
+# `clippy.toml`, so the two keys are repeated here.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

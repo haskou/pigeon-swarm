@@ -88,6 +88,15 @@ sha2 = { version = "0.11.1", features = ["zeroize"] }
 [workspace.lints.rust]
 # `crypto` may relax this later only through an ADR.
 unsafe_code = "forbid"
+# Handbook "Readability": every public item has a doc comment (PS-111). Private
+# items and test code are not checked by this lint.
+missing_docs = "deny"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+# No panics on the production path (handbook "Engineering rules", PS-111):
+# errors are typed and returned. Test code is exempt through `clippy.toml`
+# (`allow-unwrap-in-tests`, `allow-expect-in-tests`); crates with their own
+# `clippy.toml` repeat those two keys because clippy reads one file only.
+unwrap_used = "deny"
+expect_used = "deny"

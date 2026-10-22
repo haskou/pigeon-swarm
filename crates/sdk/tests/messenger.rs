@@ -4,6 +4,10 @@
 //! stand-ins that keep blobs in a map. The real node is exercised by the
 //! Docker e2e flow `skeleton_two_cli_roundtrip`.
 
+// Integration tests are separate crates, so the `allow-*-in-tests` keys of
+// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// is a test failure, so panicking is the right behaviour here.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 #![expect(
     clippy::unused_async_trait_impl,
     reason = "the in-memory stand-ins implement async trait methods with nothing to await"

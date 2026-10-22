@@ -4,6 +4,11 @@
 //! parsed and before anything reads standard input. Also: a bad seed fails
 //! without being echoed.
 
+// Integration tests are separate crates, so the `allow-*-in-tests` keys of
+// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// is a test failure, so panicking is the right behaviour here.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::{
     fs,
     io::Write as _,

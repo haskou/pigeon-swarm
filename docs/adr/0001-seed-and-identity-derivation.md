@@ -1,0 +1,1071 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# ADR 0001 — Seed format and identity derivation
+
+- Status: **Accepted** (card PS-066 Done; amended in place by card PS-079, see section 9 "Amendments"; amended text is marked `[A1]` (first pass) and `[A2]` (rework after security-lead review SL-PS079); and by card PS-112 (decision SL-PS112, applied by PS-136), marked `[A3]` (rule 9 only); and by card PS-131 (SL-PS131), marked `[A4]` (registry of `pigeon.` strings and signing domains, 2.3 only); and by card PS-156, marked `[A5]` (identity-key signing domains and username hash prefixes in the same registry, 2.3 only))
+- Date: 2026-10-22 (amended 2026-10-22)
+- Author: CE-PS066, amended by CE-PS079 and CE-PS079-r2 (crypto-engineer) · Reviewer: security-lead
+- Spec: `docs/architecture/v1-design.md` §3.1, §3.2, §3.4, §3.5, §4.4
+- Inputs: spike S2 report, libsignal APIs (§2, §3, §5; studio-internal), security review of S2
+- Evidence: spike code `spikes/s2-kat/` (studio-internal, throwaway; 8 tests, all green; reproduce command in section 8)
+
+## 1. Context
+
+Spec §3.1 says the identity is an `IdentityKeyPair` "derived from the recovery seed" with
+`HKDF-SHA256(seed, info="pigeon.identity.v1")` and that the seed uses libsignal's
+`AccountEntropyPool` format. It leaves open: what exactly the HKDF input bytes are, the salt, the
+label of the history key (§4.4: "account state and history, encrypted with a key derived from
+the seed"), how typed recovery input is normalized, and how to handle the libsignal types that
+hold secrets. Whatever is chosen here is **frozen the day the first account exists**: changing the
+IKM, salt, a label, or the normalization rule changes every identity (or makes a typed seed derive
+a different account), which for a system with no backup of the identity (§3.5) means account loss.
+
+Facts established by S2 and re-verified against libsignal commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d`
+(tag `v0.105.4`):
+
+- `AccountEntropyPool` is 64 bytes, alphabet `0123456789abcdefghijklmnopqrstuvwxyz` (36 symbols,
+  330.9 bits), field private, no accessor (`rust/account-keys/src/lib.rs` l.29-37). It is neither
+  `Clone` nor `Copy`, has no `Drop`/`Zeroize`, and **both `Display` (l.140) and `Debug` (l.148) print
+  the secret**. Its parse error echoes the offending character (`InvalidCharacter(char)`, l.155-158,
+  l.169, l.188-191).
+- libsignal derives from the pool only with `Hkdf::<Sha256>::new(None, &pool_ascii_bytes)` and its
+  own infos `20240801_SIGNAL_SVR_MASTER_KEY` (l.45-48) and `20240801_SIGNAL_BACKUP_KEY`
+  (`backup.rs`). It never derives an identity from it.
+- `PrivateKey::deserialize(&[u8])` takes exactly 32 bytes and clamps them (`rust/core/src/curve.rs`
+  l.242-251). `PrivateKey` is `#[derive(Clone, Copy, Eq, PartialEq)]` (l.236) over a derived-`PartialEq`
+  `[u8; 32]` (l.231-234), so `==` is not constant-time. `PrivateKey::serialize()` returns an
+  unwiped `Vec<u8>` (l.253). `IdentityKeyPair` is `#[derive(Copy, Clone)]` (`rust/protocol/src/identity_key.rs`
+  l.110-115), built from a private key with `TryFrom<PrivateKey>` (l.194). None of them zeroizes.
+- Pigeon's own secret-type rules (spec §3.4.3; handbook): no `Serialize`, `Debug`, `Display`;
+  zeroize on drop.
+
+## 2. Decision
+
+### 2.1 Seed: canonical form
+
+The **canonical seed** is exactly **64 ASCII bytes, each in `[0-9a-z]`**: the same format as
+libsignal's `AccountEntropyPool` (so a Signal-style pool string is a valid Pigeon seed and vice
+versa). It is the only thing that is stored, transferred (device linking, §3.2) and hashed. Display
+grouping for humans (for example 16 groups of 4 separated by spaces) is a UI choice; the
+normalization in 2.2 accepts any such grouping, and the canonical form never contains separators.
+
+### 2.2 Normalization of typed or pasted recovery input
+
+Implemented once, in `crates/crypto`, as the only parser of human-entered seeds. The input is read
+left to right, one Unicode scalar value at a time:
+
+| Input character | Action |
+|---|---|
+| `0`-`9`, `a`-`z` | kept |
+| `A`-`Z` | ASCII-lowercased, kept |
+| separators: U+0020 space, U+0009 tab, U+000A LF, U+000D CR, U+00A0 no-break space, U+002D `-`, U+2010 to U+2015 (the Unicode hyphens and dashes) | skipped, do not count |
+| anything else (including `_ . , /`, zero-width characters, fullwidth letters, U+212A Kelvin sign, U+0130, accents, NUL) | **rejected**: `InvalidCharacter { index }` |
+
+After the last character exactly 64 characters must have been kept: fewer gives `TooShort`, a 65th
+kept character gives `TooLong`. There is no truncation, padding, trimming of "extra" characters, or
+checksum-based correction.
+
+Explicit non-rules (each one would alias different seeds or hide an error):
+
+1. **No confusable folding.** `0`/`o` and `1`/`l` are all in the alphabet, so they are different
+   seeds. Folding `o` to `0` would make a valid seed unreachable. (A typo does not produce an error
+   either, see Consequences.)
+2. **ASCII case mapping only**, never Unicode `to_lowercase` (U+212A would become `k`, U+0130 expands
+   to two characters).
+3. **No NFKC/NFKD.** It would need a Unicode-normalization dependency and silently accept fullwidth
+   forms. Rejecting loudly costs the user one retype; accepting wrongly is not recoverable to debug.
+4. **The error never contains the offending character** (libsignal's does, l.169). `index` is the
+   0-based character index in the original input and reveals nothing about the seed.
+
+**[A1] Compatibility rule for the separator set.** The set of skipped separators in the table above
+is part of the frozen format, because a user may have written their seed down with any of them.
+- **Widening is backward compatible and allowed**, by an addendum to this ADR: adding a separator
+  that was `InvalidCharacter` before only turns a former error into an accepted input; every input
+  accepted before still yields the same canonical seed. A new separator must never be a character of
+  `[0-9A-Za-z]` and never change what is kept.
+- **Narrowing is never allowed**: removing a separator would make a seed that someone wrote down
+  with it unreadable, which for a system with no identity backup (§3.5) is account loss. Moving a
+  skipped character to "rejected", or the reverse for a kept character, is a breaking change.
+- **Pinned by a test** in `crates/crypto` (`separator_set_is_pinned`): it holds the list below as a
+  literal and asserts (a) every listed scalar is skipped and is not counted (this assertion is only
+  ever extended, never edited to remove an entry), and (b) over **all** Unicode scalar values
+  U+0000 to U+10FFFF, the set of scalars the normalizer skips is exactly this list, so widening has
+  to edit the literal and the ADR in the same change. The pinned list has 12 scalars: U+0020, U+0009,
+  U+000A, U+000D, U+00A0, U+002D, U+2010, U+2011, U+2012, U+2013, U+2014, U+2015.
+- **[A2] The test covers the whole classification, not only the skipped set.** Pinning only the
+  separators would let a change that moves a scalar between *kept* and *rejected* (for example
+  accepting a fullwidth letter, or rejecting a digit) pass unnoticed. The test is
+  renamed `normalizer_classification_is_pinned` (`separator_set_is_pinned` stays as the name of its
+  separator assertion (a)) and holds, as literals in the test file:
+  - KEPT (36): `0-9`, `a-z`; KEPT-LOWERCASED (26): `A-Z`, each mapped to its ASCII lowercase
+    letter (the 26 pairs are listed, not computed with `to_ascii_lowercase`, so a wrong mapping
+    cannot cancel itself); SKIPPED (12): the list above; REJECTED: every other scalar value.
+  - Over **all** Unicode scalar values (U+0000 to U+10FFFF without the surrogate range; 1,112,064
+    values) the test probes the **real parser** through its public entry point, with
+    `probe(c) = parse_typed(first 63 characters of vector 1 + c)`, and requires: KEPT gives
+    `Ok` with the 64th character equal to `c`; KEPT-LOWERCASED gives `Ok` with the 64th character
+    equal to the listed lowercase letter; SKIPPED gives `TooShort`; REJECTED gives
+    `InvalidCharacter { index: 63 }`. Every scalar falls into exactly one class (the classes
+    are disjoint and their union is checked, so a scalar in no class or in two classes fails).
+  - The class sizes are asserted as numbers as well (36 / 26 / 12 / 1,111,990 rejected = 1,112,064 - 74),
+    so editing a literal without noticing its size still fails the count.
+  - Allowed edits, always together with an ADR addendum: REJECTED to SKIPPED (widening). Never
+    allowed: any move out of KEPT, KEPT-LOWERCASED or SKIPPED, and any move of a scalar into KEPT
+    or KEPT-LOWERCASED (a new separator must not change what is kept, above).
+  - The test runs in the normal `cargo test` of `crates/crypto` (about 1.1 million short parses, no
+    heap secret beyond the test seed) and is not `#[ignore]`d.
+
+Properties (tested): normalize(canonical) = canonical; idempotent; every accepted input yields
+exactly one canonical string; the set of canonical strings accepted equals the set libsignal's
+`AccountEntropyPool::from_str` accepts (test `normalizer_and_libsignal_agree_on_canonical_strings`:
+all 256 values of one slot plus lengths 0, 1, 63, 65, 128).
+
+Seeds that arrive by device provisioning (a libsignal message from another Pigeon device, §3.2) are
+parsed **strictly**: exactly 64 canonical bytes, no normalization.
+
+### 2.3 Derivation
+
+Exact, frozen definition (all lengths in bytes):
+
+```
+IKM   = the 64 canonical ASCII bytes of the seed (not decoded to a number, not hashed first)
+salt  = none            (hkdf crate: Hkdf::<Sha256>::new(None, ikm); RFC 5869 §2.2 => HashLen = 32 zero bytes)
+info  = label           (ASCII, no NUL terminator, no length prefix, no counter)
+L     = 32
+OKM   = HKDF-Expand(HKDF-Extract(salt, IKM), info, 32)          RFC 5869, SHA-256
+```
+
+| Label (`info`) | Bytes | Output | Use |
+|---|---|---|---|
+| `pigeon.identity.v1` | 18 | `OKM` is passed to `PrivateKey::deserialize` (clamps) then `IdentityKeyPair::try_from(PrivateKey)` | Account identity (spec §3.1). Public key serialization is 33 bytes, prefix `0x05` |
+| `pigeon.history.v1` | 17 | `OKM` = `HistoryKey`, a 256-bit symmetric **root** | Encryption of account state and history stored in the swarms (spec §4.4) |
+
+Rules for labels:
+
+- Labels are `pigeon.<purpose>.v<N>`. The registry is this table; a new derivation adds a row (by an
+  ADR addendum) and uses a new label. A label's definition never changes. A different identity
+  derivation would be `pigeon.identity.v2`, which is a new account (spec §3.5: rotating the identity
+  is creating an account), never a silent migration.
+- Never reuse libsignal's labels (`20240801_SIGNAL_*`): distinct `info` strings give independent
+  outputs from the same IKM (RFC 5869 §3.2), which is also what keeps Pigeon's keys independent of
+  anything Signal derives from the same pool.
+- `HistoryKey` is a root. The cipher, the object format and any sub-keys are fixed by the later
+  history-format ADR (derive sub-keys from `HistoryKey` with HKDF-Expand and new infos). Until then
+  it must not be used directly as an AEAD key for more than one purpose. Identity key and history
+  key are independent of each other, but both follow from the seed, so any device holding the seed
+  holds both (by design, spec §3.2 step 2).
+
+#### [A4] Registry of every `pigeon.` string, including the signing domains of the device auth key
+
+The HKDF labels above are one kind of `pigeon.` string. The other kinds are the prefix of the `AccountId`
+hash (2.9) and the domain-separation prefixes of the messages signed with the **device auth key**
+(`crates/crypto/src/device_auth.rs`, `XEdDSA`, spec §3.2). This table lists all of them side by side; it
+is the registry for every kind, and `crates/proto/src/signing_domains.rs` checks it against the code.
+**[A5]** It also lists the signing domains of the **account identity key** (records signed by the identity
+key, first `HandleEntry`, spec §3.6.4) and the hash prefixes of the username index keys (spec §3.6.4).
+A row whose "Defined in" cell starts with "not yet in code" is fixed by the design but not yet written in
+the code (rules below).
+
+<!-- pigeon-string-registry:start -->
+| String | Bytes | Kind | Input it separates | Defined in | Use |
+|---|---|---|---|---|---|
+| `pigeon.identity.v1` | 18 | HKDF info | HKDF of the seed | `crates/crypto/src/derive.rs`, `IDENTITY_LABEL` | Account identity key (2.3) |
+| `pigeon.history.v1` | 17 | HKDF info | HKDF of the seed | `crates/crypto/src/derive.rs`, `HISTORY_LABEL` (vector tests only until the history card) | `HistoryKey` (2.3) |
+| `pigeon.account-id.v1` | 20 | hash prefix | SHA-256 of the identity public key | `crates/crypto/src/account.rs`, `ACCOUNT_ID_PREFIX` | `AccountId` (2.9) |
+| `pigeon.mailbox-get.v1` | 21 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/challenge.rs`, `GET_PROOF_DOMAIN` | `Get` proof: `"pigeon.mailbox-get.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| mailbox_id (32) \|\| nonce (32)` (spec §4.5, card PS-082) |
+| `pigeon.mailbox-register.v1` | 26 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/challenge.rs`, `REGISTER_PROOF_DOMAIN` | `Register` proof of possession: `"pigeon.mailbox-register.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| mailbox_id (32) \|\| public_key (33) \|\| nonce (32)` (spec §4.5, card PS-123) |
+| `pigeon.handle-entry.v1` | 22 | signing domain (identity key) | `XEdDSA` signature by the account identity key | not yet in code (PS-157, `pigeon-proto`) | `HandleEntry`: `"pigeon.handle-entry.v1" \|\| u8 kind \|\| u8 len(name) \|\| name \|\| account_id (32) \|\| identity_public_key (33) \|\| u8 len(network_id) \|\| network_id \|\| u64 version (BE) \|\| u64 published_at (BE)` (spec §3.6.4) |
+| `pigeon.handle-index-key.v1` | 26 | hash prefix | SHA-256 of a full handle | not yet in code (PS-157) | Full-handle index key: `SHA-256("pigeon.handle-index-key.v1" \|\| u8 len(name) \|\| name \|\| first 10 bytes of account_id)` (spec §3.6.4) |
+| `pigeon.handle-name-key.v1` | 25 | hash prefix | SHA-256 of a bare name | not yet in code (PS-157) | Name-only index key: `SHA-256("pigeon.handle-name-key.v1" \|\| u8 len(name) \|\| name)` (spec §3.6.4) |
+<!-- pigeon-string-registry:end -->
+
+Rules for signing domains of the device auth key:
+
+- **No signing domain is a prefix of another** (and no two are equal). A signed message is
+  `domain || fields` and the domain carries no length, so if one domain were a prefix of another, every
+  message signed for the longer one would also start with the shorter one, and the domain would no
+  longer say which purpose a signature was made for. With a prefix-free set, the first bytes of a signed
+  message name exactly one purpose. Consequence for versions: `.v1` is a prefix of `.v10`, so a purpose
+  goes from `.v9` to a new purpose name, never to `.v10`.
+- Every message the device auth key signs starts with a registered signing domain; the key signs
+  nothing else (no bare nonce, no unprefixed bytes).
+- A signing domain has the form `pigeon.<purpose>.v<N>` (printable ASCII, no NUL, no length prefix) and
+  is distinct from every HKDF info and hash prefix in the table, so no string has two kinds.
+- Signing domains are defined in `pigeon-proto`, next to the function that builds the signed message,
+  because node and client both build it from there. A retired domain stays in the table and in the list:
+  old signatures still exist.
+- Adding a signing domain (card PS-123 will add the registration one) is one row here, by addendum, and
+  one line in `DEVICE_AUTH_SIGNING_DOMAINS` (`crates/proto/src/signing_domains.rs`). The tests in that file
+  fail when two registered domains are prefix-related or equal, when a domain does not follow the form,
+  when any string literal starting with `pigeon.` in a `.rs` file under `crates/` or `apps/` is not in the
+  lists, and when this table and the lists differ (string, byte count or kind, in both directions).
+  Prefix-relatedness between HKDF infos, or between an info and a domain, is harmless (they are
+  inputs of different functions) and is not checked; distinctness is.
+
+**[A5] Rules for signing domains of the account identity key** (spec §3.6.4):
+
+- The identity key signs records (today `HandleEntry`) as `domain || fields`, with the same rules as the
+  device auth key: every message it signs for Pigeon starts with a registered identity-key domain; no
+  identity-key domain is a prefix of another or equal to one; the form is `pigeon.<purpose>.v<N>`; a
+  purpose never goes to `.v10`; a retired domain stays registered; the domain is defined in
+  `pigeon-proto` next to the function that builds the signed message. The list is
+  `IDENTITY_KEY_SIGNING_DOMAINS` in `crates/proto/src/signing_domains.rs`.
+- **First byte.** The identity key also signs libsignal prekeys: the signed message is the serialized
+  public key, whose first byte is its type, `0x05` (`KeyType::Djb`, `rust/core/src/curve.rs`) or `0x08`
+  (`KeyType::Kyber1024`, `rust/protocol/src/kem.rs`) at libsignal `b2a5c30`. The first byte of an
+  identity-key domain is never `0x05` or `0x08`, so no signed record can be read as a signed prekey and
+  no prekey signature as a record. Every `pigeon.` domain starts with `p` (`0x70`). Test:
+  `no_identity_key_domain_starts_with_a_libsignal_key_type_byte`, with the planted-bug control
+  `a_domain_that_starts_with_a_key_type_byte_is_reported`. libsignal also has the types `0x07`
+  (`Kyber768`) and `0x0A` (`MLKEM1024`) behind its non-default cargo features `kyber768` and `mlkem1024`;
+  the spec excludes only `0x05` and `0x08`, and the `p` first byte avoids all four. A card that enables
+  either feature must add its byte to the rule.
+- **Same key or not.** The identity key and the device auth key are different keys (the device key is a
+  per-device pair, separate from the account identity, `crates/crypto/src/device_auth.rs`), so a
+  signature by one never verifies under the other and the two lists could in principle share prefixes.
+  They are still checked prefix-free **against each other**
+  (`no_identity_key_domain_is_prefix_related_to_a_device_auth_domain`): it costs nothing, and it keeps
+  holding if a future design ever lets one key sign both kinds of message.
+- **Designed but not yet in code.** A string that the design fixes before any code defines it is
+  registered here and in its kind's list as usual, and is also listed in `DESIGNED_NOT_YET_IN_CODE`
+  (`crates/proto/src/signing_domains.rs`), with "not yet in code (card)" in the "Defined in" cell. The
+  check that every registered string is still found in the code skips those strings; in exchange,
+  `no_designed_string_is_in_the_code_yet` fails as soon as the code defines one, and
+  `the_adr_marks_exactly_the_designed_strings_as_not_yet_in_code` fails when the list and the "Defined in"
+  cells disagree. So the implementing card (PS-157 for the three [A5] strings) must take the string off
+  that list, name its constant in the right list, and write the real "Defined in" cell. Registering a
+  string before it is coded keeps any other card from taking a prefix-related or equal name meanwhile.
+
+Why these choices:
+
+- **IKM = the ASCII string.** It mirrors libsignal's own calls (l.45-48), needs no base-36 big-integer
+  code (no hand-written arithmetic to get wrong), and every device can reproduce it from the typed
+  string. The 512 input bits carry 330.9 bits of entropy; the 256-bit outputs are below that.
+- **No salt.** The IKM is uniform random with more entropy than the output (RFC 5869 §3.1: a salt is
+  optional when the IKM is already strong). A random salt would have to be stored and would break
+  "recover from the seed alone". A constant salt adds nothing: domain separation is the job of `info`.
+- **32-byte output** because `PrivateKey::deserialize` requires exactly 32 bytes. Every 32-byte
+  value is a valid key after clamping, so there is no rejection loop.
+- **Persist the seed, not the clamped scalar.** `PrivateKey::serialize()` returns the clamped
+  scalar, not the HKDF output (vectors below differ in the first and last byte).
+
+### 2.4 Known-answer vectors
+
+These are normative. They were computed **outside libsignal and outside the `hkdf` crate** (Python 3:
+RFC 5869 HKDF over `hmac`/`hashlib`, sanity-checked with RFC 5869 appendix A.3; X25519 base-point
+multiplication by the RFC 7748 §5 Montgomery ladder on the clamped scalar, sanity-checked with the
+RFC 7748 §5.2 vector) and then confirmed equal to the output of libsignal `b2a5c30` + `hkdf` 0.13.0 +
+`sha2` 0.11.1 (`spikes/s2-kat`, test `known_answer_vectors_match_independent_python`). The seeds are
+test strings, **not accounts**; never use them outside tests.
+
+Vector 1 (primary):
+
+```
+seed          abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01
+identity OKM  084e5a2ff4f86ff49cf72bc32c97b81e8ee5c96ced8221a0357a26751ca689f4   (HKDF, info pigeon.identity.v1)
+clamped key   084e5a2ff4f86ff49cf72bc32c97b81e8ee5c96ced8221a0357a26751ca68974   (PrivateKey::deserialize(OKM).serialize())
+public key    051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662 (33 bytes: 0x05 + X25519)
+history OKM   aa22ce32687fc7846426caa362686885b3d85254d696a7e674522069b2b1c637   (HKDF, info pigeon.history.v1)
+```
+
+Vector 2:
+
+```
+seed          zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98
+identity OKM  a5d3e33ee83b66cd7e06cf1022b965b9ec68f9af2cf9562c9ee3fed898683e7d
+clamped key   a0d3e33ee83b66cd7e06cf1022b965b9ec68f9af2cf9562c9ee3fed898683e7d
+public key    05f893c850039683187dcd3b07693ab58a157a537857bacab5fc38b2beb4eb1f6d
+history OKM   7814086c1b4c9e39cc9d98aad8205699d1e7c28a43588587e26427f1e97bd507
+```
+
+Vector 3 (all `0`, edge: clamping changes first and last byte):
+
+```
+seed          0000000000000000000000000000000000000000000000000000000000000000
+identity OKM  021bb6fe55c7675463a8a577b1c3d0755fbb6033aa4a35ae5fc0e21a6cf0f1c1
+clamped key   001bb6fe55c7675463a8a577b1c3d0755fbb6033aa4a35ae5fc0e21a6cf0f141
+public key    0521aa8e78fd25cbbd805c087e1ed2dd5f8011df4ed263cca0ffbd9a601339aa0a
+history OKM   c60c4a996f3667ffb6efc7e62c5da8c4c7dfdea8dc57895fb8a4adb26dae4780
+```
+
+`crates/crypto` must contain these three vectors as a unit test (no mocks: real libsignal and real
+`hkdf`), and the test must pass unchanged on every libsignal bump. This replaces S2's 32 x `0x2a`
+vector, which did not exercise the 64-character seed path.
+
+Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/lib.rs`, tests
+`normalization_accepts_case_and_separators` and `normalization_rejects_everything_else_loudly`):
+
+| Typed input (V1 = vector 1 seed) | Result |
+|---|---|
+| V1 split in 16 groups of 4 joined with space, `-`, `" - "`, U+00A0, U+2010 to U+2015, tab, LF or CRLF | V1 |
+| V1 in upper case; or grouped, upper case, with leading spaces and trailing LF | V1 |
+| V1 with one `0` replaced by `o` | a different seed (not V1) |
+| V1 minus last character; empty string | `TooShort` |
+| V1 + one more character; separators do not count toward the length | `TooLong` / `TooShort` |
+| any of `_ . , /`, U+200B, U+FEFF, U+FF21, U+FF41, U+212A, U+0130, `é`, NUL inserted at index 5 | `InvalidCharacter { index: 5 }` |
+
+### 2.5 Public API of `crates/crypto` takes only a validated `Seed`
+
+- `Seed` is the only type through which seed bytes enter or leave. Public constructors:
+  `Seed::parse_typed(&str)` (2.2) and `Seed::from_provisioning(&[u8])` (strict); a new seed is made
+  only by the creation flow below. **[A2]** `Seed::generate(rng)` is **`pub(crate)`** (never `pub`)
+  and has exactly one caller, `creation::begin`; a source test in `crates/crypto` asserts that
+  `generate(` is called from no other function. There is **no** public
+  function that accepts the seed or an IKM as `&[u8]`/`[u8; N]`, and none that returns derived raw
+  bytes. The HKDF helper is crate-private and takes `&[u8; 64]` plus a label constant.
+- **[A2] Exactly which items are `pub` for the seed** (this list is also the seed part of the
+  inventory of rule 1):
+
+  | Item | Visibility | Note |
+  |---|---|---|
+  | `creation::begin(rng) -> PendingSeed` | `pub` | starts the creation flow; the only caller of `Seed::generate` |
+  | `PendingSeed` (the type) | `pub` | no `pub` constructor, no `pub` field, no `Default`/`From`/`Clone`; only `begin` creates one |
+  | `PendingSeed::expose_for_display` | `pub` | see below; the only non-encrypting exit |
+  | `PendingSeed::confirm` | `pub` | consumes `self`, returns `Result<Seed, _>` (below) |
+  | `Seed::parse_typed`, `Seed::from_provisioning`, `Seed::identity`, `Seed::history_key`, the encrypting persist/provision functions | `pub` | as above |
+  | `Seed::generate`, raw buffer access, the HKDF helper, the `PendingSeed` constructor | `pub(crate)` / `pub(in crate::creation)` | never `pub` |
+
+  A client that **receives** a `PendingSeed` (from the SDK, which got it from `begin`) may call
+  `expose_for_display` on it, once, and may call `confirm`; it **cannot construct** one and cannot
+  reach `Seed::generate` (compile-fail tests below). `crates/core` and `crates/sdk` only **forward**
+  the client's closure: the SDK entry point takes the client's `FnOnce(&str) -> R` and passes it
+  unchanged to `expose_for_display`. They never call a closure of their own on it, and never read,
+  copy, store or log the `&str`; between `begin` and `confirm` they move the `PendingSeed` as an
+  opaque value.
+- Derivations are methods: `Seed::identity() -> IdentityPrivateKey` and `Seed::history_key() -> HistoryKey`,
+  both Pigeon-owned zeroizing types (spec §3.4.3).
+- **[A1] Every exit of the secret is an encrypting function, with exactly one exception.** Spec §3.4.3
+  says a secret type "only leaves through an explicit function that encrypts it" (since PS-089 it also
+  names this section's single exception). Persisting (into
+  SQLCipher through the encrypting store) and provisioning (the payload of a libsignal message,
+  §3.2 step 2) are such functions: they take the destination (store key, session) and return or
+  write ciphertext; raw access is a `pub(crate)` helper used only by them and never `pub`. There is
+  no bytes getter, no `AsRef<[u8]>`, no `Deref`, no `to_string`.
+- **[A1] The single non-encrypting exception is the one-time display of the seed (spec §3.5, "the seed is
+  shown only once when the account is created").** It is one function, named `expose_for_display`, with
+  this contract:
+  - Signature shape: `fn expose_for_display<R>(&mut self, show: impl FnOnce(&str) -> R) -> Result<R, AlreadyDisplayed>`
+    (**[A2]** `&mut self` and a `Result`, because the at-most-once rule below needs state; the
+    A1 text showed `&self -> R`). The
+    closure **borrows** a `&str` that points into the zeroizing buffer (the 64 canonical bytes are
+    ASCII, so the view is `core::str::from_utf8` over the buffer, no allocation, no `String`). The
+    reference cannot escape the call, and there is no owned `String`/`Vec` variant.
+  - **Only on a value of the creation flow, enforced by construction.** `Seed` itself has no method of
+    this name. The function belongs to the typestate `PendingSeed`, a type that only the
+    creation module can build (`creation::begin(rng)`, which is the only caller of `generate`); after the
+    user confirms part of the seed (spec §3.5, checked inside `crates/crypto`) `PendingSeed` turns
+    into a `Seed`, which has no display function. Everything the function needs from `Seed` is
+    `pub(in crate::creation)` or `pub(crate)`, never `pub`. **[PS-089, rewording of the A1 text]**
+    `expose_for_display` itself is `pub` (table above): a client may call it on a `PendingSeed` it
+    received, but nothing outside the creation module can construct a `PendingSeed`. `trybuild`
+    compile-fail tests prove that `Seed` has no such method and that a `PendingSeed` cannot be built
+    outside the creation module (A2 tests (b) and (c) below); the creation flow reaches the client only
+    through `PendingSeed`.
+  - **No generic expose.** There is no `expose` for clipboard, logs, export, QR or any other use; a
+    request for one is a new ADR addendum. A test (source grep in `crates/crypto`) asserts that
+    `fn expose_` appears exactly once in the crate, so that a grep and the review find the only place
+    where the secret leaves unencrypted.
+  - It runs at most once per `PendingSeed`: a second call returns `Err(AlreadyDisplayed)` without
+    calling the closure (the display is one-time by construction, not only by UI convention).
+  - **[A2] Confirmation (spec §3.5, "the user is asked to confirm part of it").** `PendingSeed::confirm(self, answer)`
+    takes `self` **by value** and works only after a successful display (before it: `Err(NotDisplayed)`).
+    The answer is normalized with the rules of 2.2 and compared with the seed characters at the
+    asked positions using **`subtle::ConstantTimeEq`** (never `==`, `slice::eq` or `starts_with`
+    on secret bytes; rule 4). A match returns `Ok(Seed)` (the buffer becomes the `Seed`'s, not
+    copied); a mismatch zeroizes and frees the buffer. **A failed confirmation restarts the creation with a new seed**: `confirm`
+    consumed the `PendingSeed`, so the old seed is gone and the caller runs `creation::begin` again;
+    there is no retry against the same seed (the confirmation cannot be used as an oracle for the
+    characters, and the one-time display is not reopened). How many positions are asked and which
+    are a spec/UX value that this ADR does not fix; the creation card asks the producer if the spec
+    still does not give it. The error carries no character of the answer or of the seed (2.2 point 4).
+  - Honest limit: a borrow does not stop the closure from copying the text. The closure belongs to
+    the client and is a review point (it may draw the text and must not store it in a long-lived
+    signal, clipboard or log); the text that the UI framework renders is outside this crate's
+    control, like the typed input in section 3.
+  - **[A2] Compile-fail tests (`trybuild`) for this section**, besides those listed above: (a)
+    `Seed::generate` cannot be called from a dependent crate; (b) `PendingSeed` cannot be built with a
+    struct literal, `Default`, `From` or `Clone`; (c) `expose_for_display` cannot be called on a
+    `Seed`; (d) the `&str` of the closure cannot be returned from it (`R` cannot borrow it); (e)
+    `PendingSeed::confirm` cannot be called twice (the value is moved).
+- `Seed`, `IdentityPrivateKey`, `HistoryKey`: no `Debug`, `Display`, `Serialize`, `Clone`, `Copy`,
+  `PartialEq`; compile-fail tests (`trybuild`, spec §3.4.3) for each.
+
+### 2.6 Wrap or re-implement `AccountEntropyPool`: **wrap for generation, parse locally**
+
+This is option (a) of the security review ("wrap") with the part of (b) that is strictly a gain:
+
+| Concern | Decision |
+|---|---|
+| **Generation** | Use libsignal's `AccountEntropyPool::generate(&mut rng)` with the OS CSPRNG (`rand::rngs::OsRng.unwrap_err()` under rand 0.9). Generation is the only place a subtle bug (modulo bias, short alphabet) could silently weaken every account; upstream does it with `rand`'s unbiased `slice::Choose` (l.39-43) and is shared with Signal. The 64 bytes are copied immediately into our own zeroizing buffer with a `core::fmt::Write` sink writing `Display` output (no heap `String`; test `generate_into_zeroizing_buffer_without_heap_string`), then the pool is dropped. **[A1]** `generate` may leave **one or more** un-wiped stack copies of the 64 bytes (the pool is returned by value, `AccountEntropyPool` is neither `Zeroize` nor wipes on drop, and the compiler may keep temporaries or duplicate moves); this cannot be fixed from outside. Mitigation: `generate`, the `Display` sink and the drop of the pool live in **one small private function** (`#[inline(never)]`, no logging, no other secret, no `.await`, nothing else in its body) so that the frame holding the copies is as short-lived as possible and is overwritten by the next calls; process hardening (`mlock`, no core dumps, spec §3.4.4) is the backstop. |
+| **Parsing typed or received seeds** | Local code (2.2). Not libsignal's `from_str`: (i) it would put a second, un-wipeable copy of the typed secret on the stack for no gain, as the check is length 64 plus class `[0-9a-z]`; (ii) its error echoes the secret character; (iii) the normalization needs its own pass anyway. Equivalence with upstream is enforced by a test, not by calling it. |
+| **Storage / type** | `Seed` is our type: heap storage `Box<Zeroizing<[u8; 64]>>` (zeros allocated first, secret written in place, so moving a `Seed` moves a pointer and leaves no stack copies; **[A1]** the heap allocation itself comes from the locked-allocation port (rule 11), **[A2]** and once PS-080 is Done the `Box<Zeroizing<..>>` is replaced by the port's own handle type, not by a `Box` (rule 11); `Zeroizing<Box<[u8; 64]>>` does **not** compile because `Box<[u8; N]>` is not `Zeroize`, shown in the spike), no `Debug`/`Display`/`Clone`. `AccountEntropyPool` never appears in a public signature, field or error. |
+| **Derivations of libsignal** (SVR key, `BackupKey`) | Not used by Pigeon. Not wrapped. |
+| **Canary tests** | In `crates/crypto` (dev use of libsignal is allowed there): the equivalence test above; the vectors of 2.4; and test `libsignal_hazards_are_still_true` (Debug/Display leak, `PrivateKey`/`IdentityKeyPair` are `Copy`) so that an upstream change fails loudly and this ADR is revisited. |
+
+**Fallback to (b)** (generation implemented locally too, `AccountEntropyPool` removed from product
+code and kept only in tests as a format oracle) is triggered by any of: upstream changes alphabet,
+length or the `generate` signature in a way that changes the format; the equivalence test fails; the
+security-lead judges the un-wiped stack copies inside `generate` (one or more, see above) unacceptable. The local
+generator would use rejection sampling over OS random bytes (accept a byte only if `< 252`, symbol =
+alphabet[byte % 36]; 252 = 7 x 36), and counts as an own construction to be marked for security-lead
+review (handbook, security rules). We do not take (b) now because it adds an own random-sampling
+construction to review in exchange for removing transient stack copies of a value that is also
+transiently present in our own buffer.
+
+### 2.7 Rules for `crates/crypto` on libsignal secret types
+
+1. **Raw bytes never cross the API.** See 2.5. The libsignal types `PrivateKey`, `IdentityKeyPair`,
+   `KeyPair`, `AccountEntropyPool` do not appear in any `pub` signature, field, trait return or error
+   of `crates/crypto`. The one forced exception is the libsignal `IdentityKeyStore` implementation,
+   whose trait returns `IdentityKeyPair` by value; it lives in a private module, builds the pair from
+   the seed on each call and is listed in the review. **[A1]** The rest is enforced by a compile-time public-surface check that
+   needs no extra tool:
+   - `crates/crypto` has `#![deny(clippy::pub_use, unreachable_pub)]` (clippy is already `-D warnings`
+     with pedantic on): no `pub use` re-export, so no libsignal type becomes nameable as
+     `pigeon_crypto::...`.
+   - A test file `crates/crypto/tests/public_surface.rs` binds every public function, method and
+     constructor to its **explicit** signature (for example
+     `let _: fn(&Seed) -> IdentityPrivateKey = Seed::identity;`). A signature change, in particular
+     one that mentions a libsignal type, is a compile error in that file and therefore a reviewed
+     edit. New public items must be added to the file in the same change. **[A2]** This file alone
+     does not fail when someone adds an item and forgets to bind it; the inventory test below does,
+     and the reviewer's `grep` is no longer the control.
+   - **[A2] Inventory test that fails by itself on any new public item or trait impl.** The file
+     `crates/crypto/public_items.txt` is checked in and is the complete list of the public surface of
+     `crates/crypto`, one normalized line per item. The test `crates/crypto/tests/public_inventory.rs`
+     parses every `.rs` file under `crates/crypto/src` with `syn` (dev-dependency only, `full`
+     feature; rule 9), builds the same list from the source and requires it to be **equal** to the
+     file, in both directions, so that:
+     - a new `pub` item (fn, method, struct, enum and its variants, trait, type alias, const,
+       static, `mod`, field, `macro_export` macro) that is not in the list **fails**; a list entry with
+       no item in the source **fails** (stale entry); a duplicate line **fails**;
+     - every **trait impl** counts, because `impl Debug for Seed` is public surface without a `pub`
+       token: each `impl Trait for Type` is listed as a line of its own, and each `#[derive(..)]`
+       list on a type is listed per derived trait (so a `#[derive(Clone)]` added to `Seed`, or a
+       manual `impl Serialize for HistoryKey`, fails until the list is edited);
+     - because the compile-time lints already make `pub` mean "reachable" (`unreachable_pub` is
+       denied, `pub(crate)` and `pub(in ..)` are not listed), the `pub` tokens are the surface; the
+       test additionally **fails on any `macro_rules!` definition and on any macro
+       invocation in item position** other than a derive (the parser cannot see what it would add),
+       and on any file it cannot parse;
+     - **silent-pass tests of the inventory itself** (handbook rule on guards), run against small
+       fixture crates in `tests/inventory_fixtures/`: an empty source directory, an unparseable file, an
+       empty or unparseable list, a list line with an unknown format, a duplicate list line, a new
+       `pub fn`, a new `pub` field, a new `impl Debug for Seed`, a new `#[derive(Clone)]`, a
+       removed item, and a `macro_rules!` that defines a `pub fn`: each must make the inventory
+       **fail**; the unchanged fixture must pass.
+     Every edit of `public_items.txt` is a review point for security-lead (it is the list of the
+     places where a secret or a libsignal type could leave the crate). The same test checks that no
+     line of the list mentions `libsignal`, `PrivateKey`, `IdentityKeyPair`, `KeyPair` or
+     `AccountEntropyPool` in a type position. It runs in `./dev just ci` as an ordinary
+     `cargo test` of the crate (stable toolchain, no rustdoc JSON).
+   - A `trybuild` compile-fail test shows that `libsignal_protocol::PrivateKey`,
+     `IdentityKeyPair`, `KeyPair` and `AccountEntropyPool` cannot be obtained from the public API
+     (no public item converts to or from them, and they do not resolve through `pigeon_crypto`).
+   - `cargo-public-api` was considered and **not chosen now**: it builds on rustdoc JSON, which needs
+     a nightly toolchain, and the dev image is stable-only (Rust 1.99.1, `docs/dev.md`). If the
+     technical-director wants the extra check, it needs its own devops card (tool plus nightly in the
+     derived image); this ADR does not depend on it. **[A2]** If that card is ever done, its
+     `public-api` diff replaces the `syn` inventory as the authoritative list (the checked-in list
+     becomes its output) and keeps the same rules: it fails on any difference, and the
+     silent-pass fixtures above are ported to it. Until then the `syn` inventory is mandatory.
+2. **Wrap immediately.** Every buffer holding secret bytes is `Zeroizing<..>` from the line it is
+   created: HKDF output is a `Zeroizing<[u8; 32]>` that `expand` writes into (as the spike does);
+   never an intermediate `Vec` or `String`.
+3. **Re-derive, do not store.** The only persisted root is the `Seed` (inside SQLCipher). The
+   identity private key is derived from it on demand (`seed.identity()`), used inside one function
+   scope for signing, key agreement or public-key derivation, and only the result leaves. No
+   `IdentityKeyPair`/`PrivateKey` in a struct field, `static`, cache, channel, closure kept alive, or
+   held across an `.await` in our code. Cost is one HKDF plus one scalar base multiplication per use
+   (to be measured by the implementing card); if a hot path proves it needs a cache, cache the
+   32-byte `IdentityPrivateKey` (`Zeroizing`), never libsignal types.
+4. **Never compare secrets with `==`.** `PrivateKey: PartialEq` is derived over a byte array (not
+   constant time; `curve.rs` l.236). Our secret types do not implement `PartialEq`. To compare keys
+   compare **public** keys (`PublicKey: PartialEq` on public data is fine). If equality of secret
+   bytes is ever required, use `subtle::ConstantTimeEq` (subtle 2.6) and record why. **[A2]** This is
+   now required once: the seed confirmation of 2.5 compares the user's answer with seed characters
+   with `ConstantTimeEq`.
+5. **Do not call `serialize()` on private material in product code.** `PrivateKey::serialize()`
+   (`Vec<u8>`) and `IdentityKeyPair::serialize()` (`Box<[u8]>`) return unwiped heap bytes and, for
+   `PrivateKey`, the clamped scalar rather than the seed-derived bytes. Tests may call them. If a
+   libsignal trait ever forces it, wrap the result in `Zeroizing` on the same line.
+   **[A1]** The same holds for decryption: the `Vec<u8>` plaintext returned by libsignal
+   `message_decrypt` is wrapped as `Zeroizing::new(message_decrypt(..)?)` on the same line, in every
+   call in `crates/crypto`, and in particular for the provisioning message that carries the seed
+   (§3.2 step 2); `Seed::from_provisioning` reads it through that guard and the guard is dropped at
+   the end of the function. **[A2] Payload format requirement (for the linking card, spec §3.2 step 2).**
+   The provisioning payload must let `Seed::from_provisioning` read the seed **directly from the
+   `Zeroizing` plaintext**: the seed sits at a fixed, known place of the plaintext (for example a
+   version byte followed by the 64 seed bytes, strict total length) and is copied once, by
+   `from_provisioning`, into the locked `Seed` buffer. The seed must **not** travel in a protobuf
+   `string` or `bytes` field that a decoder (`prost`) turns into an owned `String`/`Vec`, because
+   that copy is outside any guard and is never wiped. If the payload also carries other fields
+   (nonce), they may be parsed around the seed bytes, but no intermediate owned value ever holds the
+   seed; a test checks that a payload with the seed anywhere else, with a wrong length or with
+   trailing bytes is rejected. Residual risk, not fixable from our side: libsignal-internal copies of the
+   plaintext and of the key material around it (decryption working buffers, buffer growth inside the
+   `Vec` before it is returned, message and chain keys, session state in the record) are outside the
+   wrapper and are not audited here. They are listed under residual risks (section 3).
+6. **`Copy` means every use may leave a copy.** `PrivateKey` and `IdentityKeyPair` are `Copy`, have no
+   `Drop`, and `PrivateKey::deserialize` itself builds the key through a local array. Wiping of those
+   copies is impossible from outside; the mitigation is minimal scope (rule 3), small functions,
+   and process-level controls (no core dumps, `mlock`, spec §3.4.4). `mlock` of our own heap
+   buffers is rule 11.
+7. **Errors and logs carry no secret material and no character of the input** (2.2 point 4). No
+   `tracing` field, panic message or `expect` string contains a seed, key or derived value.
+8. **Test seeds are labelled.** Only the vectors in 2.4 (and generated seeds that exist for one test)
+   appear in tests; real seeds never appear in the repository.
+9. **Crates fixed by this ADR** for this purpose (spec/handbook: RustCrypto crates only when an ADR
+   fixes them): `hkdf` 0.13.0, `sha2` 0.11 (0.11.1 resolved), `zeroize` 1.8.2 or newer within 1.x
+   (1.9.1 resolved), `subtle` 2.6 (**[A2]** required: seed confirmation, 2.5 and rule 4), `rand` 0.9 (the version libsignal's
+   `generate` signature uses). They are the versions already in libsignal's tree (`Cargo.toml` l.146,
+   207, 213, 239). **[A1]** The earlier wording "the graph has one copy of each, `cargo-deny` bans
+   duplicates" was false for the whole graph. **[A2]** The A1 correction also over-claimed ("all
+   pulled in by libsignal's own tree"); the accurate statement is this. Observed, not derived:
+   `spikes/s2-kat/Cargo.lock` and `cargo tree -d --locked --offline` in `spikes/s2-kat` (run
+   2026-10-22 for this amendment) show these crates in two or more versions:
+   - `rand` 0.9.5 and 0.10.3; `rand_core` 0.6.4, 0.9.5 and 0.10.1; `getrandom` 0.2.17, 0.3.4 and
+     0.4.3; `digest` 0.10.7 and 0.11.3 with `crypto-common` 0.1.7 and 0.2.2 and `block-buffer`
+     0.10.4 and 0.12.1; `cpufeatures` 0.2.17 and 0.3.1; `syn` 2.0.119 and 3.0.9; `thiserror` and
+     `thiserror-impl` 1.0.69 and 2.0.21;
+   - also: `hashbrown`, `itertools` (three versions), `linux-raw-sys`, `r-efi`, `rustix`, `shlex`,
+     `windows-sys`.
+   The parents are **not all libsignal**: the tree shows libsignal crates, but also crates below
+   them (`argon2`, `aes-gcm-siv`, `hpke-rs`, `signal-crypto`, `spqr`) and build-dependency chains
+   (`prost-build`, `protobuf-codegen`, `protobuf-parse`, `tempfile`, `rustix`). Which crate pulls
+   which duplicate is read from `cargo tree -d -i <crate>@<version>` on the real workspace lockfile,
+   not from this paragraph, and the list above is a snapshot of the spike graph, not a contract.
+   The rule is now:
+   - **[A3]** Each of Pigeon's own crates (`crates/*`) depends directly on **one** version of each
+     crate fixed above and of `hmac`, never on a second version. `rand` is split by crate:
+     `pigeon-crypto` uses `rand` 0.9 (the version libsignal's `generate` and `CryptoRng` signatures
+     take, under the workspace key `rand09`) and its `Cargo.toml` never names `rand` 0.10; other
+     crates may use the workspace `rand` 0.10, which libp2p already requires, so the 0.9/0.10
+     duplicate exists whatever our crates do. Outside `pigeon-crypto`, a random value with a
+     security role (challenge nonces, unguessable tokens or identifiers) comes from the OS CSPRNG
+     (`rand::rngs::SysRng`, error handled, no panic), never from `ThreadRng`, `rand::rng()` or
+     `rand::random()`: `ThreadRng` panics when an OS reseed fails and is not reseeded after fork.
+     `hkdf`, `hmac`, `zeroize` and `subtle` resolve to a single version in the lockfile; `sha2`
+     resolves to a single version among our crates' direct dependencies (0.11.1), and the second
+     copy (0.10.9, through `snow` under libp2p-noise) is a skipped transitive duplicate. **[A2]** The
+     dev-dependencies this ADR introduces, `syn` (2.x, `full`) and `trybuild`, use a version already
+     in the lockfile where one exists; if they add a new duplicate it is decided like any other
+     (next point).
+   - `cargo-deny` runs with `bans.multiple-versions = "deny"` and an explicit `[[bans.skip]]` entry
+     (crate and exact version `name@=x.y.z`, with a comment naming the crates that pull it in, taken
+     from `cargo tree -d -i`) for every version of a duplicated crate **except the newest**, so a
+     third version of an already-duplicated crate also fails. The skips are derived from
+     `cargo tree -d` of the real workspace lockfile and nothing else.
+   - A skip is exact, not a range. Any new duplicate, a new version of a skipped crate, or a skipped
+     version that moves fails CI until a reviewer decides on it; every libsignal, libp2p or OpenMLS
+     bump re-reads the skip list (section 2.8).
+10. **State wiping is best effort.** `hkdf` 0.13.0 has no `zeroize` support (no `Drop`, no feature);
+    `hmac` 0.13 and `sha2` 0.11 have an optional `zeroize` feature (`digest/zeroize`). Enable it on
+    both as direct dependencies of `crates/crypto` (feature unification covers `hkdf`'s inner
+    `hmac`) and have the implementing card verify, with a test or a source read, what remains in the
+    HKDF state after use. Not verified in this ADR.
+
+11. **[A1] `mlock` of the heap buffers of the secret types (spec §3.4.4).** The heap buffers of
+    `Seed`, `IdentityPrivateKey` and `HistoryKey` are allocated through a **locked-allocation port in
+    `crates/platform`** (card PS-080), the only place with platform `cfg` (handbook): a heap allocation
+    that is `mlock`ed (`VirtualLock` on Windows) on creation and, on drop, zeroed first, then
+    `munlock`ed, then freed. `crates/crypto` uses the port and contains no `unsafe` or platform call of
+    its own; how the port is injected or depended on is for PS-080 and the technical-director to
+    decide. Where locking does not exist (web/wasm) or fails (`RLIMIT_MEMLOCK`), the allocation still
+    works unlocked, the port reports it once without any secret in the message, and the secret stays
+    zeroizing: "`mlock` where it exists". Until PS-080 is Done, the types use plain
+    `Box<Zeroizing<..>>` (section 2.6). The port does not reach stack copies, libsignal's `Copy` types
+    or libsignal-internal buffers: those stay residual risks (section 3).
+
+    **[A2] Requirements on the port (PS-080), from review SL-PS079:**
+    - **The port returns its own handle type, not a `Box`.** A locked buffer cannot be a `Box<T>` on
+      stable Rust: `Box<T, A>` with a custom allocator needs the unstable `allocator_api`, and a `Box`
+      built from a raw locked pointer (`Box::from_raw`) would be freed by the global allocator when
+      dropped, with no zeroing and no `munlock`. The handle (name and exact shape are PS-080's)
+      owns the allocation; it is not `Clone`, has no `Debug`/`Display`/`Serialize`, hands out the bytes
+      only as borrows to crate-private code (`pub(crate)` in `crates/crypto`; no `AsRef`/`Deref` visible
+      outside the crate), and its `Drop` does, in this order: zero the bytes (with `zeroize`), `munlock`,
+      free. `Seed`, `IdentityPrivateKey` and `HistoryKey` hold this handle instead of
+      `Box<Zeroizing<..>>` once PS-080 is Done; the 2.5 rules (no `Clone`, no `Debug`, ...) do not change.
+    - **`mlock` works per page, so freeing one buffer must not unlock other secrets.** `mlock` and
+      `munlock` act on whole pages and are not reference counted (a single `munlock` unlocks the page
+      for every buffer that shares it; `VirtualLock`/`VirtualUnlock` behave the same way). If two
+      secrets can share a page, dropping one would silently leave the other unlocked. The port must
+      therefore either give every locked buffer its own page-aligned, page-sized allocation (simplest;
+      the cost is one page of `RLIMIT_MEMLOCK` per secret, which PS-080 sizes against the default limit) or
+      keep a per-page count and `munlock` a page only when its count reaches zero. With the first option
+      the unused bytes of the page stay zero.
+    - **Tests for PS-080 (real syscalls, no mocks):** (a) two live buffers, drop one, the other's
+      pages are still locked (on Linux readable from `VmLck` in `/proc/self/status` or `Locked:` in
+      `/proc/self/smaps`); (b) the bytes are zero at the moment `munlock` is called (the port's unit test observes the
+      drop sequence through a hook placed around the release step); (c) when
+      `mlock` fails (`RLIMIT_MEMLOCK` lowered with `setrlimit` in a child process) the allocation still
+      works, is reported once without any secret in the message, and is still zeroed on drop; (d) the
+      handle type fails to compile as `Clone`/`Debug` (`trybuild`).
+
+### 2.8 Pin
+
+The product workspace `Cargo.toml` pins libsignal **by commit**, not by tag (a tag can be moved; the
+spike's `tag` line resolves through `Cargo.lock`, but a `rev` makes the pin visible in review):
+
+```toml
+# libsignal v0.105.4 (annotated tag d1a47923..., commit below), pinned per ADR 0001
+libsignal-protocol     = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
+libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
+```
+
+`spikes/s2-kat/Cargo.lock` confirms that this form resolves `libsignal-protocol`, `-account-keys`,
+`-core` and `-debug` to that commit. Bumping libsignal requires: the vectors of 2.4 pass unchanged;
+the equivalence and hazard tests are re-read; a diff review by security-lead of
+`rust/account-keys/src/lib.rs`, `rust/core/src/curve.rs`, `rust/protocol/src/identity_key.rs`.
+
+### 2.9 [A1] `AccountId` ([A2]: computed only from a canonical key)
+
+Spec §3.1 said only "hash of the identity public key" (it now references this section, PS-089). Frozen here (proposed by spike S4;
+it is the same for the temporary identity of the linking QR, spec §3.2 step 1):
+
+```
+AccountId = SHA-256( "pigeon.account-id.v1" || identity_public_key )     32 bytes
+```
+
+- `"pigeon.account-id.v1"` is 20 ASCII bytes, no NUL, no length prefix: a domain-separation prefix of
+  the hash input (it is **not** an HKDF `info`; it follows the label naming of 2.3 and the registry rule
+  that a new definition is a new label).
+- `identity_public_key` is the 33-byte serialization of the identity public key (libsignal
+  `PublicKey::serialize()`: `0x05` + 32-byte X25519), i.e. the "public key" field of the vectors in 2.4.
+  **[A2]** It is the serialization of a **validated `IdentityPublicKey`** only (next block), never
+  arbitrary bytes.
+  The type byte is part of the input, so the input has a fixed length of 53 bytes and no ambiguity.
+- The output is the **full 32 bytes**, no truncation. The `AccountId` is public, not a secret. Its
+  textual encoding (hex, base32, fingerprint grouping for the recovery confirmation screen) is **not**
+  frozen here: it is a UI/SDK decision that must be injective and fixed by that card; the bytes are
+  the identifier.
+- Crate: `sha2` 0.11, already fixed by rule 9; no new primitive. The only construction is a
+  prefixed hash and is marked for security-lead review (handbook).
+- A different derivation is `pigeon.account-id.v2` and a different `AccountId` for the same
+  identity; changing it later means every account is addressed differently, so it is frozen like the
+  rest of this ADR.
+
+**[A2] Canonical form: `AccountId` is computed only from a validated `IdentityPublicKey`.**
+(Finding SL-PS079-1, MEDIUM; handbook rule: a hash, identifier or signature computed over serialized
+external bytes first validates canonical form.)
+
+*The problem, checked against the sources.* libsignal `PublicKey::deserialize`
+(`rust/core/src/curve.rs` l.84-104 at `b2a5c30`) accepts any 32 bytes after the type byte `0x05`, and
+**also accepts trailing bytes after them** (it only logs a warning, l.92-99). The same curve point has
+several encodings that libsignal treats as equal: `verify_signature`
+(`rust/core/src/curve/curve25519.rs` l.125-127) turns the key into an Edwards point with
+`MontgomeryPoint(..).to_edwards(..)`, and curve25519-dalek 5.0.0 decodes the field element with
+`FieldElement::from_bytes`, which masks bit 255 and does not require a canonical representative
+(`backend/serial/u64/field.rs` l.326-336: "it will happily decode 2^255 - 18 to 1"); X25519 ignores
+bit 255 as well (RFC 7748 §5). So for a key with u-coordinate `u`: (1) the same key with bit 255 set,
+and (2) for `u < 19`, the encoding of `u + p` (`p = 2^255 - 19`), verify the same XEdDSA signatures and give the
+same DH result, but hash to a **different `AccountId`**. That is aliasing: one identity, several
+`AccountId`s, and a signed record replayed under an alias. Within `rust/`, libsignal calls `is_canonical()`
+(`curve.rs` l.188) in one place only: PQXDH, on the peer's ephemeral key (`pqxdh.rs` l.328).
+
+*Decision.*
+1. `AccountId` is computed **only** from an `IdentityPublicKey`, a Pigeon type in `crates/crypto`
+   (private field, no `pub` constructor except the one below, no `From<&[u8]>`, no `Default`). The
+   hash function takes `&IdentityPublicKey`; no function in the crate computes an `AccountId` from
+   `&[u8]` or from a libsignal `PublicKey`.
+2. `IdentityPublicKey::from_serialized(&[u8]) -> Result<Self, IdentityKeyError>` is the **only**
+   constructor, and accepts the input only if **all** of these hold, checked in this order:
+   - the length is **exactly 33** (so trailing bytes, which libsignal tolerates, and short input are
+     rejected before libsignal sees them);
+   - the first byte is **`0x05`** (checked by us, so a key type added to libsignal later is not
+     accepted without an ADR change);
+   - libsignal `PublicKey::deserialize` succeeds on the 33 bytes;
+   - **`PublicKey::is_canonical()` is true** (`curve.rs` l.188): it requires `scalar_is_in_range()` (bit 255
+     clear and `u < p`, l.176-186) **and** `is_torsion_free()` (the point is on the curve, not on the
+     twist, and in the prime-order subgroup, l.165-174). The second condition also rejects the
+     small-order points (`u = 0`, `u = 1`, ...) and the twist, which no honest key is;
+   - re-serialization gives back exactly the input bytes (defence in depth: one value, one encoding).
+   The error carries no key bytes (`IdentityKeyError::{BadLength, BadType, NotACurvePoint, NotCanonical}`).
+3. The keys derived from the seed (`Seed::identity()` public half) go through the **same**
+   constructor; there is no `new_unchecked`. The cost (one extra scalar multiplication for the
+   torsion check) is paid where the public key is derived and is measured by the implementing card
+   (rule 3).
+4. **Every entry point that receives an identity public key from outside validates it with
+   `from_serialized` before anything else is done with it** (before hashing, before verifying a
+   signature, before storing, before using it as a map key or comparing it): `IdentityDoc` (the
+   "public key" field, spec §3.1), `DeviceList` (the account identity it is bound to, and the
+   device authentication keys it carries, spec §3.2, with the same check on the same libsignal type),
+   every signed record that names an identity key, and the **temporary identity of the linking QR**
+   (spec §3.2 step 1: its `AccountId` is computed under this rule too). Signature verification takes
+   an `IdentityPublicKey`, not bytes. A record that carries a non-canonical key is **rejected as a
+   whole**, with no partial effect and no `AccountId` derived. Wire types (`proto`) hold the bytes with
+   a size limit; the conversion to the domain type in `core`, and in `node` where a node checks a
+   record (spec §3.1 bridge nodes), calls `from_serialized`. Inside `crates/crypto`, the private
+   `IdentityKeyStore` implementation (2.7 rule 1), when libsignal hands it a remote identity key,
+   converts it with a `pub(crate)` function that serializes and validates the same way before
+   saving or comparing; the implementing card lists which libsignal paths expose a remote identity key.
+5. Non-canonical encodings are **rejected, not normalized** (see alternative 14): clearing bit 255 or
+   reducing `u` would make two byte strings mean one key at the edge, and would sign or store bytes
+   that differ from the bytes that were hashed.
+6. **V1-V3 are unchanged.** The three public keys of 2.4 are honest keys (an X25519 base-point
+   multiplication), so they are in the prime-order subgroup and canonical. Checked outside libsignal
+   (`python3 -I`, standard library): in each of the three keys bit 255 is clear (last byte `0x62`, `0x6d`, `0x0a`),
+   `u < p`, and the RFC 7748 §5 ladder with scalar `L = 2^252 + 27742317777372353535851937790883648493`
+   (the subgroup order) returns the point at infinity (z = 0). The `AccountId` vectors below do not
+   change, and neither do the vectors of 2.4.
+
+*Test data (normative for the tests of `crates/crypto`; computed with `python3 -I` + `hashlib`).* The
+aliases of vector 1 and of the base point `u = 9`:
+
+```
+accepted      V1 key             051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662
+rejected      V1, bit 255 set    051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d95476e2
+   (its hash, if it were computed:   1a341f2f8320ab84d163d915fc8125b354b85608488f57d37280381c4ca32a43, not the V1 AccountId)
+accepted      u = 9 (base point) 050900000000000000000000000000000000000000000000000000000000000000
+rejected      u = 9, bit 255 set 050900000000000000000000000000000000000000000000000000000000000080
+rejected      u = 9 + p          05f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f
+   (hash of the alias if computed:    aa2864aab6c1c74cf76440c9db43f6ac95d842d47c9fa538dae61ab1b27a9b52, not c680b6bb...1052 of u = 9)
+```
+
+(`u = 9` is accepted by `from_serialized` because the check is about the encoding and the subgroup,
+not about who holds the private key; no honest seed derives it, so it is not used as an account.)
+
+*Tests (`crates/crypto`, real libsignal, no mocks).*
+- `identity_public_key_accepts_vectors`: the keys of V1, V2, V3 are accepted and
+  `from_serialized(k).serialize() == k`; their `AccountId`s equal the vectors of this section.
+- `identity_public_key_rejects_bad_length_and_type`: lengths 0, 1, 32, 34 (V1 plus one trailing byte,
+  which libsignal alone accepts), 65; first byte `0x00`, `0x01`, `0x04`, `0x06`, `0xff`.
+- `identity_public_key_rejects_non_canonical`: for V1, V2, V3: **bit 255 flipped** (set) is rejected;
+  for every `u` in `0..19`: the encoding of `u + p` is rejected, both with bit 255 clear and set;
+  all-`0xff` and `p - 1` (twist) and `u = p` and `u = p + 1` are rejected; `u = 0` and `u = 1`
+  (small order) are rejected; the four vectors above behave as marked.
+- `identity_public_key_one_value_one_encoding`: `proptest` over random 32-byte `u` (random bit 255
+  included, plus a bias towards `u` near `p` and `u < 19`): if `from_serialized` accepts, then bit 255
+  is clear, `u < p`, and re-serialization equals the input; and for every accepted key, the same key
+  with bit 255 set is rejected (so two accepted byte strings are never the same point through these
+  aliases).
+- Entry points, one test each (in the card that owns the record): `IdentityDoc`, `DeviceList` (account
+  identity and device keys), a signed record naming an identity key, and the linking-QR temporary
+  identity each **reject** the aliased V1 key above and derive no `AccountId`; the owning cards
+  take this list from here.
+- `libsignal_accepts_noncanonical_keys_still_true` (canary, next to `libsignal_hazards_are_still_true`):
+  libsignal `PublicKey::deserialize` accepts the V1 alias and `verify_signature` accepts a signature
+  made by V1's key under both encodings. If upstream ever rejects them, this test fails and the ADR
+  is revisited (the validation stays; the canary only records the hazard).
+- `trybuild` compile-fail: `AccountId` cannot be computed from `&[u8]` or `libsignal_protocol::PublicKey`;
+  `IdentityPublicKey` cannot be built with a struct literal, `Default` or `From<&[u8]>`;
+  `public_surface.rs` and `public_items.txt` (rule 1) list `IdentityPublicKey::from_serialized` and the
+  `AccountId` function with these exact signatures.
+
+Known-answer vectors (normative). Computed with `python3 -I` using only `hashlib` (SHA-256 of the
+prefix and the 33 public-key bytes of vectors 1 to 3 in 2.4, which were themselves computed outside
+libsignal), and cross-checked for vector 1 with `shasum -a 256` over `printf` and `xxd -r -p`:
+
+```
+vector 1  public key  051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662
+          AccountId   a0343cf19f1838335aa15e6f1830ff97c30c56bdfa0f86024c1c05508b497c0c
+vector 2  public key  05f893c850039683187dcd3b07693ab58a157a537857bacab5fc38b2beb4eb1f6d
+          AccountId   2a205669e8c0929cba1e79f0fa0ab27910d521d73c6c50c8df589b33653ebf86
+vector 3  public key  0521aa8e78fd25cbbd805c087e1ed2dd5f8011df4ed263cca0ffbd9a601339aa0a
+          AccountId   7a79b4f23743efd95f91553fb2936635cc12b61911e5e62f6ff1d31b05b8827c
+```
+
+Reproduce:
+
+```bash
+python3 -I - <<'EOF'
+import hashlib
+for pk in ("051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662",
+           "05f893c850039683187dcd3b07693ab58a157a537857bacab5fc38b2beb4eb1f6d",
+           "0521aa8e78fd25cbbd805c087e1ed2dd5f8011df4ed263cca0ffbd9a601339aa0a"):
+    b = bytes.fromhex(pk)
+    assert len(b) == 33
+    print(hashlib.sha256(b"pigeon.account-id.v1" + b).hexdigest())
+EOF
+```
+
+`crates/crypto` must test, with real libsignal, `hkdf` and `sha2` and no mocks, the whole chain for
+the three seeds of 2.4: seed, then identity public key (2.3), then `AccountId` equal to the vectors
+above; this test passes unchanged on every libsignal bump, like the vectors of 2.4. The
+implementing card for `crates/crypto` also gets a test that the `AccountId` of two different public
+keys differ and that the function takes a validated `IdentityPublicKey` ([A2]), never the private
+key and never raw bytes.
+
+## 3. Consequences
+
+Positive:
+
+- Derivation, labels and normalization are fixed and testable with vectors that do not depend on the
+  code under test. A libsignal upgrade that silently changed anything would fail a test, not accounts.
+- The seed never exists as a libsignal `AccountEntropyPool` outside one `generate` call, so the
+  type's `Debug`/`Display` leak and lack of `Zeroize` cannot reach product code or logs.
+- No new cryptographic primitive and no own random sampling in the default path.
+- A seed written by another Signal-format tool can be typed in (same alphabet and length).
+
+Negative / residual risks:
+
+- **A typo that stays inside the alphabet is not an error**: any 64 characters of `[0-9a-z]` are a
+  valid seed, there is no checksum (the format is libsignal's), and a wrong seed derives a *different,
+  valid, empty account*. Mitigation is outside this ADR and should be a card: the recovery screen
+  shows the derived account fingerprint / `AccountId` and only continues if the user confirms it or an
+  `IdentityDoc` for it is found in the swarms (spec §3.5 already asks to confirm part of the seed at
+  creation).
+- Stack and register copies of the 32 clamped bytes inside libsignal (`deserialize`, `Copy` pairs) and
+  **one or more** 64-byte copies of the pool inside `generate` cannot be wiped. Process hardening
+  (§3.4.4) is the backstop. **[A1]** `mlock` (rule 11) covers only our own heap buffers.
+- **[A1]** libsignal-internal copies of decrypted plaintext (including the provisioning message that
+  carries the seed) and of key material around `message_decrypt` are outside our control (rule 5).
+- **[A1]** The one-time display (2.5) hands a `&str` to client code; a closure that copies or logs it,
+  and the text kept by the UI framework while it is on screen, are outside this crate's control and
+  are a code-review point of the client card.
+- **[A2]** A failed seed confirmation at creation discards the seed and starts again with a new one
+  (2.5): the user rewrites the new seed. Chosen so that the confirmation cannot be used as an oracle
+  and the one-time display stays one-time; the UX card words the screen accordingly.
+- **[A2]** A peer whose software sends a non-canonical identity key is rejected, not corrected
+  (2.9). No honest key is affected; the cost is one extra scalar multiplication per received key.
+- **[A2]** `mlock` is per page (rule 11): the port spends up to one page of `RLIMIT_MEMLOCK` per
+  secret, or needs a per-page count. PS-080 sizes this.
+- The UI layer holds the typed text before it reaches `parse_typed` (for example a Dioxus input
+  signal); that string is outside this crate's control. The client card must clear it after submit
+  (follow-up).
+- Rejecting non-ASCII input (fullwidth digits from some IMEs) costs a retype. Chosen deliberately.
+- `Seed::identity()` re-derives each time (small CPU cost) instead of caching a key pair.
+- Changing the IKM, salt, labels or normalization later is a breaking change for all accounts.
+  There is deliberately no migration path other than "new account".
+
+## 4. Alternatives rejected
+
+1. **Use `AccountEntropyPool` as the stored `Seed` (pure wrap, all paths via libsignal).** Its `Debug`
+   and `Display` print the secret, it has no `Zeroize` and no byte accessor (the only way out is
+   `to_string()` into an unwiped `String`), and its parse error echoes the character. Rejected for
+   storage and parsing; kept for generation.
+2. **Re-implement everything, including generation (option b), now.** Adds an own sampling
+   construction for the sole benefit of removing one transient stack copy; kept as the documented
+   fallback with explicit triggers (2.6).
+3. **Upstream a redacted `Debug` and `Zeroize` to libsignal (option c).** Slow, outside our control,
+   cannot be a dependency of v1. Worth filing separately; not a decision.
+4. **Decode the 64 characters to a ~331-bit integer/bytes and use that as IKM.** Needs own base-36
+   big-number code, diverges from libsignal's calls, no security gain.
+5. **Salt = constant string (for example `"pigeon"`) or salt = random stored value.** Constant adds
+   nothing over `info`; stored breaks recovery from the seed alone.
+6. **Hash the seed with SHA-256 first, or use a different KDF (PBKDF2, scrypt, Argon2) on the seed.** The seed is
+   high-entropy; slow KDFs are for passwords (spec §3.3). Extra layers only create more places to
+   disagree between devices.
+7. **Derive the identity with `info` including account data (AccountId, device).** The identity is
+   shared by all devices and is the root of `AccountId`; any extra input is circular or breaks
+   recovery.
+8. **Fold confusable characters / apply NFKC / strip any non-alphanumeric character / accept
+   lenient lengths in normalization.** Each either aliases two valid seeds (account loss), widens
+   accepted input unpredictably, or hides typos. See 2.2.
+9. **Pin libsignal by tag only.** A tag can move; the commit is the identity of what we reviewed.
+10. **Store the serialized `IdentityKeyPair` next to the seed.** Two roots to keep consistent, an
+    unwiped serialization (rule 5) and no benefit: every device has the seed (§3.2).
+
+11. **[A1] Several `expose_` functions (clipboard, export, logs) or an owned `String` return for the
+    display.** Each extra exit is an unencrypted path out of the type that the spec forbids; an owned
+    `String` is an unwiped heap copy. Rejected: one borrowed `&str` closure, creation flow only (2.5).
+12. **[A1] `AccountId` as the raw public key, a truncated hash, or `SHA-256(public key)` without a
+    prefix.** Raw key: not a hash and exposes the format type byte as identity. Truncation: adds a
+    collision question for no gain. No prefix: the same hash could be read in another context. Rejected
+    for the full, prefixed hash (2.9).
+13. **[A1] `cargo-public-api` as the guard of rule 1 now.** Needs nightly rustdoc JSON that the
+    stable-only image lacks; the compile-time surface check does the job today (2.7 rule 1).
+14. **[A2] Normalize a non-canonical identity key (clear bit 255, reduce `u` modulo `p`) and hash the
+    result, instead of rejecting it.** It would give the aliases one `AccountId`, but every other
+    place that signs, stores or compares the received bytes would still see different bytes, and a
+    record would be accepted whose signed bytes differ from the hashed bytes. Honest keys are always
+    canonical, so rejecting costs nothing. Rejected (2.9).
+15. **[A2] Keep `AccountId(&[u8])` and rely on each caller to validate.** Five entry points (`IdentityDoc`,
+    `DeviceList`, signed records, linking QR, store) would each need to remember the check; the
+    type makes the check impossible to skip. Rejected (2.9).
+16. **[A2] Let `Seed::generate` be `pub` and trust the client not to call it, or confirm the seed
+    with `==` and let the user retry on the same seed.** Both leave a path that the type system
+    does not close (a second seed generator outside the creation flow; a confirmation that works
+    as a character oracle). Rejected (2.5).
+
+## 5. Open points for the next cards
+
+- UX/SDK: recovery confirmation screen showing the derived account fingerprint (typo mitigation).
+- Client: zeroize or clear the seed text input after use; display grouping of the seed.
+- History-format ADR: cipher, object format and sub-key labels under `HistoryKey`.
+- Implementing card for `crates/crypto`: check hkdf/hmac/sha2 wiping (rule 10), measure `Seed::identity()`.
+- **[A1]** PS-080: locked-allocation port in `crates/platform` (rule 11).
+- **[A1]** Card that writes `deny.toml`: `[[bans.skip]]` entries from `cargo tree -d` (rule 9).
+- **[A1]** Spec §3.4.3 should name the display exception in one line (see the amendment log); the
+  spec is not part of this card's paths. Spec §3.1 can reference 2.9 for `AccountId`. [Both applied by PS-089.]
+- **[A1]** Optional devops card: `cargo-public-api` plus nightly in a derived dev image (2.7 rule 1);
+  **[A2]** if done, it replaces the `syn` inventory as the authoritative list.
+- **[A2]** `crates/crypto` implementing card: `IdentityPublicKey` and the tests of 2.9; the inventory
+  test and `public_items.txt` (rule 1); `normalizer_classification_is_pinned` (2.2); the seed
+  confirmation with `ConstantTimeEq` (2.5).
+- **[A2]** Cards that define `IdentityDoc`, `DeviceList`, signed records and the linking QR: call
+  `IdentityPublicKey::from_serialized` at decode time and add the entry-point test of 2.9.
+- **[A2]** PS-080: handle type instead of `Box`, per-page `mlock` accounting, the tests of rule 11.
+- **[A2]** Linking card (spec §3.2 step 2): the provisioning payload format must let
+  `Seed::from_provisioning` read the seed straight from the `Zeroizing` plaintext, not through a
+  protobuf `String`/`Vec` (rule 5).
+- **[A2]** `deny.toml` card: skips from `cargo tree -d` of the real lockfile only (rule 9).
+- **[A1]** `AccountId` textual encoding / fingerprint grouping (UX and SDK card; bytes are frozen in 2.9).
+
+## 6. References
+
+- S2 spike report (studio-internal): libsignal APIs §2 (AccountEntropyPool), §3 (IdentityKeyPair from 32 bytes), §5 (hazards).
+- Spec: `docs/architecture/v1-design.md` §3.1, §3.2, §3.4, §3.5, §4.4.
+- RFC 5869 HKDF (§2.2 salt default, §3.1 salt, §3.2 `info`, appendix A.3): https://www.rfc-editor.org/rfc/rfc5869
+- RFC 7748 X25519 (§5 ladder, §5.2 test vector): https://www.rfc-editor.org/rfc/rfc7748
+- libsignal commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d` (tag v0.105.4), https://github.com/signalapp/libsignal/tree/b2a5c30f3245c1bcad04b27b1e752a38321c793d :
+  - `rust/account-keys/src/lib.rs` l.29-37 (struct, `LENGTH`, `ALPHABET`), l.39-43 (`generate`), l.45-48 (`derive_svr_key`, `Hkdf::new(None, ..)`), l.140-152 (`Display`, `Debug` print the secret), l.155-172 (`InvalidAccountEntropyPool`, echoes the char), l.174-196 (`from_str`)
+  - `rust/account-keys/src/backup.rs` (`BackupKey::derive_from_account_entropy_pool`, info `20240801_SIGNAL_BACKUP_KEY`)
+  - `rust/core/src/curve.rs` l.231-239 (`PrivateKeyData`, `PrivateKey` derives `Clone, Copy, Eq, PartialEq`), l.242-251 (`deserialize`, clamp), l.253 (`serialize`)
+  - `rust/protocol/src/identity_key.rs` l.110-115 (`IdentityKeyPair`: `Copy, Clone`), l.194 (`TryFrom<PrivateKey>`)
+  - `Cargo.toml` l.146 `hkdf`, l.207 `sha2`, l.213 `subtle`, l.239 `zeroize`
+  - **[A2]** `rust/core/src/curve.rs` l.84-104 (`PublicKey::deserialize`, tolerates trailing bytes), l.165-174
+    (`is_torsion_free`), l.176-186 (`scalar_is_in_range`), l.188 (`is_canonical`);
+    `rust/core/src/curve/curve25519.rs` l.119-127 (`verify_signature`, `to_edwards`);
+    `rust/protocol/src/pqxdh.rs` l.328 (the only `is_canonical` call)
+- **[A2]** curve25519-dalek 5.0.0 (cargo registry): `montgomery.rs` `to_edwards`, `backend/serial/u64/field.rs`
+  l.326-336 (`FieldElement51::from_bytes` masks the high bit, does not require a canonical value).
+- **[A2]** RFC 7748 §5 (X25519 masks the most significant bit of `u`).
+- hkdf 0.13.0, hmac 0.13.0, sha2 0.11.1 sources (cargo registry): features and `Drop` as stated in rule 10.
+- Evidence code: `spikes/s2-kat/src/lib.rs`, `spikes/s2-kat/kat.py`, `spikes/s2-kat/Cargo.toml`, `spikes/s2-kat/Cargo.lock`.
+
+## 7. Compliance with the card
+
+- Criterion 1 (IKM, salt, labels, known-answer vector): sections 2.3 and 2.4.
+- Criterion 2 (wrap or re-implement, with reasoning): sections 2.6 and 4.
+- **[A1]** Card PS-079: criterion 1 in section 2.5; criterion 2 in sections 2.2, 2.6, 2.7 and 2.9 as listed
+  in section 9. **[A2]** Rework after SL-PS079: see the A2 table in section 9.
+
+## 8. Reproduce
+
+From the project root (no Rust on the host; rustc/cargo 1.99.1 in `rust:1-bookworm`; `protobuf-compiler`
+installed inside the container):
+
+```bash
+docker run --rm -v "$PWD":/w -w /w/spikes/s2-kat \
+  -v pigeon-cargo-registry:/usr/local/cargo/registry -v pigeon-cargo-git:/usr/local/cargo/git \
+  -v pigeon-ps066-target:/target -e CARGO_TARGET_DIR=/target -e CARGO_BUILD_JOBS=2 \
+  rust:1-bookworm bash -c 'export PATH=/usr/local/cargo/bin:$PATH
+    apt-get update -qq && apt-get install -y -qq protobuf-compiler
+    cargo test --locked'          # 8 passed
+```
+
+The independent computation of the vectors is `spikes/s2-kat/kat.py` (Python 3, standard library only;
+`python3 -I spikes/s2-kat/kat.py`): HKDF from `hmac`/`hashlib` per RFC 5869 (asserted against RFC 5869
+A.3), X25519 per RFC 7748 §5 (asserted against the RFC 7748 §5.2 vector).
+
+## 9. Amendments
+
+### 2026-10-22 — A1 (card PS-079, CE-PS079; findings SL-PS066 of security-lead)
+
+Status changed from Proposed to Accepted (PS-066 Done). The decisions of sections 2.3 and 2.4 (IKM,
+salt, labels, vectors) are **not** changed. Changes are marked `[A1]` in the text.
+
+| Finding | Severity | Resolution | Where |
+|---|---|---|---|
+| 1. Spec §3.4.3 says secrets leave only through an encrypting function, but `expose_` also covered the display | MEDIUM | All exits encrypt except one: `expose_for_display`, closure borrowing `&str`, only on `PendingSeed` from the creation flow (module visibility, `trybuild`), no generic expose | 2.5, 4.11 |
+| 2. `mlock` (spec §3.4.4) for the heap buffers | LOW | `Seed`, `IdentityPrivateKey`, `HistoryKey` allocated through a locked-allocation port in `crates/platform` (PS-080); unlocked fallback reported | 2.7 rule 11, 2.6, 2.7 rule 6 |
+| 3. Wording: `generate` leaves one stack copy | LOW | "one or more" stack copies; `generate` and the sink in one small `#[inline(never)]` private function | 2.6, 3 |
+| 4. Normalization compatibility | LOW | Widening the separator set is allowed by addendum, narrowing is never allowed; pinned by test `separator_set_is_pinned` over all Unicode scalars | 2.2 |
+| 5. Plaintext `Vec` of `message_decrypt` | LOW | `Zeroizing::new(message_decrypt(..)?)` on the same line; libsignal-internal copies listed as residual risk | 2.7 rule 5, 3 |
+| 6. "One copy of each crate" is false (`rand` 0.9.5/0.10.3, `rand_core` x3, `digest` x2) | LOW | Rule rewritten: one version in our own crates; `cargo-deny` with exact `[[bans.skip]]` entries per libsignal duplicate | 2.7 rule 9 |
+| 7. Rule 1 names no public-API tool | LOW | Compile-time surface check (`clippy::pub_use`, `unreachable_pub`, signature-pinning test, `trybuild`); `cargo-public-api` not chosen now (nightly), possible later by its own card | 2.7 rule 1, 4.13 |
+
+Additional change: `AccountId = SHA-256("pigeon.account-id.v1" || identity_public_key_33_bytes)`
+frozen with three known-answer vectors (section 2.9), previously left open by spec §3.1
+("hash of the identity public key") and proposed by spike S4.
+
+Unverified in this amendment: the `cargo-deny` skip list (taken from the spike lockfile, to be
+regenerated from the real workspace), the exact libsignal-internal copies around `message_decrypt`
+(not audited), and the claim that `cargo-public-api` needs a nightly toolchain (to be confirmed by
+the devops card if it is ever proposed). No Rust was built for this amendment; the three
+`AccountId` vectors were computed with `python3 -I` and `shasum`, not with the Rust code.
+
+**Open spec consistency point for the producer:** spec §3.4.3 read "they only leave through an explicit
+function that encrypts them" and did not mention the display at creation that §3.5 requires. This ADR
+resolves it as a single named exception; the spec text should say so in one line. [Resolved by PS-089:
+spec §3.4.3 now names the exception.]
+
+### 2026-10-22 — A2 (card PS-079 rework, CE-PS079-r2; findings SL-PS079 of security-lead)
+
+Changes are marked `[A2]` in the text. The decisions of sections 2.3 and 2.4 (IKM, salt, labels, vectors)
+and the `AccountId` definition and vectors of 2.9 are **not** changed; the three keys of 2.4 are
+canonical, so the new check accepts them (2.9 point 6).
+
+| Finding | Severity | Resolution | Where |
+|---|---|---|---|
+| 1. `AccountId` input is not checked for canonical form: libsignal `PublicKey::deserialize` accepts any 32 bytes (and trailing bytes); bit 255 and `u + p` (`u < 19`) alias the same key | MEDIUM, blocking | `AccountId` only from a validated `IdentityPublicKey` (exactly 33 bytes, type `0x05`, `PublicKey::is_canonical()`, re-serialization equal); rejected at every entry point (`IdentityDoc`, `DeviceList`, signed records, linking QR temporary identity, identity store); test data and tests with the bit-255 and `u + p` cases; V1-V3 confirmed unchanged | 2.9, 4.14, 4.15, 5 |
+| 2. A locked buffer cannot be a `Box` on stable (`allocator_api`); `Box` drop would free without `munlock`; `mlock` is per page | LOW | PS-080 port returns its own handle type; drop order zero, `munlock`, free; freeing one buffer must not unlock other secrets on the same page (page per secret or per-page count); tests listed | 2.7 rule 11, 2.6 |
+| 3. Wording of 2.5 | LOW | `Seed::generate` is `pub(crate)` (only `creation::begin` calls it); table of exactly which items are `pub`; a client may call `expose_for_display` on a received `PendingSeed` but cannot construct one; `core` and `sdk` only forward the closure; confirmation with `subtle::ConstantTimeEq`; a failed confirmation restarts with a new seed; `&mut self` and `Result` on `expose_for_display` | 2.5, 2.7 rules 4 and 9, 4.16 |
+| 4. Public-surface check must fail by itself on new `pub` items and trait impls | LOW | Inventory test `public_inventory.rs` against checked-in `public_items.txt` (`syn`, both directions, trait impls and derives counted, any `macro_rules!` or item-position macro rejected, silent-pass fixtures); `cargo-public-api` replaces it only if its devops card is done | 2.7 rule 1 |
+| 5. Separator test only pins the skipped set | INFO | `normalizer_classification_is_pinned`: whole classification kept / kept-lowercased / skipped / rejected over all 1,112,064 scalars through the real parser, with class sizes asserted | 2.2 |
+| 6. "All duplicates come from libsignal" is not shown | INFO | Observed list (`getrandom` 0.2.17/0.3.4/0.4.3, `cpufeatures` 0.2.17/0.3.1, `syn` 2.0.119/3.0.9, `thiserror` 1.0.69/2.0.21, and the earlier ones) given as a snapshot with parents that are not all libsignal; `cargo tree -d` of the real lockfile decides the skips | 2.7 rule 9 |
+| 7. Provisioning payload must allow reading the seed straight from the `Zeroizing` plaintext | INFO | Requirement on the payload format (fixed place, no protobuf `String`/`Vec`), test; open point for the linking card | 2.7 rule 5, 5 |
+
+Verified for this amendment by reading sources (`pigeon-cargo-git` at `b2a5c30`, `pigeon-cargo-registry`):
+`curve.rs` l.84-104, 165-188; `curve25519.rs` l.119-127; dalek 5.0.0 `field.rs` l.326-336; `pqxdh.rs` l.328.
+Computed with `python3 -I` (standard library): that V1-V3 keys are canonical (bit 255, `u < p`,
+`[L]P` = infinity by the RFC 7748 ladder), the alias bytes and the hashes in 2.9, and the class counts of 2.2
+(1,112,064 scalars = 36 + 26 + 12 + 1,111,990). `cargo tree -d --locked --offline` was run in
+`spikes/s2-kat` for rule 9.
+
+Unverified in this amendment: that libsignal `b2a5c30` rejects the listed small-order and twist
+encodings through `is_canonical()` (read from the code, not run; the tests of 2.9 prove it), that
+`syn` with `full` resolves to an existing version in the real workspace lockfile, the page-granular
+behaviour of `mlock`/`VirtualLock` on every platform (stated from the OS documentation, to be shown by the
+PS-080 tests), and the `cargo-deny` skip list for the real workspace. No Rust was built for this
+amendment.
+
+**Spec-fix requests for the producer (the spec is not in this card's paths):**
+1. [Applied by PS-089] Spec §3.4.3, add after "They only leave through an explicit function that encrypts them.": **"Single
+   exception: the seed is shown once at account creation (§3.5) via `expose_for_display` (ADR 0001 §2.5)."**
+   (Applied in English when PS-089 translated the spec.)
+2. [Applied by PS-089] Spec §3.1, `AccountId`: reference ADR 0001 §2.9 (`SHA-256("pigeon.account-id.v1" || key)`, computed
+   only from a canonical `IdentityPublicKey`); the same canonical check applies to the temporary
+   identity of §3.2 step 1.
+3. [Still open after PS-089] Spec §3.5: the number and choice of seed positions that the user must confirm is not given;
+   ADR 0001 §2.5 does not invent it (a wrong confirmation restarts with a new seed).
+
+### 2026-10-22 — editorial (card PS-089, TD-PS089)
+
+No decision, label, vector or rule changes. The spec moved to `docs/architecture/v1-design.md` (English) and
+the spike reports to the studio-internal folder; quotes of the Spanish spec are now quotes of the English text. Spec
+§3.4.3 now names the single display exception and spec §3.1 references 2.9 (spec-fix requests 1 and 2 above).
+In 2.5 the A1 sentence that said `expose_for_display` "cannot be named from outside the creation module" was
+reworded to match A2 (the function is `pub`; a `PendingSeed` cannot be constructed outside that module). In
+2.9 a sentence that started in lower case ("within `rust/`") was fixed.
+
+### 2026-10-22 — A3 (card PS-112, TD-PS112; decision SL-PS112 of security-lead)
+
+Changes are marked `[A3]` in the text (rule 9 of section 2.7 only).
+
+| Finding | Severity | Resolution | Where |
+|---|---|---|---|
+| 1. Rule 9 says no `Cargo.toml` of ours names `rand` 0.10 and that `sha2` has one version, but node uses `rand` 0.10 (challenge nonces), libp2p requires it anyway, and `snow` pulls `sha2` 0.10.9 | LOW | `rand` 0.9 only in `pigeon-crypto`; other crates may use workspace `rand` 0.10; security-role randomness outside crypto from `SysRng`, never `ThreadRng`; `sha2` single version among our direct dependencies; skips cover every non-newest version (`deny.toml`, PS-112) | 2.7 rule 9 |
+
+### 2026-10-22 — A4 (card PS-131, SL-PS131 of security-lead)
+
+Changes are marked `[A4]` in the text (a new subsection of 2.3 only). No existing label, prefix, signed
+message or vector changes.
+
+| Point | Resolution | Where |
+|---|---|---|
+| PS-082 added the first message signed with the device auth key (`pigeon.mailbox-get.v1`), but the ADR had no registry of signing domains and no rule keeping them apart | One table of every `pigeon.` string (HKDF infos, the `AccountId` hash prefix, the signing domains of the device auth key) with its kind; rule: no signing domain is a prefix of another or equal to one; every message the key signs starts with a registered domain; domains live in `pigeon-proto`; a purpose never goes to `.v10` | 2.3 [A4] |
+| The rule needs a test that fails by itself | `crates/proto/src/signing_domains.rs`: `DEVICE_AUTH_SIGNING_DOMAINS` is the single list; tests check prefix-freeness and distinctness, the label form, that every `pigeon.` string literal in `crates/` and `apps/` is registered, that every registered string is still found in the code, and that the table above matches the lists; planted-bug controls for each check | 2.3 [A4] |
+
+Found by search on 2026-10-22 (`grep -rn 'pigeon\.'` over `crates/` and `apps/`, and every call of
+`DeviceAuthKey::sign`): the device auth key signs only the `Get` proof today (`crates/node` verifies it in
+`challenge_auth.rs`; the other `sign` calls are tests over fixed test messages). Known escapes of the literal
+scan, left as follow-up fixtures: a string built with `concat!` or from separate tokens, and a domain
+written as a byte array.
+
+### 2026-10-22 — A5 (card PS-156, CE-PS156)
+
+Changes are marked `[A5]` in the text (2.3 [A4] subsection only). No existing label, prefix, signed
+message or vector changes.
+
+| Point | Resolution | Where |
+|---|---|---|
+| PS-155 fixed the username design (spec §3.6.4): `HandleEntry` is signed by the identity key under `pigeon.handle-entry.v1`, and its index keys are SHA-256 with the prefixes `pigeon.handle-index-key.v1` and `pigeon.handle-name-key.v1`; the registry listed only device-auth-key domains. (The card title's `pigeon.handle-index.v1` is superseded by these three strings.) | Three rows in the registry, kinds "signing domain (identity key)" and "hash prefix"; rules for identity-key domains: the [A4] rules plus a first byte that is never `0x05` or `0x08` | 2.3 [A4], [A5] |
+| Can the identity key and the device auth key sign the same message? | No, they are different keys; the two domain lists are still kept prefix-free against each other | 2.3 [A5] |
+| No code uses the three strings yet, so the "still found in the code" check would fail | `DESIGNED_NOT_YET_IN_CODE` list, exempted from that check; a test fails as soon as the code defines one, and another keeps the list and the ADR "Defined in" cells in step | 2.3 [A5] |
+| The rules need tests that fail by themselves | `crates/proto/src/signing_domains.rs`: `IDENTITY_KEY_SIGNING_DOMAINS`; tests for prefix-freeness within the list and across both lists, the first-byte rule, the designed list; planted-bug controls for the first-byte rule and a cross-key prefix | 2.3 [A5] |
+
+Verified by reading libsignal `b2a5c30` in `pigeon-cargo-git`: `rust/core/src/curve.rs` (`KeyType::Djb` is
+`0x05`) and `rust/protocol/src/kem.rs` (`KeyType::Kyber1024` is `0x08`; `0x07` and `0x0A` only behind
+non-default features).

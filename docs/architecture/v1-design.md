@@ -1,0 +1,621 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# Pigeon Swarm v1 — design
+
+Date: 2026-10-22
+Status: draft for review
+Code location: `/Users/hasko/Projects/new-pigeon-swarm` (local, no git until further notice; commits per slice when asked)
+Language: English. Translated from the Spanish original of the same date (which this file replaces) on 2026-10-22 by card PS-089 with the meaning unchanged; the only changes of substance are the amendments logged in the §1 decisions table. The value-by-value check of the translation is a studio-internal document.
+
+## 0. Intent
+
+Rebuild Pigeon Swarm from scratch as a monorepo with a solid foundation. Today it is 4 repos (`pigeon-swarm`, `-node`, `-ui`, `-crypto`) with misaligned versions, unaudited custom crypto and privacy guarantees that exist only on paper.
+
+**Priorities, in this order:** security, usability, everything else.
+
+**What is delivered:**
+
+- a node (backend) that is distributed as a Docker image and can also serve the web client;
+- an independent client that can connect to any node;
+- an SDK to build headless clients and bots, with a Node.js binding.
+
+**User requirements:**
+
+- Decentralized: a network of nodes with no central server.
+- End-to-end encryption (E2EE) from day one.
+- Audited crypto: libsignal, with OpenMLS for large communities. The crypto must be at least as strong as the current one.
+- Every user flow covered by an e2e test.
+- One UI: the web version is literally the same code as the installable version.
+- AGPL-3.0 licence, with no third-party copyrighted assets.
+
+**Assumptions (confirmed during the design):**
+
+- It is a greenfield: no data migration and no compatibility with the current formats.
+- The website, the landing page and the video are out of the scope of this spec.
+
+**v1 success criterion:**
+
+- Every flow of §7.2 has its e2e test green against the publishable Docker image.
+- The canary tests (§7.3) find no secret outside the device.
+- `just ci` passes in full locally.
+
+## 1. Decisions
+
+| Topic | Decision |
+|---|---|
+| Language | Rust everywhere: core, node, SDK, CLI and UI. napi-rs binding for Node.js |
+| UI | Dioxus: a single crate for desktop, web (WASM) and, in phase 2, mobile |
+| Platforms | Native first (desktop). Web optional, with the same code |
+| Crypto for 1:1 and small groups | libsignal (`libsignal-protocol`): PQXDH, Double Ratchet, fingerprints |
+| Crypto for communities (thousands of members) | OpenMLS, with the credential signed by the libsignal identity |
+| Licence | AGPL-3.0 across the whole monorepo, with REUSE compliance |
+| Topology | P2P nodes in networks; storage in swarms; you enter from any node |
+| Network | libp2p for control (DHT, events, records); a separate data plane over direct QUIC for bulk (implementation decided in spike S7) |
+| Bootstrap | No URLs of our own: peer cache, addresses in invitations/QR, mDNS and a rendezvous point in the public IPFS DHT |
+| Replication | Full in small networks; k copies per object in large networks |
+| Networks | One global public network and N private networks per node. One identity can be in several |
+| Propagation between networks | Always done by the client, plus bridge nodes that each private network can disable |
+| Docker | One image, one node. Several nodes only in `e2e/` |
+| Git | None for now |
+| Secret exits (amendment 2026-10-22, PS-089; ADR 0001 §2.5) | Secret types leave only through an explicit function that encrypts them, with a single exception: the one-time display of the seed at account creation (§3.4.3, §3.5) |
+| `AccountId` (amendment 2026-10-22, PS-089; ADR 0001 §2.9) | `AccountId` = `SHA-256("pigeon.account-id.v1" || identity_public_key)`, computed only from a validated canonical identity public key; the same rule applies to the temporary identity of device linking (§3.1, §3.2) |
+| Web password (amendment 2026-10-22, PS-089; ADR 0002 §2.6, §2.8) | The password-free mode exists only on desktop; on the web a password is mandatory (§3.3) |
+| Mailbox padding buckets (amendment 2026-10-22, PS-089; producer decision in the PS-014 rework) | The 4, 16, 64 and 256 KiB buckets are sizes of the stored mailbox blob, so the largest plaintext of one message is 256 KiB minus the ciphertext overhead (§4.5) |
+| Internal crate graph (amendment 2026-10-22, PS-089; ADR 0004, card PS-106) | `node` may also depend on `platform` (process hardening); `crypto` may depend on `platform` (locked-memory port; the `Clock` trait lives in `pigeon_platform::clock` and `crypto` re-exports it); `platform` is a leaf (§2.2) |
+| Username (user decisions 2026-10-22, card PS-155) | Every identity has a **unique username (handle)**, never an email address or a phone number; no field, lookup or contact discovery uses either. (1) **Scope:** name plus a suffix, shown as `name#SUFFIX`; the suffix is derived from the `AccountId` (first 10 bytes, Crockford base32, 16 characters), so the full handle is unique with no agreement mechanism (a deliberate collision costs about 2^80 work, impractical); the bare name is not unique. **The suffix is shown only when needed:** clients show the bare name when no other account with that name is known in the current context, and the suffix (or its shortest unique prefix) as soon as there is a duplicate (§3.6.6). The same rule applies to mentions and to typing a username on a device, where the bare name is enough unless it is ambiguous (§3.6.8); a username is never sent to a node as a credential. **Search:** both ways: lookup by full handle, link, QR or invitation (the reliable path), and search by bare name through a second, name-only index per network, whose results are untrusted and capped (§3.6.4, §3.6.6). Per-network unique names and global unique names were rejected (§3.6.2). (2) **Values:** name 3-24 characters, `a-z 0-9 _ .` (ASCII only, after NFKC and lowercase), suffix 16 characters (80 bits), one rename per 24 hours, entry lifetime 90 days (renewed), entry size 256 bytes, 8 entries per index key, reserved names `pigeon`, `admin`, `administrator`, `support`, `system`, `security`, `root` (§3.6.3-3.6.5). (3) **Publication:** per network, chosen by the user among three states (not published, published for full-handle lookup only, published and findable by name search); a new network starts not published until the user opts in (§3.6.4). The cap of 32 accounts per name key is confirmed. The username is an alias for the `AccountId`, not an authenticator: the safety number stays the only proof of who someone is (§3.6) |
+| Documentation (amendment 2026-10-22, PS-089) | The spec and the product documentation are in English under `docs/`; studio-internal material (spike reports, retrospectives, gates, plans) lives under `internal/` and is not versioned (§2.1) |
+
+## 2. Architecture
+
+### 2.1 Structure
+
+```
+Cargo.toml                 workspace
+rust-toolchain.toml        pinned Rust version
+justfile                   `just ci` = the same as CI
+crates/
+  proto      network types in protobuf (prost), versioned; shared between node and client
+  crypto     facade over libsignal + openmls + KDF/AEAD; the ONLY crate with cryptographic dependencies
+  store      encrypted local storage (trait; native=SQLCipher, web=encrypted IndexedDB)
+  net        client↔node transport over libp2p; node discovery and selection
+  core       account, device, network and sync logic. No direct I/O (ports/traits)
+  platform   per-platform adapters: keychain, disk, transport. The ONLY place with platform cfg
+  sdk        stable public API + event stream
+  sdk-node   napi-rs binding → npm package for bots
+  cli        headless client / bot runner
+  node       the node: libp2p, swarms, mailboxes, governance, administration, serves the web client (feature)
+apps/
+  client     Dioxus UI (desktop + web with the same code)
+e2e/         harness: N nodes + N clients in containers
+docs/
+  architecture/  this document
+  adr/       architecture decision records
+  flows.yaml list of user flows ↔ e2e test
+internal/    studio-internal working material (spike reports, retrospectives, gates, plans); not product documentation, not in git
+```
+
+### 2.2 Dependency rules (checked in CI)
+
+- `crypto` ← `core` ← `sdk` ← {`client`, `cli`, `sdk-node`}.
+- `node` depends on `proto`, `crypto` and `net`, never on `core` or `sdk`. It may also depend on `platform` (process hardening, §3.4.4; ADR 0004).
+- `crypto` may depend on `platform` (the locked-memory port for secret buffers, §3.4.4, ADR 0001 §2.7 rule 11; and the `Clock` trait, which lives in `pigeon_platform::clock` and is re-exported by `crypto`). `platform` is a leaf: it depends on no internal crate, and it never derives, encrypts or signs. The full allowed crate graph is ADR 0004.
+- No crate outside `crypto` may depend on cryptographic libraries (`libsignal-*`, `openmls*`, `aes*`, `ed25519*`, `x25519*`, `argon2`, `hkdf`, `sha2`, `ring`, etc.).
+- In `apps/client` no `#[cfg(target_arch…)]` or `#[cfg(target_os…)]` is allowed. Platform differences go in `platform`.
+- `sdk-node` and the UI only translate types. They contain no protocol logic.
+
+### 2.3 Why Rust everywhere
+
+- A single language for everything critical.
+- Protocol types are shared between node and client.
+- The postinstall patches to helia, orbitdb, kad-dht and libp2p disappear.
+- libsignal and OpenMLS are native Rust.
+
+## 3. Identity and devices
+
+### 3.1 Identity
+
+- The identity is a libsignal `IdentityKeyPair`, **derived from the recovery seed**. All the devices of the account share it, as in Signal.
+- The seed uses libsignal's `AccountEntropyPool` format (64 characters, ≥256 bits). Derivation: `HKDF-SHA256(seed, info="pigeon.identity.v1")` → 32 bytes → libsignal `PrivateKey`.
+- `AccountId` = hash of the identity public key. There is no phone number and no email. The account does not belong to any node.
+  - The hash is fixed by ADR 0001 §2.9: `AccountId = SHA-256("pigeon.account-id.v1" || identity_public_key)` (32 bytes), computed **only** from a validated canonical `IdentityPublicKey` (exactly 33 bytes, type byte `0x05`, canonical encoding); a non-canonical key is rejected, never normalized. The same rule applies to the temporary identity of the linking QR (§3.2 step 1).
+- **Identity records** (public, signed by the identity, with a monotonic version):
+  - `IdentityDoc`: public key, networks, pointers to the device list and to the prekeys.
+  - `DeviceList`: active and revoked devices.
+  - `Profile`: display name and avatar. The username is not in the `Profile`: it is published per network in a `HandleEntry` (§3.6.4).
+
+  A record with a version equal to or lower than the known one, or with an invalid signature, is rejected.
+- **Merging concurrent `DeviceList`s:** additions are unioned, revocations too, and **a revocation always wins**. The result is signed as version+1.
+
+### 3.2 Devices
+
+- Each device has a `device_id`, a `registration_id`, a signed prekey, a Kyber prekey (PQXDH) and one-time prekeys. All of it is published in the swarms of each network of the identity.
+- Each device also has its own authentication key (libsignal `KeyPair`, XEdDSA signature), included in the `DeviceList`. It is used to register and read mailboxes.
+- **Linking a device** (no custom crypto):
+  1. The new device generates a temporary identity and its bundle, and shows a QR with {node address, temporary AccountId, bundle fingerprint, nonce}. It expires after 2 minutes and is single-use.
+  2. The existing device scans the QR, downloads the bundle and checks that the fingerprint matches the one in the QR. It opens a standard libsignal session and sends the provisioning (seed and nonce) as a normal libsignal message. The seed is transferred because the identity and the history key (§4.4) are derived from it; the new device recovers the account state from the swarms.
+  3. The new device shows the account's safety number. The user confirms that it matches on both before activating it.
+  4. The new device publishes its prekeys and the existing one signs the `DeviceList` v+1.
+- **Revoking a device:** a `DeviceList` v+1 is signed and propagated with priority (§4.7).
+- **Verification:** libsignal `Fingerprint` (numeric + QR). If the identity of a verified contact changes, sending is blocked until it is reconfirmed. If the contact was not verified, a visible warning is shown.
+
+### 3.3 Local key protection
+
+The scheme is the current one, with each piece equal or stronger.
+
+| Piece | Current | v1 |
+|---|---|---|
+| Password KDF | scrypt N=2¹⁸ r=8 p=1 | Argon2id; floor of 256 MiB and t=3 on desktop. Parameters in the header; raised on unlock if the machine allows it |
+| Second factor | HMAC with a non-extractable WebCrypto key, stored on disk | Hardware-backed OS keychain: Secure Enclave on macOS, TPM on Windows/Linux. On the web: passkey PRF or, if there is none, a non-extractable WebCrypto key |
+| Combination | HKDF-SHA256(pw_key ‖ factor) | Same |
+| Root key | 256 random bits, AES-256-GCM with AAD | Same; it wraps the key of the SQLCipher database |
+| Local data | MLS state in clear in IndexedDB | **Everything** in SQLCipher: keys, libsignal sessions, MLS state, history |
+| Legacy formats | Readers without AAD and PBKDF2 | Do not exist |
+
+- On desktop the password is optional: without it, the keychain factor is enough to unlock. With it, both are needed.
+- On the web the password is mandatory: there is no password-free mode (ADR 0002 §2.6, §2.8).
+- Changing the password only re-wraps the root key.
+
+### 3.4 Invariants on secrets
+
+1. The password is never stored, never logged and never leaves the process. It lives only in memory, in `zeroize` types.
+2. Private keys and the seed never exist in clear outside the device's memory. On disk they are only inside SQLCipher. They only travel during linking, inside a libsignal session.
+3. Secret types (`Password`, `Seed`, `IdentityPrivateKey`, etc.) do not implement `Serialize`, `Debug` or `Display`. They only leave through an explicit function that encrypts them. Single exception: the seed is shown once at account creation (§3.5) via `expose_for_display` (ADR 0001 §2.5). That nobody can bypass this is checked with compile tests (`trybuild`).
+4. Process memory dumps are disabled and `mlock` is used where it exists.
+5. No node receives anything it could decrypt.
+
+### 3.5 Recovery
+
+- The seed is shown only once when the account is created, and the user is asked to confirm part of it.
+- Recovering = entering the seed on a new device. The identity is derived from it, and the account and the history are recovered from the swarms (§4.4).
+- There is no backup of the identity on any node.
+- Without devices and without the seed, the account is unrecoverable. This is by design.
+- Rotating the identity amounts to creating a new account (accepted limitation).
+
+### 3.6 Username (handle)
+
+The user decided (§1) that every identity has a unique username, never an email or a phone number, shown as `name#SUFFIX`, and that it is published only in the networks the user chooses.
+
+#### 3.6.1 What the username is, and is not
+
+- The username is a **public alias** for an `AccountId`, chosen by the user and published in a signed `HandleEntry` per network (§3.6.4).
+- It is **not** an identifier of the protocol: sessions, mailboxes, device lists and safety numbers are keyed by `AccountId`. A handle is resolved to an `AccountId` only when a user adds a contact; after that the contact is pinned by `AccountId` and the handle is a label that can change.
+- It is **not** a credential: knowing or claiming a handle gives no access to anything.
+- It is **not** the display name. `Profile` keeps a free-form display name (any Unicode, not unique, not trusted). The UI never shows a display name without the handle next to it (§3.6.6).
+- Email addresses and phone numbers are not accepted anywhere: the character set cannot express `@`, and the UI offers no contact import or discovery by address book.
+
+#### 3.6.2 Uniqueness: name plus suffix
+
+The full handle `name#SUFFIX` is unique: `SUFFIX` comes from the `AccountId` (§3.6.4), so two accounts share a full handle only on an 80-bit coincidence of their `AccountId` with the same name. A deliberate collision (grinding keys until the first 80 bits of the `AccountId` match a victim's) costs about 2^80 key generations, which is impractical. The handle is still an alias and never proof of identity; the fingerprint and the safety number stay the verification (§3.6.1, §3.6.6, §3.6.7). Nothing has to be agreed between nodes, so it works with no server, in the public network and in private ones, and there is nothing to squat: nobody can take `alice`, everybody gets `alice#<own suffix>`. The bare name is **not** unique, and the suffix is shown only when a duplicate makes it necessary (§3.6.6).
+
+Rejected alternatives: a first-come claim per network cannot be made reliable in the public network without a trust anchor (the "oldest claim wins" rule depends on a timestamp the claimant chooses, and partitions accept different claims), and the same name could belong to different accounts in different networks, which propagation (§4.7) makes visible; a globally unique bare name needs a global ledger or registry, which the requirements exclude (§0).
+
+Possible later layer, **not v1**: in a private network, administrators could assign short names through the governance log (§4.6). The record formats here do not prevent it.
+
+#### 3.6.3 Format and normalisation
+
+| Rule | Value |
+|---|---|
+| Input form | Unicode NFKC, then lowercase (Unicode default case folding), then validated. Full-width and compatibility characters fold to ASCII before the check |
+| Allowed characters after normalisation | `a-z`, `0-9`, `_`, `.`. ASCII only: letters of other scripts are **rejected**, not mapped, so Cyrillic or Greek lookalikes (confusables) cannot exist in a handle. Non-Latin names go in the display name, which is never trusted |
+| Start and end | Starts with `a-z`; does not end with `.` or `_` |
+| Separators | No two of `.` and `_` in a row |
+| Length | 3 to 24 characters |
+| Reserved names | `pigeon`, `admin`, `administrator`, `support`, `system`, `security`, `root`. Kept in the validated config, not as a constant; refused at publication and treated as reserved by clients |
+| Not accepted | Anything with `@`, and any string that parses as an email address or as a phone number (E.164, or 7 or more digits) |
+| Canonical form | The normalised ASCII string is the only form that is signed, stored, hashed and compared. A non-canonical input is rejected by the verifier, never normalised there (same rule as ADR 0001 §2.9) |
+
+The remaining ASCII lookalikes (`l`/`1`/`i`, `0`/`o`, `rn`/`m`, `_`/`.`) cannot be forbidden without making most names illegal. The client computes a *skeleton* (map `1`,`l`,`i` to `l`; `0` to `o`; `rn` to `m`; drop `.` and `_`) and warns when two different accounts visible to the user have the same skeleton (§3.6.6). A skeleton collision never merges accounts.
+
+#### 3.6.4 Binding to the `AccountId` and publication per network
+
+- The **full handle** is `name#SUFFIX`. `SUFFIX` is the first 10 bytes (80 bits) of the `AccountId` in Crockford base32 (16 characters, without `I`, `L`, `O`, `U`), written in groups of four (`K7Q2-M9XD-3F6T-HW48`) and case-insensitive on input. The client computes it from the `AccountId`; it is never stored as a separate value that could disagree with it. Whether the suffix is displayed is a display rule (§3.6.6), not part of the identity.
+- `HandleEntry` = {`kind` (`entry` or `withdrawal`), `name`, `account_id`, `identity_public_key` (33 bytes, canonical), `network_id`, `version`, `published_at`, signature by the identity key}.
+  - `version` is a counter per (`account_id`, `network_id`), increased by one on every publication, including withdrawals.
+  - `published_at` is Unix time in seconds, set by the publishing device and covered by the signature.
+  - A **withdrawal** (tombstone) is a `HandleEntry` with `kind = withdrawal` that carries the **old** `name` and a higher `version`; it is stored under the **old** key, next to the entry it supersedes.
+  - The signature by the key whose hash is the `AccountId` is the binding; nobody else can attach a name to an account.
+- **Canonical signed bytes.** The signature covers exactly: `domain || u8 kind (0x01 entry, 0x02 withdrawal) || u8 len(name) || name || account_id (32) || identity_public_key (33) || u8 len(network_id) || network_id || u64 version (big endian) || u64 published_at (big endian)`, with `domain` = `pigeon.handle-entry.v1` (ASCII, no NUL, no length prefix). There is one encoding of the signed bytes; a record that does not re-encode to the same bytes is rejected.
+- **Strings (ADR 0001 §2.3 [A4], §2.9).** Three different strings, never reused for each other (the name-only index adds no signing domain: it stores the same signed `HandleEntry`):
+  - signing domain `pigeon.handle-entry.v1`;
+  - index-key hash prefix `pigeon.handle-index-key.v1`, used with SHA-256 (full-handle key, below);
+  - name-key hash prefix `pigeon.handle-name-key.v1`, used with SHA-256 (name-only key, below).
+
+  All three are `pigeon.` strings and must be registered by an ADR 0001 addendum in the card that implements this. Signing domains of the **identity** key (today the registry lists only domains of the device auth key) go in **one prefix-free registry**, with the [A4] rules (no domain a prefix of another, none equal) and one more: the first byte of every identity-key domain can never be `0x05` or `0x08`, the type bytes of libsignal public keys and prekeys, so a signed message can never be read as a key. `p` (`0x70`) satisfies it.
+- The verifier checks: canonical key (ADR 0001 §2.9); `SHA-256("pigeon.account-id.v1" || identity_public_key)` equals `account_id`; `network_id` is the network where it is stored; `name` is canonical and not reserved; the signature is valid over the canonical bytes; `version` is higher than the highest known for that (`account_id`, key), or equal with identical bytes (idempotent); `published_at` is not later than the node's clock plus the maximum clock skew (default 5 minutes, configurable in the validated config) and not older than the lifetime (§3.6.5); the entry is at most 256 bytes. **Storage key:** for both index kinds the node (and the client) recomputes the key from the entry and drops an entry stored under any other key: full-handle key `SHA-256("pigeon.handle-index-key.v1" || u8 len(name) || name || first 10 bytes of account_id)`, name key `SHA-256("pigeon.handle-name-key.v1" || u8 len(name) || name)`. Without this an attacker could park 8 cheap entries under a victim's full-handle key and lock them out. Each index kind has a test with an entry stored under the wrong key. Anything else is dropped.
+- **Lookup.** To resolve `alice#K7Q2-M9XD-3F6T-HW48` a client reads the entries under the swarm key `SHA-256("pigeon.handle-index-key.v1" || u8 len(name) || name || suffix_bytes (10))`. The key contains the full suffix, so a flood of fake `alice` entries cannot push out the real one: an attacker would have to grind keys until the first 80 bits of their `AccountId` equal the victim's. A lookup by this key needs the **full** handle; a bare name is searched through the name key below; handles reach a user through links, QR codes, invitations and copy-paste, and mentions and local sign-in resolve against entries the client already knows (§3.6.8).
+- **Search by name.** A second, name-only index per network lets a user search for a bare name. Swarm key: `SHA-256("pigeon.handle-name-key.v1" || u8 len(name) || name)`. It stores the **same signed `HandleEntry`** (no new signing domain, no new record format) for every account that chose "published and findable by name" for that name **in that network**; an account in another state there does not appear (publication states, below). In state 3 a client writes an entry under **both** keys, and withdraws it from both.
+  - **Rules identical to the full-handle entries:** the same checks, `version` and `published_at`, 90-day expiry, replication (full mode or k copies, §4.4), retention of the highest `version` per (`account_id`, key) for at least 90 days, and replay handling (§3.6.5). A withdrawal is stored under the old name key as well as under the old full-handle key; a rename withdraws under both old keys and publishes under both new ones.
+  - **Cap:** at most 32 accounts per name key, counted per name key; the incumbent is never evicted and a new account is rejected when the key is full, as for the full-handle key (below).
+  - **Flooding, said plainly:** the name key has no suffix, so filling it is cheap: one account can sign entries for many names, so filling a name key costs one signature per name, not one account. An attacker can fill a popular name with fake accounts so that the real one is **not listed**. A search by name is therefore a convenience that can be incomplete or polluted; the lookup by full handle, link, QR code or invitation stays the reliable path.
+  - **Results are untrusted:** they always show name, full suffix and fingerprint, are labelled unverified unless verified, are never auto-selected, and are capped and paginated in the client (§3.6.6 item 2).
+- **Slots per key.** A node keeps at most 8 accounts per full-handle key (and 32 per name key, above); entries are accepted only from identities that belong to that network (§4.2).
+  - When the key is full, a **new account is rejected**; an incumbent is never evicted. Eviction would let an attacker who grinds 8 matching keys push the real owner out; rejection makes them fill the slots first, and an expired or withdrawn entry frees its slot.
+  - An account already holding a slot keeps it when it publishes a higher `version` (an entry or a withdrawal).
+  - A client that finds a key held by **more than one account** flags it ("several accounts use this handle") and shows each with its fingerprint (§3.6.6).
+- **Publication is chosen by the user, per network, in one of three states:**
+  1. **Not published** (the default for a new network): no `HandleEntry` is written in that network.
+  2. **Published for lookup only:** the entry is written under the full-handle key only, so the identity is found by full handle, link, QR code or invitation, but not by a search for the bare name.
+  3. **Published and findable by name:** the entry is written under the full-handle key **and** the name key.
+
+  The user can opt in, and change the state at any time, in My networks (§6.3). The choice is part of the account state kept encrypted in the swarms (§4.4), so it is recovered with the seed (§3.5). A network where the entry is not published never sees the name, and a lookup or a search for that identity finds nothing there; the identity stays reachable by `AccountId`, QR or invitation.
+- **Propagation (§4.7).** `HandleEntry` is **never** copied by bridge nodes, and clients publish it only to the networks the user selected. It is not part of `IdentityDoc`, `DeviceList` or `Profile`.
+
+#### 3.6.5 Rename, release and expiry
+
+- **Rename:** the device publishes, in each selected network, first a withdrawal under **both** old keys (old `name`, `version` + 1; the name key only if the old entry was findable by name) and then the new entry under **both** new keys (`version` + 2; the name key only in the third state of the publication choice). Contacts keep the `AccountId`, so a rename breaks nothing; their client shows "alice is now bob" (with the suffix when there is a duplicate) once.
+- **Rename limit:** one rename per 24 hours. **Clients enforce it**, from the `published_at` of the account's own consecutive entries; nodes cannot, because the old and the new entry are under different keys and no node sees both. A device that does not respect it can publish more often, and the effect is only churn bounded by the slot limit.
+- **Release:** nothing is reserved and nothing is released by magic. The old key keeps the withdrawal, so a lookup of the old handle finds it as withdrawn. Nodes keep the highest `version` per (`account_id`, key) for **at least 90 days** after its `published_at`, withdrawals included, so an older entry cannot come back while it is still valid (§3.6.4, replay).
+- **Expiry:** an entry is valid until `published_at` + 90 days (the signed value, not the time a node received it) and is renewed (republished with a higher `version`) by any device of the account while it is online, by the same path as §4.7 point 1. Nodes drop expired entries, and clients drop them too. An account that disappears disappears from lookups; messages to an `AccountId` already known still work.
+- **Replication of withdrawals:** a withdrawal is replicated exactly like an entry (full mode, or k copies, §4.4), so the nodes that hold the entry also hold what supersedes it. A client that receives, from any node, an entry together with a higher `version` for the same account and key drops the entry.
+- **Withdrawing or deleting:** the user can unpublish in one network or in all, by withdrawals; the account stays reachable by `AccountId`, QR or invitation.
+- **Seed recovery** (§3.5): the chosen name and the list of networks are recovered with the account state; if no copy survives the user picks a new name. The suffix never changes for an `AccountId`.
+
+#### 3.6.6 How clients show it (anti-impersonation)
+
+1. **Display rule.** The client keeps, for the current context, the set of known entries: those of the network being viewed plus the user's contacts. It shows the **bare name** (`alice`) when no other account in that set uses the same name, and `alice#SUFFIX` as soon as there is a duplicate. For the suffix it shows the **shortest prefix of the suffix that is unique among the accounts with that name in the set, at least 4 characters** (`alice#K7Q2`), and the full 16 characters on tap, in the profile and in the contact card. Reasons: the user reads and compares 4 characters, a longer one is never needed to tell the accounts apart, and the prefix grows by itself when a new duplicate appears. The prefix is only a display aid: everything that is stored, sent, inserted or compared uses the full handle or the `AccountId`. In search results, message requests and invitations (a person the user does not know yet) the display name is never shown alone, and the result shows the fingerprint (item 2).
+2. A search returns **every** valid entry it finds and never picks one: a lookup by full handle shows the entries of that key; a search by bare name shows the entries of the name key, **capped and paginated in the client** (a page of results at a time; the number per page is a UI value, not a protocol one). Each result shows the name with its **full suffix**, the display name, the avatar and the fingerprint of the identity (libsignal `Fingerprint`, §3.2), and is **labelled unverified unless verified** (item 3). Name-search results are never ranked as more trustworthy for being first, and a notice says the list may be incomplete (§3.6.4, flooding). Adding a contact stores the `AccountId`; from then on the contact is identified by it.
+3. **Verified badge** only after the safety-number verification of §3.2. It is tied to the `AccountId`; a rename does not remove it, a change of identity key does (§3.2).
+4. **Local nickname:** the user can give a contact a private name that overrides everything else on that device and is never shown to others.
+5. **Lookalike warning:** if two accounts visible to the user have the same display name or the same skeleton (§3.6.3), both show a visible warning and the full handle.
+6. An unverified account with a reserved name gets a "not official" mark; the client never gives any account an "official" look.
+7. Handles typed or pasted by the user are normalised and validated with the same code as the node (shared in `crypto`/`core`), so what the UI accepts is what the network accepts.
+8. An unverified account is **labelled unverified even when its bare name is shown and even when it is the only match**: a single result does not mean it is the right person, since a bare name proves nothing: an impersonator in a network where the real owner did not publish appears as plain `alice` (§3.6.7).
+9. Links, QR codes and invitations carry the **full `AccountId`**, not only the handle; the handle is displayed next to it. Adding a contact from a link never goes through a lookup by handle.
+10. Contacts are pinned by `AccountId`: a later duplicate never changes who an existing contact or mention points to; only the displayed text may gain a suffix.
+11. When a lookup or a search queries a network (§3.6.4), the client queries only the network the search was opened from, and the user must choose any other network explicitly; the UI says which one.
+12. Strings from the network are escaped for direction-control and zero-width characters: `name` cannot contain them (§3.6.3); the display name has them stripped for display.
+
+#### 3.6.7 Suffix length and its limit
+
+The suffix is 80 bits. Forging a victim's suffix costs about 2^80 key generations to hit one chosen victim, which is impractical (against N published accounts the cost is about 2^80/N, but it hits a random victim, not a chosen one), so two accounts with the same full handle are not a realistic attack. The residual risks are about **display**, not about the suffix: (1) the bare name is shown whenever the client sees no duplicate, so in a network where the real owner did not publish (or in which the client has not seen them) an impersonator appears as plain `alice`; (2) a shortest-prefix display of 4 characters can be matched by grinding (about 2^20 work), so the prefix is only a convenience and never a proof. The defences are: the unverified label on every unverified account (§3.6.6 item 8), contacts pinned by `AccountId`, links, QR codes and invitations that carry the full `AccountId`, and the fingerprint and safety number as the verification. Open follow-up for the security-lead: confirm the display rule.
+
+#### 3.6.8 Mentions and typing a username
+
+- **Mentions** (`@alice`) resolve against the entries the client knows in the current context (§3.6.6 item 1). A bare mention is accepted only when it is **unambiguous**: exactly one known account has that name. Otherwise the client asks the user to pick one (showing suffix prefix, display name and avatar) and inserts the full handle. A stored mention keeps the `AccountId`, so a later duplicate never changes who it points to.
+- **Typing a username on a device** (for example choosing which local identity to unlock, or adding an account on this device): the bare name is enough unless it matches more than one candidate among the local identities or the entries shown; then the client asks for the suffix (a prefix of at least 4 characters is enough to select among the candidates).
+- **A username is never a credential and is never sent to a node for this.** Unlocking an identity stays local: it uses the password and the keychain factor (§3.3, ADR 0002), and the seed for recovery (§3.5). Selecting a local identity by username is a lookup in the device's own store.
+- Adding a person that is not yet known uses the full handle, a link, a QR code or an invitation (reliable), or a search by bare name (§3.6.4), whose results are untrusted and shown with the full suffix and the fingerprint (§3.6.6 item 2).
+
+## 4. Nodes, networks and storage
+
+### 4.1 The node
+
+- One process, one Docker image, one node. Unprivileged user, read-only file system except `/data`, all capabilities dropped.
+- Functions: gateway for clients, swarm member (if it offers quota), prekey directory, bridge between networks (if it is in several), administration and, optionally, serving the web client.
+- Persistence in SQLite. It stores only encrypted data and signed public records.
+- It never holds plaintext, private keys or passwords. There is no IPFS and no OrbitDB.
+
+### 4.2 Networks
+
+- **Public network:** a single one, global, the same for everyone and without administrators. A node decides whether it takes part.
+- **Private networks:** a node can be in several. Each network uses an isolated libp2p instance with its own PeerId, so that the same node cannot be correlated across networks.
+  - Transport isolation uses a shared key (`pnet`).
+  - In addition, each node needs a **membership certificate** signed according to the governance policy (§4.6). Without a valid certificate it does not get in, even if it has the key.
+- **Ports:** assigned automatically within a configurable range. If the phase 0 spike allows it, a single port is used for all networks.
+- **Identity and networks:** an identity belongs to one or more networks. A node takes part in one or more networks. **A client connected to a node sees the intersection:** the networks of that node in which its identity is.
+  - The UI shows the identity's networks that are not available from the current node, with an indication of how to reach them.
+  - The data of a private network only passes through nodes of that network.
+- **An identity entering a private network:** it happens through a node of that network whose owner allows new identities. The network's policy can additionally require an invitation signed by an administrator.
+
+### 4.3 Transport
+
+Traffic is split into two planes. The current system is slow because of bitswap, because of js-libp2p and because data goes through the circuit relay, which is limited by design. The split avoids repeating those problems.
+
+**Control plane (libp2p).**
+
+- rust-libp2p with QUIC and TCP (Noise + Yamux), Kademlia, AutoNAT, circuit relay v2 and DCUtR.
+- Carries: DHT, events, identity records, governance, requests and small messages (at most 64 KiB per message).
+- The circuit relay only carries signalling. Never bulk data.
+
+**Data plane (bulk).**
+
+- Carries: files, history and replication between the nodes of a swarm.
+- Objects are encrypted on the client. They are split into blocks identified and verified with streaming BLAKE3, so that each block is checked on arrival.
+- **Parallel download:** different blocks are requested from several replicas at once.
+- **Always over a direct QUIC connection.** If two nodes cannot reach each other directly, the data goes through another node of the same network that is reachable from the Internet. Never through the circuit relay or third-party servers.
+- **Client ↔ gateway node:** direct QUIC stream, or WebTransport in the browser.
+- **The implementation is decided in spike S7** among three candidates:
+  - a custom protocol over rust-libp2p QUIC streams (preferred if it passes, because it keeps a single stack and a single node identity);
+  - iroh-blobs, with its relays hosted on our own nodes;
+  - direct HTTP/3 (quinn) authenticated with the node's key.
+
+**Node address and authentication.**
+
+- The node address (`pigeon://<peer-id>@host:port`) carries its key. That way the client authenticates the node without a domain or a TLS certificate, on both planes.
+- The client chooses the node by pasting or scanning its address, or from a list of discovered nodes with their status.
+
+### 4.3.1 Bootstrap without centralization
+
+No URL and no node of our own is published or hardcoded. Without any known address it is impossible to find the first peer, so the seed comes from several independent sources. They are tried in this order:
+
+1. **Peer cache.** Every node and every client stores the peers it has seen (signed, with their last successful connection). After the first contact, nothing external is needed.
+2. **Addresses in invitations.** `pigeon://` links or QRs and invitations to private networks include several node addresses, signed by the inviter.
+3. **LAN:** mDNS.
+4. **Rendezvous point in the public IPFS DHT (Amino),** which the node joins with rust-libp2p, as today. Its bootstrap list is configurable and defaults to the standard IPFS one.
+   - **Public network:** nodes reachable from the Internet publish a signed record (PeerId, addresses, capabilities) under a well-known key. The current system does the same with the relay records over GossipSub.
+   - **Private networks:** the rendezvous key is derived from the network secret (`HKDF(psk, "pigeon.rendezvous.v1")`, rotating when the key changes) and the record is encrypted with the network key. Only members can find each other, and their nodes cannot be enumerated from outside.
+   - **Plan B, if Amino is not reliable:** signed records in the BitTorrent Mainline DHT (pkarr). Not implemented in v1.
+5. **Peer exchange:** once connected, the node asks its peers for more addresses of the same network.
+
+### 4.4 Swarms
+
+- Every stored object (mailbox, identity record, prekeys, encrypted history) has a key in the DHT key space.
+- Any node acts as a gateway: it locates the data and serves the request. That is why you can enter through any node of the network and see the same thing.
+- **Replication adapts to the size of the network.** Only nodes that offer quota in that network count.
+
+| Mode | When | What each node stores |
+|---|---|---|
+| Full | Network with N ≤ T nodes (T per network; default 16) | Everything, if it fits in its quota. Reads are local |
+| k copies | Network with N > T | The objects whose key is among its k closest (k per network; default 8) |
+
+- **Hysteresis:** the network switches to k copies when N > 1.25·T and goes back to full when N < 0.75·T. During the transition nothing is deleted until the object has its k copies confirmed on the new nodes.
+- **How N is known:**
+  - in private networks it is exact, from the current certificates of the governance log;
+  - in the public network it is estimated from the density of the Kademlia routing table.
+- **Options:**
+  - a private network's policy can set "always full" or change T and k;
+  - a node owner can offer it as an **archive node** of a network, which stores everything that fits in its quota, in any mode.
+- **Partial replica:** if everything does not fit on a node in full mode, it stores what it can and declares it. The administration UI shows the minimum and the average number of copies per object.
+- **Synchronization:**
+  - in full mode, nodes compare their inventories with range-based set reconciliation (Negentropy style) on the control plane and download what they lack over the data plane;
+  - in k mode, swarm members re-replicate when a node disappears or a closer one appears, to keep k copies.
+- **What is stored**, always encrypted except the signed public records:
+  - identity records (public, signed), including the username index entries (`HandleEntry`, §3.6.4), only in the networks the user chose;
+  - prekeys;
+  - delivery mailboxes;
+  - account state and history, encrypted with a key derived from the seed.
+- **Sybil defences in the public network:**
+  - the PeerId must include a proof of work (S/Kademlia style);
+  - lookups go over several disjoint paths;
+  - encrypted acknowledgements let the client detect missing messages.
+
+  In private networks, the Sybil risk is bounded by the membership certificates.
+
+### 4.5 Mailboxes and quotas
+
+- Mailboxes have random 256-bit identifiers, not tied to the identity. Each one is registered with its own public key.
+  - Reading requires signing a challenge; any node of the swarm can verify the signature.
+  - Writing requires a permission that is only given to contacts, inside an E2EE session. In v1 only your own devices write.
+- Everything is padded to fixed sizes: 4, 16, 64 or 256 KiB. These buckets are sizes of the mailbox blob the node stores (ciphertext, framing and padding header included), so the largest plaintext of one message is 256 KiB minus the ciphertext overhead (`MAX_PLAINTEXT` = 256 KiB − overhead; the overhead value is fixed in `crates/crypto`).
+- **There is no time-based expiry.** A message leaves the delivery mailbox when all the recipient devices confirm that they received it, and then it moves to the encrypted history.
+- **If there is no quota in the swarm, the write is rejected** with an explicit error and the client retries. Nothing is ever deleted silently.
+- **Node owner configuration:**
+  - quota per network (0 = it only acts as a gateway);
+  - allow or not new identities through this node, both to create an identity and for an existing identity to enter one of its networks for the first time;
+  - space limit per identity;
+  - request limits per device and per peer.
+
+### 4.6 Administration
+
+**Of the node:**
+
+- On first start, the node prints a single-use code in the logs (also as a QR). An identity redeems it from the app and is registered as the owner.
+- Administration actions are signed by the owner's identity. There are no administration passwords.
+- **File and UI.** The file (`pigeon-node.toml`) gives the values at start-up. Changes made from the UI are stored on the node. A value marked as `locked` in the file is shown locked in the UI and cannot be changed from it.
+
+**Of a private network:**
+
+- Whoever creates the network is its first administrator. Administrators are always owners of nodes of that network.
+- **Governance log:** a hash-chained sequence of operations, signed by administrators. Every node of the network replicates and verifies it. An operation is valid only if it meets the policy in force at its position in the chain.
+- **Default policy:**
+  - more than half of the administrators to change administrators, expel a node, rotate the key or change the policy;
+  - configurable threshold (default 1) to admit a new node;
+  - requiring a majority prevents two conflicting operations from being accepted at the same time.
+- **Joining a private network:**
+  1. A node owner sends a request.
+  2. Administrators approve it until the threshold is reached.
+  3. The node receives its certificate and the `pnet` key, E2EE-encrypted to its owner's identity.
+- **Expelling a node:** its certificate is revoked and the `pnet` key is rotated. The new key is distributed encrypted only to the nodes that remain inside.
+- This governance log is a custom construction (libsignal signatures over canonical records). It is marked for external review.
+
+### 4.7 Identity propagation between networks
+
+1. **From the client (always on).** When any device connects to a node of a network, it compares the versions of its identity records with those of that network and publishes the newer ones.
+2. **Bridge nodes (on by default; each private network can disable it).** A node that is in networks X and Y copies to Y the newest version of a **public** identity record (`IdentityDoc`, `DeviceList`, `Profile`) only if that identity already belongs to both networks. It never copies mailboxes, history or anything encrypted.
+3. **Revocations with priority.** A revocation pending in some network is shown in red in the UI ("the revoked device remains valid in Family until it propagates").
+4. **The UI shows the propagation status:** "Profile updated in 2 of 3 networks".
+
+### 4.8 What each actor can learn
+
+| Actor | Can learn | Cannot learn |
+|---|---|---|
+| Gateway node | Your IP, which mailboxes you request, when, padded sizes | Content, keys, password, the identity behind each mailbox |
+| Swarm node | That a mailbox exists and its padded volume | Content, who it belongs to |
+| Bridge node | Your public identity records in both networks | Nothing private |
+| Malicious node | Can refuse to serve or to store | Read or forge. Losses are detected with encrypted acknowledgements |
+| Global traffic observer | Timing patterns | Content |
+| Anyone who can read the swarm of a network where the user **published** the handle | The `HandleEntry`: `name`, `AccountId`, identity key, and (through `IdentityDoc`) which networks list the identity. A handle is a stable pseudonym, so it links the identity across the networks where it is published, and to the real person if the user uses a real name | The real name, email or phone number (none is ever collected) |
+| Anyone who can read the swarm of a network where the handle is **not** published (the default for a new network) | The `AccountId`, `IdentityDoc`, `DeviceList` and `Profile` as before; no username. A lookup or a search for the handle there finds nothing, but the lookup itself reaches them (see the lookup row below) | The username, even if it is public in another network (bridge nodes never copy `HandleEntry`, §3.6.4) |
+| Anyone who can read the name key of a network | For each name, the list of accounts that chose "findable by name" for it in that network (`HandleEntry` of each: name, `AccountId`, identity key), i.e. a directory of the names in use; names can be tried one by one, there is no list-all of names | Accounts that did not publish in that network, or published for full-handle lookup only (state 2) |
+| Node serving a search by name, in any network the client queries | The name key searched, and with it the name: the key is a hash, but a guessed name is confirmed by hashing it; and when; also in a network where nobody published it. The client queries only the network the search was opened from unless the user chooses others (§3.6.6) | Who asked, if the client uses the same path as other reads |
+| Node serving a handle lookup, in any network the client queries | The index key, and with it the handle looked up: the key is a hash, but anyone who can guess the name and knows the suffix confirms the guess. This happens **also in a network where the target did not publish**: the lookup there finds nothing but still sends the key. The client therefore queries only the network the search was opened from, unless the user chooses others (§3.6.6) | Who asked, if the client uses the same path as other reads; the content of any conversation |
+| Attacker trying to squat or impersonate | Create an identity whose handle has the same `name`; try to match a victim's suffix, which would cost about 2^80 key generations (impractical), or only the 4-character display prefix (about 2^20, cheap, so the prefix is a convenience, not a proof); **appear as plain `alice`** where the real owner did not publish a handle, or where the client has not seen them, because the bare name is shown when the client sees no duplicate; fill the 8 slots of a full-handle key, or the 32 slots of a name key (cheap, because the name key has no suffix: the real account may then be missing from a search by name, §3.6.4); enumerate a name only by guessing `name#SUFFIX`, since there is no list-all. **Replay:** an old entry still inside its 90 days can be served by a node that never saw the newer entry or its withdrawal, so a client that reaches only such nodes sees a stale name until that entry expires (at most 90 days from its `published_at`) | Take over an existing `AccountId`, forge or alter an entry, produce a full-handle collision, or pass the safety-number check |
+
+Not protected in v1 (left for later phases): hiding who sends to whom (sealed sender), onion routing or OHTTP to hide the IP from the gateway, and resistance to a global observer.
+
+## 5. SDK, binding and CLI
+
+- `sdk` is the public API. It exposes asynchronous operations (create identity, connect to a node, link, revoke, manage networks, administer the node) and a stream of typed events.
+- Its contract is stable and versioned with semver. Secret types are not serializable (§3.4).
+- `sdk-node` is a napi-rs binding published as an npm package (publishing requires explicit approval). It includes native libsignal and OpenMLS, so bots have real E2EE. It only translates types and events.
+- `cli` is a headless client on top of `sdk`: it serves for scripts, for the e2e harness and as a bot runner.
+
+## 6. UI
+
+### 6.1 Principles
+
+- A single Dioxus crate. The web is the same code compiled to WASM (§2.2).
+- Inspired by Discord and by the current UI. Improved where needed.
+- Only own assets or assets with a compatible licence, inventoried with REUSE. The Blue Archive sounds and images are not included.
+
+### 6.2 Structure
+
+- **Left bar:** home (DMs, from phase 2), communities (phase 3), each with a mark of its network, "+" and, at the bottom, access to administration (only if you own a node).
+- **Second column** with navigation and a **user panel** at the bottom: avatar, connected node and connection status.
+- **User settings** full screen with a side menu:
+  - My account (profile and propagation status);
+  - Devices (where each one keeps the key; the web appears as "less secure");
+  - Security and recovery;
+  - My networks (including those not available from the current node).
+- **Node settings**, only for the owner, as a window with tabs as now: Info, Networks, Configuration, Peers, Log, Blocks and Share. Quotas per network, allow new identities and the per-identity limit are added. Values locked by the file appear marked.
+- **Private network administration:** members, administrators, pending requests with the approvals still missing, governance history, expel nodes, rotate the key and policy.
+
+### 6.3 v1 screens
+
+- Welcome: create identity, or "I already have one" (link with QR or recover with seed).
+- Choose node.
+- Create password (optional on desktop).
+- Recovery seed.
+- Unlock.
+- Link device (show the QR or scan it, and confirm the safety number).
+- Device list and revocation.
+- Verify.
+- My account / profile.
+- My networks.
+- Node settings.
+- Claim node.
+- Network administration.
+
+### 6.4 States and errors
+
+Status and error messages must be actionable. Instead of "0% synced", the UI says what is happening and what to do: for example, "No peer connected. Check remote access or enable link nodes".
+
+## 7. Quality
+
+### 7.1 Test types
+
+No test uses fake crypto. The network or the disk may be simulated, but never encryption or signatures.
+
+1. **Unit tests** with `cargo nextest`, plus `proptest` for the state machines: record versions, `DeviceList` merging and governance log.
+2. **Fuzzing** with `cargo-fuzz` of everything that comes from the network: a short pass in CI and a long one every night.
+3. **Single-process integration:** N nodes and M clients with real libp2p on loopback. Covers swarms, repair, network partitions and quotas.
+4. **E2E in Docker against the publishable image:**
+   - public network of 4 nodes and private network of 3, with one node in both;
+   - clients: CLI, Node.js bot and UI;
+   - the "public DHT" is a local Kademlia container that imitates Amino, so that tests do not depend on the Internet. The connection to the real Amino is tested separately, in the nightly job.
+5. **UI:** Playwright on the web build, plus a smoke test of the desktop version.
+6. **Chaos:** node crashes, latency and partitions (`tc netem`), simulated NAT.
+7. **Performance:** data plane benchmark (1 GB file, on LAN and with 50 ms latency and 1% loss) and event latency of the control plane. CI fails if a metric worsens by more than 20% against the last accepted baseline, stored in the repo.
+
+### 7.2 v1 flows (each with its e2e test in `docs/flows.yaml`)
+
+| ID | Flow |
+|---|---|
+| F01 | Create an identity on a node that allows it |
+| F02 | A node refuses to create the identity; it is created on another node and then enters the first one |
+| F03 | Enter another node of the same network and see the same state |
+| F04 | Unlock with password + factor; a wrong factor fails |
+| F05 | Change the local password |
+| F06 | Link a device by QR with confirmation of the safety number |
+| F07 | Revoke a device; contacts stop accepting it |
+| F08 | Recover with the seed on a new device, including the account history |
+| F09 | Verify the fingerprint; a change of a verified identity blocks sending |
+| F10 | Claim a node with the first-start code |
+| F11 | Configure the node from the UI; a value locked by the file cannot be changed |
+| F12 | A node joins and leaves the public network |
+| F13 | Create a private network |
+| F14 | A node requests to join a private network and is approved by threshold |
+| F15 | Add and remove administrators with quorum; an operation without quorum is rejected |
+| F16 | Expel a node and rotate the key; the expelled node cannot get back in |
+| F17 | An identity enters a private network according to its policy |
+| F18 | A client sees only the node ∩ identity intersection, with a notice of the unavailable networks |
+| F19 | Propagation between networks by the client |
+| F20 | Propagation by bridge node; with the bridge disabled, nothing propagates |
+| F21 | Quota full: explicit rejection and retry on another node |
+| F22 | A swarm node goes down and the swarm repairs itself |
+| F23 | A Node.js bot creates its identity, connects and receives events |
+| F24 | The web serves the same UI: smoke test of flows F01 and F06 |
+| F25 | A large file (≥100 MB) is uploaded, replicated and downloaded from another node over the data plane; the relay counters confirm it did not go through the relay |
+| F26 | A new node joins with only the addresses of an invitation (no public DHT, no mDNS); after a restart, it reconnects with only its peer cache |
+| F27 | The nodes of a private network find each other through the derived rendezvous point; a node without the secret cannot enumerate them |
+| F28 | The network switches from full replication to k copies as it grows, and back as it shrinks, without losing data (T reduced in the test configuration) |
+
+CI fails if a flow has no test or if a test does not correspond to any flow.
+
+### 7.3 Security tests (inside e2e)
+
+- **Canaries:** known test passwords, seeds and keys are used. At the end their bytes are searched for on the nodes' disks, in their logs and in the traffic captured between containers. If they appear, the test fails.
+- **Attacks that must fail:**
+  - identity record with an old version or an invalid signature;
+  - governance operation without quorum;
+  - node without a certificate, or expelled, trying to get in;
+  - reading a mailbox without its key;
+  - writing to a mailbox without permission;
+  - draining the prekeys above the limit;
+  - "resurrecting" a revoked device through a merge.
+
+### 7.4 CI (`just ci`; later GitHub Actions will run this same command)
+
+1. `cargo fmt --check`
+2. `cargo clippy -D warnings`
+3. `cargo-deny` (AGPL-compatible licences, vulnerabilities, duplicate dependencies)
+4. `reuse lint`
+5. Architecture checks (§2.2)
+6. Unit tests and compile tests (`trybuild`)
+7. Short fuzzing
+8. Integration
+9. Coverage: ≥90% of lines in `crypto` and `core` (`cargo-llvm-cov`)
+10. Build the Docker image
+11. E2E against that image
+12. Performance benchmark against the baseline
+13. Check `flows.yaml`
+
+**Reproducibility:** pinned `rust-toolchain.toml`, mandatory `Cargo.lock`, `--locked` in every build and base images pinned by digest.
+
+**Publishing** (out of scope while there is no git): the image that passed the e2e tests is promoted by digest, with a cosign signature and an SBOM. It is never rebuilt.
+
+## 8. Phases
+
+**Phase 0: spikes and skeleton.** Spikes first; each one ends in a written recommendation and its code is throwaway.
+
+| Spike | Question | If it fails |
+|---|---|---|
+| S1 | Does `libsignal-protocol` compile to `wasm32-unknown-unknown` and work in the browser? | The web is postponed; desktop is not affected |
+| S2 | Which libsignal API has `AccountEntropyPool` and `IdentityKeyPair` from bytes? Which Argon2 implementation does libsignal use? | They are derived with RustCrypto HKDF/Argon2, with review |
+| S3 | rust-libp2p: several `pnet` networks in one process, a single port or several? QUIC with `pnet`. WebTransport to the browser | Automatic ports within a range; TCP for private networks |
+| S4 | OpenMLS: audit status, storage API, binding the credential to the libsignal identity | Re-evaluated before phase 3 |
+| S5 | Tools for Dioxus e2e tests on desktop and web | Playwright only on the web, with a manual smoke test on desktop |
+| S6 | Hardware keychain: Secure Enclave, TPM and secret-service from Rust | Keychain without hardware, with a warning in the UI |
+| S7 | Data plane: compare the custom protocol over rust-libp2p QUIC, iroh-blobs and HTTP/3 (quinn). Criterion: 1 GB file, ≥80% of iperf3 on LAN; with 50 ms and 1% loss, ≥2× the current UI on the same link and without stalls. The simplest one that passes wins | If none passes, the data plane design is revised before continuing |
+| S8 | Can rust-libp2p join Amino, publish and read signed (public) and encrypted (private) rendezvous records with reasonable latency (<10 s p95)? | Plan B (Mainline DHT with pkarr) is brought forward |
+
+**Skeleton.** One command brings up 2 nodes in Docker. Two CLI clients on different nodes:
+
+1. create their identity;
+2. publish their prekeys;
+3. find each other through the DHT;
+4. open a libsignal session;
+5. send each other an encrypted payload through a swarm mailbox.
+
+The e2e test checks that the payload arrives and that the node holds only ciphertext (canary).
+
+**Phase 1 (v1):** flows F01–F28.
+**Phase 2:** DMs and small groups (libsignal), adapted sealed sender, attachments, push and mobile client.
+**Phase 3:** communities with OpenMLS, roles and channels.
+**Phase 4:** calls (E2EE WebRTC, TURN), polls, stickers and IP hiding.
+
+## 9. Risks and points to verify
+
+- libsignal is not published on crates.io: it is used as a git dependency pinned by tag, its API changes without notice and Signal does not support external uses. That is why it is isolated in `crypto`.
+- Custom constructions, although based on standard primitives, that require external review:
+  - derivation of the identity from the seed;
+  - combination of password and factor;
+  - governance log;
+  - binding between the MLS credential and the libsignal identity;
+  - `DeviceList` merging.
+- Sybil in the public network: the proof of work in the PeerId only makes the attack more expensive, it does not prevent it.
+- The rendezvous point depends on the IPFS DHT (Amino) and on its standard bootstrap list. It is mitigated by the peer cache, the addresses in invitations, mDNS and the Mainline plan B. No piece is ours and none is a single point of failure.
+- The rendezvous records of the public network let anyone enumerate the reachable public nodes. This is accepted, because they are public by definition. Those of private networks cannot be enumerated.
+- Full replication in small networks multiplies storage by N. Quotas limit it, and the partial replica is visible in the UI.
+- Storage abuse in the public network: mitigated with quotas, write permissions and request limits.
+- The identity is the same in all its networks, so whoever shares two networks with you can correlate them (accepted). A username published in several networks makes that link human-readable; publication is per network and off by default (§3.6.4, §4.8).
+- Usernames: the 80-bit suffix of `name#SUFFIX` makes a deliberate full-handle collision impractical. The remaining risk is display: clients show the bare name when they see no duplicate, so an impersonator in a network where the real owner did not publish a handle appears as plain `alice`. Mitigations: every unverified account is labelled unverified, contacts are pinned by `AccountId`, links, QR codes and invitations carry the `AccountId`, and the safety number is the verification (§3.6.6-3.6.8). The bare name is not unique by design (§3.6.2).
+- The web is less secure: the origin that serves the code could modify it. This is marked in the UI, and the recommendation is to serve a reproducible bundle from a trusted origin.
+- Dioxus is less mature than React: compensated with our own components and with tests on the web version.
+
+## 10. Immediate hygiene (outside the monorepo; user action)
+
+- Rotate the npm token of `pigeon-swarm-crypto/.npmrc`.
+- Delete `pigeon-node-claude/` (it contains a libp2p private key and the TURN secret in clear).
+- Review the versioned `.env*` files in `pigeon-swarm-node`.
+- Change the password of the test server, because it was shared in the chat.
+- Inventory the current assets: the Blue Archive ones do not go into the monorepo.

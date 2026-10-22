@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: Pigeon Swarm contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pigeon Swarm</title>
+  <meta name="description" content="A decentralized platform for end-to-end encrypted communication between communities. Pre-alpha design; not ready for use.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="../docs/assets/logo.png" alt="" width="36" height="36"><span>Pigeon Swarm</span></a>
+      <nav aria-label="Sections">
+        <ul>
+          <li><a href="#why">Why</a></li>
+          <li><a href="#how">How it works</a></li>
+          <li><a href="#privacy">Privacy</a></li>
+          <li><a href="#tradeoffs">Trade-offs</a></li>
+          <li><a href="#compare">Compare</a></li>
+          <li><a href="#status">Status</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="hero" id="top">
+      <div class="wrap">
+        <span class="status-pill">Pre-alpha rewrite. Not ready for use.</span>
+        <h1>A decentralized platform for end-to-end encrypted communication between communities.</h1>
+        <p class="lead">Pigeon Swarm is meant to give communities channels, direct messages and shared spaces, Discord-style, on nodes owned by the people who use them. There is no central server and no company account.</p>
+        <p class="fine">Everything on this page describes what Pigeon Swarm is designed to be, not what exists today.</p>
+      </div>
+    </div>
+
+    <section id="why" aria-labelledby="why-title">
+      <div class="wrap">
+        <h2 id="why-title">Why Pigeon Swarm</h2>
+        <div class="grid">
+          <div class="card"><h3>Run by its users</h3><p>Anyone can host a node from a single Docker image and decide who can use it.</p></div>
+          <div class="card"><h3>Encrypted end to end</h3><p>Messages are encrypted on your devices with libsignal; large communities use OpenMLS. Nodes carry your data but cannot read it.</p></div>
+          <div class="card"><h3>Public and private networks</h3><p>Join the open public network, or run a closed private network that only approved nodes can enter.</p></div>
+          <div class="card"><h3>One account, any node</h3><p>Your account is not tied to a phone number, an email or a server. It works on any node of a network you belong to, and a recovery seed brings it back on a new device.</p></div>
+          <div class="card"><h3>Replicated across the swarm</h3><p>Data is stored on the nodes of a network, so a community does not depend on one machine.</p></div>
+          <div class="card"><h3>Desktop and web, plus bots</h3><p>One client for both, built from the same code, and an SDK with a Node.js binding for bots.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="how" aria-labelledby="how-title">
+      <div class="wrap">
+        <h2 id="how-title">How it is designed to work</h2>
+        <p>People run nodes. Nodes form networks: one global public network, and any number of private ones that need a shared key and a membership certificate to enter. In a small network every node keeps everything; in a large one each object is kept on its closest few nodes. You can enter through any node of a network and see the same thing.</p>
+        <figure class="diagram">
+          <svg viewBox="0 0 480 220" role="img" aria-labelledby="swarm-title swarm-desc">
+            <title id="swarm-title">Nodes of a network and the clients that connect to them</title>
+            <desc id="swarm-desc">Four nodes joined to each other in a mesh. A client connects to one of them; replicas of the data live on the others.</desc>
+            <g class="link">
+              <line class="link" x1="240" y1="40" x2="100" y2="110"/>
+              <line class="link" x1="240" y1="40" x2="380" y2="110"/>
+              <line class="link" x1="100" y1="110" x2="380" y2="110"/>
+              <line class="link" x1="100" y1="110" x2="240" y2="180"/>
+              <line class="link" x1="380" y1="110" x2="240" y2="180"/>
+              <line class="link" x1="240" y1="40" x2="240" y2="180"/>
+            </g>
+            <circle class="node" cx="240" cy="40" r="14"/>
+            <circle class="node" cx="100" cy="110" r="14"/>
+            <circle class="node" cx="380" cy="110" r="14"/>
+            <circle class="node" cx="240" cy="180" r="14"/>
+            <text class="label" x="240" y="20">node</text>
+            <text class="label" x="100" y="140">node</text>
+            <text class="label" x="380" y="140">node</text>
+            <text class="label" x="240" y="212">node</text>
+          </svg>
+          <figcaption class="fine">A network of nodes. Data is replicated between them; clients connect to any one.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="privacy" aria-labelledby="privacy-title">
+      <div class="wrap">
+        <h2 id="privacy-title">Privacy promises (by design)</h2>
+        <p>These are design goals from the v1 design document. They are not yet implemented or audited.</p>
+        <div class="grid">
+          <div class="card"><h3>Nodes never see plaintext</h3><p>A node stores only encrypted data and signed public records. It never holds plaintext, private keys or passwords.</p></div>
+          <div class="card"><h3>Your keys stay on your devices</h3><p>The password is never stored or sent. Private keys and the seed live on disk only inside encrypted local storage.</p></div>
+          <div class="card"><h3>No phone number, no email</h3><p>Your account identity is derived from a recovery seed, and it does not belong to any node.</p></div>
+          <div class="card"><h3>Established cryptography</h3><p>No home-made primitives: libsignal for 1:1 chats and small groups, OpenMLS for communities. The parts that are custom constructions are marked for external security review.</p></div>
+          <div class="card"><h3>Private networks stay private</h3><p>Each private network runs in isolation with its own network identity, so one node cannot be correlated across networks, and only members can find each other.</p></div>
+          <div class="card"><h3>Open source</h3><p>AGPL-3.0, with no third-party copyrighted assets.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tradeoffs" aria-labelledby="tradeoffs-title">
+      <div class="wrap">
+        <h2 id="tradeoffs-title">Trade-offs</h2>
+        <p>The design is explicit about what it does not protect in v1.</p>
+        <div class="grid">
+          <div class="card"><h3>A node still sees some metadata</h3><p>The node you connect to can learn your IP address, which mailboxes you request, when, and their padded sizes. It cannot learn the content, keys or the identity behind a mailbox.</p></div>
+          <div class="card"><h3>Who writes to whom is not hidden</h3><p>Sealed sender, onion routing and hiding your IP from the gateway are left for later phases. A global traffic observer can still see timing patterns.</p></div>
+          <div class="card"><h3>No seed, no account</h3><p>There is no backup of your identity on any node. Without your devices and your seed, the account cannot be recovered. This is by design.</p></div>
+          <div class="card"><h3>Identity cannot be rotated</h3><p>Changing the identity amounts to creating a new account.</p></div>
+          <div class="card"><h3>The web is less secure</h3><p>Browser key storage is weaker than a desktop keychain, so the web client is shown as "less secure" and requires a password.</p></div>
+          <div class="card"><h3>Malicious nodes can refuse service</h3><p>A bad node can decline to serve or store data. It cannot read or forge messages, and missing messages are detected with encrypted acknowledgements.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="compare" aria-labelledby="compare-title">
+      <div class="wrap">
+        <h2 id="compare-title">How it compares</h2>
+        <p>Pigeon Swarm is not built yet; its column shows the design.</p>
+        <div class="table-scroll" role="region" aria-labelledby="compare-title" tabindex="0">
+          <table>
+            <thead>
+              <tr><th scope="col"><span class="sr">Feature</span></th><th scope="col">Pigeon Swarm (design)</th><th scope="col">Discord</th><th scope="col">Matrix</th><th scope="col">Signal</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Servers run by</th><td>Users' own nodes</td><td>Discord</td><td>Anyone</td><td>Signal</td></tr>
+              <tr><th scope="row">Sign-up</th><td>Username</td><td>Email or phone, plus ID or age verification where required</td><td>Depends on the server</td><td>Phone number</td></tr>
+              <tr><th scope="row">End-to-end encryption</th><td>Yes</td><td>Calls only</td><td>Yes, by default in private rooms</td><td>Yes</td></tr>
+              <tr><th scope="row">Self-hostable</th><td>Yes</td><td>No</td><td>Yes</td><td>No</td></tr>
+              <tr><th scope="row">Open source</th><td>Yes, AGPL-3.0</td><td>No</td><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row">Channels and roles</th><td>Planned</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+              <tr><th scope="row">Data stored on</th><td>Users' nodes</td><td>Discord</td><td>Homeservers</td><td>Your devices</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine">Based on each project's public documentation; details vary by version and settings. Not affiliated with Discord Inc., the Matrix.org Foundation or Signal.</p>
+      </div>
+    </section>
+
+    <section id="status" aria-labelledby="status-title">
+      <div class="wrap">
+        <h2 id="status-title">Status</h2>
+        <div class="notice">
+          <p><strong>Pre-alpha rewrite in Rust. Not ready for use.</strong> Do not rely on it for anything private. There are no releases to download, no public nodes to join and no security audit yet.</p>
+        </div>
+        <p>The v1 design is written, and the rewrite is under way in a single repository. The design calls for a node, an encrypted core, an SDK with a Node.js binding, and one Dioxus client for desktop and web. Messaging between people comes in later phases of the design, and the design itself is still a draft under review.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>Pigeon Swarm. Licensed AGPL-3.0-only.</p>
+      <p>Not affiliated with Discord Inc., the Matrix.org Foundation or Signal.</p>
+    </div>
+  </footer>
+</body>
+</html>

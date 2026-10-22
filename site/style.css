@@ -1,0 +1,103 @@
+/* SPDX-FileCopyrightText: Pigeon Swarm contributors */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* Light theme is the default; dark follows the visitor's system setting.
+   System fonts only: nothing is loaded from any other origin. */
+:root {
+  color-scheme: light dark;
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --ink: #17202b;
+  --muted: #4a5666;
+  --line: #d5dbe3;
+  --accent: #1d5fa8;
+  --accent-ink: #ffffff;
+  --warn-bg: #fff4dc;
+  --warn-line: #d9a441;
+  --warn-ink: #5a3d00;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1620;
+    --surface: #17212e;
+    --ink: #e8edf3;
+    --muted: #a6b3c3;
+    --line: #2b384a;
+    --accent: #7fb6f0;
+    --accent-ink: #0f1620;
+    --warn-bg: #2d2410;
+    --warn-line: #a97f1f;
+    --warn-ink: #f2d9a0;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 1rem/1.6 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+a { color: var(--accent); text-underline-offset: 3px; }
+a:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.skip { position: absolute; left: 1rem; top: -4rem; background: var(--surface); padding: .5rem 1rem; z-index: 2; }
+.skip:focus { top: 1rem; }
+
+.wrap { width: min(100% - 2rem, 62rem); margin-inline: auto; }
+
+header.top { padding-block: 1rem; border-bottom: 1px solid var(--line); }
+header.top .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; }
+.brand { display: flex; align-items: center; gap: .6rem; font-weight: 700; color: var(--ink); text-decoration: none; }
+.brand img { width: 2.25rem; height: 2.25rem; border-radius: .5rem; background: #ffffff; }
+nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+
+.hero { padding-block: clamp(2.5rem, 8vw, 5rem); }
+.status-pill {
+  display: inline-block; padding: .2rem .7rem; border-radius: 999px;
+  background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-line);
+  font-size: .875rem; font-weight: 600;
+}
+h1 { font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.15; margin: 1rem 0; }
+h2 { font-size: clamp(1.5rem, 4vw, 2rem); line-height: 1.25; margin: 0 0 .75rem; }
+h3 { font-size: 1.125rem; margin: 0 0 .4rem; }
+.lead { font-size: 1.2rem; color: var(--muted); max-width: 42rem; }
+
+section { padding-block: clamp(2rem, 5vw, 3.5rem); border-top: 1px solid var(--line); }
+section > .wrap > p { max-width: 44rem; color: var(--muted); }
+
+.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); margin-top: 1.5rem; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; padding: 1.1rem 1.25rem; }
+.card p { margin: 0; color: var(--muted); }
+
+.diagram { margin-top: 1.5rem; }
+.diagram svg { width: 100%; max-width: 36rem; height: auto; display: block; }
+.diagram .link { stroke: var(--line); stroke-width: 3; }
+.diagram .node { fill: var(--accent); }
+.diagram .label { fill: var(--ink); font: 13px var(--font-sans); text-anchor: middle; }
+
+.notice { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-line); border-radius: .75rem; padding: 1rem 1.25rem; margin-top: 1rem; }
+.notice p { margin: 0; color: inherit; }
+
+.table-scroll { overflow-x: auto; margin-top: 1.25rem; border: 1px solid var(--line); border-radius: .75rem; }
+table { border-collapse: collapse; width: 100%; min-width: 40rem; background: var(--surface); }
+th, td { text-align: left; vertical-align: top; padding: .65rem .8rem; border-bottom: 1px solid var(--line); }
+thead th { position: sticky; top: 0; background: var(--surface); }
+tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+td:nth-child(2), th:nth-child(2) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.fine { font-size: .9rem; color: var(--muted); margin-top: 1rem; }
+
+footer { border-top: 1px solid var(--line); padding-block: 2rem; color: var(--muted); font-size: .9rem; }
+footer p { margin: 0 0 .5rem; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+
+.sr { position: absolute; width: .0625rem; height: .0625rem; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -3,7 +3,8 @@
 //! running node and the file `pigeon-node health` reads.
 //!
 //! It follows the node's [`NodeEvent`]s to know how many listen addresses are
-//! active, probes the store with [`MailboxStore::check_writable`], and rewrites
+//! active, probes the store with [`MailboxStore::check_writable`], counts the
+//! registered mailboxes against the admission policy (PS-151), and rewrites
 //! the status file whenever the listen set changes and on every interval. A
 //! node that hangs or dies stops refreshing, so its status goes stale.
 
@@ -15,6 +16,8 @@ use tokio::{sync::mpsc, time::MissedTickBehavior};
 
 use crate::{
     node::NodeEvent,
+    registration::AdmissionPolicy,
+    registry::MailboxRegistry,
     status::{NodeStatus, unix_now},
     status_file::{remove_status, write_status},
     store::MailboxStore,
@@ -24,30 +27,43 @@ use crate::{
 pub struct StatusPublisher {
     data_dir: PathBuf,
     store: Arc<dyn MailboxStore>,
+    registry: Arc<dyn MailboxRegistry>,
+    admission: AdmissionPolicy,
     interval: Duration,
     clock: Arc<dyn Clock>,
     listening: HashSet<Multiaddr>,
     /// Last probe result, to log a change once instead of every interval.
     store_was_writable: bool,
+    /// Last mailbox count that was read, kept when a later read fails.
+    registered_mailboxes: u64,
+    /// Whether the last count read failed, to log a change once.
+    count_was_readable: bool,
 }
 
 impl StatusPublisher {
     /// A publisher for the node whose data lives in `data_dir`, refreshing
-    /// every `interval` and stamping each status with the time of `clock`.
+    /// every `interval` and stamping each status with the time of `clock`. The
+    /// status shows `admission` and how many mailboxes `registry` holds.
     #[must_use]
     pub fn new(
         data_dir: PathBuf,
         store: Arc<dyn MailboxStore>,
+        registry: Arc<dyn MailboxRegistry>,
+        admission: AdmissionPolicy,
         interval: Duration,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             data_dir,
             store,
+            registry,
+            admission,
             interval,
             clock,
             listening: HashSet::new(),
             store_was_writable: true,
+            registered_mailboxes: 0,
+            count_was_readable: true,
         }
     }
 
@@ -75,11 +91,39 @@ impl StatusPublisher {
             tracing::info!("the store is writable again");
         }
         self.store_was_writable = store_writable;
+        let (admission_open, max_mailboxes) = match self.admission {
+            AdmissionPolicy::Closed => (false, 0),
+            AdmissionPolicy::Open { max_mailboxes } => (true, max_mailboxes.get()),
+        };
         NodeStatus {
             updated_unix_secs: now_unix_secs,
             listen_addresses: u32::try_from(self.listening.len()).unwrap_or(u32::MAX),
             store_writable,
+            admission_open,
+            registered_mailboxes: self.read_registered_mailboxes(),
+            max_mailboxes,
         }
+    }
+
+    /// The mailbox count now; the last good count when the read fails (the
+    /// store probe already turns the node unhealthy when the store is broken).
+    fn read_registered_mailboxes(&mut self) -> u64 {
+        match self.registry.mailbox_count() {
+            Ok(count) => {
+                if !self.count_was_readable {
+                    tracing::info!("the mailbox count is readable again");
+                }
+                self.count_was_readable = true;
+                self.registered_mailboxes = count;
+            }
+            Err(err) => {
+                if self.count_was_readable {
+                    tracing::error!(%err, "cannot count the registered mailboxes");
+                }
+                self.count_was_readable = false;
+            }
+        }
+        self.registered_mailboxes
     }
 
     /// Probes and writes the status file. A failed write is logged; the file
@@ -123,12 +167,16 @@ impl StatusPublisher {
 mod tests {
     use std::time::Instant;
 
+    use std::num::NonZeroU64;
+
+    use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
     use pigeon_platform::clock::SystemClock;
     use pigeon_proto::mailbox::MailboxId;
 
     use super::*;
     use crate::{
         health::{self, Unhealthy},
+        registry::{MemoryMailboxRegistry, RegisterOutcome},
         status::STATUS_FILE,
         store::{MemoryMailboxStore, PutOutcome, StoreError, StoreLimits},
     };
@@ -191,12 +239,127 @@ mod tests {
     }
 
     fn publisher(dir: &tempfile::TempDir, store: Arc<SwitchableStore>) -> StatusPublisher {
+        publisher_with(
+            dir,
+            store,
+            Arc::new(MemoryMailboxRegistry::new()),
+            AdmissionPolicy::Closed,
+        )
+    }
+
+    fn publisher_with(
+        dir: &tempfile::TempDir,
+        store: Arc<SwitchableStore>,
+        registry: Arc<dyn MailboxRegistry>,
+        admission: AdmissionPolicy,
+    ) -> StatusPublisher {
         StatusPublisher::new(
             dir.path().to_owned(),
             store,
+            registry,
+            admission,
             Duration::from_millis(20),
             Arc::new(SystemClock),
         )
+    }
+
+    #[test]
+    fn the_snapshot_reports_admission_and_registered_over_max() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(MemoryMailboxRegistry::new());
+        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+        let open = AdmissionPolicy::Open {
+            max_mailboxes: NonZeroU64::new(5).unwrap(),
+        };
+        let mut publisher = publisher_with(&dir, SwitchableStore::new(), registry.clone(), open);
+        let status = publisher.snapshot(1);
+        assert!(status.admission_open);
+        assert_eq!((status.registered_mailboxes, status.max_mailboxes), (0, 5));
+        registry.register(&MailboxId::new([1; 32]), &key).unwrap();
+        registry.register(&MailboxId::new([2; 32]), &key).unwrap();
+        publisher.publish();
+        let text = std::fs::read_to_string(dir.path().join(STATUS_FILE)).unwrap();
+        let from_file = NodeStatus::parse(&text).unwrap();
+        assert_eq!(
+            from_file.admission_summary(),
+            "admission=open mailboxes=2/5"
+        );
+    }
+
+    #[test]
+    fn a_closed_node_reports_closed_with_no_quota_but_still_counts_mailboxes() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(MemoryMailboxRegistry::new());
+        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+        registry.register(&MailboxId::new([1; 32]), &key).unwrap();
+        let mut publisher = publisher_with(
+            &dir,
+            SwitchableStore::new(),
+            registry,
+            AdmissionPolicy::Closed,
+        );
+        let status = publisher.snapshot(1);
+        assert!(!status.admission_open);
+        assert_eq!((status.registered_mailboxes, status.max_mailboxes), (1, 0));
+        assert_eq!(status.admission_summary(), "admission=closed mailboxes=1");
+    }
+
+    #[test]
+    fn a_failing_count_keeps_the_last_good_value() {
+        struct Flaky {
+            inner: MemoryMailboxRegistry,
+            failing: std::sync::atomic::AtomicBool,
+        }
+        impl MailboxRegistry for Flaky {
+            fn register(
+                &self,
+                id: &MailboxId,
+                key: &DeviceAuthPublicKey,
+            ) -> Result<RegisterOutcome, StoreError> {
+                self.inner.register(id, key)
+            }
+            fn register_within_quota(
+                &self,
+                id: &MailboxId,
+                key: &DeviceAuthPublicKey,
+                max: u64,
+            ) -> Result<RegisterOutcome, StoreError> {
+                self.inner.register_within_quota(id, key, max)
+            }
+            fn read_key(&self, id: &MailboxId) -> Result<Option<DeviceAuthPublicKey>, StoreError> {
+                self.inner.read_key(id)
+            }
+            fn mailbox_count(&self) -> Result<u64, StoreError> {
+                if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+                    Err(StoreError::from(rusqlite::Error::InvalidQuery))
+                } else {
+                    self.inner.mailbox_count()
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+        let registry = Arc::new(Flaky {
+            inner: MemoryMailboxRegistry::new(),
+            failing: false.into(),
+        });
+        registry.register(&MailboxId::new([1; 32]), &key).unwrap();
+        let mut publisher = publisher_with(
+            &dir,
+            SwitchableStore::new(),
+            registry.clone(),
+            AdmissionPolicy::Closed,
+        );
+        assert_eq!(publisher.snapshot(1).registered_mailboxes, 1);
+        registry
+            .failing
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(publisher.snapshot(2).registered_mailboxes, 1);
+        registry
+            .failing
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        registry.register(&MailboxId::new([2; 32]), &key).unwrap();
+        assert_eq!(publisher.snapshot(3).registered_mailboxes, 2);
     }
 
     fn verdict(dir: &tempfile::TempDir) -> Result<(), Unhealthy> {

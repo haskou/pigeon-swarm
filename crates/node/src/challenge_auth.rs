@@ -481,6 +481,10 @@ mod tests {
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.inner.read_key(mailbox_id)
         }
+
+        fn mailbox_count(&self) -> Result<u64, StoreError> {
+            self.inner.mailbox_count()
+        }
     }
 
     #[test]
@@ -611,6 +615,10 @@ mod tests {
             }
 
             fn read_key(&self, _: &MailboxId) -> Result<Option<DeviceAuthPublicKey>, StoreError> {
+                Err(StoreError::from(rusqlite::Error::InvalidQuery))
+            }
+
+            fn mailbox_count(&self) -> Result<u64, StoreError> {
                 Err(StoreError::from(rusqlite::Error::InvalidQuery))
             }
         }

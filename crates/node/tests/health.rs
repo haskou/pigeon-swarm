@@ -61,6 +61,9 @@ fn publish(dir: &Path, listen_addresses: u32, store_writable: bool, age_secs: u6
         updated_unix_secs: unix_now(&SystemClock) - age_secs,
         listen_addresses,
         store_writable,
+        admission_open: true,
+        registered_mailboxes: 3,
+        max_mailboxes: 250,
     };
     write_status(dir, &status).unwrap();
 }
@@ -71,7 +74,10 @@ fn exits_0_for_a_fresh_status_that_is_listening_with_a_writable_store() {
     publish(dir.path(), 2, true, 0);
     let output = health(dir.path());
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert_eq!(stdout(&output).trim(), "healthy");
+    assert_eq!(
+        stdout(&output).trim(),
+        "healthy admission=open mailboxes=3/250"
+    );
 }
 
 #[test]
@@ -234,5 +240,33 @@ fn a_running_node_is_healthy_and_stops_being_so_when_it_crashes_or_exits() {
         stderr(&stopped).contains("no status file"),
         "{}",
         stderr(&stopped)
+    );
+}
+
+#[test]
+fn a_running_node_reports_its_admission_and_mailbox_counts_in_health() {
+    let interval = NODE_INTERVAL_SECS.to_string();
+    let max_age = NODE_MAX_AGE_SECS.to_string();
+    let timing = [
+        "--status-interval-secs",
+        &interval,
+        "--status-max-age-secs",
+        &max_age,
+    ];
+    let run = |extra: &[&str], expected: &str| {
+        let data = tempfile::tempdir().unwrap();
+        let mut args = vec!["--listen", "/ip4/127.0.0.1/tcp/0"];
+        args.extend_from_slice(&timing);
+        args.extend_from_slice(extra);
+        let mut node = NodeProcess::spawn(data.path(), &args);
+        node.listen_addr("/tcp/");
+        let output = wait_for_health_exit(data.path(), 0);
+        assert_eq!(stdout(&output).trim(), expected);
+        assert!(node.stop_gracefully().success());
+    };
+    run(&[], "healthy admission=closed mailboxes=0");
+    run(
+        &["--allow-new-mailboxes", "--max-mailboxes", "5"],
+        "healthy admission=open mailboxes=0/5",
     );
 }

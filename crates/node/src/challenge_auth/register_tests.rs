@@ -458,6 +458,10 @@ fn a_failing_registry_is_an_internal_error_not_a_denial() {
         fn read_key(&self, _: &MailboxId) -> Result<Option<DeviceAuthPublicKey>, StoreError> {
             Err(StoreError::from(rusqlite::Error::InvalidQuery))
         }
+
+        fn mailbox_count(&self) -> Result<u64, StoreError> {
+            Err(StoreError::from(rusqlite::Error::InvalidQuery))
+        }
     }
     let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
     let auth = SignedChallengeAuth::new(Arc::new(Broken), clock, LIMITS)

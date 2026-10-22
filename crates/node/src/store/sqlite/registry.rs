@@ -81,6 +81,15 @@ impl MailboxRegistry for SqliteMailboxStore {
     fn read_key(&self, mailbox_id: &MailboxId) -> Result<Option<DeviceAuthPublicKey>, StoreError> {
         read_registered_key(&lock(&self.inner).conn, mailbox_id)
     }
+
+    fn mailbox_count(&self) -> Result<u64, StoreError> {
+        let count: i64 =
+            lock(&self.inner)
+                .conn
+                .query_row("SELECT COUNT(*) FROM mailbox_keys", [], |row| row.get(0))?;
+        u64::try_from(count)
+            .map_err(|_| StoreError("corrupt database: a negative mailbox count".to_owned()))
+    }
 }
 
 /// The stored key, checked for canonical form on the way out: a corrupt row
@@ -138,6 +147,63 @@ mod tests {
             second.register_within_quota(&id(2), &key, 1).unwrap(),
             RegisterOutcome::QuotaExceeded
         );
+    }
+
+    /// Threads on two separate connections to one database file, all racing
+    /// for a quota smaller than the number of attempts: exactly the quota
+    /// succeeds (spec §4.5; the count and the insert are one statement).
+    #[test]
+    fn concurrent_registrations_on_two_handles_never_exceed_the_quota() {
+        use std::sync::{Arc, Barrier};
+
+        const THREADS: u8 = 8;
+        const ATTEMPTS_PER_THREAD: u8 = 6;
+        const QUOTA: u64 = 10;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mailboxes.db");
+        let handles = [
+            Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap()),
+            Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap()),
+        ];
+        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+        let start = Arc::new(Barrier::new(usize::from(THREADS)));
+        let workers: Vec<_> = (0..THREADS)
+            .map(|thread| {
+                let handle = Arc::clone(&handles[usize::from(thread) % handles.len()]);
+                let start = Arc::clone(&start);
+                std::thread::spawn(move || {
+                    start.wait();
+                    (0..ATTEMPTS_PER_THREAD)
+                        .map(|attempt| {
+                            // Every attempt is a distinct new mailbox.
+                            let mailbox = id(thread * ATTEMPTS_PER_THREAD + attempt);
+                            handle.register_within_quota(&mailbox, &key, QUOTA).unwrap()
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let outcomes: Vec<RegisterOutcome> = workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect();
+
+        let count = |wanted: RegisterOutcome| {
+            outcomes
+                .iter()
+                .filter(|outcome| **outcome == wanted)
+                .count() as u64
+        };
+        assert_eq!(outcomes.len(), usize::from(THREADS * ATTEMPTS_PER_THREAD));
+        assert_eq!(count(RegisterOutcome::Registered), QUOTA);
+        assert_eq!(
+            count(RegisterOutcome::QuotaExceeded),
+            u64::from(THREADS * ATTEMPTS_PER_THREAD) - QUOTA
+        );
+        for handle in &handles {
+            assert_eq!(handle.mailbox_count().unwrap(), QUOTA);
+        }
     }
 
     #[test]

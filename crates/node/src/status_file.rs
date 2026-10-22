@@ -87,6 +87,9 @@ mod tests {
         updated_unix_secs: 7,
         listen_addresses: 1,
         store_writable: true,
+        admission_open: false,
+        registered_mailboxes: 0,
+        max_mailboxes: 0,
     };
 
     #[test]

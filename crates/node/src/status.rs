@@ -15,7 +15,14 @@
 //! updated_unix_secs=1761140000
 //! listen_addresses=2
 //! store_writable=true
+//! admission=open
+//! registered_mailboxes=3
+//! max_mailboxes=250
 //! ```
+//!
+//! `admission` is `open` or `closed` (the node owner's `--allow-new-mailboxes`
+//! with `--max-mailboxes`, spec §4.5). `max_mailboxes` is `0` exactly when the
+//! admission is closed; the parser refuses any other combination.
 //!
 //! Every key must appear exactly once; an unknown key, a duplicate, a blank
 //! line or a wrong header is an error, so a stale or foreign file never reads
@@ -36,6 +43,11 @@ const HEADER: &str = "pigeon-node-status v1";
 const KEY_UPDATED: &str = "updated_unix_secs";
 const KEY_LISTEN: &str = "listen_addresses";
 const KEY_STORE: &str = "store_writable";
+const KEY_ADMISSION: &str = "admission";
+const KEY_REGISTERED: &str = "registered_mailboxes";
+const KEY_MAX_MAILBOXES: &str = "max_mailboxes";
+const ADMISSION_OPEN: &str = "open";
+const ADMISSION_CLOSED: &str = "closed";
 
 /// What the node reports about itself at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +58,13 @@ pub struct NodeStatus {
     pub listen_addresses: u32,
     /// Whether the last write probe against the store succeeded.
     pub store_writable: bool,
+    /// Whether the node accepts new mailboxes (`--allow-new-mailboxes` with a
+    /// quota). A closed node still serves the mailboxes it has.
+    pub admission_open: bool,
+    /// How many mailboxes are registered on this node right now.
+    pub registered_mailboxes: u64,
+    /// The most mailboxes the node keeps; `0` exactly when admission is closed.
+    pub max_mailboxes: u64,
 }
 
 /// Why a status text could not be read. Never quotes the text, which is
@@ -79,6 +98,10 @@ pub enum StatusParseError {
         /// One-based line number.
         line: usize,
     },
+    /// `admission` and `max_mailboxes` contradict each other (open needs a
+    /// quota above zero, closed needs zero).
+    #[error("status admission and max_mailboxes contradict each other")]
+    InconsistentAdmission,
     /// A required key is absent.
     #[error("status is missing the key `{key}`")]
     MissingKey {
@@ -92,9 +115,33 @@ impl NodeStatus {
     #[must_use]
     pub fn render(&self) -> String {
         format!(
-            "{HEADER}\n{KEY_UPDATED}={}\n{KEY_LISTEN}={}\n{KEY_STORE}={}\n",
-            self.updated_unix_secs, self.listen_addresses, self.store_writable
+            "{HEADER}\n{KEY_UPDATED}={}\n{KEY_LISTEN}={}\n{KEY_STORE}={}\n\
+             {KEY_ADMISSION}={}\n{KEY_REGISTERED}={}\n{KEY_MAX_MAILBOXES}={}\n",
+            self.updated_unix_secs,
+            self.listen_addresses,
+            self.store_writable,
+            if self.admission_open {
+                ADMISSION_OPEN
+            } else {
+                ADMISSION_CLOSED
+            },
+            self.registered_mailboxes,
+            self.max_mailboxes,
         )
+    }
+
+    /// One line for `pigeon-node health` and logs: admission and
+    /// registered/max mailboxes. Holds counts only.
+    #[must_use]
+    pub fn admission_summary(&self) -> String {
+        if self.admission_open {
+            format!(
+                "admission=open mailboxes={}/{}",
+                self.registered_mailboxes, self.max_mailboxes
+            )
+        } else {
+            format!("admission=closed mailboxes={}", self.registered_mailboxes)
+        }
     }
 
     /// Reads a status back.
@@ -110,6 +157,9 @@ impl NodeStatus {
         let mut updated = None;
         let mut listen = None;
         let mut store = None;
+        let mut admission = None;
+        let mut registered = None;
+        let mut max_mailboxes = None;
         for (index, text_line) in lines.enumerate() {
             let line = index + 2;
             let (key, value) = text_line
@@ -121,13 +171,39 @@ impl NodeStatus {
                 KEY_UPDATED => set_once(&mut updated, parse_number(value), invalid, duplicate)?,
                 KEY_LISTEN => set_once(&mut listen, parse_number(value), invalid, duplicate)?,
                 KEY_STORE => set_once(&mut store, parse_flag(value), invalid, duplicate)?,
+                KEY_ADMISSION => {
+                    set_once(&mut admission, parse_admission(value), invalid, duplicate)?;
+                }
+                KEY_REGISTERED => {
+                    set_once(&mut registered, parse_number(value), invalid, duplicate)?;
+                }
+                KEY_MAX_MAILBOXES => {
+                    set_once(&mut max_mailboxes, parse_number(value), invalid, duplicate)?;
+                }
                 _ => return Err(StatusParseError::UnknownKey { line }),
             }
         }
+        let updated_unix_secs = updated.ok_or(StatusParseError::MissingKey { key: KEY_UPDATED })?;
+        let listen_addresses = listen.ok_or(StatusParseError::MissingKey { key: KEY_LISTEN })?;
+        let store_writable = store.ok_or(StatusParseError::MissingKey { key: KEY_STORE })?;
+        let admission_open =
+            admission.ok_or(StatusParseError::MissingKey { key: KEY_ADMISSION })?;
+        let registered_mailboxes = registered.ok_or(StatusParseError::MissingKey {
+            key: KEY_REGISTERED,
+        })?;
+        let max_mailboxes: u64 = max_mailboxes.ok_or(StatusParseError::MissingKey {
+            key: KEY_MAX_MAILBOXES,
+        })?;
+        if admission_open != (max_mailboxes > 0) {
+            return Err(StatusParseError::InconsistentAdmission);
+        }
         Ok(Self {
-            updated_unix_secs: updated.ok_or(StatusParseError::MissingKey { key: KEY_UPDATED })?,
-            listen_addresses: listen.ok_or(StatusParseError::MissingKey { key: KEY_LISTEN })?,
-            store_writable: store.ok_or(StatusParseError::MissingKey { key: KEY_STORE })?,
+            updated_unix_secs,
+            listen_addresses,
+            store_writable,
+            admission_open,
+            registered_mailboxes,
+            max_mailboxes,
         })
     }
 }
@@ -164,6 +240,14 @@ fn parse_flag(value: &str) -> Option<bool> {
     }
 }
 
+fn parse_admission(value: &str) -> Option<bool> {
+    match value {
+        ADMISSION_OPEN => Some(true),
+        ADMISSION_CLOSED => Some(false),
+        _ => None,
+    }
+}
+
 /// Seconds since the Unix epoch according to `clock`. A clock set before 1970
 /// reads as 0, which makes every status look like it comes from the future, so
 /// the node is reported unhealthy rather than healthy (fail closed).
@@ -185,6 +269,9 @@ mod tests {
         updated_unix_secs: 1_761_140_000,
         listen_addresses: 2,
         store_writable: true,
+        admission_open: true,
+        registered_mailboxes: 3,
+        max_mailboxes: 250,
     };
 
     #[test]
@@ -213,6 +300,9 @@ mod tests {
             updated_unix_secs: 0,
             listen_addresses: 0,
             store_writable: false,
+            admission_open: false,
+            registered_mailboxes: 0,
+            max_mailboxes: 0,
         };
         assert_eq!(NodeStatus::parse(&down.render()), Ok(down));
     }
@@ -223,6 +313,9 @@ mod tests {
             updated_unix_secs: u64::MAX,
             listen_addresses: u32::MAX,
             store_writable: false,
+            admission_open: true,
+            registered_mailboxes: u64::MAX,
+            max_mailboxes: u64::MAX,
         };
         let text = widest.render();
         assert!(text.len() as u64 <= MAX_STATUS_BYTES / 4, "{}", text.len());
@@ -245,6 +338,15 @@ mod tests {
             parse_err(text),
             StatusParseError::MissingKey { key: KEY_STORE }
         );
+        for key in [KEY_ADMISSION, KEY_REGISTERED, KEY_MAX_MAILBOXES] {
+            let without = GOOD
+                .render()
+                .lines()
+                .filter(|line| !line.starts_with(key))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert_eq!(parse_err(&without), StatusParseError::MissingKey { key });
+        }
         assert_eq!(
             parse_err(HEADER),
             StatusParseError::MissingKey { key: KEY_UPDATED }
@@ -256,19 +358,19 @@ mod tests {
         let body = GOOD.render();
         assert_eq!(
             parse_err(&format!("{body}extra=1\n")),
-            StatusParseError::UnknownKey { line: 5 }
+            StatusParseError::UnknownKey { line: 8 }
         );
         assert_eq!(
             parse_err(&format!("{body}listen_addresses=3\n")),
-            StatusParseError::DuplicateKey { line: 5 }
+            StatusParseError::DuplicateKey { line: 8 }
         );
         assert_eq!(
             parse_err(&format!("{body}no equals sign\n")),
-            StatusParseError::MalformedLine { line: 5 }
+            StatusParseError::MalformedLine { line: 8 }
         );
         assert_eq!(
             parse_err(&format!("{body}\n")),
-            StatusParseError::MalformedLine { line: 5 }
+            StatusParseError::MalformedLine { line: 8 }
         );
     }
 
@@ -316,6 +418,38 @@ mod tests {
                 "store_writable={value:?}"
             );
         }
+    }
+
+    #[test]
+    fn admission_must_be_open_or_closed_and_agree_with_the_quota() {
+        let with = |from: &str, to: &str| GOOD.render().replace(from, to);
+        for value in ["", "Open", "OPEN", "true", "1", "open "] {
+            assert_eq!(
+                parse_err(&with("admission=open", &format!("admission={value}"))),
+                StatusParseError::InvalidValue { line: 5 },
+                "admission={value:?}"
+            );
+        }
+        // Open with a zero quota, and closed with a quota, are both refused.
+        assert_eq!(
+            parse_err(&with("max_mailboxes=250", "max_mailboxes=0")),
+            StatusParseError::InconsistentAdmission
+        );
+        assert_eq!(
+            parse_err(&with("admission=open", "admission=closed")),
+            StatusParseError::InconsistentAdmission
+        );
+    }
+
+    #[test]
+    fn the_summary_shows_admission_and_registered_over_max() {
+        assert_eq!(GOOD.admission_summary(), "admission=open mailboxes=3/250");
+        let closed = NodeStatus {
+            admission_open: false,
+            max_mailboxes: 0,
+            ..GOOD
+        };
+        assert_eq!(closed.admission_summary(), "admission=closed mailboxes=3");
     }
 
     #[test]

@@ -74,6 +74,14 @@ pub trait MailboxRegistry: Send + Sync {
     /// [`StoreError`] when the backend fails or holds a key that is not in
     /// canonical form (a corrupt database must not read as "no key").
     fn read_key(&self, mailbox_id: &MailboxId) -> Result<Option<DeviceAuthPublicKey>, StoreError>;
+
+    /// How many mailboxes are registered. It is the number the quota of
+    /// [`MailboxRegistry::register_within_quota`] compares against, so the node
+    /// status can report `registered/max` (PS-151).
+    ///
+    /// # Errors
+    /// [`StoreError`] when the backend fails.
+    fn mailbox_count(&self) -> Result<u64, StoreError>;
 }
 
 /// Decides what registering `key` means given the key already stored.
@@ -140,6 +148,11 @@ impl MailboxRegistry for MemoryMailboxRegistry {
         let keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(keys.get(mailbox_id).copied())
     }
+
+    fn mailbox_count(&self) -> Result<u64, StoreError> {
+        let keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(keys.len() as u64)
+    }
 }
 
 #[cfg(test)]
@@ -155,10 +168,12 @@ pub(crate) mod tests {
         let other = DeviceAuthKey::generate().unwrap().public_key().unwrap();
 
         assert_eq!(registry.read_key(&mailbox).unwrap(), None);
+        assert_eq!(registry.mailbox_count().unwrap(), 0);
         assert_eq!(
             registry.register(&mailbox, &key).unwrap(),
             RegisterOutcome::Registered
         );
+        assert_eq!(registry.mailbox_count().unwrap(), 1);
         assert_eq!(registry.read_key(&mailbox).unwrap(), Some(key));
         // Registering the same key again is harmless.
         assert_eq!(
@@ -178,6 +193,8 @@ pub(crate) mod tests {
             registry.register(&second, &other).unwrap(),
             RegisterOutcome::Registered
         );
+        // Repeats and conflicts do not add mailboxes.
+        assert_eq!(registry.mailbox_count().unwrap(), 2);
     }
 
     /// The quota contract every adapter must meet.

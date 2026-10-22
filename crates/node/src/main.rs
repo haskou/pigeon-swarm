@@ -89,9 +89,9 @@ fn run_health(config: &Config) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let now = unix_now(&SystemClock);
-    match health::check(&config.data_dir, now, config.status_max_age_secs) {
-        Ok(()) => {
-            println!("healthy");
+    match health::check_report(&config.data_dir, now, config.status_max_age_secs) {
+        Ok(status) => {
+            println!("healthy {}", status.admission_summary());
             ExitCode::SUCCESS
         }
         Err(reason) => {
@@ -114,6 +114,8 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let publisher = StatusPublisher::new(
         config.data_dir.clone(),
         store.clone(),
+        store.clone(),
+        config.admission_policy(),
         config.status_interval(),
         Arc::new(SystemClock),
     );

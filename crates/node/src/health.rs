@@ -84,6 +84,19 @@ pub fn judge(status: &NodeStatus, now_unix_secs: u64, max_age_secs: u64) -> Resu
 /// # Errors
 /// [`Unhealthy`], with the reason, for any way the node can fail the check.
 pub fn check(data_dir: &Path, now_unix_secs: u64, max_age_secs: u64) -> Result<(), Unhealthy> {
+    check_report(data_dir, now_unix_secs, max_age_secs).map(|_| ())
+}
+
+/// Like [`check`], and hands back the healthy status so the caller can show
+/// its admission and mailbox counts (PS-151).
+///
+/// # Errors
+/// [`Unhealthy`], with the reason, for any way the node can fail the check.
+pub fn check_report(
+    data_dir: &Path,
+    now_unix_secs: u64,
+    max_age_secs: u64,
+) -> Result<NodeStatus, Unhealthy> {
     let text = match read_status(data_dir) {
         Ok(StatusRead::Text(text)) => text,
         Ok(StatusRead::Invalid) => return Err(Unhealthy::StatusInvalid),
@@ -91,7 +104,8 @@ pub fn check(data_dir: &Path, now_unix_secs: u64, max_age_secs: u64) -> Result<(
         Err(err) => return Err(Unhealthy::StatusUnreadable(err.kind())),
     };
     let status = NodeStatus::parse(&text).map_err(Unhealthy::StatusMalformed)?;
-    judge(&status, now_unix_secs, max_age_secs)
+    judge(&status, now_unix_secs, max_age_secs)?;
+    Ok(status)
 }
 
 #[cfg(test)]
@@ -111,6 +125,9 @@ mod tests {
         updated_unix_secs: NOW - 3,
         listen_addresses: 2,
         store_writable: true,
+        admission_open: true,
+        registered_mailboxes: 3,
+        max_mailboxes: 250,
     };
 
     #[test]
@@ -176,6 +193,9 @@ mod tests {
             updated_unix_secs: 0,
             listen_addresses: 0,
             store_writable: false,
+            admission_open: false,
+            registered_mailboxes: 0,
+            max_mailboxes: 0,
         };
         assert!(matches!(
             judge(&status, NOW, MAX_AGE),
@@ -193,6 +213,21 @@ mod tests {
     fn check_passes_for_a_published_healthy_status() {
         let dir = data_dir_with(&HEALTHY);
         assert_eq!(check(dir.path(), NOW, MAX_AGE), Ok(()));
+    }
+
+    #[test]
+    fn check_report_hands_back_the_admission_and_counts() {
+        let dir = data_dir_with(&HEALTHY);
+        let status = check_report(dir.path(), NOW, MAX_AGE).unwrap();
+        assert_eq!(status, HEALTHY);
+        assert_eq!(status.admission_summary(), "admission=open mailboxes=3/250");
+        assert_eq!(
+            check_report(dir.path(), NOW + 100, MAX_AGE),
+            Err(Unhealthy::Stale {
+                age_secs: 103,
+                max_age_secs: MAX_AGE
+            })
+        );
     }
 
     #[test]

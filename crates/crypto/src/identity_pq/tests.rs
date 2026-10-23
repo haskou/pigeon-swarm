@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! ML-DSA-65 against the NIST ACVP vectors and OpenSSL (ADR 0012 section 2.8
+//! condition 8), the one-shot randomness (condition 4), the length checks
+//! (condition 5) and the zeroize features (condition 3).
+//!
+//! The ACVP sigGen cases carry an expanded 4 032-byte secret key and no seed;
+//! building a signer from it needs `ExpandedSigningKey::from_expanded`, which
+//! condition 6 forbids in every target of this crate (`clippy.toml`, no
+//! suppression). So the hedged sigGen group is run through the verifier here,
+//! and the signing path with a given `rnd` is checked against OpenSSL's
+//! hedged signatures with a fixed `test-entropy` (`openssl_frozen.txt`).
+
+use super::*;
+use crate::seed::Seed;
+
+const KEYGEN: &str = include_str!("../../tests/vectors/ml_dsa_65/acvp_keygen.txt");
+const SIGVER: &str = include_str!("../../tests/vectors/ml_dsa_65/acvp_sigver.txt");
+const SIGGEN: &str = include_str!("../../tests/vectors/ml_dsa_65/acvp_siggen_hedged.txt");
+const FROZEN: &str = include_str!("../../tests/vectors/ml_dsa_65/openssl_frozen.txt");
+
+fn unhex(text: &str) -> Vec<u8> {
+    if text == "-" {
+        return Vec::new();
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hex"))
+        .collect()
+}
+
+fn rows(file: &str, fields: usize) -> Vec<Vec<&str>> {
+    let rows: Vec<Vec<&str>> = file.lines().map(|line| line.split(' ').collect()).collect();
+    assert!(!rows.is_empty(), "empty vector file");
+    for row in &rows {
+        assert_eq!(row.len(), fields, "row {}", row[0]);
+    }
+    rows
+}
+
+fn frozen(key: &str) -> Vec<u8> {
+    let prefix = format!("{key} = ");
+    let mut found = FROZEN.lines().filter_map(|line| line.strip_prefix(&prefix));
+    let value = found.next().unwrap_or_else(|| panic!("no row {key}"));
+    assert!(found.next().is_none(), "row {key} twice");
+    unhex(value)
+}
+
+/// The record domains of the frozen signatures, read from the vector file
+/// (the domains are registered strings defined by the record card, not here).
+fn frozen_domains() -> Vec<String> {
+    let domains: Vec<String> = FROZEN
+        .lines()
+        .filter_map(|line| line.strip_prefix("sig."))
+        .map(|rest| rest.split(" = ").next().expect("key").to_owned())
+        .collect();
+    assert_eq!(
+        domains.len(),
+        4,
+        "one frozen signature per dual-signed domain"
+    );
+    domains
+}
+
+fn kat_seed() -> Seed {
+    Seed::from_provisioning(b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr")
+        .expect("canonical")
+}
+
+#[test]
+fn every_acvp_keygen_case_gives_the_expected_public_key() {
+    let cases = rows(KEYGEN, 3);
+    assert_eq!(cases.len(), 25);
+    for case in cases {
+        let xi: [u8; 32] = unhex(case[1]).try_into().expect("32-byte seed");
+        let public_key = IdentityPqKey::from_xi(xi).public_key().expect("key");
+        assert_eq!(
+            public_key.as_bytes().as_slice(),
+            unhex(case[2]),
+            "tcId {}",
+            case[0]
+        );
+    }
+}
+
+#[test]
+fn every_acvp_sigver_case_of_the_external_pure_group_is_judged_as_expected() {
+    let cases = rows(SIGVER, 6);
+    assert_eq!(cases.len(), 15);
+    for case in cases {
+        let key = IdentityPqPublicKey::from_bytes(&unhex(case[2])).expect("1952 bytes");
+        let verdict = verify(&key, &unhex(case[3]), &unhex(case[4]), &unhex(case[5]));
+        assert_eq!(verdict, case[1] == "1", "tcId {}", case[0]);
+    }
+}
+
+#[test]
+fn every_acvp_siggen_hedged_signature_verifies_and_a_changed_one_does_not() {
+    let cases = rows(SIGGEN, 6);
+    assert_eq!(cases.len(), 15);
+    for case in cases {
+        let key = IdentityPqPublicKey::from_bytes(&unhex(case[1])).expect("1952 bytes");
+        let (message, context, signature) = (unhex(case[2]), unhex(case[3]), unhex(case[5]));
+        assert_eq!(unhex(case[4]).len(), 32, "tcId {}: rnd", case[0]);
+        assert!(
+            verify(&key, &message, &context, &signature),
+            "tcId {}",
+            case[0]
+        );
+        let mut changed = signature.clone();
+        changed[100] ^= 0x01;
+        assert!(
+            !verify(&key, &message, &context, &changed),
+            "tcId {}",
+            case[0]
+        );
+    }
+}
+
+/// ADR 0012 PQ-13 criterion 1: the key derived under `pigeon.identity-pq.v1`
+/// equals OpenSSL's key from the same ξ (ξ itself computed by `openssl kdf`).
+#[test]
+fn the_identity_pq_key_from_the_seed_matches_openssl() {
+    let key = kat_seed().identity_pq().expect("derive");
+    assert_eq!(key.0.expose().as_slice(), frozen("xi"));
+    assert_eq!(
+        key.public_key().expect("key").as_bytes().as_slice(),
+        frozen("pk")
+    );
+}
+
+/// Condition 8: one frozen hedged signature per domain, made by OpenSSL with
+/// the same `rnd`; our `sign_randomized` through the one-shot block gives the
+/// same bytes, and each verifies only under its own domain as context.
+#[test]
+fn the_signing_path_matches_openssl_for_every_record_domain() {
+    let key = kat_seed().identity_pq().expect("derive");
+    let public_key = key.public_key().expect("key");
+    let rnd: [u8; 32] = frozen("rnd").try_into().expect("32 bytes");
+    let fields = frozen("fields");
+    let domains = frozen_domains();
+    for domain in &domains {
+        let message = [domain.as_bytes(), &fields].concat();
+        let signature = key
+            .sign_with(&message, domain.as_bytes(), OneShotBlock::given(rnd))
+            .expect("sign");
+        assert_eq!(
+            signature.as_slice(),
+            frozen(&format!("sig.{domain}")),
+            "{domain}"
+        );
+        for other in &domains {
+            assert_eq!(
+                verify(
+                    &public_key,
+                    &message,
+                    other.as_bytes(),
+                    signature.as_slice()
+                ),
+                other == domain,
+                "{domain} under {other}"
+            );
+        }
+        assert!(
+            !verify(&public_key, &message, b"", signature.as_slice()),
+            "empty context"
+        );
+    }
+}
+
+#[test]
+fn fresh_signatures_differ_and_verify() {
+    let key = kat_seed().identity_pq().expect("derive");
+    let public_key = key.public_key().expect("key");
+    let first = key.sign(b"message", b"context").expect("sign");
+    let second = key.sign(b"message", b"context").expect("sign");
+    assert_ne!(first, second, "rnd is fresh per signature");
+    assert!(verify(
+        &public_key,
+        b"message",
+        b"context",
+        first.as_slice()
+    ));
+    assert!(verify(
+        &public_key,
+        b"message",
+        b"context",
+        second.as_slice()
+    ));
+}
+
+/// Condition 4: the one-shot block refuses integer requests and wrong sizes.
+#[test]
+fn the_one_shot_block_refuses_integer_requests_and_wrong_sizes() {
+    let mut block = OneShotBlock::given([7; 32]);
+    assert_eq!(block.try_next_u32(), Err(OneShotRefused));
+    assert_eq!(block.try_next_u64(), Err(OneShotRefused));
+    let mut short = [0_u8; 16];
+    assert_eq!(block.try_fill_bytes(&mut short), Err(OneShotRefused));
+}
+
+/// Condition 4: exactly one 32-byte block, then nothing.
+#[test]
+fn the_one_shot_block_serves_one_32_byte_request() {
+    let mut block = OneShotBlock::given([7; 32]);
+    let mut out = [0_u8; 32];
+    assert_eq!(block.try_fill_bytes(&mut out), Ok(()));
+    assert_eq!(out, [7; 32]);
+    assert_eq!(
+        block.try_fill_bytes(&mut out),
+        Err(OneShotRefused),
+        "used up"
+    );
+}
+
+#[test]
+fn a_signer_without_randomness_fails_cleanly() {
+    let key = kat_seed().identity_pq().expect("derive");
+    assert_eq!(
+        key.sign_with(b"m", b"c", OneShotBlock(None)).err(),
+        Some(CryptoError::Internal)
+    );
+}
+
+#[test]
+fn a_context_over_255_bytes_is_refused_on_both_sides() {
+    let key = kat_seed().identity_pq().expect("derive");
+    let long = [b'a'; 256];
+    assert_eq!(
+        key.sign(b"m", &long).err(),
+        Some(CryptoError::InvalidDomain)
+    );
+    let public_key = key.public_key().expect("key");
+    let signature = key.sign(b"m", &long[..255]).expect("255 is the limit");
+    assert!(verify(
+        &public_key,
+        b"m",
+        &long[..255],
+        signature.as_slice()
+    ));
+    assert!(!verify(&public_key, b"m", &long, signature.as_slice()));
+}
+
+/// Condition 5: a signature of the wrong length is `false`, never a panic.
+#[test]
+fn signatures_of_the_wrong_length_or_all_one_value_are_refused() {
+    let key = kat_seed().identity_pq().expect("derive");
+    let public_key = key.public_key().expect("key");
+    let signature = key.sign(b"m", b"c").expect("sign");
+    for bad in [
+        Vec::new(),
+        signature[..PQ_SIGNATURE_LEN - 1].to_vec(),
+        [signature.as_slice(), &[0]].concat(),
+        vec![0xff; PQ_SIGNATURE_LEN],
+        vec![0x00; PQ_SIGNATURE_LEN],
+    ] {
+        assert!(
+            !verify(&public_key, b"m", b"c", &bad),
+            "{} bytes",
+            bad.len()
+        );
+    }
+}
+
+#[test]
+fn a_garbage_hint_section_is_refused() {
+    let key = kat_seed().identity_pq().expect("derive");
+    let public_key = key.public_key().expect("key");
+    let mut garbage_hint = key.sign(b"m", b"c").expect("sign").to_vec();
+    for byte in garbage_hint.iter_mut().skip(PQ_SIGNATURE_LEN - 61) {
+        *byte = 0xff;
+    }
+    assert!(!verify(&public_key, b"m", b"c", &garbage_hint));
+}
+
+#[test]
+fn keys_of_the_wrong_length_are_refused() {
+    for bad_key in [0, 1951, 1953] {
+        assert!(
+            IdentityPqPublicKey::from_bytes(&vec![1; bad_key]).is_err(),
+            "{bad_key}"
+        );
+    }
+}
+
+#[test]
+fn an_all_ff_key_decodes_but_verifies_nothing() {
+    let key = kat_seed().identity_pq().expect("derive");
+    let signature = key.sign(b"m", b"c").expect("sign");
+    let all_ff = IdentityPqPublicKey::from_bytes(&[0xff; PQ_PUBLIC_KEY_LEN]).expect("length");
+    assert!(!verify(&all_ff, b"m", b"c", signature.as_slice()));
+}
+
+/// Condition 3: the wrapper's marker is bound to its field type, and the
+/// `zeroize` features of `ml-dsa` and `shake` are on: these `ZeroizeOnDrop`
+/// impls exist only under the same `cfg(feature = "zeroize")` as the wiping
+/// `Drop` bodies (read in `ml-dsa` 0.1.1 `signing.rs` and `shake` 0.1.0
+/// `src/lib.rs`; the pin-bump line of ADR 0001 section 2.8 re-reads them).
+#[test]
+fn the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on() {
+    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    const _: fn(IdentityPqKey) -> Secret<[u8; XI_LEN]> = |key| key.0;
+    assert_zeroize_on_drop::<Secret<[u8; XI_LEN]>>();
+    assert_zeroize_on_drop::<IdentityPqKey>();
+    assert_zeroize_on_drop::<ml_dsa::SigningKey<MlDsa65>>();
+    assert_zeroize_on_drop::<ml_dsa::ExpandedSigningKey<MlDsa65>>();
+    assert_zeroize_on_drop::<shake::Shake256>();
+    assert_eq!(size_of::<IdentityPqKey>(), size_of::<usize>());
+}

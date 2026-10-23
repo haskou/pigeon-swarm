@@ -20,6 +20,12 @@ const WRAPPED: &[(&str, &str)] = &[
     ("rand_xorshift", "proptest"),
 ];
 
+/// `[[bans.deny]]` entries of the root `deny.toml` that are not about
+/// generators, each tested by its own file: `libcrux-ml-dsa`, the second
+/// ML-DSA implementation (ADR 0012 section 2.8 condition 2,
+/// `tests/deny_ml_dsa_bans.rs`).
+const NOT_RNG_BANS: &[&str] = &["libcrux-ml-dsa"];
+
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -60,7 +66,10 @@ fn both_policies_ban_every_listed_rng_package() {
                 path.display()
             );
         }
-        for name in &banned {
+        for name in banned
+            .iter()
+            .filter(|name| !NOT_RNG_BANS.contains(&name.as_str()))
+        {
             assert!(
                 BANNED_RNG_PACKAGES.contains(&name.as_str()),
                 "{} bans `{name}`, which BANNED_RNG_PACKAGES (src/rules.rs) does not list",

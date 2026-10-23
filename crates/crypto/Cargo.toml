@@ -35,6 +35,10 @@ required-features = ["lint-negative-controls"]
 name = "forbidden_argon2_types"
 required-features = ["lint-negative-controls"]
 
+[[example]]
+name = "forbidden_ml_dsa_calls"
+required-features = ["lint-negative-controls"]
+
 [dependencies]
 # Argon2id of the password KDF, `zeroize` only (ADR 0002 section 2.1); only the
 # `kdf` module may name its types (`clippy.toml`, PS-021).
@@ -58,10 +62,15 @@ hmac = { workspace = true }
 # `AccountEntropyPool::generate` only, inside `Seed::generate` (ADR 0001 section 2.6).
 libsignal-account-keys = { workspace = true }
 libsignal-protocol = { workspace = true }
+# ML-DSA-65 of the hybrid identity signatures (ADR 0012 section 2.8, PS-265).
+ml-dsa = { workspace = true }
 # Owner of the `Clock` trait that `clock` re-exports (ADR 0004 section 4).
 pigeon-platform = { workspace = true }
 rand09 = { workspace = true }
 sha2 = { workspace = true }
+# Only to switch on `zeroize` for the SHAKE state inside `ml-dsa` (ADR 0012
+# section 2.8 condition 1); crypto never calls it directly.
+shake = { workspace = true }
 # AES-256-GCM of the root-key wrap (spec section 3.3), libsignal's own
 # implementation at the pinned commit (PS-021).
 signal-crypto = { workspace = true }
@@ -82,7 +91,7 @@ proptest = { version = "1.7", default-features = false, features = ["std"] }
 quote = "1.0.40"
 serde = { workspace = true }
 serde_json = { workspace = true }
-syn = { version = "2.0.98", features = ["full"] }
+syn = { version = "2.0.98", features = ["full", "visit"] }
 tempfile = { workspace = true }
 # Reads `Cargo.toml` and `clippy.toml` in `tests/clippy_disallowed.rs` (PS-021);
 # the version already in the lockfile through `trybuild`.

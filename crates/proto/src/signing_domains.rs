@@ -78,6 +78,8 @@ const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
 /// written only in `crates/crypto/tests/factor_vectors.rs`.
 const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.identity.v1", Kind::HkdfInfo),
+    // ADR 0012 section 2.8 (PS-265): the ML-DSA-65 identity key seed.
+    (b"pigeon.identity-pq.v1", Kind::HkdfInfo),
     (b"pigeon.history.v1", Kind::HkdfInfo),
     (b"pigeon.account-id.v1", Kind::HashPrefix),
     (b"pigeon.handle-index-key.v1", Kind::HashPrefix),

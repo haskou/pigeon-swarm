@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Dual identity signatures: `XEdDSA` and ML-DSA-65 over the same bytes (ADR
+//! 0012 section 2.8, user decision Q7 of 2026-10-23; card PS-265).
+//!
+//! The records `IdentityDoc`, `DeviceList`, `Profile` (and later the
+//! governance operations) carry both signatures and a verifier requires both:
+//!
+//! ```text
+//! message   = domain || fields          the same bytes for both signatures
+//! classical = `XEdDSA`(identity key, message)                    64 bytes (libsignal)
+//! pq        = ML-DSA-65.Sign(ξ, message, context = domain)     3 309 bytes (FIPS 204)
+//! ```
+//!
+//! The domain is the record's registered signing domain (ADR 0011 section 2.2)
+//! and doubles as the FIPS 204 context string; the record card (PS-020) owns
+//! the domain constants and the `fields` encoding. A record with one signature,
+//! a malformed second one, swapped fields, a wrong domain or a PQ key other
+//! than the pinned one is refused. Lengths are checked before any decode, and
+//! nothing here panics on network input.
+
+use libsignal_protocol::PrivateKey;
+
+use crate::error::CryptoError;
+use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::identity_pq::{self, IdentityPqKey, IdentityPqPublicKey, PQ_SIGNATURE_LEN};
+use crate::random::AbortingRng;
+
+/// Length of an `XEdDSA` signature.
+pub const CLASSICAL_SIGNATURE_LEN: usize = 64;
+
+/// The two signatures of a dual-signed record. Not secret.
+///
+/// Built only by [`dual_sign`] or, for received records, by
+/// [`DualSignature::from_parts`], which checks both lengths: a missing or
+/// truncated second signature cannot be represented.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DualSignature {
+    classical: [u8; CLASSICAL_SIGNATURE_LEN],
+    post_quantum: Box<[u8; PQ_SIGNATURE_LEN]>,
+}
+
+impl DualSignature {
+    /// The two signature fields of a received record.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::InvalidSignature`] unless `classical` is exactly 64
+    /// bytes and `post_quantum` exactly 3 309 bytes (so an empty, missing or
+    /// swapped field is refused before any decode).
+    pub fn from_parts(classical: &[u8], post_quantum: &[u8]) -> Result<Self, CryptoError> {
+        let classical: [u8; CLASSICAL_SIGNATURE_LEN] = classical
+            .try_into()
+            .map_err(|_| CryptoError::InvalidSignature)?;
+        let post_quantum: [u8; PQ_SIGNATURE_LEN] = post_quantum
+            .try_into()
+            .map_err(|_| CryptoError::InvalidSignature)?;
+        Ok(Self {
+            classical,
+            post_quantum: Box::new(post_quantum),
+        })
+    }
+
+    /// The `XEdDSA` signature field.
+    #[must_use]
+    pub const fn classical(&self) -> &[u8; CLASSICAL_SIGNATURE_LEN] {
+        &self.classical
+    }
+
+    /// The ML-DSA-65 signature field.
+    #[must_use]
+    pub fn post_quantum(&self) -> &[u8; PQ_SIGNATURE_LEN] {
+        &self.post_quantum
+    }
+}
+
+/// Signs `domain || fields` with the identity key (`XEdDSA`) and with the
+/// ML-DSA-65 key (`domain` as the context).
+///
+/// # Errors
+///
+/// [`CryptoError::InvalidDomain`] for a domain that is empty, longer than 255
+/// bytes or not graphic ASCII (no space, no control byte);
+/// [`CryptoError::Internal`] if a library refuses
+/// to sign. A generator failure aborts the process (ADR 0013 section 3.6).
+pub fn dual_sign(
+    identity: &IdentityPrivateKey,
+    identity_pq: &IdentityPqKey,
+    domain: &[u8],
+    fields: &[u8],
+) -> Result<DualSignature, CryptoError> {
+    check_domain(domain)?;
+    let message = [domain, fields].concat();
+    let classical_key = classical_private_key(identity)?;
+    let classical = classical_key
+        .calculate_signature(&message, &mut AbortingRng)
+        .map_err(|_| CryptoError::Internal)?;
+    let classical: [u8; CLASSICAL_SIGNATURE_LEN] = (&*classical)
+        .try_into()
+        .map_err(|_| CryptoError::Internal)?;
+    let post_quantum = identity_pq.sign(&message, domain)?;
+    Ok(DualSignature {
+        classical,
+        post_quantum,
+    })
+}
+
+/// Verifies both signatures of a record; both must hold.
+///
+/// `identity_pq` must come from a trusted place: the PQ key field inside the
+/// dual-signed `IdentityDoc` fields (so the classical identity signature
+/// covers it), or the key pinned for the account. Never a key taken from an
+/// unsigned field or from the record being verified: then anyone's ML-DSA key
+/// and signature would pass next to a valid classical signature (test
+/// `dual_signature::tests::a_pq_key_taken_from_outside_the_signed_fields_proves_nothing`).
+///
+/// `pinned_pq` is the PQ key this verifier saw earlier for the account, if
+/// any: a different `identity_pq` is refused before any signature work (a
+/// pinned PQ key is never replaced, ADR 0012 section 2.8; a new key needs a new
+/// label and a new record format).
+///
+/// # Errors
+///
+/// [`CryptoError::PinnedKeyChanged`] for a PQ key other than the pinned one;
+/// [`CryptoError::InvalidDomain`] for a malformed domain;
+/// [`CryptoError::InvalidSignature`] if either signature does not verify.
+pub fn dual_verify(
+    identity: &IdentityPublicKey,
+    identity_pq: &IdentityPqPublicKey,
+    pinned_pq: Option<&IdentityPqPublicKey>,
+    domain: &[u8],
+    fields: &[u8],
+    signature: &DualSignature,
+) -> Result<(), CryptoError> {
+    if pinned_pq.is_some_and(|pinned| pinned != identity_pq) {
+        return Err(CryptoError::PinnedKeyChanged);
+    }
+    check_domain(domain)?;
+    let message = [domain, fields].concat();
+    let classical_key = identity
+        .to_libsignal()
+        .map_err(|_| CryptoError::InvalidSignature)?;
+    // Both are always computed, so the time does not tell which one failed.
+    let classical_ok = classical_key.verify_signature(&message, &signature.classical);
+    let post_quantum_ok = identity_pq::verify(
+        identity_pq,
+        &message,
+        domain,
+        signature.post_quantum.as_slice(),
+    );
+    if classical_ok && post_quantum_ok {
+        Ok(())
+    } else {
+        Err(CryptoError::InvalidSignature)
+    }
+}
+
+/// A domain is 1 to 255 bytes (the FIPS 204 context limit) of graphic ASCII
+/// (`!` to `~`: no space, no control byte).
+/// Which domains exist is the registry's business (ADR 0001 section 2.3 [A4],
+/// ADR 0011); this only keeps the context string well formed.
+fn check_domain(domain: &[u8]) -> Result<(), CryptoError> {
+    let well_formed = !domain.is_empty()
+        && domain.len() <= identity_pq::MAX_CONTEXT_LEN
+        && domain.iter().all(u8::is_ascii_graphic);
+    if well_formed {
+        Ok(())
+    } else {
+        Err(CryptoError::InvalidDomain)
+    }
+}
+
+/// The identity key as libsignal's `PrivateKey`, for one signature.
+fn classical_private_key(identity: &IdentityPrivateKey) -> Result<PrivateKey, CryptoError> {
+    Ok(*identity.libsignal_pair()?.private_key())
+}
+
+#[cfg(test)]
+mod tests;

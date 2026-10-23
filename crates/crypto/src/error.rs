@@ -106,9 +106,19 @@ pub enum CryptoError {
     /// A plaintext or ciphertext past the size limit; nothing was processed.
     #[error("the message is larger than the allowed size")]
     MessageTooLarge,
-    /// An `XEdDSA` signature failed verification or has the wrong length.
+    /// An `XEdDSA` or ML-DSA-65 signature failed verification or has the
+    /// wrong length, or an ML-DSA-65 public key has the wrong length
+    /// (`IdentityPqPublicKey::from_bytes`: a key that cannot have signed).
     #[error("the signature is not valid")]
     InvalidSignature,
+    /// A signing domain (also the ML-DSA context) that is empty, longer than
+    /// 255 bytes or not graphic ASCII, no space (ADR 0012 section 2.8).
+    #[error("the signing domain is malformed")]
+    InvalidDomain,
+    /// The ML-DSA-65 identity key differs from the one pinned for this
+    /// account; a pinned key is never replaced (ADR 0012 section 2.8).
+    #[error("the post-quantum identity key changed for a pinned account")]
+    PinnedKeyChanged,
     /// The injected clock reports a time before the Unix epoch.
     #[error("the clock is before the Unix epoch")]
     ClockBeforeEpoch,

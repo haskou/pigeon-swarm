@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `IdentityPqKey` in the current scope
+ --> tests/ui/fail/identity_pq_key_default.rs:6:24
+  |
+6 |         IdentityPqKey::default()
+  |                        ^^^^^^^ associated function or constant not found in `IdentityPqKey`

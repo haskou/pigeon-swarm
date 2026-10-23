@@ -123,6 +123,26 @@ crate = "rand_xoshiro"
 [[bans.deny]]
 crate = "rand_isaac"
 
+# ADR 0012 section 2.8, decision D-SIG, condition 2 (PS-264, PS-265): the one
+# ML-DSA implementation is RustCrypto `ml-dsa` =0.1.1 with `alloc`,
+# `rand_core` and `zeroize` only. `getrandom` would add an OS draw outside the
+# ADR 0013 section 3.6 path, `pkcs8` an encoding we do not use, and `default`
+# turns both on. The card that brings `openmls_rust_crypto` (which asks for the
+# defaults) into this lock relaxes this ban in the same change (PS-267 or
+# PS-241). Negative controls: tools/guards/tests/deny_ml_dsa_bans.rs.
+# This bans ml-dsa's own features only: crypto-common's `getrandom` is already on
+# through libsignal-protocol -> aes-gcm-siv -> aead (review SL-R-PS242), so the
+# `crypto_common::Generate::{generate, try_generate}` entries of
+# crates/crypto/clippy.toml carry the "no OS draw outside ADR 0013" rule.
+[[bans.features]]
+crate = "ml-dsa"
+deny = ["default", "getrandom", "pkcs8"]
+
+# The second ML-DSA implementation stays out (it would bring six duplicate
+# libcrux crates; an M6 card that needs it revisits this).
+[[bans.deny]]
+crate = "libcrux-ml-dsa"
+
 # Old RustCrypto generation (digest 0.10, cipher 0.4, curve25519-dalek 4).
 # Reached only through `snow` 0.10.0, which libp2p-noise (via libp2p) uses;
 # libsignal, libp2p-identity and pigeon-crypto are on the newer generation.

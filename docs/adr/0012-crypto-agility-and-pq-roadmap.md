@@ -583,7 +583,11 @@ rejected alternative (7, item 10).
      ["zeroize"] }`, the second only to turn on the wiping of the SHAKE state (feature unification, as `hmac` is used for
      `hkdf`). Never the `getrandom` feature (it adds `crypto_common::Generate::generate` and `try_generate`, an OS draw
      through `getrandom::SysRng` outside ADR 0013 §3.6; both are `#[cfg(feature = "getrandom")]` in `crypto-common`
-     0.2.2 `src/generate.rs`) and never `pkcs8`. The lock must keep `ctutils` ≥ 0.4.4 (RUSTSEC-2026-0385) and `cmov` ≥ 0.5.4 (GHSA-3rjw-m598-pq24), which
+     0.2.2 `src/generate.rs`) and never `pkcs8`. **[PS-265, review SL-R-PS242]** In our graph `crypto-common`'s
+     `getrandom` feature is already on, independently of `ml-dsa`'s features: `libsignal-protocol` → `aes-gcm-siv`
+     (default features) → `aead` `getrandom` → `crypto-common` `getrandom` (`cargo tree -e features -i
+     crypto-common@0.2.2`). With `ml-dsa`'s `rand_core` (which re-exports `Generate`), `generate` and `try_generate`
+     are therefore reachable in `pigeon-crypto` today; condition 6 now lists them. The lock must keep `ctutils` ≥ 0.4.4 (RUSTSEC-2026-0385) and `cmov` ≥ 0.5.4 (GHSA-3rjw-m598-pq24), which
      it already has (0.4.4 and 0.5.4); `keccak` is not in the root lock today and arrives with this dependency at 0.2.2,
      above the 0.1.6 that fixed RUSTSEC-2026-0012. **Track A conflict:** `openmls_rust_crypto` 0.6.0 depends on
      `ml-dsa` 0.1.0 with its default features (`alloc`, `getrandom`, `pkcs8`). When it enters the root lock, Cargo
@@ -595,13 +599,12 @@ rejected alternative (7, item 10).
      chosen features `bans ok`; with `getrandom` planted, `error[feature-banned]` and `bans FAILED`. The feature ban
      turns `just deny` red the day `openmls_rust_crypto` enters the root lock (condition 1). The card that brings it
      relaxes the ban in the same change: **PS-267** (spike S9) if the spike puts it in the root lock, otherwise
-     **PS-241** (the Pigeon `OpenMlsProvider`). The rule "no OS draw by `ml-dsa` outside ADR 0013 §3.6" is carried by
-     the feature ban until that change and by `clippy.toml` afterwards: in the same change that relaxes the ban, that
-     card adds `crypto_common::Generate::generate` and `crypto_common::Generate::try_generate` to the `clippy.toml` of
-     `crates/crypto`, each with its negative control (they cannot be listed before: without `getrandom` the paths do
-     not exist, clippy reports them as unreachable, and `tests/clippy_disallowed.rs` refuses `allow-invalid`). The
-     entries of condition 6, among them `try_generate_from_rng` and `generate_from_rng`, stay. That card records the
-     change in this section by amendment.
+     **PS-241** (the Pigeon `OpenMlsProvider`). **[PS-265, review SL-R-PS242]** The feature ban acts on `ml-dsa`'s own
+     `default`, `getrandom` and `pkcs8` features (the first two would add `ml-dsa`'s direct `getrandom` dependency and
+     its `Generate` entry points through `ml-dsa`); it does not, and cannot, keep `crypto-common`'s `getrandom` off,
+     which `aead` turns on (condition 1). The rule "no OS draw by `ml-dsa` outside ADR 0013 §3.6" is therefore carried
+     by the `clippy.toml` entries of condition 6 from PS-265 on, not only after the PS-267 or PS-241 change. The card that relaxes the ban keeps every entry of condition 6 and
+     records its change in this section by amendment.
   3. The wrapper holds only ξ (32 bytes, derived from the seed under `pigeon.identity-pq.v1`) in a zeroizing field. It
      has no `Clone`, `Copy`, `Debug`, `Display`, `Serialize` or bytes getter, with one `trybuild` compile-fail test per
      trait and a zeroize test bound to the field's real type (not a hand-written marker impl). Per use it builds
@@ -654,9 +657,22 @@ rejected alternative (7, item 10).
      - `crypto-common`: `crypto_common::KeyExport::to_bytes` (returns the seed by copy; no gate);
        `crypto_common::Generate::try_generate_from_rng` and `crypto_common::Generate::generate_from_rng` (`rand_core`;
        a draw from a caller RNG, not through condition 4).
-     - Not listed, because they do not exist under the chosen features: `crypto_common::Generate::generate` and
-       `try_generate` (`getrandom`; added with their controls by PS-267 or PS-241, condition 2), and the `pkcs8`
-       encoding traits (`pkcs8`, banned in condition 2).
+     - **[PS-265, security-lead decision SL-R-PS265]** The two `from_seed` controls live in a test target,
+       `crates/crypto/tests/forbidden_ml_dsa_seed_calls.rs`, compiled out without the `lint-negative-controls`
+       feature, because the PS-236 randomness guard refuses the name `from_seed` in every non-test file of
+       `pigeon-crypto` (example roots included) and accepts no allow comment; the guard gets no exemption. Also added:
+       `crypto_common::KeyInit::generate_key` (deprecated, but `allow(deprecated)` would silence its only warning).
+     - **[PS-265, review SL-R-PS242]** `crypto_common::Generate::generate` and `crypto_common::Generate::try_generate`
+       (`getrandom` of `crypto-common`, already on through `aead`, condition 1): listed by PS-265 with their negative
+       control; the source rule of `tests/source_rules.rs` refuses the trait name `Generate` and `try_generate`, and,
+       parsing every file with `syn` (nested modules and blocks, groups and `::` roots included), **every glob import
+       under `ml_dsa`, `crypto_common` and `signature`** and any rename of those three crates (`use … as`, `extern crate
+       … as`; raw identifiers `r#…` included). Known escape classes of that source rule: `use` items produced by
+       macros (card PS-297) and module aliases or re-exports of a guarded crate's modules (`use ml_dsa::common; use
+       common::*;`, card PS-296); for those the `clippy.toml` entries of this condition carry the rule, since they forbid
+       the methods themselves whatever the import.
+     - Not listed, because they do not exist under the chosen features: the `pkcs8` encoding traits (`pkcs8`,
+       banned in condition 2).
   7. ADR 0013 compliance (criterion 8 of PQ-13): a new row in ADR 0013 §3.3, "ML-DSA signing randomness `rnd`, 32
      bytes, drawn by `pigeon-crypto` through the aborting path and handed to `sign_randomized`; OS; hedged by FIPS 204
      itself (ρ″ = H(K ‖ rnd ‖ μ)), as row 15 is by libsignal". The card needs ADR 0013 in its paths.
@@ -664,7 +680,12 @@ rejected alternative (7, item 10).
      group, the hedged external pure sigGen group through the one-shot RNG), committed with their source commit and
      SHA-256; the `pigeon.identity-pq.v1` known-answer vector and one frozen signature per domain checked against
      OpenSSL 3.5 or later (`openssl genpkey -algorithm ML-DSA-65 -pkeyopt hexseed:…`, `openssl pkeyutl -verify -rawin
-     -pkeyopt context-string:…`). `libcrux-ml-dsa` stays an oracle for one-off probes only: as a dev-dependency it would
+     -pkeyopt context-string:…`). **[PS-265, security-lead decision SL-R-PS265]** The hedged sigGen group is checked by verifying its
+     15 ACVP signatures with the pinned verifier (each verifies, a changed byte does not), not by re-signing: the
+     group gives only the expanded secret key, and building a signer from it needs `ExpandedSigningKey::from_expanded`,
+     which condition 6 forbids in every target. The signer is checked byte for byte on its real path
+     (`sign_randomized` with the one-shot block) against OpenSSL 3.6.3 signatures made with a fixed `hextest-entropy`,
+     one per record domain (`crates/crypto/tests/vectors/ml_dsa_65/openssl_frozen.txt`). `libcrux-ml-dsa` stays an oracle for one-off probes only: as a dev-dependency it would
      bring the six duplicates into the lock.
   9. Residual risk, accepted (low): `ml-dsa` 0.1.1 does not wipe some stack intermediates (`rnd` inside
      `sign_randomized`, ρ″ and the mask y inside `raw_sign_mu`, and the copies a move of the expanded key leaves before
@@ -1158,6 +1179,8 @@ depend only on the pinned crates.
 | 2026-10-23 | PS-264 (rework, TD-R-PS264) | 2.8 D-SIG: the Track A feature conflict (`openmls_rust_crypto` 0.6.0 wants `ml-dsa` with default features; PS-267 or PS-241 relaxes the feature ban and the `clippy.toml` disallow then carries the rule) in reason (4) and conditions 1-2; `keccak` arrives with the dependency; the `ShakeReader` bound question in condition 3; a Reproduce block (vector URLs and SHA-256, OpenSSL commands, scratch manifest, `./dev` invocation; the durable reproduction is PS-265 condition 8); condition 10, what PS-265 needs |
 | 2026-10-23 | PS-264 (rework r2, TD-R-PS264) | 2.8 D-SIG condition 6: only paths that exist under the chosen features, checked with their `cfg` gates in `ml-dsa` 0.1.1, `signature` 3.0.0 and `crypto-common` 0.2.2, trait methods by the defining crate's path (`crypto_common::Generate::try_generate_from_rng`, `signature::…`), blanket-impl traits added; `generate` and `try_generate` (`getrandom` only) move to the PS-267/PS-241 change that relaxes the feature ban (conditions 1 and 2) |
 | 2026-10-23 | PS-264 (rework r3, QA) | 2.8 D-SIG "Reproduce": the publicly rerunnable steps before PS-265 (vector hashes, OpenSSL oracle, the graph and `cargo-deny` check as one `./dev` command, run again on 2026-10-23); the scratch-crate probe is kept studio-internal at `internal/spikes/PS264-mldsa-probe/` (source, case cutter, `./dev` command, cleanup; run from a clean copy); the durable public reproduction is PS-265 condition 8 |
+| 2026-10-23 | PS-265 (review SL-R-PS242) | 2.8 D-SIG conditions 1, 2 and 6 corrected: `crypto-common`'s `getrandom` is already unified on in `pigeon-crypto` through `libsignal-protocol` → `aes-gcm-siv` → `aead`, so `Generate::generate` and `try_generate` are reachable now; PS-265 lists them in `clippy.toml` with a negative control and in the source rule; the `ml-dsa` feature ban covers only `ml-dsa`'s own features, and the `clippy.toml` entries carry the rule from PS-265 on |
+| 2026-10-23 | PS-265 (security-lead decisions, SL-R-PS265) | 2.8 D-SIG: condition 8, the hedged sigGen group is verified rather than re-signed (condition 6 forbids `from_expanded`) and the signer is checked byte for byte against OpenSSL `hextest-entropy` on its real path; condition 6, the `from_seed` controls live in a feature-gated test target with no guard exemption, and `crypto_common::KeyInit::generate_key` is listed; condition 2, the stale sentence that the feature ban carries the rule until PS-267 or PS-241 is removed |
 
 ## Appendix A. Probe 1: sizes and times of four OpenMLS suites
 

@@ -17,6 +17,8 @@ mod source_scan;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use syn::ext::IdentExt as _;
+
 use source_scan::seed_generate::{
     compact_paths, enclosing_function, seed_generate_uses, strip_raw_identifiers,
 };
@@ -503,6 +505,15 @@ const OWN_GENERATOR_NAMES: &[&str] = &[
     // Every `getrandom` version and path (`getrandom02::getrandom`,
     // `getrandom03::fill`, `getrandom04::fill`, review SL-R-PS235).
     "getrandom",
+    // `crypto_common::Generate` (re-exported as `ml_dsa::Generate`): its
+    // `generate` and `try_generate` draw from `SysRng` outside the draw path;
+    // they exist here through feature unification (review SL-R-PS242). The
+    // trait has to be in scope to call them, so its name is refused, and
+    // `try_generate` by name; a glob import that would bring it in unnamed is
+    // refused by `import_violations` (GUARDED_IMPORT_CRATES). (`generate`
+    // alone is not refused: it is also the name of our own constructors.)
+    "Generate",
+    "try_generate(",
     "OsRng",
     "SysRng",
     "ThreadRng",
@@ -544,34 +555,97 @@ fn own_generator_lines(source: &str, allow_os_generator: bool) -> Vec<(usize, &'
             }
         }
     }
-    found.extend(imported_generator_functions(&code));
-    found.sort_unstable();
     found
 }
 
-/// Imports of a generator function from `rand09` or `rand`, also inside a
-/// `{…}` group that spans lines. Returns (line of the `use`, name).
-fn imported_generator_functions(code: &str) -> Vec<(usize, &'static str)> {
-    let mut found = Vec::new();
-    for crate_path in ["use rand09::", "use rand::"] {
-        let mut offset = 0;
-        while let Some(start) = code[offset..].find(crate_path) {
-            let absolute = offset + start;
-            let after = &code[absolute..];
-            let import = &after[..after.find(';').unwrap_or(after.len())];
-            let line = code[..absolute].matches('\n').count() + 1;
-            for word in import.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
-                if let Some(name) = IMPORTED_GENERATOR_FUNCTIONS
-                    .iter()
-                    .find(|name| **name == word)
-                {
-                    found.push((line, *name));
-                }
+/// Crates whose items may not be imported by a glob (a glob brings `Generate`
+/// or a signing trait into scope without naming it) and which may not be
+/// renamed (an alias would hide the crate from every other rule): review
+/// SL-R-PS265 F2.
+const GUARDED_IMPORT_CRATES: &[&str] = &["ml_dsa", "crypto_common", "signature"];
+
+/// The `rand` crates whose generator functions may not be imported by name.
+const RAND_CRATES: &[&str] = &["rand09", "rand"];
+
+/// The `use` and `extern crate` items of `source` that bring a generator in
+/// under another name or hide a guarded crate: a generator function of
+/// [`RAND_CRATES`] imported (renamed or not), any glob under
+/// [`GUARDED_IMPORT_CRATES`] (also inside groups), and any rename of those
+/// crates (`use … as`, `use …::{self as …}`, `extern crate … as`). The file is
+/// parsed with `syn` and every item is visited, nested modules, functions and
+/// blocks included; use trees are resolved to full paths, so spacing, `::`
+/// roots and groups do not matter. A file that does not parse is an error,
+/// never a pass. Not seen: items produced by macros (a known escape class,
+/// follow-up per the handbook's guard rule).
+fn import_violations(source: &str) -> Result<Vec<String>, syn::Error> {
+    let file = syn::parse_file(source)?;
+    let mut scan = ImportScan(Vec::new());
+    syn::visit::Visit::visit_file(&mut scan, &file);
+    Ok(scan.0)
+}
+
+/// The visitor of [`import_violations`]; collects one line per finding. Every
+/// identifier is read through `IdentExt::unraw`, so `r#ml_dsa` is `ml_dsa`.
+struct ImportScan(Vec<String>);
+
+impl<'ast> syn::visit::Visit<'ast> for ImportScan {
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        judge_use_tree(&item.tree, &mut Vec::new(), &mut self.0);
+        syn::visit::visit_item_use(self, item);
+    }
+
+    fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
+        let name = item.ident.unraw().to_string();
+        if item.rename.is_some() && GUARDED_IMPORT_CRATES.contains(&name.as_str()) {
+            self.0.push(format!("extern crate {name} renamed"));
+        }
+        syn::visit::visit_item_extern_crate(self, item);
+    }
+}
+
+/// Resolves one use tree below `prefix` (the path segments so far) and judges
+/// every leaf. `UseTree` is matched exhaustively (it is not `non_exhaustive`).
+fn judge_use_tree(tree: &syn::UseTree, prefix: &mut Vec<String>, found: &mut Vec<String>) {
+    match tree {
+        syn::UseTree::Path(path) => {
+            prefix.push(path.ident.unraw().to_string());
+            judge_use_tree(&path.tree, prefix, found);
+            prefix.pop();
+        }
+        syn::UseTree::Name(name) => {
+            judge_leaf(prefix, &name.ident.unraw().to_string(), false, found);
+        }
+        syn::UseTree::Rename(rename) => {
+            judge_leaf(prefix, &rename.ident.unraw().to_string(), true, found);
+        }
+        syn::UseTree::Glob(_) => {
+            if let Some(root) = prefix.first()
+                && GUARDED_IMPORT_CRATES.contains(&root.as_str())
+            {
+                found.push(format!("glob import under {}", prefix.join("::")));
             }
-            offset = absolute + crate_path.len();
+        }
+        syn::UseTree::Group(group) => {
+            for item in &group.items {
+                judge_use_tree(item, prefix, found);
+            }
         }
     }
-    found
+}
+
+/// One imported name `prefix::name`, renamed if `renamed`.
+fn judge_leaf(prefix: &[String], name: &str, renamed: bool, found: &mut Vec<String>) {
+    let crate_itself = prefix.is_empty() || (prefix.len() == 1 && name == "self");
+    let crate_name = prefix.first().map_or(name, String::as_str);
+    if renamed && crate_itself && GUARDED_IMPORT_CRATES.contains(&crate_name) {
+        found.push(format!("crate {crate_name} renamed"));
+    }
+    if !prefix.is_empty()
+        && RAND_CRATES.contains(&crate_name)
+        && IMPORTED_GENERATOR_FUNCTIONS.contains(&name)
+    {
+        found.push(format!("{}::{name} imported", prefix.join("::")));
+    }
 }
 
 /// ADR 0013 D2 rule 4 and rule 3.8.1 (card PS-235): no product source calls a
@@ -588,6 +662,10 @@ fn no_source_picks_its_own_generator_and_only_the_draw_path_names_the_os_one() {
             found.is_empty(),
             "{path}: {found:?}: draw through crate::random"
         );
+        let imports = import_violations(&text).unwrap_or_else(|error| {
+            panic!("{path} does not parse, so it cannot be judged: {error}")
+        });
+        assert!(imports.is_empty(), "{path}: {imports:?}");
     }
     assert!(
         draw_path_seen,
@@ -612,25 +690,15 @@ fn the_generator_rule_reports_every_planted_name_and_ignores_comments_and_string
         "getrandom04::fill(&mut buffer)?;",
         "let r = getrandom::u64();",
         "let plaintext = sealed_sender_decrypt(&ciphertext, &trust_root, ts, None, id, dev, &mut a, &mut b, &mut c, &mut d).await?;",
-        "use rand09::rng;\nlet x: u8 = rng().random();",
-        "use rand09::{Rng, rng};",
-        "use rand09::{\n    Rng,\n    rng,\n};",
-        "use rand::random;",
+        "use ml_dsa::Generate;",
+        "let key = <SigningKey<MlDsa65> as ml_dsa::Generate>::generate();",
+        "let bytes = <[u8; 32]>::try_generate()?;",
     ] {
         assert!(!own_generator_lines(planted, false).is_empty(), "{planted}");
     }
     assert!(
         own_generator_lines("OsRng.try_fill_bytes(b);", true).is_empty(),
         "draw path"
-    );
-    // Accepted imports: the traits, and methods on the crate's generator.
-    assert!(
-        own_generator_lines(
-            "use rand09::{CryptoRng, Rng};\nuse rand09::Rng as _;\nlet mut rng = AbortingRng;\nrng.random_range(1..=9)",
-            false
-        )
-        .is_empty(),
-        "importing the trait and calling methods on the crate's generator is fine"
     );
     assert!(
         !own_generator_lines("KyberPreKeyRecord::generate(a);", true).is_empty(),
@@ -644,4 +712,81 @@ fn the_generator_rule_reports_every_planted_name_and_ignores_comments_and_string
         .is_empty(),
         "comments and strings are not code"
     );
+}
+
+/// Review SL-R-PS265 F2: every way found to import a generator function or a
+/// glob under a guarded crate, or to rename a guarded crate, is reported.
+/// Permanent fixtures; a new escape becomes one more line here.
+const PLANTED_IMPORTS: &[&str] = &[
+    "use rand09::rng;",
+    "use rand09::{Rng, rng};",
+    "use rand09::{\n    Rng,\n    rng,\n};",
+    "use rand::random;",
+    "use rand09::rng as r;",
+    "use ml_dsa::*;",
+    "use ml_dsa::common::*;",
+    "use ml_dsa::{*};",
+    "use ml_dsa::{\n    KeyInit,\n    signature::*,\n};",
+    "pub use ::ml_dsa::*;",
+    "use crypto_common::*;",
+    "use signature::{Signer, *};",
+    "use {ml_dsa::common::*};",
+    "use::ml_dsa::common::*;",
+    "use\tml_dsa::common::*;",
+    "use ml_dsa as m;\nuse m::common::*;",
+    "use ml_dsa::{self as m};",
+    "extern crate ml_dsa as m;",
+    "use {signature as s};",
+    "mod nested {\n    use crypto_common::*;\n}",
+    "fn f() {\n    use ml_dsa::common::*;\n}",
+    "fn g() {\n    if true {\n        use rand09::rng;\n    }\n}",
+    "use r#ml_dsa::common::*;",
+    "use r#ml_dsa as m;",
+    "extern crate r#ml_dsa as m;",
+];
+
+/// Known limits, carded as PS-296 (module aliases and re-exports of a guarded
+/// crate's modules): an alias of a module, not of the crate, hides the root
+/// from the use-tree resolution. `clippy.toml` still forbids every method
+/// these would reach. Kept here so PS-296 starts from them.
+const KNOWN_LIMIT_IMPORTS: &[&str] = &[
+    "use ml_dsa::common;\nuse common::*;",
+    "use ml_dsa::common as c;\nuse c::*;",
+    "use ml_dsa::common::{self as c};\nuse c::*;",
+    "mod a {\n    pub use ml_dsa::common;\n}\nuse a::common::*;",
+];
+
+/// PS-296 turns this on once module aliases are resolved.
+#[test]
+#[ignore = "known limit, card PS-296: module aliases and re-exports of a guarded crate"]
+fn module_aliases_of_a_guarded_crate_are_reported() {
+    for planted in KNOWN_LIMIT_IMPORTS {
+        let found = import_violations(planted).unwrap_or_else(|error| panic!("{planted}: {error}"));
+        assert!(!found.is_empty(), "not reported: {planted}");
+    }
+}
+
+#[test]
+fn every_planted_import_is_reported() {
+    for planted in PLANTED_IMPORTS {
+        let found = import_violations(planted).unwrap_or_else(|error| panic!("{planted}: {error}"));
+        assert!(!found.is_empty(), "not reported: {planted}");
+    }
+}
+
+/// Positive control: named imports, `as _` of a trait, an unrenamed crate,
+/// comments and strings are fine.
+#[test]
+fn the_accepted_imports_are_not_reported() {
+    let accepted = "use rand09::{CryptoRng, Rng};\nuse rand09::Rng as _;\nuse ml_dsa::{B32, KeyInit, MlDsa65};\nuse ml_dsa::signature::rand_core::{TryCryptoRng, TryRng};\nextern crate ml_dsa;\n// use ml_dsa::*;\nconst NOTE: &str = \"use ml_dsa::*;\";\nfn f() {\n    let mut rng = AbortingRng;\n    rng.random_range(1..=9);\n}\n";
+    assert_eq!(import_violations(accepted).unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn a_file_that_does_not_parse_is_an_error_not_a_pass() {
+    assert!(
+        import_violations("use ml_dsa::*").is_err(),
+        "missing semicolon"
+    );
+    assert!(import_violations("fn {").is_err());
 }

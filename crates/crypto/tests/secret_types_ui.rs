@@ -6,7 +6,8 @@
 //! or `Default`) on one of the secret types (`Password`, `Seed`,
 //! `IdentityPrivateKey`, `DeviceAuthKey`, `PendingSeed`, and since PS-021
 //! `RootKey`, `Unlocked`, which holds one, `DatabaseKey`, and since
-//! PS-235 the hedge key `HedgeKey`) and must **not compile**;
+//! PS-235 the hedge key `HedgeKey`, and since PS-265 the ML-DSA-65 identity
+//! key `IdentityPqKey`) and must **not compile**;
 //! the expected compiler output sits in the `.stderr` next to it, so a file
 //! that stops compiling for a different reason (a typo, a missing import) is
 //! also caught. The same directory holds the API-shape tests of ADR 0001

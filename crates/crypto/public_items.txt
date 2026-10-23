@@ -14,13 +14,17 @@ const account::ACCOUNT_ID_LEN:usize
 const creation::GROUP_COUNT:usize
 const creation::GROUP_LEN:usize
 const device_auth::SIGNATURE_LEN:usize
+const dual_signature::CLASSICAL_SIGNATURE_LEN:usize
 const fn device::DeviceId::get(self)->u8
 const fn device::DeviceId::new(id:u8)->Result<Self,CryptoError>
+const fn dual_signature::DualSignature::classical(&self)->&[u8;CLASSICAL_SIGNATURE_LEN]
 const fn error::KdfError::is_retryable(&self)->bool
 const fn kdf::UnlockBudget::get(self)->Duration
 const fn local_protection::UpgradeGate::new()->Self
 const fn local_protection::WrappedRootKey::factor_kind_id(&self)->u8
 const fn local_protection::database_key::WrappedDatabaseKey::to_bytes(&self)->[u8;Self::LEN]
+const identity_pq::PQ_PUBLIC_KEY_LEN:usize
+const identity_pq::PQ_SIGNATURE_LEN:usize
 const kdf::UnlockBudget::DEFAULT:Self
 const kdf::UnlockBudget::MAX:Duration
 const kdf::UnlockBudget::MIN:Duration
@@ -33,6 +37,7 @@ derive Clone for account::AccountId
 derive Clone for device::DeviceId
 derive Clone for device_auth::DeviceAuthPublicKey
 derive Clone for device_auth::DeviceAuthSignature
+derive Clone for dual_signature::DualSignature
 derive Clone for error::AlreadyDisplayed
 derive Clone for error::ConfirmError
 derive Clone for error::CryptoError
@@ -43,6 +48,7 @@ derive Clone for error::LocalProtectionError
 derive Clone for error::PasswordError
 derive Clone for error::SeedError
 derive Clone for identity::IdentityPublicKey
+derive Clone for identity_pq::IdentityPqPublicKey
 derive Clone for kdf::RamPolicy
 derive Clone for kdf::UnlockBudget
 derive Clone for local_protection::PasswordRule
@@ -90,6 +96,7 @@ derive Eq for account::AccountId
 derive Eq for device::DeviceId
 derive Eq for device_auth::DeviceAuthPublicKey
 derive Eq for device_auth::DeviceAuthSignature
+derive Eq for dual_signature::DualSignature
 derive Eq for error::AlreadyDisplayed
 derive Eq for error::ConfirmError
 derive Eq for error::CryptoError
@@ -100,6 +107,7 @@ derive Eq for error::LocalProtectionError
 derive Eq for error::PasswordError
 derive Eq for error::SeedError
 derive Eq for identity::IdentityPublicKey
+derive Eq for identity_pq::IdentityPqPublicKey
 derive Eq for kdf::RamPolicy
 derive Eq for kdf::UnlockBudget
 derive Eq for local_protection::PasswordRule
@@ -122,6 +130,7 @@ derive PartialEq for account::AccountId
 derive PartialEq for device::DeviceId
 derive PartialEq for device_auth::DeviceAuthPublicKey
 derive PartialEq for device_auth::DeviceAuthSignature
+derive PartialEq for dual_signature::DualSignature
 derive PartialEq for error::AlreadyDisplayed
 derive PartialEq for error::ConfirmError
 derive PartialEq for error::CryptoError
@@ -132,6 +141,7 @@ derive PartialEq for error::LocalProtectionError
 derive PartialEq for error::PasswordError
 derive PartialEq for error::SeedError
 derive PartialEq for identity::IdentityPublicKey
+derive PartialEq for identity_pq::IdentityPqPublicKey
 derive PartialEq for kdf::RamPolicy
 derive PartialEq for kdf::UnlockBudget
 derive PartialEq for local_protection::PasswordRule
@@ -166,9 +176,16 @@ fn device_auth::DeviceAuthPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
 fn device_auth::DeviceAuthPublicKey::verify(&self,message:&[u8],signature:&DeviceAuthSignature)->Result<(),CryptoError>
 fn device_auth::DeviceAuthSignature::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 fn device_auth::DeviceAuthSignature::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
+fn dual_signature::DualSignature::from_parts(classical:&[u8],post_quantum:&[u8])->Result<Self,CryptoError>
+fn dual_signature::DualSignature::post_quantum(&self)->&[u8;PQ_SIGNATURE_LEN]
+fn dual_signature::dual_sign(identity:&IdentityPrivateKey,identity_pq:&IdentityPqKey,domain:&[u8],fields:&[u8])->Result<DualSignature,CryptoError>
+fn dual_signature::dual_verify(identity:&IdentityPublicKey,identity_pq:&IdentityPqPublicKey,pinned_pq:Option<&IdentityPqPublicKey>,domain:&[u8],fields:&[u8],signature:&DualSignature)->Result<(),CryptoError>
 fn identity::IdentityPrivateKey::public_key(&self)->Result<IdentityPublicKey,CryptoError>
 fn identity::IdentityPublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
 fn identity::IdentityPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
+fn identity_pq::IdentityPqKey::public_key(&self)->Result<IdentityPqPublicKey,CryptoError>
+fn identity_pq::IdentityPqPublicKey::as_bytes(&self)->&[u8;PQ_PUBLIC_KEY_LEN]
+fn identity_pq::IdentityPqPublicKey::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn kdf::UnlockBudget::new(budget:Duration)->Result<Self,KdfError>
 fn local_protection::Unlocked::into_parts(self)->(RootKey,Option<WrappedRootKey>)
 fn local_protection::WrappedRootKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
@@ -193,6 +210,7 @@ fn prekeys::generate_prekeys(identity:&IdentityPrivateKey,device_id:DeviceId,clo
 fn random::check_generator()
 fn seed::Seed::from_provisioning(payload:&[u8])->Result<Self,SeedError>
 fn seed::Seed::identity(&self)->Result<IdentityPrivateKey,CryptoError>
+fn seed::Seed::identity_pq(&self)->Result<IdentityPqKey,CryptoError>
 fn seed::Seed::parse_typed(input:&str)->Result<Self,SeedError>
 fn session::Session::accept(own:&IdentityPrivateKey,prekeys:PrivatePrekeys,remote_account:&AccountId,remote_device:DeviceId,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
@@ -202,6 +220,7 @@ impl Default for kdf::UnlockBudget
 impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
 impl ZeroizeOnDrop for identity::IdentityPrivateKey
+impl ZeroizeOnDrop for identity_pq::IdentityPqKey
 impl ZeroizeOnDrop for local_protection::RootKey
 impl ZeroizeOnDrop for local_protection::database_key::DatabaseKey
 impl ZeroizeOnDrop for local_protection::hedge_key::HedgeKey
@@ -212,8 +231,10 @@ mod clock
 mod creation
 mod device
 mod device_auth
+mod dual_signature
 mod error
 mod identity
+mod identity_pq
 mod kdf
 mod local_protection
 mod local_protection::database_key
@@ -229,9 +250,12 @@ struct device::DeviceId
 struct device_auth::DeviceAuthKey
 struct device_auth::DeviceAuthPublicKey
 struct device_auth::DeviceAuthSignature
+struct dual_signature::DualSignature
 struct error::AlreadyDisplayed
 struct identity::IdentityPrivateKey
 struct identity::IdentityPublicKey
+struct identity_pq::IdentityPqKey
+struct identity_pq::IdentityPqPublicKey
 struct kdf::UnlockBudget
 struct local_protection::RootKey
 struct local_protection::UnlockEnvironment
@@ -257,9 +281,11 @@ variant error::CryptoError::DuplicateMessage
 variant error::CryptoError::Internal
 variant error::CryptoError::InvalidBundle
 variant error::CryptoError::InvalidDeviceId
+variant error::CryptoError::InvalidDomain
 variant error::CryptoError::InvalidSignature
 variant error::CryptoError::MalformedMessage
 variant error::CryptoError::MessageTooLarge
+variant error::CryptoError::PinnedKeyChanged
 variant error::CryptoError::UntrustedIdentity
 variant error::HeaderError::Alg
 variant error::HeaderError::LanesNotFixed

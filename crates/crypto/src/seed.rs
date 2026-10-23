@@ -6,6 +6,7 @@ pub(crate) mod typed;
 
 use crate::error::{CryptoError, SeedError};
 use crate::identity::IdentityPrivateKey;
+use crate::identity_pq::IdentityPqKey;
 use crate::secret::Secret;
 use rand09::CryptoRng;
 use zeroize::ZeroizeOnDrop;
@@ -106,6 +107,18 @@ impl Seed {
     /// [`CryptoError::Internal`] if HKDF fails, which it does not for 32 bytes.
     pub fn identity(&self) -> Result<IdentityPrivateKey, CryptoError> {
         IdentityPrivateKey::derive_from_seed(self.0.expose())
+    }
+
+    /// The ML-DSA-65 identity signing key of the account (ADR 0012 section
+    /// 2.8): its 32-byte seed ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v1`),
+    /// so every device and a recovery derive the same key. Re-derived on each
+    /// call, never cached.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if HKDF fails, which it does not for 32 bytes.
+    pub fn identity_pq(&self) -> Result<IdentityPqKey, CryptoError> {
+        IdentityPqKey::derive_from_seed(self.0.expose())
     }
 
     /// Crate-private raw access to the 64 canonical bytes, for the creation

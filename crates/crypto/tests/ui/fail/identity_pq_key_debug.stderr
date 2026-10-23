@@ -1,0 +1,8 @@
+error[E0277]: `IdentityPqKey` doesn't implement `Debug`
+ --> tests/ui/fail/identity_pq_key_debug.rs:6:18
+  |
+6 |         format!("{secret:?}")
+  |                  ^^^^^^^^^^ `IdentityPqKey` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `IdentityPqKey`
+  = note: required for `&IdentityPqKey` to implement `Debug`

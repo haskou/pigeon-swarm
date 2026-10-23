@@ -91,6 +91,14 @@ hmac = { version = "0.13.0", features = ["zeroize"] }
 libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
 rand09 = { package = "rand", version = "0.9.4" }
+# ADR 0012 section 2.8, decision D-SIG (PS-264) and condition 1 (PS-265):
+# ML-DSA-65 identity signatures, RustCrypto `ml-dsa` pinned exactly, without
+# `getrandom` (an OS draw outside ADR 0013 section 3.6) and without `pkcs8`;
+# `deny.toml` bans both features and the second implementation.
+ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+# Only to switch on the wiping of the SHAKE state inside `ml-dsa` (feature
+# unification, as `hmac` is used for `hkdf`); never called directly.
+shake = { version = "=0.1.0", default-features = false, features = ["zeroize"] }
 # Spec section 3.3: AES-256-GCM of the root-key wrap, through libsignal's own
 # implementation (same pinned commit as `libsignal-protocol`, which already
 # depends on it), so no new AEAD crate enters the graph (PS-021).

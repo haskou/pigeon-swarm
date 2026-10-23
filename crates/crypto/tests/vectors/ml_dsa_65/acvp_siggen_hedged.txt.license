@@ -1,0 +1,2 @@
+SPDX-FileCopyrightText: National Institute of Standards and Technology (NIST), ACVP-Server test vectors, https://github.com/usnistgov/ACVP-Server commit 975de31eb83d87039ec88934fdc47d8c312b892d (not subject to copyright protection in the United States). Changed by Pigeon Swarm contributors on 2026-10-23: only the ML-DSA-65 cases, cut into one line per case by cut_acvp.py.
+SPDX-License-Identifier: LicenseRef-NIST-ACVP

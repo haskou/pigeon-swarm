@@ -21,11 +21,17 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{
     DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN,
 };
+use pigeon_crypto::dual_signature::{
+    CLASSICAL_SIGNATURE_LEN, DualSignature, dual_sign, dual_verify,
+};
 use pigeon_crypto::error::{
     AlreadyDisplayed, ConfirmError, CryptoError, IdentityKeyError, KdfError, LocalProtectionError,
     PasswordError, SeedError,
 };
 use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
+use pigeon_crypto::identity_pq::{
+    IdentityPqKey, IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN, PQ_SIGNATURE_LEN,
+};
 use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
@@ -172,6 +178,40 @@ fn every_local_protection_function_has_the_documented_signature() {
         &DatabaseKey,
         fn(&str) -> Result<(), LocalProtectionError>,
     ) -> Result<(), LocalProtectionError> = DatabaseKey::with_sqlcipher_key_statement;
+}
+
+/// PS-265 (ADR 0012 section 2.8): the ML-DSA-65 identity key and the dual
+/// signatures. No `ml_dsa` type appears in any of these signatures.
+#[test]
+fn every_hybrid_signature_function_has_the_documented_signature() {
+    let _: fn(&Seed) -> Result<IdentityPqKey, CryptoError> = Seed::identity_pq;
+    let _: fn(&IdentityPqKey) -> Result<IdentityPqPublicKey, CryptoError> =
+        IdentityPqKey::public_key;
+    let _: fn(&[u8]) -> Result<IdentityPqPublicKey, CryptoError> = IdentityPqPublicKey::from_bytes;
+    let _: for<'a> fn(&'a IdentityPqPublicKey) -> &'a [u8; PQ_PUBLIC_KEY_LEN] =
+        IdentityPqPublicKey::as_bytes;
+    let _: fn(&[u8], &[u8]) -> Result<DualSignature, CryptoError> = DualSignature::from_parts;
+    let _: for<'a> fn(&'a DualSignature) -> &'a [u8; CLASSICAL_SIGNATURE_LEN] =
+        DualSignature::classical;
+    let _: for<'a> fn(&'a DualSignature) -> &'a [u8; PQ_SIGNATURE_LEN] =
+        DualSignature::post_quantum;
+    let _: fn(
+        &IdentityPrivateKey,
+        &IdentityPqKey,
+        &[u8],
+        &[u8],
+    ) -> Result<DualSignature, CryptoError> = dual_sign;
+    let _: fn(
+        &IdentityPublicKey,
+        &IdentityPqPublicKey,
+        Option<&IdentityPqPublicKey>,
+        &[u8],
+        &[u8],
+        &DualSignature,
+    ) -> Result<(), CryptoError> = dual_verify;
+    assert_eq!(PQ_PUBLIC_KEY_LEN, 1952);
+    assert_eq!(PQ_SIGNATURE_LEN, 3309);
+    assert_eq!(CLASSICAL_SIGNATURE_LEN, 64);
 }
 
 /// `pigeon_crypto::clock::Clock` is a re-export, so its signature lives in

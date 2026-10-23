@@ -33,8 +33,8 @@
 //! function that picks its own generator (rule 3.8.6).
 //!
 //! The API is deliberately small (card PS-251 builds on it): `fill`,
-//! `AbortingRng`, `hedged` and the registered domains below, plus the
-//! public [`check_generator`] for binaries.
+//! `nonzero_block` (PS-265), `AbortingRng`, `hedged` and the registered
+//! domains below, plus the public [`check_generator`] for binaries.
 
 use std::io::Write as _;
 use std::sync::OnceLock;
@@ -170,6 +170,23 @@ pub(crate) fn fill(buffer: &mut [u8]) {
     if OsRng.try_fill_bytes(buffer).is_err() {
         fail();
     }
+}
+
+/// Length of a [`nonzero_block`]: the 32 bytes of ML-DSA's `rnd` (FIPS 204
+/// Algorithm 2), the same length as `R`.
+pub(crate) const BLOCK_LEN: usize = R_LEN;
+
+/// One 32-byte block from [`fill`], refused (abort) when all zero, as `R` is
+/// (ADR 0013 section 3.7): the signing randomness `rnd` of ML-DSA (ADR 0013
+/// row 21, ADR 0012 section 2.8 condition 4). The tests plant the block with
+/// the same hook as `R` (`tests::with_planted_r`).
+pub(crate) fn nonzero_block(block: &mut [u8; BLOCK_LEN]) {
+    planted_or_fresh(block);
+    enforce(if all_zero(block) {
+        Err(Refusal::AllZero)
+    } else {
+        Ok(())
+    });
 }
 
 /// The generator handed to libsignal (`rand09::RngCore + CryptoRng`), over
@@ -511,6 +528,10 @@ pub(crate) mod tests {
                     hedged(WRAP_SALT_DOMAIN, &[1; 32], &[], &[], &mut output);
                 });
             }
+            Ok("zero-block") => {
+                let mut block = [0_u8; BLOCK_LEN];
+                with_planted_r([0; R_LEN], || nonzero_block(&mut block));
+            }
             Ok("poisoned") => {
                 POISONED.store(true, Ordering::SeqCst);
                 let mut buffer = [0_u8; 8];
@@ -535,12 +556,13 @@ pub(crate) mod tests {
             .expect("the test binary runs")
     }
 
-    /// ADR 0013 section 3.6 and 3.7: a refused health check, an all-zero `R`
-    /// and any draw after the poison flag is set end the process with an
+    /// ADR 0013 section 3.6 and 3.7: a refused health check, an all-zero `R`,
+    /// an all-zero ML-DSA block (PS-265 review F1) and any draw after the
+    /// poison flag is set end the process with an
     /// abort (no exit code: killed by a signal) and the one fixed line.
     #[test]
     fn every_refusal_aborts_the_process_with_the_fixed_line() {
-        for case in ["health", "zero-r", "poisoned"] {
+        for case in ["health", "zero-r", "zero-block", "poisoned"] {
             let output = run_child(case);
             assert!(!output.status.success(), "{case}: the process went on");
             assert_ne!(output.status.code(), Some(0), "{case}: not a normal exit");
@@ -622,5 +644,12 @@ pub(crate) mod tests {
         let outcome = std::panic::catch_unwind(|| with_planted_r([5; 32], || panic!("planted")));
         assert!(outcome.is_err());
         assert_eq!(planted_r(), None);
+    }
+
+    #[test]
+    fn a_planted_nonzero_block_is_used_as_is() {
+        let mut block = [0_u8; BLOCK_LEN];
+        with_planted_r([9; R_LEN], || nonzero_block(&mut block));
+        assert_eq!(block, [9; BLOCK_LEN]);
     }
 }

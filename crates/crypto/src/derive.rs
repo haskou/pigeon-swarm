@@ -35,6 +35,10 @@ use crate::seed::SEED_LEN;
 /// `info` for the account identity key (ADR 0001 section 2.3).
 pub(crate) const IDENTITY_LABEL: &[u8] = b"pigeon.identity.v1";
 
+/// `info` for the ML-DSA-65 identity key seed ξ (ADR 0012 section 2.8,
+/// registered in ADR 0001 section 2.3 [A4] by PS-265).
+pub(crate) const IDENTITY_PQ_LABEL: &[u8] = b"pigeon.identity-pq.v1";
+
 /// Length of every derived key in bytes (ADR 0001 section 2.3).
 pub(crate) const DERIVED_KEY_LEN: usize = 32;
 

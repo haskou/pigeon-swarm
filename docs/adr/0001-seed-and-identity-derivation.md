@@ -177,6 +177,7 @@ variable data), and signing domains keep their prefix rules below.
 | String | Bytes | Kind | Input it separates | Defined in | Use |
 |---|---|---|---|---|---|
 | `pigeon.identity.v1` | 18 | HKDF info | HKDF of the seed | `crates/crypto/src/derive.rs`, `IDENTITY_LABEL` | Account identity key (2.3) |
+| `pigeon.identity-pq.v1` | 21 | HKDF info | HKDF of the seed | `crates/crypto/src/derive.rs`, `IDENTITY_PQ_LABEL` | **[A12]** Seed ξ of the ML-DSA-65 identity key of the dual signatures (ADR 0012 §2.8, PS-265) |
 | `pigeon.history.v1` | 17 | HKDF info | HKDF of the seed | `crates/crypto/src/derive.rs`, `HISTORY_LABEL` (vector tests only until the history card) | `HistoryKey` (2.3) |
 | `pigeon.account-id.v1` | 20 | hash prefix | SHA-256 of the identity public key | `crates/crypto/src/account.rs`, `ACCOUNT_ID_PREFIX` | `AccountId` (2.9) |
 | `pigeon.mailbox-get.v1` | 21 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/challenge.rs`, `GET_PROOF_DOMAIN` | `Get` proof: `"pigeon.mailbox-get.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| mailbox_id (32) \|\| nonce (32)` (spec §4.5, card PS-082) |
@@ -663,6 +664,14 @@ the equivalence and hazard tests are re-read; a diff review by security-lead of
 `rust/account-keys/src/lib.rs`, `rust/core/src/curve.rs`, `rust/protocol/src/identity_key.rs`; **[A6]** every
 `calculate_signature` caller in the libsignal crates of `Cargo.lock` is re-read, and any new signed message prefix
 is added to `LIBSIGNAL_SIGNING_CONTEXTS` and to ADR 0011 §2.3 (b).
+
+**[A12]** `ml-dsa` (=0.1.1) and `shake` (=0.1.0), pinned in the workspace `Cargo.toml` (ADR 0012 §2.8, PS-265). Bumping
+either requires: re-reading the zeroizing `Drop` bodies of `SigningKey`, `ExpandedSigningKey` and the SHAKE sponge and
+their `cfg(feature = "zeroize")` (condition 3), and whether `shake`'s `ShakeReader` gained a `ZeroizeOnDrop` impl (then
+it joins the bounds of `identity_pq` tests); the `#[doc(hidden)]` status of `SigningKey::expanded_key()` (condition 4);
+every path on the ML-DSA list of `crates/crypto/clippy.toml` (condition 6; `tests/clippy_disallowed.rs` reports a
+vanished one); the advisories (RustSec, GHSA, OSV); then the committed ACVP and OpenSSL vectors of
+`crates/crypto/tests/vectors/ml_dsa_65/` must pass unchanged.
 
 ### 2.9 [A1] `AccountId` ([A2]: computed only from a canonical key)
 
@@ -1191,4 +1200,14 @@ label, vector, format or normalization rule changes.
 | ADR 0013 §3.6: every draw of `pigeon-crypto` goes through one aborting path; `OsRng.unwrap_err()` panics, which `panic = "unwind"` can catch | Seed generation and the confirmation group draw through `crate::random::AbortingRng` (over `OsRng`, poison flag, fixed line with `write_all`, `std::process::abort()`); a source test refuses `OsRng` outside `src/random.rs` and every library call that picks its own generator | 2.5 [A8] row `creation::begin`, 2.6; `crates/crypto/src/random.rs`, `tests/source_rules.rs` |
 | ADR 0013 row 3: the root key is hedged with the seed when one is in memory | `Seed::hedge_root_key_into` in `seed.rs` (the raw-access rule keeps its two files) | 2.5 [A8] row "raw buffer access" |
 | The six domains `pigeon.random.{root-key,hedge-key,wrap-salt,wrap-nonce,database-key,database-key-nonce}.v1` are now in code | "Defined in" = `crates/crypto/src/random.rs` with the constant's name; off `DESIGNED_NOT_YET_IN_CODE` | 2.3 [A4] |
+
+### 2026-10-23 — A12 (card PS-265, CE-PS265; ADR 0012 §2.8 condition 10)
+
+Changes are marked `[A12]` in the text (2.3 [A4] one row, 2.8 one paragraph). No existing label, vector or format
+changes.
+
+| Point | Resolution | Where |
+|---|---|---|
+| The ML-DSA-65 identity key is derived from the seed (ADR 0012 §2.8) | HKDF info `pigeon.identity-pq.v1` (21 bytes), same shape as `pigeon.identity.v1`; KAT checked against OpenSSL 3.6 (`openssl kdf HKDF`, `openssl genpkey -algorithm ML-DSA-65 -pkeyopt hexseed:`) in `crates/crypto/tests/vectors/ml_dsa_65/openssl_frozen.txt` | 2.3 [A4] |
+| `ml-dsa` and `shake` are pinned with `=` and must be re-read on a bump | Pin-bump checklist line | 2.8 |
 

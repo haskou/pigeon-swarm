@@ -23,6 +23,18 @@ MOBILE = (390, 844)
 BODY_PAD = 32        # window padding around the desktop card
 MOBILE_HEADER = 56
 SETTINGS_PAD = 48    # top and bottom padding of the settings content
+CARD_STROKE = 1      # the 1 px card border is part of the auto layout: it takes room from the content box
+MOBILE_SIDE_PAD = 20  # left and right padding of the mobile content
+FOOTER_GAP = 24      # minimum space between the last content and the sticky footer (rhythm.py, space/5)
+FOLD_GAP = 16        # empty space between the end of the faded content and the footer divider (space/4)
+DIVIDER_SPACE = 1 + 16  # the 1 px divider on top of a footer over a cut scroll area, and the space under it
+FADE_HEIGHT = 48     # height of the fade at a cut edge; a notice is kept at a fold only if its title and two lines lie above the fade
+FOLD_SNAP = 8        # a fold moved into a gap between two layers lies this far from the layer it avoids
+
+
+def card_inner_width(width, pad):
+    """Width of the content box of a desktop card: FigCraft lays the inside stroke out like padding."""
+    return width - 2 * pad - 2 * CARD_STROKE
 
 
 class Screen:
@@ -33,7 +45,9 @@ class Screen:
         self.builder, self.options = builder, options
         self.copy_keys = []
         self.refs = {}          # name -> step index of a node worth measuring
-        self.scroll_offset = 0  # >0 for the "-scrolled" clone
+        self.scroll_offset = 0  # content coordinate at the top of the scroll area; >0 for the "-scrolled" clone
+        self.inset_top = 0      # empty band above the scroll area, so the top fold does not slice a notice
+        self.bottom_extra = 0   # empty band under the scroll area, so the bottom fold does not slice a notice
         self.scrolled = False
         self.base_sid = sid
         self.scrollable = False
@@ -55,8 +69,9 @@ class Screen:
 class Ctx:
     """Drawing context for one screen. `body` takes content; `actions_parent` is the sticky footer."""
 
-    def __init__(self, d, mobile, root, body, footer_host, screen, footer_kind):
+    def __init__(self, d, mobile, root, body, footer_host, screen, footer_kind, inner_width=None):
         self.d, self.mobile, self.root, self.body = d, mobile, root, body
+        self.inner_width = inner_width  # width of the content box, for fixed-width pieces (bars, viewfinder)
         self.screen = screen
         self._footer_host, self._footer_kind, self._footer = footer_host, footer_kind, None
 
@@ -66,10 +81,13 @@ class Ctx:
         if self._footer is None:
             d = self.d
             if self._footer_kind == "bar":
-                self._footer = d.frame(self._footer_host, "Action bar (sticky)", w="fill", h="hug", layout="v", gap=8,
-                                       pad=[12, 16, 24, 16], fill="bg/surface", stroke="border/subtle", sw=1)
+                self._footer = d.tag(d.frame(self._footer_host, "Action bar (sticky)", w="fill", h="hug", layout="v", gap=8,
+                                             pad=[12, 16, 24, 16], fill="bg/surface", stroke="border/subtle", sw=1), "footer")
             else:
-                self._footer = d.frame(self._footer_host, "Footer (sticky)", w="fill", h="hug", layout="v", gap=8)
+                cut = self.screen.scrollable and not getattr(self.screen, "no_divider", False)
+                self._footer = d.tag(d.frame(self._footer_host, "Footer (sticky)", w="fill", h="hug", layout="v", gap=16 if cut else 8), "footer")
+                if cut:  # the scroll area above is cut: set the footer off with a 1 px line
+                    d.rect(self._footer, "Footer divider", "fill", 1, fill="border/subtle")
             self.screen.refs["footer"] = self._footer["$step"]
         return self._footer
 
@@ -132,14 +150,14 @@ class Ctx:
                 self._button(parent, spec, "lg", "fill")
             return
         if stack:
-            col = d.frame(parent, "Actions (stacked)", w="fill", h="hug", layout="v", gap=8)
+            col = d.tag(d.frame(parent, "Actions (stacked)", w="fill", h="hug", layout="v", gap=8), "actions")
             for spec in reversed(specs):
                 self._button(col, spec, "md", "fill")
             return
-        row = d.frame(parent, "Actions", w="fill", h="hug", layout="h", gap=12, pad=[4, 4],
-                      main="spaceBetween", cross="center")
-        left = d.frame(row, "Left actions", w="hug", layout="h", gap=12, cross="center")
-        right = d.frame(row, "Right actions", w="hug", layout="h", gap=12, cross="center")
+        row = d.tag(d.frame(parent, "Actions", w="fill", h="hug", layout="h", gap=12, pad=[4, 4],
+                            main="spaceBetween", cross="center"), "actions")
+        left = d.frame(row, "Left actions", w="hug", layout="h", gap=12, cross="center", clip=False)
+        right = d.frame(row, "Right actions", w="hug", layout="h", gap=12, cross="center", clip=False)
         for spec in specs:
             self._button(left if spec.get("left") else right, spec, "md", "hug")
 
@@ -172,7 +190,9 @@ class Flow:
         self.slug, self.title, self.intro = slug, title, intro
         self.screens = []
         self.base = None
-        self.force_no_scroll = False  # only the negative control of the frame assertion sets this
+        self.force_no_scroll = False  # only the negative controls of the assertions set these three
+        self.force_no_snap = False    # scroll folds are not moved off a notice
+        self.force_no_divider = False  # a cut scroll area gets no divider over its footer
 
     def screen(self, sid, name, variant, platform="desktop", kind="card", summary="", claims=(),
                focus="", **options):
@@ -205,8 +225,13 @@ class Flow:
                 viewport_h = MOBILE[1] - MOBILE_HEADER - bar_h
                 content_h = m["content"]
                 over = content_h - viewport_h
-                plans[s.sid] = {"scrollable": over > 0.5, "viewport_h": viewport_h, "content_h": content_h,
-                                "offset_max": max(over, 0)}
+                scrollable = over > 0.5
+                if scrollable and bar_h:
+                    viewport_h -= s.options.get("fold_space", FOLD_GAP)  # empty band between the fold and the bar
+                plans[s.sid] = {"scrollable": scrollable, "viewport_h": viewport_h, "content_h": content_h,
+                                "offset_max": max(content_h - viewport_h, 0), "footer_h": bar_h}
+                if scrollable:
+                    plans[s.sid].update(self._folds(viewport_h, content_h, m.get("notices", [])))
             elif s.kind == "settings":
                 avail = m["main"] - 2 * SETTINGS_PAD
                 if m["content"] > avail + 0.5:
@@ -217,10 +242,36 @@ class Flow:
                 avail = DESKTOP[1] - 2 * BODY_PAD - m.get("banner", 0)
                 over = m["card"] - avail
                 footer_h = m.get("footer")
-                viewport_h = avail - 2 * pad - (gap + footer_h if footer_h else 0)
-                plans[s.sid] = {"scrollable": over > 0.5, "avail": avail, "viewport_h": viewport_h,
-                                "content_h": m["content"], "offset_max": max(m["content"] - viewport_h, 0)}
+                scrollable = over > 0.5
+                divider = DIVIDER_SPACE if (scrollable and footer_h) else 0
+                viewport_h = avail - 2 * (pad + CARD_STROKE) - (
+                    max(gap, s.options.get("footer_gap", FOOTER_GAP)) + footer_h + divider if footer_h else 0)
+                plans[s.sid] = {"scrollable": scrollable, "avail": avail, "viewport_h": viewport_h,
+                                "content_h": m["content"], "offset_max": max(m["content"] - viewport_h, 0), "footer_h": footer_h or 0}
+                if scrollable:
+                    plans[s.sid].update(self._folds(viewport_h, m["content"], m.get("notices", [])))
         return plans
+
+    def _folds(self, viewport_h, content_h, notices):
+        """Where the two folds fall. `notices`: (top, bottom, height that must stay visible) in content coordinates.
+        The bottom fold of the top frame moves up into the gap above a notice it would slice before its title and two
+        lines; the top fold of the scrolled frame moves down past a notice it would slice (its title would be gone)."""
+        cut = viewport_h
+        moved = not self.force_no_snap
+        while moved:
+            moved = False
+            for top, bottom, visible in notices:
+                if top < cut - 0.05 and bottom > cut + 0.05 and cut - top < visible + FADE_HEIGHT - 0.05:
+                    cut, moved = top - FOLD_SNAP, True
+        offset = max(content_h - viewport_h, 0)
+        t = offset
+        moved = not self.force_no_snap
+        while moved:
+            moved = False
+            for top, bottom, _ in notices:
+                if top < t - 0.05 and bottom > t + 0.05:
+                    t, moved = bottom + FOLD_SNAP, True
+        return {"bottom_extra": max(viewport_h - cut, 0), "top_t": t, "top_inset": max(t - offset, 0)}
 
     # build -------------------------------------------------------------------
     def build(self, measure=None):
@@ -234,12 +285,15 @@ class Flow:
         screens = []
         for s in self.base:
             s.scrollable = bool(plans and plans[s.sid]["scrollable"])
+            s.no_divider = self.force_no_divider
+            s.bottom_extra = plans[s.sid].get("bottom_extra", 0) if s.scrollable else 0
             screens.append(s)
             if s.scrollable and not s.hides_content:
                 clone = Screen(s.sid + "-scrolled", s.name, s.variant + " (scrolled to the bottom)", s.platform, s.kind,
                                "The same screen scrolled to the bottom: " + s.summary, s.claims, s.focus, s.builder,
                                dict(s.options))
-                clone.scroll_offset, clone.scrolled, clone.base_sid, clone.scrollable = plans[s.sid]["offset_max"], True, s.sid, True
+                clone.scroll_offset, clone.scrolled, clone.base_sid, clone.scrollable = plans[s.sid]["top_t"], True, s.sid, True
+                clone.inset_top, clone.no_divider = plans[s.sid]["top_inset"], self.force_no_divider
                 screens.append(clone)
         d = Doc(copy=COPY, bind=True)
         d.define_variables()
@@ -266,6 +320,7 @@ class Flow:
                 self._draw(d, s, x, y, plans[s.base_sid] if plans else None)
                 s.copy_keys = sorted(set(d.key_log[log_start:]))
         self.screens = screens
+        self.roles = d.roles  # step index -> role of the final build, read by the vertical rhythm check
         if measure is None:
             self.measure_steps = []
             for s in screens:
@@ -282,19 +337,25 @@ class Flow:
         offset = s.scroll_offset
         if s.platform == "mobile":
             root = ui.mobile_root(d, name, x, y, back=opts.get("back", True))
+            if scroll and s.inset_top:
+                d.frame(root, "Fold spacer (top: keeps a notice from being sliced)", w="fill", h=int(s.inset_top), layout=None)
             viewport = d.frame(root, "Scroll area", w="fill", h="fill", layout=None, clip=True)
-            content = d.frame(viewport, "Content", w=MOBILE[0], h="hug", layout="v", gap=16, pad=[8, 20, 16, 20],
+            bottom_band = (opts.get("fold_space", FOLD_GAP) if plan and plan.get("footer_h") else 0) + s.bottom_extra if scroll else 0
+            if bottom_band:
+                d.frame(root, "Fold spacer (bottom: empty space above the action bar)", w="fill", h=int(bottom_band), layout=None)
+            content = d.frame(viewport, "Content", w=MOBILE[0], h="hug", layout="v", gap=16, pad=[8, 20, opts.get("bottom_pad", FOOTER_GAP), 20],
                               x=0, y=-offset)
             if banner:
                 banner(d, content)
-            ctx = Ctx(d, True, root, content, root, s, "bar")
+            ctx = Ctx(d, True, root, content, root, s, "bar", inner_width=MOBILE[0] - 2 * MOBILE_SIDE_PAD)
             s.refs.update(root=root["$step"], viewport=viewport["$step"], content=content["$step"])
             s.builder(ctx)
             if scroll:
-                self._indicators(d, viewport, MOBILE[0], plan["viewport_h"], plan["content_h"], offset, "bg/surface")
+                view_h = plan["viewport_h"] - s.inset_top - s.bottom_extra
+                self._indicators(d, viewport, MOBILE[0], view_h, plan["content_h"], offset, "bg/surface")
         elif s.kind == "settings":
             menu = [d.cp(k) for k in ("menu.account", "menu.devices", "menu.security", "menu.networks")]
-            root, main, banner_ref = ui.settings_window(d, name, x, y, active=str(d.cp("menu.devices")), menu=menu,
+            root, main, banner_ref = ui.settings_window(d, name, x, y, active=str(d.cp(opts.get("active", "menu.devices"))), menu=menu,
                                                         banner=(lambda r: banner(d, r)) if banner else None)
             content = d.frame(main, "Content", w="fill", h="hug", layout="v", gap=24, cross="min")
             ctx = Ctx(d, False, root, content, content, s, "footer")
@@ -303,24 +364,32 @@ class Flow:
         else:
             root, body, banner_ref = ui.desktop_window(d, name, x, y, banner=(lambda r: banner(d, r)) if banner else None)
             width, gap, pad = opts.get("w", 560), opts.get("gap", 24), opts.get("pad", 40)
+            card_gap = max(gap, opts.get("footer_gap", FOOTER_GAP))  # between the content and the sticky footer
+            inner = card_inner_width(width, pad)
             s.refs.update(root=root["$step"], body=body["$step"])
             if banner_ref is not None:
                 s.refs["banner"] = banner_ref["$step"]
             if scroll:
-                card = d.frame(body, "Card", w=width, h=int(plan["avail"]), layout="v", gap=gap, pad=pad, fill="bg/surface",
+                card = d.frame(body, "Card", w=width, h=int(plan["avail"]), layout="v", gap=card_gap, pad=pad, fill="bg/surface",
                                stroke="border/subtle", radius=12)
-                viewport = d.frame(card, "Scroll area", w="fill", h="fill", layout=None, clip=True)
-                content = d.frame(viewport, "Content", w=width - 2 * pad, h="hug", layout="v", gap=gap, x=0, y=-offset)
+                frame = d.frame(card, "Scroll frame", w="fill", h="fill", layout="v", gap=0)
+                if s.inset_top:
+                    d.frame(frame, "Fold spacer (top: keeps a notice from being sliced)", w="fill", h=int(s.inset_top), layout=None)
+                viewport = d.frame(frame, "Scroll area", w="fill", h="fill", layout=None, clip=True)
+                if s.bottom_extra:
+                    d.frame(frame, "Fold spacer (bottom: keeps a notice from being sliced)", w="fill", h=int(s.bottom_extra), layout=None)
+                content = d.frame(viewport, "Content", w=inner, h="hug", layout="v", gap=gap, x=0, y=-offset)
                 s.refs.update(card=card["$step"], viewport=viewport["$step"], content=content["$step"])
-                ctx = Ctx(d, False, root, content, card, s, "footer")
+                ctx = Ctx(d, False, root, content, card, s, "footer", inner_width=inner)
                 s.builder(ctx)
-                self._indicators(d, viewport, width - 2 * pad, plan["viewport_h"], plan["content_h"], offset, "bg/surface",
-                                 thumb_host=(card, width - 12, pad))
+                view_h = plan["viewport_h"] - s.inset_top - s.bottom_extra
+                self._indicators(d, viewport, inner, view_h, plan["content_h"], offset, "bg/surface",
+                                 thumb_host=(card, width - 12, pad + CARD_STROKE + s.inset_top))
             else:
-                card = ui.onboarding_card(d, body, w=width, gap=gap, pad=pad)
+                card = ui.onboarding_card(d, body, w=width, gap=card_gap, pad=pad)
                 content = d.frame(card, "Content", w="fill", h="hug", layout="v", gap=gap)
                 s.refs.update(card=card["$step"], content=content["$step"])
-                ctx = Ctx(d, False, root, content, card, s, "footer")
+                ctx = Ctx(d, False, root, content, card, s, "footer", inner_width=inner)
                 s.builder(ctx)
 
     def _indicators(self, d, viewport, width, view_h, content_h, offset, fill, thumb_host=None):

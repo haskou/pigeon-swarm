@@ -203,6 +203,13 @@ def seed_text():
     return " ".join(sample.SEED_GROUPS)
 
 
+def masked_groups(count):
+    """A masked seed as typed with spaces between groups of four, so a long value wraps inside the field
+    (an unbroken run of dots would spill out of it). `count` characters in all."""
+    groups = ["•" * 4] * (count // 4) + (["•" * (count % 4)] if count % 4 else [])
+    return " ".join(groups)
+
+
 def seed_field(ctx, **kw):
     ctx.field("restore.field_label", kind="area", trailing_name=("a11y.show_seed",), **kw)
 
@@ -231,7 +238,7 @@ def ul14(ctx):
              focus="Recovery seed field", claims=("SEC-08", "SEC-09"), w=W)
 def ul15(ctx):
     restore_head(ctx)
-    seed_field(ctx, value="•" * 61, state="error-focus", mask=True, trailing=("common.show",),
+    seed_field(ctx, value=masked_groups(61), state="error-focus", mask=True, trailing=("common.show",),
                error=("restore.short_error",))
     ctx.buttons([{"key": "common.back", "kind": "ghost", "left": True},
                  {"key": "restore.continue", "kind": "primary", "state": "disabled"}])
@@ -241,14 +248,14 @@ def ul15(ctx):
              focus="Recovery seed field", claims=("SEC-08", "SEC-09"), w=W)
 def ul16(ctx):
     restore_head(ctx)
-    seed_field(ctx, value="•" * 64, state="error-focus", mask=True, trailing=("common.show",),
+    seed_field(ctx, value=masked_groups(64), state="error-focus", mask=True, trailing=("common.show",),
                error=("restore.char_error", {"index": 12}))
     ctx.buttons([{"key": "common.back", "kind": "ghost", "left": True},
                  {"key": "restore.continue", "kind": "primary", "state": "disabled"}])
 
 
 def number_card(ctx, found=None):
-    card = ui.static_card(ctx.d, ctx.body, pad=16, gap=8)
+    card = ui.static_card(ctx.d, ctx.body, pad=16, gap=12)
     ctx.d.ctext(card, "restore.confirm_label", "small", "text/secondary")
     row = ctx.d.frame(card, "Account number", w="fill", layout="h", gap=12)
     for group in sample.ACCOUNT_NUMBER:
@@ -305,7 +312,7 @@ def ul18(ctx):
     ui.spinner(ctx.d, ctx.body, 32, "text/link")
     ctx.title("restore.progress_title")
     ctx.text("restore.progress_body")
-    ui.progress(ctx.d, ctx.body, 0.35, w=400)
+    ui.progress(ctx.d, ctx.body, 0.35, w=ctx.inner_width)
 
 
 @FLOW.screen("UL-19", "Restore from seed", "no peer connected", summary="Actionable network error (spec 6.4). Reached when the lookup (UL-17b) or the recovery (UL-18) cannot reach a peer; Retry goes back to where it came from.",

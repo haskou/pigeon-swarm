@@ -45,7 +45,7 @@ def icon(d, parent, kind, size=20):
     """Round status icons with a glyph: meaning never rests on colour alone."""
     s = size
     k = s / 24
-    box = d.frame(parent, f"Icon / {kind} (decorative, hidden from assistive technology)", w=s, h=s, layout=None)
+    box = d.tag(d.frame(parent, f"Icon / {kind} (decorative, hidden from assistive technology)", w=s, h=s, layout=None), "icon")
     ink = "text/on-solid-dark"
 
     def stem(x, y, h):
@@ -77,7 +77,7 @@ def icon(d, parent, kind, size=20):
 
 def spinner(d, parent, size=20, color="text/on-brand"):
     k = size / 24
-    box = d.frame(parent, "Spinner (decorative; the status text next to it is announced)", w=size, h=size, layout=None)
+    box = d.tag(d.frame(parent, "Spinner (decorative; the status text next to it is announced)", w=size, h=size, layout=None), "icon")
     d.path(box, "arc", f"M{12*k} {3*k} A{9*k} {9*k} 0 1 1 {3*k} {12*k}", (size, size), stroke=color, sw=2.5 * k)
     return box
 
@@ -95,9 +95,9 @@ def button(d, parent, label, kind="primary", state="default", size="md", w="hug"
         fill = pressed
     stroke = "border/focus" if state == "focus" else None
     pad = [12, 20] if size == "lg" else [8, 16]
-    node = d.frame(parent, _name(label, f"Button / {kind} / {state}"), w=w, h="hug", layout="h",
-                   gap=8, pad=pad, fill=fill, stroke=stroke, sw=2,
-                   sa="outside", radius=8, main="center", cross="center")
+    node = d.tag(d.frame(parent, _name(label, f"Button / {kind} / {state}"), w=w, h="hug", layout="h",
+                         gap=8, pad=pad, fill=fill, stroke=stroke, sw=2,
+                         sa="outside", radius=8, main="center", cross="center"), "button")
     if state == "loading":
         spinner(d, node, 20, label_colour)
     if leading:
@@ -121,9 +121,9 @@ def field(d, parent, label, value=None, placeholder=None, state="default", helpe
     box_h = 48 if size == "lg" else 40
     if kind == "area":
         box_h = 96
-    col = d.frame(parent, "Field / " + kind + " / " + state, w=w, h="hug", layout="v", gap=6)
+    col = d.tag(d.frame(parent, "Field / " + kind + " / " + state, w=w, h="hug", layout="v", gap=6), "field")
     if label:
-        head = d.frame(col, "Label row", w="fill", layout="h", gap=6, cross="center")
+        head = d.tag(d.frame(col, "Label row", w="fill", layout="h", gap=6, cross="center"), "label")
         d.text(head, _name(label, "Label"), str(label), "small-strong", "text/primary", w="hug")
         if optional_text:
             d.text(head, _name(optional_text, "Optional"), str(optional_text), "small", "text/muted", w="hug")
@@ -139,9 +139,9 @@ def field(d, parent, label, value=None, placeholder=None, state="default", helpe
     elif state == "disabled":
         stroke, fill = "border/subtle", "disabled/bg"
     focused = state in ("focus", "error-focus")
-    well = d.frame(col, "Input", w="fill", h=box_h, layout="h", gap=8,
-                   pad=[12, 12] if kind == "area" else [0, 12], fill=fill,
-                   stroke=stroke, sw=sw, radius=8, main="min", cross="min" if kind == "area" else "center")
+    well = d.tag(d.frame(col, "Input", w="fill", h=box_h, layout="h", gap=8,
+                         pad=[12, 12] if kind == "area" else [0, 12], fill=fill,
+                         stroke=stroke, sw=sw, radius=8, main="min", cross="min" if kind == "area" else "center"), "input")
     style = "seed" if kind == "seed4" else ("code" if kind == "area" else "body")
     colour = "disabled/text" if state == "disabled" else "text/primary"
     shown = value
@@ -177,11 +177,11 @@ def field(d, parent, label, value=None, placeholder=None, state="default", helpe
                           main="center", cross="center")
         d.text(control, _name(trailing, "Trailing"), str(trailing), "small-strong", "text/link", w="hug")
     if error:
-        row = d.frame(col, "Error", w="fill", layout="h", gap=6, cross="min")
+        row = d.tag(d.frame(col, "Error", w="fill", layout="h", gap=6, cross="min"), "help")
         icon(d, row, "danger", 18)
         d.text(row, _name(error, "Error text"), str(error), "small", "danger/text")
     elif helper:
-        d.text(col, _name(helper, "Helper"), str(helper), "small", "text/secondary")
+        d.text(col, _name(helper, "Helper"), str(helper), "small", "text/secondary", role="help")
     return col
 
 
@@ -197,11 +197,11 @@ NOTICE_STYLE = {
 def notice(d, parent, kind, title, body=None, w="fill", radius=8):
     """Banner or inline notice. Never dismissible: it states a fact or a risk."""
     fill, title_colour, glyph = NOTICE_STYLE[kind]
-    node = d.frame(parent, f"Notice / {kind}", w=w, h="hug", layout="h", gap=12, pad=16, fill=fill,
-                   stroke=title_colour, sw=1, radius=radius, cross="min")
+    node = d.tag(d.frame(parent, f"Notice / {kind}", w=w, h="hug", layout="h", gap=12, pad=16, fill=fill,
+                         stroke=title_colour, sw=1, radius=radius, cross="min"), "notice")
     icon(d, node, glyph, 22)
     col = d.frame(node, "Text", w="fill", layout="v", gap=4)
-    d.text(col, _name(title, "Title"), str(title), "body-strong", title_colour)
+    d.text(col, _name(title, "Title"), str(title), "body-strong", title_colour, role="lead")
     if body:
         d.text(col, _name(body, "Body"), str(body), "small", "text/primary")
     return node
@@ -218,11 +218,11 @@ def choice_card(d, parent, title, body=None, state="default", w="fill", badge=No
         stroke, sw = "border/focus", 2
     elif state == "disabled":
         fill, stroke = "disabled/bg", "border/subtle"
-    node = d.frame(parent, f"Choice card / {state}", w=w, h="hug", layout="h", gap=16, pad=16,
-                   fill=fill, stroke=stroke, sw=sw, radius=12, cross="center")
+    node = d.tag(d.frame(parent, f"Choice card / {state}", w=w, h="hug", layout="h", gap=16, pad=16,
+                         fill=fill, stroke=stroke, sw=sw, radius=12, cross="center"), "card")
     col = d.frame(node, "Text", w="fill", layout="v", gap=4)
     title_colour = "disabled/text" if state == "disabled" else "text/primary"
-    d.text(col, _name(title, "Title"), str(title), "body-strong", title_colour)
+    d.text(col, _name(title, "Title"), str(title), "body-strong", title_colour, role="lead")
     if body:
         d.text(col, _name(body, "Body"), str(body), "small",
                "disabled/text" if state == "disabled" else "text/secondary")
@@ -237,16 +237,16 @@ def choice_card(d, parent, title, body=None, state="default", w="fill", badge=No
 
 
 def static_card(d, parent, name="Card", w="fill", pad=24, gap=16, fill="bg/panel"):
-    return d.frame(parent, name, w=w, h="hug", layout="v", gap=gap, pad=pad, fill=fill,
-                   stroke="border/subtle", radius=12)
+    return d.tag(d.frame(parent, name, w=w, h="hug", layout="v", gap=gap, pad=pad, fill=fill,
+                         stroke="border/subtle", radius=12), "card")
 
 
 # -- checkbox, badge, progress, dialog ----------------------------------------
 def checkbox(d, parent, label, state="unchecked", w="fill", mobile=False):
     """The whole row is the hit area (at least 44 px high on mobile). A checked box
     keeps a 2 px edge, so the box is visible at 3:1 on its own."""
-    row = d.frame(parent, f"Checkbox / {state}", w=w, h="hug", layout="h", gap=12, cross="min",
-                  pad=[10, 0] if mobile else [2, 0])
+    row = d.tag(d.frame(parent, f"Checkbox / {state}", w=w, h="hug", layout="h", gap=12, cross="min",
+                        pad=[10, 0] if mobile else [2, 0]), "checkbox")
     checked = state in ("checked", "checked-focus")
     stroke, sa = "border/control", "inside"
     if state in ("focus", "checked-focus"):
@@ -270,15 +270,15 @@ def badge_chip(d, parent, kind, label, w="hug"):
     """Height hugs the text (24 px for one line). Give `w` a width and a long
     translation wraps to two lines; a badge never truncates."""
     fill, colour = BADGES[kind]
-    chip = d.frame(parent, f"Badge / {kind}", w=w, h="hug", layout="h", pad=[3, 10], fill=fill,
-                   stroke=colour, sw=1, radius=12, main="center", cross="center")
+    chip = d.tag(d.frame(parent, f"Badge / {kind}", w=w, h="hug", layout="h", pad=[3, 10], fill=fill,
+                         stroke=colour, sw=1, radius=12, main="center", cross="center"), "badge")
     d.text(chip, _name(label, "Badge label"), str(label), "caption", colour, w="hug" if w == "hug" else "fill",
            align="left" if w == "hug" else "center")
     return chip
 
 
 def progress(d, parent, fraction, w=320, color="text/link"):
-    track = d.frame(parent, "Progress", w=w, h=8, layout=None, fill="bg/raised", radius=4)
+    track = d.tag(d.frame(parent, "Progress", w=w, h=8, layout=None, fill="bg/raised", radius=4), "bar")
     d.rect(track, "Value", max(4, int(w * fraction)), 8, fill=color, radius=4, x=0, y=0, absolute=True)
     return track
 
@@ -293,11 +293,11 @@ def dialog(d, parent, title, body, actions, w=440, extra=None, stack=False):
     if extra:
         extra(node)
     if stack:
-        col = d.frame(node, "Actions (stacked)", w="fill", layout="v", gap=8, pad=[4, 4])
+        col = d.tag(d.frame(node, "Actions (stacked)", w="fill", layout="v", gap=8, pad=[4, 4]), "actions")
         for act in reversed(actions):
             button(d, col, **dict(act, w="fill"))
     else:
-        row = d.frame(node, "Actions", w="fill", layout="h", gap=12, pad=[4, 4], main="max", cross="center")
+        row = d.tag(d.frame(node, "Actions", w="fill", layout="h", gap=12, pad=[4, 4], main="max", cross="center"), "actions")
         for act in actions:
             button(d, row, **act)
     return node
@@ -307,16 +307,16 @@ def dialog(d, parent, title, body, actions, w=440, extra=None, stack=False):
 def seed_grid(d, parent, groups, columns=4, mobile=False, mark=None, w="fill"):
     """16 groups of 4 characters, numbered. `mark` highlights one group number."""
     style = "seed-mobile" if mobile else "seed"
-    grid = d.frame(parent, "Seed groups", w=w, h="hug", layout="v", gap=8)
+    grid = d.tag(d.frame(parent, "Seed groups", w=w, h="hug", layout="v", gap=8), "card")
     rows = len(groups) // columns
     for r in range(rows):
         line = d.frame(grid, f"Row {r + 1}", w="fill", h="hug", layout="h", gap=8)
         for c in range(columns):
             index = r * columns + c
             label = d.cp("a11y.seed_group", n=index + 1, spelled=spell(groups[index]))
-            cell = d.frame(line, str(label) + " [sensitive, read on focus only]", w="fill", h="hug", layout="v", gap=2,
+            cell = d.frame(line, str(label) + " [sensitive, read on focus only]", w="fill", h="hug", layout="v", gap=4,
                            pad=[8, 8], fill="bg/field", stroke="border/subtle", radius=8, cross="min")
-            d.text(cell, "number", str(index + 1), "caption", "text/muted", w="hug")
+            d.text(cell, "number", str(index + 1), "caption", "text/muted", w="hug", role="lead")
             d.text(cell, "characters", groups[index], style, "text/primary", w="hug")
     return grid
 
@@ -328,8 +328,8 @@ def qr_panel(d, parent, size, seed_value=7):
     rnd = random.Random(seed_value)
     n = 29
     module = size / n
-    panel = d.frame(parent, str(d.cp("a11y.qr")) + " [placeholder pattern, not scannable]", w=size + 32, h=size + 32,
-                    layout=None, fill="qr/paper", radius=12)
+    panel = d.tag(d.frame(parent, str(d.cp("a11y.qr")) + " [placeholder pattern, not scannable]", w=size + 32, h=size + 32,
+                          layout=None, fill="qr/paper", radius=12), "card")
     parts = []
 
     def finder(ox, oy):
@@ -382,7 +382,7 @@ def onboarding_card(d, body, w=560, gap=24, pad=40):
 
 
 def brand_row(d, parent, name_text):
-    row = d.frame(parent, "Brand", w="hug", h="hug", layout="h", gap=12, cross="center")
+    row = d.tag(d.frame(parent, "Brand", w="hug", h="hug", layout="h", gap=12, cross="center"), "icon")
     d.logo(row, 40)
     d.text(row, "brand", str(name_text), "heading", "text/primary", w="hug")
     return row

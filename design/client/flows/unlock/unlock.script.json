@@ -1176,6 +1176,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -1198,6 +1199,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -2049,6 +2051,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -2071,6 +2074,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -3127,6 +3131,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -3149,6 +3154,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -4205,6 +4211,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -4227,6 +4234,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -5394,6 +5402,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -5416,6 +5425,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -6238,6 +6248,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -6260,6 +6271,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -7666,6 +7678,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -7688,6 +7701,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -9736,6 +9750,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -9758,6 +9773,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -10757,6 +10773,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -10779,6 +10796,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -12584,6 +12602,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -12606,6 +12625,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -13332,6 +13352,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -13354,6 +13375,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -14094,6 +14116,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -14116,6 +14139,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -14632,7 +14656,7 @@
   "params": {
    "type": "text",
    "name": "Value",
-   "text": "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022",
+   "text": "\u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022",
    "props": {
     "fontFamily": "Liberation Mono",
     "fontStyle": "Regular",
@@ -14976,6 +15000,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -14998,6 +15023,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -15514,7 +15540,7 @@
   "params": {
    "type": "text",
    "name": "Value",
-   "text": "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022",
+   "text": "\u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022",
    "props": {
     "fontFamily": "Liberation Mono",
     "fontStyle": "Regular",
@@ -15858,6 +15884,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -15880,6 +15907,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -16271,7 +16299,7 @@
     "strokeAlign": "inside",
     "cornerRadius": 12,
     "layout": "vertical",
-    "gap": 8,
+    "gap": 12,
     "padding": 16,
     "mainAlign": "min",
     "crossAlign": "min",
@@ -16586,6 +16614,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -16608,6 +16637,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -17066,7 +17096,7 @@
     "strokeAlign": "inside",
     "cornerRadius": 12,
     "layout": "vertical",
-    "gap": 8,
+    "gap": 12,
     "padding": 16,
     "mainAlign": "min",
     "crossAlign": "min",
@@ -17756,7 +17786,7 @@
     "strokeAlign": "inside",
     "cornerRadius": 12,
     "layout": "vertical",
-    "gap": 8,
+    "gap": 12,
     "padding": 16,
     "mainAlign": "min",
     "crossAlign": "min",
@@ -18038,6 +18068,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -18060,6 +18091,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -18687,7 +18719,7 @@
     "strokeAlign": "inside",
     "cornerRadius": 12,
     "layout": "vertical",
-    "gap": 8,
+    "gap": 12,
     "padding": 16,
     "mainAlign": "min",
     "crossAlign": "min",
@@ -18969,6 +19001,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -18991,6 +19024,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -19833,7 +19867,7 @@
     "sizingH": "fixed",
     "sizingV": "fixed"
    },
-   "width": 400,
+   "width": 398,
    "height": 8,
    "type": "frame",
    "parent": {
@@ -19861,7 +19895,7 @@
     "$step": 1116
    },
    "name": "Value",
-   "width": 140,
+   "width": 139,
    "height": 8,
    "props": {
     "fills": [
@@ -20399,6 +20433,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -20421,6 +20456,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -21514,6 +21550,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -21536,6 +21573,7 @@
     "padding": 0,
     "mainAlign": "min",
     "crossAlign": "center",
+    "clip": false,
     "sizingH": "hug",
     "sizingV": "hug"
    },
@@ -22712,7 +22750,7 @@
     "padding": [
      8,
      20,
-     16,
+     24,
      20
     ],
     "mainAlign": "min",
@@ -23512,7 +23550,7 @@
     "padding": [
      8,
      20,
-     16,
+     24,
      20
     ],
     "mainAlign": "min",
@@ -24479,7 +24517,7 @@
     "padding": [
      8,
      20,
-     16,
+     24,
      20
     ],
     "mainAlign": "min",
@@ -25443,7 +25481,7 @@
     "padding": [
      8,
      20,
-     16,
+     24,
      20
     ],
     "mainAlign": "min",
@@ -26240,7 +26278,7 @@
     "padding": [
      8,
      20,
-     16,
+     24,
      20
     ],
     "mainAlign": "min",
@@ -27256,7 +27294,7 @@
     "padding": [
      8,
      20,
-     16,
+     24,
      20
     ],
     "mainAlign": "min",

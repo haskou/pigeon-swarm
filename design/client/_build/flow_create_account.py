@@ -52,8 +52,8 @@ def value_points(ctx, parent, body_style="small"):
     for n in (1, 2, 3):
         row = d.frame(parent, f"Point {n}", w="fill", layout="h", gap=12, cross="min")
         ui.icon(d, row, "check", 22)
-        col = d.frame(row, "Text", w="fill", layout="v", gap=2)
-        d.ctext(col, f"welcome.point{n}_title", "body-strong", "text/primary")
+        col = d.frame(row, "Text", w="fill", layout="v", gap=4)
+        d.ctext(col, f"welcome.point{n}_title", "body-strong", "text/primary", role="lead")
         d.ctext(col, f"welcome.point{n}_body", body_style, "text/secondary")
 
 
@@ -407,13 +407,13 @@ def ca25(ctx):
     ui.icon(ctx.d, ctx.body, "check", 48)
     ctx.title("done.title")
     ctx.text("done.body")
-    number = ui.static_card(ctx.d, ctx.body, pad=16, gap=8)
+    number = ui.static_card(ctx.d, ctx.body, pad=16, gap=12)
     ctx.d.ctext(number, "done.number_label", "small", "text/secondary")
     row = ctx.d.frame(number, "Account number", w="fill", layout="h", gap=12)
     for group in sample.ACCOUNT_NUMBER:
         ctx.d.text(row, "group", group, "seed-mobile" if ctx.mobile else "seed", "text/primary", w="hug")
     ctx.d.ctext(number, "done.number_help", "small", "text/secondary")
-    card = ui.static_card(ctx.d, ctx.body, pad=16, gap=8)
+    card = ui.static_card(ctx.d, ctx.body, pad=16, gap=12)
     for key, value in (("done.row_node", "node.example.org"), ("done.row_protection", None)):
         row = ctx.d.frame(card, "Row", w="fill", layout="h", gap=12, main="spaceBetween", cross="center")
         ctx.d.ctext(row, key, "small", "text/secondary")

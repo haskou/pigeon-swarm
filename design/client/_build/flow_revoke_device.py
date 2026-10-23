@@ -32,7 +32,7 @@ def column(ctx):
 def device_card(ctx, parent, device, this=False, note=None, busy=False):
     d = ctx.d
     name, badge_kind, badge_key = device
-    card = ui.static_card(d, parent, f"Device / {name}", pad=16, gap=8)
+    card = ui.static_card(d, parent, f"Device / {name}", pad=16, gap=12)
     top = d.frame(card, "Top", w="fill", layout="h" if not ctx.mobile else "v", gap=12,
                   cross="center" if not ctx.mobile else "min", main="spaceBetween")
     left = d.frame(top, "Name and badges", w="fill", layout="h", gap=8, cross="center", wrap=True)
@@ -59,7 +59,7 @@ def list_screen(ctx, devices, top_notice=None, busy=None):
         d.ctext(col, "devices.body", "body", "text/secondary")
     else:
         head = d.frame(col, "Heading", w="fill", layout="h", gap=16, cross="center", main="spaceBetween")
-        titles = d.frame(head, "Titles", w="fill", layout="v", gap=4)
+        titles = d.frame(head, "Titles", w="fill", layout="v", gap=8)
         d.ctext(titles, "devices.title", "title", "text/primary")
         d.ctext(titles, "devices.body", "body", "text/secondary")
         ui.button(d, head, d.cp("devices.link"), "primary", "default", "md", "hug")

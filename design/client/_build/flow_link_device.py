@@ -51,7 +51,7 @@ def check_code_card(ctx, ask=False, ticked=False):
     """The check code: 80 bits, the first 10 bytes of the new device's temporary AccountId in Crockford
     base32, 16 characters in 4 groups of 4 (same function, format and readout as the account number)."""
     d = ctx.d
-    card = ui.static_card(d, ctx.body, pad=16, gap=8)
+    card = ui.static_card(d, ctx.body, pad=16, gap=12)
     d.ctext(card, "link.check_code.label", "small", "text/secondary")
     row = d.frame(card, "Check code groups", w="fill", layout="h", gap=12)
     spelled = spell(sample.CHECK_CODE.replace(" ", ""))
@@ -77,7 +77,7 @@ def numbers(ctx):
 
 
 def viewfinder(ctx):
-    width = 350 if ctx.mobile else 480
+    width = ctx.inner_width
     height = 220
     box = ctx.d.frame(ctx.body, str(ctx.d.cp("a11y.camera")) + " [placeholder]", w="fill", h=height, layout=None,
                       fill="bg/app", stroke="border/subtle", radius=12)
@@ -179,7 +179,7 @@ def ln07(ctx):
     ui.spinner(ctx.d, ctx.body, 32, "text/link")
     ctx.title("link.activating_title")
     ctx.text("link.activating_body")
-    ui.progress(ctx.d, ctx.body, 0.4, w=480)
+    ui.progress(ctx.d, ctx.body, 0.4, w=ctx.inner_width)
 
 
 @FLOW.screen("LN-08", "New device: linking", "done", summary="Linked and active.",

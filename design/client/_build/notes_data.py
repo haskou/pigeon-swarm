@@ -212,6 +212,45 @@ CLAIMS = {
         "when the code is used, cancelled, expired (2 minutes) or its screen is left; the existing device only sees that the bundle cannot be fetched or the nonce is refused.",
         "Spec 3.2 step 1 (the QR holds no expiry field); security review M6.",
         "Withdrawal on all four triggers; one error mapped to LE-04."),
+    "SEC-43": (
+        "The option \"I think my account was compromised\" is off by default, and a normal change stays quick (CP-01b, CP-06: only the root key is re-wrapped). Where the option is offered (CP-02) the form shows what rotation does in a short notice and a link, \"What this does and does not do\", to the full text (CP-02b); "
+        "the full text (everything below, the two F3 sentences and the way out for an exposed seed) is shown in full on CP-02b, on the confirmation before anything happens (CP-03) and on the result (CP-05). "
+        "The copy says plainly what rotation does (an old copy of the key file plus the old password no longer opens the data; everything stored on the device is encrypted again, seconds to minutes) "
+        "and what it does not do: it does not undo what someone already read or copied, it does not change other devices, it does not change the recovery seed, "
+        "it does not help while someone still controls this device (for example through a harmful app), and backups made before still open with the old password (F3). "
+        "If the seed may have been seen, the only way out is a new account, and a link leads to the guided flow (PS-230, not designed yet: a placeholder). The screens never promise that the account is safe again.",
+        "User decision 2026-10-23 (card PS-252); security-lead F3; spec 3.3 (\"changing the password only re-wraps the root key\") and 3.5 (the seed is shared by every device); PS-251; PS-230.",
+        "The checkbox default is false and is not remembered; the rotation path is chosen only when it is ticked; the strings are the ones in section 9; the link target is the PS-230 flow once it exists."),
+    "SEC-44": (
+        "While keys are replaced, the re-encryption stays in the foreground: one screen with no Back and no Cancel, a warning to keep the app open, and a confirmation before it starts that says it cannot be cancelled. "
+        "`PRAGMA rekey` reports no progress, so the normal screen is indeterminate: words plus the elapsed time, no percentage, no amounts and no estimate of time (CP-04); a determinate variant (CP-04c) exists only for a store that reports totals. "
+        "The moving segment of the bar stops with reduced motion; the elapsed time in the words still changes, and it is announced at most every 30 seconds. "
+        "A close request (window close, back gesture) opens a dialog whose default is to keep the app open (CP-04b). The close guard is best effort: Cmd+Q, an OS shutdown, a force quit and a crash cannot be vetoed, and SEC-47 covers them; closing anyway is allowed because the data is safe, but the dialog says the change may not be finished. "
+        "On mobile the app keeps the screen awake natively, says to stay on the screen, and re-reads the store state when the user comes back (Q28, closed).",
+        "User decision 2026-10-23 (card PS-252); PS-251 criteria 3, 5 and 7 (crash-order tests, `Progress { done, total: Option<u64> }`, exclusive store); client-engineer review (Q25, Q28); design/README.md review rule 2.",
+        "No cancel control and no route away while the rekey runs; the close handler shows CP-04b; a native wake lock is held on mobile and the store state is re-read on return; the indeterminate form is used whenever `total` is None."),
+    "SEC-45": (
+        "Success is shown only after the staged key file was renamed over the key file (PS-251 criterion 8, step 3). If the work stops part way, the screen says the old state was kept (old password and old key file still work), nothing was lost, and that the user should try again soon if a compromise is suspected (CP-10). "
+        "Free space is checked before anything starts (CP-09), and the notice says nothing was changed.",
+        "PS-251 criterion 3 and 8 (either the old or the new state is openable); spec 6.4 (actionable errors).",
+        "The result screen is reached only from the success of the atomic rename; every error path leaves the old key file and database untouched and says so."),
+    "SEC-46": (
+        "Changing the password asks for the current password. A wrong one, a low-memory refusal and a key-store failure reuse the unlock sentences and notices (UL-08, UL-09, UL-10; UL-11 and UL-12 appear the same way), "
+        "inline above the fields and with Retry; a wrong password never says \"did not match\". After any failed send all three password fields are cleared (F2, Q27 closed; ADR 0002 R3, SEC-11), so Retry asks for the passwords again and says so. "
+        "A local validation error (the two new passwords differ, CP-08) is not a send and keeps the fields. "
+        "There is no Try anyway on the memory notice: ADR 0002 2.4 (d) makes password change a Checked caller (Q26, confirmed).",
+        "ADR 0002 2.4, 2.7, R3; security review CL-R c and F2; SEC-11, SEC-30, SEC-34.",
+        "One mapping from the unlock outcome enum to these notices; the memory policy is `Checked`; all three fields are cleared after each send; the three password fields carry the SEC-34 attributes."),
+    "SEC-47": (
+        "\"The old or the new password opens it\" holds only with the crash-safe write order of PS-251 (criterion 8): 1) a staged key file `<key file>.next` is written exclusively and synced before anything else; "
+        "2) the rekey runs in one transaction in rollback-journal mode, never WAL; 3) the staged file is renamed over the key file atomically and the directory synced; "
+        "4) on open, the typed password is tried on both key files and the one whose database key opens the database is kept. "
+        "The screens say what that order guarantees and nothing more. CP-04, CP-04b and CP-10 say that after a power loss or a kill the data is not lost and opens with the old or the new password. "
+        "CP-11 shows before the user types, and only when a staged key file is found (that file is the marker, Q24 closed). "
+        "When the old password unwraps the old key file but no longer opens the database, the rekey had finished: the message is \"The change finished. Use your new password\" (CP-12), never \"Could not unlock\". "
+        "CP-12b is the mirror, found by the designer and to be confirmed: the new password unwraps the staged file but the rekey was rolled back, so the message is \"The change did not finish. Use your old password\". The close guard (SEC-44) cannot stop these cases.",
+        "PS-251 criteria 3, 6 and 8 (security-lead review of PS-252, F1); user decision 2026-10-23.",
+        "Crash tests at every step, including between the rekey commit and the rename; both key files are tried on open; the unlock outcome distinguishes `ChangeFinished` and `ChangeNotFinished` from a wrong password and the client maps them to CP-12 and CP-12b; CP-11 is shown only when the staged file exists."),
 }
 
 # (id, question, who decides, where it shows)
@@ -230,6 +269,7 @@ QUESTIONS = [
     ("Q17", "Languages: English only for now. Strings are keys with placeholders; right-to-left layout is not drawn.", "later", "Copy text"),
     ("Q18", "Cards PS-051, PS-052 and PS-053 (and the client-engineer brief) mention Spanish copy and light plus dark themes; spec 6.1 says English only and the user decided dark only in v1 (U4). The acceptance criteria need fixing.", "producer", "Foundations"),
     ("Q19", "After a link where the safety numbers differed, or a stolen device, the honest advice is a new account (spec 3.5). Is there a guided flow for that (create a new account and tell contacts)? None is designed.", "producer, security-lead", "LE-08c, RD-02"),
+    ("Q23", "The link to the guided new-account flow (card PS-230) is a placeholder: the label and accessible name are final, the destination is not designed.", "producer, security-lead", "CP-02, CP-03, CP-05"),
 ] 
 
 # user and producer decisions applied in this pass
@@ -244,6 +284,14 @@ DECISIONS = [
     ("P3", "Screen capture is blocked where the OS allows; the web limit is stated in NOTES, not in the UI.", "SEC-35"),
     ("P4", "Linux has no no-password mode (a TPM PIN is a password). Presence may replace the password on LE-07b and RD-02b only where the hardware key enforces it (N4); otherwise the password is asked.", "SEC-12, SEC-38"),
     ("P5", "UL-17c Continue anyway is allowed. On not found it creates an empty profile only after a confirmation that names it as empty, and never with remove-old-data.", "UL-17c, UL-17d, UL-20b"),
+    ("U7", "The user approved the change-password design (PS-252) on 2026-10-23, looking at the round 3 overviews (desktop and mobile), after the client-engineer feasibility APPROVE, the security-lead review (F1 to F3 applied), the security-lead re-review APPROVE and the F3 check APPROVE. The width, vertical rhythm and scroll-fold passes were applied to every flow before the approval; the earlier flows were regenerated with geometry changes only (section 7). Implementation: PS-251; the Security and recovery page: PS-257.", "CP-00 to CP-12b"),
+    ("Q22 (closed)", "Change password is entered from Settings, Security and recovery (producer decision). That page is designed in card PS-257; CP-00 is a placeholder with only the Change password row.", "CP-00"),
+    ("Q24 (closed)", "The staged key file `<key file>.next` is the marker of an interrupted change (PS-251 criteria 6 and 8). CP-11 shows only when it is found; CP-12 and CP-12b cover the two states where a password unwraps but the database does not open.", "CP-11, CP-12, CP-12b, SEC-47"),
+    ("Q25 (closed)", "`PRAGMA rekey` reports no progress, so the progress screen is indeterminate (words plus elapsed time, reduced-motion fallback); the determinate form stays as a variant for a store that reports totals.", "CP-04, CP-04c, SEC-44"),
+    ("Q26 (closed)", "No Try anyway on the low-memory notice of the change-password screen (ADR 0002 2.4 (d)).", "CP-07b"),
+    ("Q27 (closed)", "After any failed send all three password fields are cleared (security-lead F2; ADR 0002 R3).", "CP-07, CP-07b, CP-07c, CP-09"),
+    ("Q28 (closed)", "Mobile: the wording \"may pause until you come back\" stays; the app keeps the screen awake natively and re-reads the store state on return.", "CPM-04, CPM-04b, SEC-44"),
+    ("U6", "Changing the password stays fast by default (only the root key is re-wrapped). A checkbox \"I think my account was compromised\" on the change-password screen also rotates the root key and the database key (SQLCipher rekey, seconds to minutes) and afterwards an old key file copy plus the old password no longer opens the database. The copy is honest: it does not undo what an attacker already read, does not affect other devices or the seed, and a possibly exposed seed means a new account (guided flow on PS-230). Implementation: PS-251. Design: PS-252, not approved yet.", "CP-00 to CP-12b"),
 ]
 
 # review findings of the merged fix list: (finding, fix, where)
@@ -263,6 +311,9 @@ FINDINGS = [
     ("Q20", "Continue anyway on not found is allowed, through a confirmation that names the profile as empty, and never with remove-old-data.", "UL-17c, UL-17d, UL-20b, SEC-40"),
     ("Client question", "Presence may replace the password on LE-07b and RD-02b only where presence is hardware-enforced; otherwise the password is asked.", "LE-07b, RD-02b, SEC-38"),
     ("A11Y INFO", "The text invitation code is displayed in groups of four and read like the seed: each group on focus, characters one by one, with a pause between groups; the check code digit by digit.", "LN-01b, LE-01b, SEC-36, accessible names"),
+    ("PS-252 F1 (MEDIUM)", "SEC-47 names the crash-safe write order of PS-251 criterion 8 and cites it. New states: CP-12 (the old password unwraps but the database no longer opens: \"The change finished. Use your new password\") and its mirror CP-12b. CP-11 shows only when a staged key file is found.", "SEC-47, CP-04, CP-04b, CP-11, CP-12, CP-12b and the mobile twins"),
+    ("PS-252 F2", "After any failed send all three password fields are cleared; Retry stays disabled until they are filled and says it asks for the passwords again.", "CP-07, CP-07b, CP-07c, CP-09 and the mobile twins, SEC-46"),
+    ("PS-252 F3", "Two sentences added: it does not help while someone still controls the device (for example through a harmful app); backups made before still open with the old password.", "CP-02, CP-03, CP-05 and the mobile twins, SEC-43"),
 ]
 
 # element -> (accessible name key, rule, where)
@@ -280,4 +331,49 @@ ACCESSIBLE_NAMES = [
     ("Check code", "`a11y.check_code`", "Read on focus only, one character at a time, groups of four, same function as the account number; compared by the user on both devices.", "LN-01, LN-01b, LN-02, LNM-01, LE-07 to LE-07d, LEM-02"),
     ("Disabled primary button", "reason in nearby text", "`aria-disabled` (so it stays focusable) plus `aria-describedby` pointing at the reason (the unticked checkbox, the empty field); the disabled label is exempt from the contrast rule.", "most forms"),
     ("Radio card and button with similar labels", "unique labels", "The radio is Use a password; the button on CA-08 is Use a password instead.", "CA-07, CA-08"),
+    ("Indeterminate progress of the key replacement", "`a11y.progress_working`", "`role=progressbar` without a value; the status text carries the elapsed time and is announced at most every 30 seconds. With reduced motion the segment does not move.", "CP-04, CP-04b, CPM-04, CPM-04b"),
+    ("Determinate progress, only if the store reports totals", "`a11y.progress`", "`role=progressbar` with the percentage in its name; announced at 25, 50, 75 and 100 percent only, never continuously. The status text is the programmatic focus target.", "CP-04c, CPM-04c"),
+    ("Show control on the change-password fields", "`a11y.show_current`, `a11y.show_new`, `a11y.show_repeat`", "Same pattern as the other password fields: fixed accessible name, `aria-pressed` for the state, SEC-34 attributes.", "CP-01 to CP-09"),
+    ("Option checkbox and its explanation", "`cp.option_label`", "One checkbox; the help text and, when ticked, the notice and the two sentences are tied to it with `aria-describedby`; the whole row is the hit area.", "CP-01 to CP-09"),
+    ("Link to a new account", "`a11y.new_account_link`", "A link-styled control named Move to a new account; the destination is the PS-230 flow (placeholder).", "CP-02, CP-03, CP-05"),
+]
+# screens whose geometry changed in the width pass (user feedback on PS-252): (what was wrong, the fix, screens)
+GEOMETRY_CHANGES = [
+    ("Scrolled desktop cards: the scrolling content and its fades were 2 px wider than the scroll area (the 1 px card border is laid out like padding, and the content width ignored it), so the right edge of every field, notice and card was clipped, and text wrapped on a 2 px wider line than the measured one.",
+     "The content is now exactly the content box of the card (`flowkit.card_inner_width`); the scroll bar stays in the card padding, right of the scroll area.",
+     "CA-07, CA-07-scrolled, CA-08, CA-08-scrolled, CA-17, CA-17-scrolled, CA-18, CA-18-scrolled, CA-24, CA-24-scrolled, LE-07d, LE-07d-scrolled, LN-01, LN-01-scrolled, LN-02, LN-02-scrolled"),
+    ("Progress bars were drawn 2 px wider than the card content box.",
+     "The bar takes the content width (`ctx.inner_width`).",
+     "LN-07, UL-18 (and CP-04, CP-04b, CP-04c in the change-password flow)"),
+    ("The camera view hint text was 2 px wider than the view, so the corner marks and the hint were off centre.",
+     "The view takes the content width; the corner marks and the hint are placed from it.",
+     "LE-01"),
+    ("The focus ring of the Cancel button was cut by its button group (every frame is clipped by default and the group had no padding).",
+     "The two button groups no longer clip, so the 2 px ring draws into the 4 px row padding. No other button row changes visibly.",
+     "LE-07b"),
+    ("The masked seed in the restore field was one unbroken run of 61 or 64 dots, 587 and 615 px wide in a 294 px box, so it was cut off.",
+     "The masked sample is shown in groups of four dots separated by spaces, as a user may type or paste it, so it wraps inside the field. The copy and the states are unchanged.",
+     "UL-15, UL-16"),
+    ("Vertical rhythm, seed cells: the cell number sat 2 px above the characters.",
+     "4 px (`space/1`), the minimum for a bold first line or caption above its text.",
+     "CA-17, CA-17-scrolled, CA-18, CA-18-scrolled, CA-24, CA-24-scrolled, CAM-05, CAM-05-scrolled; and the foundations board checkbox-badge-progress-dialog-icons"),
+    ("Vertical rhythm, welcome value points: the bold title sat 2 px above its text.",
+     "4 px (`space/1`).",
+     "CA-01, CAM-01"),
+    ("Vertical rhythm, devices heading: the title sat 4 px above its text.",
+     "8 px (`space/2`).",
+     "RD-01, RD-02, RD-02b, RD-02c, RD-02d, RD-03, RD-04, RD-05"),
+    ("Vertical rhythm, small cards with 8 px between a label, a value and its help text (account number, check code, device rows, the restore lookup).",
+     "12 px (`space/3`, paragraph to paragraph).",
+     "CA-25, CAM-08, UL-17, UL-17b, UL-17c, UL-17d, LE-07, LE-07b, LE-07c, LE-07d, LE-07d-scrolled, LEM-02, LN-01, LN-01-scrolled, LN-01b, LN-02, LN-02-scrolled, LNM-01, LNM-01-scrolled, RD-01 to RD-05 and RDM-01 (device rows)"),
+    ("Vertical rhythm, mobile: the last content ended 16 px above the action bar at the end of a scroll.",
+     "The scroll content has 24 px (`space/5`) of bottom padding, so every phone frame keeps 24 px above the bar; a frame that now needs more room scrolls.",
+     "CAM-05, CAM-05-scrolled, LNM-01, LNM-01-scrolled (the only earlier phone frames that changed; the others have room to spare)"),
+    ("Vertical rhythm, desktop cards: the card gap between the content and the footer is at least 24 px even when the content gap is smaller (the change-password cards use 16 px between their items).",
+     "`footer_gap`, default 24 px. The earlier flows already used 24 px, so no earlier desktop card changed for this reason.",
+     "none of the earlier flows; CP-01 to CP-12b use it"),
+    ("Scroll folds, every scrolling desktop and phone frame (user feedback, round 3): the cut notice and the cut footer read as a broken layout, with no separation between the faded content and the buttons.",
+     "A cut scroll area now has a visible footer separation: a 1 px divider (`border/subtle`) on desktop footers (phone action bars already have their border), and at least 16 px of empty space between the end of the faded content and the divider (a spacer on phones). "
+     "A fold never slices a notice: if the title and two lines would not stay above the fade, the fold moves into the gap above the notice (top frame) or below it (scrolled frame), leaving an empty band instead. The scroll area height now counts the card border, so the scrolled frames end exactly at the last content.",
+     "CA-07, CA-07-scrolled, CA-08, CA-08-scrolled, CA-17, CA-17-scrolled, CA-18, CA-18-scrolled, CA-24, CA-24-scrolled, CAM-05, CAM-05-scrolled, LE-07d, LE-07d-scrolled, LN-01, LN-01-scrolled, LN-02, LN-02-scrolled, LNM-01, LNM-01-scrolled; every scrolling frame of the change-password flow"),
 ]

@@ -47795,7 +47795,7 @@
     "strokeAlign": "inside",
     "cornerRadius": 8,
     "layout": "vertical",
-    "gap": 2,
+    "gap": 4,
     "padding": [
      8,
      8,
@@ -47918,7 +47918,7 @@
     "strokeAlign": "inside",
     "cornerRadius": 8,
     "layout": "vertical",
-    "gap": 2,
+    "gap": 4,
     "padding": [
      8,
      8,
@@ -48041,7 +48041,7 @@
     "strokeAlign": "inside",
     "cornerRadius": 8,
     "layout": "vertical",
-    "gap": 2,
+    "gap": 4,
     "padding": [
      8,
      8,
@@ -48164,7 +48164,7 @@
     "strokeAlign": "inside",
     "cornerRadius": 8,
     "layout": "vertical",
-    "gap": 2,
+    "gap": 4,
     "padding": [
      8,
      8,

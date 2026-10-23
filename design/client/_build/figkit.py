@@ -15,6 +15,11 @@ from tokens import COLORS, RADIUS, SPACE, TEXT_STYLES
 
 LOGO_PATH = "../docs/assets/logo.png"  # relative to design/, where the CLI runs
 
+# Role of a text layer by its style, for the vertical rhythm check (rhythm.py).
+TEXT_ROLE = {"display": "title", "display-mobile": "title", "title": "title", "title-mobile": "title",
+             "heading": "heading", "body": "body", "body-strong": "body", "small": "small", "small-strong": "small",
+             "caption": "small", "seed": "body", "seed-mobile": "body", "code": "body"}
+
 
 class Cp(str):
     """A copy string that remembers its key, so layers are named after it."""
@@ -28,8 +33,14 @@ class Doc:
         self.copy = copy or {}
         self.used_copy = {}  # key -> formatted sample string, for NOTES.md
         self.key_log = []    # every key use in order, to attribute copy to screens
+        self.roles = {}      # step index -> role, for the vertical rhythm check (rhythm.py)
         self.bind = bind
         self._color_ready = False
+
+    def tag(self, ref, role):
+        """Name the role a layer plays in the vertical rhythm (see rhythm.py). Returns the layer."""
+        self.roles[ref["$step"]] = role
+        return ref
 
     # -- raw steps ---------------------------------------------------------
     def add(self, command, params):
@@ -84,7 +95,7 @@ class Doc:
     def frame(self, parent, name, w="hug", h="hug", layout="v", gap=0, pad=0,
               fill=None, stroke=None, sw=1, sa="inside", radius=0, main="min",
               cross="min", x=None, y=None, absolute=False, opacity=None,
-              clip=False, wrap=False, shadow=None, top_width=None, top_height=None):
+              clip=None, wrap=False, shadow=None, top_width=None, top_height=None):
         """Create a frame. `w`/`h`: an int (fixed), "fill" or "hug"."""
         props = {"fills": [COLORS[fill]] if fill else []}
         if stroke:
@@ -99,8 +110,10 @@ class Doc:
                 props["wrap"] = True
         if opacity is not None:
             props["opacity"] = opacity
-        if clip:
-            props["clip"] = True
+        if clip is not None:
+            # FigCraft clips every frame by default; a group whose children draw a focus ring outside their own box
+            # (the button groups) passes clip=False, so the ring is not cut.
+            props["clip"] = bool(clip)
         if absolute:
             props["absolute"] = True
         for axis, size in (("H", w), ("V", h)):
@@ -128,7 +141,7 @@ class Doc:
         return ref
 
     def text(self, parent, name, content, style="body", color="text/primary",
-             w="fill", align="left", opacity=None, max_lines=None, x=None, y=None):
+             w="fill", align="left", opacity=None, max_lines=None, x=None, y=None, role=None):
         family, font_style, size, line = TEXT_STYLES[style]
         props = {"fontFamily": family, "fontStyle": font_style, "fontSize": size,
                  "lineHeight": line, "fill": COLORS[color], "textAlign": align}
@@ -151,6 +164,7 @@ class Doc:
             params["x"], params["y"] = x, y
         ref = self.add("node.create", params)
         self._bind(ref, "fill", color)
+        self.tag(ref, role or TEXT_ROLE[style])
         return ref
 
     def cp(self, key, **fmt):
@@ -162,10 +176,10 @@ class Doc:
         return content
 
     def ctext(self, parent, key, style="body", color="text/primary", w="fill",
-              align="left", fmt=None, opacity=None):
+              align="left", fmt=None, opacity=None, role=None):
         """Text taken from the copy table; the layer is named after the key."""
         content = self.cp(key, **(fmt or {}))
-        return self.text(parent, key, str(content), style, color, w, align, opacity)
+        return self.text(parent, key, str(content), style, color, w, align, opacity, role=role)
 
     def rect(self, parent, name, w, h, fill=None, stroke=None, sw=1, radius=0,
              x=None, y=None, absolute=False, opacity=None, sa="inside"):

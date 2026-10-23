@@ -45,7 +45,7 @@
 # `key: value`, inline lists `[a, b]`, double-quoted strings, full-line comments.
 
 milestones: [M0, M1, M2, M3, M4, M5]
-closed: []
+closed: [M0]
 
 flows:
   - id: skeleton

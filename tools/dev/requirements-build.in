@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Build backend of the reuse source distribution (reuse 6.2.0 publishes no wheel
+# for arm64 or for Python 3.11). Pinned in its own file because pip installs the
+# backend before it builds, and hashes only cover what a requirements file lists.
+# Generated into requirements-build.txt: command in docs/dev.md, section
+# "Python modules".
+poetry-core==2.5.0

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# shellcheck shell=sh
 # Pure check functions of the e2e harness (PS-013). Sourced by run.sh and by
 # selftest.sh; no function here talks to Docker, so selftest.sh can prove with
 # fixed inputs that each one fails on the silent-pass cases.
@@ -105,6 +106,7 @@ ck_networks_ok() {
 # An empty list fails (nothing was collected, so nothing was proven).
 ck_no_shared_volumes() {
   [ -n "$(printf '%s' "${1:-}" | tr -d ' \n')" ] || return 1
+  # shellcheck disable=SC2086 # the list is whitespace separated on purpose
   dups=$(printf '%s\n' ${1:-} | sort | uniq -d | wc -l | tr -d ' ')
   [ "$dups" = 0 ]
 }

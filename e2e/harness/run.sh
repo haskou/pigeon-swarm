@@ -153,6 +153,7 @@ skeleton_build
 dc build --progress=plain tcpdump >"$ART/build-tcpdump.log" 2>&1 || { tail -n 150 "$ART/build-tcpdump.log" >&2; die "tcpdump image build failed (full log $ART/build-tcpdump.log)"; }
 # Create network + containers first, start the capture, then the nodes, so the
 # very first packets are in the pcap.
+# shellcheck disable=SC2086 # ALL is a space-separated list of service names
 dc up --no-start $ALL >"$ART/up.log" 2>&1 || { cat "$ART/up.log" >&2; die "compose create failed"; }
 dc up -d --wait --no-deps tcpdump >>"$ART/up.log" 2>&1 || { cat "$ART/up.log" >&2; dc logs tcpdump >&2 || echo "e2e: (also: could not read the tcpdump logs)" >&2; die "capture sidecar did not start"; }
 up_failed() {
@@ -179,6 +180,7 @@ if [ "$MODE" = real ] && [ "$FAILS" = 0 ]; then
   if [ -n "$peer" ]; then export PIGEON_PEERS="$peer"; log "nodes will dial $PIGEON_PEERS"; else fail "dht printed no LISTEN line for $DHT_IP:4001"; fi
 fi
 if [ "$FAILS" = 0 ]; then
+  # shellcheck disable=SC2086 # ALL is a space-separated list of service names
   if dc up -d --wait $ALL >>"$ART/up.log" 2>&1; then pass "stack up: $ALL"; else up_failed "stack did not come up"; fi
 fi
 
@@ -200,6 +202,7 @@ check_container() {
   # Compose `tmpfs:` is reported in HostConfig.Tmpfs and never in .Mounts.
   tmpfs=$(insp "$c" '{{json .HostConfig.Tmpfs}}')
   vol_names=$(insp "$c" '{{range .Mounts}}{{.Name}} {{end}}')
+  # shellcheck disable=SC2016 # a Go template for docker inspect, not a shell expansion
   nets=$(insp "$c" '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}')
 
   if [ "$running" = true ]; then pass "$s: running"; else fail "$s: not running"; fi
@@ -358,7 +361,7 @@ if [ "${E2E_KEEP:-0}" != 1 ]; then
     pass "teardown clean: no containers, volumes or network left (checked by label, name, image ancestor, used volume names, new dangling volumes)"
   else
     log "FAILED: teardown left containers=$left stray-containers=$stray labelled-volumes=$vols used-volumes=$used new-dangling-volumes=$nd network=$net"
-    [ -z "$newdangling" ] || log "new dangling volumes (NOT removed, inspect them yourself): $(echo $newdangling)"
+    [ -z "$newdangling" ] || log "new dangling volumes (NOT removed, inspect them yourself): $(printf '%s' "$newdangling" | tr '\n' ' ')"
     exit 1
   fi
 else

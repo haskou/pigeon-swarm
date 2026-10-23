@@ -270,23 +270,32 @@ leaks_case "leak: leading dash"                  2 ""        "$all_before" "-x"
 CAN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/e2e-canary-selftest.XXXXXX") || { echo "selftest: mktemp failed" >&2; exit 2; }
 # A trap that fires with 0 is an abort (every normal end calls `leave`, which
 # clears the trap): trap_exit_status maps it to 2 (PS-165).
+# shellcheck disable=SC2154 # rc is assigned inside the trap text itself, which runs later
 trap 'rc=$?; rc=$(trap_exit_status "$rc"); rm -rf "$CAN_TMP"; exit "$rc"' EXIT
 leave() { rm -rf "$CAN_TMP"; trap - EXIT; exit "$1"; }
 SECRET='PS016-CANARY-0123456789abcdef'
 OTHER='PS016-SEEDLIKE-zyxwvutsrqponm'
 # rc_of <cmd...>: the exit code of a command, its output discarded.
+# shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
 rc_of() { ro_rc=0; "$@" >/dev/null 2>&1 || ro_rc=$?; return "$ro_rc"; }
+# shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
 quiet() { "$@" >/dev/null; }
+# shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
 is_rc() { want=$1; shift; got=0; rc_of "$@" || got=$?; [ "$got" -eq "$want" ]; }
 
 grp canary_variants
 variant_count() { canary_variants "$1" | wc -l | tr -d ' '; }
 expect_ok   "variants: eight spellings"      test "$(variant_count "$SECRET")" = 8
 expect_ok   "variants: raw first"            test "$(canary_variants "$SECRET" | sed -n 1p)" = "$SECRET"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
 expect_ok   "variants: lower hex present"    sh -c '. "$1"; canary_variants "$2" | grep -q -x 50533031362d43414e4152592d30313233343536373839616263646566' _ "$HERE/canary.sh" "$SECRET"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
 expect_ok   "variants: upper hex present"    sh -c '. "$1"; canary_variants "$2" | grep -q -x 50533031362D43414E4152592D30313233343536373839616263646566' _ "$HERE/canary.sh" "$SECRET"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
 expect_ok   "variants: decimal list present" sh -c '. "$1"; canary_variants "$2" | grep -q -x "80, 83, 48, 49, 54, 45, 67, 65, 78, 65, 82, 89, 45, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102"' _ "$HERE/canary.sh" "$SECRET"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
 expect_ok   "variants: hex list present"     sh -c '. "$1"; canary_variants "$2" | grep -q -x "50, 53, 30, 31, 36, 2d, 43, 41, 4e, 41, 52, 59, 2d, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 61, 62, 63, 64, 65, 66"' _ "$HERE/canary.sh" "$SECRET"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
 expect_ok   "variants: no empty line"        sh -c '. "$1"; ! canary_variants "$2" | grep -q "^$"' _ "$HERE/canary.sh" "$SECRET"
 expect_ok   "variants: too short is 2"       is_rc 2 canary_variants "short"
 expect_ok   "variants: empty is 2"           is_rc 2 canary_variants ""
@@ -311,8 +320,8 @@ printf '%s' "ab${SECRET}cd" | base64 | tr -d '\n' >"$CAN_TMP/b64a/leak"
 printf '%s' "a${SECRET}cd" | base64 | tr -d '\n' >"$CAN_TMP/b64b/leak"
 printf '%s' "${SECRET}cd" | base64 | tr -d '\n' >"$CAN_TMP/b64c/leak"
 printf 'clean\n' >"$CAN_TMP/second/c"
-printf 'buffer: [1, 2, %s, 3]\n' "$(printf '%s' "$SECRET" | od -An -v -tu1 | tr -s ' \n' '\n\n' | grep -v '^$' | paste -s -d, - | sed 's/,/, /g')" >"$CAN_TMP/debugdec/leak"
-printf 'buffer: [1, 2, %s, 3]\n' "$(printf '%s' "$SECRET" | od -An -v -tx1 | tr -s ' \n' '\n\n' | grep -v '^$' | sed 's/^0//' | paste -s -d, - | sed 's/,/, /g')" >"$CAN_TMP/debughex/leak"
+printf 'buffer: [1, 2, %s, 3]\n' "$(printf '%s' "$SECRET" | od -An -v -tu1 | tr -s ' \n' '\n' | grep -v '^$' | paste -s -d, - | sed 's/,/, /g')" >"$CAN_TMP/debugdec/leak"
+printf 'buffer: [1, 2, %s, 3]\n' "$(printf '%s' "$SECRET" | od -An -v -tx1 | tr -s ' \n' '\n' | grep -v '^$' | sed 's/^0//' | paste -s -d, - | sed 's/,/, /g')" >"$CAN_TMP/debughex/leak"
 printf '%s' "$OTHER" >"$CAN_TMP/second/leak-of-the-second-secret"
 expect_ok   "scan: clean tree is 0"            is_rc 0 canary_scan "$CAN_TMP/pat" "$CAN_TMP/clean"
 expect_ok   "scan: raw leak is 1"              is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/raw"
@@ -337,6 +346,7 @@ printf '%s\n\n' "$SECRET" >"$CAN_TMP/blank-line-patterns"
 expect_ok   "scan: blank pattern line is 2"    is_rc 2 canary_scan "$CAN_TMP/blank-line-patterns" "$CAN_TMP/clean"
 printf 'short\n' >"$CAN_TMP/short-patterns"
 expect_ok   "scan: short pattern is 2"         is_rc 2 canary_scan "$CAN_TMP/short-patterns" "$CAN_TMP/raw"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
 expect_ok   "scan: unreadable tree is 2"       sh -c 'd="$1/locked"; mkdir -p "$d"; printf "%s" "$3" >"$d/f"; chmod 000 "$d/f"; rc=0; (. "$2"; canary_scan "$1/pat" "$d") >/dev/null 2>&1 || rc=$?; chmod 600 "$d/f"; [ "$(id -u)" = 0 ] || [ "$rc" = 2 ]' _ "$CAN_TMP" "$HERE/canary.sh" "$SECRET"
 
 grp listen_addr
@@ -370,8 +380,10 @@ expect_fail "match: upper case"               ck_payload_match_ok "PAYLOAD MATCH
 grp andor
 AND='&&'
 OR='||'
+# shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
 andor_silent() {
   as_rc=0
+  # shellcheck disable=SC2034 # the output is captured only to keep the run quiet
   as_out=$(ck_no_andor_chains "$1" 2>&1) || as_rc=$?
   return "$as_rc"
 }
@@ -438,8 +450,10 @@ trap_abort_script() {
   {
     echo 'set -eu'
     for tr_c in "$@"; do echo ". \"$tr_c\""; done
+    # shellcheck disable=SC2016 # the text is written to a script file as it stands
     echo 'teardown() { rc=$?; rc=$(trap_exit_status "$rc"); exit "$rc"; }'
     echo 'trap teardown EXIT'
+    # shellcheck disable=SC2016 # the text is written to a script file as it stands
     echo 'echo "$E2E_SELFTEST_UNBOUND_VARIABLE"'
     echo 'exit 0'
   } >"$tr_file"
@@ -450,6 +464,7 @@ trap_raw_script() {
   {
     echo "set $2"
     echo 'trap '"'"'echo "raw=$?"'"'"' EXIT'
+    # shellcheck disable=SC2016 # the text is written to a script file as it stands
     echo 'echo "$E2E_SELFTEST_UNBOUND_VARIABLE"'
   } >"$1"
 }
@@ -471,6 +486,7 @@ for tr_shell in sh dash bash; do
   trap_run "$tr_shell" "$CAN_TMP/trap-raw-$tr_shell.sh" "trap-raw-$tr_shell" || true
   trap_raw_script "$CAN_TMP/trap-rawu-$tr_shell.sh" -u
   trap_run "$tr_shell" "$CAN_TMP/trap-rawu-$tr_shell.sh" "trap-rawu-$tr_shell" || true
+  # shellcheck disable=SC2086 # trap_files is a space-separated list of files, split on purpose
   trap_abort_script "$CAN_TMP/trap-abort-$tr_shell.sh" $trap_files
   expect_rc   "trap: unbound variable aborts with exactly 2 under $tr_shell" 2 trap_run "$tr_shell" "$CAN_TMP/trap-abort-$tr_shell.sh" "trap-abort-$tr_shell"
   expect_ok   "trap: shell reports the unbound variable under $tr_shell" grep -q -E 'unbound variable|parameter not set' "$CAN_TMP/trap-abort-$tr_shell.err"
@@ -485,8 +501,10 @@ echo "selftest: trap_status ran under:${trap_ran:- (none)}; not installed:${trap
 if [ -z "$trap_ran" ]; then bad "trap: no shell found to run the abort case"; fi
 # run.sh must use it: its teardown re-raises the mapped status, never the raw $?.
 run_src=$(cat "$HERE/run.sh") || { echo "selftest: cannot read run.sh" >&2; exit 2; }
+# shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
 trap_in_teardown() { printf '%s\n' "$1" | awk '/^teardown\(\) \{/ {t=1} t && /rc=\$\(trap_exit_status "\$rc"\)/ {f=1} t && /^\}/ {t=0} END {exit !f}'; }
 expect_ok   "trap: run.sh teardown maps the status" trap_in_teardown "$run_src"
+# shellcheck disable=SC2016 # the text under test is a script that must stay unexpanded
 expect_fail "trap: unmapped teardown is refused" trap_in_teardown 'teardown() {
   rc=$?
   exit "$rc"
@@ -509,6 +527,7 @@ done
 # ------------------------------------------------------------------ result ----
 if [ "$CONTROL" = 0 ]; then
   if [ "$BAD" -ne 0 ]; then echo "selftest: $BAD wrong case(s), $PASSED ok" >&2; leave 1; fi
+  # shellcheck disable=SC2086 # USED is a space-separated list of group names, split on purpose
   echo "selftest: PASS $PASSED cases in $(printf '%s\n' $USED | wc -l | tr -d ' ') groups" >&2
   leave 0
 fi
@@ -520,6 +539,7 @@ caught=0
 for g in $PLANTED; do
   case " $USED " in *" $g "*) ;; *) echo "selftest: control: planted group '$g' has no cases" >&2; missed="$missed $g"; continue ;; esac
   eval "w=\$WRONG_$g"
+  # shellcheck disable=SC2154 # w is set by the eval on the line above
   if [ "$w" -gt 0 ]; then caught=$((caught + 1)); echo "selftest: control: bug in $g caught by $w case(s)" >&2
   else missed="$missed $g"; echo "selftest: control: bug in $g NOT caught by any case" >&2; fi
 done

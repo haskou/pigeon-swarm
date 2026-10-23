@@ -31,7 +31,7 @@ command -v docker >/dev/null 2>&1 || die "docker not found in PATH"
 hash_cmd() {
   if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi
 }
-HASH=$(cat "$CTX/Dockerfile" "$CTX/entrypoint.sh" | hash_cmd | cut -c1-12)
+HASH=$(cat "$CTX/Dockerfile" "$CTX/entrypoint.sh" "$CTX/requirements.txt" "$CTX/requirements-build.txt" | hash_cmd | cut -c1-12)
 TAG="$HASH"
 [ -n "$PLATFORM" ] && TAG="$HASH-$(echo "$PLATFORM" | tr '/:' '--')"
 IMAGE="$IMAGE_REPO:$TAG"
@@ -67,6 +67,7 @@ env:   CARGO_BUILD_JOBS=4         parallel rustc jobs (default 4; Docker VM RAM 
        CARGO_PROFILE_DEV_DEBUG / CARGO_PROFILE_TEST_DEBUG
                                   debuginfo level (default line-tables-only; saves RAM)
        DEV_PLATFORM=linux/amd64   force a platform (default: host native)
+       DEV_WASM=1|0               force or forbid the Node+Chromium image (default: used for 'just ci' and 'just wasm')
        DEV_SCRATCH=<host dir>     mount that dir read-only at /scratch (outside the repo)
        DEV_DOCKER_ARGS="..."      extra 'docker run' args (e.g. -p 8080:8080)
        DEV_VOL_TARGET / DEV_VOL_REGISTRY / DEV_VOL_GIT   volume names (see docs/dev.md)
@@ -110,6 +111,19 @@ if [ -n "${DEV_SCRATCH+set}" ]; then
 fi
 
 ensure_image
+
+# --- Node and Chromium for `just ci` / `just wasm` (PS-068) -----------------
+# The wasm test stage needs them; the main image does not carry them. Those two
+# recipes run in a derived image on top of it (tools/dev/wasm/image.sh).
+# shellcheck source=tools/dev/wasm/image.sh
+. "$CTX/wasm/image.sh"
+wasm_rc=0
+wasm_image_wanted "$@" || wasm_rc=$?
+case "$wasm_rc" in
+  0) IMAGE=$(wasm_ensure_image "$IMAGE" "$ROOT") || exit 1 ;;
+  1) ;;
+  *) exit 1 ;;
+esac
 
 # --- workdir: caller's subdirectory if inside the repo ----------------------
 CWD=$(pwd -P)

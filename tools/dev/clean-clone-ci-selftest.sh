@@ -70,4 +70,9 @@ check test -z "$(ls -A "$tmpd")"
 CLEAN_CLONE_TMP=$parent CLEAN_CLONE_KEEP=1 CLEAN_CLONE_CMD=true bash "$here/clean-clone-ci.sh" >"$work/keep.out" 2>&1
 check test -n "$(ls -A "$parent")"
 
-[ "$fail" -eq 0 ] && echo "clean-clone-ci selftest: PASS" || { echo "clean-clone-ci selftest: FAIL"; exit 1; }
+if [ "$fail" -eq 0 ]; then
+    echo "clean-clone-ci selftest: PASS"
+else
+    echo "clean-clone-ci selftest: FAIL"
+    exit 1
+fi

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# shellcheck shell=sh
 # Planted-bug control for the e2e check functions (PS-013).
 #
 # Sourced ONLY by `selftest.sh --control`, after checks.sh. Every function below
@@ -10,7 +11,8 @@
 #
 # PLANTED lists the case groups (the `G=` names in selftest.sh) that carry a bug.
 
-PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan listen_addr payload_match trap_status"
+# Exported because selftest.sh, which sources this file, reads it.
+export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan listen_addr payload_match trap_status"
 
 # accepts any gid, even 0 ("65532:0"), and any non-empty text without a colon
 ck_user_ok() {

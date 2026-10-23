@@ -46,10 +46,53 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     cargo install --locked cargo-llvm-cov@0.9.1
 
-# reuse (FSFE REUSE linter, Python) in its own venv.
+# reuse (FSFE REUSE linter, Python) in its own venv. Every package, including
+# the transitive ones, comes from a requirements file that pins each file by
+# sha256 (generated from the .in files next to it, see docs/dev.md). pip
+# refuses any file whose hash is not listed (--require-hashes) and resolves
+# nothing by itself (--no-deps). Everything must be a wheel except reuse: its
+# 6.2.0 release has an sdist and one x86_64 wheel for Python 3.10 only, so it
+# is built from the hashed sdist, with the build backend (poetry-core, its own
+# hashed file) installed first and build isolation off: an isolated build would
+# fetch its backend from PyPI without any hash check. The venv's own pip and
+# setuptools are the ones of the pinned base image's Debian python3-venv.
+COPY requirements.txt requirements-build.txt /tmp/pip/
 RUN python3 -m venv /opt/reuse \
- && /opt/reuse/bin/pip install --no-cache-dir reuse==6.2.0 \
- && ln -s /opt/reuse/bin/reuse /usr/local/bin/reuse
+ && /opt/reuse/bin/pip install --no-cache-dir --no-deps --require-hashes \
+      --only-binary=:all: -r /tmp/pip/requirements-build.txt \
+ && /opt/reuse/bin/pip install --no-cache-dir --no-deps --require-hashes \
+      --no-build-isolation --only-binary=:all: --no-binary=reuse \
+      -r /tmp/pip/requirements.txt \
+ && /opt/reuse/bin/pip uninstall --yes poetry-core \
+ && /opt/reuse/bin/pip check \
+ && rm -rf /tmp/pip \
+ && ln -s /opt/reuse/bin/reuse /usr/local/bin/reuse \
+ && reuse --version
+
+# shellcheck, from the upstream release archive (static binary) for the build
+# machine's architecture, with the archive's sha256 checked before it is
+# unpacked. Checksums are the ones GitHub shows for the release assets of
+# https://github.com/koalaman/shellcheck/releases/tag/v0.11.0 and were
+# recomputed from the downloaded files (2026-10-23). Bump: change the version
+# and both checksums together.
+ARG SHELLCHECK_VERSION=0.11.0
+ARG SHELLCHECK_SHA256_X86_64=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+ARG SHELLCHECK_SHA256_AARCH64=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588
+RUN set -eu; \
+    machine="$(uname -m)"; \
+    case "$machine" in \
+      x86_64)  expected="$SHELLCHECK_SHA256_X86_64" ;; \
+      aarch64) expected="$SHELLCHECK_SHA256_AARCH64" ;; \
+      *) echo "shellcheck: no pinned checksum for architecture $machine" >&2; exit 1 ;; \
+    esac; \
+    archive="shellcheck-v${SHELLCHECK_VERSION}.linux.${machine}.tar.xz"; \
+    curl -fsSL -o "/tmp/$archive" \
+      "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/${archive}"; \
+    echo "${expected}  /tmp/${archive}" | sha256sum -c -; \
+    tar -xJf "/tmp/$archive" -C /tmp; \
+    install -m 0755 "/tmp/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" /usr/local/bin/shellcheck; \
+    rm -rf "/tmp/$archive" "/tmp/shellcheck-v${SHELLCHECK_VERSION}"; \
+    shellcheck --version | grep -qx "version: ${SHELLCHECK_VERSION}"
 
 # ./dev starts the container as root only to fix volume ownership, then drops
 # to the caller's uid/gid (files created in the project are not root-owned).

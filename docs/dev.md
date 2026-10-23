@@ -20,8 +20,9 @@ Only Docker is needed on the host (arm64 and amd64 both work).
 What `./dev <cmd...>` does:
 
 - Builds the image if missing. The tag is `pigeon-dev:<first 12 hex of sha256
-  over tools/dev/Dockerfile + tools/dev/entrypoint.sh>`, so editing either
-  file builds a new image on the next call (old ones stay until cleaned).
+  over tools/dev/Dockerfile + tools/dev/entrypoint.sh + tools/dev/requirements.txt
+  + tools/dev/requirements-build.txt>`, so editing any of them builds a new
+  image on the next call (old ones stay until cleaned).
 - Mounts the repo at `/w` and starts in the matching subdirectory:
   `cd crates/core && ../../dev cargo test` runs in `/w/crates/core`.
 - Persistent named volumes (shared by every run, survive container exit):
@@ -109,12 +110,64 @@ stage alone while iterating:
 | --- | --- |
 | `./dev just guards` | Architecture rules of spec section 2.2 (crate graph, ADR 0004): the guard tool's own tests, then the real workspace |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, duplicate versions, sources (`deny.toml`) |
+| `./dev just shellcheck` | Shell lint: the pinned `shellcheck` over `dev` and every shell script under `e2e/` and `tools/` (see "Shell lint" below); the stage's own tests, with planted bad scripts, run first |
 | `./dev just reuse` | REUSE 3.3 compliance of the repository (`tools/guards/reuse-lint.sh`: scope list, negative controls; `e2e/artifacts` and `e2e/.cache` are left out) |
+| `./dev just wasm` | Crypto on the web target (ADR 0005 gate G1): `cargo test --target wasm32-unknown-unknown -p pigeon-crypto` on Node 22 or later and in headless Chromium, with real libsignal cryptography. Runs in a derived image that `./dev` selects by itself (see "The wasm stage" below); the checks' own tests run first |
 | `./dev just flows` | Flow registry `docs/flows.yaml` against `e2e/` (spec section 7.4), no generated output in the tree, Markdown and HTML links resolve (`site/*.html`: local `href`/`src` targets exist, `#fragments` match an `id`; external `<a href="https://...">` links are allowed, never fetched), no Spanish or unknown file types in README, docs and `site/` (`site/` is a required scope), `site/check_site.py` static checks; the checkers' unit tests run first |
 | `just clean-clone-ci` | Host only (needs git and Docker): copies the files `git ls-files --cached --others --exclude-standard` lists (tracked plus untracked-not-ignored, so it works before the first commit) into `/tmp/pigeon-clean-clone.XXXXXX`, runs `./dev just ci` there, removes the clone and exits with the CI exit code. Catches a CI that only passes because of ignored or studio-only files. Without `just` on the host: `bash tools/dev/clean-clone-ci.sh`. Inside `./dev` git cannot see the worktree, so the script stops with an explicit message instead of copying everything. `CLEAN_CLONE_KEEP=1` keeps the clone; the cargo volumes are shared with the working tree unless `DEV_VOL_TARGET` says otherwise. Its self-test (host, git only): `bash tools/dev/clean-clone-ci-selftest.sh` |
 | `just public-api <package>` | Host only (needs Docker). Prints the public API of one crate, one item per line, sorted, for a before/after diff of a refactor: `just public-api pigeon-crypto > before.txt`, refactor, `just public-api pigeon-crypto > after.txt`, `diff before.txt after.txt` (empty = same API). Uses `cargo-public-api` 0.52.0 and `nightly-2026-10-01` (rustdoc JSON is nightly-only), both pinned in `tools/refactor/Dockerfile`, a derived image built on first use on top of the `./dev` image (main image untouched; first build takes several minutes). Build output goes to its own volume `pigeon-target-refactor`. Without `just`: `bash tools/refactor/public-api.sh <package>`. `PUBLIC_API_ARGS` overrides the default `--omit blanket-impls,auto-trait-impls` |
 | `just loc [--strict] [--limit N] [dir ...]` | Non-test lines per Rust file under `crates/` and `apps/`, largest first; files over 400 are marked `OVER 400` (`--strict` exits 1 on them). Blank lines and test code (`#[cfg(test)]` items, files they declare, `tests/` and `benches/` directories) are not counted; comments are. A parse problem or an empty scan is an error, never a zero. Tests run in `just flows` (`tools/refactor/test_loc.py`) |
 | `just flows-board` | Studio-only (needs `./kw` and the board). Same registry check with the live board. Host only: the board server (http://127.0.0.1:4748) is not reachable from `./dev`. Without `just` on the host: `./kw list --json \| python3 -B tools/flows/check_flows.py --kw-json -` |
+
+## The wasm stage (PS-068)
+
+`just ci` ends with the stage `wasm` (`./dev just wasm` runs it alone). It checks
+that `pigeon-crypto` works on `wasm32-unknown-unknown`, the target of the web
+client (ADR 0005 section 2.2, gate G1): `tools/dev/wasm/wasm-test.sh` runs
+`cargo test --locked --target wasm32-unknown-unknown -p pigeon-crypto --test
+wasm_node` (Node 22 or later) and `--test wasm_browser` (headless Chromium through
+`chromedriver`). Both files include the same three cases from
+`crates/crypto/tests/wasm_cases/mod.rs`: a known-answer seed-to-identity vector, a
+PQXDH session with messages both ways, and two prekey bundles that must differ
+(the random source works). The stage fails when a run reports fewer passed cases
+than the case file declares (one exact result line per run), so a runner that finds nothing cannot pass.
+Each run's log must also prove where it ran: the browser run must print the runner's `Running headless tests in Chrome` line and the Node run must not, so a browser file whose `run_in_browser` call was commented out cannot report Chromium (BUG-001). Before the runs it checks the wiring: `wasm` is in `ci_stages`, and the browser file asks for the browser while the Node file does not. The self-test fails when `wasm-test.sh` stops calling any check of `checks.sh`.
+
+The main image has neither Node nor Chromium, and editing it would rebuild
+everyone's image, so these recipes run in a derived image,
+`tools/dev/wasm/Dockerfile`, built on top of the main one:
+
+- `./dev` switches to it by itself when the command is `just` followed by `ci` or
+  `wasm` (`tools/dev/wasm/image.sh`, sourced by `./dev`); every other command keeps
+  the main image. `DEV_WASM=1 ./dev <cmd>` forces it, `DEV_WASM=0` forbids it (the
+  stage then stops with a message instead of skipping).
+- First use builds it (about 4 minutes on top of the main image, because
+  `wasm-bindgen-cli` compiles from source; the image is about 1.2 GB larger).
+  The tag is `pigeon-dev-wasm:<12 hex>`, a hash of the Dockerfile, the main image
+  tag and the wasm-bindgen version, so any of the three changing builds a new one.
+  `DEV_WASM_IMAGE_REPO` renames the repository (throwaway tests).
+- Pins: Node 22 is copied from `node:22-bookworm` by digest (22.23.4; Debian's
+  Node 18 crashes V8 on the libsignal module, spike S1). The test runner is
+  `wasm-bindgen-cli` at **the `wasm-bindgen` version in `Cargo.lock`**, read at build
+  time, so a lockfile bump rebuilds the runner by itself and the two can never
+  differ (a different runner fails with a schema mismatch); the stage also checks
+  the equality. Chromium and `chromedriver` are Debian bookworm's packages and
+  float with bookworm-security (an exact version would stop building within weeks);
+  every run prints their versions.
+- Non-root: the entrypoint is the main image's, so Node, Chromium and cargo run as
+  your uid. Chromium runs with `--no-sandbox` (a container has no user namespace
+  for its sandbox; the container is the sandbox). The browser options are written to a
+  temp file and passed through `WASM_BINDGEN_TEST_WEBDRIVER_JSON`, so nothing is
+  written into the repository.
+- `getrandom` has no random source on `wasm32-unknown-unknown` by default. The
+  entries in `crates/crypto/Cargo.toml` (`getrandom02` with `js`, `getrandom03` and
+  `getrandom04` with `wasm_js`) are plain dependencies, no `[target]` table; without
+  one of them the wasm build stops with a compile error. They are inert on native
+  targets (the wasm-only crates they pull in are target-gated). After a libsignal
+  bump check which versions the wasm graph has:
+  `./dev cargo tree --target wasm32-unknown-unknown -p pigeon-crypto -i getrandom@<version>`.
+- Docker-free self-test of the checks, with planted-bug controls:
+  `bash tools/dev/wasm/selftest.sh` (also run by `just wasm` and `just ci-selftest`).
 
 ## Studio-only folders (not in git)
 
@@ -156,13 +209,86 @@ pkg-config (for libsignal's native builds), and:
 | cargo-nextest | 0.9.149 |
 | cargo-deny | 0.20.2 |
 | cargo-llvm-cov | 0.9.1 |
-| reuse | 6.2.0 (Python venv at `/opt/reuse`) |
+| reuse | 6.2.0 (Python venv at `/opt/reuse`, packages pinned by hash, see "Python modules") |
+| shellcheck | 0.11.0 (upstream release binary, sha256 checked while the image builds) |
 
 The toolchain in the image is the only one installed, and
 `RUSTUP_AUTO_INSTALL=0` is set. If a `rust-toolchain.toml` names a different
 version, cargo fails fast with "toolchain ... is not installed" instead of
 silently downloading it on every run. Fix it by bumping the image (below) and
 keeping `rust-toolchain.toml` equal to the Dockerfile version.
+
+## Python modules
+
+The image has two Python environments and nothing else: the system
+interpreter has no `pip`, and `/usr/bin` is not writable for the caller, so a
+module cannot be installed at run time.
+
+| Environment | Python | Modules |
+| --- | --- | --- |
+| System `python3` (Debian 12) | 3.11.2 | The standard library only. This is what `just flows`, `tools/refactor/` and `site/check_site.py` run on, so those scripts must not import anything else (there is no PyYAML, for example) |
+| `/opt/reuse` (venv, only for the `reuse` command, which is also linked into `/usr/local/bin`) | 3.11.2 | `attrs` 26.1.0, `boolean.py` 5.0, `click` 8.5.0, `Jinja2` 3.1.6, `license-expression` 30.4.4, `MarkupSafe` 3.0.4, `python-debian` 1.1.1, `python-magic` 0.4.27, `reuse` 6.2.0, `tomlkit` 0.15.2, and the venv's own `pip` 23.0.1 and `setuptools` 66.1.1 (from Debian's `python3-venv`, not from PyPI) |
+
+`./dev /opt/reuse/bin/pip list` prints the second list. The venv is not on the
+system interpreter's path: `import reuse` in `python3` fails.
+
+How they are pinned: `tools/dev/requirements.txt` lists every package of the
+venv, the transitive ones too, with the `sha256` of every release file
+(`--generate-hashes`). The Dockerfile installs it with `pip install
+--require-hashes --no-deps`, so a file that changed upstream, or a package
+nobody listed, stops the image build. Two details:
+
+- `reuse` 6.2.0 has no wheel for arm64 or for Python 3.11 (its only wheel is
+  `cp310`, x86_64), so it is built from the hashed source archive. The build
+  backend `poetry-core` is pinned the same way in its own file,
+  `tools/dev/requirements-build.txt`, installed first and used without build
+  isolation (an isolated build would download its backend with no hash check).
+  `poetry-core` is removed from the venv afterwards.
+- `requirements.in` and `requirements-build.in` are the human-edited inputs
+  (one line each). The `.txt` files are generated and never edited by hand.
+
+To bump a module, edit the `.in` file and regenerate (network needed; pip-tools
+is used in a throwaway venv and is not part of the image). Regenerate into a
+copy and move the files into place in one step, because `./dev` hashes them:
+
+```sh
+./dev sh -c 'python3 -m venv /tmp/pt && /tmp/pt/bin/pip install pip-tools==7.5.2 &&
+  cd tools/dev &&
+  /tmp/pt/bin/pip-compile --allow-unsafe --generate-hashes --strip-extras --output-file=requirements.txt requirements.in &&
+  /tmp/pt/bin/pip-compile --generate-hashes --strip-extras --output-file=requirements-build.txt requirements-build.in'
+```
+
+Then run `./dev @build`: the image tag changes with the files, and the build
+fails if any hash does not match. Update the table above.
+
+## Shell lint
+
+`just shellcheck` (a stage of `just ci`) runs `shellcheck` 0.11.0, installed in
+the image from the upstream release archive with its `sha256` checked for both
+`x86_64` and `aarch64` (the checksums are in `tools/dev/Dockerfile`; change the
+version and both together). It scans `dev` and every script under `e2e/` and
+`tools/` that is named `*.sh` or `*.bash` or starts with a shell shebang, at the
+default severity (style and up). Sourced files are followed
+(`--external-sources --source-path=SCRIPTDIR`); a library without a shebang
+carries `# shellcheck shell=sh` (or `bash`) on line 2.
+
+- A finding is fixed, or silenced on the line above the command it concerns:
+  `# shellcheck disable=SC2086 # why`. A `disable=` before the first command of a
+  file would silence the whole file, so the stage refuses it.
+- Not scanned, by exact path: `tools/flows/fixtures`, `tools/guards/fixtures`
+  (test data for other checkers), `tools/kanban`, `tools/studio` (studio tooling,
+  the list of `tools/guards/reuse-lint.sh`), `e2e/artifacts`, `e2e/.cache`
+  (generated), and `node_modules` and `target` anywhere. A script anywhere else
+  is scanned and fails the stage.
+- An empty scan fails (no script found is not a pass), and so does a missing
+  `shellcheck`.
+- Negative controls: `tools/dev/shellcheck-selftest.sh` plants bad scripts (an
+  unquoted variable in a `.sh` file, in an extensionless script, in `dev`, in an
+  unlisted fixtures directory, a file-wide `disable`) and requires the stage to
+  fail on each; then it runs the same assertions on four planted-bug copies of
+  the stage (always passes, trusts names only, scans the exclusions, skips the
+  file-wide check) and requires each copy to be caught. Run it alone with
+  `./dev bash tools/dev/shellcheck-selftest.sh`.
 
 ## Rebuild / bump versions
 

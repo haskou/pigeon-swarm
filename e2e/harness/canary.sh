@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# shellcheck shell=sh
 # Pure functions of the skeleton e2e flow (PS-016): the canary scan and the
 # parsers of the flow. Sourced by run.sh and by selftest.sh; nothing here talks
 # to Docker, so selftest.sh proves with fixed inputs that each one fails on the
@@ -40,7 +41,7 @@ canary_variants() {
   # decimal and in unpadded lower-case hex (the brackets are not part of the
   # pattern, so a match inside a longer list is a match). `{:#?}` puts one
   # element per line and cannot be found by a line-oriented scan of this kind.
-  cv_decimals=$(printf '%s' "$cv_secret" | od -An -v -tu1 | tr -s ' \n' '\n\n' | grep -v '^$')
+  cv_decimals=$(printf '%s' "$cv_secret" | od -An -v -tu1 | tr -s ' \n' '\n' | grep -v '^$')
   printf '%s\n' "$cv_decimals" | paste -s -d, - | sed 's/,/, /g'
   printf '%s\n' "$cv_decimals" | awk '{ printf "%s%x", (NR > 1 ? ", " : ""), $1 } END { printf "\n" }'
   # k leading filler bytes put the secret at alignment k; the first 0/2/3

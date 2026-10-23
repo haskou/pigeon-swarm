@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Direct Python dependencies of the ./dev image. The pinned file with a sha256
+# for every file of every package (transitive ones included) is
+# requirements.txt, generated from this one: command in docs/dev.md, section
+# "Python modules".
+reuse==6.2.0

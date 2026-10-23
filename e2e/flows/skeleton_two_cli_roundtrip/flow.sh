@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# shellcheck shell=sh
 # Flow `skeleton` (docs/flows.yaml, PS-016): two CLIs on different nodes
 # exchange an end-to-end encrypted payload through a mailbox, with a canary.
 #
@@ -161,7 +162,7 @@ skeleton_run() {
   done
   docker cp "$SK_CLI_B:/share" "$SK_DIR/disk/share" >"$SK_DIR/cp-share.log" 2>&1 \
     || { cat "$SK_DIR/cp-share.log" >&2; fail "skeleton: cannot copy the shared volume"; }
-  if [ -s "$SK_DIR/disk/share/b.card" ]; then pass "skeleton: the shared volume holds the public contact card only ($(ls "$SK_DIR/disk/share" | tr '\n' ' '))"
+  if [ -s "$SK_DIR/disk/share/b.card" ]; then pass "skeleton: the shared volume holds the public contact card only ($(for shared_file in "$SK_DIR/disk/share"/*; do printf '%s ' "${shared_file##*/}"; done))"
   else fail "skeleton: no contact card in the shared volume"; fi
 }
 

@@ -9,7 +9,7 @@ default:
     @just --list
 
 # Stages `just ci` runs, in spec §7.4 order. Adding a stage is one word here.
-ci_stages := "fmt clippy deny reuse guards flows doc test"
+ci_stages := "fmt clippy deny reuse guards flows doc test wasm shellcheck"
 
 # Unlike a dependency chain it keeps going after a red stage and streams every
 # stage's output (tools/dev/ci-stages.sh).
@@ -21,6 +21,7 @@ ci:
 ci-selftest:
     bash tools/dev/ci-stages-selftest.sh
     bash tools/dev/scratch-mount-selftest.sh
+    bash tools/dev/wasm/selftest.sh
 
 # Rustdoc for the whole workspace, warnings are errors (broken or private intra-doc links).
 doc:
@@ -37,6 +38,14 @@ clippy:
 # Unit and integration tests; an empty workspace passes.
 test:
     cargo nextest run --workspace --locked --no-tests=pass
+
+# Crypto tests on wasm32-unknown-unknown in Node 22 or later and in headless
+# Chromium (ADR 0005 section 2.2 gate G1, PS-068). Needs the wasm image: `./dev`
+# picks it for `just ci` and `just wasm` (docs/dev.md, "The wasm stage"). The
+# checks' own tests run first, so a broken check cannot pass.
+wasm:
+    bash tools/dev/wasm/selftest.sh
+    bash tools/dev/wasm/wasm-test.sh
 
 # Flow registry (spec section 7.4), no generated output in the tree, Markdown and HTML links resolve (site/ included), no Spanish left in docs, landing-page static checks.
 # Checkers' own tests first, so a broken checker cannot pass. Closed milestones
@@ -106,3 +115,11 @@ guards:
     cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings
     cargo nextest run --manifest-path tools/guards/Cargo.toml --locked
     cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members
+
+# Shell lint (shellcheck, pinned in the ./dev image) over `dev` and every script
+# under e2e/ and tools/ (PS-070; scope and exclusions: tools/dev/shellcheck.sh).
+# The stage's own tests run first, with planted bad scripts, so a broken stage
+# cannot pass.
+shellcheck:
+    bash tools/dev/shellcheck-selftest.sh
+    bash tools/dev/shellcheck.sh

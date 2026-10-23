@@ -3092,6 +3092,7 @@ dependencies = [
  "libsignal-protocol",
  "ml-dsa",
  "pigeon-platform",
+ "pigeon-proto",
  "proptest",
  "quote",
  "rand 0.9.5",

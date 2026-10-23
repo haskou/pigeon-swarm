@@ -65,16 +65,17 @@ encoding that Pigeon uses on the wire (ADR 0006, B7: the first byte `p`, `0x70`,
 
 ### 2.2 Records and their domains
 
-Registered (in the ADR 0001 [A4] table and in `IDENTITY_KEY_SIGNING_DOMAINS`; none is in the code yet, so all are
-also in `DESIGNED_NOT_YET_IN_CODE`):
+Registered (in the ADR 0001 [A4] table and in `IDENTITY_KEY_SIGNING_DOMAINS`). `IdentityDoc`, `DeviceList` and
+`Profile` are in code since PS-020 (`crates/proto/src/identity_records.rs`); the others are still in
+`DESIGNED_NOT_YET_IN_CODE`:
 
 <!-- identity-signing-domains:start -->
 | Record | Domain | Signed message | Fixed by |
 |---|---|---|---|
 | `HandleEntry` | `pigeon.handle-entry.v1` | `domain \|\| u8 kind \|\| u8 len(name) \|\| name \|\| account_id (32) \|\| identity_public_key (33) \|\| u8 len(network_id) \|\| network_id \|\| u64 version (BE) \|\| u64 published_at (BE)` | spec §3.6.4; ADR 0001 [A5] |
-| `IdentityDoc` | `pigeon.identity-doc.v1` | `domain \|\| canonical record bytes` (encoding fixed by PS-020) | spec §3.1; producer decision on PS-090 |
-| `DeviceList` | `pigeon.device-list.v1` | `domain \|\| canonical record bytes` (encoding fixed by PS-020) | spec §3.1, §3.2; producer decision on PS-090 |
-| `Profile` | `pigeon.profile.v1` | `domain \|\| canonical record bytes` (encoding fixed by PS-020) | spec §3.1; producer decision on PS-090 |
+| `IdentityDoc` | `pigeon.identity-doc.v1` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| identity_public_key (33) \|\| identity_pq_public_key (1952) \|\| u8 count \|\| count x (u8 len \|\| network_id)`, network ids strictly ascending (2.6) | spec §3.1; producer decision on PS-090; layout PS-020 |
+| `DeviceList` | `pigeon.device-list.v1` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| u16 count \|\| count x (auth_public_key (33) \|\| u8 device_id \|\| u8 state)`, state `0x01` listed or `0x02` revoked, keys strictly ascending (2.6) | spec §3.1, §3.2; producer decision on PS-090; layout PS-020 |
+| `Profile` | `pigeon.profile.v1` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| u16 len (BE) \|\| display_name \|\| thumbnail(avatar) \|\| thumbnail(banner) \|\| reference(avatar original) \|\| reference(banner original)`; thumbnail `0x00` or `u8 format \|\| u16 width \|\| u16 height \|\| u32 len (BE) \|\| image`; reference `0x00` or `u8 format \|\| sha256 (32) \|\| u32 byte_length (BE) \|\| u16 width \|\| u16 height`; format `0x01` PNG, `0x02` JPEG, `0x03` WebP (2.6) | spec §3.1; producer decision on PS-090; layout PS-020 |
 | Governance-log operation | `pigeon.governance-op.v1` | `domain \|\| u8 operation kind \|\| canonical operation bytes` (one domain for every operation: change administrators, admit or expel a node, rotate the key, change the policy; kinds and encoding fixed by PS-042) | spec §4.6; producer decision on PS-090 |
 | MLS binding certificate | `pigeon.mls-binding.v1` | `domain \|\| 0x00 \|\| the 88 certificate bytes before the signature` | ADR 0006 §2.4 |
 <!-- identity-signing-domains:end -->
@@ -166,6 +167,168 @@ controls):
 - 2.2: `the_adr_0011_table_lists_exactly_the_identity_key_domains` (`signing_domains/adr_0011.rs`), with parser
   controls for malformed tables.
 
+### 2.6 The identity records (PS-020)
+
+Fixed by card PS-020 (spec §3.1; dual signatures from ADR 0012 §2.8). Code: `crates/proto/src/identity_records/`
+(wire form, structure, signed bytes) and `crates/crypto/src/identity_records/` (keys, account, version, signatures,
+merge).
+
+**Signed bytes.** The layouts of 2.2: the domain, then `account_id` and `version` (the context binding of 2.1), then
+the record's fields. Integers are big-endian; every variable part has a length prefix and every list a count, so the
+message parses without its total length. Lists are strictly ascending (sorted, no duplicates), so a list has one
+order. Both signatures cover the same bytes: `XEdDSA` by the identity key over `domain || layout`, and ML-DSA-65 by the
+PQ identity key over the same bytes with the domain as FIPS 204 context. The device state byte and the avatar format
+byte are closed lists in the sense of the kind-byte rules of 2.1 (an unknown value is refused before anything after it
+is read; a retired value is never reused); they are per-entry fields, not record kinds, so no record carries a kind
+byte.
+
+**Wire form and canonical rebuild.** The records travel as protobuf (`crates/proto/proto/identity.proto`); the
+signatures never cover the protobuf bytes. A receiver: (1) refuses more than 64 KiB before decoding; (2) decodes and
+refuses unless the values re-encode to exactly the received bytes (no unknown field, no field out of order, no
+explicit default, no padded varint, no repeated singular field): one value, one encoding; (3) checks every exact
+length and cap; (4) validates every key in canonical form (ADR 0001 §2.9) before hashing or verifying anything; (5)
+checks the account; (6) applies the version rule; (7) rebuilds `domain || layout` from the decoded values and verifies
+both signatures over the rebuilt bytes, never over received bytes. **One encoding of the classical signature**
+(security-lead finding on PS-020): at libsignal `b2a5c30`, `verify_signature` (`rust/core/src/curve/curve25519.rs`)
+refuses only `s >= 2^253` and then reduces `s` modulo `L`, so `R || s` and `R || s + L` both verify. Every Pigeon
+`XEdDSA` verifier (identity records and device authentication proofs) refuses `s >= L` first
+(`crates/crypto/src/curve_key.rs`, `signature_scalar_is_canonical`; tests with the `s + L` variant of the frozen
+`IdentityDoc` vector).
+
+**Which keys verify.** An `IdentityDoc` is verified with its own two keys: its identity key must hash to the account
+being checked (`AccountId`, ADR 0001 §2.9) and to the record's `account_id`, and the PQ key is inside the bytes the
+classical signature covers. A `DeviceList` or `Profile` is verified with the keys of a verified `IdentityDoc` or of the
+account's own seed (type `AccountKeys`, which only those two make), never with a key from an unsigned field. A PQ key
+other than the one the verifier pinned for the account is refused (ADR 0012 §2.8).
+
+**Version rule** (spec §3.1). A record whose version is equal to or lower than the one the verifier knows for that
+account and record kind is refused, whatever its signatures; `u64::MAX` has no successor.
+
+**Fields.**
+
+- `IdentityDoc`: `account_id`, `version`, `identity_public_key`, `identity_pq_public_key`, `network_ids` (each 1 to 255
+  bytes, the length rule of spec §3.6.4). No pointer field (user decision 2026-10-23 on PS-020, Q2): the `DeviceList`
+  and the per-device bundles are found from the `AccountId` (and the device id) under the keys the swarm card defines.
+  The matching spec §3.1 text is amended by card PS-226.
+- `DeviceList`: `account_id`, `version`, one entry per device authentication key ever listed (spec §3.2): the key, the
+  device id (`1..=127`, libsignal) it was added under, and listed or revoked (decision Q3 below).
+- `Profile` (user decision 2026-10-23 on PS-020, Q1; layout PS-299): `account_id`, `version`, `display_name` (UTF-8,
+  untrusted), an inline **thumbnail** of the avatar and of the banner, and a **descriptor** of each original stored
+  elsewhere. Every image is optional and independent. A thumbnail is WebP (the simple lossy form, RIFF with one `VP8`
+  chunk) and declares its size, which must be exactly the slot's (avatar 192x192, banner 768x256). A descriptor holds the
+  SHA-256 of the stored bytes, their exact length, the format (PNG, JPEG or WebP) and the declared size; no image byte
+  is inline. `pigeon-proto` checks only the declared fields (format, sizes, lengths, caps); decoding the images and
+  checking that they match what they declare is the client's (PS-300). A reader shows an original only if its bytes
+  have that length and that SHA-256 (`pigeon_crypto::identity_records::profile::original_matches`); the publisher builds
+  the descriptor with `image_reference`. The hash is plain SHA-256 of the bytes, as the decision says (a content
+  address, not a signed message, so no domain).
+
+**Caps.** Decided: a record at most 65 536 encoded bytes (the §4.3 cap), at most 64 networks per `IdentityDoc`, display
+name at most 128 bytes (producer decision on PS-020, Q1, "your recommendation is fine"), at most 1 024 `DeviceList`
+entries over the account's lifetime (producer decision on PS-020, Q3). **Image values** (PS-299, user approval 2026-10-23; named
+constants in `crates/proto/src/identity_records/limits.rs`; the spec record of them is card PS-226):
+
+| Constant | Value |
+|---|---|
+| `AVATAR_THUMBNAIL_WIDTH`, `AVATAR_THUMBNAIL_HEIGHT` | 192, 192 (exact) |
+| `BANNER_THUMBNAIL_WIDTH`, `BANNER_THUMBNAIL_HEIGHT` | 768, 256 (exact) |
+| `MAX_AVATAR_THUMBNAIL_BYTES` | 12 KiB |
+| `MAX_BANNER_THUMBNAIL_BYTES` | 24 KiB |
+| `MAX_AVATAR_ORIGINAL_BYTES` | 1 MiB |
+| `MAX_BANNER_ORIGINAL_BYTES` | 2 MiB |
+| `MAX_AVATAR_ORIGINAL_WIDTH`, `MAX_AVATAR_ORIGINAL_HEIGHT` | 1024, 1024 |
+| `MAX_BANNER_ORIGINAL_WIDTH`, `MAX_BANNER_ORIGINAL_HEIGHT` | 1800, 600 |
+
+A compile-time check proves that a record with every field at its cap fits in 64 KiB (a `DeviceList` entry is exactly
+bounded at 41 encoded bytes), so a final value that breaks the cap fails the build.
+
+**Devices keyed by key, ids reused (decision Q3, user: "find more margin").** The first design (a tombstone per device
+id) limited an account to 127 device ids for its whole life. Now:
+
+1. The tombstone is on the **device authentication key**. A revoked key is never valid again, under any id: `add`
+   refuses a key that is already listed (active, standby or revoked), and verification refuses a list with the same
+   key twice.
+2. A device id is **reused** once its holder is revoked: `add` refuses only an id that an active key holds.
+3. The merge is a join **per key**: the entries of one key in two lists join to (the smaller device id, revoked in
+   either). Minimum and logical or are semilattices, so their product is one: the merge is commutative, associative and
+   idempotent, and a revoked key stays revoked in every merge.
+4. **Which key holds an id** is computed when the set is read, never stored: among the keys that carry the id and are
+   not revoked, the largest (byte order) is **active**; the others are **standby** (two devices linked concurrently
+   under one id). A standby key is valid for nothing; the device sees it, revokes its own key and links again. Because
+   the view is a function of the merged set, it does not depend on the order of merges, and a revoked key is never
+   active. **Contacts join and never replace** (security-lead finding on PS-020): a verifier that holds a list for the
+   account passes it to `VerifiedDeviceList::verify(bytes, keys, Some(&known))`; the received version must be higher,
+   and the result is `known ⊔ received` with the received version. An owner device may publish a higher version that
+   did not see a revocation yet (a list that was never merged); replacing the held list with it would bring the revoked
+   key back. Test `a_contact_joins_a_newer_unmerged_list_and_never_gets_a_revoked_key_back` (v4 with V3 revoked, then
+   an unmerged v6 that lists V3), with the replacing result as its control.
+5. Lifetime margin: the entry cap (1 024 entries, producer decision; each 35 bytes in the signed layout) instead of 127 ids;
+   at most 127 devices are active at once. **At the cap** (enforced: `DeviceSet::add` and `DeviceSet::merge` return
+   `RecordError::DeviceListFull`): no key can be added and an owner merge whose union passes the cap is refused, but a
+   **revocation still works and can be published**: it sets the flag of an existing entry and adds none, so the list
+   stays at the cap and is signed as v+1 as usual. A contact whose join would pass the cap keeps its list, applies
+   every revocation of the received one and adds nothing (an addition it cannot hold is not trusted; a revocation is
+   never lost). Tests `at_the_cap_adding_and_an_oversized_merge_are_refused_and_revoking_still_works`,
+   `a_contact_at_the_cap_still_applies_every_revocation`.
+
+Proptests (`crates/crypto/tests/identity_records_merge.rs`): `no_merge_revives_a_revoked_device`,
+`every_addition_that_no_input_revoked_survives`, `the_merge_is_commutative_associative_and_idempotent`,
+`a_device_id_is_reused_after_its_holder_is_revoked`, `a_revoked_key_cannot_come_back_under_a_new_id`, with the
+planted-bug control `a_last_writer_wins_merge_would_revive_a_device_and_this_merge_does_not`.
+
+**Reusing an id is made safe by the address (decision S2, producer 2026-10-23, confirmed by security-lead).**
+Why it is needed: at the pinned libsignal (`b2a5c30`), `message_encrypt` (`rust/protocol/src/session_management.rs`,
+lines 43 to 150) finds the session by `ProtocolAddress`, which is only (name, device id) (`rust/core/src/address.rs`,
+`struct ProtocolAddress`), and the only check before it encrypts is `is_trusted_identity` on the remote **identity**
+key; the remote registration id is not checked on send. Every device of an account shares the identity key (spec
+§3.1), so with an address that names only the account and the id, a contact that still holds a session with the
+revoked holder of an id would keep encrypting to it, with no error. `process_prekey_bundle`
+(`rust/protocol/src/session.rs`) replaces a session only when the caller fetches a bundle, and
+`SessionRecord::archive_current_state` (`rust/protocol/src/state/session.rs`) only when asked.
+
+The decision: the libsignal address name of a device is
+
+```text
+hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" || device_auth_public_key (33)))
+```
+
+(`crates/crypto/src/address.rs`, `device_address`; the hash prefix is registered in ADR 0001 [A4], A13). A new device
+under a reused id is a different address, so no session opened with the revoked holder can be found for it: the sender
+finds no session, libsignal refuses to encrypt (`SessionNotFound`), and a new session is started from the new device's
+bundle. This needs no state that a client could forget to update. The names are not libsignal service ids, so libsignal
+leaves addresses out of the message MAC (`SignalMessage::serialize_addresses`, `rust/protocol/src/protocol.rs`); the
+address only selects the session, and nothing on the wire changes.
+
+The peer of a device-bound session is a `RemoteDevice`, which only `VerifiedDeviceList::active_device` makes (the
+active holder of an id in a verified list): `Session::initiate_to_device` and `Session::accept_from_device`. The
+earlier constructors `Session::initiate` and `Session::accept` keep the account-only name for callers without a device
+list (`pigeon-core`'s skeleton flow); they must not be used where ids are reused, and moving `pigeon-core` over is a
+follow-up card outside PS-020's paths. Tests (`crates/crypto/src/session/tests.rs`):
+`a_session_with_the_revoked_holder_of_an_id_is_never_used_for_the_new_holder`, with the negative control
+`with_account_only_addresses_the_new_holder_would_get_the_old_session`; address KAT and malformed-name tests in
+`crates/crypto/src/address.rs`.
+
+Rejected: S1 (bind each session to the device key and archive it when the list changes), which works only if every
+client remembers to check before every send; and no reuse, which brings back the 127-id lifetime limit.
+
+**The device bundle record is not signed by the identity key** (PS-020 criterion 5). The bundle a device publishes in
+the swarms (spec §3.2: `device_id`, `registration_id`, signed prekey, Kyber prekey, one-time prekeys) gets no Pigeon
+identity signature and no domain:
+
+1. the two keys that matter for PQXDH are already signed by the identity key, by libsignal's own messages (2.3 b: the
+   serialized signed prekey and Kyber prekey), and libsignal checks them when it starts a session. Those are
+   classical signatures only, as ADR 0012 §2.8 ("What it does not give") already accepts for libsignal sessions;
+2. the device itself is authenticated by the dual-signed `DeviceList`: a client uses a bundle only for a device id
+   that is active in a verified `DeviceList`, and only if the bundle's identity key equals the verified `IdentityDoc`'s
+   (both checks belong to the card that fetches bundles); the session is opened with that `RemoteDevice`, so a
+   reused id gets a new session (S2 above);
+3. what stays unsigned is what Signal's server also serves unsigned: the one-time prekeys and the registration id. A
+   swarm node that swaps a one-time prekey or withholds it lowers the initial message to the no-one-time-prekey case
+   of PQXDH; it learns no key. Signing every bundle publication with the identity would put a 3.3 KB dual signature on
+   every one-time-prekey refill and bring the identity key into a hot path for this.
+
+So no domain is registered for it, and the identity key keeps signing only the messages of 2.2 and 2.3 (b).
+
 ## 3. Consequences
 
 - A signature by the identity key names one purpose: one Pigeon record kind, or one libsignal message kind.
@@ -187,8 +350,9 @@ controls):
 
 ## 5. Open points
 
-- PS-160 (and PS-042, the MLS binding card): define the domains in `pigeon-proto` next to their message builders,
-  take each off `DESIGNED_NOT_YET_IN_CODE` and write its real "Defined in" cell in the ADR 0001 [A4] table.
+- PS-042 and the MLS binding card: define their domains in `pigeon-proto` next to their message builders, take each
+  off `DESIGNED_NOT_YET_IN_CODE` and write its real "Defined in" cell in the ADR 0001 [A4] table (PS-020 did it for
+  `IdentityDoc`, `DeviceList` and `Profile`).
 - Membership certificate, join request, node administration actions: registered by their design cards (2.2).
 
 ## 6. References
@@ -218,3 +382,8 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-23 | PS-090 | ADR written; status Proposed, blocked on the open domain strings |
 | 2026-10-23 | PS-090 | Producer decisions: domains of `IdentityDoc`, `DeviceList`, `Profile`, governance-log operation; membership certificate, join request and node administration wait for their design cards; `pigeon.mls-binding.v1` registered (2.2, ADR 0001 [A6]) |
 | 2026-10-23 | PS-090 (rework, SL-PS090) | Kind-byte verifier rules, canonical-form rule and context binding (2.1, 2.3 c); scope of the libsignal contexts and the real prekey signer (2.3 b) |
+| 2026-10-23 | PS-020 | The three identity records in code: layouts in 2.2, wire form, verifier order, version rule, fields, caps, `DeviceList` merge and the device bundle decision in 2.6 (caps, pointers and the device-id lifetime pending producer decisions Q1 to Q3) |
+| 2026-10-23 | PS-020 (decisions Q1 to Q4) | No pointer in `IdentityDoc` (Q2); `Profile` with thumbnails and references to the originals (Q1, layout of PS-299: WebP thumbnails of exact declared size, original descriptors with hash, length, format and size), caps decided or provisional (pending PS-299 / user / spec); `DeviceList` keyed by device key with id reuse (Q3) and the libsignal finding that blocks reuse until the session rule S1 or S2 is decided |
+| 2026-10-23 | PS-020 (decision A, producer) | S2: a device's libsignal address name includes a hash of its device key (`pigeon.device-address.v1`), so device-id reuse is safe by construction; `RemoteDevice` and the device-bound session constructors; the open block is closed |
+| 2026-10-23 | PS-020 (decision B, user) | Final image values: banner thumbnail 768x256 and 24 KiB (changed from 600x200 and 20 KiB), the others as proposed; no value pending |
+| 2026-10-23 | PS-020 (rework SL-R-PS020) | Contacts join device lists and never replace them (2.6 point 4); `MAX_DEVICE_ENTRIES` enforced, with revocations still publishable at the cap (point 5); non-canonical `XEdDSA` scalars `s >= L` refused; S2 confirmed by security-lead |

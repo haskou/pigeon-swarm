@@ -19,6 +19,22 @@ const fn device::DeviceId::get(self)->u8
 const fn device::DeviceId::new(id:u8)->Result<Self,CryptoError>
 const fn dual_signature::DualSignature::classical(&self)->&[u8;CLASSICAL_SIGNATURE_LEN]
 const fn error::KdfError::is_retryable(&self)->bool
+const fn identity_records::AccountKeys::account_id(&self)->&AccountId
+const fn identity_records::AccountKeys::identity_pq_public_key(&self)->&IdentityPqPublicKey
+const fn identity_records::AccountKeys::identity_public_key(&self)->&IdentityPublicKey
+const fn identity_records::RecordSigner<'keys>::keys(&self)->&AccountKeys in impl<'keys>
+const fn identity_records::check_newer(received:u64,known:Option<u64>)->Result<(),RecordError>
+const fn identity_records::device_list::RemoteDevice::account_id(&self)->&AccountId
+const fn identity_records::device_list::RemoteDevice::device_id(&self)->DeviceId
+const fn identity_records::device_list::RemoteDevice::key(&self)->&DeviceAuthPublicKey
+const fn identity_records::device_list::VerifiedDeviceList::account_id(&self)->&AccountId
+const fn identity_records::device_list::VerifiedDeviceList::devices(&self)->&DeviceSet
+const fn identity_records::device_list::VerifiedDeviceList::version(&self)->u64
+const fn identity_records::identity_doc::VerifiedIdentityDoc::keys(&self)->&AccountKeys
+const fn identity_records::identity_doc::VerifiedIdentityDoc::version(&self)->u64
+const fn identity_records::profile::VerifiedProfile::account_id(&self)->&AccountId
+const fn identity_records::profile::VerifiedProfile::content(&self)->&ProfileContent
+const fn identity_records::profile::VerifiedProfile::version(&self)->u64
 const fn kdf::UnlockBudget::get(self)->Duration
 const fn local_protection::UpgradeGate::new()->Self
 const fn local_protection::WrappedRootKey::factor_kind_id(&self)->u8
@@ -46,9 +62,18 @@ derive Clone for error::IdentityKeyError
 derive Clone for error::KdfError
 derive Clone for error::LocalProtectionError
 derive Clone for error::PasswordError
+derive Clone for error::RecordError
 derive Clone for error::SeedError
 derive Clone for identity::IdentityPublicKey
 derive Clone for identity_pq::IdentityPqPublicKey
+derive Clone for identity_records::AccountKeys
+derive Clone for identity_records::device_list::DeviceSet
+derive Clone for identity_records::device_list::DeviceStatus
+derive Clone for identity_records::device_list::RemoteDevice
+derive Clone for identity_records::device_list::VerifiedDeviceList
+derive Clone for identity_records::identity_doc::VerifiedIdentityDoc
+derive Clone for identity_records::profile::ProfileContent
+derive Clone for identity_records::profile::VerifiedProfile
 derive Clone for kdf::RamPolicy
 derive Clone for kdf::UnlockBudget
 derive Clone for local_protection::PasswordRule
@@ -67,8 +92,11 @@ derive Copy for error::IdentityKeyError
 derive Copy for error::KdfError
 derive Copy for error::LocalProtectionError
 derive Copy for error::PasswordError
+derive Copy for error::RecordError
 derive Copy for error::SeedError
 derive Copy for identity::IdentityPublicKey
+derive Copy for identity_records::device_list::DeviceStatus
+derive Copy for identity_records::device_list::RemoteDevice
 derive Copy for kdf::RamPolicy
 derive Copy for kdf::UnlockBudget
 derive Copy for local_protection::PasswordRule
@@ -84,12 +112,23 @@ derive Debug for error::IdentityKeyError
 derive Debug for error::KdfError
 derive Debug for error::LocalProtectionError
 derive Debug for error::PasswordError
+derive Debug for error::RecordError
 derive Debug for error::SeedError
 derive Debug for identity::IdentityPublicKey
+derive Debug for identity_records::AccountKeys
+derive Debug for identity_records::device_list::DeviceSet
+derive Debug for identity_records::device_list::DeviceStatus
+derive Debug for identity_records::device_list::RemoteDevice
+derive Debug for identity_records::device_list::VerifiedDeviceList
+derive Debug for identity_records::identity_doc::VerifiedIdentityDoc
+derive Debug for identity_records::profile::ProfileContent
+derive Debug for identity_records::profile::VerifiedProfile
 derive Debug for kdf::RamPolicy
 derive Debug for kdf::UnlockBudget
 derive Debug for local_protection::PasswordRule
 derive Debug for local_protection::UpgradeGate
+derive Default for identity_records::device_list::DeviceSet
+derive Default for identity_records::profile::ProfileContent
 derive Default for kdf::RamPolicy
 derive Default for local_protection::UpgradeGate
 derive Eq for account::AccountId
@@ -105,9 +144,18 @@ derive Eq for error::IdentityKeyError
 derive Eq for error::KdfError
 derive Eq for error::LocalProtectionError
 derive Eq for error::PasswordError
+derive Eq for error::RecordError
 derive Eq for error::SeedError
 derive Eq for identity::IdentityPublicKey
 derive Eq for identity_pq::IdentityPqPublicKey
+derive Eq for identity_records::AccountKeys
+derive Eq for identity_records::device_list::DeviceSet
+derive Eq for identity_records::device_list::DeviceStatus
+derive Eq for identity_records::device_list::RemoteDevice
+derive Eq for identity_records::device_list::VerifiedDeviceList
+derive Eq for identity_records::identity_doc::VerifiedIdentityDoc
+derive Eq for identity_records::profile::ProfileContent
+derive Eq for identity_records::profile::VerifiedProfile
 derive Eq for kdf::RamPolicy
 derive Eq for kdf::UnlockBudget
 derive Eq for local_protection::PasswordRule
@@ -121,11 +169,13 @@ derive Error for error::IdentityKeyError
 derive Error for error::KdfError
 derive Error for error::LocalProtectionError
 derive Error for error::PasswordError
+derive Error for error::RecordError
 derive Error for error::SeedError
 derive Hash for account::AccountId
 derive Hash for device::DeviceId
 derive Hash for device_auth::DeviceAuthPublicKey
 derive Hash for identity::IdentityPublicKey
+derive Ord for device::DeviceId
 derive PartialEq for account::AccountId
 derive PartialEq for device::DeviceId
 derive PartialEq for device_auth::DeviceAuthPublicKey
@@ -139,14 +189,24 @@ derive PartialEq for error::IdentityKeyError
 derive PartialEq for error::KdfError
 derive PartialEq for error::LocalProtectionError
 derive PartialEq for error::PasswordError
+derive PartialEq for error::RecordError
 derive PartialEq for error::SeedError
 derive PartialEq for identity::IdentityPublicKey
 derive PartialEq for identity_pq::IdentityPqPublicKey
+derive PartialEq for identity_records::AccountKeys
+derive PartialEq for identity_records::device_list::DeviceSet
+derive PartialEq for identity_records::device_list::DeviceStatus
+derive PartialEq for identity_records::device_list::RemoteDevice
+derive PartialEq for identity_records::device_list::VerifiedDeviceList
+derive PartialEq for identity_records::identity_doc::VerifiedIdentityDoc
+derive PartialEq for identity_records::profile::ProfileContent
+derive PartialEq for identity_records::profile::VerifiedProfile
 derive PartialEq for kdf::RamPolicy
 derive PartialEq for kdf::UnlockBudget
 derive PartialEq for local_protection::PasswordRule
 derive PartialEq for local_protection::WrappedRootKey
 derive PartialEq for local_protection::database_key::WrappedDatabaseKey
+derive PartialOrd for device::DeviceId
 enum error::ConfirmError
 enum error::CryptoError
 enum error::HeaderError
@@ -154,9 +214,16 @@ enum error::IdentityKeyError
 enum error::KdfError
 enum error::LocalProtectionError
 enum error::PasswordError
+enum error::RecordError
 enum error::SeedError
+enum identity_records::device_list::DeviceStatus
 enum kdf::RamPolicy
 enum local_protection::PasswordRule
+field identity_records::profile::ProfileContent.avatar_original:Option<ImageReference>
+field identity_records::profile::ProfileContent.avatar_thumbnail:Option<Thumbnail>
+field identity_records::profile::ProfileContent.banner_original:Option<ImageReference>
+field identity_records::profile::ProfileContent.banner_thumbnail:Option<Thumbnail>
+field identity_records::profile::ProfileContent.display_name:String
 field local_protection::UnlockEnvironment.budget:UnlockBudget
 field local_protection::UnlockEnvironment.clock:&'a dyn MonotonicClock
 field local_protection::UnlockEnvironment.memory:&'a dyn MemoryProbe
@@ -186,6 +253,26 @@ fn identity::IdentityPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
 fn identity_pq::IdentityPqKey::public_key(&self)->Result<IdentityPqPublicKey,CryptoError>
 fn identity_pq::IdentityPqPublicKey::as_bytes(&self)->&[u8;PQ_PUBLIC_KEY_LEN]
 fn identity_pq::IdentityPqPublicKey::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
+fn identity_records::RecordSigner<'keys>::new(identity:&'keys IdentityPrivateKey,identity_pq:&'keys IdentityPqKey)->Result<Self,RecordError> in impl<'keys>
+fn identity_records::device_list::DeviceSet::active(&self)->Vec<(DeviceId,DeviceAuthPublicKey)>
+fn identity_records::device_list::DeviceSet::active_key(&self,device_id:DeviceId)->Option<DeviceAuthPublicKey>
+fn identity_records::device_list::DeviceSet::add(&mut self,device_id:DeviceId,key:DeviceAuthPublicKey)->Result<(),RecordError>
+fn identity_records::device_list::DeviceSet::merge(&self,other:&Self)->Result<Self,RecordError>
+fn identity_records::device_list::DeviceSet::new()->Self
+fn identity_records::device_list::DeviceSet::revoke(&mut self,key:&DeviceAuthPublicKey)->Result<(),RecordError>
+fn identity_records::device_list::DeviceSet::revoked(&self)->Vec<DeviceAuthPublicKey>
+fn identity_records::device_list::DeviceSet::status(&self,key:&DeviceAuthPublicKey)->Option<DeviceStatus>
+fn identity_records::device_list::RecordSigner<'_>::device_list(&self,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
+fn identity_records::device_list::VerifiedDeviceList::active_device(&self,device_id:DeviceId)->Option<RemoteDevice>
+fn identity_records::device_list::VerifiedDeviceList::merge(&self,other:&Self)->Result<(DeviceSet,u64),RecordError>
+fn identity_records::device_list::VerifiedDeviceList::verify(bytes:&[u8],keys:&AccountKeys,known:Option<&Self>)->Result<Self,RecordError>
+fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
+fn identity_records::identity_doc::VerifiedIdentityDoc::network_ids(&self)->&[NetworkId]
+fn identity_records::identity_doc::VerifiedIdentityDoc::verify(bytes:&[u8],expected_account:&AccountId,pinned_pq:Option<&IdentityPqPublicKey>,known_version:Option<u64>)->Result<Self,RecordError>
+fn identity_records::profile::RecordSigner<'_>::profile(&self,version:u64,content:ProfileContent)->Result<Vec<u8>,RecordError>
+fn identity_records::profile::VerifiedProfile::verify(bytes:&[u8],keys:&AccountKeys,known_version:Option<u64>)->Result<Self,RecordError>
+fn identity_records::profile::image_reference(format:ImageFormat,width:u16,height:u16,original:&[u8])->Result<ImageReference,RecordError>
+fn identity_records::profile::original_matches(reference:&ImageReference,original:&[u8])->bool
 fn kdf::UnlockBudget::new(budget:Duration)->Result<Self,KdfError>
 fn local_protection::Unlocked::into_parts(self)->(RootKey,Option<WrappedRootKey>)
 fn local_protection::WrappedRootKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
@@ -213,9 +300,11 @@ fn seed::Seed::identity(&self)->Result<IdentityPrivateKey,CryptoError>
 fn seed::Seed::identity_pq(&self)->Result<IdentityPqKey,CryptoError>
 fn seed::Seed::parse_typed(input:&str)->Result<Self,SeedError>
 fn session::Session::accept(own:&IdentityPrivateKey,prekeys:PrivatePrekeys,remote_account:&AccountId,remote_device:DeviceId,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+fn session::Session::accept_from_device(own:&IdentityPrivateKey,prekeys:PrivatePrekeys,remote:&RemoteDevice,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
 fn session::Session::initiate(own:&IdentityPrivateKey,own_device_id:DeviceId,remote_account:&AccountId,remote:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+fn session::Session::initiate_to_device(own:&IdentityPrivateKey,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 impl Default for kdf::UnlockBudget
 impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
@@ -226,6 +315,8 @@ impl ZeroizeOnDrop for local_protection::database_key::DatabaseKey
 impl ZeroizeOnDrop for local_protection::hedge_key::HedgeKey
 impl ZeroizeOnDrop for password::Password
 impl ZeroizeOnDrop for seed::Seed
+impl fmt::Debug for dual_signature::DualSignature
+impl fmt::Debug for identity_pq::IdentityPqPublicKey
 mod account
 mod clock
 mod creation
@@ -235,6 +326,10 @@ mod dual_signature
 mod error
 mod identity
 mod identity_pq
+mod identity_records
+mod identity_records::device_list
+mod identity_records::identity_doc
+mod identity_records::profile
 mod kdf
 mod local_protection
 mod local_protection::database_key
@@ -256,6 +351,14 @@ struct identity::IdentityPrivateKey
 struct identity::IdentityPublicKey
 struct identity_pq::IdentityPqKey
 struct identity_pq::IdentityPqPublicKey
+struct identity_records::AccountKeys
+struct identity_records::RecordSigner
+struct identity_records::device_list::DeviceSet
+struct identity_records::device_list::RemoteDevice
+struct identity_records::device_list::VerifiedDeviceList
+struct identity_records::identity_doc::VerifiedIdentityDoc
+struct identity_records::profile::ProfileContent
+struct identity_records::profile::VerifiedProfile
 struct kdf::UnlockBudget
 struct local_protection::RootKey
 struct local_protection::UnlockEnvironment
@@ -315,10 +418,26 @@ variant error::LocalProtectionError::WrongPasswordOrFactor
 variant error::PasswordError::Empty
 variant error::PasswordError::TooLong
 variant error::PasswordError::UnassignedCodePoint
+variant error::RecordError::DeviceIdTaken(u8)
+variant error::RecordError::DeviceKeyKnown
+variant error::RecordError::DeviceListFull
+variant error::RecordError::Encoding(RecordEncodingError)
+variant error::RecordError::Internal
+variant error::RecordError::InvalidImage
+variant error::RecordError::InvalidKey
+variant error::RecordError::InvalidSignature
+variant error::RecordError::NotNewer{received:u64,known:u64}
+variant error::RecordError::PinnedKeyChanged
+variant error::RecordError::UnknownDevice
+variant error::RecordError::VersionExhausted
+variant error::RecordError::WrongAccount
 variant error::SeedError::InvalidCharacter{index:usize}
 variant error::SeedError::TooLong
 variant error::SeedError::TooShort
 variant error::SeedError::WrongLength
+variant identity_records::device_list::DeviceStatus::Active(DeviceId)
+variant identity_records::device_list::DeviceStatus::Revoked(DeviceId)
+variant identity_records::device_list::DeviceStatus::Standby(DeviceId)
 variant kdf::RamPolicy::Checked
 variant kdf::RamPolicy::Proceed
 variant local_protection::PasswordRule::Mandatory

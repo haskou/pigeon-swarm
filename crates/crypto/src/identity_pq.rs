@@ -88,6 +88,18 @@ impl IdentityPqPublicKey {
     }
 }
 
+/// Shows only the length, never key bytes (code review of PS-265, criterion 7
+/// of PS-020). The key is public, but 1 952 bytes of hex in a log line are
+/// noise; compare keys with `==`, not by their printout.
+impl fmt::Debug for IdentityPqPublicKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("IdentityPqPublicKey")
+            .field("len", &self.0.len())
+            .finish()
+    }
+}
+
 impl IdentityPqKey {
     /// ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v1`, 32), in place.
     pub(crate) fn derive_from_seed(seed: &[u8; SEED_LEN]) -> Result<Self, CryptoError> {

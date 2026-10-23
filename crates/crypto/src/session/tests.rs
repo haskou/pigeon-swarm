@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Decision S2 (ADR 0011 section 2.6): a session opened with the revoked holder
+//! of a device id is never used for the new holder of that id. Real libsignal
+//! sessions, real keys, real signed device lists; no doubles.
+
+use libsignal_protocol::{SessionStore, SignalProtocolError};
+
+use super::*;
+use crate::clock::tests::clock_at_millis;
+use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use crate::identity_records::RecordSigner;
+use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
+use crate::prekeys::generate_prekeys;
+use crate::seed::Seed;
+
+struct Account {
+    identity: IdentityPrivateKey,
+    identity_pq: crate::identity_pq::IdentityPqKey,
+}
+
+fn account(seed: &[u8; 64]) -> Account {
+    let seed = Seed::from_provisioning(seed).expect("canonical test seed");
+    Account {
+        identity: seed.identity().expect("identity"),
+        identity_pq: seed.identity_pq().expect("pq identity"),
+    }
+}
+
+fn device(id: u8) -> DeviceId {
+    DeviceId::new(id).expect("valid id")
+}
+
+fn new_device_key() -> DeviceAuthPublicKey {
+    DeviceAuthKey::generate()
+        .expect("key")
+        .public_key()
+        .expect("public")
+}
+
+fn clock() -> Arc<dyn Clock> {
+    Arc::new(clock_at_millis(1_700_000_000_000))
+}
+
+/// Bob's `DeviceList` signed and verified: the way a contact learns a peer.
+fn verified_list(bob: &Account, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
+    let signer = RecordSigner::new(&bob.identity, &bob.identity_pq).expect("signer");
+    let bytes = signer.device_list(version, devices).expect("signed");
+    VerifiedDeviceList::verify(&bytes, signer.keys(), None).expect("verifies")
+}
+
+/// Alice holds a session with Bob's device 2 under its first key. Bob then
+/// revokes that key and gives id 2 to a new device. Alice looks the new holder
+/// up in her session store: nothing is found, so libsignal refuses to encrypt
+/// and she must start a new session from the new device's bundle; the old
+/// ratchet (which the revoked device can read) is never used for it.
+#[test]
+fn a_session_with_the_revoked_holder_of_an_id_is_never_used_for_the_new_holder() {
+    let alice = account(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    let bob = account(b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    let (old_key, new_key) = (new_device_key(), new_device_key());
+
+    let mut before = DeviceSet::new();
+    before.add(device(2), old_key).expect("free id");
+    let old_holder = verified_list(&bob, 1, &before)
+        .active_device(device(2))
+        .expect("active");
+    let (bundle, _private) =
+        generate_prekeys(&bob.identity, device(2), clock().as_ref()).expect("bundle");
+    let mut session =
+        Session::initiate_to_device(&alice.identity, device(1), &old_holder, &bundle, clock())
+            .expect("initiate");
+    assert!(session.encrypt(b"to the old device").is_ok());
+
+    let mut after = before.clone();
+    after.revoke(&old_key).expect("listed");
+    after.add(device(2), new_key).expect("id free again");
+    let new_holder = verified_list(&bob, 2, &after)
+        .active_device(device(2))
+        .expect("active");
+    assert_eq!(new_holder.device_id(), old_holder.device_id());
+    assert_ne!(new_holder.key(), old_holder.key());
+
+    let new_address = device_address(
+        new_holder.account_id(),
+        new_holder.key(),
+        new_holder.device_id(),
+    )
+    .expect("address");
+    assert_ne!(new_address, session.remote);
+    let found = run_ready(session.sessions.load_session(&new_address))
+        .expect("ready")
+        .expect("store works");
+    assert!(found.is_none(), "the old session must not be found");
+    let refused = run_ready(message_encrypt(
+        b"to the new device",
+        &new_address,
+        &session.local,
+        &mut session.sessions,
+        &mut session.identity,
+        session.clock.now(),
+        &mut AbortingRng,
+    ))
+    .expect("ready");
+    assert!(matches!(
+        refused,
+        Err(SignalProtocolError::SessionNotFound(_))
+    ));
+}
+
+/// Negative control: with the account-only address (what libsignal alone
+/// gives), the new holder of id 2 has the old holder's address, and the old
+/// session is found and used.
+#[test]
+fn with_account_only_addresses_the_new_holder_would_get_the_old_session() {
+    let alice = account(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc");
+    let bob = account(b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd");
+    let bob_account = AccountId::of(&bob.identity.public_key().expect("public"));
+    let (bundle, _private) =
+        generate_prekeys(&bob.identity, device(2), clock().as_ref()).expect("bundle");
+    let mut session = Session::initiate(&alice.identity, device(1), &bob_account, &bundle, clock())
+        .expect("initiate");
+    let new_holder_address = protocol_address(&bob_account, device(2)).expect("address");
+    assert_eq!(new_holder_address, session.remote);
+    let found = run_ready(session.sessions.load_session(&new_holder_address))
+        .expect("ready")
+        .expect("store works");
+    assert!(found.is_some());
+    let used = run_ready(message_encrypt(
+        b"meant for the new device",
+        &new_holder_address,
+        &session.local,
+        &mut session.sessions,
+        &mut session.identity,
+        session.clock.now(),
+        &mut AbortingRng,
+    ))
+    .expect("ready");
+    assert!(used.is_ok(), "the account-only form reuses the old ratchet");
+}
+
+#[test]
+fn a_bundle_for_another_device_id_is_refused() {
+    let alice = account(b"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
+    let bob = account(b"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+    let mut devices = DeviceSet::new();
+    devices.add(device(2), new_device_key()).expect("free id");
+    let holder = verified_list(&bob, 1, &devices)
+        .active_device(device(2))
+        .expect("active");
+    let (bundle_of_device_3, _private) =
+        generate_prekeys(&bob.identity, device(3), clock().as_ref()).expect("bundle");
+    assert!(matches!(
+        Session::initiate_to_device(
+            &alice.identity,
+            device(1),
+            &holder,
+            &bundle_of_device_3,
+            clock()
+        ),
+        Err(CryptoError::InvalidBundle)
+    ));
+}
+
+/// Both sides of a device-bound session talk, in both directions.
+#[test]
+fn a_device_bound_session_exchanges_messages_both_ways() {
+    let alice = account(b"gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg");
+    let bob = account(b"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh");
+    let mut bob_devices = DeviceSet::new();
+    bob_devices
+        .add(device(2), new_device_key())
+        .expect("free id");
+    let bob_device = verified_list(&bob, 1, &bob_devices)
+        .active_device(device(2))
+        .expect("active");
+    let mut alice_devices = DeviceSet::new();
+    alice_devices
+        .add(device(1), new_device_key())
+        .expect("free id");
+    let alice_device = verified_list(&alice, 1, &alice_devices)
+        .active_device(device(1))
+        .expect("active");
+
+    let (bundle, private) =
+        generate_prekeys(&bob.identity, device(2), clock().as_ref()).expect("bundle");
+    let mut alice_side =
+        Session::initiate_to_device(&alice.identity, device(1), &bob_device, &bundle, clock())
+            .expect("initiate");
+    let mut bob_side = Session::accept_from_device(&bob.identity, private, &alice_device, clock())
+        .expect("accept");
+    let first = alice_side.encrypt(b"hello").expect("encrypt");
+    assert_eq!(&**bob_side.decrypt(&first).expect("decrypt"), b"hello");
+    let reply = bob_side.encrypt(b"hi").expect("encrypt");
+    assert_eq!(&**alice_side.decrypt(&reply).expect("decrypt"), b"hi");
+}

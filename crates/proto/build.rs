@@ -4,6 +4,10 @@
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=proto/mailbox.proto");
-    prost_build::compile_protos(&["proto/mailbox.proto"], &["proto/"])?;
+    println!("cargo:rerun-if-changed=proto/identity.proto");
+    prost_build::compile_protos(
+        &["proto/mailbox.proto", "proto/identity.proto"],
+        &["proto/"],
+    )?;
     Ok(())
 }

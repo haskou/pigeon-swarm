@@ -7,6 +7,7 @@
 //! `map_protocol_error`, so the public surface does not mention it.
 
 use libsignal_protocol::SignalProtocolError;
+use pigeon_proto::identity_records::RecordEncodingError;
 use thiserror::Error;
 
 /// Why a curve public key was refused (ADR 0001 section 2.9).
@@ -248,6 +249,60 @@ pub enum LocalProtectionError {
     WrongPasswordOrFactor,
     /// An internal step failed (unreachable in practice).
     #[error("an internal cryptographic operation failed")]
+    Internal,
+}
+
+/// Why an identity record (`IdentityDoc`, `DeviceList`, `Profile`, spec
+/// §3.1) was refused, or could not be built (card PS-020). Carries no key,
+/// signature, name or image byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum RecordError {
+    /// Size, protobuf, canonical form or a structural rule (`pigeon-proto`).
+    #[error("identity record refused: {0}")]
+    Encoding(#[from] RecordEncodingError),
+    /// A key in the record is not a canonical public key (ADR 0001 section 2.9).
+    #[error("a key in the identity record is not canonical")]
+    InvalidKey,
+    /// The record's `account_id` is not the account it was checked for, or
+    /// not the hash of the record's identity key.
+    #[error("the identity record belongs to another account")]
+    WrongAccount,
+    /// The version is not higher than the one the verifier knows (spec §3.1).
+    #[error("record version {received} is not newer than the known version {known}")]
+    NotNewer {
+        /// The record's version.
+        received: u64,
+        /// The highest version the verifier knows.
+        known: u64,
+    },
+    /// One of the two signatures, or both, does not verify (ADR 0012 section 2.8).
+    #[error("the identity record signature does not verify")]
+    InvalidSignature,
+    /// The record's ML-DSA identity key is not the one pinned for the account.
+    #[error("the PQ identity key differs from the pinned one")]
+    PinnedKeyChanged,
+    /// The version cannot be raised any further.
+    #[error("the record version cannot be raised further")]
+    VersionExhausted,
+    /// An active device key already holds this device id.
+    #[error("device id {0} is held by an active device")]
+    DeviceIdTaken(u8),
+    /// The device key is already listed, active, standby or revoked (a key is
+    /// listed once, and a revoked key never comes back).
+    #[error("the device key is already in the device list")]
+    DeviceKeyKnown,
+    /// The device key is not in the list.
+    #[error("the device key is not in the device list")]
+    UnknownDevice,
+    /// The device list already has its maximum number of entries
+    /// (`MAX_DEVICE_ENTRIES`): no key can be added; revoking still works.
+    #[error("the device list is full")]
+    DeviceListFull,
+    /// An image original is empty or too long for the 32-bit length field.
+    #[error("the image original is empty or too large")]
+    InvalidImage,
+    /// A library refused to sign; nothing about the input.
+    #[error("internal error while signing an identity record")]
     Internal,
 }
 

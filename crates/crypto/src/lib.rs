@@ -12,7 +12,10 @@
 //! - [`device_auth::DeviceAuthKey`] signs mailbox challenges with `XEdDSA`;
 //! - [`seed::Seed::parse_typed`] reads a typed recovery seed (ADR 0001 section 2.2);
 //!   [`creation::begin`] makes a new seed as a [`creation::PendingSeed`], shown
-//!   once and confirmed by retyping one display group (section 2.5, PS-114).
+//!   once and confirmed by retyping one display group (section 2.5, PS-114);
+//! - [`identity_records`] signs and verifies the dual-signed identity records
+//!   `IdentityDoc`, `DeviceList` and `Profile` and merges device lists (spec
+//!   §3.1, ADR 0012 section 2.8, PS-020).
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
 //! rule 1). The test `tests/public_inventory.rs` fails on any new public item
@@ -66,6 +69,7 @@ pub mod dual_signature;
 pub mod error;
 pub mod identity;
 pub mod identity_pq;
+pub mod identity_records;
 pub mod kdf;
 pub mod local_protection;
 pub mod password;

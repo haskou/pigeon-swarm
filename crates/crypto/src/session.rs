@@ -24,12 +24,13 @@ use rand09::{CryptoRng, Rng};
 use zeroize::Zeroizing;
 
 use crate::account::AccountId;
-use crate::address::protocol_address;
+use crate::address::{device_address, protocol_address};
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::error::{CryptoError, internal, map_protocol_error};
 use crate::framing;
 use crate::identity::IdentityPrivateKey;
+use crate::identity_records::device_list::RemoteDevice;
 use crate::identity_store::LocalIdentityStore;
 use crate::prekeys::{MAX_REGISTRATION_ID, PrivatePrekeys, PublicBundle};
 use crate::random::AbortingRng;
@@ -102,6 +103,12 @@ impl Session {
     /// libsignal here. The first [`Session::encrypt`] after this carries the key
     /// agreement.
     ///
+    /// This form names the peer by account and device id only, so it cannot
+    /// tell a reused device id from its revoked holder. A peer taken from a
+    /// verified `DeviceList` uses [`Session::initiate_to_device`] (decision S2,
+    /// ADR 0011 section 2.6); this one stays for callers that have no device
+    /// list yet (`pigeon-core`'s skeleton flow) until they move over.
+    ///
     /// # Errors
     ///
     /// [`CryptoError::UntrustedIdentity`] if the bundle's identity key is not
@@ -115,27 +122,15 @@ impl Session {
         remote: &PublicBundle,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
-        if AccountId::of(remote.identity_key()) != *remote_account {
-            return Err(CryptoError::UntrustedIdentity);
-        }
-        let local = protocol_address(&AccountId::of(&own.public_key()?), own_device_id)?;
         let remote_address = protocol_address(remote_account, remote.device_id())?;
-        let mut rng = AbortingRng;
-        let registration_id = random_registration_id(&mut rng);
-        let mut session = Self::empty(own, registration_id, local, remote_address, clock);
-
-        let now = session.clock.now();
-        run_ready(process_prekey_bundle(
-            &session.remote,
-            &session.local,
-            &mut session.sessions,
-            &mut session.identity,
-            &remote.bundle,
-            now,
-            &mut rng,
-        ))?
-        .map_err(|error| map_protocol_error(&error))?;
-        Ok(session)
+        Self::initiate_at(
+            own,
+            own_device_id,
+            remote_account,
+            remote_address,
+            remote,
+            clock,
+        )
     }
 
     /// Prepares the responder side from the private prekeys of the bundle that
@@ -146,6 +141,8 @@ impl Session {
     /// arrived in. The identity key inside the first message must be the one
     /// `remote_account` hashes from; any other key is refused as untrusted.
     /// The private prekeys are consumed: a one-time prekey starts one session.
+    /// Account-only addressing, as [`Session::initiate`]; the device-bound
+    /// form is [`Session::accept_from_device`].
     ///
     /// # Errors
     ///
@@ -157,30 +154,65 @@ impl Session {
         remote_device: DeviceId,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
-        let local = protocol_address(&AccountId::of(&own.public_key()?), prekeys.device_id)?;
         let remote = protocol_address(remote_account, remote_device)?;
-        let PrivatePrekeys {
-            registration_id,
-            device_id: _,
-            one_time,
-            signed,
-            kyber,
-        } = prekeys;
-        let mut session = Self::empty(own, registration_id, local, remote, clock);
+        Self::accept_at(own, prekeys, remote, clock)
+    }
 
-        let one_time_id = one_time.id().map_err(internal)?;
-        run_ready(session.pre_keys.save_pre_key(one_time_id, &one_time))?.map_err(internal)?;
-        let signed_id = signed.id().map_err(internal)?;
-        run_ready(
-            session
-                .signed_pre_keys
-                .save_signed_pre_key(signed_id, &signed),
-        )?
-        .map_err(internal)?;
-        let kyber_id = kyber.id().map_err(internal)?;
-        run_ready(session.kyber_pre_keys.save_kyber_pre_key(kyber_id, &kyber))?
-            .map_err(internal)?;
-        Ok(session)
+    /// Starts a session with the device `remote` names (PQXDH, initiator
+    /// side), bound to that device's key (decision S2, ADR 0011 section 2.6).
+    ///
+    /// `remote` comes from a verified `DeviceList`
+    /// ([`VerifiedDeviceList::active_device`]). The session's libsignal address
+    /// includes a hash of the device key, so if the id is later reused by a new
+    /// key, this session is never found for the new device. The bundle must be
+    /// for that account (its identity key hashes to the account) and that
+    /// device id.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::UntrustedIdentity`] if the bundle's identity key is not
+    /// the account's; [`CryptoError::InvalidBundle`] if the bundle is for
+    /// another device id or its signatures or keys do not verify;
+    /// [`CryptoError::Internal`] otherwise.
+    ///
+    /// [`VerifiedDeviceList::active_device`]: crate::identity_records::device_list::VerifiedDeviceList::active_device
+    pub fn initiate_to_device(
+        own: &IdentityPrivateKey,
+        own_device_id: DeviceId,
+        remote: &RemoteDevice,
+        bundle: &PublicBundle,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, CryptoError> {
+        if bundle.device_id() != remote.device_id() {
+            return Err(CryptoError::InvalidBundle);
+        }
+        let remote_address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
+        Self::initiate_at(
+            own,
+            own_device_id,
+            remote.account_id(),
+            remote_address,
+            bundle,
+            clock,
+        )
+    }
+
+    /// Prepares the responder side for a first message from the device
+    /// `remote` names, bound to that device's key (decision S2); otherwise as
+    /// [`Session::accept`]. `remote` comes from the sender's verified
+    /// `DeviceList`.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if the prekeys cannot be loaded.
+    pub fn accept_from_device(
+        own: &IdentityPrivateKey,
+        prekeys: PrivatePrekeys,
+        remote: &RemoteDevice,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, CryptoError> {
+        let remote_address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
+        Self::accept_at(own, prekeys, remote_address, clock)
     }
 
     /// Encrypts `plaintext` for the remote device.
@@ -235,6 +267,69 @@ impl Session {
             .map_err(|error| map_protocol_error(&error))
     }
 
+    /// The initiator steps once the remote address is fixed.
+    fn initiate_at(
+        own: &IdentityPrivateKey,
+        own_device_id: DeviceId,
+        remote_account: &AccountId,
+        remote_address: ProtocolAddress,
+        remote: &PublicBundle,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, CryptoError> {
+        if AccountId::of(remote.identity_key()) != *remote_account {
+            return Err(CryptoError::UntrustedIdentity);
+        }
+        let local = protocol_address(&AccountId::of(&own.public_key()?), own_device_id)?;
+        let mut rng = AbortingRng;
+        let registration_id = random_registration_id(&mut rng);
+        let mut session = Self::empty(own, registration_id, local, remote_address, clock);
+
+        let now = session.clock.now();
+        run_ready(process_prekey_bundle(
+            &session.remote,
+            &session.local,
+            &mut session.sessions,
+            &mut session.identity,
+            &remote.bundle,
+            now,
+            &mut rng,
+        ))?
+        .map_err(|error| map_protocol_error(&error))?;
+        Ok(session)
+    }
+
+    /// The responder steps once the remote address is fixed.
+    fn accept_at(
+        own: &IdentityPrivateKey,
+        prekeys: PrivatePrekeys,
+        remote: ProtocolAddress,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, CryptoError> {
+        let local = protocol_address(&AccountId::of(&own.public_key()?), prekeys.device_id)?;
+        let PrivatePrekeys {
+            registration_id,
+            device_id: _,
+            one_time,
+            signed,
+            kyber,
+        } = prekeys;
+        let mut session = Self::empty(own, registration_id, local, remote, clock);
+
+        let one_time_id = one_time.id().map_err(internal)?;
+        run_ready(session.pre_keys.save_pre_key(one_time_id, &one_time))?.map_err(internal)?;
+        let signed_id = signed.id().map_err(internal)?;
+        run_ready(
+            session
+                .signed_pre_keys
+                .save_signed_pre_key(signed_id, &signed),
+        )?
+        .map_err(internal)?;
+        let kyber_id = kyber.id().map_err(internal)?;
+        run_ready(session.kyber_pre_keys.save_kyber_pre_key(kyber_id, &kyber))?
+            .map_err(internal)?;
+        Ok(session)
+    }
+
     /// A session with empty stores and the local identity loaded.
     fn empty(
         own: &IdentityPrivateKey,
@@ -284,3 +379,6 @@ async fn decrypt_wrapped(
 fn random_registration_id(rng: &mut impl Rng) -> u32 {
     rng.random_range(1..=MAX_REGISTRATION_ID)
 }
+
+#[cfg(test)]
+mod tests;

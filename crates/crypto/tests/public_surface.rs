@@ -11,6 +11,7 @@
     reason = "each binding spells a full signature on purpose; aliases would hide it"
 )]
 
+use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -26,12 +27,20 @@ use pigeon_crypto::dual_signature::{
 };
 use pigeon_crypto::error::{
     AlreadyDisplayed, ConfirmError, CryptoError, IdentityKeyError, KdfError, LocalProtectionError,
-    PasswordError, SeedError,
+    PasswordError, RecordError, SeedError,
 };
 use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
 use pigeon_crypto::identity_pq::{
     IdentityPqKey, IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN, PQ_SIGNATURE_LEN,
 };
+use pigeon_crypto::identity_records::device_list::{
+    DeviceSet, DeviceStatus, RemoteDevice, VerifiedDeviceList,
+};
+use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
+use pigeon_crypto::identity_records::profile::{
+    ProfileContent, VerifiedProfile, image_reference, original_matches,
+};
+use pigeon_crypto::identity_records::{AccountKeys, RecordSigner, check_newer};
 use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
@@ -98,6 +107,20 @@ fn every_public_function_has_the_documented_signature() {
         DeviceId,
         Arc<dyn Clock>,
     ) -> Result<Session, CryptoError> = Session::accept;
+    // Decision S2 (ADR 0011 section 2.6): the device-bound constructors.
+    let _: fn(
+        &IdentityPrivateKey,
+        DeviceId,
+        &RemoteDevice,
+        &PublicBundle,
+        Arc<dyn Clock>,
+    ) -> Result<Session, CryptoError> = Session::initiate_to_device;
+    let _: fn(
+        &IdentityPrivateKey,
+        PrivatePrekeys,
+        &RemoteDevice,
+        Arc<dyn Clock>,
+    ) -> Result<Session, CryptoError> = Session::accept_from_device;
     let _: fn(&mut Session, &[u8]) -> Result<Vec<u8>, CryptoError> = Session::encrypt;
     // The plaintext comes back in a zeroizing buffer (ADR 0001 rule 5).
     let _: fn(&mut Session, &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> = Session::decrypt;
@@ -212,6 +235,77 @@ fn every_hybrid_signature_function_has_the_documented_signature() {
     assert_eq!(PQ_PUBLIC_KEY_LEN, 1952);
     assert_eq!(PQ_SIGNATURE_LEN, 3309);
     assert_eq!(CLASSICAL_SIGNATURE_LEN, 64);
+}
+
+/// PS-020: the dual-signed identity records. The record values are
+/// `pigeon-proto` types; no `ml_dsa` or libsignal type appears.
+#[test]
+fn every_identity_record_function_has_the_documented_signature() {
+    use pigeon_proto::identity_records::{ImageFormat, ImageReference, NetworkId};
+
+    // The signer's lifetime belongs to its `impl`, so it is bound once per
+    // instantiation rather than for every lifetime.
+    fn signer_methods<'keys>(_: PhantomData<&'keys ()>) {
+        let _: fn(
+            &'keys IdentityPrivateKey,
+            &'keys IdentityPqKey,
+        ) -> Result<RecordSigner<'keys>, RecordError> = RecordSigner::<'keys>::new;
+        let _: for<'a> fn(&'a RecordSigner<'keys>) -> &'a AccountKeys = RecordSigner::<'keys>::keys;
+        let _: fn(&RecordSigner<'keys>, u64, Vec<NetworkId>) -> Result<Vec<u8>, RecordError> =
+            RecordSigner::<'keys>::identity_doc;
+        let _: fn(&RecordSigner<'keys>, u64, &DeviceSet) -> Result<Vec<u8>, RecordError> =
+            RecordSigner::<'keys>::device_list;
+        let _: fn(&RecordSigner<'keys>, u64, ProfileContent) -> Result<Vec<u8>, RecordError> =
+            RecordSigner::<'keys>::profile;
+    }
+    signer_methods(PhantomData);
+    let _: fn(u64, Option<u64>) -> Result<(), RecordError> = check_newer;
+    let _: for<'a> fn(&'a AccountKeys) -> &'a AccountId = AccountKeys::account_id;
+    let _: for<'a> fn(&'a AccountKeys) -> &'a IdentityPublicKey = AccountKeys::identity_public_key;
+    let _: for<'a> fn(&'a AccountKeys) -> &'a IdentityPqPublicKey =
+        AccountKeys::identity_pq_public_key;
+    let _: fn(
+        &[u8],
+        &AccountId,
+        Option<&IdentityPqPublicKey>,
+        Option<u64>,
+    ) -> Result<VerifiedIdentityDoc, RecordError> = VerifiedIdentityDoc::verify;
+    let _: for<'a> fn(&'a VerifiedIdentityDoc) -> &'a AccountKeys = VerifiedIdentityDoc::keys;
+    let _: fn(&VerifiedIdentityDoc) -> u64 = VerifiedIdentityDoc::version;
+    let _: for<'a> fn(&'a VerifiedIdentityDoc) -> &'a [NetworkId] =
+        VerifiedIdentityDoc::network_ids;
+    let _: fn(
+        &[u8],
+        &AccountKeys,
+        Option<&VerifiedDeviceList>,
+    ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::verify;
+    let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a AccountId = VerifiedDeviceList::account_id;
+    let _: fn(&VerifiedDeviceList) -> u64 = VerifiedDeviceList::version;
+    let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a DeviceSet = VerifiedDeviceList::devices;
+    let _: fn(&VerifiedDeviceList, &VerifiedDeviceList) -> Result<(DeviceSet, u64), RecordError> =
+        VerifiedDeviceList::merge;
+    let _: fn(&VerifiedDeviceList, DeviceId) -> Option<RemoteDevice> =
+        VerifiedDeviceList::active_device;
+    let _: for<'a> fn(&'a RemoteDevice) -> &'a AccountId = RemoteDevice::account_id;
+    let _: fn(&RemoteDevice) -> DeviceId = RemoteDevice::device_id;
+    let _: for<'a> fn(&'a RemoteDevice) -> &'a DeviceAuthPublicKey = RemoteDevice::key;
+    let _: fn() -> DeviceSet = DeviceSet::new;
+    let _: fn(&mut DeviceSet, DeviceId, DeviceAuthPublicKey) -> Result<(), RecordError> =
+        DeviceSet::add;
+    let _: fn(&mut DeviceSet, &DeviceAuthPublicKey) -> Result<(), RecordError> = DeviceSet::revoke;
+    let _: fn(&DeviceSet, &DeviceSet) -> Result<DeviceSet, RecordError> = DeviceSet::merge;
+    let _: fn(&DeviceSet, &DeviceAuthPublicKey) -> Option<DeviceStatus> = DeviceSet::status;
+    let _: fn(&DeviceSet, DeviceId) -> Option<DeviceAuthPublicKey> = DeviceSet::active_key;
+    let _: fn(&DeviceSet) -> Vec<(DeviceId, DeviceAuthPublicKey)> = DeviceSet::active;
+    let _: fn(&DeviceSet) -> Vec<DeviceAuthPublicKey> = DeviceSet::revoked;
+    let _: fn(&[u8], &AccountKeys, Option<u64>) -> Result<VerifiedProfile, RecordError> =
+        VerifiedProfile::verify;
+    let _: for<'a> fn(&'a VerifiedProfile) -> &'a AccountId = VerifiedProfile::account_id;
+    let _: fn(&VerifiedProfile) -> u64 = VerifiedProfile::version;
+    let _: for<'a> fn(&'a VerifiedProfile) -> &'a ProfileContent = VerifiedProfile::content;
+    let _: fn(ImageFormat, u16, u16, &[u8]) -> Result<ImageReference, RecordError> =
+        image_reference;
+    let _: fn(&ImageReference, &[u8]) -> bool = original_matches;
 }
 
 /// `pigeon_crypto::clock::Clock` is a re-export, so its signature lives in

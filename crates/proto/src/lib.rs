@@ -9,12 +9,18 @@
 //! [`challenge`] ← [`mailbox`]. The first three are crate-private; their items
 //! are public through re-exports in [`challenge`] and [`mailbox`].
 //!
+//! [`identity_records`] holds the identity records of spec §3.1 (`IdentityDoc`,
+//! `DeviceList`, `Profile`): their signing domains, the canonical bytes the
+//! identity signs and their protobuf form (PS-020). It depends on nothing
+//! else in the crate.
+//!
 //! `signing_domains` (tests only) is the registry of the domain prefixes signed
 //! with the device auth key and checks that no two are prefix-related (ADR 0001
 //! §2.3, addendum A4).
 
 pub mod challenge;
 mod error;
+pub mod identity_records;
 mod limits;
 pub mod mailbox;
 mod mailbox_id;

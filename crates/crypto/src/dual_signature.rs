@@ -18,8 +18,11 @@
 //! than the pinned one is refused. Lengths are checked before any decode, and
 //! nothing here panics on network input.
 
+use core::fmt;
+
 use libsignal_protocol::PrivateKey;
 
+use crate::curve_key;
 use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::{self, IdentityPqKey, IdentityPqPublicKey, PQ_SIGNATURE_LEN};
@@ -70,6 +73,19 @@ impl DualSignature {
     #[must_use]
     pub fn post_quantum(&self) -> &[u8; PQ_SIGNATURE_LEN] {
         &self.post_quantum
+    }
+}
+
+/// Shows only the two lengths, never signature bytes (code review of PS-265,
+/// criterion 7 of PS-020): 3 KiB of hex in a log line is noise, and a log is
+/// no place to copy a signature from.
+impl fmt::Debug for DualSignature {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DualSignature")
+            .field("classical_len", &self.classical.len())
+            .field("post_quantum_len", &self.post_quantum.len())
+            .finish()
     }
 }
 
@@ -139,8 +155,12 @@ pub fn dual_verify(
     let classical_key = identity
         .to_libsignal()
         .map_err(|_| CryptoError::InvalidSignature)?;
-    // Both are always computed, so the time does not tell which one failed.
-    let classical_ok = classical_key.verify_signature(&message, &signature.classical);
+    // Every check is always computed and combined afterwards, so the time
+    // does not tell which one failed. `s < L` is required on top of libsignal,
+    // which alone also accepts `s + L` (`curve_key`).
+    let scalar_canonical = curve_key::signature_scalar_is_canonical(&signature.classical);
+    let classical_valid = classical_key.verify_signature(&message, &signature.classical);
+    let classical_ok = scalar_canonical & classical_valid;
     let post_quantum_ok = identity_pq::verify(
         identity_pq,
         &message,

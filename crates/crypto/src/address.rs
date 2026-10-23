@@ -1,18 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The libsignal address of a peer device (crate-private).
 //!
-//! libsignal names a remote party with a string and a device number. Here the
-//! string is the lower-case hex of the 32-byte [`AccountId`], so an address is
-//! derived from the identity only and two accounts can never share one.
+//! libsignal names a remote party with a string and a device number, and finds
+//! a session by that pair alone; before it encrypts it checks only the remote
+//! identity key, which every device of an account shares
+//! (`message_encrypt`, `rust/protocol/src/session_management.rs` at
+//! `b2a5c30`). Two forms:
+//!
+//! - [`device_address`] (decision S2, ADR 0011 section 2.6): the name is
+//!   `hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" ||
+//!   device_auth_public_key))`. A device id reused by a new device key is a new
+//!   address, so a session opened with the revoked holder of the id can never
+//!   be found for the new one: id reuse is safe by construction.
+//! - [`protocol_address`]: the name is `hex(AccountId)` only. Kept for the
+//!   sessions opened without a `DeviceList` (the walking-skeleton constructors
+//!   `Session::initiate` and `Session::accept`); it must not be used where
+//!   device ids are reused.
+//!
+//! The names are not libsignal service ids, so libsignal leaves the addresses
+//! out of the message MAC (`SignalMessage::serialize_addresses`,
+//! `rust/protocol/src/protocol.rs`): an address only selects the session.
 
 use std::fmt::Write as _;
 
 use libsignal_protocol::ProtocolAddress;
+use sha2::{Digest, Sha256};
 
 use crate::account::AccountId;
 use crate::device::DeviceId;
+use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::CryptoError;
 use crate::identity::IdentityPublicKey;
+
+/// Hash prefix of the device part of a [`device_address`] name: 24 ASCII
+/// bytes, no NUL, no length prefix (ADR 0001 section 2.3 [A4], A13; ADR 0011
+/// section 2.6, S2). The hash input is this prefix and the 33-byte canonical
+/// device key, which has one encoding (ADR 0001 section 2.9 point 4).
+const DEVICE_ADDRESS_PREFIX: &[u8] = b"pigeon.device-address.v1";
+
+/// Separator between the account part and the device part of a name; never a
+/// hex digit, so the account part ends exactly there.
+const NAME_SEPARATOR: char = '.';
+
+/// Length of the hex of a SHA-256 output.
+const SHA256_HEX_LEN: usize = 64;
 
 /// Lower-case hex of `bytes`.
 fn hex(bytes: &[u8]) -> String {
@@ -35,17 +66,124 @@ pub(crate) fn protocol_address(
     ))
 }
 
-/// Whether `address` is the address of `identity`, i.e. its name is the hex of
-/// the `AccountId` of that key. An identity key that claims a different
+/// The libsignal address of the device that holds `device` of `account` with
+/// `device_key` (decision S2): a new key under the same id is a new address.
+pub(crate) fn device_address(
+    account: &AccountId,
+    device_key: &DeviceAuthPublicKey,
+    device: DeviceId,
+) -> Result<ProtocolAddress, CryptoError> {
+    let mut hasher = Sha256::new();
+    hasher.update(DEVICE_ADDRESS_PREFIX);
+    hasher.update(device_key.serialize());
+    let name = format!(
+        "{}{NAME_SEPARATOR}{}",
+        hex(account.as_bytes()),
+        hex(&hasher.finalize())
+    );
+    Ok(ProtocolAddress::new(name, device.to_libsignal()?))
+}
+
+/// Whether `address` is an address of `identity`: its name is the hex of the
+/// `AccountId` of that key, alone or followed by the separator and a 64-digit
+/// lower-case hex device part. An identity key that claims a different
 /// account's address is a forgery; the identity store refuses it.
 pub(crate) fn names_identity(address: &ProtocolAddress, identity: &IdentityPublicKey) -> bool {
-    address.name() == hex(AccountId::of(identity).as_bytes())
+    let account = hex(AccountId::of(identity).as_bytes());
+    let Some(rest) = address.name().strip_prefix(account.as_str()) else {
+        return false;
+    };
+    match rest.strip_prefix(NAME_SEPARATOR) {
+        None => rest.is_empty(),
+        Some(device_part) => {
+            device_part.len() == SHA256_HEX_LEN
+                && device_part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::identity::IdentityPublicKey;
+
+    /// ADR 0001 section 2.4 vector 1 public key.
+    fn vector_1_key() -> IdentityPublicKey {
+        IdentityPublicKey::from_serialized(&[
+            0x05, 0x1d, 0x68, 0x5f, 0xce, 0xea, 0x58, 0xd3, 0xca, 0x53, 0xd9, 0x4d, 0x3f, 0xb8,
+            0x9e, 0x45, 0xf4, 0x97, 0x03, 0x12, 0x3e, 0x21, 0x25, 0x1e, 0x7a, 0x04, 0x9c, 0x61,
+            0xf2, 0xd9, 0x54, 0x76, 0x62,
+        ])
+        .expect("vector 1 public key")
+    }
+
+    /// A canonical device key (the vector 2 identity public key).
+    fn device_key() -> DeviceAuthPublicKey {
+        DeviceAuthPublicKey::from_serialized(&[
+            0x05, 0xf8, 0x93, 0xc8, 0x50, 0x03, 0x96, 0x83, 0x18, 0x7d, 0xcd, 0x3b, 0x07, 0x69,
+            0x3a, 0xb5, 0x8a, 0x15, 0x7a, 0x53, 0x78, 0x57, 0xba, 0xca, 0xb5, 0xfc, 0x38, 0xb2,
+            0xbe, 0xb4, 0xeb, 0x1f, 0x6d,
+        ])
+        .expect("vector 2 public key")
+    }
+
+    /// SHA-256("pigeon.device-address.v1" || vector 2 public key), computed
+    /// independently with `shasum -a 256` and `openssl dgst -sha256` over
+    /// `printf 'pigeon.device-address.v1'` followed by the 33 key bytes.
+    const DEVICE_ADDRESS_KAT: &str =
+        "3b311b944c19a945c895cc2771a323e926e9e53b64c6b6f7dba87aaf3438679c";
+
+    #[test]
+    fn the_device_address_name_is_the_account_hex_a_dot_and_the_prefixed_key_hash() {
+        let account = AccountId::of(&vector_1_key());
+        let device = DeviceId::new(3).expect("valid");
+        let address = device_address(&account, &device_key(), device).expect("ok");
+        assert_eq!(
+            address.name(),
+            format!(
+                "a0343cf19f1838335aa15e6f1830ff97c30c56bdfa0f86024c1c05508b497c0c.{DEVICE_ADDRESS_KAT}"
+            )
+        );
+        assert_eq!(u32::from(address.device_id()), 3);
+        assert!(names_identity(&address, &vector_1_key()));
+        assert_eq!(DEVICE_ADDRESS_PREFIX.len(), 24);
+    }
+
+    #[test]
+    fn two_keys_under_one_device_id_have_two_addresses() {
+        let account = AccountId::of(&vector_1_key());
+        let device = DeviceId::new(2).expect("valid");
+        let other_key =
+            DeviceAuthPublicKey::from_serialized(&vector_1_key().serialize()).expect("canonical");
+        let first = device_address(&account, &device_key(), device).expect("ok");
+        let second = device_address(&account, &other_key, device).expect("ok");
+        assert_ne!(first, second);
+        // Neither collides with the account-only form, which names the id alone.
+        let account_only = protocol_address(&account, device).expect("ok");
+        assert_ne!(first, account_only);
+        assert_ne!(second, account_only);
+    }
+
+    #[test]
+    fn a_name_with_a_malformed_device_part_names_no_identity() {
+        let account = hex(AccountId::of(&vector_1_key()).as_bytes());
+        let device = DeviceId::new(1).expect("valid").to_libsignal().expect("ok");
+        for suffix in [
+            ".".to_owned(),
+            format!(".{}", "a".repeat(63)),
+            format!(".{}", "a".repeat(65)),
+            format!(".{}", "A".repeat(64)),
+            format!(":{}", "a".repeat(64)),
+            "a".to_owned(),
+        ] {
+            let address = ProtocolAddress::new(format!("{account}{suffix}"), device);
+            assert!(!names_identity(&address, &vector_1_key()), "{suffix}");
+        }
+        let well_formed = ProtocolAddress::new(format!("{account}.{}", "0".repeat(64)), device);
+        assert!(names_identity(&well_formed, &vector_1_key()));
+    }
 
     #[test]
     fn hex_is_two_lower_case_digits_per_byte() {

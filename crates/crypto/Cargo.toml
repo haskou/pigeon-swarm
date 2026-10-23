@@ -66,6 +66,9 @@ libsignal-protocol = { workspace = true }
 ml-dsa = { workspace = true }
 # Owner of the `Clock` trait that `clock` re-exports (ADR 0004 section 4).
 pigeon-platform = { workspace = true }
+# Wire form and canonical signed bytes of the identity records that
+# `identity_records` signs and verifies (ADR 0004 table, `crypto -> proto`; PS-020).
+pigeon-proto = { workspace = true }
 rand09 = { workspace = true }
 sha2 = { workspace = true }
 # Only to switch on `zeroize` for the SHAKE state inside `ml-dsa` (ADR 0012

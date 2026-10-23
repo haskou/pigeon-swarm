@@ -74,7 +74,7 @@ fn a_dual_signature_verifies_with_both_keys() {
     assert_eq!(verify(&alice, &domain, b"fields", &signature), Ok(()));
     let reread = DualSignature::from_parts(signature.classical(), signature.post_quantum())
         .expect("lengths");
-    assert!(reread == signature);
+    assert_eq!(reread, signature);
     assert_eq!(
         dual_verify(
             &alice.public,
@@ -289,6 +289,68 @@ fn malformed_domains_are_refused_on_both_sides() {
 
 #[test]
 fn the_same_seed_gives_the_same_pq_key_and_two_seeds_differ() {
-    assert!(alice().public_pq == alice().public_pq);
-    assert!(alice().public_pq != mallory().public_pq);
+    assert_eq!(alice().public_pq, alice().public_pq);
+    assert_ne!(alice().public_pq, mallory().public_pq);
+}
+
+/// PS-020 criterion 7: the printout names the two lengths and carries no
+/// signature byte, not even in hex.
+#[test]
+fn debug_shows_only_the_two_lengths() {
+    let (domain, _) = domains();
+    let signature = sign(&alice(), &domain, b"fields");
+    let printed = format!("{signature:?}");
+    assert_eq!(
+        printed,
+        "DualSignature { classical_len: 64, post_quantum_len: 3309 }"
+    );
+    let classical_hex = signature.classical()[..8]
+        .iter()
+        .fold(String::new(), |hex, byte| hex + &format!("{byte:02x}"));
+    assert!(!printed.contains(&classical_hex));
+}
+
+/// Security-lead finding on PS-020 (LOW): libsignal alone accepts `s + L` for
+/// a valid `s`. The frozen `IdentityDoc` vector, with `s + L` in its classical
+/// signature: libsignal verifies it, `dual_verify` refuses it.
+#[test]
+fn a_classical_signature_with_the_group_order_added_is_refused() {
+    use pigeon_proto::identity_records::{IdentityDoc, IdentityRecordFields, Signed};
+
+    let vectors = include_str!("../../tests/vectors/identity_records.txt");
+    let encoded = vectors
+        .lines()
+        .find_map(|line| line.strip_prefix("identity_doc.encoded = "))
+        .expect("vector");
+    let bytes: Vec<u8> = (0..encoded.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&encoded[at..at + 2], 16).expect("hex"))
+        .collect();
+    let record = Signed::<IdentityDoc>::decode(&bytes).expect("decodes");
+    let message = record.fields.signed_message().expect("valid");
+    let fields = message.strip_prefix(IdentityDoc::DOMAIN).expect("domain");
+    let signer = account(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01");
+
+    let honest = DualSignature::from_parts(
+        record.signature.classical(),
+        record.signature.post_quantum(),
+    )
+    .expect("lengths");
+    assert_eq!(
+        verify(&signer, IdentityDoc::DOMAIN, fields, &honest),
+        Ok(())
+    );
+
+    let malleated = crate::curve_key::tests::with_group_order_added(record.signature.classical());
+    let libsignal_key = signer.public.to_libsignal().expect("key");
+    assert!(
+        libsignal_key.verify_signature(&message, &malleated),
+        "control: libsignal alone accepts s + L"
+    );
+    let mangled =
+        DualSignature::from_parts(&malleated, record.signature.post_quantum()).expect("lengths");
+    assert_eq!(
+        verify(&signer, IdentityDoc::DOMAIN, fields, &mangled),
+        Err(CryptoError::InvalidSignature)
+    );
 }

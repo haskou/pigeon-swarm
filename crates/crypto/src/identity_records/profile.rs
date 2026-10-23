@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `Profile`: display name, the inline thumbnails of the avatar and the
+//! banner, and references to their originals (spec §3.1; user decision on
+//! PS-020, Q1), dual-signed like the other identity records (ADR 0012 section
+//! 2.8).
+//!
+//! An original is stored outside the record and named by
+//! [`ImageReference`]: SHA-256 over the stored bytes, their length and their
+//! format. The signature covers the reference, so [`image_reference`] (for
+//! the publisher) and [`original_matches`] (for a reader that fetched the
+//! bytes) are the two ends of that binding.
+
+use pigeon_proto::identity_records::{ImageFormat, ImageReference, Profile, Signed, Thumbnail};
+use sha2::{Digest, Sha256};
+
+use super::{AccountKeys, RecordCodec, RecordSigner, verify_decoded};
+use crate::account::AccountId;
+use crate::error::RecordError;
+
+/// What a `Profile` says, without its account and version.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct ProfileContent {
+    /// Free-form, untrusted UTF-8 (spec §3.6.1).
+    pub display_name: String,
+    /// The avatar, inline.
+    pub avatar_thumbnail: Option<Thumbnail>,
+    /// The banner, inline.
+    pub banner_thumbnail: Option<Thumbnail>,
+    /// The avatar original, stored elsewhere.
+    pub avatar_original: Option<ImageReference>,
+    /// The banner original, stored elsewhere.
+    pub banner_original: Option<ImageReference>,
+}
+
+/// A `Profile` whose canonical form, account, version and both signatures
+/// were checked. The content is still untrusted (spec §3.6.1): the signature
+/// says the account chose it, not that it is true.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct VerifiedProfile {
+    account_id: AccountId,
+    version: u64,
+    content: ProfileContent,
+}
+
+impl VerifiedProfile {
+    /// Verifies a received `Profile` against the account's keys (from a
+    /// verified `IdentityDoc` or the account's own signer); the version must
+    /// be newer than `known_version` (spec §3.1).
+    ///
+    /// # Errors
+    ///
+    /// The first check that fails, as a [`RecordError`].
+    pub fn verify(
+        bytes: &[u8],
+        keys: &AccountKeys,
+        known_version: Option<u64>,
+    ) -> Result<Self, RecordError> {
+        let signed: Signed<Profile> = <Profile as RecordCodec>::decode(bytes)?;
+        verify_decoded(&signed, keys, None, known_version)?;
+        let Signed { fields, .. } = signed;
+        Ok(Self {
+            account_id: keys.account_id,
+            version: fields.version,
+            content: ProfileContent {
+                display_name: fields.display_name,
+                avatar_thumbnail: fields.avatar_thumbnail,
+                banner_thumbnail: fields.banner_thumbnail,
+                avatar_original: fields.avatar_original,
+                banner_original: fields.banner_original,
+            },
+        })
+    }
+
+    /// The account.
+    #[must_use]
+    pub const fn account_id(&self) -> &AccountId {
+        &self.account_id
+    }
+
+    /// The record version.
+    #[must_use]
+    pub const fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// The display name and the images.
+    #[must_use]
+    pub const fn content(&self) -> &ProfileContent {
+        &self.content
+    }
+}
+
+/// The descriptor of `original`: its SHA-256 and exact length, with the
+/// `format` and the size the publisher declares (decoding the image to check
+/// them is the client's, PS-300). The slot's caps are checked when the
+/// `Profile` is signed.
+///
+/// # Errors
+///
+/// [`RecordError::InvalidImage`] for an empty original or one whose length
+/// does not fit the 32-bit length field.
+pub fn image_reference(
+    format: ImageFormat,
+    width: u16,
+    height: u16,
+    original: &[u8],
+) -> Result<ImageReference, RecordError> {
+    let byte_length = u32::try_from(original.len())
+        .ok()
+        .filter(|length| *length > 0)
+        .ok_or(RecordError::InvalidImage)?;
+    Ok(ImageReference {
+        format,
+        sha256: Sha256::digest(original).into(),
+        byte_length,
+        width,
+        height,
+    })
+}
+
+/// Whether `original`, fetched from storage, is the image `reference` names:
+/// same length and same SHA-256. A reader shows an original only when this
+/// holds.
+#[must_use]
+pub fn original_matches(reference: &ImageReference, original: &[u8]) -> bool {
+    u32::try_from(original.len()).is_ok_and(|length| length == reference.byte_length)
+        && <[u8; 32]>::from(Sha256::digest(original)) == reference.sha256
+}
+
+impl RecordSigner<'_> {
+    /// Signs a `Profile` of `version` with `content`.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Encoding`] for a display name or thumbnail over its cap, a
+    /// thumbnail that is not WebP or not its slot's exact size, or an original
+    /// descriptor outside its slot's caps;
+    /// [`RecordError::Internal`] if a library refuses to sign.
+    pub fn profile(&self, version: u64, content: ProfileContent) -> Result<Vec<u8>, RecordError> {
+        self.sign(Profile {
+            account_id: *self.keys().account_id().as_bytes(),
+            version,
+            display_name: content.display_name,
+            avatar_thumbnail: content.avatar_thumbnail,
+            banner_thumbnail: content.banner_thumbnail,
+            avatar_original: content.avatar_original,
+            banner_original: content.banner_original,
+        })
+    }
+}

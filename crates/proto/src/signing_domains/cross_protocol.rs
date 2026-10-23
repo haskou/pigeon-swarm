@@ -110,6 +110,7 @@ const SAMPLE_FIELDS: &[&[u8]] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity_records::wire::{DeviceList, IdentityDoc, Profile};
     use crate::mailbox::wire::GetRequest;
 
     #[test]
@@ -143,6 +144,10 @@ mod tests {
                 "`{}`",
                 domain.escape_ascii()
             );
+            // PS-020: the identity records travel as protobuf too.
+            assert!(<IdentityDoc as prost::Message>::decode(domain).is_err());
+            assert!(<DeviceList as prost::Message>::decode(domain).is_err());
+            assert!(<Profile as prost::Message>::decode(domain).is_err());
         }
     }
 

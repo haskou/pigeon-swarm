@@ -306,3 +306,19 @@ fn the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on() {
     assert_zeroize_on_drop::<shake::Shake256>();
     assert_eq!(size_of::<IdentityPqKey>(), size_of::<usize>());
 }
+
+/// PS-020 criterion 7: the printout names the length and carries no key byte.
+#[test]
+fn debug_of_a_public_key_shows_only_its_length() {
+    let public_key = kat_seed()
+        .identity_pq()
+        .expect("key")
+        .public_key()
+        .expect("public key");
+    let printed = format!("{public_key:?}");
+    assert_eq!(printed, "IdentityPqPublicKey { len: 1952 }");
+    let leading_hex = public_key.as_bytes()[..8]
+        .iter()
+        .fold(String::new(), |hex, byte| hex + &format!("{byte:02x}"));
+    assert!(!printed.contains(&leading_hex));
+}

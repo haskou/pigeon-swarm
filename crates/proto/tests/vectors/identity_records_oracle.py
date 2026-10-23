@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Independent oracle for `identity_records.txt` (card PS-020, criterion 3).
+
+Written without any Pigeon code: a small protobuf reader (stdlib only) decodes
+each frozen record, rebuilds the signed message from the layouts of ADR 0011
+section 2.2 and compares it with the committed `.signed` value; it checks the
+`AccountId` of ADR 0001 section 2.9 against the record's identity key; and it
+verifies each record's ML-DSA-65 signature with OpenSSL 3.5 or later
+(`openssl pkeyutl -verify -rawin`, the record's domain as the FIPS 204
+context). A planted change of one message byte must make OpenSSL refuse. It also checks
+that the copy in `crates/crypto/tests/vectors/` is byte-identical.
+
+Run from the repository root, on the host (needs `openssl` >= 3.5 and python3):
+
+    python3 -I crates/proto/tests/vectors/identity_records_oracle.py
+
+Expected last line: `oracle: 3 records OK, planted change refused`. Exit 0.
+The `XEdDSA` signature has no OpenSSL oracle; libsignal verifies it in
+`crates/crypto/tests/identity_records.rs`.
+"""
+
+import hashlib
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+VECTORS = os.path.join(HERE, "identity_records.txt")
+# The copy `pigeon-crypto` verifies the signatures of (a crate may only read its
+# own files); it must stay byte-identical to this one.
+CRYPTO_COPY = os.path.join(HERE, "..", "..", "..", "crypto", "tests", "vectors", "identity_records.txt")
+
+# SubjectPublicKeyInfo prefix of an ML-DSA-65 key (OID 2.16.840.1.101.3.4.3.18,
+# RFC 9881), followed by the 1 952 key bytes.
+MLDSA65_SPKI_PREFIX = bytes.fromhex("308207b2300b0609608648016503040312038207a100")
+
+DOMAINS = {
+    "identity_doc": b"pigeon.identity-doc.v1",
+    "device_list": b"pigeon.device-list.v1",
+    "profile": b"pigeon.profile.v1",
+}
+
+
+def read_vectors(path):
+    values = {}
+    with open(path, encoding="ascii") as file:
+        for line in file:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            name, _, value = line.partition(" = ")
+            if not value:
+                raise SystemExit(f"malformed vector line: {line!r}")
+            values[name] = bytes.fromhex(value)
+    return values
+
+
+def varint(data, at):
+    value, shift = 0, 0
+    while True:
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        if byte < 0x80:
+            return value, at
+        shift += 7
+
+
+def fields(data):
+    """Every (field number, value) of a protobuf message, in order."""
+    out, at = [], 0
+    while at < len(data):
+        key, at = varint(data, at)
+        number, wire_type = key >> 3, key & 7
+        if wire_type == 0:
+            value, at = varint(data, at)
+        elif wire_type == 2:
+            length, at = varint(data, at)
+            value, at = data[at : at + length], at + length
+        else:
+            raise SystemExit(f"unexpected wire type {wire_type}")
+        out.append((number, value))
+    return out
+
+
+def single(parsed, number, default):
+    values = [value for field, value in parsed if field == number]
+    return values[0] if values else default
+
+
+def header(domain, parsed):
+    account_id, version = single(parsed, 1, b""), single(parsed, 2, 0)
+    return domain + account_id + version.to_bytes(8, "big")
+
+
+def identity_doc_message(parsed):
+    message = header(DOMAINS["identity_doc"], parsed)
+    message += single(parsed, 3, b"") + single(parsed, 4, b"")
+    networks = [value for field, value in parsed if field == 5]
+    message += bytes([len(networks)])
+    for network in networks:
+        message += bytes([len(network)]) + network
+    return message
+
+
+def device_list_message(parsed):
+    message = header(DOMAINS["device_list"], parsed)
+    entries = [fields(value) for field, value in parsed if field == 3]
+    message += len(entries).to_bytes(2, "big")
+    for entry in entries:
+        message += single(entry, 1, b"") + bytes([single(entry, 2, 0)])
+        message += b"\x02" if single(entry, 3, 0) else b"\x01"
+    return message
+
+
+def thumbnail(parsed, number):
+    image = single(parsed, number, None)
+    if image is None:
+        return b"\x00"
+    image = fields(image)
+    data = single(image, 4, b"")
+    return (
+        bytes([single(image, 1, 0)])
+        + single(image, 2, 0).to_bytes(2, "big")
+        + single(image, 3, 0).to_bytes(2, "big")
+        + len(data).to_bytes(4, "big")
+        + data
+    )
+
+
+def reference(parsed, number):
+    original = single(parsed, number, None)
+    if original is None:
+        return b"\x00"
+    original = fields(original)
+    return (
+        bytes([single(original, 1, 0)])
+        + single(original, 2, b"")
+        + single(original, 3, 0).to_bytes(4, "big")
+        + single(original, 4, 0).to_bytes(2, "big")
+        + single(original, 5, 0).to_bytes(2, "big")
+    )
+
+
+def profile_message(parsed):
+    message = header(DOMAINS["profile"], parsed)
+    name = single(parsed, 3, b"")
+    message += len(name).to_bytes(2, "big") + name
+    message += thumbnail(parsed, 4) + thumbnail(parsed, 5)
+    message += reference(parsed, 6) + reference(parsed, 7)
+    return message
+
+
+def openssl_verifies(public_key, message, signature, context):
+    with tempfile.TemporaryDirectory(prefix="ce-ps020-oracle-") as scratch:
+        paths = {name: os.path.join(scratch, name) for name in ("key.der", "msg", "sig")}
+        for name, content in (
+            ("key.der", MLDSA65_SPKI_PREFIX + public_key),
+            ("msg", message),
+            ("sig", signature),
+        ):
+            with open(paths[name], "wb") as file:
+                file.write(content)
+        result = subprocess.run(
+            [
+                "openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
+                "-inkey", paths["key.der"], "-in", paths["msg"], "-sigfile", paths["sig"],
+                "-pkeyopt", "context-string:" + context.decode("ascii"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result.returncode == 0
+
+
+def main():
+    with open(VECTORS, "rb") as mine, open(CRYPTO_COPY, "rb") as theirs:
+        if mine.read() != theirs.read():
+            raise SystemExit("FAIL: crates/crypto/tests/vectors/identity_records.txt differs from this file")
+    vectors = read_vectors(VECTORS)
+    doc = fields(vectors["identity_doc.encoded"])
+    identity_key, pq_key = single(doc, 3, b""), single(doc, 4, b"")
+    account_id = hashlib.sha256(b"pigeon.account-id.v1" + identity_key).digest()
+    if account_id != vectors["account_id"] or single(doc, 1, b"") != account_id:
+        raise SystemExit("FAIL: account_id is not SHA-256(pigeon.account-id.v1 || identity key)")
+
+    builders = {
+        "identity_doc": (identity_doc_message, 7),
+        "device_list": (device_list_message, 5),
+        "profile": (profile_message, 9),
+    }
+    for name, (build, pq_signature_field) in builders.items():
+        parsed = fields(vectors[f"{name}.encoded"])
+        message = build(parsed)
+        if message != vectors[f"{name}.signed"]:
+            raise SystemExit(f"FAIL: {name}: rebuilt signed message differs from the vector")
+        if single(parsed, 1, b"") != account_id:
+            raise SystemExit(f"FAIL: {name}: account_id differs")
+        signature = single(parsed, pq_signature_field, b"")
+        if not openssl_verifies(pq_key, message, signature, DOMAINS[name]):
+            raise SystemExit(f"FAIL: {name}: OpenSSL refuses the ML-DSA-65 signature")
+        print(f"{name}: signed message rebuilt, ML-DSA-65 signature verified by OpenSSL")
+
+    # Planted change: one flipped byte of a signed message must be refused.
+    parsed = fields(vectors["profile.encoded"])
+    changed = bytearray(vectors["profile.signed"])
+    changed[-1] ^= 0x01
+    if openssl_verifies(pq_key, bytes(changed), single(parsed, 9, b""), DOMAINS["profile"]):
+        raise SystemExit("FAIL: planted change accepted")
+    print("oracle: 3 records OK, planted change refused")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

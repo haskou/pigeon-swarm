@@ -105,7 +105,8 @@ impl DeviceAuthPublicKey {
         self.0
     }
 
-    /// Checks an `XEdDSA` signature over `message`.
+    /// Checks an `XEdDSA` signature over `message`. A signature whose scalar
+    /// is not reduced (`s >= L`) is refused, so a signature has one encoding.
     ///
     /// # Errors
     ///
@@ -116,7 +117,10 @@ impl DeviceAuthPublicKey {
         signature: &DeviceAuthSignature,
     ) -> Result<(), CryptoError> {
         let key = curve_key::to_libsignal(&self.0).map_err(|_| CryptoError::Internal)?;
-        if key.verify_signature(message, &signature.0) {
+        // `s < L` first: libsignal alone also accepts `s + L` (`curve_key`).
+        if curve_key::signature_scalar_is_canonical(&signature.0)
+            && key.verify_signature(message, &signature.0)
+        {
             Ok(())
         } else {
             Err(CryptoError::InvalidSignature)
@@ -169,5 +173,22 @@ mod tests {
         let second = DeviceAuthKey::generate().expect("random");
         assert!(first.0.expose().iter().any(|byte| *byte != 0));
         assert_ne!(first.0.expose(), second.0.expose());
+    }
+
+    /// The same rule as for identity signatures: `s + L` verifies in
+    /// libsignal but is refused here (security-lead finding on PS-020).
+    #[test]
+    fn a_signature_with_the_group_order_added_is_refused() {
+        let key = DeviceAuthKey::generate().expect("random");
+        let public = key.public_key().expect("public");
+        let signature = key.sign(b"challenge").expect("sign");
+        assert_eq!(public.verify(b"challenge", &signature), Ok(()));
+        let malleated = crate::curve_key::tests::with_group_order_added(signature.as_bytes());
+        let libsignal_key = curve_key::to_libsignal(&public.0).expect("key");
+        assert!(libsignal_key.verify_signature(b"challenge", &malleated));
+        assert_eq!(
+            public.verify(b"challenge", &DeviceAuthSignature(malleated)),
+            Err(CryptoError::InvalidSignature)
+        );
     }
 }

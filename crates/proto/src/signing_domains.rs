@@ -42,6 +42,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::challenge::{GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN};
+use crate::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
 
 /// Every domain prefix signed with the device auth key. Adding a signing
 /// domain is one line here, naming the `pigeon-proto` constant that the
@@ -55,14 +56,15 @@ const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[GET_PROOF_DOMAIN, REGISTER_PROOF
 /// auth domains, because it costs nothing and holds if keys are ever shared.
 /// One domain per record the identity key signs (ADR 0011 §2.2). Each one is
 /// written out here until the card that implements its record defines it in
-/// `pigeon-proto` (PS-157 for `HandleEntry`, PS-160 for `IdentityDoc`,
-/// `DeviceList` and `Profile`, PS-042 for the governance log, the MLS binding
-/// card for the binding certificate); then its line names that constant.
+/// `pigeon-proto` (PS-157 for `HandleEntry`, PS-042 for the governance log,
+/// the MLS binding card for the binding certificate); then its line names that
+/// constant. PS-020 defined `IdentityDoc`, `DeviceList` and `Profile` in
+/// `crate::identity_records`.
 const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
     b"pigeon.handle-entry.v1",
-    b"pigeon.identity-doc.v1",
-    b"pigeon.device-list.v1",
-    b"pigeon.profile.v1",
+    IDENTITY_DOC_DOMAIN,
+    DEVICE_LIST_DOMAIN,
+    PROFILE_DOMAIN,
     b"pigeon.governance-op.v1",
     b"pigeon.mls-binding.v1",
 ];
@@ -82,6 +84,9 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.identity-pq.v1", Kind::HkdfInfo),
     (b"pigeon.history.v1", Kind::HkdfInfo),
     (b"pigeon.account-id.v1", Kind::HashPrefix),
+    // [A13] ADR 0011 section 2.6, decision S2 (PS-020): the device part of a
+    // libsignal address name.
+    (b"pigeon.device-address.v1", Kind::HashPrefix),
     (b"pigeon.handle-index-key.v1", Kind::HashPrefix),
     (b"pigeon.handle-name-key.v1", Kind::HashPrefix),
     (b"pigeon.unlock.v1", Kind::HkdfInfo),
@@ -123,9 +128,6 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.handle-entry.v1",
     "pigeon.handle-index-key.v1",
     "pigeon.handle-name-key.v1",
-    "pigeon.identity-doc.v1",
-    "pigeon.device-list.v1",
-    "pigeon.profile.v1",
     "pigeon.governance-op.v1",
     "pigeon.mls-binding.v1",
     // [A10] ADR 0013: PS-235 (the first six), then PS-238, PS-239, PS-240 and PS-211.

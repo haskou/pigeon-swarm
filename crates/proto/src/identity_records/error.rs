@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Why an identity record was refused by the structural checks. Never carries
+//! record content (no key, no name, no image byte).
+
+use std::fmt;
+
+/// The field a [`RecordEncodingError`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordField {
+    /// `account_id`.
+    AccountId,
+    /// `identity_public_key`.
+    IdentityPublicKey,
+    /// `identity_pq_public_key`.
+    IdentityPqPublicKey,
+    /// One entry of `network_ids`.
+    NetworkId,
+    /// The `network_ids` list.
+    NetworkIds,
+    /// The `devices` list.
+    Devices,
+    /// `auth_public_key` of a device entry.
+    DeviceAuthPublicKey,
+    /// `display_name`.
+    DisplayName,
+    /// `avatar_thumbnail`.
+    AvatarThumbnail,
+    /// `banner_thumbnail`.
+    BannerThumbnail,
+    /// `avatar_original`.
+    AvatarOriginal,
+    /// `banner_original`.
+    BannerOriginal,
+    /// The `sha256` of an image reference.
+    ImageSha256,
+    /// `classical_signature`.
+    ClassicalSignature,
+    /// `post_quantum_signature`.
+    PostQuantumSignature,
+}
+
+impl fmt::Display for RecordField {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::AccountId => "account_id",
+            Self::IdentityPublicKey => "identity_public_key",
+            Self::IdentityPqPublicKey => "identity_pq_public_key",
+            Self::NetworkId => "network_id",
+            Self::NetworkIds => "network_ids",
+            Self::Devices => "devices",
+            Self::DeviceAuthPublicKey => "auth_public_key",
+            Self::DisplayName => "display_name",
+            Self::AvatarThumbnail => "avatar_thumbnail",
+            Self::BannerThumbnail => "banner_thumbnail",
+            Self::AvatarOriginal => "avatar_original",
+            Self::BannerOriginal => "banner_original",
+            Self::ImageSha256 => "sha256",
+            Self::ClassicalSignature => "classical_signature",
+            Self::PostQuantumSignature => "post_quantum_signature",
+        };
+        formatter.write_str(name)
+    }
+}
+
+/// Why a record was refused before any cryptography.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RecordEncodingError {
+    /// The encoded record is larger than the cap; nothing was decoded.
+    #[error("encoded record of {len} bytes exceeds the limit of {max} bytes")]
+    TooLarge {
+        /// Observed encoded length.
+        len: usize,
+        /// Applicable limit.
+        max: usize,
+    },
+    /// The bytes are not a protobuf encoding of the record message.
+    #[error("malformed protobuf record")]
+    Malformed,
+    /// The bytes decode, but are not the one canonical encoding of the values.
+    #[error("record bytes are not in canonical form")]
+    NotCanonical,
+    /// A field has a length outside its exact value or its range.
+    #[error("field {field} has an invalid length of {len} bytes")]
+    FieldLength {
+        /// The field.
+        field: RecordField,
+        /// Observed length.
+        len: usize,
+    },
+    /// A list has more entries than its cap.
+    #[error("list {field} has {count} entries, more than {max}")]
+    TooManyEntries {
+        /// The list.
+        field: RecordField,
+        /// Observed count.
+        count: usize,
+        /// Applicable cap.
+        max: usize,
+    },
+    /// A list is not in strictly ascending order (unsorted or duplicated).
+    #[error("list {field} is not in strictly ascending order")]
+    NotInCanonicalOrder {
+        /// The list.
+        field: RecordField,
+    },
+    /// A device id outside `1..=127`.
+    #[error("device id {0} is outside 1..=127")]
+    InvalidDeviceId(u32),
+    /// An image format outside the closed list, `UNSPECIFIED` inside a
+    /// present image, or a thumbnail that is not WebP.
+    #[error("invalid image format {format} in {field}")]
+    InvalidImageFormat {
+        /// The image field.
+        field: RecordField,
+        /// The received value.
+        format: i32,
+    },
+    /// Declared dimensions that are not a thumbnail slot's exact size, or an
+    /// original's outside 1x1 to the slot's maximum.
+    #[error("invalid dimensions {width}x{height} in {field}")]
+    InvalidDimensions {
+        /// The image field.
+        field: RecordField,
+        /// Declared width.
+        width: u32,
+        /// Declared height.
+        height: u32,
+    },
+}

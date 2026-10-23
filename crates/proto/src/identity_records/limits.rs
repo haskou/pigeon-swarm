@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Every size and count of the identity records, in one place.
+//!
+//! The fixed lengths come from the primitives (each names its source). The
+//! caps are producer decisions on PS-020 and the user's approval of the PS-299
+//! values (2026-10-23); the compile-time checks at the bottom prove that a
+//! record with every field at its cap still fits in [`MAX_RECORD_BYTES`].
+
+/// `AccountId`: a full SHA-256 output (ADR 0001 §2.9).
+pub const ACCOUNT_ID_BYTES: usize = 32;
+/// Canonical libsignal identity public key: `0x05` and 32 key bytes (ADR 0001 §2.9).
+pub const IDENTITY_PUBLIC_KEY_BYTES: usize = 33;
+/// ML-DSA-65 public key (FIPS 204 table 2; ADR 0012 §2.8).
+pub const IDENTITY_PQ_PUBLIC_KEY_BYTES: usize = 1952;
+/// Device authentication public key: canonical `0x05` key, like the identity
+/// key (spec §3.2; `pigeon_crypto::device_auth`).
+pub const DEVICE_AUTH_PUBLIC_KEY_BYTES: usize = 33;
+/// `XEdDSA` signature (libsignal).
+pub const CLASSICAL_SIGNATURE_BYTES: usize = 64;
+/// ML-DSA-65 signature (FIPS 204 table 2; ADR 0012 §2.8).
+pub const POST_QUANTUM_SIGNATURE_BYTES: usize = 3309;
+/// Highest device id: libsignal's `DeviceId` accepts `1..=127`. At most 127
+/// devices are active at once (one key per id).
+pub const MAX_DEVICE_ID: u8 = 127;
+/// SHA-256 output, the content hash of an image original.
+pub const IMAGE_SHA256_BYTES: usize = 32;
+/// Longest network id: the one-byte length prefix of spec §3.6.4
+/// (`u8 len(network_id) || network_id`), reused by `IdentityDoc`.
+pub const MAX_NETWORK_ID_BYTES: usize = 255;
+
+/// Largest encoded record: the control-plane message cap of spec §4.3
+/// (64 KiB), the limit ADR 0012 §2.8 names for these records. Checked before
+/// the protobuf decoder runs.
+pub const MAX_RECORD_BYTES: usize = 64 * 1024;
+/// Most networks an `IdentityDoc` lists (producer decision on PS-020, Q1:
+/// the user accepted the recommendation).
+pub const MAX_NETWORKS: usize = 64;
+/// Longest display name, in UTF-8 bytes (producer decision on PS-020, Q1).
+pub const MAX_DISPLAY_NAME_BYTES: usize = 128;
+/// Most entries of a `DeviceList`, active and revoked, over the account's
+/// lifetime (PS-020 decision Q3: tombstones are per key, so ids are reused
+/// and this replaces the old bound of 127 devices for life). Producer decision
+/// on PS-020 (accepted 2026-10-23); bounded by [`MAX_RECORD_BYTES`] (checked
+/// below).
+pub const MAX_DEVICE_ENTRIES: usize = 1024;
+
+/// Exact width of the avatar thumbnail, in pixels (PS-299; user approval 2026-10-23).
+pub const AVATAR_THUMBNAIL_WIDTH: u16 = 192;
+/// Exact height of the avatar thumbnail, in pixels (PS-299; user approval 2026-10-23).
+pub const AVATAR_THUMBNAIL_HEIGHT: u16 = 192;
+/// Exact width of the banner thumbnail, in pixels (PS-299; user approval 2026-10-23).
+pub const BANNER_THUMBNAIL_WIDTH: u16 = 768;
+/// Exact height of the banner thumbnail, in pixels (PS-299; user approval 2026-10-23).
+pub const BANNER_THUMBNAIL_HEIGHT: u16 = 256;
+/// Largest avatar thumbnail, in bytes (PS-299; user approval 2026-10-23).
+pub const MAX_AVATAR_THUMBNAIL_BYTES: usize = 12 * 1024;
+/// Largest banner thumbnail, in bytes (PS-299; user approval 2026-10-23).
+pub const MAX_BANNER_THUMBNAIL_BYTES: usize = 24 * 1024;
+/// Largest avatar original a reference may describe, in bytes (PS-299;
+/// user approval 2026-10-23).
+pub const MAX_AVATAR_ORIGINAL_BYTES: u32 = 1024 * 1024;
+/// Largest banner original a reference may describe, in bytes (PS-299;
+/// user approval 2026-10-23).
+pub const MAX_BANNER_ORIGINAL_BYTES: u32 = 2 * 1024 * 1024;
+/// Largest avatar original width, in pixels (PS-299; user approval 2026-10-23).
+pub const MAX_AVATAR_ORIGINAL_WIDTH: u16 = 1024;
+/// Largest avatar original height, in pixels (PS-299; user approval 2026-10-23).
+pub const MAX_AVATAR_ORIGINAL_HEIGHT: u16 = 1024;
+/// Largest banner original width, in pixels (PS-299; user approval 2026-10-23).
+pub const MAX_BANNER_ORIGINAL_WIDTH: u16 = 1800;
+/// Largest banner original height, in pixels (PS-299; user approval 2026-10-23).
+pub const MAX_BANNER_ORIGINAL_HEIGHT: u16 = 600;
+
+/// Room for protobuf tags and length prefixes: at most 10 bytes per varint and
+/// 2 per tag. Generous on purpose; the bound only feeds the checks below.
+const PROTOBUF_OVERHEAD_PER_FIELD: usize = 12;
+
+/// Both signatures with their protobuf framing.
+const SIGNATURES_ENCODED: usize =
+    CLASSICAL_SIGNATURE_BYTES + POST_QUANTUM_SIGNATURE_BYTES + 2 * PROTOBUF_OVERHEAD_PER_FIELD;
+/// `account_id` and `version` with their framing.
+const HEADER_ENCODED: usize = ACCOUNT_ID_BYTES + 2 * PROTOBUF_OVERHEAD_PER_FIELD;
+
+/// The largest `IdentityDoc` the limits allow.
+const MAX_IDENTITY_DOC_ENCODED: usize = HEADER_ENCODED
+    + IDENTITY_PUBLIC_KEY_BYTES
+    + IDENTITY_PQ_PUBLIC_KEY_BYTES
+    + 2 * PROTOBUF_OVERHEAD_PER_FIELD
+    + MAX_NETWORKS * (MAX_NETWORK_ID_BYTES + PROTOBUF_OVERHEAD_PER_FIELD)
+    + SIGNATURES_ENCODED;
+/// One encoded `DeviceEntry` inside a `DeviceList`, exactly bounded: the
+/// entry's tag and one-byte length (2), the key's tag, length and 33 bytes
+/// (35), the device id's tag and one-byte varint (2, ids are at most 127) and
+/// the revoked flag's tag and byte (2).
+const DEVICE_ENTRY_ENCODED: usize = 2 + 2 + DEVICE_AUTH_PUBLIC_KEY_BYTES + 2 + 2;
+/// The largest `DeviceList` the limits allow.
+const MAX_DEVICE_LIST_ENCODED: usize =
+    HEADER_ENCODED + MAX_DEVICE_ENTRIES * DEVICE_ENTRY_ENCODED + SIGNATURES_ENCODED;
+/// An image reference with its framing (fixed size).
+const IMAGE_REFERENCE_ENCODED: usize = IMAGE_SHA256_BYTES + 6 * PROTOBUF_OVERHEAD_PER_FIELD;
+/// A thumbnail's fields other than its bytes, with their framing.
+const THUMBNAIL_FIELDS_ENCODED: usize = 5 * PROTOBUF_OVERHEAD_PER_FIELD;
+/// The largest `Profile` the limits allow.
+const MAX_PROFILE_ENCODED: usize = HEADER_ENCODED
+    + MAX_DISPLAY_NAME_BYTES
+    + PROTOBUF_OVERHEAD_PER_FIELD
+    + MAX_AVATAR_THUMBNAIL_BYTES
+    + MAX_BANNER_THUMBNAIL_BYTES
+    + 2 * THUMBNAIL_FIELDS_ENCODED
+    + 2 * IMAGE_REFERENCE_ENCODED
+    + SIGNATURES_ENCODED;
+
+const _: () = assert!(MAX_IDENTITY_DOC_ENCODED <= MAX_RECORD_BYTES);
+const _: () = assert!(MAX_DEVICE_LIST_ENCODED <= MAX_RECORD_BYTES);
+const _: () = assert!(MAX_PROFILE_ENCODED <= MAX_RECORD_BYTES);
+// The layout's one-byte network count, two-byte device count and two-byte
+// display-name length must hold.
+const _: () = assert!(MAX_NETWORKS <= u8::MAX as usize);
+const _: () = assert!(MAX_DEVICE_ENTRIES <= u16::MAX as usize);
+const _: () = assert!(MAX_DISPLAY_NAME_BYTES <= u16::MAX as usize);
+// The thumbnails' four-byte length prefixes must hold.
+const _: () = assert!(MAX_BANNER_THUMBNAIL_BYTES <= u32::MAX as usize);
+const _: () = assert!(MAX_AVATAR_THUMBNAIL_BYTES <= u32::MAX as usize);

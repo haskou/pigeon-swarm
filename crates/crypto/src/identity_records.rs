@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Signing and verifying the identity records of spec §3.1 (card PS-020):
+//! `IdentityDoc`, `DeviceList` and `Profile`, dual-signed from v1 (ADR 0012
+//! section 2.8). `pigeon-proto` owns their wire form, their structural rules
+//! and the canonical bytes the identity signs (`pigeon_proto::identity_records`);
+//! this module adds everything that needs cryptography.
+//!
+//! A verifier, for every record, in this order (the cheap checks first, and
+//! nothing is hashed or verified before the canonical-form check):
+//!
+//! 1. size cap, protobuf, canonical encoding and structure (`pigeon-proto`);
+//! 2. every key in canonical form ([`IdentityPublicKey::from_serialized`],
+//!    [`DeviceAuthPublicKey::from_serialized`]; ADR 0001 section 2.9);
+//! 3. the account: `account_id` is the account being checked, and for an
+//!    `IdentityDoc` it is `AccountId::of` the record's own identity key;
+//! 4. the version: higher than the one the verifier knows, or refused (spec
+//!    §3.1, [`check_newer`]);
+//! 5. both signatures over `domain || layout`, rebuilt from the decoded values
+//!    (ADR 0011 section 2.1), with the keys of an [`AccountKeys`]: from a
+//!    verified `IdentityDoc` or from the account's own seed, never from an
+//!    unsigned field (ADR 0012 section 2.8). A PQ key other than the pinned one
+//!    is refused.
+//!
+//! [`device_list::DeviceSet`] is the content of a `DeviceList` with the merge of spec
+//! §3.1: additions and revocations are unioned and a revocation always wins.
+//!
+//! [`IdentityPublicKey::from_serialized`]: crate::identity::IdentityPublicKey::from_serialized
+//! [`DeviceAuthPublicKey::from_serialized`]: crate::device_auth::DeviceAuthPublicKey::from_serialized
+
+pub mod device_list;
+pub mod identity_doc;
+pub mod profile;
+
+use pigeon_proto::identity_records::{
+    self as wire_records, IdentityRecordFields, RecordSignature, Signed,
+};
+
+use crate::account::AccountId;
+use crate::dual_signature::{DualSignature, dual_sign, dual_verify};
+use crate::error::{CryptoError, RecordError};
+use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::identity_pq::{IdentityPqKey, IdentityPqPublicKey};
+
+/// The two public keys of an account, and its `AccountId`.
+///
+/// Only two places make one: [`identity_doc::VerifiedIdentityDoc::verify`], where both keys
+/// come from the signed fields of an `IdentityDoc` whose identity key hashes to
+/// the account, and [`RecordSigner::new`], from the account's own private
+/// keys. So a `DeviceList` or `Profile` is never checked against a key taken
+/// from an unsigned field (ADR 0012 section 2.8).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct AccountKeys {
+    account_id: AccountId,
+    identity: IdentityPublicKey,
+    identity_pq: IdentityPqPublicKey,
+}
+
+impl AccountKeys {
+    /// The account.
+    #[must_use]
+    pub const fn account_id(&self) -> &AccountId {
+        &self.account_id
+    }
+
+    /// The identity public key.
+    #[must_use]
+    pub const fn identity_public_key(&self) -> &IdentityPublicKey {
+        &self.identity
+    }
+
+    /// The ML-DSA-65 identity public key: the value a contact pins.
+    #[must_use]
+    pub const fn identity_pq_public_key(&self) -> &IdentityPqPublicKey {
+        &self.identity_pq
+    }
+}
+
+/// Signs records for the account whose private keys it borrows. Holds no
+/// secret of its own (the keys stay with their owners, wiped on their drop).
+pub struct RecordSigner<'keys> {
+    identity: &'keys IdentityPrivateKey,
+    identity_pq: &'keys IdentityPqKey,
+    keys: AccountKeys,
+}
+
+impl<'keys> RecordSigner<'keys> {
+    /// A signer for the account of `identity` and `identity_pq` (both from the
+    /// same seed: `Seed::identity` and `Seed::identity_pq`).
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Internal`] if a public key cannot be derived (never for
+    /// keys derived from a seed).
+    pub fn new(
+        identity: &'keys IdentityPrivateKey,
+        identity_pq: &'keys IdentityPqKey,
+    ) -> Result<Self, RecordError> {
+        let identity_public = identity.public_key().map_err(signing_failure)?;
+        let keys = AccountKeys {
+            account_id: AccountId::of(&identity_public),
+            identity: identity_public,
+            identity_pq: identity_pq.public_key().map_err(signing_failure)?,
+        };
+        Ok(Self {
+            identity,
+            identity_pq,
+            keys,
+        })
+    }
+
+    /// The account's public keys, as a verifier of its own records needs them.
+    #[must_use]
+    pub const fn keys(&self) -> &AccountKeys {
+        &self.keys
+    }
+
+    /// Dual-signs `fields` and returns the encoded record.
+    fn sign<F: RecordCodec>(&self, fields: F) -> Result<Vec<u8>, RecordError> {
+        let message = fields.signed_message()?;
+        let signed_fields = message
+            .strip_prefix(F::DOMAIN)
+            .ok_or(RecordError::Internal)?;
+        let signature = dual_sign(self.identity, self.identity_pq, F::DOMAIN, signed_fields)
+            .map_err(signing_failure)?;
+        let signature =
+            RecordSignature::new(*signature.classical(), Box::new(*signature.post_quantum()));
+        Ok(F::encode(&Signed { fields, signature })?)
+    }
+}
+
+/// The version rule of spec §3.1: a record whose version is equal to or lower
+/// than the one the verifier knows is refused. `known` is `None` when the
+/// verifier has no record of that kind for the account yet.
+///
+/// # Errors
+///
+/// [`RecordError::NotNewer`] when `received <= known`.
+pub const fn check_newer(received: u64, known: Option<u64>) -> Result<(), RecordError> {
+    match known {
+        Some(known) if received <= known => Err(RecordError::NotNewer { received, known }),
+        _ => Ok(()),
+    }
+}
+
+/// The version after `version`.
+fn next_version(version: u64) -> Result<u64, RecordError> {
+    version.checked_add(1).ok_or(RecordError::VersionExhausted)
+}
+
+/// The encoding entry points of the three `pigeon-proto` records, so the
+/// signing and verifying steps are written once.
+trait RecordCodec: IdentityRecordFields + Sized {
+    fn encode(signed: &Signed<Self>) -> Result<Vec<u8>, wire_records::RecordEncodingError>;
+    fn decode(bytes: &[u8]) -> Result<Signed<Self>, wire_records::RecordEncodingError>;
+}
+
+impl RecordCodec for wire_records::IdentityDoc {
+    fn encode(signed: &Signed<Self>) -> Result<Vec<u8>, wire_records::RecordEncodingError> {
+        signed.encode()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Signed<Self>, wire_records::RecordEncodingError> {
+        Signed::<Self>::decode(bytes)
+    }
+}
+
+impl RecordCodec for wire_records::DeviceList {
+    fn encode(signed: &Signed<Self>) -> Result<Vec<u8>, wire_records::RecordEncodingError> {
+        signed.encode()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Signed<Self>, wire_records::RecordEncodingError> {
+        Signed::<Self>::decode(bytes)
+    }
+}
+
+impl RecordCodec for wire_records::Profile {
+    fn encode(signed: &Signed<Self>) -> Result<Vec<u8>, wire_records::RecordEncodingError> {
+        signed.encode()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Signed<Self>, wire_records::RecordEncodingError> {
+        Signed::<Self>::decode(bytes)
+    }
+}
+
+/// Steps 3 to 5 of the module documentation for a decoded record whose keys
+/// were already validated (step 2): the account, the version, then both
+/// signatures over the rebuilt bytes.
+fn verify_decoded<F: RecordCodec>(
+    signed: &Signed<F>,
+    keys: &AccountKeys,
+    pinned_pq: Option<&IdentityPqPublicKey>,
+    known_version: Option<u64>,
+) -> Result<(), RecordError> {
+    if signed.fields.account_id() != keys.account_id.as_bytes() {
+        return Err(RecordError::WrongAccount);
+    }
+    check_newer(signed.fields.version(), known_version)?;
+    let message = signed.fields.signed_message()?;
+    let signed_fields = message
+        .strip_prefix(F::DOMAIN)
+        .ok_or(RecordError::Internal)?;
+    let signature = DualSignature::from_parts(
+        signed.signature.classical(),
+        signed.signature.post_quantum(),
+    )
+    .map_err(|_| RecordError::InvalidSignature)?;
+    dual_verify(
+        &keys.identity,
+        &keys.identity_pq,
+        pinned_pq,
+        F::DOMAIN,
+        signed_fields,
+        &signature,
+    )
+    .map_err(|error| match error {
+        CryptoError::PinnedKeyChanged => RecordError::PinnedKeyChanged,
+        _ => RecordError::InvalidSignature,
+    })
+}
+
+/// A signing step failed inside a library; the cause is dropped.
+const fn signing_failure(_cause: CryptoError) -> RecordError {
+    RecordError::Internal
+}
+
+#[cfg(test)]
+mod tests;

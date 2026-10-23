@@ -9,8 +9,9 @@ const MAX_DEVICE_ID: u8 = 127;
 /// The id of one device of an account, in `1..=127`.
 ///
 /// libsignal's own `DeviceId` never appears in the public API; this type
-/// converts to it inside the crate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// converts to it inside the crate. Ordered by number, the order of a
+/// `DeviceList` (PS-020).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeviceId(u8);
 
 impl DeviceId {

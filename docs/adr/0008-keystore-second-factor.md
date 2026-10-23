@@ -4,9 +4,10 @@
 - Status: **Accepted** (2026-10-23, card PS-018 Done) for the factor contract, the per-platform mechanisms and the tier policy (technical-director
   decision within spec §3.3 and the S6 row of §8; card PS-018). **Amended by card PS-093** (marked `[PS-093]`):
   the exact factor port (2.7), the kind byte ids and one construction per kind (2.8), the unlock modes and the
-  no-downgrade checks (2.9), the locator file (2.10) and the known-answer vectors (2.11). **Three decisions are
-  open and are not taken here** (2.5): the macOS route (Swift shim or signed app), whether the host may run Rust
-  on macOS hardware, and whether the T0 no-password mode needs user presence (card PS-189). The factor
+  no-downgrade checks (2.9), the locator file (2.10) and the known-answer vectors (2.11). **Two decisions are
+  open and are not taken here** (2.5): the macOS route (Swift shim or signed app) and whether the host may run Rust
+  on macOS hardware. **Amended by card PS-226** (marked `[PS-226]`): the third, whether the T0 no-password mode
+  needs user presence (2.5 D3), was decided by the user on 2026-10-23: it does. The factor
   derivations are own constructions and need the security-lead's review (spec §9).
 - Date: 2026-10-23
 - Author: TD-PS018 (technical-director), from the S6 report of CE-PS006; amendment PS-093 by CE-PS093
@@ -113,8 +114,9 @@ Rules:
 2. **The password-free mode exists only at T0** (card PS-093 criterion 4). T2 always has a password. S6 had proposed
    allowing T1 without a password after an explicit confirmation (its open question Q2); the card is the later
    source and the spec's "hardware-backed" wording agrees with it, so this ADR follows the card. **[PS-093]** The
-   writer and the reader enforce it on the pair (mode, kind) before any factor call, HKDF or AEAD (2.9). Whether
-   the T0 password-free mode must also require user presence is open (2.5 D3, card PS-189).
+   writer and the reader enforce it on the pair (mode, kind) before any factor call, HKDF or AEAD (2.9). **[PS-226]**
+   The T0 password-free mode also requires user presence at every unlock and is not offered where presence is
+   unavailable; mobile has no password-free mode in v1 (2.5 D3, user decision 2026-10-23).
 3. **Selection order at first run:** T0 if the platform adapter reports `available()`, else T1 if the OS store
    answers, else T2 with a mandatory password. The choice is stored in the header. The user may move from T1 to
    T0 later: a new factor and a re-wrap, both explicit user actions (ADR 0002 §2.6). **[PS-093]** Only an
@@ -201,11 +203,11 @@ Rules:
 |---|---|---|---|
 | D1 | macOS Rust route: **A** a Swift shim (about 60 lines of Swift built by `build.rs` with `swiftc -emit-library -static`, exported with `@_cdecl`), or **B** `security-framework` with a signed app, a Developer ID, a provisioning profile and the `keychain-access-groups` entitlement (dev builds cannot run the real path: K4). S6 and the technical-director recommend A (it is the route proven on hardware). | technical-director and the user | **Open.** Card PS-094 already states "the route chosen by the user" |
 | D2 | May the host run Rust on macOS, or is there a macOS CI runner, to compile and run the Rust binding? S6 is research only on the Rust side. | the user | **Open** |
-| D3 | **[PS-093]** Does the T0 no-password mode require user presence (Touch ID, Windows Hello, a TPM policy), given that same-user malware can ask the chip for the factor (K3)? | security-lead, with the user if it changes UX | **Open**, card PS-189 |
+| D3 | **[PS-093]** Does the T0 no-password mode require user presence (Touch ID, Windows Hello, a TPM policy), given that same-user malware can ask the chip for the factor (K3)? | security-lead, with the user if it changes UX | **[PS-226] Decided by the user, 2026-10-23: yes.** The no-password mode requires user presence (Touch ID on macOS, Windows Hello on Windows, a TPM policy) at every unlock, enforced by the access policy of the hardware key (Secure Enclave access control, a Windows Hello key, a TPM policy), never by a prompt inside the app. It is **not offered where presence is unavailable**: there is no no-password mode on Linux (a TPM PIN is a password), on the web (ADR 0002 §2.8) or on mobile, where the password is mandatory in v1. Where it is offered, the password is the primary choice and the screen states the risks before the user picks the mode. How each platform attaches the policy to its key is for the binding cards PS-094 to PS-096; the construction of 2.8 does not change, but the pairs of 2.9 do (no `0x04`, `0x03` only with the Windows Hello policy, "presence enforced" reported by the adapter). Card PS-189 carries the residual into the threat model |
 | Q1 | Exact wording and placement of the T1 and T2 warnings. | ux-designer | Open, not blocking |
 
 The port of 2.7 does not depend on D1 or D3: both routes of D1 write into the same Rust buffer, and user presence
-would be an access-control flag on the hardware key, not a change of the construction.
+**is** an access-control flag on the hardware key, not a change of the construction.
 
 ### 2.6 Crates (research, not compiled; versions of the crates.io API on 2026-10-22)
 
@@ -365,14 +367,18 @@ covers both with the AAD; PS-021 fixes their offsets. Only these pairs exist:
 | Mode | Allowed kinds | Unlock label | IKM, salt |
 |---|---|---|---|
 | password and factor | `0x01`-`0x04`, `0x10` | `pigeon.unlock.v1` (ADR 0002) | `pw_key ‖ factor`, 64 B; no salt |
-| no password (desktop only, ADR 0002 §2.6) | `0x01`-`0x04` (T0 only, 2.3 rule 2) | `pigeon.unlock.nopw.v1` (ADR 0002) | `factor`, 32 B; per-wrap 16-byte salt |
+| no password (desktop with user presence only, ADR 0002 §2.6, 2.5 D3) | `0x01`, `0x02`, and `0x03` only if its key carries the Windows Hello presence policy (T0 only, 2.3 rule 2; **[PS-226]** never `0x04`) | `pigeon.unlock.nopw.v1` (ADR 0002) | `factor`, 32 B; per-wrap 16-byte salt |
 | password only | `0x20` only | `pigeon.unlock.pwonly.v1` (23 B, new) | `pw_key`, 32 B; no salt (`pw_key` is new for every wrap, its Argon2 salt is, ADR 0002 §2.7) |
 
 Rules:
 1. The writer and the reader check the pair with one function (the `check_mode` of ADR 0002 §2.6, extended with
    the kind) **before** any Argon2 work, adapter call, HKDF or AEAD. Refused: an unknown or `0x00` kind; no password with T1 or
-   T2; password only with any kind but `0x20`; `0x20` with any mode but password only; and, as before, no password
-   on the web.
+   T2; **[PS-226]** no password with `0x04` (`linux-tpm`: no presence prompt, a TPM PIN is a password); no password with
+   `0x03` (`windows-tpm-rsa`) unless its key carries the Windows Hello presence policy; password only with any kind but
+   `0x20`; `0x20` with any mode but password only; and, as before, no password on the web. **[PS-226]** The adapter
+   reports "presence enforced" for the key it uses (the access policy of 2.5 D3), and the writer refuses a no-password
+   wrap when it does not report it; this check also runs before any adapter factor call, HKDF or AEAD. Mobile has no
+   no-password mode in v1 (platform capability, as on the web).
 2. `pigeon.unlock.pwonly.v1` is a new label with its own IKM length, so no pair can share a wrap key with
    another (vectors `pwonly.*` and the zero-factor test of 2.11). The row for the label registry of ADR 0002 §2.6
    is added by the ADR 0002 addendum of card PS-210 (section 5); this ADR defines it meanwhile, and ADR 0001 §2.3 [A7]
@@ -487,8 +493,10 @@ Positive:
   on are the hardware key and its locator; the vectors let each platform card prove its adapter on its own.
 
 Negative / accepted:
-- Same-user malware on the same machine can ask the chip for the factor: the T0 factor has no authValue and no user
-  presence (S6 deliberately disabled them: no UI in the probe). The threat model must say so (PS-189, 2.5 D3).
+- Same-user malware on the same machine can ask the chip for the factor: the S6 probe disabled authValue and user
+  presence on purpose (no UI in the probe). **[PS-226]** Since the user decision on D3 (2026-10-23), the no-password
+  mode requires user presence, so there the factor cannot be asked for silently; with a password at T0 the
+  factor has no presence requirement (T1 is a software value, T2 has no factor). The threat model must say both (PS-189, 2.5 D3).
 - Intel Macs without T2 are T1 or T2 (K5).
 - macOS needs a Swift toolchain on the build and CI hosts (route A) or a signed distribution (route B).
 - Windows and Linux T0 are untested designs until PS-095 and PS-096.
@@ -604,3 +612,4 @@ the node image (one-time pull).
 | 2026-10-23 | PS-018 (rework) | `platform` returns only the raw hardware output, HKDF and `hash_to_curve` run in `crypto` (2.1, 2.2, 2.6; ADR 0004 rule 2); T2 label `pigeon.unlock.pwonly.v1` (2.3 rule 6); temporary failure vs key loss (rule 1); blob mode 0600 (2.1); T1 recorded as an exception (rule 7) |
 | 2026-10-23 | PS-093 | Chosen: amend this ADR rather than add a companion, because it already holds the contract and the tier policy and named PS-093 as its completion, so one document stays the source. New 2.7 (port, Rust buffer across FFI, error classes), 2.8 (kind ids, one construction per kind, all-zero refusal, inputs recomputed), 2.9 (mode and kind pairs, `pigeon.unlock.pwonly.v1`), 2.10 (locator file, 0600, never wiped), 2.11 (vectors and oracles); `peer_pub` no longer stored (2.1, 2.2); RSA fallback is its own kind and Windows ECDH is big-endian (2.4); T2 rationale reworded after the PS-018 security re-review (2.3 rule 6); restore from seed stays reachable and nothing is wiped (rule 1); no mock keyring store in release builds (rule 5); D3 user presence open (2.5); `p256` pinned (2.6); ADR 0001 [A7] registers the strings |
 | 2026-10-23 | PS-093 (rework, security review SL-PS093) | T1 exception conditions, threat-model sentence and deletion of the superseded item (2.3 rule 7, M1); T1 item stays on the device, Windows local persistence and macOS `ThisDeviceOnly` (rule 5 (e), M2); one locator file per kind, reader picks the header's kind, re-wrap write order, 4096-byte cap (2.10, M3, INFO c); only `Absent` selects a lower tier (2.3 rule 3, 2.7 `Availability`, L1); "per-install" wording narrowed explicitly (2.1, L3); double derivation at creation (2.8 rule 2, L4); non-exportable keys and sealed secret types (2.4, 2.7 rules 5-6, L5); pair check before Argon2 (2.9 rule 1, INFO a); `AdapterFault` reason, creation writes nothing (2.8 rule 2, INFO b); OpenSSL self-test writes only into the output directory (section 8, INFO d) |
+| 2026-10-23 | PS-226 | D3 decided by the user: the T0 no-password mode requires user presence and is not offered where presence is unavailable (Linux, the web); the password is mandatory on mobile in v1 (header, 2.3 rule 2, 2.5 D3, section 3). Spec §3.3 and the decision log carry the same text; no change to the constructions of 2.8; the pairs of 2.9 change: the no-password row loses `0x04`, `0x03` needs the Windows Hello presence policy, and the adapter reports "presence enforced" (2.9 rule 1). The code gate is a separate crypto card |

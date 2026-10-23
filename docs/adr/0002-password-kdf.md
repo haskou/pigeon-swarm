@@ -362,7 +362,7 @@ wrap_key = HKDF-Expand(HKDF-Extract(salt, IKM), info, 32)        RFC 5869, SHA-2
 | Label (`info`) | IKM | Use |
 |---|---|---|
 | `pigeon.unlock.v1` | `pw_key ‖ factor`, 64 B | AES-256-GCM key that wraps the root key, password **and** factor |
-| `pigeon.unlock.nopw.v1` | `factor`, 32 B, HKDF salt = the 16-byte per-wrap salt below | same, **desktop only**, without password (spec §3.3 "without it, the keychain factor is enough to unlock") |
+| `pigeon.unlock.nopw.v1` | `factor`, 32 B, HKDF salt = the 16-byte per-wrap salt below | same, **desktop with user presence only (ADR 0008 §2.5 D3)**, without password (spec §3.3 "without it, the keychain factor is enough to unlock") |
 
 Rules:
 
@@ -387,7 +387,9 @@ Rules:
   key and the full AAD, so a constant generator can repeat a nonce only with the same plaintext and AAD). A salt was chosen over "random nonce only" because the
   nonce does not change the key. This changes vector D (2.9); no blob has ever been written, so the label
   keeps its name (this ADR was still Proposed then; now that it is Accepted a label's definition never changes).
-- **The no-password mode is desktop-only: a platform capability, not a UI choice.** The platform adapter
+- **The no-password mode is desktop-only: a platform capability, not a UI choice.** **[PS-226]** It is narrower
+  than "desktop": user decision D3 (2026-10-23, ADR 0008 §2.5 D3, §2.9) allows it only where user presence is
+  enforced by the hardware key (not on Linux, not on mobile, not on the web). The platform adapter
   reports `password_optional` (true on desktop, false on web; `crates/crypto` has no `cfg`, spec §2.2). The
   **writer** refuses to produce a `nopw` blob and the **reader** refuses to accept one when the capability is
   false, *before* touching the factor, HKDF or the AEAD (`ModeNotAllowed`); both go through the same
@@ -436,7 +438,8 @@ timings are PS-069. Decision:
 - The web `MemoryProbe` returns `None` (browsers do not expose free memory reliably), so the web never
   auto-raises parameters (2.5).
 - **Web: a password is mandatory and `pigeon.unlock.nopw.v1` does not exist** (2.6): web never writes such a
-  blob and its reader rejects one.
+  blob and its reader rejects one. **[PS-226]** The same holds on mobile and Linux; where the mode exists it needs
+  user presence (ADR 0008 §2.5 D3).
 - wasm linear memory only grows: a 256 MiB matrix, although zeroized and dropped, stays committed to that
   Worker. Recommendation for PS-072: derive the password key in a short-lived dedicated Worker and terminate
   it afterwards (or accept the footprint). Also the passkey-PRF / WebCrypto factor lives in PS-072's scope.
@@ -757,6 +760,7 @@ sh spikes/s2-argon/openssl_check.sh
 | 2026-10-23 | PS-018 | Editorial: card PS-018 maps **spike S2 (Argon2 question) to this ADR** and to ADR 0001. Spec §3.3 now quotes the values fixed here (p=4, 16-byte salt per wrap, header window 256 MiB to 1 GiB in 64 MiB steps with t=3), the §8 S2 row records the result and the §1 decision log has a row for them. The web floor of 2.8 is gate G3 of ADR 0005; the factor kinds and tiers behind 2.6 are ADR 0008. No normative value, label, vector or header window changes |
 | 2026-10-23 | PS-021 | Implementation record, no normative change: the wrap format that section 2.3 leaves to PS-021 is `crates/crypto/src/local_protection/format.rs` (preamble format version 1, mode `0x01` password and factor / `0x02` no password / `0x03` password only, the ADR 0008 kind byte, flags bit 0 = `pinned`; then the 30-byte header or the 16-byte `nopw` salt, a 12-byte nonce and the 48-byte sealed root key). AAD = header (or salt) ‖ preamble, so the header is its first part as 2.3 says. AES-256-GCM is libsignal's `signal_crypto` at the pinned commit. Every re-wrap (password change, "Reduce memory use", "Strengthen now") opens the current wrap first in the same call, so `pinned`, `m` and the root key come from a verified tag. Producer decisions on PS-021: (D1) `SQLCipher` 4.14.0 (bundled, vendored OpenSSL) with raw key, `cipher_memory_security=ON`, `cipher_log_level=NONE`, `secure_delete=ON`, `journal_mode=DELETE`, `temp_store=MEMORY`, all read back on open, `cipher_memory_security` switched on process-wide before any key statement (rework after review SL-R-PS021) (`crates/store/src/database.rs`); a new wrap (creation, password change) accepts only a `Password::for_set` password (`PasswordNotForSet`); the "deleted secret cannot be recovered" oracle decrypts every page with the `openssl` command (AES-256-CBC per page, `SQLCipher` 4 layout) independently of `SQLCipher`, with a `secure_delete=OFF` negative control (`crates/store/tests/database.rs`). (D2) the database key is 32 random bytes wrapped with AES-256-GCM under the root key, AAD = `pigeon.store.sqlcipher.v1` ‖ version (`crates/crypto/src/local_protection/database_key.rs`, ADR 0001 [A9]). (D3) files `<db>.rootkey` and `<db>.locator-<kind hex>`, 0600, `fsync`, atomic rename, directory `fsync` (`crates/platform/src/key_files.rs`, `crates/store/src/key_files.rs`, crash-order tests in `crates/store/tests/key_files.rs`). Flagged for security-lead review with the card |
 | 2026-10-23 | PS-235 | Text amendment, no normative value changes: the wrap salts (2.6, 2.7) and nonces come from ADR 0013's hedged derivation (rows 5 and 6) through its aborting draw path; marked `[PS-235]` |
+| 2026-10-23 | PS-226 | Pointer only, no normative value changes: the "desktop-only" no-password mode of 2.6 and 2.8 is narrowed by ADR 0008 §2.5 D3 (user presence required; not offered on Linux, mobile or the web). Marked `[PS-226]` |
 
 PS-107 findings of SL-PS067-r2 and where they are fixed:
 

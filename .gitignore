@@ -28,3 +28,5 @@ tools/kanban/
 tools/studio/
 AGENTS.md
 CLAUDE.md
+# FigCraft renders are derived from design sources; regenerate them (design/README.md).
+design/**/renders/

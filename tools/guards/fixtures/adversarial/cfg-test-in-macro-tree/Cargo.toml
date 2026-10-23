@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-236, review SL-R-PS236): a `#![cfg(test)]` that is
+# not the file's own leading inner attribute (inside the token tree of a
+# macro call or definition, in `()`, `[]` and `{}` forms) must not make the
+# guard skip the file or its module tree. Checked in pigeon-crypto
+# (`rand` 0.9 as `rand09`) and in a crate on `rand` 0.10. A real leading
+# `#![cfg(test)]` in a file reached only under `#[cfg(test)]` stays skipped.
+[workspace]
+resolver = "3"
+members = ["crates/crypto", "crates/node"]

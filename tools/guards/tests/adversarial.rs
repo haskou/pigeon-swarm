@@ -29,6 +29,8 @@ const FIXTURES: &[&str] = &[
     "macro-rules-rand-path",
     "sysrng-lookalikes",
     "cross-file-rand-alias",
+    "randomness-escapes",
+    "cfg-test-in-macro-tree",
     "lint-renamed-names",
     "lint-hyphenated-flags",
     "lint-inline-tables",
@@ -297,6 +299,70 @@ fn sysrng_lookalikes_do_not_count_as_the_os_generator() {
     for quiet in ["src/lib.rs:15:", "src/lib.rs:29:", "src/lib.rs:36:"] {
         assert!(!text.contains(quiet), "{quiet} reported:\n{text}");
     }
+}
+
+#[test]
+fn raw_identifiers_turbofish_and_lookalikes_do_not_hide_randomness_in_any_crate() {
+    // PS-236: pigeon-crypto (`rand09`) and a crate on `rand` 0.10 are scanned
+    // alike. Crypto: a raw function name (5), a raw crate name (9), a raw
+    // type name (12), a spaced turbofish (15), a raw constructor (19), a
+    // constructor with a turbofish (23), a lookalike `OsRng` path (27), a
+    // decoy block (31), a local `struct OsRng` (34) and a macro fragment
+    // after the crate name (37). Node: the same raw and spaced spellings,
+    // `r#thread_rng` and `r#SmallRng`, and a rooted turbofish (27).
+    // Review SL-R-PS236 added, in both: the OS generator's name as a tuple
+    // variant (crypto 47, node 37) and as a struct variant (50, 40), and
+    // `rngs::mock::StepRng` (52, 42).
+    let crypto_lines = [5, 9, 12, 15, 19, 23, 27, 31, 34, 37, 47, 50, 52];
+    let node_lines = [5, 8, 11, 15, 19, 22, 27, 37, 40, 42];
+    let mut expected = vec![(Rule::SecurityRandom, "pigeon-crypto"); crypto_lines.len()];
+    expected.extend(vec![
+        (Rule::SecurityRandom, "pigeon-node");
+        node_lines.len()
+    ]);
+    let mut needles: Vec<String> = crypto_lines
+        .iter()
+        .map(|line| format!("pigeon-crypto: src/lib.rs:{line}: "))
+        .collect();
+    needles.extend(
+        node_lines
+            .iter()
+            .map(|line| format!("pigeon-node: src/lib.rs:{line}: ")),
+    );
+    let needles: Vec<&str> = needles.iter().map(String::as_str).collect();
+    assert_reports("randomness-escapes", &expected, &needles);
+    // `r#OsRng` and `r#SysRng` are the OS generators' own names: accepted.
+    let (_, text) = summary(&run("randomness-escapes"));
+    for quiet in [
+        "pigeon-crypto: src/lib.rs:42:",
+        "pigeon-node: src/lib.rs:32:",
+    ] {
+        assert!(!text.contains(quiet), "{quiet} reported:\n{text}");
+    }
+}
+
+#[test]
+fn a_cfg_test_inside_a_macro_token_tree_does_not_hide_the_file_or_its_modules() {
+    // SL-R-PS236: `hide!(#![cfg(test)])`, `hide![…]` and the paren-bodied
+    // `macro_rules! m ( () => ( #![cfg(test)] ) )` are not the file's own
+    // leading inner attribute. The draw in `src/lib.rs` (11) and in the
+    // module it declares (`src/sub.rs`, 5) are reported in pigeon-crypto and
+    // in a crate on `rand` 0.10; `src/leading.rs`, whose own first tokens are
+    // `#![cfg(test)]` and which is reached only under `#[cfg(test)]`, is not.
+    let mut expected = vec![(Rule::SecurityRandom, "pigeon-crypto"); 2];
+    expected.extend(vec![(Rule::SecurityRandom, "pigeon-node"); 2]);
+    assert_reports(
+        "cfg-test-in-macro-tree",
+        &expected,
+        &[
+            "pigeon-crypto: src/lib.rs:11: `rand09::random` draws from `ThreadRng`",
+            "pigeon-crypto: src/sub.rs:5: `rand09::random` draws from `ThreadRng`",
+            "pigeon-node: src/lib.rs:11: `rand::random` draws from `ThreadRng`",
+            "pigeon-node: src/sub.rs:5: `rand::random` draws from `ThreadRng`",
+        ],
+    );
+    let (_, text) = summary(&run("cfg-test-in-macro-tree"));
+    assert!(!text.contains("leading.rs"), "{text}");
 }
 
 #[test]

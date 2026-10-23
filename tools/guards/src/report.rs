@@ -32,12 +32,12 @@ pub enum Rule {
     /// other than the allowed ones: its public-inventory test finds libsignal
     /// by name, which an alias would hide.
     CryptoRename,
-    /// Outside `pigeon-crypto`, non-test code draws from `ThreadRng`
-    /// (`rand::rng()`, `rand::random()`, `ThreadRng`, …), or from `SmallRng`,
-    /// `Xoshiro*` or a `StdRng`/`ChaCha*Rng` seeded from a non-OS source,
-    /// without a comment
-    /// stating the value has no security role, or such a comment is
-    /// malformed or unused (ADR 0001 rule 9).
+    /// In any crate (`pigeon-crypto` too, PS-236), non-test code draws from
+    /// `ThreadRng` (`rand::rng()`, `rand::random()`, `ThreadRng`, …), or from
+    /// `SmallRng`, `Xoshiro*` or a `StdRng`/`ChaCha*Rng` seeded from a non-OS
+    /// source, without a comment stating the value has no security role, or
+    /// such a comment is malformed, unused, or written in `pigeon-crypto`,
+    /// which accepts none (ADR 0001 rule 9).
     SecurityRandom,
     /// A `pigeon-platform` test double (`FixedClock`, `ManualClock`) is
     /// enabled through the `test-support` feature outside

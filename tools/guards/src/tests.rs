@@ -660,17 +660,20 @@ fn crypto_rename_that_is_not_a_string_is_an_error() {
 }
 
 #[test]
-fn security_random_skips_crypto_and_reports_other_members() {
+fn security_random_reports_every_member_crypto_included() {
     let scratch = Scratch::new("securityrandom");
     let body = "pub fn f() -> u64 { rand::random() }\n";
     let crypto = lib_crate(scratch.root(), "pigeon-crypto", body);
     let node = lib_crate(scratch.root(), "pigeon-node", body);
     let found = violations(&workspace(scratch.root(), &[crypto, node]));
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0].starts_with("[security-random] pigeon-node: src/lib.rs:1: `rand::random`"),
-        "{found:?}"
-    );
+    assert_eq!(found.len(), 2, "{found:?}");
+    for crate_name in ["pigeon-crypto", "pigeon-node"] {
+        let prefix = format!("[security-random] {crate_name}: src/lib.rs:1: `rand::random`");
+        assert!(
+            found.iter().any(|text| text.starts_with(&prefix)),
+            "{crate_name}: {found:?}"
+        );
+    }
 }
 
 #[test]

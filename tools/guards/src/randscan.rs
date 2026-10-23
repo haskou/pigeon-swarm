@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Finds randomness that is not the OS CSPRNG in non-test Rust code (ADR
-//! 0001 rule 9, amendment A3; PS-130, PS-146): outside `pigeon-crypto`, a
-//! random value with a security role comes from `rand::rngs::SysRng`, never
-//! from `ThreadRng`, `rand::rng()`, `rand::random()`, a non-cryptographic
-//! generator or a seeded generator.
+//! 0001 rule 9, amendment A3; PS-130, PS-146, PS-236): in every crate, a
+//! random value with a security role comes from the OS generator of the
+//! crate's `rand` series (`rand::rngs::SysRng`; `rngs::OsRng` of `rand` 0.9
+//! in `pigeon-crypto`), never from `ThreadRng`, `rand::rng()`,
+//! `rand::random()`, a non-cryptographic generator or a seeded generator.
+//! The [`Policy`] says which series a crate is on. `pigeon-crypto` is scanned
+//! like the rest, with one difference: no allow comment is accepted there
+//! (every random value of that crate has a security role).
 //!
 //! Reported, on the code left after comments (string literals are tokens,
 //! so their text never matches):
@@ -63,10 +67,11 @@
 //! followed by `$`, see `path_hit`; a crate path handed in as a fragment
 //! (`$krate::random()`) is not.
 
-use crate::lexer::{Token, strip_comments, tokens};
+use crate::lexer::{Token, TokenKind, strip_comments, tokens};
 use crate::rules::{
-    FROM_RNG_CONSTRUCTORS, NON_OS_RNG_NAMES, NON_OS_RNG_PREFIXES, NON_SECURITY_RANDOM_ALLOW,
-    OS_RNG_SOURCE, SEED_CONSTRUCTORS, THREAD_RNG_FUNCTIONS, THREAD_RNG_NAMES,
+    CRYPTO_OS_RNG_SOURCE, FROM_RNG_CONSTRUCTORS, NON_OS_RNG_NAMES, NON_OS_RNG_PREFIXES,
+    NON_SECURITY_RANDOM_ALLOW, OS_RNG_SOURCE, SEED_CONSTRUCTORS, THREAD_RNG_FUNCTIONS,
+    THREAD_RNG_NAMES,
 };
 use crate::testcode::test_code;
 use std::collections::BTreeMap;
@@ -80,6 +85,53 @@ pub struct RandFinding {
     pub detail: String,
 }
 
+/// What the scan of one crate accepts, by the `rand` series the crate names
+/// (ADR 0001 rule 9, amendment A3). Every crate is scanned; only these
+/// three facts differ.
+#[derive(Debug, Clone, Copy)]
+pub struct Policy<'a> {
+    /// The names under which the crate reaches the `rand` crate (see
+    /// `deps::rand_crate_names`).
+    pub rand_names: &'a [String],
+    /// The OS CSPRNG type of the crate's `rand` series: the one argument
+    /// that proves a `from_rng` / `try_from_rng` seed comes from the OS, and
+    /// a name the crate may not define, alias or bind.
+    pub os_source: &'a str,
+    /// The name of the `rand` crate in the crate's own manifest, used in
+    /// messages (`rand`, or `rand09` in `pigeon-crypto`).
+    pub os_crate: &'a str,
+    /// Whether an `allow(non-security-random)` comment may excuse a use.
+    pub allow_comments: bool,
+}
+
+impl<'a> Policy<'a> {
+    /// The policy of a crate on `rand` 0.10: the OS generator is
+    /// `rand::rngs::SysRng` and a use with no security role may carry an
+    /// allow comment.
+    #[must_use]
+    pub fn product(rand_names: &'a [String]) -> Self {
+        Self {
+            rand_names,
+            os_source: OS_RNG_SOURCE,
+            os_crate: "rand",
+            allow_comments: true,
+        }
+    }
+
+    /// The policy of `pigeon-crypto` on `rand` 0.9: the OS generator is
+    /// `rand09::rngs::OsRng`, and no allow comment is accepted because every
+    /// random value in that crate has a security role.
+    #[must_use]
+    pub fn crypto(rand_names: &'a [String]) -> Self {
+        Self {
+            rand_names,
+            os_source: CRYPTO_OS_RNG_SOURCE,
+            os_crate: "rand09",
+            allow_comments: false,
+        }
+    }
+}
+
 /// A use of `ThreadRng` randomness before allow comments are applied.
 struct Hit {
     line: usize,
@@ -87,12 +139,11 @@ struct Hit {
 }
 
 /// Every unallowed `ThreadRng` use and every malformed or unused allow
-/// comment of `src`, in line order. `rand_names` are the names under which
-/// the crate reaches the `rand` crate (see `deps::rand_crate_names`).
+/// comment of `src` under `policy`, in line order.
 #[must_use]
-pub fn findings(src: &str, rand_names: &[String]) -> Vec<RandFinding> {
-    let hits = hits(src, rand_names);
-    let mut directives = directives(src);
+pub fn findings(src: &str, policy: &Policy<'_>) -> Vec<RandFinding> {
+    let hits = hits(src, policy);
+    let mut directives = directives(src, policy.allow_comments);
     let mut out = Vec::new();
     for hit in hits {
         let allowed = hit.line > 1
@@ -108,10 +159,7 @@ pub fn findings(src: &str, rand_names: &[String]) -> Vec<RandFinding> {
         if !allowed {
             out.push(RandFinding {
                 line: hit.line,
-                detail: format!(
-                    "{} (ADR 0001 rule 9: outside pigeon-crypto, security-role randomness comes from `rand::rngs::SysRng`; if this value has no security role, put `// {NON_SECURITY_RANDOM_ALLOW} <reason>` on the line before)",
-                    hit.what
-                ),
+                detail: format!("{} ({})", hit.what, advice(policy)),
             });
         }
     }
@@ -130,8 +178,22 @@ pub fn findings(src: &str, rand_names: &[String]) -> Vec<RandFinding> {
     out
 }
 
+/// What to do about a finding, by `policy`.
+fn advice(policy: &Policy<'_>) -> String {
+    let source = format!("{}::rngs::{}", policy.os_crate, policy.os_source);
+    if policy.allow_comments {
+        format!(
+            "ADR 0001 rule 9: security-role randomness comes from the OS CSPRNG, `{source}`; if this value has no security role, put `// {NON_SECURITY_RANDOM_ALLOW} <reason>` on the line before"
+        )
+    } else {
+        format!(
+            "ADR 0001 rule 9: security-role randomness comes from the OS CSPRNG, `{source}`; pigeon-crypto accepts no allow comment, every value there has a security role"
+        )
+    }
+}
+
 /// The `ThreadRng` uses of non-test code, before allow comments.
-fn hits(src: &str, rand_names: &[String]) -> Vec<Hit> {
+fn hits(src: &str, policy: &Policy<'_>) -> Vec<Hit> {
     let tokens = tokens(src);
     let test = test_code(&tokens);
     if test.whole_file {
@@ -140,8 +202,9 @@ fn hits(src: &str, rand_names: &[String]) -> Vec<Hit> {
     let is_rand = |token: &Token| {
         token
             .ident()
-            .is_some_and(|name| rand_names.iter().any(|rand| rand == name))
+            .is_some_and(|name| policy.rand_names.iter().any(|rand| rand == name))
     };
+    let variants = os_source_variants(&tokens, policy.os_source);
     let mut out = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
@@ -150,6 +213,9 @@ fn hits(src: &str, rand_names: &[String]) -> Vec<Hit> {
             continue;
         }
         let token = &tokens[index];
+        if variants.contains(&index) {
+            out.push(binding_hit(token.line, policy));
+        }
         if token.is_keyword("use") {
             let end = statement_end(&tokens, index);
             if tokens[index..end].iter().any(is_rand) {
@@ -158,7 +224,7 @@ fn hits(src: &str, rand_names: &[String]) -> Vec<Hit> {
                 name_hits(&tokens[index..end], &mut out);
             }
             for position in index..end {
-                sys_rng_binding_hits(&tokens, position, &mut out);
+                sys_rng_binding_hits(&tokens, position, policy, &mut out);
             }
             index = end;
             continue;
@@ -178,8 +244,8 @@ fn hits(src: &str, rand_names: &[String]) -> Vec<Hit> {
             });
         }
         name_hits(std::slice::from_ref(token), &mut out);
-        constructor_hits(&tokens, index, rand_names, &mut out);
-        sys_rng_binding_hits(&tokens, index, &mut out);
+        constructor_hits(&tokens, index, policy, &mut out);
+        sys_rng_binding_hits(&tokens, index, policy, &mut out);
         if is_rand(token) && is_path_separator(&tokens, index + 1) {
             path_hit(&tokens, index, &mut out);
         }
@@ -221,7 +287,9 @@ fn is_non_os_rng(name: &str) -> bool {
 /// Reports the `SeedableRng` constructor called at `index`, if it is one
 /// whose seed the guard cannot prove comes from the OS (see
 /// [`SEED_CONSTRUCTORS`] and [`FROM_RNG_CONSTRUCTORS`]).
-fn constructor_hits(tokens: &[Token], index: usize, rand_names: &[String], out: &mut Vec<Hit>) {
+fn constructor_hits(tokens: &[Token], index: usize, policy: &Policy<'_>, out: &mut Vec<Hit>) {
+    let os_source = policy.os_source;
+    let os_path = format!("{}::rngs::{os_source}", policy.os_crate);
     let token = &tokens[index];
     let Some(name) = token.ident() else {
         return;
@@ -231,19 +299,19 @@ fn constructor_hits(tokens: &[Token], index: usize, rand_names: &[String], out: 
         out.push(Hit {
             line,
             what: format!(
-                "`{name}` seeds a generator from a value that is not the OS CSPRNG (use `try_from_rng(&mut SysRng)`)"
+                "`{name}` seeds a generator from a value that is not the OS CSPRNG (use `try_from_rng(&mut {os_source})`)"
             ),
         });
     } else if FROM_RNG_CONSTRUCTORS.contains(&name) {
         match call_arguments(tokens, index + 1) {
             None => out.push(Hit {
                 line,
-                what: format!("`{name}` is not called directly, so the guard cannot see its seed source (call it with `&mut SysRng`)"),
+                what: format!("`{name}` is not called directly, so the guard cannot see its seed source (call it with `&mut {os_source}`)"),
             }),
-            Some(arguments) if !is_sys_rng_argument(arguments, rand_names) => {
+            Some(arguments) if !is_os_rng_argument(arguments, policy) => {
                 out.push(Hit {
                     line,
-                    what: format!("`{name}` seeds from something other than exactly `&mut SysRng` (or `&mut rand::rngs::SysRng`)"),
+                    what: format!("`{name}` seeds from something other than exactly `&mut {os_source}` (or `&mut {os_path}`)"),
                 });
             }
             Some(_) => {}
@@ -251,11 +319,11 @@ fn constructor_hits(tokens: &[Token], index: usize, rand_names: &[String], out: 
     }
 }
 
-/// Whether `arguments` are exactly `&mut SysRng` or
-/// `&mut [::]<rand>::rngs::SysRng` (`<rand>` a name of the `rand` crate).
-/// Nothing else counts: a block or `if` that merely mentions `SysRng` does
-/// not prove where the seed comes from.
-fn is_sys_rng_argument(arguments: &[Token], rand_names: &[String]) -> bool {
+/// Whether `arguments` are exactly `&mut <os>` or
+/// `&mut [::]<rand>::rngs::<os>` (`<os>` the policy's OS generator, `<rand>`
+/// a name of the `rand` crate). Nothing else counts: a block or `if` that
+/// merely mentions the generator does not prove where the seed comes from.
+fn is_os_rng_argument(arguments: &[Token], policy: &Policy<'_>) -> bool {
     let [and, mutable, path @ ..] = arguments else {
         return false;
     };
@@ -263,30 +331,31 @@ fn is_sys_rng_argument(arguments: &[Token], rand_names: &[String]) -> bool {
         return false;
     }
     let path = match path {
-        [last] => return last.ident() == Some(OS_RNG_SOURCE),
+        [last] => return last.ident() == Some(policy.os_source),
         [first, second, rest @ ..] if first.is_punct(':') && second.is_punct(':') => rest,
         _ => path,
     };
     matches!(path, [krate, c1, c2, rngs, c3, c4, last]
-        if krate.ident().is_some_and(|name| rand_names.iter().any(|rand| rand == name))
+        if krate.ident().is_some_and(|name| policy.rand_names.iter().any(|rand| rand == name))
             && c1.is_punct(':') && c2.is_punct(':') && c3.is_punct(':') && c4.is_punct(':')
             && rngs.ident() == Some("rngs")
-            && last.ident() == Some(OS_RNG_SOURCE))
+            && last.ident() == Some(policy.os_source))
 }
 
-/// Reports a definition, alias or binding of the name `SysRng` at `index`:
+/// Reports a definition, alias or binding of the OS generator's name
+/// (`os_source`: `SysRng`, or `OsRng` in `pigeon-crypto`) at `index`:
 /// after `struct`, `enum`, `union`, `type`, `trait`, `fn`, `let`, `const`,
 /// `static`, `mod`, `as`, `for`, `ref`, `mut` (not `&mut`), as a `name:`
 /// parameter or field, as a `name =` or `name =>` binding, or alone
 /// between `|` and `,` or `|` (a closure parameter). The exact-argument proof of
-/// [`is_sys_rng_argument`] is worthless if the name can mean something else.
-fn sys_rng_binding_hits(tokens: &[Token], index: usize, out: &mut Vec<Hit>) {
+/// [`is_os_rng_argument`] is worthless if the name can mean something else.
+fn sys_rng_binding_hits(tokens: &[Token], index: usize, policy: &Policy<'_>, out: &mut Vec<Hit>) {
     const BINDING_KEYWORDS: &[&str] = &[
         "struct", "enum", "union", "type", "trait", "fn", "let", "const", "static", "mod", "as",
         "for", "ref",
     ];
     let token = &tokens[index];
-    if token.ident() != Some(OS_RNG_SOURCE) {
+    if token.ident() != Some(policy.os_source) {
         return;
     }
     let before = index.checked_sub(1).map(|i| &tokens[i]);
@@ -306,13 +375,101 @@ fn sys_rng_binding_hits(tokens: &[Token], index: usize, out: &mut Vec<Hit>) {
     let is_delimited = before.is_some_and(|prev| prev.is_punct('|'))
         && after.is_some_and(|next| next.is_punct('|') || next.is_punct(','));
     if is_binding_keyword || is_let_mut || is_typed || is_assigned || is_delimited {
-        out.push(Hit {
-            line: token.line,
-            what: format!(
-                "`{OS_RNG_SOURCE}` is defined, aliased or bound here: the guard accepts `&mut {OS_RNG_SOURCE}` only as the OS generator `rand::rngs::{OS_RNG_SOURCE}`, so the name must mean nothing else"
-            ),
-        });
+        out.push(binding_hit(token.line, policy));
     }
+}
+
+/// The finding for a definition, alias or binding of `os_source`.
+fn binding_hit(line: usize, policy: &Policy<'_>) -> Hit {
+    let os_source = policy.os_source;
+    let os_path = format!("{}::rngs::{os_source}", policy.os_crate);
+    Hit {
+        line,
+        what: format!(
+            "`{os_source}` is defined, aliased or bound here: the guard accepts `&mut {os_source}` only as the OS generator `{os_path}`, so the name must mean nothing else"
+        ),
+    }
+}
+
+/// Indices of the tokens that name an enum variant `os_source`, in any
+/// `enum` body (`enum E { OsRng, Other(u8), OsRng { x: u8 } }`): a variant
+/// is the first identifier of the body and of each top-level
+/// comma-separated part, after its attributes. A variant named like the OS
+/// generator would let `&mut E::OsRng`-style code and a later bare `OsRng`
+/// (after `use E::*`) pass for the real one.
+fn os_source_variants(tokens: &[Token], os_source: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    for (enum_index, token) in tokens.iter().enumerate() {
+        if !token.is_keyword("enum") {
+            continue;
+        }
+        let Some(open) = tokens[enum_index..]
+            .iter()
+            .position(|next| next.is_punct('{') || next.is_punct(';'))
+            .map(|offset| enum_index + offset)
+            .filter(|open| tokens[*open].is_punct('{'))
+        else {
+            continue;
+        };
+        collect_variants(tokens, open, os_source, &mut found);
+    }
+    found
+}
+
+/// Adds to `found` the variants named `os_source` of the enum body whose
+/// `{` is at `open`.
+fn collect_variants(tokens: &[Token], open: usize, os_source: &str, found: &mut Vec<usize>) {
+    let mut depth = 0usize;
+    let mut expecting_variant = true;
+    let mut index = open + 1;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        if depth == 0 && expecting_variant && token.is_punct('#') {
+            // An attribute of the variant: skip `#[…]`.
+            index = tokens[index..]
+                .iter()
+                .position(|next| next.is_punct('['))
+                .map_or(tokens.len(), |offset| group_end(tokens, index + offset));
+            continue;
+        }
+        if depth == 0 && expecting_variant {
+            if token.ident() == Some(os_source) {
+                found.push(index);
+            }
+            expecting_variant = false;
+        }
+        match token.kind {
+            TokenKind::Punct('(' | '[' | '{') => depth += 1,
+            TokenKind::Punct(')' | ']') => depth = depth.saturating_sub(1),
+            TokenKind::Punct('}') => {
+                if depth == 0 {
+                    return;
+                }
+                depth -= 1;
+            }
+            TokenKind::Punct(',') if depth == 0 => expecting_variant = true,
+            _ => {}
+        }
+        index += 1;
+    }
+}
+
+/// The index just after the bracket group whose opening bracket is at `open`.
+fn group_end(tokens: &[Token], open: usize) -> usize {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(open) {
+        match token.kind {
+            TokenKind::Punct('(' | '[' | '{') => depth += 1,
+            TokenKind::Punct(')' | ']' | '}') => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return index + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    tokens.len()
 }
 
 /// The tokens between the parentheses of the call whose `(` is at `open`,
@@ -438,7 +595,9 @@ enum Directive {
 /// Every `pigeon-guards:` line comment of `src`, by 1-based line. Only a
 /// line that holds nothing but a `//` comment counts; doc comments
 /// (`///`, `//!`) and text inside literals never do.
-fn directives(src: &str) -> BTreeMap<usize, Directive> {
+/// When `allowed` is false (`pigeon-crypto`), every directive is malformed:
+/// the comment is refused and excuses nothing.
+fn directives(src: &str, allowed: bool) -> BTreeMap<usize, Directive> {
     let code = strip_comments(src);
     let prefix = NON_SECURITY_RANDOM_ALLOW
         .split_once(' ')
@@ -456,35 +615,63 @@ fn directives(src: &str) -> BTreeMap<usize, Directive> {
         if !body.starts_with(prefix) {
             continue;
         }
-        let directive = match body.strip_prefix(NON_SECURITY_RANDOM_ALLOW) {
-            Some(reason) if reason.chars().any(char::is_alphabetic) => {
-                Directive::Allow { used: false }
-            }
-            Some(_) => Directive::Malformed(
-                "allow(non-security-random) comment without a reason (say why the value has no security role)".into(),
-            ),
-            None => Directive::Malformed(format!(
-                "malformed guard comment `{body}`: the only form is `// {NON_SECURITY_RANDOM_ALLOW} <reason>`"
-            )),
+        let directive = if allowed {
+            parse_directive(body)
+        } else {
+            Directive::Malformed(
+                "allow(non-security-random) comment in pigeon-crypto: every random value there has a security role, so the comment is not accepted (remove it)".into(),
+            )
         };
         out.insert(index + 1, directive);
     }
     out
 }
 
+/// The directive in `body`, the text of a line comment that starts with
+/// the `pigeon-guards:` prefix.
+fn parse_directive(body: &str) -> Directive {
+    match body.strip_prefix(NON_SECURITY_RANDOM_ALLOW) {
+        Some(reason) if reason.chars().any(char::is_alphabetic) => Directive::Allow { used: false },
+        Some(_) => Directive::Malformed(
+            "allow(non-security-random) comment without a reason (say why the value has no security role)".into(),
+        ),
+        None => Directive::Malformed(format!(
+            "malformed guard comment `{body}`: the only form is `// {NON_SECURITY_RANDOM_ALLOW} <reason>`"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::findings;
+    use super::{Policy, findings};
 
     fn rand_names() -> Vec<String> {
         vec!["rand".into()]
     }
 
-    /// `(line, detail)` of every finding.
+    /// `(line, detail)` of every finding of a crate on `rand` 0.10.
     fn found(src: &str) -> Vec<(usize, String)> {
-        findings(src, &rand_names())
+        found_under(src, &Policy::product(&rand_names()))
+    }
+
+    fn found_under(src: &str, policy: &Policy<'_>) -> Vec<(usize, String)> {
+        findings(src, policy)
             .into_iter()
             .map(|finding| (finding.line, finding.detail))
+            .collect()
+    }
+
+    /// `(line, detail)` of every finding of `pigeon-crypto`, which names
+    /// `rand` 0.9 as `rand09`.
+    fn found_in_crypto(src: &str) -> Vec<(usize, String)> {
+        let names = vec!["rand".to_owned(), "rand09".to_owned()];
+        found_under(src, &Policy::crypto(&names))
+    }
+
+    fn crypto_lines(src: &str) -> Vec<usize> {
+        found_in_crypto(src)
+            .into_iter()
+            .map(|(line, _)| line)
             .collect()
     }
 
@@ -529,7 +716,10 @@ use rand;
     fn a_manifest_alias_of_rand_is_followed() {
         let names = vec!["rand".to_owned(), "r10".to_owned()];
         let src = "fn a() -> u8 { r10::random() }\nuse r10::*;\n";
-        let found: Vec<usize> = findings(src, &names).iter().map(|f| f.line).collect();
+        let found: Vec<usize> = findings(src, &Policy::product(&names))
+            .iter()
+            .map(|f| f.line)
+            .collect();
         assert_eq!(found, vec![1, 2]);
     }
 
@@ -735,5 +925,237 @@ fn e() { XorShiftRng::try_from_rng(&mut SysRng).ok(); }
         ] {
             assert!(!lines(src).is_empty(), "{src}");
         }
+    }
+
+    #[test]
+    fn crypto_reports_every_thread_rng_form_through_its_rand09_name() {
+        let src = "\
+fn a() -> u64 { rand09::random() }
+fn b() { let mut rng = rand09::rng(); }
+fn c() { let x: u8 = ::rand09::random_range(0..3); }
+fn d(r: rand09::rngs::ThreadRng) {}
+fn e() { let r = rand09::thread_rng(); }
+fn f() { let v = rand09::random::<u32>(); }
+use rand09::{random, rngs::OsRng};
+use rand09::prelude::*;
+use rand09 as r;
+";
+        assert_eq!(
+            crypto_lines(src),
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9],
+            "{:?}",
+            found_in_crypto(src)
+        );
+    }
+
+    #[test]
+    fn crypto_reports_non_os_and_seeded_generators() {
+        let src = "\
+fn a() -> StdRng { StdRng::seed_from_u64(7) }
+fn b(s: [u8; 32]) -> ChaCha20Rng { ChaCha20Rng::from_seed(s) }
+fn c() -> SmallRng { todo!() }
+fn d() -> StdRng { StdRng::from_rng(&mut thread) }
+fn e() -> StdRng { StdRng::try_from_rng(&mut SysRng).unwrap() }
+fn f() -> Pcg64 { todo!() }
+";
+        assert_eq!(
+            crypto_lines(src),
+            vec![1, 2, 3, 4, 5, 6],
+            "{:?}",
+            found_in_crypto(src)
+        );
+    }
+
+    #[test]
+    fn crypto_accepts_the_rand_09_os_generator_and_nothing_else() {
+        let src = "\
+use rand09::rngs::OsRng;
+use rand09::{CryptoRng, Rng, TryRngCore as _};
+fn a() { let mut rng = OsRng.unwrap_err(); }
+fn b() -> StdRng { StdRng::try_from_rng(&mut OsRng).unwrap() }
+fn c() -> StdRng { StdRng::try_from_rng(&mut ::rand09::rngs::OsRng).unwrap() }
+fn d() -> StdRng { StdRng::try_from_rng(&mut rand09::rngs::OsRng).unwrap() }
+fn e() -> StdRng { StdRng::from_os_rng() }
+fn f(rng: &mut impl CryptoRng) -> u8 { rng.random() }
+";
+        assert!(
+            found_in_crypto(src).is_empty(),
+            "{:?}",
+            found_in_crypto(src)
+        );
+        // `SysRng` is the `rand` 0.10 generator: in crypto it proves nothing.
+        let wrong = "fn a() { StdRng::try_from_rng(&mut SysRng); }";
+        assert_eq!(crypto_lines(wrong), vec![1]);
+        // And `OsRng` proves nothing outside crypto.
+        assert_eq!(
+            lines("fn a() { StdRng::try_from_rng(&mut OsRng); }"),
+            vec![1]
+        );
+    }
+
+    #[test]
+    fn crypto_may_not_define_alias_or_bind_os_rng() {
+        for src in [
+            "struct OsRng;",
+            "use other::Generator as OsRng;",
+            "use rand09::rngs::OsRng as OsRng;",
+            "fn a(OsRng: &mut Foo) {}",
+            "fn a() { let OsRng = 1; }",
+            "fn a() { let f = |OsRng| 1; }",
+        ] {
+            assert!(!crypto_lines(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn crypto_accepts_no_allow_comment() {
+        let src = "\
+// pigeon-guards: allow(non-security-random): jitter
+fn a() -> u64 { rand09::random() }
+// pigeon-guards: allow(non-security-random): nothing flagged below
+fn b() {}
+";
+        let found = found_in_crypto(src);
+        let lines: Vec<usize> = found.iter().map(|(line, _)| *line).collect();
+        assert_eq!(lines, vec![1, 2, 3], "{found:?}");
+        assert!(
+            found[0]
+                .1
+                .contains("every random value there has a security role")
+        );
+        assert!(found[1].1.contains("draws from `ThreadRng`"));
+        assert!(found[1].1.contains("accepts no allow comment"));
+    }
+
+    #[test]
+    fn crypto_cfg_test_items_and_comments_are_skipped() {
+        let src = "\
+// rand09::random() in a comment
+fn real() { let s = \"rand09::random() ThreadRng\"; }
+#[cfg(test)]
+mod tests {
+    fn t() -> u8 { rand09::random() }
+}
+";
+        assert!(
+            found_in_crypto(src).is_empty(),
+            "{:?}",
+            found_in_crypto(src)
+        );
+    }
+
+    #[test]
+    fn raw_identifiers_and_turbofish_do_not_hide_a_thread_rng_use() {
+        let src = "\
+fn a() -> u64 { rand::r#random() }
+fn b() { let mut rng = rand::r#rng(); }
+fn c(r: rand::rngs::r#ThreadRng) {}
+fn d() { let r = r#thread_rng(); }
+fn e() -> u32 { rand::random::<u32>() }
+fn f() -> u32 { rand::random :: < u32 > () }
+fn g() { StdRng::r#seed_from_u64(1); }
+fn h() { <StdRng>::from_seed::<>(s); }
+fn i() -> r#SmallRng { todo!() }
+";
+        assert_eq!(
+            lines(src),
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9],
+            "{:?}",
+            found(src)
+        );
+        assert_eq!(
+            crypto_lines(&src.replace("rand::", "rand09::")),
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9]
+        );
+    }
+
+    #[test]
+    fn step_rng_is_a_non_os_generator() {
+        let src = "\
+use rand09::rngs::mock::StepRng;
+fn a() -> StepRng { StepRng::new(1, 1) }
+";
+        assert_eq!(crypto_lines(src), vec![1, 2], "{:?}", found_in_crypto(src));
+        assert!(found_in_crypto(src)[0].1.contains("not the OS CSPRNG"));
+        assert_eq!(lines(src), vec![1, 2]);
+    }
+
+    #[test]
+    fn an_os_generator_name_defined_as_an_enum_variant_is_reported() {
+        let variants = [
+            "enum E { OsRng }",
+            "enum E { A, OsRng }",
+            "enum E { A, OsRng(u8), B }",
+            "enum E { A, OsRng { x: u8 } }",
+            "enum E { #[doc = \"x\"] OsRng = 1 }",
+            "enum E<T, const N: usize> where T: Copy { A(T), #[a] #[b(c, d)] OsRng }",
+            "pub(crate) enum E { A { x: (u8, u8) }, OsRng, }",
+        ];
+        for src in variants {
+            assert_eq!(crypto_lines(src), vec![1], "{src}");
+            // The same shapes with the 0.10 name, in a product crate.
+            let product = src.replace("OsRng", "SysRng");
+            assert_eq!(lines(&product), vec![1], "{product}");
+        }
+        // The name inside a variant's payload, or in another enum's
+        // unrelated position, is not a variant definition.
+        for src in [
+            "enum E { A(OsRng), B { x: OsRng } }",
+            "enum E { A = OsRng::VALUE }",
+            "fn f() { let x = E::OsRng; }",
+        ] {
+            assert!(
+                crypto_lines(src).is_empty(),
+                "{src}: {:?}",
+                found_in_crypto(src)
+            );
+        }
+    }
+
+    #[test]
+    fn an_enum_variant_in_test_code_is_not_reported() {
+        let src = "#[cfg(test)]\nmod tests { enum E { OsRng } }\n";
+        assert!(
+            found_in_crypto(src).is_empty(),
+            "{:?}",
+            found_in_crypto(src)
+        );
+    }
+
+    #[test]
+    fn crypto_messages_name_the_rand_09_generator() {
+        let src = "fn a() { StdRng::seed_from_u64(1); StdRng::from_rng(&mut x); struct OsRng; rand09::random(); StdRng::from_rng; }";
+        let text: String = found_in_crypto(src)
+            .into_iter()
+            .map(|(_, detail)| detail)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("try_from_rng(&mut OsRng)"), "{text}");
+        assert!(text.contains("`rand09::rngs::OsRng`"), "{text}");
+        assert!(!text.contains("rand::rngs::OsRng"), "{text}");
+        assert!(!text.contains("SysRng"), "{text}");
+        let product: String =
+            found("fn a() { StdRng::from_rng(&mut x); struct SysRng; rand::random(); }")
+                .into_iter()
+                .map(|(_, detail)| detail)
+                .collect::<Vec<_>>()
+                .join("\n");
+        assert!(product.contains("`rand::rngs::SysRng`"), "{product}");
+        assert!(!product.contains("rand09"), "{product}");
+    }
+
+    #[test]
+    fn a_cfg_test_hidden_in_a_macro_tree_does_not_skip_the_file() {
+        for src in [
+            "hide!(#![cfg(test)]);\nfn a() -> u8 { rand::random() }",
+            "hide![#![cfg(test)]];\nfn a() -> u8 { rand::random() }",
+            "macro_rules! m ( () => ( #![cfg(test)] ) );\nfn a() -> u8 { rand::random() }",
+        ] {
+            assert_eq!(lines(src), vec![2], "{src}");
+            let crypto = src.replace("rand::", "rand09::");
+            assert_eq!(crypto_lines(&crypto), vec![2], "{crypto}");
+        }
+        let leading = "#![allow(dead_code)]\n#![cfg(test)]\nfn a() -> u8 { rand::random() }";
+        assert!(found(leading).is_empty(), "{:?}", found(leading));
     }
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which tokens of a Rust file are test-only code: the syntax under an
-//! outer `#[cfg(test)]`, or the whole file under a top-level `#![cfg(test)]`.
+//! outer `#[cfg(test)]`, or the whole file under a `#![cfg(test)]` in the
+//! file's leading block of inner attributes (PS-236: anywhere else, such as
+//! inside the token tree of a macro call or definition, it is normal code).
 //!
 //! Only the exact attribute `cfg(test)` counts. `cfg(all(test, …))`,
 //! `cfg_attr(…)` and `cfg(not(…))` forms are read as normal code.
@@ -51,7 +53,8 @@ const CONST_FN_QUALIFIERS: &[&str] = &["fn", "unsafe", "async", "extern"];
 /// The test-only parts of one file, as token indices.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TestCode {
-    /// The file opens with `#![cfg(test)]`: every token is test-only.
+    /// The file's leading inner attributes include `#![cfg(test)]`: every
+    /// token is test-only.
     pub whole_file: bool,
     /// Token ranges of the items under `#[cfg(test)]`, attribute included.
     pub items: Vec<Range<usize>>,
@@ -68,14 +71,13 @@ impl TestCode {
 /// The test-only parts of the file whose tokens are `tokens`.
 #[must_use]
 pub fn test_code(tokens: &[Token]) -> TestCode {
-    let mut out = TestCode::default();
-    let mut brace_depth = 0usize;
+    let mut out = TestCode {
+        whole_file: leading_inner_attributes_include_cfg_test(tokens),
+        items: Vec::new(),
+    };
     let mut index = 0;
     while index < tokens.len() {
         if let Some(attribute) = attribute_at(tokens, index) {
-            if attribute.is_cfg_test && attribute.inner && brace_depth == 0 {
-                out.whole_file = true;
-            }
             if attribute.is_cfg_test && !attribute.inner {
                 let end = item_end(tokens, attribute.end);
                 out.items.push(index..end);
@@ -85,14 +87,27 @@ pub fn test_code(tokens: &[Token]) -> TestCode {
             }
             continue;
         }
-        match tokens[index].kind {
-            TokenKind::Punct('{') => brace_depth += 1,
-            TokenKind::Punct('}') => brace_depth = brace_depth.saturating_sub(1),
-            _ => {}
-        }
         index += 1;
     }
     out
+}
+
+/// Whether the inner attributes that open the file (`#![…]`, one after the
+/// other, from the first token) include exactly `#![cfg(test)]`. Rust
+/// accepts an inner attribute only there, so a `#![cfg(test)]` that comes
+/// after any other token is inside a macro token tree or is not an inner
+/// attribute of the file, and hides nothing.
+fn leading_inner_attributes_include_cfg_test(tokens: &[Token]) -> bool {
+    let mut index = 0;
+    let mut found = false;
+    while let Some(attribute) = attribute_at(tokens, index) {
+        if !attribute.inner {
+            break;
+        }
+        found |= attribute.is_cfg_test;
+        index = attribute.end;
+    }
+    found
 }
 
 /// An attribute found at a token index.
@@ -470,6 +485,31 @@ mod tests {
         assert!(test_code(&top).whole_file);
         let nested = tokens("mod m { #![cfg(test)] }\nfn real() {}\n");
         assert!(!test_code(&nested).whole_file);
+    }
+
+    #[test]
+    fn the_inner_cfg_test_may_follow_other_leading_inner_attributes() {
+        let src = "#![allow(dead_code)]\n#![cfg(test)]\n#![deny(unused)]\nfn t1() {}\n";
+        assert!(test_code(&tokens(src)).whole_file);
+    }
+
+    #[test]
+    fn an_inner_cfg_test_inside_a_macro_token_tree_hides_nothing() {
+        for src in [
+            "hide!(#![cfg(test)]);\nfn real() {}",
+            "hide![#![cfg(test)]];\nfn real() {}",
+            "hide!{#![cfg(test)]}\nfn real() {}",
+            "macro_rules! m ( () => ( #![cfg(test)] ) );\nfn real() {}",
+            "macro_rules! m [ () => [ #![cfg(test)] ] ];\nfn real() {}",
+            "macro_rules! m { () => { #![cfg(test)] } }\nfn real() {}",
+            "fn before() {}\n#![cfg(test)]\nfn real() {}",
+            "#[derive(Debug)]\n#![cfg(test)]\nfn real() {}",
+            "use a::b;\n#![cfg(test)]\nfn real() {}",
+        ] {
+            let code = test_code(&tokens(src));
+            assert!(!code.whole_file, "{src}");
+            assert!(code.items.is_empty(), "{src}");
+        }
     }
 
     #[test]

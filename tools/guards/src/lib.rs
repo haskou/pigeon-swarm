@@ -34,11 +34,12 @@
 //!   `rand09` (see [`rules::CRYPTO_ALLOWED_RENAMES`]);
 //! - [`Rule::Rand09OutsideCrypto`]: a crate other than `pigeon-crypto` names
 //!   `rand` outside the 0.10 series, e.g. `rand09` (ADR 0001 rule 9);
-//! - [`Rule::SecurityRandom`]: outside `pigeon-crypto`, non-test code that
-//!   draws from `ThreadRng` (`rand::rng()`, `rand::random()`, `ThreadRng`,
-//!   …), or from `SmallRng`, `Xoshiro*` or a `StdRng`/`ChaCha*Rng` seeded from
-//!   a non-OS source (PS-146), without an allow comment stating the value has no security role
-//!   (ADR 0001 rule 9; see [`randscan`]);
+//! - [`Rule::SecurityRandom`]: in every crate, `pigeon-crypto` included
+//!   (PS-236), non-test code that draws from `ThreadRng` (`rand::rng()`,
+//!   `rand::random()`, `ThreadRng`, …), or from `SmallRng`, `Xoshiro*` or a
+//!   `StdRng`/`ChaCha*Rng` seeded from a non-OS source (PS-146), without an
+//!   allow comment stating the value has no security role (none is accepted
+//!   in `pigeon-crypto`; ADR 0001 rule 9; see [`randscan`]);
 //! - [`Rule::SourceScope`]: a file the crate compiles or includes that lies
 //!   outside the crate directory or does not exist, a reference the guard
 //!   cannot resolve, an `include*` builtin named without `!` (renamed or
@@ -178,14 +179,15 @@ fn check_member(
             deps::check_target_dependency(member.name, dependency, report)?;
         }
     }
-    let rand_names = if member.name == rules::CRYPTO_CRATE {
-        None
+    let rand_names = deps::rand_crate_names(member)?;
+    let security_random = if member.name == rules::CRYPTO_CRATE {
+        randscan::Policy::crypto(&rand_names)
     } else {
-        Some(deps::rand_crate_names(member)?)
+        randscan::Policy::product(&rand_names)
     };
     let checks = scope::SourceChecks {
         platform_cfg: !is_platform,
-        security_random: rand_names.as_deref(),
+        security_random,
     };
     scope::scan_sources(member, checks, report)
 }

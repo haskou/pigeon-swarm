@@ -321,10 +321,11 @@ pub const THREAD_RNG_FUNCTIONS: &[&str] = &[
 ];
 
 /// Generators that are not the OS CSPRNG whatever their seed (ADR 0001 rule
-/// 9, amendment A3 as extended by PS-146): `SmallRng` is a fast non-crypto
-/// generator and is exactly named here; the families are matched by prefix
-/// in [`NON_OS_RNG_PREFIXES`].
-pub const NON_OS_RNG_NAMES: &[&str] = &["SmallRng"];
+/// 9, amendment A3 as extended by PS-146 and PS-236): `SmallRng` is a fast
+/// non-crypto generator and `StepRng` (`rand` 0.9 `rngs::mock`, deprecated
+/// but public) returns a fixed arithmetic sequence; both are exactly named
+/// here; the families are matched by prefix in [`NON_OS_RNG_PREFIXES`].
+pub const NON_OS_RNG_NAMES: &[&str] = &["SmallRng", "StepRng"];
 
 /// Prefixes of non-cryptographic generator type names (`Xoshiro256PlusPlus`,
 /// `Xoroshiro128Plus`; `rand_pcg`'s `Pcg64`, `Pcg64Mcg`, `Lcg64Xsh32`,
@@ -350,6 +351,12 @@ pub const FROM_RNG_CONSTRUCTORS: &[&str] = &["from_rng", "try_from_rng"];
 /// argument `&mut SysRng` or `&mut rand::rngs::SysRng`, and refuses any
 /// definition, alias or binding of the name.
 pub const OS_RNG_SOURCE: &str = "SysRng";
+
+/// The OS CSPRNG type of `rand` 0.9, `rand09::rngs::OsRng`: what
+/// [`OS_RNG_SOURCE`] is for `pigeon-crypto`, the one crate on `rand` 0.9
+/// (ADR 0001 rule 9, amendment A3). Accepted and protected exactly like
+/// [`OS_RNG_SOURCE`].
+pub const CRYPTO_OS_RNG_SOURCE: &str = "OsRng";
 
 /// Package names that `deny.toml` bans as direct dependencies of our crates
 /// (PS-146): non-cryptographic generators that must never supply a security

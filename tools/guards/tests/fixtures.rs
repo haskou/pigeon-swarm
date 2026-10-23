@@ -363,7 +363,8 @@ fn thread_rng_randomness_outside_crypto_fails() {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
     // The allowed use (line 31), `#[cfg(test)]` code, `src/tests.rs`,
-    // `tests/` and pigeon-crypto are not reported.
+    // `tests/` and the clean pigeon-crypto (scanned since PS-236) are not
+    // reported.
     for absent in [
         "src/lib.rs:31:",
         "src/lib.rs:48:",
@@ -372,6 +373,55 @@ fn thread_rng_randomness_outside_crypto_fails() {
         "] pigeon-crypto:",
     ] {
         assert!(!text.contains(absent), "`{absent}` reported:\n{text}");
+    }
+}
+
+#[test]
+fn every_forbidden_randomness_form_in_crypto_fails_and_the_os_forms_pass() {
+    let report = run("bad-security-random-crypto", false);
+    let (pairs, text) = summary(&report);
+    // Line 46 holds two findings: the `SmallRng` name and `seed_from_u64`.
+    let lines = [
+        5, 8, 11, 12, 16, 20, 24, 28, 32, 35, 38, 42, 45, 46, 46, 50, 54, 55, 59,
+    ];
+    let expected = vec![(Rule::SecurityRandom, "pigeon-crypto"); lines.len()];
+    assert_eq!(pairs, expected, "{text}");
+    for needle in [
+        "src/lib.rs:5: `ThreadRng` draws from `ThreadRng`",
+        "src/lib.rs:8: `rand09::random` draws from `ThreadRng`",
+        "src/lib.rs:11: `ThreadRng` draws from `ThreadRng`",
+        "src/lib.rs:12: `rand09::rng` draws from `ThreadRng`",
+        "src/lib.rs:16: `thread_rng` draws from `ThreadRng`",
+        "src/lib.rs:20: `rand09::random_range` draws from `ThreadRng`",
+        // A turbofish and a raw identifier do not hide the call; a rooted
+        // path is followed.
+        "src/lib.rs:24: `rand09::random` draws from `ThreadRng`",
+        "src/lib.rs:28: `rand09::random` draws from `ThreadRng`",
+        "src/lib.rs:32: `rand09::random` draws from `ThreadRng`",
+        "src/lib.rs:35: alias `as aliased` in a `use` from rand",
+        "src/lib.rs:38: `seed_from_u64` seeds a generator",
+        "src/lib.rs:42: `from_seed` seeds a generator",
+        "src/lib.rs:45: `SmallRng` is a non-cryptographic generator",
+        "src/lib.rs:46: `seed_from_u64` seeds a generator",
+        "src/lib.rs:50: `from_rng` seeds from something other than exactly `&mut OsRng`",
+        // No allow comment is accepted in pigeon-crypto.
+        "src/lib.rs:54: allow(non-security-random) comment in pigeon-crypto",
+        "src/lib.rs:55: `rand09::random` draws from `ThreadRng`",
+        // The `rand` 0.10 generator proves nothing on `rand` 0.9.
+        "src/lib.rs:59: `try_from_rng` seeds from something other than exactly `&mut OsRng`",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // Must-pass corpus (line 62 on): `OsRng.unwrap_err()`, `try_from_rng`
+    // with `&mut OsRng` in its plain, qualified and rooted spellings,
+    // `from_os_rng`, types in signatures, `rng.random()`, lookalike names,
+    // a string, a comment, the `#[cfg(test)]` module and `tests/`.
+    assert!(!text.contains("integration.rs"), "{text}");
+    for line in 62..=120 {
+        assert!(
+            !text.contains(&format!("src/lib.rs:{line}:")),
+            "line {line} reported:\n{text}"
+        );
     }
 }
 
@@ -523,6 +573,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-crypto-rename", "crypto-rename"),
     fails_with("bad-security-random", "security-random"),
     fails_with("bad-security-random-nonos", "security-random"),
+    fails_with("bad-security-random-crypto", "security-random"),
     fails_with("bad-platform-test-support", "platform-test-support"),
     fails_with("bad-lint-suppression", "lint-suppression"),
 ];

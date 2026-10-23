@@ -157,9 +157,9 @@ struct Candidate {
 pub(crate) struct SourceChecks<'a> {
     /// The platform-cfg scan (every member but `pigeon-platform`).
     pub(crate) platform_cfg: bool,
-    /// The security-random scan, with the names under which the member
-    /// reaches the `rand` crate (every member but `pigeon-crypto`).
-    pub(crate) security_random: Option<&'a [String]>,
+    /// The security-random scan of every member, `pigeon-crypto` included
+    /// (PS-236): what it accepts depends on the member's `rand` series.
+    pub(crate) security_random: randscan::Policy<'a>,
 }
 
 /// The scan of one member.
@@ -277,10 +277,8 @@ impl CrateScan<'_> {
                 self.platform_cfgs(&shown, &src);
             }
         }
-        if let Some(rand_names) = self.checks.security_random
-            && !file.test_only
-        {
-            for finding in randscan::findings(&src, rand_names) {
+        if !file.test_only {
+            for finding in randscan::findings(&src, &self.checks.security_random) {
                 self.report.push(
                     Rule::SecurityRandom,
                     self.member.name,

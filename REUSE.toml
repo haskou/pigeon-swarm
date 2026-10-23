@@ -52,6 +52,14 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "Pigeon Swarm contributors"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
+# Design files (PS-205): .figcraft and .png cannot carry a header, so the whole
+# design/ tree is covered here (the designs are the project's own work).
+[[annotations]]
+path = ["design/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Pigeon Swarm contributors"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
 # Files that cannot carry a header: generated lockfiles, the licence text and
 # the repository's ignore file.
 # Last on purpose: when several annotations match, the last one wins.

@@ -1,0 +1,6 @@
+[
+  {"command": "frame.create", "params": {"name": "Sample card", "x": 0, "y": 0, "width": 320, "height": 160, "props": {"fills": ["#2b2d31"], "cornerRadius": 12, "layout": "vertical", "gap": 8, "padding": 16, "sizingH": "fixed", "sizingV": "hug"}}},
+  {"command": "node.create", "params": {"type": "text", "parent": {"$step": 0}, "name": "Title", "text": "Example card", "props": {"fontSize": 20, "fill": "#f2f3f5"}}},
+  {"command": "node.create", "params": {"type": "text", "parent": {"$step": 0}, "name": "Body", "text": "Sample used to prove the design pipeline.", "width": 288, "props": {"fontSize": 14, "fill": "#b5bac1", "textAutoResize": "height"}}},
+  {"command": "node.create", "params": {"type": "rectangle", "parent": {"$step": 0}, "name": "Action", "width": 120, "height": 36, "props": {"fill": "#5865f2", "cornerRadius": 6}}}
+]

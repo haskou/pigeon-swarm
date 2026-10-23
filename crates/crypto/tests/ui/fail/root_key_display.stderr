@@ -1,0 +1,9 @@
+error[E0277]: `RootKey` doesn't implement `std::fmt::Display`
+ --> tests/ui/fail/root_key_display.rs:6:18
+  |
+6 |         format!("{secret}")
+  |                  ^^^^^^^^ `RootKey` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `RootKey`
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+  = note: required for `&RootKey` to implement `std::fmt::Display`

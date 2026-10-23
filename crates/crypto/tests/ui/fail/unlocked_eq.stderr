@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&Unlocked`
+ --> tests/ui/fail/unlocked_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &Unlocked
+  |         |
+  |         &Unlocked
+  |
+note: `Unlocked` does not implement `PartialEq`
+ --> src/local_protection.rs
+  |
+  | pub struct Unlocked {
+  | ^^^^^^^^^^^^^^^^^^^ `Unlocked` is defined in another crate

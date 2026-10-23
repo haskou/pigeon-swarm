@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&DatabaseKey`
+ --> tests/ui/fail/database_key_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &DatabaseKey
+  |         |
+  |         &DatabaseKey
+  |
+note: `DatabaseKey` does not implement `PartialEq`
+ --> src/local_protection/database_key.rs
+  |
+  | pub struct DatabaseKey(Secret<[u8; DATABASE_KEY_LEN]>);
+  | ^^^^^^^^^^^^^^^^^^^^^^ `DatabaseKey` is defined in another crate

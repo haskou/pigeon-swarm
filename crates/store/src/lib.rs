@@ -1,4 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Encrypted local storage behind a trait (native `SQLCipher`, web encrypted `IndexedDB`).
+//! Encrypted local storage (spec §2.1, §3.3): native `SQLCipher` today; the
+//! web encrypted `IndexedDB` adapter comes with ADR 0005 gate G4.
 //!
-//! Empty skeleton (spec §2.1); real logic lands in later cards.
+//! - [`database`]: the `SQLCipher` database, opened with the
+//!   `pigeon_crypto::local_protection::database_key::DatabaseKey` and the fixed
+//!   pragma policy of PS-021 (memory security, secure delete, rollback journal,
+//!   temporary data in memory, no `SQLCipher` log). All local state lives here
+//!   (spec §3.3 "Everything in `SQLCipher`").
+//! - [`key_files`]: the files next to the database that are needed to open it
+//!   and therefore cannot be inside it: `<db>.rootkey` (the wrapped root key and
+//!   the wrapped database key) and one `<db>.locator-<kind hex>` per factor kind
+//!   (ADR 0008 section 2.10), with the re-wrap write order of that section.
+//!
+//! This crate names no cryptographic library: keys and wraps come from
+//! `pigeon-crypto`, file durability from `pigeon-platform`.
+
+pub mod database;
+pub mod error;
+pub mod key_files;

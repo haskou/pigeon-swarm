@@ -13,9 +13,6 @@
 //!
 //! Locked allocation (`mlock`, ADR 0001 section 2.7 rule 11) arrives with
 //! PS-080, which replaces the `Box` by the platform port's own handle.
-// `Password` is still unused outside its tests until the KDF card (it carries
-// its own `allow`); `Seed`, `IdentityPrivateKey` and `DeviceAuthKey` use every
-// function here.
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 

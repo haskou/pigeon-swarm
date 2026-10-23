@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The byte layout of a wrapped root key (spec §3.3; ADR 0002 sections 2.3,
+//! 2.5, 2.6; ADR 0008 section 2.9, which leaves the offsets to this card).
+//!
+//! ```text
+//! password modes (password and factor, password only), 94 bytes:
+//!   0   1  format version = 1
+//!   1   1  mode            0x01 password and factor, 0x03 password only
+//!   2   1  factor kind     ADR 0008 section 2.8 (0x20 for password only)
+//!   3   1  flags           bit 0 = pinned (ADR 0002 section 2.5); other bits 0
+//!   4  30  KDF header      ADR 0002 section 2.3
+//!  34  12  AES-GCM nonce   fresh per wrap
+//!  46  48  sealed root key (32) ‖ GCM tag (16)
+//! no-password mode (desktop, T0 kinds only), 80 bytes:
+//!   0   4  version, mode 0x02, kind, flags (must be 0)
+//!   4  16  HKDF salt       fresh per wrap (ADR 0002 section 2.6)
+//!  20  12  nonce
+//!  32  48  sealed root key ‖ tag
+//! AAD = KDF header (or salt) ‖ version ‖ mode ‖ kind ‖ flags
+//! ```
+//!
+//! The KDF header is the first part of the AAD, as ADR 0002 section 2.3 says;
+//! the mode, the kind and the pinned flag follow, so an edit of any of them
+//! fails the GCM check. The cleartext copies are read before the tag is
+//! verified only to choose the derivation; `pinned` is used only after the tag
+//! verified (ADR 0002 section 2.5). Every length is fixed by the mode byte, so
+//! one wrap has exactly one encoding and nothing is parsed past a fixed size.
+
+use super::mode::{FactorKindId, Mode};
+use crate::error::LocalProtectionError;
+use crate::kdf::header::{HEADER_LEN, KdfHeader, SALT_LEN};
+
+/// The only format version v1 writes and reads.
+pub(crate) const FORMAT_VERSION: u8 = 1;
+/// Bit 0 of the flags byte: the user re-wrapped at the floor on purpose.
+const FLAG_PINNED: u8 = 0b0000_0001;
+/// AES-GCM nonce length.
+pub(crate) const NONCE_LEN: usize = 12;
+/// Root key length (spec §3.3: 256 random bits).
+pub(crate) const ROOT_KEY_LEN: usize = 32;
+/// AES-GCM tag length.
+pub(crate) const TAG_LEN: usize = 16;
+/// Sealed root key plus tag.
+pub(crate) const SEALED_LEN: usize = ROOT_KEY_LEN + TAG_LEN;
+/// Version, mode, kind, flags.
+const PREAMBLE_LEN: usize = 4;
+/// Length of a password-mode wrap.
+pub(crate) const PASSWORD_WRAP_LEN: usize = PREAMBLE_LEN + HEADER_LEN + NONCE_LEN + SEALED_LEN;
+/// Length of a no-password wrap.
+pub(crate) const NO_PASSWORD_WRAP_LEN: usize = PREAMBLE_LEN + SALT_LEN + NONCE_LEN + SEALED_LEN;
+/// The longest AAD (password modes).
+pub(crate) const MAX_AAD_LEN: usize = HEADER_LEN + PREAMBLE_LEN;
+
+/// What derives the wrap key: the Argon2 header, or the HKDF salt of the
+/// no-password mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeySource {
+    /// Password modes: the validated KDF header.
+    Password(KdfHeader),
+    /// No-password mode: the per-wrap HKDF salt.
+    NoPassword([u8; SALT_LEN]),
+}
+
+/// A structurally valid wrap. Not secret: the root key in it is sealed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Wrap {
+    pub(crate) mode: Mode,
+    pub(crate) kind: FactorKindId,
+    pub(crate) pinned: bool,
+    pub(crate) key_source: KeySource,
+    pub(crate) nonce: [u8; NONCE_LEN],
+    pub(crate) sealed: [u8; SEALED_LEN],
+}
+
+impl Wrap {
+    /// Strict read: exact length for the mode, known version, mode, kind and
+    /// flags, and a KDF header inside the window. No derivation.
+    ///
+    /// # Errors
+    ///
+    /// [`LocalProtectionError::Malformed`] for any structural fault, and the
+    /// header's own error (as [`LocalProtectionError::Kdf`]) for a KDF header
+    /// outside the window.
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, LocalProtectionError> {
+        let [version, mode, kind, flags, ..] = *bytes else {
+            return Err(LocalProtectionError::Malformed);
+        };
+        if version != FORMAT_VERSION {
+            return Err(LocalProtectionError::Malformed);
+        }
+        let mode = Mode::from_byte(mode).ok_or(LocalProtectionError::Malformed)?;
+        let kind = FactorKindId::from_byte(kind).ok_or(LocalProtectionError::Malformed)?;
+        let pinned = decode_flags(mode, flags)?;
+        let expected_len = match mode {
+            Mode::NoPassword => NO_PASSWORD_WRAP_LEN,
+            Mode::PasswordAndFactor | Mode::PasswordOnly => PASSWORD_WRAP_LEN,
+        };
+        if bytes.len() != expected_len {
+            return Err(LocalProtectionError::Malformed);
+        }
+        let body = &bytes[PREAMBLE_LEN..];
+        let (key_source, rest) = match mode {
+            Mode::NoPassword => {
+                let (salt, rest) = body.split_at(SALT_LEN);
+                (KeySource::NoPassword(to_array(salt)?), rest)
+            }
+            Mode::PasswordAndFactor | Mode::PasswordOnly => {
+                let (header, rest) = body.split_at(HEADER_LEN);
+                let header = KdfHeader::decode(header).map_err(crate::error::KdfError::from)?;
+                (KeySource::Password(header), rest)
+            }
+        };
+        let (nonce, sealed) = rest.split_at(NONCE_LEN);
+        Ok(Self {
+            mode,
+            kind,
+            pinned,
+            key_source,
+            nonce: to_array(nonce)?,
+            sealed: to_array(sealed)?,
+        })
+    }
+
+    /// The canonical bytes; `decode(encode(w)) == w`.
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(PASSWORD_WRAP_LEN);
+        bytes.extend_from_slice(&self.preamble());
+        match &self.key_source {
+            KeySource::Password(header) => bytes.extend_from_slice(&header.encode()),
+            KeySource::NoPassword(salt) => bytes.extend_from_slice(salt),
+        }
+        bytes.extend_from_slice(&self.nonce);
+        bytes.extend_from_slice(&self.sealed);
+        bytes
+    }
+
+    /// The AES-GCM associated data: key source first, then the preamble.
+    pub(crate) fn aad(&self) -> Vec<u8> {
+        let mut aad = Vec::with_capacity(MAX_AAD_LEN);
+        match &self.key_source {
+            KeySource::Password(header) => aad.extend_from_slice(&header.encode()),
+            KeySource::NoPassword(salt) => aad.extend_from_slice(salt),
+        }
+        aad.extend_from_slice(&self.preamble());
+        aad
+    }
+
+    fn preamble(&self) -> [u8; PREAMBLE_LEN] {
+        let flags = if self.pinned { FLAG_PINNED } else { 0 };
+        [FORMAT_VERSION, self.mode.byte(), self.kind.byte(), flags]
+    }
+}
+
+/// `pinned` from the flags byte. Unknown bits, and a pinned flag on the
+/// no-password mode (which has no Argon2 parameters to pin), are malformed:
+/// the flag is never defaulted (ADR 0002 section 2.5).
+fn decode_flags(mode: Mode, flags: u8) -> Result<bool, LocalProtectionError> {
+    match (mode, flags) {
+        (_, 0) => Ok(false),
+        (Mode::PasswordAndFactor | Mode::PasswordOnly, FLAG_PINNED) => Ok(true),
+        _ => Err(LocalProtectionError::Malformed),
+    }
+}
+
+fn to_array<const N: usize>(bytes: &[u8]) -> Result<[u8; N], LocalProtectionError> {
+    bytes
+        .try_into()
+        .map_err(|_| LocalProtectionError::Malformed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::{HeaderError, KdfError};
+
+    fn header() -> KdfHeader {
+        KdfHeader::with_memory(262_144, [7; SALT_LEN]).expect("floor")
+    }
+
+    fn password_only(pinned: bool) -> Wrap {
+        Wrap {
+            mode: Mode::PasswordOnly,
+            kind: FactorKindId::NONE,
+            pinned,
+            key_source: KeySource::Password(header()),
+            nonce: [1; NONCE_LEN],
+            sealed: [2; SEALED_LEN],
+        }
+    }
+
+    fn no_password() -> Wrap {
+        Wrap {
+            mode: Mode::NoPassword,
+            kind: FactorKindId::from_byte(0x01).expect("macos-se"),
+            pinned: false,
+            key_source: KeySource::NoPassword([9; SALT_LEN]),
+            nonce: [1; NONCE_LEN],
+            sealed: [2; SEALED_LEN],
+        }
+    }
+
+    #[test]
+    fn a_wrap_round_trips_with_its_fixed_length() {
+        for wrap in [password_only(false), password_only(true), no_password()] {
+            let bytes = wrap.encode();
+            let expected = if wrap.mode == Mode::NoPassword {
+                80
+            } else {
+                94
+            };
+            assert_eq!(bytes.len(), expected);
+            assert_eq!(Wrap::decode(&bytes), Ok(wrap));
+        }
+    }
+
+    #[test]
+    fn the_offsets_are_the_documented_ones() {
+        let bytes = password_only(true).encode();
+        assert_eq!(&bytes[..4], &[1, 0x03, 0x20, 0x01]);
+        assert_eq!(&bytes[4..34], &header().encode());
+        assert_eq!(&bytes[34..46], &[1; NONCE_LEN]);
+        assert_eq!(&bytes[46..], &[2; SEALED_LEN]);
+        let bytes = no_password().encode();
+        assert_eq!(&bytes[..4], &[1, 0x02, 0x01, 0x00]);
+        assert_eq!(&bytes[4..20], &[9; SALT_LEN]);
+    }
+
+    /// ADR 0002 follow-up 2: the per-wrap salt, the mode, the kind and the
+    /// `pinned` flag are inside the AAD, and the header comes first.
+    #[test]
+    fn the_aad_starts_with_the_header_and_covers_mode_kind_flags_and_salt() {
+        let wrap = password_only(true);
+        let aad = wrap.aad();
+        assert_eq!(&aad[..30], &header().encode());
+        assert_eq!(&aad[30..], &[1, 0x03, 0x20, 0x01]);
+        assert_ne!(aad, password_only(false).aad());
+        let aad = no_password().aad();
+        assert_eq!(&aad[..16], &[9; SALT_LEN]);
+        assert_eq!(&aad[16..], &[1, 0x02, 0x01, 0x00]);
+    }
+
+    #[test]
+    fn structural_faults_are_malformed() {
+        let good = password_only(false).encode();
+        let mut cases: Vec<Vec<u8>> = vec![
+            Vec::new(),
+            good[..3].to_vec(),
+            good[..93].to_vec(),
+            [good.as_slice(), &[0]].concat(),
+        ];
+        for (offset, value) in [
+            (0, 2),
+            (0, 0),
+            (1, 0),
+            (1, 4),
+            (2, 0),
+            (2, 0x05),
+            (2, 0x11),
+            (3, 0x02),
+            (3, 0x80),
+        ] {
+            let mut bytes = good.clone();
+            bytes[offset] = value;
+            cases.push(bytes);
+        }
+        // A pinned no-password wrap has nothing to pin.
+        let mut bytes = no_password().encode();
+        bytes[3] = 0x01;
+        cases.push(bytes);
+        // A no-password mode byte on a 94-byte wrap.
+        let mut bytes = good.clone();
+        bytes[1] = 0x02;
+        cases.push(bytes);
+        for bytes in cases {
+            assert_eq!(
+                Wrap::decode(&bytes),
+                Err(LocalProtectionError::Malformed),
+                "{bytes:02x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_header_outside_the_window_is_refused_before_any_work() {
+        let mut bytes = password_only(false).encode();
+        bytes[4 + 6] = 4; // t = 4
+        assert_eq!(
+            Wrap::decode(&bytes),
+            Err(LocalProtectionError::Kdf(KdfError::Header(
+                HeaderError::TimeNotFixed
+            )))
+        );
+    }
+}

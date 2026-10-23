@@ -10,3 +10,21 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# The database key and the wrapped root key come from the crypto facade; this
+# crate never names a cryptographic library (spec section 2.2, ADR 0004).
+pigeon-crypto = { workspace = true }
+# Owner-only, atomic key files (ADR 0008 section 2.10, PS-021).
+pigeon-platform = { workspace = true }
+# SQLCipher, built from the bundled sources with a vendored OpenSSL, so the
+# `./dev` image needs no system library (PS-021; SQLCipher 4.14.0 community,
+# measured). The workspace entry adds `bundled`; the SQLCipher feature wins in
+# `libsqlite3-sys` (ADR 0006 section 2.3), and the tests pin that with a
+# non-empty `cipher_version`.
+rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

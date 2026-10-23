@@ -1,0 +1,1024 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Local key protection (spec §3.3): a random 256-bit [`RootKey`], wrapped with
+//! AES-256-GCM under a key derived from the password (Argon2id, ADR 0002) and
+//! the keystore factor (ADR 0008).
+//!
+//! Every write draws a fresh Argon2 salt (or HKDF salt) and a fresh nonce,
+//! checks that the new wrap opens again with the same key, and returns the
+//! [`WrappedRootKey`] for the caller to store atomically (write a temporary
+//! file, `fsync`, rename; ADR 0002 section 2.5 step 5). Nothing here touches
+//! a disk: storage is the caller's (`pigeon-store`).
+//!
+//! What this card makes public: tier T2, the password-only mode
+//! (`pigeon.unlock.pwonly.v1`), through [`create_password_only`],
+//! [`unlock_password_only`], [`change_password`], [`reduce_memory_use`] and
+//! [`strengthen_now`]. The two factor modes (`pigeon.unlock.v1`,
+//! `pigeon.unlock.nopw.v1`) are implemented and tested with a test factor but
+//! stay crate-private until the factor module of card PS-210 exists, so no
+//! public signature has to name a factor type that is not there yet.
+//!
+//! Rules carried from the ADRs:
+//!
+//! - the (mode, kind) pair is checked before any Argon2, factor, HKDF or AEAD
+//!   work, on write and on read (ADR 0008 section 2.9 rule 1); the
+//!   no-password mode is refused where the password is mandatory (web);
+//! - the mode, the kind and the `pinned` flag are in the AAD, and `pinned` is
+//!   used only after the tag verified (ADR 0002 section 2.5);
+//! - unlock raises `m` at most once per [`UpgradeGate`], never lowers it, and a
+//!   failed raise is not an unlock failure (section 2.5);
+//! - re-wraps and raises always use [`RamPolicy::Checked`]; only the caller's
+//!   unlock may pass `Proceed` (section 2.4 rule (d));
+//! - every re-wrap opens the current wrap first, in the same call, so the root
+//!   key, `m` and `pinned` it carries over come from a verified tag.
+
+pub mod database_key;
+mod engine;
+mod format;
+mod mode;
+mod seal;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use pigeon_platform::memory::MemoryProbe;
+use rand09::TryRngCore as _;
+use rand09::rngs::OsRng;
+use subtle::ConstantTimeEq as _;
+use zeroize::ZeroizeOnDrop;
+
+use self::engine::{Secrets, Target};
+use self::format::{ROOT_KEY_LEN, Wrap};
+use crate::error::LocalProtectionError;
+use crate::kdf::{RamPolicy, UnlockBudget};
+use crate::password::Password;
+use crate::secret::Secret;
+
+/// Whether this platform may write or read a wrap without a password (ADR
+/// 0002 section 2.6): a capability of the platform, not a user choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordRule {
+    /// Desktop: the password is optional (only with a hardware factor).
+    Optional,
+    /// Web: the password is mandatory; no-password wraps are refused.
+    Mandatory,
+}
+
+/// A monotonic time source for the Argon2 duration of the raise policy (ADR
+/// 0002 section 2.5: "the monotonic time of the Argon2 call just performed").
+///
+/// Read only when a raise is possible (a password mode, a known memory
+/// reading and an untaken [`UpgradeGate`]), so the web, whose probe reads
+/// `None`, never needs one that works.
+pub trait MonotonicClock: Send + Sync {
+    /// Time since an arbitrary fixed origin; never decreases.
+    fn now(&self) -> Duration;
+}
+
+/// "At most one raise attempt per process start" (ADR 0002 section 2.5 rule
+/// 1). The process creates one at start-up and passes it to every unlock.
+#[derive(Debug, Default)]
+pub struct UpgradeGate(AtomicBool);
+
+impl UpgradeGate {
+    /// A gate that has not been used.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(AtomicBool::new(false))
+    }
+
+    /// Takes the one attempt; `false` if it was already taken.
+    fn take(&self) -> bool {
+        !self.0.swap(true, Ordering::SeqCst)
+    }
+
+    /// Whether the attempt was already taken.
+    fn is_taken(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// What every operation needs from the platform and the configuration.
+pub struct UnlockEnvironment<'a> {
+    /// The platform capability of ADR 0002 section 2.6.
+    pub password_rule: PasswordRule,
+    /// The memory port of `pigeon-platform` (ADR 0002 sections 2.4, 2.5).
+    pub memory: &'a dyn MemoryProbe,
+    /// Monotonic time for the raise policy.
+    pub clock: &'a dyn MonotonicClock,
+    /// The unlock time budget of the configuration file.
+    pub budget: UnlockBudget,
+    /// The process's one raise attempt.
+    pub upgrade_gate: &'a UpgradeGate,
+}
+
+/// The 256-bit root key (spec §3.3). A secret type: zeroized on drop, no
+/// `Debug`, `Display`, `Clone`, `Serialize` or bytes getter; it only leaves
+/// this crate sealed in a [`WrappedRootKey`].
+pub struct RootKey(Secret<[u8; ROOT_KEY_LEN]>);
+
+impl ZeroizeOnDrop for RootKey {}
+
+impl RootKey {
+    /// 32 bytes from the OS CSPRNG, written in place.
+    fn generate() -> Result<Self, LocalProtectionError> {
+        let mut root_key = Self::zeroed();
+        OsRng
+            .try_fill_bytes(root_key.fill_in_place())
+            .map_err(|_| LocalProtectionError::Random)?;
+        Ok(root_key)
+    }
+
+    fn zeroed() -> Self {
+        Self(Secret::zeroed())
+    }
+
+    fn fill_in_place(&mut self) -> &mut [u8; ROOT_KEY_LEN] {
+        self.0.fill_in_place()
+    }
+
+    fn expose(&self) -> &[u8; ROOT_KEY_LEN] {
+        self.0.expose()
+    }
+
+    /// Constant-time equality, for the write check and the tests.
+    fn same_as(&self, other: &Self) -> bool {
+        self.expose().ct_eq(other.expose()).into()
+    }
+
+    #[cfg(test)]
+    fn from_test_bytes(bytes: [u8; ROOT_KEY_LEN]) -> Self {
+        let mut root_key = Self::zeroed();
+        root_key.fill_in_place().copy_from_slice(&bytes);
+        root_key
+    }
+}
+
+/// A wrapped root key: the stored form (spec §3.3). Not secret; it is the
+/// ciphertext and its parameters, validated on read (exact length, known
+/// version, mode, kind and flags, KDF header inside the ADR 0002 window).
+#[derive(Clone, PartialEq, Eq)]
+pub struct WrappedRootKey(Wrap);
+
+impl WrappedRootKey {
+    /// The largest encoding (password modes), the read limit of a caller.
+    pub const MAX_LEN: usize = format::PASSWORD_WRAP_LEN;
+
+    /// Reads a stored wrap; nothing is derived.
+    ///
+    /// # Errors
+    ///
+    /// [`LocalProtectionError::Malformed`], or [`LocalProtectionError::Kdf`]
+    /// for a KDF header outside the window.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, LocalProtectionError> {
+        Wrap::decode(bytes).map(Self)
+    }
+
+    /// The canonical bytes to store.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0.encode()
+    }
+
+    /// The factor kind id of ADR 0008 section 2.8 named by this wrap (`0x20`
+    /// for password only). Read from the cleartext to pick the locator file
+    /// (ADR 0008 section 2.10); it is authenticated only by a later unlock.
+    #[must_use]
+    pub const fn factor_kind_id(&self) -> u8 {
+        self.0.kind.byte()
+    }
+}
+
+/// The result of an unlock: the root key, and a raised wrap when the
+/// parameters were raised (ADR 0002 section 2.5). The caller stores the raised
+/// wrap atomically; if that fails, the old wrap still opens.
+pub struct Unlocked {
+    root_key: RootKey,
+    raised: Option<WrappedRootKey>,
+}
+
+impl Unlocked {
+    /// The root key and the raised wrap, if any.
+    #[must_use]
+    pub fn into_parts(self) -> (RootKey, Option<WrappedRootKey>) {
+        (self.root_key, self.raised)
+    }
+}
+
+/// Creates a new root key protected by `password` alone (tier T2, ADR 0008
+/// section 2.3), at the spec floor (256 MiB, t = 3, p = 4).
+///
+/// # Errors
+///
+/// [`LocalProtectionError::PasswordNotForSet`] for a password not built by
+/// [`Password::for_set`], [`LocalProtectionError::Kdf`] (a retryable memory
+/// error included), [`LocalProtectionError::Random`] or
+/// [`LocalProtectionError::Internal`].
+pub fn create_password_only(
+    password: &Password,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
+    engine::create(
+        &Secrets::PasswordOnly { password },
+        engine::kind_none(),
+        environment,
+    )
+}
+
+/// Unlocks a password-only wrap and raises its parameters when the machine
+/// allows it.
+///
+/// `ram` is [`RamPolicy::Checked`] except right after the user chose "Try
+/// anyway" on a [`crate::error::KdfError::NotEnoughMemory`] (ADR 0002
+/// section 2.4).
+///
+/// # Errors
+///
+/// [`LocalProtectionError::WrongPasswordOrFactor`] for a wrong password,
+/// [`LocalProtectionError::ModeNotAllowed`] or
+/// [`LocalProtectionError::InputsDoNotMatchMode`] for a wrap of another mode,
+/// and [`LocalProtectionError::Kdf`].
+pub fn unlock_password_only(
+    wrapped: &WrappedRootKey,
+    password: &Password,
+    ram: RamPolicy,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<Unlocked, LocalProtectionError> {
+    engine::unlock(
+        wrapped,
+        &Secrets::PasswordOnly { password },
+        ram,
+        environment,
+    )
+}
+
+/// Changes the password of a password-only wrap: opens `current` with
+/// `old_password`, then re-wraps the same root key under `new_password` with
+/// a fresh salt and nonce, the current `m` and the authenticated `pinned` flag
+/// (ADR 0002 section 2.7). The root key, and so the database key, does not
+/// change; nothing is written by this function.
+///
+/// # Errors
+///
+/// [`LocalProtectionError::PasswordNotForSet`] when `new_password` was not
+/// built by [`Password::for_set`] (checked before any derivation),
+/// [`LocalProtectionError::WrongPasswordOrFactor`] for a wrong old password,
+/// [`LocalProtectionError::InputsDoNotMatchMode`] when `current` is not a
+/// password-only wrap, and [`LocalProtectionError::Kdf`].
+pub fn change_password(
+    current: &WrappedRootKey,
+    old_password: &Password,
+    new_password: &Password,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<WrappedRootKey, LocalProtectionError> {
+    let proving = Secrets::PasswordOnly {
+        password: old_password,
+    };
+    let new_secrets = Secrets::PasswordOnly {
+        password: new_password,
+    };
+    new_secrets.require_new_password()?;
+    engine::rewrap_password(
+        current,
+        &proving,
+        &new_secrets,
+        Target::Current,
+        environment,
+    )
+}
+
+/// "Reduce memory use" (ADR 0002 section 2.5): an explicit user action that
+/// opens `current` with `password` and re-wraps it at the spec floor with
+/// `pinned` set, so no later unlock raises again until [`strengthen_now`].
+///
+/// # Errors
+///
+/// As [`change_password`].
+pub fn reduce_memory_use(
+    current: &WrappedRootKey,
+    password: &Password,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<WrappedRootKey, LocalProtectionError> {
+    let secrets = Secrets::PasswordOnly { password };
+    engine::rewrap_password(
+        current,
+        &secrets,
+        &secrets,
+        Target::FloorPinned,
+        environment,
+    )
+}
+
+/// "Strengthen now" (ADR 0002 section 2.5): opens `current` with `password`,
+/// clears `pinned` and runs the raise policy once, measured on the re-wrap it
+/// performs.
+///
+/// # Errors
+///
+/// As [`change_password`].
+pub fn strengthen_now(
+    current: &WrappedRootKey,
+    password: &Password,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<WrappedRootKey, LocalProtectionError> {
+    let secrets = Secrets::PasswordOnly { password };
+    engine::strengthen(current, &secrets, environment)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour of the root-key wrap with real Argon2id, HKDF and AES-256-GCM.
+    //!
+    //! Every derivation here is the real 256 MiB (or raised) Argon2id; the tests
+    //! hold `exclusive_memory_lock` so that no two run at once. The memory probe
+    //! and the monotonic clock are test doubles: they are platform readings, not
+    //! cryptography, and fixed values make the raise policy deterministic.
+
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    use pigeon_platform::memory::{MemInfo, MemoryProbe};
+
+    use super::engine::{self, FactorBytes, Secrets};
+    use super::format::Wrap;
+    use super::mode::FactorKindId;
+    use super::*;
+    use crate::error::KdfError;
+    use crate::test_support::exclusive_memory_lock;
+
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * MIB;
+
+    /// A probe that returns its readings in order, then repeats the last one.
+    struct ScriptedProbe(Mutex<Vec<Option<MemInfo>>>);
+
+    impl ScriptedProbe {
+        fn fixed(reading: Option<MemInfo>) -> Self {
+            Self(Mutex::new(vec![reading]))
+        }
+
+        fn sequence(mut readings: Vec<Option<MemInfo>>) -> Self {
+            readings.reverse();
+            Self(Mutex::new(readings))
+        }
+    }
+
+    impl MemoryProbe for ScriptedProbe {
+        fn read(&self) -> Option<MemInfo> {
+            let mut readings = self.0.lock().expect("probe lock");
+            if readings.len() > 1 {
+                readings.pop().flatten()
+            } else {
+                readings.first().copied().flatten()
+            }
+        }
+    }
+
+    /// Every reading is `step` later than the previous one, so every measured
+    /// Argon2 call takes exactly `step`.
+    struct SteppingClock {
+        step: Duration,
+        calls: AtomicU64,
+    }
+
+    impl SteppingClock {
+        fn new(step_millis: u64) -> Self {
+            Self {
+                step: Duration::from_millis(step_millis),
+                calls: AtomicU64::new(0),
+            }
+        }
+    }
+
+    impl MonotonicClock for SteppingClock {
+        fn now(&self) -> Duration {
+            let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            self.step * u32::try_from(call).expect("few calls")
+        }
+    }
+
+    fn plenty(total: u64) -> MemInfo {
+        MemInfo {
+            available: 64 * GIB,
+            total,
+        }
+    }
+
+    fn environment<'a>(
+        rule: PasswordRule,
+        memory: &'a dyn MemoryProbe,
+        clock: &'a dyn MonotonicClock,
+        gate: &'a UpgradeGate,
+    ) -> UnlockEnvironment<'a> {
+        UnlockEnvironment {
+            password_rule: rule,
+            memory,
+            clock,
+            budget: UnlockBudget::DEFAULT,
+            upgrade_gate: gate,
+        }
+    }
+
+    fn password(text: &str) -> Password {
+        Password::for_set(text).expect("a valid test password")
+    }
+
+    fn factor(byte: u8) -> FactorBytes {
+        FactorBytes::from_test_bytes([byte; 32])
+    }
+
+    fn macos_se() -> FactorKindId {
+        FactorKindId::from_byte(0x01).expect("a T0 kind")
+    }
+
+    /// `m` in KiB of a password-mode wrap, read from its bytes (offset 4 + 2).
+    fn memory_kib(wrapped: &WrappedRootKey) -> u32 {
+        let bytes = wrapped.to_bytes();
+        u32::from_le_bytes(bytes[6..10].try_into().expect("4 bytes"))
+    }
+
+    fn is_pinned(wrapped: &WrappedRootKey) -> bool {
+        wrapped.to_bytes()[3] & 1 == 1
+    }
+
+    /// Criterion 1 (PS-021): with a password set, unlock needs the password and
+    /// the factor, and a wrong factor fails.
+    #[test]
+    fn unlock_requires_the_password_and_the_factor_when_a_password_is_set() {
+        let _lock = exclusive_memory_lock();
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let (password, right, wrong) = (password("correct horse"), factor(0x21), factor(0x22));
+        let secrets = Secrets::PasswordAndFactor {
+            password: &password,
+            factor: &right,
+        };
+        let (root_key, wrapped) =
+            engine::create(&secrets, macos_se(), &environment).expect("create");
+
+        let unlocked = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &environment)
+            .expect("both right");
+        assert!(unlocked.into_parts().0.same_as(&root_key));
+
+        let wrong_factor = Secrets::PasswordAndFactor {
+            password: &password,
+            factor: &wrong,
+        };
+        assert_eq!(
+            engine::unlock(&wrapped, &wrong_factor, RamPolicy::Checked, &environment).err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor)
+        );
+        let typo = password_for_unlock("correct horsE");
+        let wrong_password = Secrets::PasswordAndFactor {
+            password: &typo,
+            factor: &right,
+        };
+        assert_eq!(
+            engine::unlock(&wrapped, &wrong_password, RamPolicy::Checked, &environment).err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor)
+        );
+        // The password alone, or the factor alone, is not even tried.
+        for alone in [
+            Secrets::PasswordOnly {
+                password: &password,
+            },
+            Secrets::NoPassword { factor: &right },
+        ] {
+            assert_eq!(
+                engine::unlock(&wrapped, &alone, RamPolicy::Checked, &environment).err(),
+                Some(LocalProtectionError::InputsDoNotMatchMode)
+            );
+        }
+    }
+
+    fn password_for_unlock(text: &str) -> Password {
+        Password::for_unlock(text).expect("a valid test password")
+    }
+
+    #[test]
+    fn a_password_only_wrap_opens_with_its_password_and_nothing_else() {
+        let _lock = exclusive_memory_lock();
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
+        let (root_key, wrapped) =
+            create_password_only(&password("only me"), &environment).expect("create");
+        let reread = WrappedRootKey::from_bytes(&wrapped.to_bytes()).expect("round trip");
+
+        let unlocked = unlock_password_only(
+            &reread,
+            &password_for_unlock("only me"),
+            RamPolicy::Checked,
+            &environment,
+        )
+        .expect("right password");
+        assert!(unlocked.into_parts().0.same_as(&root_key));
+        assert_eq!(
+            unlock_password_only(
+                &reread,
+                &password_for_unlock("only you"),
+                RamPolicy::Checked,
+                &environment
+            )
+            .err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor)
+        );
+    }
+
+    /// Criterion 2: the header of a new wrap carries at least 256 MiB and t = 3.
+    #[test]
+    fn a_new_wrap_carries_the_floor_parameters_in_its_header() {
+        let _lock = exclusive_memory_lock();
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let (_, wrapped) = create_password_only(&password("floor"), &environment).expect("create");
+        let bytes = wrapped.to_bytes();
+        assert_eq!(bytes[4], 1, "alg Argon2id over NFKC");
+        assert_eq!(bytes[5], 0x13, "Argon2 version");
+        assert_eq!(memory_kib(&wrapped), 262_144, "256 MiB");
+        assert_eq!(&bytes[10..14], &3_u32.to_le_bytes(), "t = 3");
+        assert_eq!(&bytes[14..18], &4_u32.to_le_bytes(), "p = 4");
+        assert!(!is_pinned(&wrapped));
+    }
+
+    /// Criterion 2: unlock raises `m` when the machine allows it, the raised wrap
+    /// opens to the same root key, and the process raises at most once.
+    #[test]
+    fn unlock_raises_the_parameters_once_when_the_machine_allows_it() {
+        let _lock = exclusive_memory_lock();
+        // total / 8 = 320 MiB caps the raise; 100 ms per derivation fits the budget.
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(Some(plenty(2560 * MIB))),
+            SteppingClock::new(100),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let (root_key, wrapped) =
+            create_password_only(&password("raise me"), &environment).expect("create");
+
+        let (unlocked_key, raised) = unlock_password_only(
+            &wrapped,
+            &password_for_unlock("raise me"),
+            RamPolicy::Checked,
+            &environment,
+        )
+        .expect("unlock")
+        .into_parts();
+        assert!(unlocked_key.same_as(&root_key));
+        let raised = raised.expect("the machine allows 320 MiB");
+        assert_eq!(memory_kib(&raised), 320 * 1024);
+        assert_ne!(
+            raised.to_bytes()[18..34],
+            wrapped.to_bytes()[18..34],
+            "a fresh salt"
+        );
+
+        // The raised wrap opens to the same key; the gate is taken, so no second raise.
+        let (again, second_raise) = unlock_password_only(
+            &raised,
+            &password_for_unlock("raise me"),
+            RamPolicy::Checked,
+            &environment,
+        )
+        .expect("the raised wrap opens")
+        .into_parts();
+        assert!(again.same_as(&root_key));
+        assert!(second_raise.is_none(), "one attempt per process");
+    }
+
+    #[test]
+    fn no_raise_without_a_reading_and_a_failed_second_reading_is_not_an_unlock_failure() {
+        let _lock = exclusive_memory_lock();
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(100),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let (root_key, wrapped) =
+            create_password_only(&password("unknown"), &environment).expect("create");
+        let (key, raised) = unlock_password_only(
+            &wrapped,
+            &password_for_unlock("unknown"),
+            RamPolicy::Checked,
+            &environment,
+        )
+        .expect("unlock")
+        .into_parts();
+        assert!(key.same_as(&root_key));
+        assert!(
+            raised.is_none(),
+            "unknown memory never raises (fail closed)"
+        );
+        assert!(!gate.is_taken(), "no attempt was made");
+
+        // First reading allows a raise, the re-read right before it does not.
+        let probe = ScriptedProbe::sequence(vec![Some(plenty(8 * GIB)), None]);
+        let environment = super::UnlockEnvironment {
+            memory: &probe,
+            ..environment
+        };
+        let (key, raised) = unlock_password_only(
+            &wrapped,
+            &password_for_unlock("unknown"),
+            RamPolicy::Checked,
+            &environment,
+        )
+        .expect("still unlocks")
+        .into_parts();
+        assert!(key.same_as(&root_key));
+        assert!(raised.is_none());
+        assert!(gate.is_taken(), "the one attempt was used");
+    }
+
+    /// ADR 0002 section 2.5: "Reduce memory use" pins the floor, no unlock raises a
+    /// pinned wrap, and "Strengthen now" clears the pin and raises once.
+    #[test]
+    fn raised_parameters_cannot_lock_the_user_out() {
+        let _lock = exclusive_memory_lock();
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(Some(plenty(2560 * MIB))),
+            SteppingClock::new(100),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let secret = password("pin me");
+        let (root_key, created) = create_password_only(&secret, &environment).expect("create");
+        let raised = strengthen_now(&created, &secret, &environment).expect("strengthen");
+        assert_eq!(memory_kib(&raised), 320 * 1024);
+
+        let floor = reduce_memory_use(&raised, &secret, &environment).expect("floor");
+        assert_eq!(memory_kib(&floor), 262_144);
+        assert!(is_pinned(&floor));
+        let fresh_gate = UpgradeGate::new();
+        let environment = super::UnlockEnvironment {
+            upgrade_gate: &fresh_gate,
+            ..environment
+        };
+        let (key, raise) = unlock_password_only(
+            &floor,
+            &password_for_unlock("pin me"),
+            RamPolicy::Checked,
+            &environment,
+        )
+        .expect("unlock")
+        .into_parts();
+        assert!(key.same_as(&root_key));
+        assert!(raise.is_none(), "a pinned wrap is never raised");
+        assert!(!fresh_gate.is_taken());
+
+        // A password change keeps the pin.
+        let changed = change_password(
+            &floor,
+            &password_for_unlock("pin me"),
+            &password("new pin"),
+            &environment,
+        )
+        .expect("change");
+        assert!(is_pinned(&changed));
+        let strengthened = strengthen_now(&changed, &password_for_unlock("new pin"), &environment)
+            .expect("strengthen");
+        assert!(!is_pinned(&strengthened));
+        assert_eq!(memory_kib(&strengthened), 320 * 1024);
+    }
+
+    /// Criterion 3: changing the password re-wraps the same root key; nothing else
+    /// changes, and the old wrap is not touched.
+    #[test]
+    fn changing_the_password_only_rewraps_the_root_key() {
+        let _lock = exclusive_memory_lock();
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let (root_key, old) =
+            create_password_only(&password("old password"), &environment).expect("create");
+        let old_bytes = old.to_bytes();
+
+        let new = change_password(
+            &old,
+            &password_for_unlock("old password"),
+            &password("new password"),
+            &environment,
+        )
+        .expect("change");
+        let new_bytes = new.to_bytes();
+        assert_eq!(
+            new_bytes[..4],
+            old_bytes[..4],
+            "same format, mode, kind and flags"
+        );
+        assert_eq!(memory_kib(&new), memory_kib(&old), "same parameters");
+        assert_ne!(new_bytes[18..34], old_bytes[18..34], "a fresh Argon2 salt");
+        assert_ne!(new_bytes[34..46], old_bytes[34..46], "a fresh nonce");
+        assert_eq!(old.to_bytes(), old_bytes, "the old wrap is unchanged");
+        assert_eq!(
+            change_password(
+                &old,
+                &password_for_unlock("not the old one"),
+                &password("new password"),
+                &environment
+            )
+            .err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor),
+            "a re-wrap first proves the old password"
+        );
+
+        let (key, _) = unlock_password_only(
+            &new,
+            &password_for_unlock("new password"),
+            RamPolicy::Checked,
+            &environment,
+        )
+        .expect("the new password opens the new wrap")
+        .into_parts();
+        assert!(key.same_as(&root_key), "the root key did not change");
+        assert_eq!(
+            unlock_password_only(
+                &new,
+                &password_for_unlock("old password"),
+                RamPolicy::Checked,
+                &environment
+            )
+            .err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor)
+        );
+    }
+
+    /// ADR 0002 section 2.4: the memory check is advisory; "Try anyway" proceeds.
+    #[test]
+    fn not_enough_memory_is_retryable_and_try_anyway_proceeds() {
+        let _lock = exclusive_memory_lock();
+        let (none, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Optional, &none, &clock, &gate);
+        let (root_key, wrapped) =
+            create_password_only(&password("low memory"), &environment).expect("create");
+
+        let low = ScriptedProbe::fixed(Some(MemInfo {
+            available: 100 * MIB,
+            total: 8 * GIB,
+        }));
+        let environment = super::UnlockEnvironment {
+            memory: &low,
+            ..environment
+        };
+        let refused = unlock_password_only(
+            &wrapped,
+            &password_for_unlock("low memory"),
+            RamPolicy::Checked,
+            &environment,
+        )
+        .err()
+        .expect("advisory refusal");
+        let LocalProtectionError::Kdf(kdf) = refused else {
+            panic!("a KDF error, got {refused:?}");
+        };
+        assert!(matches!(kdf, KdfError::NotEnoughMemory { .. }));
+        assert!(kdf.is_retryable());
+        let (key, _) = unlock_password_only(
+            &wrapped,
+            &password_for_unlock("low memory"),
+            RamPolicy::Proceed,
+            &environment,
+        )
+        .expect("try anyway")
+        .into_parts();
+        assert!(key.same_as(&root_key));
+        // A write never proceeds on its own.
+        assert!(matches!(
+            create_password_only(&password("low memory"), &environment).err(),
+            Some(LocalProtectionError::Kdf(KdfError::NotEnoughMemory { .. }))
+        ));
+    }
+
+    /// The mode, the kind, the flags and the header are authenticated: an edit
+    /// that stays well-formed fails the tag.
+    #[test]
+    fn edited_mode_kind_pinned_or_header_fails_the_tag() {
+        let _lock = exclusive_memory_lock();
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let (password, factor) = (password("authenticated"), factor(0x33));
+        let secrets = Secrets::PasswordAndFactor {
+            password: &password,
+            factor: &factor,
+        };
+        let (_, wrapped) = engine::create(&secrets, macos_se(), &environment).expect("create");
+        let bytes = wrapped.to_bytes();
+        let edits: [(usize, u8); 3] = [(2, 0x02), (3, 0x01), (6, 0x00)];
+        for (offset, value) in edits {
+            let mut edited = bytes.clone();
+            edited[offset] = value;
+            if offset == 6 {
+                // m = 320 MiB instead of 256 MiB: still inside the window.
+                edited[6..10].copy_from_slice(&(320_u32 * 1024).to_le_bytes());
+            }
+            let edited = WrappedRootKey::from_bytes(&edited).expect("still well-formed");
+            assert_eq!(
+                engine::unlock(&edited, &secrets, RamPolicy::Checked, &environment).err(),
+                Some(LocalProtectionError::WrongPasswordOrFactor),
+                "edit at {offset}"
+            );
+        }
+    }
+
+    /// ADR 0002 follow-up 2 and ADR 0008 section 2.9: a web reader refuses a
+    /// no-password wrap before any factor, HKDF or AEAD work; a web writer cannot
+    /// produce one; T1 and T2 never go without a password.
+    #[test]
+    fn a_no_password_wrap_is_desktop_and_hardware_only() {
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let web = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
+        let factor = factor(0x44);
+        let secrets = Secrets::NoPassword { factor: &factor };
+        let (root_key, wrapped) =
+            engine::create(&secrets, macos_se(), &desktop).expect("desktop T0");
+        let (key, raised) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
+            .expect("the factor alone opens it")
+            .into_parts();
+        assert!(key.same_as(&root_key));
+        assert!(raised.is_none(), "nothing to raise without Argon2");
+
+        let not_allowed = Some(LocalProtectionError::ModeNotAllowed);
+        assert_eq!(
+            engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &web).err(),
+            not_allowed
+        );
+        // Refused before the inputs are even looked at: mismatching inputs give
+        // the same answer, not `InputsDoNotMatchMode`.
+        let some_password = password("unused");
+        let mismatched = Secrets::PasswordOnly {
+            password: &some_password,
+        };
+        assert_eq!(
+            engine::unlock(&wrapped, &mismatched, RamPolicy::Checked, &web).err(),
+            not_allowed
+        );
+        assert_eq!(
+            engine::create(&secrets, macos_se(), &web).err(),
+            not_allowed
+        );
+        for kind in [0x10, 0x20] {
+            let kind = FactorKindId::from_byte(kind).expect("a kind");
+            assert_eq!(engine::create(&secrets, kind, &desktop).err(), not_allowed);
+        }
+    }
+
+    /// ADR 0002 section 2.6: every no-password wrap has its own HKDF salt, so two
+    /// wraps of one factor never share a key.
+    #[test]
+    fn two_no_password_wraps_never_share_a_key() {
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let factor = factor(0x55);
+        let secrets = Secrets::NoPassword { factor: &factor };
+        let (_, first) = engine::create(&secrets, macos_se(), &desktop).expect("first");
+        let (_, second) = engine::create(&secrets, macos_se(), &desktop).expect("second");
+        let (first, second) = (first.to_bytes(), second.to_bytes());
+        assert_ne!(first[4..20], second[4..20], "different salts");
+        // The second wrap's body under the first wrap's salt does not open.
+        let mut swapped = second.clone();
+        swapped[4..20].copy_from_slice(&first[4..20]);
+        let swapped = WrappedRootKey::from_bytes(&swapped).expect("well-formed");
+        assert_eq!(
+            engine::unlock(&swapped, &secrets, RamPolicy::Checked, &desktop).err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor)
+        );
+    }
+
+    #[test]
+    fn a_wrap_of_another_mode_is_refused_by_the_password_only_entry_points() {
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let factor = factor(0x66);
+        let (_, wrapped) = engine::create(
+            &Secrets::NoPassword { factor: &factor },
+            macos_se(),
+            &desktop,
+        )
+        .expect("create");
+        let some_password = password("unused");
+        assert_eq!(
+            unlock_password_only(&wrapped, &some_password, RamPolicy::Checked, &desktop).err(),
+            Some(LocalProtectionError::InputsDoNotMatchMode)
+        );
+        assert_eq!(
+            change_password(&wrapped, &some_password, &some_password, &desktop).err(),
+            Some(LocalProtectionError::InputsDoNotMatchMode)
+        );
+    }
+
+    #[test]
+    fn the_wrapped_form_round_trips_and_bounds_its_length() {
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let factor = factor(0x77);
+        let (_, wrapped) = engine::create(
+            &Secrets::NoPassword { factor: &factor },
+            macos_se(),
+            &desktop,
+        )
+        .expect("create");
+        let bytes = wrapped.to_bytes();
+        assert!(bytes.len() <= WrappedRootKey::MAX_LEN);
+        assert!(WrappedRootKey::from_bytes(&bytes) == Ok(wrapped));
+        assert_eq!(Wrap::decode(&bytes).map(|wrap| wrap.encode()), Ok(bytes));
+        assert_eq!(WrappedRootKey::MAX_LEN, 94);
+    }
+
+    /// Review SL-R-PS021 finding 3: a new wrap is never written under a
+    /// password that skipped the set-time checks. Refused before any
+    /// derivation, so no memory lock is needed.
+    #[test]
+    fn creation_and_password_change_refuse_a_password_built_for_unlock() {
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let unchecked = password_for_unlock("pass\u{0378}word");
+        assert_eq!(
+            create_password_only(&unchecked, &environment).err(),
+            Some(LocalProtectionError::PasswordNotForSet)
+        );
+        let factor = factor(0x12);
+        let with_factor = Secrets::PasswordAndFactor {
+            password: &unchecked,
+            factor: &factor,
+        };
+        assert_eq!(
+            engine::create(&with_factor, macos_se(), &environment).err(),
+            Some(LocalProtectionError::PasswordNotForSet)
+        );
+        // A structurally valid password-only wrap: the refusal comes first.
+        let mut bytes = vec![1, 0x03, 0x20, 0, 1, 0x13];
+        bytes.extend_from_slice(&262_144_u32.to_le_bytes());
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        bytes.extend_from_slice(&4_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 16 + 12 + 48]);
+        let current = WrappedRootKey::from_bytes(&bytes).expect("well-formed");
+        assert_eq!(
+            change_password(
+                &current,
+                &password_for_unlock("old"),
+                &unchecked,
+                &environment
+            )
+            .err(),
+            Some(LocalProtectionError::PasswordNotForSet)
+        );
+    }
+
+    /// Review SL-R-PS021 finding 2: the hand-written `ZeroizeOnDrop` marker is
+    /// bound to the field type (the `identity.rs` pattern): if the field stops
+    /// being a `Secret<[u8; 32]>` this does not compile.
+    #[test]
+    fn root_key_is_zeroize_on_drop_heap_storage() {
+        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+        const _: fn(RootKey) -> Secret<[u8; ROOT_KEY_LEN]> = |key| key.0;
+        assert_zeroize_on_drop::<Secret<[u8; ROOT_KEY_LEN]>>();
+        assert_zeroize_on_drop::<RootKey>();
+        assert_eq!(ROOT_KEY_LEN, 32);
+        assert_eq!(size_of::<RootKey>(), size_of::<usize>());
+        assert_eq!(RootKey::zeroed().expose().len(), ROOT_KEY_LEN);
+    }
+}

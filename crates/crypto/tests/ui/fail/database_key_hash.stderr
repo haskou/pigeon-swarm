@@ -1,0 +1,11 @@
+error[E0277]: the trait bound `DatabaseKey: Hash` is not satisfied
+ --> tests/ui/fail/database_key_hash.rs:7:19
+  |
+7 |     assert_hash::<DatabaseKey>();
+  |                   ^^^^^^^^^^^ the trait `Hash` is not implemented for `DatabaseKey`
+  |
+note: required by a bound in `assert_hash`
+ --> tests/ui/fail/database_key_hash.rs:4:19
+  |
+4 | fn assert_hash<T: std::hash::Hash>() {}
+  |                   ^^^^^^^^^^^^^^^ required by this bound in `assert_hash`

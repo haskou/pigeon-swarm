@@ -117,6 +117,133 @@ pub enum CryptoError {
     Internal,
 }
 
+/// Why a typed password was refused (ADR 0002 section 2.2).
+///
+/// No variant carries a character, a position or a length of the input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum PasswordError {
+    /// The normalized password is empty.
+    #[error("the password is empty")]
+    Empty,
+    /// The input or its normalized form is longer than the limit; nothing is
+    /// truncated.
+    #[error("the password is too long")]
+    TooLong,
+    /// Creating or changing a password: the text has a code point that is
+    /// unassigned, a noncharacter or private-use in the pinned Unicode version.
+    #[error("the password has a character that cannot be used in a new password")]
+    UnassignedCodePoint,
+}
+
+/// Why a KDF header was refused before any work (ADR 0002 section 2.3).
+///
+/// Every variant is final: the header is outside what a v1 writer produces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum HeaderError {
+    /// Not exactly 30 bytes.
+    #[error("the KDF header has the wrong length")]
+    Length,
+    /// `alg` is not 1.
+    #[error("unknown KDF algorithm id")]
+    Alg,
+    /// `version` is not 0x13.
+    #[error("unknown Argon2 version")]
+    Version,
+    /// `m` is below 256 MiB.
+    #[error("KDF memory below the floor")]
+    MemoryBelowFloor,
+    /// `m` is above 1 GiB.
+    #[error("KDF memory above the cap")]
+    MemoryAboveCap,
+    /// `m` is not a multiple of 64 MiB.
+    #[error("KDF memory is not a 64 MiB step")]
+    MemoryNotStep,
+    /// `t` is not 3.
+    #[error("KDF passes are not 3")]
+    TimeNotFixed,
+    /// `p` is not 4.
+    #[error("KDF lanes are not 4")]
+    LanesNotFixed,
+}
+
+/// Why a password-key derivation did not run or failed (ADR 0002 section 2.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum KdfError {
+    /// The header is outside the reader window; final.
+    #[error("invalid KDF header: {0}")]
+    Header(#[from] HeaderError),
+    /// Advisory and retryable: the memory probe reads less than the matrix plus
+    /// the 256 MiB headroom. Nothing was allocated. The UI offers Retry and
+    /// Try anyway (`RamPolicy::Proceed` for one call).
+    #[error("not enough free memory for the password key ({available} of {needed} bytes)")]
+    NotEnoughMemory {
+        /// Bytes the check asked for (matrix plus headroom).
+        needed: u64,
+        /// Bytes the probe reported.
+        available: u64,
+    },
+    /// Retryable: the matrix could not be allocated.
+    #[error("the password key memory could not be allocated")]
+    AllocFailed,
+    /// Argon2 refused its parameters or inputs.
+    #[error("the password key derivation failed")]
+    Argon2,
+    /// An unlock budget outside 250 to 3000 ms (ADR 0002 section 2.5).
+    #[error("the unlock time budget is outside 250 to 3000 ms")]
+    BudgetOutOfRange,
+    /// An internal derivation step failed (unreachable in practice).
+    #[error("an internal key derivation step failed")]
+    Internal,
+}
+
+impl KdfError {
+    /// Whether the UI offers Retry: only the memory errors are; header errors
+    /// are final in every policy (ADR 0002 section 2.4).
+    #[must_use]
+    pub const fn is_retryable(&self) -> bool {
+        matches!(self, Self::NotEnoughMemory { .. } | Self::AllocFailed)
+    }
+}
+
+/// Why creating, unlocking or re-wrapping the root key failed (spec §3.3, ADR
+/// 0002 sections 2.3-2.7, ADR 0008 section 2.9).
+///
+/// No variant carries key material, a password character or a wrap byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum LocalProtectionError {
+    /// The wrapped root key is malformed: wrong length, unknown format
+    /// version, mode, kind or flag bits. Final; nothing was derived.
+    #[error("the wrapped root key is malformed")]
+    Malformed,
+    /// The (mode, kind) pair is not allowed here (ADR 0008 section 2.9 rule 1),
+    /// for example a no-password wrap read or written where the password is
+    /// mandatory. Checked before any Argon2, factor, HKDF or AEAD work.
+    #[error("this protection mode is not allowed on this platform")]
+    ModeNotAllowed,
+    /// The secrets given do not fit the wrap's mode (a password for a
+    /// factor-only wrap, a missing factor, ...). Nothing was derived.
+    #[error("the unlock inputs do not match the protection mode")]
+    InputsDoNotMatchMode,
+    /// The password key could not be derived; see [`KdfError::is_retryable`].
+    #[error(transparent)]
+    Kdf(#[from] KdfError),
+    /// A new wrap (creation, password change) was asked for with a password
+    /// built by `Password::for_unlock`: only `Password::for_set` applies the
+    /// set-time checks of ADR 0002 section 2.2. Nothing was derived.
+    #[error("a new password must be checked as a new password")]
+    PasswordNotForSet,
+    /// The AES-GCM tag did not verify: a wrong password, a wrong factor or an
+    /// edited wrap. The three are not told apart on purpose.
+    #[error("the password or the device key is wrong")]
+    WrongPasswordOrFactor,
+    /// The operating system's random source failed.
+    #[error("the system random source failed")]
+    Random,
+    /// An internal step failed (unreachable in practice).
+    #[error("an internal cryptographic operation failed")]
+    Internal,
+}
+
 /// Maps any lower-level failure that has no finer meaning to [`CryptoError::Internal`],
 /// for `map_err(internal)`. The cause is dropped on purpose: it may name keys.
 pub(crate) fn internal<E>(_cause: E) -> CryptoError {

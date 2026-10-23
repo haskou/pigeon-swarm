@@ -373,6 +373,35 @@ fn a_source_file_no_mod_reaches_fails() {
 }
 
 #[test]
+fn a_test_only_module_file_is_reached_but_not_listed() {
+    let dir = fixture(
+        &format!("{BASE_LIB}#[cfg(test)]\nmod vectors;\n"),
+        BASE_KEYS,
+        BASE_HIDDEN,
+    );
+    fs::write(
+        dir.path().join("src/vectors.rs"),
+        "pub fn only_in_tests() {}\n",
+    )
+    .expect("vectors");
+    run(&dir, &base_list()).expect("a test-only module file is not an orphan and not surface");
+}
+
+#[test]
+fn a_file_module_declared_inside_a_test_only_module_is_still_an_orphan() {
+    let dir = fixture(
+        &format!("{BASE_LIB}#[cfg(test)]\nmod vectors;\n"),
+        BASE_KEYS,
+        BASE_HIDDEN,
+    );
+    fs::write(dir.path().join("src/vectors.rs"), "mod more;\n").expect("vectors");
+    fs::create_dir(dir.path().join("src/vectors")).expect("dir");
+    fs::write(dir.path().join("src/vectors/more.rs"), "pub fn x() {}\n").expect("more");
+    let error = run(&dir, &base_list()).expect_err("must fail");
+    assert!(error.contains("not reachable from lib.rs"), "{error}");
+}
+
+#[test]
 fn an_empty_source_directory_fails() {
     let dir = TempDir::new().expect("temporary directory");
     fs::create_dir(dir.path().join("src")).expect("src dir");

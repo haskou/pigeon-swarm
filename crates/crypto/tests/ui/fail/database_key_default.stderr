@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `DatabaseKey` in the current scope
+ --> tests/ui/fail/database_key_default.rs:6:22
+  |
+6 |         DatabaseKey::default()
+  |                      ^^^^^^^ associated function or constant not found in `DatabaseKey`

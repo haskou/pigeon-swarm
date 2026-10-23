@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Typed errors of the store. No variant carries a key, a file content or a
+//! path (paths name the profile; the caller knows them).
+
+use pigeon_crypto::error::LocalProtectionError;
+use thiserror::Error;
+
+/// Everything the store can fail with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum StoreError {
+    /// No `<db>.rootkey` file: there is no profile here.
+    #[error("no profile was found")]
+    NoProfile,
+    /// The profile already exists; creating it again would overwrite it.
+    #[error("a profile already exists here")]
+    AlreadyExists,
+    /// The `<db>.rootkey` file is malformed (length, version, or a wrap inside).
+    #[error("the key file is malformed")]
+    KeyFileMalformed,
+    /// The locator of the wrap's factor kind is missing, too large,
+    /// truncated, of an unknown version or names another kind. ADR 0008
+    /// section 2.10 classes this as key loss: the factor cannot be produced.
+    /// Nothing is deleted.
+    #[error("the device key locator is unavailable")]
+    LocatorUnusable,
+    /// A new locator and a new wrap name different kinds, or a kind change
+    /// that does not change the kind.
+    #[error("the locator and the wrap name different factor kinds")]
+    KindMismatch,
+    /// A wrap or key failed in the crypto facade.
+    #[error(transparent)]
+    Protection(#[from] LocalProtectionError),
+    /// The database file did not open with this key (wrong key or not a
+    /// `SQLCipher` database of this profile).
+    #[error("the database does not open with this key")]
+    WrongDatabaseKey,
+    /// The library is not `SQLCipher` (empty `cipher_version`): refusing to
+    /// write unencrypted data.
+    #[error("the database library has no encryption")]
+    NotSqlcipher,
+    /// A pragma of the fixed policy did not read back as set.
+    #[error("the database policy `{0}` could not be applied")]
+    PolicyNotApplied(&'static str),
+    /// The database file is missing (open) or already present (create).
+    #[error("the database file is missing or already present")]
+    DatabaseFile,
+    /// Any other `SQLite` failure; carries the extended result code only.
+    #[error("database error {0}")]
+    Sqlite(i32),
+    /// A database call failed without an `SQLite` result code (a type
+    /// conversion or a misuse of the driver).
+    #[error("database driver error")]
+    SqliteDriver,
+    /// A database path without a file name (`..`, `/`, empty): the key files
+    /// are named after it.
+    #[error("the database path has no file name")]
+    InvalidPath,
+    /// A file-system failure; carries the error kind only.
+    #[error("file system error: {0:?}")]
+    Io(std::io::ErrorKind),
+}
+
+impl From<std::io::Error> for StoreError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error.kind())
+    }
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        match error {
+            rusqlite::Error::SqliteFailure(failure, _) => Self::Sqlite(failure.extended_code),
+            _ => Self::SqliteDriver,
+        }
+    }
+}

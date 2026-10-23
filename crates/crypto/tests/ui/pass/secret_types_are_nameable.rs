@@ -1,15 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control: the five secret types are public and nameable with the
+//! Negative control: the secret types are public and nameable with the
 //! exact paths the fail tests import, and can be moved and borrowed.
 use pigeon_crypto::creation::PendingSeed;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::identity::IdentityPrivateKey;
+use pigeon_crypto::local_protection::database_key::DatabaseKey;
+use pigeon_crypto::local_protection::{RootKey, Unlocked};
 use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
 
-fn borrow(_: &Seed, _: &Password, _: &IdentityPrivateKey, _: &DeviceAuthKey, _: &PendingSeed) {}
+fn borrow(
+    _: &Seed,
+    _: &Password,
+    _: &IdentityPrivateKey,
+    _: &DeviceAuthKey,
+    _: &PendingSeed,
+    _: &RootKey,
+    _: &Unlocked,
+    _: &DatabaseKey,
+) {
+}
 
-fn consume(_: Seed, _: Password, _: IdentityPrivateKey, _: DeviceAuthKey, _: PendingSeed) {}
+fn consume(
+    _: Seed,
+    _: Password,
+    _: IdentityPrivateKey,
+    _: DeviceAuthKey,
+    _: PendingSeed,
+    _: RootKey,
+    _: Unlocked,
+    _: DatabaseKey,
+) {
+}
 
 fn main() {
     let _ = (borrow, consume);

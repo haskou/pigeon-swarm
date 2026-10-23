@@ -12,7 +12,7 @@
 )]
 
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::clock::Clock;
@@ -22,9 +22,19 @@ use pigeon_crypto::device_auth::{
     DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN,
 };
 use pigeon_crypto::error::{
-    AlreadyDisplayed, ConfirmError, CryptoError, IdentityKeyError, SeedError,
+    AlreadyDisplayed, ConfirmError, CryptoError, IdentityKeyError, KdfError, LocalProtectionError,
+    PasswordError, SeedError,
 };
 use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
+use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
+use pigeon_crypto::local_protection::database_key::{
+    DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
+};
+use pigeon_crypto::local_protection::{
+    MonotonicClock, RootKey, UnlockEnvironment, Unlocked, UpgradeGate, WrappedRootKey,
+    change_password, create_password_only, reduce_memory_use, strengthen_now, unlock_password_only,
+};
+use pigeon_crypto::password::Password;
 use pigeon_crypto::prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys};
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::{
@@ -98,6 +108,62 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn(&[u8]) -> Result<DeviceAuthSignature, CryptoError> = DeviceAuthSignature::from_bytes;
     let _: for<'a> fn(&'a DeviceAuthSignature) -> &'a [u8; SIGNATURE_LEN] =
         DeviceAuthSignature::as_bytes;
+    // password.rs (ADR 0002 section 2.2)
+    let _: fn(&str) -> Result<Password, PasswordError> = Password::for_set;
+    let _: fn(&str) -> Result<Password, PasswordError> = Password::for_unlock;
+    // kdf.rs and error.rs (ADR 0002 sections 2.4, 2.5)
+    let _: fn(Duration) -> Result<UnlockBudget, KdfError> = UnlockBudget::new;
+    let _: fn(UnlockBudget) -> Duration = UnlockBudget::get;
+    let _: fn(&KdfError) -> bool = KdfError::is_retryable;
+}
+
+/// The local-protection entry points of PS-021 (spec 3.3, ADR 0002, ADR 0008).
+#[test]
+fn every_local_protection_function_has_the_documented_signature() {
+    let _: fn() -> UpgradeGate = UpgradeGate::new;
+    let _: fn(&[u8]) -> Result<WrappedRootKey, LocalProtectionError> = WrappedRootKey::from_bytes;
+    let _: fn(&WrappedRootKey) -> Vec<u8> = WrappedRootKey::to_bytes;
+    let _: fn(Unlocked) -> (RootKey, Option<WrappedRootKey>) = Unlocked::into_parts;
+    let _: for<'a> fn(
+        &Password,
+        &UnlockEnvironment<'a>,
+    ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> = create_password_only;
+    let _: for<'a> fn(
+        &WrappedRootKey,
+        &Password,
+        RamPolicy,
+        &UnlockEnvironment<'a>,
+    ) -> Result<Unlocked, LocalProtectionError> = unlock_password_only;
+    let _: for<'a> fn(
+        &WrappedRootKey,
+        &Password,
+        &Password,
+        &UnlockEnvironment<'a>,
+    ) -> Result<WrappedRootKey, LocalProtectionError> = change_password;
+    let _: for<'a> fn(
+        &WrappedRootKey,
+        &Password,
+        &UnlockEnvironment<'a>,
+    ) -> Result<WrappedRootKey, LocalProtectionError> = reduce_memory_use;
+    let _: for<'a> fn(
+        &WrappedRootKey,
+        &Password,
+        &UnlockEnvironment<'a>,
+    ) -> Result<WrappedRootKey, LocalProtectionError> = strengthen_now;
+    let _: fn(&(dyn MonotonicClock + 'static)) -> Duration = <dyn MonotonicClock>::now;
+    let _: fn(&WrappedRootKey) -> u8 = WrappedRootKey::factor_kind_id;
+    // local_protection/database_key.rs (spec 3.3, PS-021 decision D2)
+    let _: fn(&RootKey) -> Result<(DatabaseKey, WrappedDatabaseKey), LocalProtectionError> =
+        create_database_key;
+    let _: fn(&RootKey, &WrappedDatabaseKey) -> Result<DatabaseKey, LocalProtectionError> =
+        open_database_key;
+    let _: fn(&[u8]) -> Result<WrappedDatabaseKey, LocalProtectionError> =
+        WrappedDatabaseKey::from_bytes;
+    let _: fn(&WrappedDatabaseKey) -> [u8; WrappedDatabaseKey::LEN] = WrappedDatabaseKey::to_bytes;
+    let _: fn(
+        &DatabaseKey,
+        fn(&str) -> Result<(), LocalProtectionError>,
+    ) -> Result<(), LocalProtectionError> = DatabaseKey::with_sqlcipher_key_statement;
 }
 
 /// `pigeon_crypto::clock::Clock` is a re-export, so its signature lives in
@@ -134,4 +200,13 @@ fn the_public_limits_have_the_documented_values() {
     // Spec section 1 "Seed confirmation": 16 display groups of 4 characters.
     assert_eq!(GROUP_COUNT, 16);
     assert_eq!(GROUP_LEN, 4);
+    // ADR 0002 section 2.5: unlock budget 250 to 3000 ms, default 1000 ms.
+    assert_eq!(UnlockBudget::MIN, Duration::from_millis(250));
+    assert_eq!(UnlockBudget::MAX, Duration::from_millis(3000));
+    assert_eq!(UnlockBudget::DEFAULT.get(), Duration::from_millis(1000));
+    // The longest wrap: 4-byte preamble, 30-byte KDF header, 12-byte nonce,
+    // 32-byte sealed root key and 16-byte tag.
+    assert_eq!(WrappedRootKey::MAX_LEN, 94);
+    // version, 12-byte nonce, 32-byte sealed database key, 16-byte tag.
+    assert_eq!(WrappedDatabaseKey::LEN, 61);
 }

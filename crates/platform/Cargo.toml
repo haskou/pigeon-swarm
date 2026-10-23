@@ -29,3 +29,7 @@ rustix = { workspace = true }
 # `Date.now()` there (ADR 0004 section 4).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
+
+# Temporary cgroup v2 trees for the memory-probe tests (PS-021).
+[dev-dependencies]
+tempfile = { workspace = true }

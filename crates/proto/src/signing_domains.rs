@@ -97,6 +97,19 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
         b"pigeon.factor.windows-tpm-rsa.input.v1",
         Kind::HardwareInput,
     ),
+    (b"pigeon.store.sqlcipher.v1", Kind::AeadAssociatedData),
+    // [A10] The hedged-randomness infos of ADR 0013 section 3.3 (card PS-234).
+    (b"pigeon.random.root-key.v1", Kind::HkdfInfo),
+    (b"pigeon.random.hedge-key.v1", Kind::HkdfInfo),
+    (b"pigeon.random.wrap-salt.v1", Kind::HkdfInfo),
+    (b"pigeon.random.wrap-nonce.v1", Kind::HkdfInfo),
+    (b"pigeon.random.database-key.v1", Kind::HkdfInfo),
+    (b"pigeon.random.database-key-nonce.v1", Kind::HkdfInfo),
+    (b"pigeon.random.device-auth-key.v1", Kind::HkdfInfo),
+    (b"pigeon.random.mailbox-id.v1", Kind::HkdfInfo),
+    (b"pigeon.random.node-hedge-key.v1", Kind::HkdfInfo),
+    (b"pigeon.random.os-keychain-value.v1", Kind::HkdfInfo),
+    (b"pigeon.random.challenge-nonce.v1", Kind::HkdfInfo),
 ];
 
 /// Registered strings that the design fixes (spec §3.6.4, ADR 0001 §2.3 [A5],
@@ -113,7 +126,18 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.profile.v1",
     "pigeon.governance-op.v1",
     "pigeon.mls-binding.v1",
-    "pigeon.unlock.nopw.v1",
+    // [A10] ADR 0013: PS-235 (the first six), then PS-238, PS-239, PS-240 and PS-211.
+    "pigeon.random.root-key.v1",
+    "pigeon.random.hedge-key.v1",
+    "pigeon.random.wrap-salt.v1",
+    "pigeon.random.wrap-nonce.v1",
+    "pigeon.random.database-key.v1",
+    "pigeon.random.database-key-nonce.v1",
+    "pigeon.random.device-auth-key.v1",
+    "pigeon.random.mailbox-id.v1",
+    "pigeon.random.node-hedge-key.v1",
+    "pigeon.random.os-keychain-value.v1",
+    "pigeon.random.challenge-nonce.v1",
 ];
 
 /// The first byte of every serialized libsignal public key the identity key
@@ -155,6 +179,9 @@ enum Kind {
     HashToCurveDst,
     /// [A7] Fixed message a hardware key MACs or signs (ADR 0008 §2.8).
     HardwareInput,
+    /// [A9] Purpose string at the start of an AEAD's associated data (PS-021:
+    /// the database key wrapped under the root key).
+    AeadAssociatedData,
 }
 
 impl Kind {
@@ -166,6 +193,7 @@ impl Kind {
             "signing domain (identity key)" => Some(Self::IdentitySigningDomain),
             "hash-to-curve DST" => Some(Self::HashToCurveDst),
             "hardware input" => Some(Self::HardwareInput),
+            "AEAD associated data" => Some(Self::AeadAssociatedData),
             _ => None,
         }
     }
@@ -289,7 +317,7 @@ fn follows_the_form_of_its_kind(string: &[u8], kind: Kind) -> bool {
         Kind::SigningDomain | Kind::IdentitySigningDomain | Kind::HashPrefix => {
             follows_the_label_form(string)
         }
-        Kind::HkdfInfo | Kind::HashToCurveDst | Kind::HardwareInput => {
+        Kind::HkdfInfo | Kind::HashToCurveDst | Kind::HardwareInput | Kind::AeadAssociatedData => {
             follows_the_segmented_label_form(string)
         }
     }
@@ -560,7 +588,12 @@ mod tests {
                 kind
             ));
         }
-        for kind in [Kind::HkdfInfo, Kind::HashToCurveDst, Kind::HardwareInput] {
+        for kind in [
+            Kind::HkdfInfo,
+            Kind::HashToCurveDst,
+            Kind::HardwareInput,
+            Kind::AeadAssociatedData,
+        ] {
             assert!(follows_the_form_of_its_kind(b"pigeon.mailbox.get.v1", kind));
         }
     }

@@ -78,9 +78,10 @@ zeroize = "1.9.1"
 # `hmac` is a direct dependency only to switch on its `zeroize` feature for
 # `hkdf`'s inner state (rule 10); `async-trait` implements libsignal's
 # `#[async_trait(?Send)]` store traits.
-# ADR 0002 section 2.2: RustCrypto `argon2`, exact version, `zeroize` only. The
-# KDF card adds the product dependency; until then `pigeon-crypto` names it
-# under the `lint-negative-controls` feature only (PS-098).
+# ADR 0002 section 2.1: RustCrypto `argon2`, exact version, `zeroize` only. A
+# normal dependency of `pigeon-crypto` since PS-021 (the `kdf` module); its
+# `alloc` and `simple` features are switched on only by the crate's
+# `lint-negative-controls` feature (PS-098).
 argon2 = { version = "=0.5.3", default-features = false, features = ["zeroize"] }
 async-trait = "0.1.92"
 hkdf = "0.13.0"
@@ -90,10 +91,16 @@ hmac = { version = "0.13.0", features = ["zeroize"] }
 libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
 rand09 = { package = "rand", version = "0.9.4" }
+# Spec section 3.3: AES-256-GCM of the root-key wrap, through libsignal's own
+# implementation (same pinned commit as `libsignal-protocol`, which already
+# depends on it), so no new AEAD crate enters the graph (PS-021).
+signal-crypto = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
 sha2 = { version = "0.11.1", features = ["zeroize"] }
 # ADR 0001 section 2.7 rules 4 and 9: `ConstantTimeEq` for the seed confirmation
 # (section 2.5), never `==` on secret bytes.
 subtle = "2.6.1"
+# ADR 0002 section 2.1: NFKC of the local password (Unicode 17.0.0), exact pin.
+unicode-normalization = { version = "=0.1.25", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 # `crypto` may relax this later only through an ADR.
@@ -110,3 +117,12 @@ pedantic = { level = "warn", priority = -1 }
 # `clippy.toml` repeat those two keys because clippy reads one file only.
 unwrap_used = "deny"
 expect_used = "deny"
+
+# Argon2 at 256 MiB to 1 GiB takes minutes unoptimized; the KDF tests (ADR 0002
+# section 2.9 vectors, PS-021) run it in the dev profile, so the two crates of
+# the hash are optimized there too. Behaviour is identical; only speed changes.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

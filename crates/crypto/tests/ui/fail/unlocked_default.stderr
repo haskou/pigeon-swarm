@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `Unlocked` in the current scope
+ --> tests/ui/fail/unlocked_default.rs:6:19
+  |
+6 |         Unlocked::default()
+  |                   ^^^^^^^ associated function or constant not found in `Unlocked`

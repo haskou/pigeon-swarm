@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&RootKey`
+ --> tests/ui/fail/root_key_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &RootKey
+  |         |
+  |         &RootKey
+  |
+note: `RootKey` does not implement `PartialEq`
+ --> src/local_protection.rs
+  |
+  | pub struct RootKey(Secret<[u8; ROOT_KEY_LEN]>);
+  | ^^^^^^^^^^^^^^^^^^ `RootKey` is defined in another crate

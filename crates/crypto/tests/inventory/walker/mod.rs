@@ -193,7 +193,22 @@ impl Walker {
         match item {
             Item::Mod(module) => {
                 if test_only(&module.attrs, "a module")? {
-                    return Ok(()); // not compiled into the shipped crate
+                    // Not compiled into the shipped crate: its file (if it is
+                    // not inline) is reached but not read, so it is no orphan.
+                    // A test-only module may not declare file modules of its
+                    // own: those files stay unreached and fail loudly.
+                    if module.content.is_none() {
+                        let name = module.ident.unraw().to_string();
+                        for candidate in [
+                            dir.join(format!("{name}.rs")),
+                            dir.join(&name).join("mod.rs"),
+                        ] {
+                            if candidate.is_file() {
+                                self.visited.insert(candidate);
+                            }
+                        }
+                    }
+                    return Ok(());
                 }
                 if let Some(attribute) = module.attrs.iter().find(|a| a.path().is_ident("path")) {
                     return Err(format!(

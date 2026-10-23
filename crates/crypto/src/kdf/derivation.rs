@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `pw_key`: the mandatory derivation sequence of ADR 0002 section 2.4.
+//!
+//! 1. the header is validated (a [`KdfHeader`] value is always inside the
+//!    window, its constructors check it);
+//! 2. advisory free-RAM check with [`RamPolicy::Checked`], without allocating;
+//! 3. the matrix is allocated here, fallibly (`try_reserve_exact`), and every
+//!    page is touched (`resize`) before hashing, inside `Zeroizing`;
+//! 4. `Argon2::hash_password_into_with_memory`, the only permitted entry point;
+//! 5. the matrix is wiped and freed when it drops at the end of the function;
+//! 6. `pw_key` leaves only as `Zeroizing<[u8; 32]>`.
+
+// `Argon2` and `Params` are named by full path inside `argon2id` only: a `use`
+// of a disallowed type is itself a lint hit, outside the function's `expect`.
+use argon2::{Algorithm, Block, Version};
+use pigeon_platform::memory::MemInfo;
+use zeroize::Zeroizing;
+
+use super::header::{KdfHeader, LANES, PASSES};
+use super::{BYTES_PER_KIB, RamPolicy};
+use crate::error::KdfError;
+use crate::password::Password;
+
+/// Length of `pw_key` (ADR 0002 section 2.1).
+pub(crate) const PW_KEY_LEN: usize = 32;
+
+/// Free RAM required beyond the matrix before an unlock derivation (ADR 0002
+/// section 2.4 step 2): 256 MiB.
+pub(crate) const UNLOCK_HEADROOM_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Derives `pw_key` from `password` with the parameters of `header`.
+///
+/// `memory` is the reading of the platform `MemoryProbe`; `None` (unknown)
+/// skips the advisory check, as section 2.4 step 2 says.
+///
+/// # Errors
+///
+/// [`KdfError::NotEnoughMemory`] (advisory, retryable, nothing allocated),
+/// [`KdfError::AllocFailed`] (retryable) or [`KdfError::Argon2`].
+pub(crate) fn pw_key(
+    password: &Password,
+    header: &KdfHeader,
+    memory: Option<MemInfo>,
+    policy: RamPolicy,
+) -> Result<Zeroizing<[u8; PW_KEY_LEN]>, KdfError> {
+    check_free_memory(header.memory_kib(), memory, policy)?;
+    argon2id(password.as_bytes(), header.salt(), header.memory_kib())
+}
+
+/// Step 2: the advisory check. `Proceed` and an unknown reading pass.
+fn check_free_memory(
+    memory_kib: u32,
+    memory: Option<MemInfo>,
+    policy: RamPolicy,
+) -> Result<(), KdfError> {
+    let (RamPolicy::Checked, Some(reading)) = (policy, memory) else {
+        return Ok(());
+    };
+    let needed = u64::from(memory_kib) * BYTES_PER_KIB + UNLOCK_HEADROOM_BYTES;
+    if reading.available < needed {
+        return Err(KdfError::NotEnoughMemory {
+            needed,
+            available: reading.available,
+        });
+    }
+    Ok(())
+}
+
+/// Steps 3 to 6 with `t` = 3, `p` = 4 and any `memory_kib` that Argon2
+/// accepts. Only [`pw_key`] calls it with a validated header; the tests also
+/// call it at 1 MiB for the fast vectors of section 2.9.
+#[expect(
+    clippy::disallowed_types,
+    reason = "ADR 0002 section 2.4: the kdf module is the one place that builds \
+              `Params` and `Argon2`, from the validated header only"
+)]
+pub(super) fn argon2id(
+    password: &[u8],
+    salt: &[u8],
+    memory_kib: u32,
+) -> Result<Zeroizing<[u8; PW_KEY_LEN]>, KdfError> {
+    let params = argon2::Params::new(memory_kib, PASSES, LANES, Some(PW_KEY_LEN))
+        .map_err(|_| KdfError::Argon2)?;
+    let mut matrix = allocate_matrix(params.block_count())?;
+    let hasher = argon2::Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    let mut pw_key = Zeroizing::new([0_u8; PW_KEY_LEN]);
+    hasher
+        .hash_password_into_with_memory(password, salt, &mut pw_key[..], &mut matrix[..])
+        .map_err(|_| KdfError::Argon2)?;
+    Ok(pw_key)
+}
+
+/// Step 3: `blocks` blocks of 1 KiB, reserved fallibly and touched page by
+/// page, never `vec![...; n]` (which aborts the process when the allocator
+/// refuses). The vector's capacity is exactly `blocks`, so there is no spare
+/// region that `Zeroizing` would have to reach.
+pub(super) fn allocate_matrix(blocks: usize) -> Result<Zeroizing<Vec<Block>>, KdfError> {
+    let mut matrix: Vec<Block> = Vec::new();
+    matrix
+        .try_reserve_exact(blocks)
+        .map_err(|_| KdfError::AllocFailed)?;
+    matrix.resize(blocks, Block::default());
+    Ok(Zeroizing::new(matrix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zeroize::Zeroize;
+
+    fn reading(available_mib: u64) -> MemInfo {
+        MemInfo {
+            available: available_mib * 1024 * 1024,
+            total: 16 * 1024 * 1024 * 1024,
+        }
+    }
+
+    /// ADR 0002 section 2.4 step 2, test
+    /// `derive_rejects_bad_header_before_allocating_and_checks_ram`: the RAM
+    /// part (bad headers cannot reach here, `KdfHeader` validates on decode).
+    #[test]
+    fn the_ram_check_refuses_below_matrix_plus_headroom_without_allocating() {
+        // 256 MiB matrix + 256 MiB headroom = 512 MiB.
+        assert_eq!(
+            check_free_memory(262_144, Some(reading(511)), RamPolicy::Checked),
+            Err(KdfError::NotEnoughMemory {
+                needed: 512 * 1024 * 1024,
+                available: 511 * 1024 * 1024,
+            })
+        );
+        assert_eq!(
+            check_free_memory(262_144, Some(reading(512)), RamPolicy::Checked),
+            Ok(())
+        );
+        // 1 GiB header: 1280 MiB needed.
+        assert!(check_free_memory(1_048_576, Some(reading(1279)), RamPolicy::Checked).is_err());
+    }
+
+    /// Section 2.4, test `unlock_headroom_is_advisory_with_retry_path`.
+    #[test]
+    fn the_ram_check_is_advisory_retryable_and_skipped_by_proceed_or_unknown() {
+        let refused = check_free_memory(262_144, Some(reading(100)), RamPolicy::Checked)
+            .expect_err("100 MiB is too little");
+        assert!(refused.is_retryable());
+        assert_eq!(
+            check_free_memory(262_144, Some(reading(100)), RamPolicy::Proceed),
+            Ok(())
+        );
+        assert_eq!(check_free_memory(262_144, None, RamPolicy::Checked), Ok(()));
+        assert!(KdfError::AllocFailed.is_retryable());
+        assert!(!KdfError::Argon2.is_retryable());
+    }
+
+    /// A refused reservation is an error, not an abort (section 1, `try_reserve_exact`).
+    #[test]
+    fn an_impossible_matrix_is_alloc_failed_not_an_abort() {
+        assert_eq!(
+            allocate_matrix(usize::MAX).map(|_| ()),
+            Err(KdfError::AllocFailed)
+        );
+    }
+
+    /// Section 2.4 step 5, the safe part of `own_buffer_matches_one_shot_and_is_wiped`:
+    /// the matrix has no spare capacity, its type is `Zeroizing<Vec<Block>>`,
+    /// and zeroizing a used block leaves only zero words. (Reading freed memory
+    /// would need `unsafe`, which this crate forbids; the one-shot comparison is
+    /// replaced by the external vectors of section 2.9, see `vectors`.)
+    #[test]
+    fn the_matrix_is_exactly_sized_and_its_blocks_wipe_to_zero() {
+        let matrix: Zeroizing<Vec<Block>> = allocate_matrix(64).expect("64 KiB");
+        assert_eq!(matrix.len(), 64);
+        assert_eq!(
+            matrix.capacity(),
+            64,
+            "no spare region outside the elements"
+        );
+
+        let mut used = Block::default();
+        used.as_mut().iter_mut().for_each(|word| *word = u64::MAX);
+        assert!(used.as_ref().iter().all(|word| *word == u64::MAX));
+        used.zeroize();
+        assert!(used.as_ref().iter().all(|word| *word == 0));
+    }
+}

@@ -9,10 +9,12 @@
 #
 # Every entry has a negative control in `examples/` (feature
 # `lint-negative-controls`), run by `tests/clippy_disallowed.rs`: it fails if an
-# entry stops firing and if an entry has no control. The `argon2` entries keep
-# `allow-invalid` until the KDF card makes `argon2` a normal dependency: while
-# the crate does not link it, clippy cannot resolve the paths and would warn.
-# That card removes the key, so a misspelled path becomes a CI failure.
+# entry stops firing and if an entry has no control. No entry carries
+# `allow-invalid`: `argon2` is a normal dependency since PS-021, so every path
+# resolves, and a misspelled or unreachable path makes clippy warn, which the
+# same test turns into a failure. `tests/clippy_disallowed.rs` also fails if an
+# `argon2`/`password_hash` entry gets `allow-invalid` back while `argon2` is a
+# normal dependency (PS-098 security review).
 
 # `std::time::SystemTime::now` panics on `wasm32-unknown-unknown`, and
 # libsignal's `KyberPreKeyRecord::generate` calls it internally. This crate
@@ -27,11 +29,11 @@
 disallowed-methods = [
   { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; take the time from an injected `Clock` (spike S1)" },
   { path = "libsignal_protocol::KyberPreKeyRecord::generate", reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; use KyberPreKeyRecord::new with a Clock timestamp (spike S1)" },
-  { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use kdf::pw_key (ADR 0002)", allow-invalid = true },
-  { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by kdf::pw_key through hash_password_into_with_memory (ADR 0002 section 2.4)", allow-invalid = true },
-  { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)", allow-invalid = true },
-  { path = "password_hash::PasswordHasher::hash_password_customized", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)", allow-invalid = true },
-  { path = "password_hash::PasswordVerifier::verify_password", reason = "blanket impl over PasswordHasher: re-derives with an unwiped matrix and parses an untrusted PHC string; use kdf::pw_key (ADR 0002)", allow-invalid = true },
+  { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use kdf::pw_key (ADR 0002)" },
+  { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by kdf::pw_key through hash_password_into_with_memory (ADR 0002 section 2.4)" },
+  { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
+  { path = "password_hash::PasswordHasher::hash_password_customized", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
+  { path = "password_hash::PasswordVerifier::verify_password", reason = "blanket impl over PasswordHasher: re-derives with an unwiped matrix and parses an untrusted PHC string; use kdf::pw_key (ADR 0002)" },
 ]
 
 # `Argon2::default()` and `Params::default()` are trait-impl methods that clippy
@@ -42,9 +44,9 @@ disallowed-methods = [
 # `ParamsBuilder::new().build()` and any other way to get a hasher with silent
 # parameters.
 disallowed-types = [
-  { path = "argon2::Argon2", reason = "construct Argon2 only inside kdf::pw_key from the validated header; Argon2::default() is 19 MiB, t=2, p=1 (ADR 0002)", allow-invalid = true },
-  { path = "argon2::Params", reason = "construct Params only inside kdf::pw_key from the validated header; Params::default() is 19 MiB, t=2, p=1 (ADR 0002)", allow-invalid = true },
-  { path = "argon2::ParamsBuilder", reason = "its build() falls back to library defaults; use kdf::pw_key (ADR 0002)", allow-invalid = true },
+  { path = "argon2::Argon2", reason = "construct Argon2 only inside kdf::pw_key from the validated header; Argon2::default() is 19 MiB, t=2, p=1 (ADR 0002)" },
+  { path = "argon2::Params", reason = "construct Params only inside kdf::pw_key from the validated header; Params::default() is 19 MiB, t=2, p=1 (ADR 0002)" },
+  { path = "argon2::ParamsBuilder", reason = "its build() falls back to library defaults; use kdf::pw_key (ADR 0002)" },
 ]
 
 # Test code may unwrap and expect (PS-111); this file shadows the root

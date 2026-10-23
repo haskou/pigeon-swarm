@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0001 — Seed format and identity derivation
 
-- Status: **Accepted** (card PS-066 Done; amended in place by card PS-079, see section 9 "Amendments"; amended text is marked `[A1]` (first pass) and `[A2]` (rework after security-lead review SL-PS079); and by card PS-112 (decision SL-PS112, applied by PS-136), marked `[A3]` (rule 9 only); and by card PS-131 (SL-PS131), marked `[A4]` (registry of `pigeon.` strings and signing domains, 2.3 only); and by card PS-156, marked `[A5]` (identity-key signing domains and username hash prefixes in the same registry, 2.3 only); and by card PS-090, marked `[A6]` (the identity-key domains of ADR 0011 in the same registry, 2.3 only); and by card PS-093, marked `[A7]` (the local-protection strings of ADR 0002 and ADR 0008 in the same registry, 2.3 only))
+- Status: **Accepted** (card PS-066 Done; amended in place by card PS-079, see section 9 "Amendments"; amended text is marked `[A1]` (first pass) and `[A2]` (rework after security-lead review SL-PS079); and by card PS-112 (decision SL-PS112, applied by PS-136), marked `[A3]` (rule 9 only); and by card PS-131 (SL-PS131), marked `[A4]` (registry of `pigeon.` strings and signing domains, 2.3 only); and by card PS-156, marked `[A5]` (identity-key signing domains and username hash prefixes in the same registry, 2.3 only); and by card PS-090, marked `[A6]` (the identity-key domains of ADR 0011 in the same registry, 2.3 only); and by card PS-093, marked `[A7]` (the local-protection strings of ADR 0002 and ADR 0008 in the same registry, 2.3 only); and by card PS-021, marked `[A9]` (the database-key AAD string and the kind "AEAD associated data", 2.3 only); and by card PS-234, marked `[A10]` (the hedged-randomness HKDF infos of ADR 0013 in the same registry, 2.3 only))
 - Date: 2026-10-22 (amended 2026-10-22)
 - Author: CE-PS066, amended by CE-PS079 and CE-PS079-r2 (crypto-engineer) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §3.1, §3.2, §3.4, §3.5, §4.4
@@ -189,9 +189,10 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.profile.v1` | 17 | signing domain (identity key) | `XEdDSA` signature by the account identity key | not yet in code (PS-160, `pigeon-proto`) | `Profile`: `"pigeon.profile.v1" \|\| canonical record bytes` (spec §3.1; encoding fixed by PS-020; ADR 0011 §2.2) |
 | `pigeon.governance-op.v1` | 23 | signing domain (identity key) | `XEdDSA` signature by an administrator's identity key | not yet in code (PS-042, `pigeon-proto`) | Governance-log operation: `"pigeon.governance-op.v1" \|\| u8 operation kind \|\| canonical operation bytes` (spec §4.6; ADR 0011 §2.2) |
 | `pigeon.mls-binding.v1` | 21 | signing domain (identity key) | `XEdDSA` signature by the account identity key | not yet in code (the MLS binding card, phase 3, `pigeon-proto`) | MLS binding certificate: `"pigeon.mls-binding.v1" \|\| 0x00 \|\| the 88 certificate bytes before the signature` (ADR 0006 §2.4; ADR 0011 §2.2) |
-| `pigeon.unlock.v1` | 16 | HKDF info | HKDF of `pw_key ‖ factor` | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Wrap key of the root key, password and factor (ADR 0002 §2.6) |
-| `pigeon.unlock.nopw.v1` | 21 | HKDF info | HKDF of the factor, per-wrap salt | not yet in code (PS-021) | Wrap key without password, T0 and desktop only (ADR 0002 §2.6, ADR 0008 §2.9) |
-| `pigeon.unlock.pwonly.v1` | 23 | HKDF info | HKDF of `pw_key` | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Wrap key of the T2 tier, password only (ADR 0008 §2.9) |
+| `pigeon.unlock.v1` | 16 | HKDF info | HKDF of `pw_key ‖ factor` | `crates/crypto/src/kdf/combine.rs`, `LABEL_UNLOCK` | Wrap key of the root key, password and factor (ADR 0002 §2.6) |
+| `pigeon.unlock.nopw.v1` | 21 | HKDF info | HKDF of the factor, per-wrap salt | `crates/crypto/src/kdf/combine.rs`, `LABEL_UNLOCK_NO_PASSWORD` | Wrap key without password, T0 and desktop only (ADR 0002 §2.6, ADR 0008 §2.9) |
+| `pigeon.unlock.pwonly.v1` | 23 | HKDF info | HKDF of `pw_key` | `crates/crypto/src/kdf/combine.rs`, `LABEL_UNLOCK_PASSWORD_ONLY` | Wrap key of the T2 tier, password only (ADR 0008 §2.9) |
+| `pigeon.store.sqlcipher.v1` | 25 | AEAD associated data | AES-256-GCM of the database key under the root key | `crates/crypto/src/local_protection/database_key.rs`, `DATABASE_KEY_AAD` | **[A9]** First part of the AAD of the wrapped `SQLCipher` key (spec §3.3 "it wraps the key of the SQLCipher database"; PS-021) |
 | `pigeon.factor.macos-se.v1` | 25 | HKDF info | HKDF of the raw Secure Enclave ECDH output | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Factor of kind `macos-se` (ADR 0008 §2.8) |
 | `pigeon.factor.windows-tpm.v1` | 28 | HKDF info | HKDF of the raw TPM ECDH output | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Factor of kind `windows-tpm` (ADR 0008 §2.8) |
 | `pigeon.factor.windows-tpm-rsa.v1` | 32 | HKDF info | HKDF of the raw TPM RSA signature | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Factor of kind `windows-tpm-rsa` (ADR 0008 §2.8) |
@@ -201,6 +202,17 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.factor.windows-tpm.peer.v1` | 33 | hash-to-curve DST | RFC 9380 `hash_to_curve`, `P256_XMD:SHA-256_SSWU_RO_`, empty message | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Peer point of the `windows-tpm` ECDH (ADR 0008 §2.8) |
 | `pigeon.factor.linux-tpm.input.v1` | 32 | hardware input | `TPM2_HMAC` by the TPM-resident key | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Fixed HMAC message of kind `linux-tpm` (ADR 0008 §2.8) |
 | `pigeon.factor.windows-tpm-rsa.input.v1` | 38 | hardware input | RSA PKCS#1 v1.5 signature of its SHA-256 by the TPM key | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Fixed signed message of kind `windows-tpm-rsa` (ADR 0008 §2.8) |
+| `pigeon.random.root-key.v1` | 25 | HKDF info | Hedged derivation (ADR 0013 §3.2): HKDF, salt = OS bytes, IKM = seed | not yet in code (PS-235) | **[A10]** Root key when a seed is in memory (ADR 0013 §3.3 row 3) |
+| `pigeon.random.hedge-key.v1` | 26 | HKDF info | HKDF of the root key, no salt | not yet in code (PS-235) | **[A10]** Client hedge key `HK` (ADR 0013 §3.2, row 4) |
+| `pigeon.random.wrap-salt.v1` | 26 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-235) | **[A10]** Argon2 salt or no-password HKDF salt of a root-key wrap (ADR 0013 row 5) |
+| `pigeon.random.wrap-nonce.v1` | 27 | HKDF info | Hedged derivation, IKM = `HK` ‖ root key | not yet in code (PS-235) | **[A10]** AES-GCM nonce of a root-key wrap (ADR 0013 row 6) |
+| `pigeon.random.database-key.v1` | 29 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-235) | **[A10]** `SQLCipher` database key (ADR 0013 row 7) |
+| `pigeon.random.database-key-nonce.v1` | 35 | HKDF info | Hedged derivation, IKM = `HK` ‖ database key | not yet in code (PS-235) | **[A10]** AES-GCM nonce of the wrapped database key (ADR 0013 row 8) |
+| `pigeon.random.device-auth-key.v1` | 32 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-238, ADR 0013) | **[A10]** Device auth key (ADR 0013 row 9) |
+| `pigeon.random.mailbox-id.v1` | 27 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-239, ADR 0013) | **[A10]** Mailbox id (ADR 0013 row 10) |
+| `pigeon.random.node-hedge-key.v1` | 31 | HKDF info | HKDF of the node's persistent secret, no salt | not yet in code (PS-240, ADR 0013, after PS-103) | **[A10]** Node hedge key `NHK` (ADR 0013 row 11) |
+| `pigeon.random.os-keychain-value.v1` | 34 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-211, ADR 0013) | **[A10]** T1 `os-keychain` factor value (ADR 0013 row 20; ADR 0008 §2.8 row `0x10`) |
+| `pigeon.random.challenge-nonce.v1` | 32 | HKDF info | Hedged derivation, IKM = `NHK` | not yet in code (PS-240, ADR 0013, after PS-103) | **[A10]** Read and register challenge nonce (ADR 0013 row 12) |
 <!-- pigeon-string-registry:end -->
 
 Rules for signing domains of the device auth key:
@@ -1148,3 +1160,23 @@ changes. The new public items are a review point for security-lead with the card
 | `creation::begin(rng)` would let a caller pass any generator, and a public rng type | `begin()` takes no rng and uses `OsRng.unwrap_err()` inside (as ADR 2.6 names); it returns `Result` so an upstream format change fails loudly (`Internal`) instead of making a non-canonical seed | 2.5 table |
 | "`fn expose_` appears exactly once" was false as written: the crate-private `Secret::expose_mut` (PS-017) also matched | Renamed `Secret::fill_in_place`; the source test `expose_for_display_is_the_only_expose_function` pins exactly one `fn expose_` (in `creation.rs`); `seed_generate_is_called_only_by_creation_begin` and `raw_seed_access_is_used_only_by_the_creation_flow` pin the other two rules | 2.5 |
 | Test `generate_into_zeroizing_buffer_without_heap_string` (2.6) cannot use a counting global allocator: that needs `unsafe`, which the workspace forbids | The test checks that the pool's text lands in the caller's zeroizing heap block through the `fmt::Write` sink (same address, 64 alphabet bytes); the generation function names no heap type | 2.6 (unchanged text); `crates/crypto/src/seed/generation.rs` |
+
+### 2026-10-23 — A9 (card PS-021, CE-PS021; producer decision D2 on PS-021)
+
+Changes are marked `[A9]` in the text (2.3 [A4] subsection only). No existing label, prefix, signed message or
+vector changes.
+
+| Point | Resolution | Where |
+|---|---|---|
+| Spec §3.3: the root key "wraps the key of the SQLCipher database"; the wrap needs a purpose string in its AAD | One row `pigeon.store.sqlcipher.v1`, new kind "AEAD associated data" (a purpose string at the start of an AEAD's associated data; segmented form allowed like HKDF infos, it is never a prefix of signed data) | 2.3 [A4], [A9]; `crates/proto/src/signing_domains.rs` |
+| The unlock infos were "vector tests only" or "not yet in code" | Now defined in `crates/crypto/src/kdf/combine.rs`; `pigeon.unlock.nopw.v1` leaves `DESIGNED_NOT_YET_IN_CODE` | 2.3 [A4] |
+
+### 2026-10-23 — A10 (card PS-234, SL-PS234 of security-lead)
+
+Changes are marked `[A10]` in the text (2.3 [A4] subsection only). No existing label, prefix, signed message or
+vector changes, and rule 9 [A3] is unchanged; ADR 0013 refines it (draw path, hedging, failure, health check).
+
+| Point | Resolution | Where |
+|---|---|---|
+| ADR 0013 §3.2 hedges every Pigeon-derived salt, nonce and key with HKDF over OS bytes and a device secret; each value needs its own `info` | Eleven rows of kind "HKDF info", `pigeon.random.<purpose>.v1`: `root-key`, `hedge-key`, `wrap-salt`, `wrap-nonce`, `database-key`, `database-key-nonce`, `device-auth-key`, `mailbox-id`, `node-hedge-key`, `os-keychain-value`, `challenge-nonce`. All are designed, not yet in code: they are in `OTHER_PIGEON_STRINGS` and `DESIGNED_NOT_YET_IN_CODE`; PS-235, PS-211 and the ADR 0013 follow-up cards PS-238 to PS-240 take them off the second list when they define them | 2.3 [A4], [A10]; `crates/proto/src/signing_domains.rs`; ADR 0013 §3.3 |
+| The hedged derivation writes `info = domain ‖ 0x00 ‖ context` | No registered string contains `0x00` (the form check of [A7] already refuses it), so the separator ends the domain unambiguously; prefix-relatedness between these infos is therefore harmless, as for every HKDF info | 2.3 [A4]; ADR 0013 §3.2 |

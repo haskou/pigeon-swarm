@@ -1,0 +1,11 @@
+error[E0277]: the trait bound `RootKey: Hash` is not satisfied
+ --> tests/ui/fail/root_key_hash.rs:7:19
+  |
+7 |     assert_hash::<RootKey>();
+  |                   ^^^^^^^ the trait `Hash` is not implemented for `RootKey`
+  |
+note: required by a bound in `assert_hash`
+ --> tests/ui/fail/root_key_hash.rs:4:19
+  |
+4 | fn assert_hash<T: std::hash::Hash>() {}
+  |                   ^^^^^^^^^^^^^^^ required by this bound in `assert_hash`

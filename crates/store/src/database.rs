@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The `SQLCipher` database and its fixed policy (spec §3.3, ADR 0006 section
+//! 2.3; pragma set decided by the producer on PS-021, decision D1).
+//!
+//! | Pragma | Value | Why |
+//! |---|---|---|
+//! | `key` | `x'<64 hex>'` | raw-key mode: the database key is already a random 256-bit key wrapped under the root key, so no PBKDF2 |
+//! | `cipher_memory_security` | `ON` | `SQLCipher` wipes its own key and page buffers; the bundled build has it off by default (ADR 0006 M4, measured). It is a process-wide setting, so it is switched on once per process on a throwaway in-memory connection and checked again on each connection, **before** the key statement, so the key's own buffers are already wiped (review SL-R-PS021 finding 1) |
+//! | `cipher_log_level` | `NONE` | no `SQLCipher` log output at all (default `WARN`, measured) |
+//! | `secure_delete` | `ON` | deleted rows are overwritten with zeros, so a deleted secret is not left in a free page |
+//! | `journal_mode` | `DELETE` | rollback journal, removed at commit; no WAL, whose old frames keep superseded pages until a checkpoint (ADR 0006 section 2.3) |
+//! | `temp_store` | `MEMORY` | temporary tables and indices never reach a temporary file |
+//!
+//! Order on every open: memory security (proved by a `MemorySecurityOn`
+//! value, which the key step requires), the key, the `cipher_version` check,
+//! the rest of the policy. Every value is set and read back; a value that does not read back
+//! as set fails the open ([`StoreError::PolicyNotApplied`]), and an empty
+//! `cipher_version` (a plain `SQLite`) fails it before any data is written.
+
+use std::fs::OpenOptions;
+use std::path::Path;
+use std::sync::OnceLock;
+
+use pigeon_crypto::local_protection::database_key::DatabaseKey;
+use rusqlite::{Connection, OpenFlags, OptionalExtension as _, ffi};
+use zeroize::Zeroizing;
+
+use crate::error::StoreError;
+
+/// `SQLCipher`'s process-wide memory wiping, applied before any key.
+const MEMORY_SECURITY: (&str, &str, &str) = ("cipher_memory_security", "ON", "1");
+
+/// The policy, in the order it is applied after the key. `(pragma, value set,
+/// value read back)`.
+const POLICY: &[(&str, &str, &str)] = &[
+    ("cipher_log_level", "NONE", "NONE"),
+    ("secure_delete", "ON", "1"),
+    ("journal_mode", "DELETE", "delete"),
+    ("temp_store", "MEMORY", "2"),
+];
+
+/// The table of every record (one name, one value).
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS records (name TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID;";
+
+/// An open, keyed `SQLCipher` database with the policy applied.
+pub struct Database {
+    connection: Connection,
+}
+
+impl Database {
+    /// Creates the database file of a new profile.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::DatabaseFile`] when the file already exists, and the
+    /// errors of [`Database::open`]; after such an error the new, empty file
+    /// is removed again.
+    pub fn create(path: &Path, key: &DatabaseKey) -> Result<Self, StoreError> {
+        // Exclusive create (`O_EXCL`), not check-then-act: a second creator
+        // fails here instead of keying someone else's file. An empty file is
+        // an empty database for SQLite.
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::AlreadyExists => StoreError::DatabaseFile,
+                _ => StoreError::from(error),
+            })?;
+        Self::connect(path, key, OpenFlags::SQLITE_OPEN_READ_WRITE).inspect_err(|_| {
+            // The file is the one created just above and holds no data yet:
+            // remove it so that a retry of the creation can work. Its own
+            // removal error must not hide the open error.
+            let _ = std::fs::remove_file(path);
+        })
+    }
+
+    /// Opens the database of an existing profile.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::DatabaseFile`] when the file is missing,
+    /// [`StoreError::WrongDatabaseKey`], [`StoreError::NotSqlcipher`],
+    /// [`StoreError::PolicyNotApplied`] or [`StoreError::Sqlite`].
+    pub fn open(path: &Path, key: &DatabaseKey) -> Result<Self, StoreError> {
+        if !path.is_file() {
+            return Err(StoreError::DatabaseFile);
+        }
+        Self::connect(path, key, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    }
+
+    fn connect(path: &Path, key: &DatabaseKey, flags: OpenFlags) -> Result<Self, StoreError> {
+        let memory_security = enable_memory_security()?;
+        let connection =
+            Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        let keyed = check_memory_security(&connection)
+            .and_then(|()| apply_key(&connection, key, memory_security))
+            .and_then(|()| check_sqlcipher(&connection))
+            .and_then(|()| apply_policy(&connection))
+            // Creating the schema reads page 1 at the latest: a wrong key fails
+            // here if no pragma above touched the file.
+            .and_then(|()| connection.execute_batch(SCHEMA).map_err(StoreError::from));
+        match keyed {
+            Ok(()) => Ok(Self { connection }),
+            // SQLCipher reports a page that does not decrypt as "not a database".
+            Err(StoreError::Sqlite(ffi::SQLITE_NOTADB)) => Err(StoreError::WrongDatabaseKey),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Stores `value` under `name`, replacing an older value.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`].
+    pub fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
+        self.connection.execute(
+            "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+            (name, value),
+        )?;
+        Ok(())
+    }
+
+    /// The value under `name`, in a zeroizing buffer (records may be secrets).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`].
+    pub fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
+        let value = self
+            .connection
+            .query_row("SELECT value FROM records WHERE name = ?1", [name], |row| {
+                row.get::<_, Vec<u8>>(0)
+            })
+            .optional()?;
+        Ok(value.map(Zeroizing::new))
+    }
+
+    /// Removes the value under `name` (overwritten with zeros on disk by
+    /// `secure_delete`).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`].
+    pub fn delete(&self, name: &str) -> Result<(), StoreError> {
+        self.connection
+            .execute("DELETE FROM records WHERE name = ?1", [name])?;
+        Ok(())
+    }
+
+    /// The value of `pragma` as text, for the policy checks and the tests.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`].
+    pub fn pragma(&self, pragma: &'static str) -> Result<String, StoreError> {
+        read_pragma(&self.connection, pragma)
+    }
+}
+
+/// Proof that `SQLCipher`'s process-wide memory security is on; the key step
+/// takes one, so no key reaches `SQLCipher` before it (review SL-R-PS021
+/// finding 1).
+#[derive(Debug, Clone, Copy)]
+struct MemorySecurityOn(());
+
+/// Switches `cipher_memory_security` on once per process, on a throwaway
+/// in-memory connection that never holds a key, and reads it back.
+fn enable_memory_security() -> Result<MemorySecurityOn, StoreError> {
+    static ENABLED: OnceLock<Result<(), StoreError>> = OnceLock::new();
+    let enabled = ENABLED.get_or_init(|| {
+        let throwaway = Connection::open_in_memory()?;
+        set_and_check(&throwaway, MEMORY_SECURITY)
+    });
+    (*enabled).map(|()| MemorySecurityOn(()))
+}
+
+/// The setting is global, so a new connection must already read it as on.
+fn check_memory_security(connection: &Connection) -> Result<(), StoreError> {
+    set_and_check(connection, MEMORY_SECURITY)
+}
+
+/// The key statement; only after memory security is on.
+fn apply_key(
+    connection: &Connection,
+    key: &DatabaseKey,
+    _memory_security: MemorySecurityOn,
+) -> Result<(), StoreError> {
+    key.with_sqlcipher_key_statement(|statement| {
+        connection
+            .execute_batch(statement)
+            .map_err(StoreError::from)
+    })
+}
+
+/// A non-empty `cipher_version`: the linked library is `SQLCipher`. A
+/// failing query is reported as itself, not hidden (code review CR-PS021).
+fn check_sqlcipher(connection: &Connection) -> Result<(), StoreError> {
+    if read_pragma(connection, "cipher_version")?.is_empty() {
+        Err(StoreError::NotSqlcipher)
+    } else {
+        Ok(())
+    }
+}
+
+fn apply_policy(connection: &Connection) -> Result<(), StoreError> {
+    POLICY
+        .iter()
+        .try_for_each(|setting| set_and_check(connection, *setting))
+}
+
+/// Sets one pragma and reads it back. `journal_mode` returns a row and the
+/// others none, so the statement runs as a batch and is read separately.
+fn set_and_check(
+    connection: &Connection,
+    (pragma, value, expected): (&'static str, &str, &str),
+) -> Result<(), StoreError> {
+    connection.execute_batch(&format!("PRAGMA {pragma} = {value};"))?;
+    if read_pragma(connection, pragma)?.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(StoreError::PolicyNotApplied(pragma))
+    }
+}
+
+fn read_pragma(connection: &Connection, pragma: &'static str) -> Result<String, StoreError> {
+    let value = connection
+        .query_row(&format!("PRAGMA {pragma};"), [], |row| {
+            row.get::<_, rusqlite::types::Value>(0)
+        })
+        .optional()?;
+    Ok(match value {
+        Some(rusqlite::types::Value::Text(text)) => text,
+        Some(rusqlite::types::Value::Integer(number)) => number.to_string(),
+        Some(_) | None => String::new(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review SL-R-PS021 finding 1: the process-wide setting is on before any
+    /// key exists: a fresh connection that was never keyed already reads it
+    /// as on. The key step itself cannot run without the `MemorySecurityOn`
+    /// proof (a compile-time order), and `connect` checks it again first.
+    #[test]
+    fn memory_security_is_on_before_any_key_statement() {
+        let proof = enable_memory_security().expect("SQLCipher accepts the setting");
+        let never_keyed = Connection::open_in_memory().expect("in-memory");
+        assert_eq!(
+            read_pragma(&never_keyed, "cipher_memory_security").expect("read"),
+            "1"
+        );
+        let _: fn(&Connection, &DatabaseKey, MemorySecurityOn) -> Result<(), StoreError> =
+            apply_key;
+        let _ = proof;
+    }
+
+    #[test]
+    fn the_memory_security_setting_is_not_part_of_the_after_key_policy() {
+        assert!(
+            POLICY
+                .iter()
+                .all(|(pragma, _, _)| *pragma != MEMORY_SECURITY.0)
+        );
+    }
+}

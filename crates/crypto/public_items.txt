@@ -16,6 +16,16 @@ const creation::GROUP_LEN:usize
 const device_auth::SIGNATURE_LEN:usize
 const fn device::DeviceId::get(self)->u8
 const fn device::DeviceId::new(id:u8)->Result<Self,CryptoError>
+const fn error::KdfError::is_retryable(&self)->bool
+const fn kdf::UnlockBudget::get(self)->Duration
+const fn local_protection::UpgradeGate::new()->Self
+const fn local_protection::WrappedRootKey::factor_kind_id(&self)->u8
+const fn local_protection::database_key::WrappedDatabaseKey::to_bytes(&self)->[u8;Self::LEN]
+const kdf::UnlockBudget::DEFAULT:Self
+const kdf::UnlockBudget::MAX:Duration
+const kdf::UnlockBudget::MIN:Duration
+const local_protection::WrappedRootKey::MAX_LEN:usize
+const local_protection::database_key::WrappedDatabaseKey::LEN:usize
 const session::CIPHERTEXT_OVERHEAD_BYTES:usize
 const session::MAX_CIPHERTEXT_BYTES:usize
 const session::MAX_PLAINTEXT_BYTES:usize
@@ -26,9 +36,18 @@ derive Clone for device_auth::DeviceAuthSignature
 derive Clone for error::AlreadyDisplayed
 derive Clone for error::ConfirmError
 derive Clone for error::CryptoError
+derive Clone for error::HeaderError
 derive Clone for error::IdentityKeyError
+derive Clone for error::KdfError
+derive Clone for error::LocalProtectionError
+derive Clone for error::PasswordError
 derive Clone for error::SeedError
 derive Clone for identity::IdentityPublicKey
+derive Clone for kdf::RamPolicy
+derive Clone for kdf::UnlockBudget
+derive Clone for local_protection::PasswordRule
+derive Clone for local_protection::WrappedRootKey
+derive Clone for local_protection::database_key::WrappedDatabaseKey
 derive Clone for prekeys::PublicBundle
 derive Copy for account::AccountId
 derive Copy for device::DeviceId
@@ -37,9 +56,16 @@ derive Copy for device_auth::DeviceAuthSignature
 derive Copy for error::AlreadyDisplayed
 derive Copy for error::ConfirmError
 derive Copy for error::CryptoError
+derive Copy for error::HeaderError
 derive Copy for error::IdentityKeyError
+derive Copy for error::KdfError
+derive Copy for error::LocalProtectionError
+derive Copy for error::PasswordError
 derive Copy for error::SeedError
 derive Copy for identity::IdentityPublicKey
+derive Copy for kdf::RamPolicy
+derive Copy for kdf::UnlockBudget
+derive Copy for local_protection::PasswordRule
 derive Debug for account::AccountId
 derive Debug for device::DeviceId
 derive Debug for device_auth::DeviceAuthPublicKey
@@ -47,9 +73,19 @@ derive Debug for device_auth::DeviceAuthSignature
 derive Debug for error::AlreadyDisplayed
 derive Debug for error::ConfirmError
 derive Debug for error::CryptoError
+derive Debug for error::HeaderError
 derive Debug for error::IdentityKeyError
+derive Debug for error::KdfError
+derive Debug for error::LocalProtectionError
+derive Debug for error::PasswordError
 derive Debug for error::SeedError
 derive Debug for identity::IdentityPublicKey
+derive Debug for kdf::RamPolicy
+derive Debug for kdf::UnlockBudget
+derive Debug for local_protection::PasswordRule
+derive Debug for local_protection::UpgradeGate
+derive Default for kdf::RamPolicy
+derive Default for local_protection::UpgradeGate
 derive Eq for account::AccountId
 derive Eq for device::DeviceId
 derive Eq for device_auth::DeviceAuthPublicKey
@@ -57,13 +93,26 @@ derive Eq for device_auth::DeviceAuthSignature
 derive Eq for error::AlreadyDisplayed
 derive Eq for error::ConfirmError
 derive Eq for error::CryptoError
+derive Eq for error::HeaderError
 derive Eq for error::IdentityKeyError
+derive Eq for error::KdfError
+derive Eq for error::LocalProtectionError
+derive Eq for error::PasswordError
 derive Eq for error::SeedError
 derive Eq for identity::IdentityPublicKey
+derive Eq for kdf::RamPolicy
+derive Eq for kdf::UnlockBudget
+derive Eq for local_protection::PasswordRule
+derive Eq for local_protection::WrappedRootKey
+derive Eq for local_protection::database_key::WrappedDatabaseKey
 derive Error for error::AlreadyDisplayed
 derive Error for error::ConfirmError
 derive Error for error::CryptoError
+derive Error for error::HeaderError
 derive Error for error::IdentityKeyError
+derive Error for error::KdfError
+derive Error for error::LocalProtectionError
+derive Error for error::PasswordError
 derive Error for error::SeedError
 derive Hash for account::AccountId
 derive Hash for device::DeviceId
@@ -76,13 +125,33 @@ derive PartialEq for device_auth::DeviceAuthSignature
 derive PartialEq for error::AlreadyDisplayed
 derive PartialEq for error::ConfirmError
 derive PartialEq for error::CryptoError
+derive PartialEq for error::HeaderError
 derive PartialEq for error::IdentityKeyError
+derive PartialEq for error::KdfError
+derive PartialEq for error::LocalProtectionError
+derive PartialEq for error::PasswordError
 derive PartialEq for error::SeedError
 derive PartialEq for identity::IdentityPublicKey
+derive PartialEq for kdf::RamPolicy
+derive PartialEq for kdf::UnlockBudget
+derive PartialEq for local_protection::PasswordRule
+derive PartialEq for local_protection::WrappedRootKey
+derive PartialEq for local_protection::database_key::WrappedDatabaseKey
 enum error::ConfirmError
 enum error::CryptoError
+enum error::HeaderError
 enum error::IdentityKeyError
+enum error::KdfError
+enum error::LocalProtectionError
+enum error::PasswordError
 enum error::SeedError
+enum kdf::RamPolicy
+enum local_protection::PasswordRule
+field local_protection::UnlockEnvironment.budget:UnlockBudget
+field local_protection::UnlockEnvironment.clock:&'a dyn MonotonicClock
+field local_protection::UnlockEnvironment.memory:&'a dyn MemoryProbe
+field local_protection::UnlockEnvironment.password_rule:PasswordRule
+field local_protection::UnlockEnvironment.upgrade_gate:&'a UpgradeGate
 fn account::AccountId::as_bytes(&self)->&[u8;ACCOUNT_ID_LEN]
 fn account::AccountId::of(identity:&IdentityPublicKey)->Self
 fn creation::PendingSeed::confirm(self,answer:&str)->Result<Seed,ConfirmError>
@@ -100,6 +169,21 @@ fn device_auth::DeviceAuthSignature::from_bytes(bytes:&[u8])->Result<Self,Crypto
 fn identity::IdentityPrivateKey::public_key(&self)->Result<IdentityPublicKey,CryptoError>
 fn identity::IdentityPublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
 fn identity::IdentityPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
+fn kdf::UnlockBudget::new(budget:Duration)->Result<Self,KdfError>
+fn local_protection::Unlocked::into_parts(self)->(RootKey,Option<WrappedRootKey>)
+fn local_protection::WrappedRootKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
+fn local_protection::WrappedRootKey::to_bytes(&self)->Vec<u8>
+fn local_protection::change_password(current:&WrappedRootKey,old_password:&Password,new_password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
+fn local_protection::create_password_only(password:&Password,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
+fn local_protection::database_key::DatabaseKey::with_sqlcipher_key_statement<E:From<LocalProtectionError>>(&self,apply:impl FnOnce(&str)->Result<(),E>)->Result<(),E>
+fn local_protection::database_key::WrappedDatabaseKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
+fn local_protection::database_key::create_database_key(root_key:&RootKey)->Result<(DatabaseKey,WrappedDatabaseKey),LocalProtectionError>
+fn local_protection::database_key::open_database_key(root_key:&RootKey,wrapped:&WrappedDatabaseKey)->Result<DatabaseKey,LocalProtectionError>
+fn local_protection::reduce_memory_use(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
+fn local_protection::strengthen_now(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
+fn local_protection::unlock_password_only(wrapped:&WrappedRootKey,password:&Password,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
+fn password::Password::for_set(typed:&str)->Result<Self,PasswordError>
+fn password::Password::for_unlock(typed:&str)->Result<Self,PasswordError>
 fn prekeys::PublicBundle::device_id(&self)->DeviceId
 fn prekeys::PublicBundle::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn prekeys::PublicBundle::identity_key(&self)->&IdentityPublicKey
@@ -112,9 +196,12 @@ fn session::Session::accept(own:&IdentityPrivateKey,prekeys:PrivatePrekeys,remot
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
 fn session::Session::initiate(own:&IdentityPrivateKey,own_device_id:DeviceId,remote_account:&AccountId,remote:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+impl Default for kdf::UnlockBudget
 impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
 impl ZeroizeOnDrop for identity::IdentityPrivateKey
+impl ZeroizeOnDrop for local_protection::RootKey
+impl ZeroizeOnDrop for local_protection::database_key::DatabaseKey
 impl ZeroizeOnDrop for password::Password
 impl ZeroizeOnDrop for seed::Seed
 mod account
@@ -124,6 +211,9 @@ mod device
 mod device_auth
 mod error
 mod identity
+mod kdf
+mod local_protection
+mod local_protection::database_key
 mod password
 mod prekeys
 mod seed
@@ -137,11 +227,21 @@ struct device_auth::DeviceAuthSignature
 struct error::AlreadyDisplayed
 struct identity::IdentityPrivateKey
 struct identity::IdentityPublicKey
+struct kdf::UnlockBudget
+struct local_protection::RootKey
+struct local_protection::UnlockEnvironment
+struct local_protection::Unlocked
+struct local_protection::UpgradeGate
+struct local_protection::WrappedRootKey
+struct local_protection::database_key::DatabaseKey
+struct local_protection::database_key::WrappedDatabaseKey
 struct password::Password
 struct prekeys::PrivatePrekeys
 struct prekeys::PublicBundle
 struct seed::Seed
 struct session::Session
+trait local_protection::MonotonicClock
+trait-item local_protection::MonotonicClock::fn now(&self)->Duration
 use clock::Clock=pigeon_platform::clock::Clock
 variant error::ConfirmError::Mismatch
 variant error::ConfirmError::NotDisplayed
@@ -155,11 +255,40 @@ variant error::CryptoError::InvalidSignature
 variant error::CryptoError::MalformedMessage
 variant error::CryptoError::MessageTooLarge
 variant error::CryptoError::UntrustedIdentity
+variant error::HeaderError::Alg
+variant error::HeaderError::LanesNotFixed
+variant error::HeaderError::Length
+variant error::HeaderError::MemoryAboveCap
+variant error::HeaderError::MemoryBelowFloor
+variant error::HeaderError::MemoryNotStep
+variant error::HeaderError::TimeNotFixed
+variant error::HeaderError::Version
 variant error::IdentityKeyError::BadLength
 variant error::IdentityKeyError::BadType
 variant error::IdentityKeyError::NotACurvePoint
 variant error::IdentityKeyError::NotCanonical
+variant error::KdfError::AllocFailed
+variant error::KdfError::Argon2
+variant error::KdfError::BudgetOutOfRange
+variant error::KdfError::Header(HeaderError)
+variant error::KdfError::Internal
+variant error::KdfError::NotEnoughMemory{needed:u64,available:u64}
+variant error::LocalProtectionError::InputsDoNotMatchMode
+variant error::LocalProtectionError::Internal
+variant error::LocalProtectionError::Kdf(KdfError)
+variant error::LocalProtectionError::Malformed
+variant error::LocalProtectionError::ModeNotAllowed
+variant error::LocalProtectionError::PasswordNotForSet
+variant error::LocalProtectionError::Random
+variant error::LocalProtectionError::WrongPasswordOrFactor
+variant error::PasswordError::Empty
+variant error::PasswordError::TooLong
+variant error::PasswordError::UnassignedCodePoint
 variant error::SeedError::InvalidCharacter{index:usize}
 variant error::SeedError::TooLong
 variant error::SeedError::TooShort
 variant error::SeedError::WrongLength
+variant kdf::RamPolicy::Checked
+variant kdf::RamPolicy::Proceed
+variant local_protection::PasswordRule::Mandatory
+variant local_protection::PasswordRule::Optional

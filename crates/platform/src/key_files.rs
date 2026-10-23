@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Small private files next to the database: the wrapped root key and the
+//! factor locators (ADR 0008 section 2.10, card PS-021).
+//!
+//! They live outside `SQLCipher` because they are needed to open it. None of
+//! them is a secret by itself (ADR 0008 section 2.1), but they are kept
+//! owner-only and replaced atomically, so a crash never leaves a half-written
+//! key file:
+//!
+//! 1. the new content is written to `<file>.tmp`, created exclusively
+//!    (`O_CREAT | O_EXCL`) with mode **0600** on unix;
+//! 2. the temporary file is `fsync`ed;
+//! 3. it is renamed over `<file>` (atomic on the same file system);
+//! 4. the directory is `fsync`ed (unix), so the rename itself is durable.
+//!
+//! On Windows the profile directory's owner-only ACL is the protection (ADR
+//! 0008 section 2.10, checked by PS-095) and a directory cannot be opened for
+//! `fsync`; steps 1 to 3 are the same.
+//!
+//! Nothing here interprets the bytes: the formats belong to `pigeon-crypto`
+//! and `pigeon-store`. This module only reads with a size cap, writes
+//! atomically, removes, and reports or tightens the mode.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read as _, Write as _};
+use std::path::{Path, PathBuf};
+
+/// Why a key file could not be read.
+#[derive(Debug)]
+pub enum ReadError {
+    /// The file does not exist.
+    NotFound,
+    /// The file is larger than the caller's cap; nothing past the cap was read.
+    TooLarge,
+    /// Any other I/O failure (permission, device).
+    Io(io::Error),
+}
+
+/// Reads `path` whole, refusing a file larger than `max_len` bytes before
+/// reading past the cap (ADR 0008 section 2.10: 4096 for locators).
+///
+/// # Errors
+///
+/// [`ReadError::NotFound`], [`ReadError::TooLarge`] or [`ReadError::Io`].
+pub fn read_bounded(path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
+    let file = File::open(path).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => ReadError::NotFound,
+        _ => ReadError::Io(error),
+    })?;
+    let cap = u64::try_from(max_len).unwrap_or(u64::MAX).saturating_add(1);
+    let mut bytes = Vec::new();
+    file.take(cap)
+        .read_to_end(&mut bytes)
+        .map_err(ReadError::Io)?;
+    if bytes.len() > max_len {
+        return Err(ReadError::TooLarge);
+    }
+    Ok(bytes)
+}
+
+/// Replaces `path` with `bytes` atomically and durably, owner-only (see the
+/// module documentation for the steps).
+///
+/// A temporary file left by an earlier crash (`<file>.tmp`) is removed first:
+/// it never held a committed value, the rename is the commit.
+///
+/// # Errors
+///
+/// Any I/O failure; `path` is then unchanged.
+pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = write_temporary(path, bytes)?;
+    fs::rename(&temporary, path)?;
+    sync_directory(path)
+}
+
+/// Like [`write_atomically`], but fails with [`io::ErrorKind::AlreadyExists`]
+/// when `path` exists: the complete, synced temporary file is hard-linked to
+/// `path` (an exclusive, atomic create) and then removed. For a file that must
+/// never be overwritten by mistake, such as the key file of a new profile.
+///
+/// Needs hard links: FAT and exFAT volumes are **not supported** for the
+/// profile directory (the link fails, so creation fails cleanly and nothing
+/// is overwritten). The result of the link is what counts: once it
+/// succeeded, a temporary file that cannot be removed is left behind (the
+/// next write removes it) and is not an error.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::AlreadyExists`], or any I/O failure of the write or the
+/// link; `path` is then absent or unchanged.
+pub fn create_new_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = write_temporary(path, bytes)?;
+    match fs::hard_link(&temporary, path) {
+        Ok(()) => {
+            // Best effort: the committed file is `path`; a leftover `.tmp`
+            // is removed by the next write of this file.
+            let _ = fs::remove_file(&temporary);
+            sync_directory(path)
+        }
+        Err(error) => {
+            // The link failed; the temporary is ours and holds nothing
+            // committed. Its own removal error must not hide the link error.
+            let _ = fs::remove_file(&temporary);
+            Err(error)
+        }
+    }
+}
+
+/// Steps 1 and 2: `<file>.tmp`, exclusive, owner-only, written and synced.
+fn write_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let temporary = temporary_path(path)?;
+    match fs::remove_file(&temporary) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut file = create_private(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(temporary)
+}
+
+/// Removes `path` and makes the removal durable. A missing file is not an
+/// error (the removal is the completion of an explicit re-wrap, ADR 0008
+/// section 2.10, and may be repeated after a crash).
+///
+/// # Errors
+///
+/// Any other I/O failure.
+pub fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => sync_directory(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether only the owner may read or write `path` (mode `0o077` bits clear
+/// on unix; always `true` elsewhere, where the profile ACL protects it).
+///
+/// # Errors
+///
+/// The file's metadata cannot be read.
+pub fn is_owner_only(path: &Path) -> io::Result<bool> {
+    owner_only(path)
+}
+
+/// Sets `path` back to owner-only (0600 on unix; nothing elsewhere). Called
+/// only after a successful unlock (ADR 0008 section 2.10).
+///
+/// # Errors
+///
+/// The permissions cannot be changed.
+pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
+    restrict(path)
+}
+
+/// `<file>.tmp` next to `path`; a path without a file name (`..`, `/`) is
+/// refused instead of writing a file called `.tmp` (code review CR-PS021).
+fn temporary_path(path: &Path) -> io::Result<PathBuf> {
+    let Some(file_name) = path.file_name() else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a key file path needs a file name",
+        ));
+    };
+    let mut name = file_name.to_os_string();
+    name.push(".tmp");
+    Ok(path.with_file_name(name))
+}
+
+/// The mode of every key file (ADR 0008 sections 2.1 and 2.10).
+#[cfg(unix)]
+const OWNER_ONLY_MODE: u32 = 0o600;
+/// The permission bits of the group and of others.
+#[cfg(unix)]
+const GROUP_AND_OTHER_BITS: u32 = 0o077;
+/// No permission bit.
+#[cfg(unix)]
+const NO_BITS: u32 = 0;
+
+#[cfg(unix)]
+fn create_private(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(OWNER_ONLY_MODE)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn create_private(path: &Path) -> io::Result<File> {
+    OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> io::Result<()> {
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    File::open(directory)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn owner_only(path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt as _;
+    Ok(fs::metadata(path)?.permissions().mode() & GROUP_AND_OTHER_BITS == NO_BITS)
+}
+
+#[cfg(not(unix))]
+fn owner_only(path: &Path) -> io::Result<bool> {
+    fs::metadata(path).map(|_| true)
+}
+
+#[cfg(unix)]
+fn restrict(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(OWNER_ONLY_MODE))
+}
+
+#[cfg(not(unix))]
+fn restrict(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_written_file_reads_back_and_leaves_no_temporary() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("profile.db.rootkey");
+        write_atomically(&path, b"first").expect("write");
+        write_atomically(&path, b"second").expect("replace");
+        assert_eq!(read_bounded(&path, 4096).expect("read"), b"second");
+        assert!(!temporary_path(&path).expect("named").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_key_file_is_created_with_mode_0600() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("profile.db.locator-01");
+        write_atomically(&path, b"locator").expect("write");
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(is_owner_only(&path).expect("mode"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_widened_mode_is_reported_and_tightened() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("profile.db.rootkey");
+        write_atomically(&path, b"x").expect("write");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+        assert!(!is_owner_only(&path).expect("mode"));
+        restrict_to_owner(&path).expect("restrict");
+        assert!(is_owner_only(&path).expect("mode"));
+    }
+
+    #[test]
+    fn a_stale_temporary_from_a_crash_does_not_block_the_next_write() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("profile.db.rootkey");
+        fs::write(temporary_path(&path).expect("named"), b"half written").expect("plant");
+        write_atomically(&path, b"complete").expect("write");
+        assert_eq!(read_bounded(&path, 64).expect("read"), b"complete");
+    }
+
+    #[test]
+    fn reads_are_capped_and_missing_files_are_told_apart() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("big");
+        fs::write(&path, vec![7_u8; 4097]).expect("write");
+        assert!(matches!(
+            read_bounded(&path, 4096),
+            Err(ReadError::TooLarge)
+        ));
+        assert_eq!(read_bounded(&path, 4097).expect("at the cap").len(), 4097);
+        let missing = directory.path().join("missing");
+        assert!(matches!(
+            read_bounded(&missing, 10),
+            Err(ReadError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn removing_twice_is_fine() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("profile.db.locator-10");
+        write_atomically(&path, b"x").expect("write");
+        remove(&path).expect("remove");
+        remove(&path).expect("remove again");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn create_new_refuses_an_existing_file_and_leaves_it_unchanged() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("profile.db.rootkey");
+        create_new_atomically(&path, b"first").expect("create");
+        let error = create_new_atomically(&path, b"second").expect_err("exists");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(read_bounded(&path, 64).expect("read"), b"first");
+        assert!(!temporary_path(&path).expect("named").exists());
+        assert!(is_owner_only(&path).expect("mode"));
+    }
+
+    #[test]
+    fn a_path_without_a_file_name_is_refused() {
+        for path in [Path::new(".."), Path::new("/")] {
+            let error = write_atomically(path, b"x").expect_err("no file name");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        }
+    }
+}

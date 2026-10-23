@@ -16,9 +16,12 @@ workspace = true
 # `disallowed-methods` and `disallowed-types` lists in `clippy.toml` (PS-098).
 # They must NOT build clean, so the feature is off by default and only
 # `tests/clippy_disallowed.rs` turns it on: it runs clippy with this feature and
-# expects exactly one error per `clippy.toml` entry. It also pulls in `argon2`,
-# so the paths of the Argon2 entries resolve.
-lint-negative-controls = ["dep:argon2"]
+# expects exactly one error per `clippy.toml` entry. It also switches on the
+# `alloc` and `simple` features of `argon2`, which expose the one-shot and PHC
+# entry points the controls call; the product build never names them (ADR 0002
+# section 2.1; libsignal's feature unification may still put them in the graph,
+# which is why the lints exist).
+lint-negative-controls = ["argon2/alloc", "argon2/simple"]
 
 [[example]]
 name = "forbidden_calls"
@@ -33,10 +36,9 @@ name = "forbidden_argon2_types"
 required-features = ["lint-negative-controls"]
 
 [dependencies]
-# Optional: only the negative controls of `clippy.toml` name it, so that its paths
-# resolve (PS-098). `alloc` and `simple` expose the one-shot and PHC entry points
-# that libsignal's feature unification puts back into the product graph (ADR 0002 2.4).
-argon2 = { workspace = true, features = ["alloc", "simple"], optional = true }
+# Argon2id of the password KDF, `zeroize` only (ADR 0002 section 2.1); only the
+# `kdf` module may name its types (`clippy.toml`, PS-021).
+argon2 = { workspace = true }
 async-trait = { workspace = true }
 # The browser has no system random source of its own: without these features the
 # three versions of `getrandom` in the wasm32 graph stop the build with a compile
@@ -60,9 +62,14 @@ libsignal-protocol = { workspace = true }
 pigeon-platform = { workspace = true }
 rand09 = { workspace = true }
 sha2 = { workspace = true }
+# AES-256-GCM of the root-key wrap (spec section 3.3), libsignal's own
+# implementation at the pinned commit (PS-021).
+signal-crypto = { workspace = true }
 # Constant-time comparison of the seed confirmation (ADR 0001 section 2.5, rule 4).
 subtle = { workspace = true }
 thiserror = { workspace = true }
+# NFKC of the local password (ADR 0002 section 2.2).
+unicode-normalization = { workspace = true }
 zeroize = { workspace = true }
 
 # serde and serde_json only exist so the compile-fail tests can try to
@@ -77,6 +84,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 syn = { version = "2.0.98", features = ["full"] }
 tempfile = { workspace = true }
+# Reads `Cargo.toml` and `clippy.toml` in `tests/clippy_disallowed.rs` (PS-021);
+# the version already in the lockfile through `trybuild`.
+toml = "1.1.8"
 trybuild = { workspace = true }
 # Runs `tests/wasm_node.rs` and `tests/wasm_browser.rs` on wasm32 (PS-068). Exact
 # pin: the version that matches `wasm-bindgen` 0.2.108 in Cargo.lock.

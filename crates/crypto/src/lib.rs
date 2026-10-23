@@ -21,8 +21,8 @@
 //!
 //! # Secret-type policy (spec §3.4.3, PS-017)
 //!
-//! `Password`, `Seed`, `IdentityPrivateKey` and `DeviceAuthKey` are the secret
-//! types of this crate. Every secret type, now and in later cards
+//! `Password`, `Seed`, `IdentityPrivateKey`, `DeviceAuthKey` and `RootKey` are
+//! the secret types of this crate. Every secret type, now and in later cards
 //! (`HistoryKey`, `PendingSeed`, ...), follows the same rules:
 //!
 //! - the bytes live in zeroize-on-drop storage and are wiped when the value is dropped;
@@ -39,8 +39,15 @@
 //! amended 2026-10-22); the others are fixed-size zeroizing blocks. A secret
 //! block can only be filled in place (`Secret::zeroed` then `fill_in_place`):
 //! the by-value constructor is private so no caller leaves a stack copy.
-//! `Password`, its writer and the password KDF arrive with the KDF card; its
-//! constructors stay crate-private until then.
+//! `Password` is built only through `Password::for_set` and
+//! `Password::for_unlock` (NFKC, ADR 0002 section 2.2); `RootKey` (PS-021) is
+//! the key that the password and the keystore factor protect.
+//!
+//! # Local protection (PS-021)
+//!
+//! [`kdf`] is the password KDF of ADR 0002 (the only module that names the
+//! `argon2` types) and [`local_protection`] wraps the [`local_protection::RootKey`]
+//! with AES-256-GCM under it (spec §3.3, ADR 0008 section 2.9).
 //!
 //! # No system clock, no platform code
 //!
@@ -57,6 +64,8 @@ pub mod device;
 pub mod device_auth;
 pub mod error;
 pub mod identity;
+pub mod kdf;
+pub mod local_protection;
 pub mod password;
 pub mod prekeys;
 pub mod seed;
@@ -70,3 +79,27 @@ mod framing;
 mod identity_store;
 mod ready;
 mod secret;
+#[cfg(test)]
+mod test_support {
+    //! Helpers shared by the unit tests (compiled only under `cfg(test)`).
+
+    use std::fs::{File, OpenOptions};
+
+    /// Serializes the tests that allocate an Argon2 matrix of 256 MiB or more
+    /// across processes: `cargo nextest` runs every test in its own process, and
+    /// several such matrices at once are killed by the OOM killer in the 3.9 GiB
+    /// development VM without a message (handbook "Toolchain"; ADR 0002 section 1).
+    /// The lock is an exclusive lock on a file in the system temporary directory,
+    /// released when the returned file is dropped.
+    pub(crate) fn exclusive_memory_lock() -> File {
+        let path = std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .expect("the lock file can be opened");
+        file.lock().expect("the lock can be taken");
+        file
+    }
+}

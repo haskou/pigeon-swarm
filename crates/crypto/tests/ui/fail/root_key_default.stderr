@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `RootKey` in the current scope
+ --> tests/ui/fail/root_key_default.rs:6:18
+  |
+6 |         RootKey::default()
+  |                  ^^^^^^^ associated function or constant not found in `RootKey`

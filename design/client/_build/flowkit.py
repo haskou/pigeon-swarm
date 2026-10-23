@@ -23,6 +23,8 @@ MOBILE = (390, 844)
 BODY_PAD = 32        # window padding around the desktop card
 MOBILE_HEADER = 56
 SETTINGS_PAD = 48    # top and bottom padding of the settings content
+SETTINGS_SIDE = 64   # left and right padding of the settings content
+SETTINGS_SIDE_MENU = 280  # width of the settings side menu
 CARD_STROKE = 1      # the 1 px card border is part of the auto layout: it takes room from the content box
 MOBILE_SIDE_PAD = 20  # left and right padding of the mobile content
 FOOTER_GAP = 24      # minimum space between the last content and the sticky footer (rhythm.py, space/5)
@@ -232,11 +234,20 @@ class Flow:
                                 "offset_max": max(content_h - viewport_h, 0), "footer_h": bar_h}
                 if scrollable:
                     plans[s.sid].update(self._folds(viewport_h, content_h, m.get("notices", [])))
+            elif s.kind == "window":
+                plans[s.sid] = {"scrollable": False}
             elif s.kind == "settings":
                 avail = m["main"] - 2 * SETTINGS_PAD
                 if m["content"] > avail + 0.5:
-                    raise AssertionError(f"{s.sid}: settings content {m['content']} exceeds {avail}; scrolling is not built for settings frames")
-                plans[s.sid] = {"scrollable": False}
+                    # A scrolling settings page: the whole content scrolls under the window edge, with the page padding
+                    # inside it, so the area is the full height of the settings window.
+                    content_h = m["content"] + 2 * SETTINGS_PAD
+                    notices = [(top + SETTINGS_PAD, bottom + SETTINGS_PAD, visible) for top, bottom, visible in m.get("notices", [])]
+                    plans[s.sid] = {"scrollable": True, "viewport_h": m["main"], "content_h": content_h,
+                                    "offset_max": content_h - m["main"], "footer_h": 0}
+                    plans[s.sid].update(self._folds(m["main"], content_h, notices))
+                else:
+                    plans[s.sid] = {"scrollable": False}
             else:
                 pad, gap = s.options.get("pad", 40), s.options.get("gap", 24)
                 avail = DESKTOP[1] - 2 * BODY_PAD - m.get("banner", 0)
@@ -336,7 +347,7 @@ class Flow:
         scroll = bool(plan and plan["scrollable"])
         offset = s.scroll_offset
         if s.platform == "mobile":
-            root = ui.mobile_root(d, name, x, y, back=opts.get("back", True))
+            root = ui.mobile_root(d, name, x, y, back=opts.get("back", True), header_extra=opts.get("header_extra"))
             if scroll and s.inset_top:
                 d.frame(root, "Fold spacer (top: keeps a notice from being sliced)", w="fill", h=int(s.inset_top), layout=None)
             viewport = d.frame(root, "Scroll area", w="fill", h="fill", layout=None, clip=True)
@@ -353,14 +364,36 @@ class Flow:
             if scroll:
                 view_h = plan["viewport_h"] - s.inset_top - s.bottom_extra
                 self._indicators(d, viewport, MOBILE[0], view_h, plan["content_h"], offset, "bg/surface")
+        elif s.kind == "window":
+            # A whole desktop window drawn by the builder (a messenger window, a board): fixed 1280 x 800, nothing scrolls.
+            root = d.frame(None, name, w=DESKTOP[0], h=DESKTOP[1], layout="h", fill="bg/app", x=x, y=y, clip=True)
+            ctx = Ctx(d, False, root, root, root, s, "footer")
+            s.refs.update(root=root["$step"])
+            s.builder(ctx)
         elif s.kind == "settings":
             menu = [d.cp(k) for k in ("menu.account", "menu.devices", "menu.security", "menu.networks")]
             root, main, banner_ref = ui.settings_window(d, name, x, y, active=str(d.cp(opts.get("active", "menu.devices"))), menu=menu,
-                                                        banner=(lambda r: banner(d, r)) if banner else None)
-            content = d.frame(main, "Content", w="fill", h="hug", layout="v", gap=24, cross="min")
-            ctx = Ctx(d, False, root, content, content, s, "footer")
-            s.refs.update(root=root["$step"], main=main["$step"], content=content["$step"])
-            s.builder(ctx)
+                                                        banner=(lambda r: banner(d, r)) if banner else None, scroll=scroll)
+            if scroll:
+                main_w = DESKTOP[0] - SETTINGS_SIDE_MENU
+                inner = main_w - 2 * SETTINGS_SIDE
+                if s.inset_top:
+                    d.frame(main, "Fold spacer (top: keeps a notice from being sliced)", w="fill", h=int(s.inset_top), layout=None)
+                viewport = d.frame(main, "Scroll area", w="fill", h="fill", layout=None, clip=True)
+                if s.bottom_extra:
+                    d.frame(main, "Fold spacer (bottom: keeps a notice from being sliced)", w="fill", h=int(s.bottom_extra), layout=None)
+                content = d.frame(viewport, "Content", w=inner, h="hug", layout="v", gap=24, cross="min",
+                                  pad=[SETTINGS_PAD, 0, SETTINGS_PAD, 0], x=SETTINGS_SIDE, y=-offset)
+                ctx = Ctx(d, False, root, content, content, s, "footer", inner_width=inner)
+                s.refs.update(root=root["$step"], main=main["$step"], viewport=viewport["$step"], content=content["$step"])
+                s.builder(ctx)
+                view_h = plan["viewport_h"] - s.inset_top - s.bottom_extra
+                self._indicators(d, viewport, main_w, view_h, plan["content_h"], offset, "bg/surface")
+            else:
+                content = d.frame(main, "Content", w="fill", h="hug", layout="v", gap=24, cross="min")
+                ctx = Ctx(d, False, root, content, content, s, "footer", inner_width=DESKTOP[0] - SETTINGS_SIDE_MENU - 2 * SETTINGS_SIDE)
+                s.refs.update(root=root["$step"], main=main["$step"], content=content["$step"])
+                s.builder(ctx)
         else:
             root, body, banner_ref = ui.desktop_window(d, name, x, y, banner=(lambda r: banner(d, r)) if banner else None)
             width, gap, pad = opts.get("w", 560), opts.get("gap", 24), opts.get("pad", 40)

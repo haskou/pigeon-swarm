@@ -25,8 +25,10 @@ def frame_problems(screens, heights):
         if s.platform == "mobile":
             if not s.scrollable and h["content"] > h["viewport"] + 0.5:
                 problems.append(f"{s.sid}: content {h['content']} exceeds its scroll area {h['viewport']} and the frame is not marked scrolling")
+        elif s.kind == "window":
+            pass  # a whole window drawn by the builder: only the frame height is asserted, above
         elif s.kind == "settings":
-            if h["content"] > h["main"] - 2 * SETTINGS_PAD + 0.5:
+            if not s.scrollable and h["content"] > h["main"] - 2 * SETTINGS_PAD + 0.5:
                 problems.append(f"{s.sid}: content {h['content']} exceeds the settings area {h['main'] - 2 * SETTINGS_PAD}")
         else:
             avail = h["body"] - 2 * BODY_PAD
@@ -151,8 +153,10 @@ def _edge(node, side):
     if node.name == "Scroll area":
         content = kids[0]
         inner = _edge(content, side)
-        if inner is None or side == "top":
-            return inner
+        if inner is None:
+            return None
+        if side == "top":
+            return None if content.y < node.y - EPS else inner  # scrolled: the top of the page is out of sight
         scrolls = content.bottom > node.bottom + EPS
         if scrolls:
             return inner[0], node.bottom - (content.bottom - inner[1])
@@ -175,8 +179,10 @@ def gap_problems(root, label):
         for stack in stacks:
             kids = sorted(_in_flow(stack), key=lambda c: c.y)
             measured = [(kid, _edge(kid, "top"), _edge(kid, "bottom")) for kid in kids]
-            measured = [m for m in measured if m[1] is not None and m[2] is not None]  # spacers have no edge: look past them
+            measured = [m for m in measured if m[1] is not None or m[2] is not None]  # spacers have no edge: look past them
             for (above, _, low), (below, high, _) in zip(measured, measured[1:]):
+                if low is None or high is None:
+                    continue
                 gap = high[1] - low[1]
                 need, rule = required_gap(low[0], high[0])
                 if gap < need - EPS:
@@ -201,6 +207,7 @@ def selftest():
         (_screen("OK-D", "desktop", "card", False), {"root": 800, "body": 800, "card": 700}),
         (_screen("OK-D2", "desktop", "card", True), {"root": 800, "body": 800, "card": 736}),
         (_screen("OK-S", "desktop", "settings", False), {"root": 800, "main": 800, "content": 600}),
+        (_screen("OK-S2", "desktop", "settings", True), {"root": 800, "main": 800, "content": 1400}),
     ]
     planted = [
         ("mobile content over its scroll area", _screen("BAD-M", "mobile", "mobile", False), {"root": 844, "viewport": 700, "content": 900}, "exceeds its scroll area"),

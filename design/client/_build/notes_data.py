@@ -166,6 +166,7 @@ CLAIMS = {
         "Screen capture and app-switcher snapshots of the seed (and of the revealed restore seed) are blocked where the OS allows. This is a requirement, never a promise, and the screen copy stays the same: "
         "Windows `WDA_EXCLUDEFROMCAPTURE`; macOS window sharing type none; Android `FLAG_SECURE` (also blanks the app switcher); iOS covers the view when the app resigns active; "
         "Linux has no reliable mechanism and is not blocked; the web cannot block capture at all, and that limit is stated here, not in the UI.",
+        "User decision 2026-10-23: capture protection is always on for the whole app, with no toggle; Security and recovery says so in one line, including that on Linux and on the web the app cannot block capture (sr.capture). "
         "Spec 3.4 invariant 2; producer decision on Q3a; client review (tao set_content_protection behind a platform port); security review M1.",
         "A platform port with one implementation per OS and a test that the seed view requests it; the web build documents that it does nothing."),
     "SEC-36": (
@@ -251,6 +252,36 @@ CLAIMS = {
         "CP-12b is the mirror, found by the designer and to be confirmed: the new password unwraps the staged file but the rekey was rolled back, so the message is \"The change did not finish. Use your old password\". The close guard (SEC-44) cannot stop these cases.",
         "PS-251 criteria 3, 6 and 8 (security-lead review of PS-252, F1); user decision 2026-10-23.",
         "Crash tests at every step, including between the rekey commit and the rename; both key files are tried on open; the unlock outcome distinguishes `ChangeFinished` and `ChangeNotFinished` from a wrong password and the client maps them to CP-12 and CP-12b; CP-11 is shown only when the staged file exists."),
+    "SEC-48": (
+        "Security and recovery never shows the seed or any part of it. It says that the seed was shown once, cannot be shown again, and cannot be recovered by anyone else; "
+        "it tells the user to keep the paper copy safe and offline. It shows the account number, which is public (the first 10 bytes of the AccountId, 16 Crockford characters in 4 groups of 4) "
+        "with the same format and readout as CA-25 (SEC-10, SEC-36), and never next to a seed.",
+        "ADR 0001 2.5 (the seed is displayed once; no generic expose); spec 3.5; SEC-01 to SEC-03.",
+        "No call of `expose_for_display` or any seed accessor from this page; the account number comes from the AccountId function only; the readout is spelled on focus and never a live region."),
+    "SEC-49": (
+        "The protection section shows the tier from the key file header, never inferred, with the ADR 0008 wording: T0 has its label (hardware-protected, or hardware key with no password); "
+        "T0 with no password says the data opens only on this computer and that anyone using it while signed in can start the request; T1 keeps its notice and adds that programs running as the user can read the key; "
+        "T2 keeps its persistent banner on the whole page. No control on this page changes the tier (Add a password is card PS-291; turning the password off and the T1 to T0 move are PS-292 and PS-293, so the page shows no entry for them, Q29).",
+        "ADR 0008 2.3 (tiers, rule 3: the tier never changes silently), 2.6; ADR 0002 2.6, 2.7; user decision U2.",
+        "The label comes from the header; a test per tier checks the text shown; the no-password variant is not rendered on mobile or the web."),
+    "SEC-50": (
+        "The way out is stated in plain words on every state: if someone may have seen the recovery seed, or the user does not know a device that has the account, changing the password does not help and only a new account stops them, "
+        "The link to the guided flow (PS-230) is hidden on this page until that flow exists; the text stays. The devices section says that removing a device does not lock out someone who already unlocked it (SEC-27).",
+        "Spec 3.5 (the seed is shared by every device); SEC-27, SEC-41; Q19.",
+        "The block is rendered in every tier; the link goes to the PS-230 flow once it exists."),
+    "SEC-51": (
+        "Check my paper copy takes all 64 characters in one secret field (SEC-34 attributes, capture blocked, masked by default, cleared when the screen closes and after the result), never a single group, a partial seed or a per-character answer. "
+        "The only answers are that the paper copy matches or does not match, and the comparison uses the account number derived from the typed seed against this account's number (SEC-10); "
+        "a format error (too short, a bad character) is the restore sentence and compares nothing. The result never says which group or character differs, and nothing is changed or sent.",
+        "User decision 2026-10-23 (card PS-295 implements it); ADR 0001 2.5 (the seed has no general accessor: the check derives the number inside `crypto` from the typed text and drops it); SEC-08, SEC-34.",
+        "One crypto function from the typed text to a match or no match; no seed text in a signal, log or the clipboard; the field is cleared on every exit; a test that no outcome other than match and no match exists."),
+    "SEC-52": (
+        "The avatar and banner arrive from the network inside a signed Profile, so they are untrusted input. The order is fixed: the record size cap, then both Profile signatures, then the WebP header parse (exact 192 x 192 and 768 x 256, the byte cap, the simple lossy form only: RIFF plus one VP8 chunk; VP8L, VP8X, ALPH, ANIM, ICCP, EXIF and XMP are refused), "
+        "then a decode into a buffer sized from the exact dimensions, in Rust with a memory-safe decoder (`image-webp`), never with libwebp or the webview: the UI only ever receives pixels the client decoded itself, or a PNG it re-encoded from them, never the received WebP bytes or a data URL. "
+        "Anything that fails shows the initial letter on a flat tone (PF-02b). The Profile carries, for each original, its hash, exact byte length, format and dimensions under both signatures; the download stops at the declared length (at or below the cap) before any hashing, the hash is checked before any parse, then the same rules run. "
+        "The sender re-encodes thumbnails and originals (orientation applied, location and camera data dropped). The copy never promises that a removed or replaced picture is deleted, because copies already fetched or replicated stay.",
+        "User decision 2026-10-23 (Profile with two thumbnails); security-lead input on PS-299 (SL-R-PS299); spec 3.1 (Profile), handbook rule on network input; ADR 0012 2.8 (both signatures).",
+        "The order above; one validator shared with the encoder (they must agree); a fuzz target for the validator and the decoder (fuzz/, security-lead); a test that a wrong size, a wrong chunk or a bad signature shows the fallback; a decoder choice recorded in a short ADR."),
 }
 
 # (id, question, who decides, where it shows)
@@ -285,6 +316,21 @@ DECISIONS = [
     ("P4", "Linux has no no-password mode (a TPM PIN is a password). Presence may replace the password on LE-07b and RD-02b only where the hardware key enforces it (N4); otherwise the password is asked.", "SEC-12, SEC-38"),
     ("P5", "UL-17c Continue anyway is allowed. On not found it creates an empty profile only after a confirmation that names it as empty, and never with remove-old-data.", "UL-17c, UL-17d, UL-20b"),
     ("U7", "The user approved the change-password design (PS-252) on 2026-10-23, looking at the round 3 overviews (desktop and mobile), after the client-engineer feasibility APPROVE, the security-lead review (F1 to F3 applied), the security-lead re-review APPROVE and the F3 check APPROVE. The width, vertical rhythm and scroll-fold passes were applied to every flow before the approval; the earlier flows were regenerated with geometry changes only (section 7). Implementation: PS-251; the Security and recovery page: PS-257.", "CP-00 to CP-12b"),
+    ("U10", "The user approved the Security and recovery page design (PS-257, SR-01 to SR-09 and their mobile twins) on 2026-10-23, after the security-lead review APPROVE (SL-R-PS257), the security-lead check APPROVE of SR-05 to SR-09 and the capture line, and the client-engineer feasibility APPROVE (CL-R-PS257). Follow-on cards: PS-291 (add a password), PS-295 (check my paper copy), PS-230 (the new-account flow; its link stays hidden until then).", "SR-01 to SR-09"),
+    ("U8", "Screen-capture protection is always on for the whole app, with no toggle. Security and recovery says so in one line, including that on Linux and on the web the app cannot block capture (user decision 2026-10-23).", "SR-01 to SR-04, SEC-35"),
+    ("U9", "Security and recovery has a Check my paper copy entry on the recovery card and a short flow: all 64 characters in one secret field, then matches or does not match, never partial or per group, compared through the account number derived from the typed seed. Implementation: crypto card PS-295 (user decision 2026-10-23).", "SR-01, SR-05 to SR-09, SEC-51"),
+    ("Q29 (closed)", "Add a password stays as an entry on the no-password state; its flow is card PS-291 (M1). Turn off the password and the move from T1 to T0 are later cards (PS-292, PS-293), so the page shows no entry for them (producer decision).", "SR-02, SR-03"),
+    ("Q30 (closed)", "The web state of the page waits for the web threat model (PS-072, M4); nothing is drawn for it now.", "SR-01"),
+    ("Q31 (closed)", "A check of the paper copy of the seed is wanted: see U9.", "SR-05 to SR-09"),
+    ("PS-230 link", "The link Move to a new account is hidden on Security and recovery until the guided flow (PS-230) exists. The exposed-account text stays. The change-password screens keep their placeholder link (approved).", "SR-01 to SR-04"),
+    ("U11", "The user approved the profile design (PS-299) on 2026-10-23: the compact popover, the full profile with no tabs, the full-screen profile on a phone, the own profile with a small status chip, and the sizes: avatar thumbnail 192 x 192 at most 12 KiB, banner thumbnail 768 x 256 at most 24 KiB (WebP), originals avatar at most 1024 x 1024 and 1 MiB, banner at most 1800 x 600 and 2 MiB. After the client-engineer feasibility APPROVE (CL-R-PS299) and the security-lead input (SL-R-PS299). PS-020 takes the sizes.", "PF-01 to PF-05, PFM-01 to PFM-04, section 10"),
+    ("U12", "There is no presence indicator in v1: no online dot on any avatar (user decision 2026-10-23; closes Q36).", "PF-02, PF-02b, PF-02c, PF-03, PFM-02"),
+    ("U13", "Message times follow the Discord pattern (user decision 2026-10-23): messages are grouped by author; the first of a group shows the avatar, the name with the handle and the time next to the name; a continuation shows no avatar and no name, and on hover (desktop) its short time appears in the left gutter; on a phone only the first message shows the time. The chat list keeps the time on the second line, right-aligned (closes Q35).", "PF-04, PF-04b, PFM-03, PFM-04"),
+    ("Q32 (closed)", "Originals: avatar at most 1024 x 1024 and 1 MiB, banner at most 1800 x 600 and 2 MiB, WebP in the simple form (approved, U11).", "section 10"),
+    ("Q33 (closed)", "The whole Profile is fetched to show one avatar: accepted. Cache by Profile version and re-fetch only when the version changes, show visible rows first; no separate avatar record (security-lead and client-engineer). Revisit if real Profiles come near the cap.", "PF-04, PFM-03"),
+    ("Q34 (closed)", "WebP is accepted with the security-lead's rules: decode in Rust (`image-webp`), never with libwebp or the webview; simple lossy form only; signatures before the header parse; exact dimensions; no JPEG fallback; a fuzz target (SEC-52).", "SEC-52"),
+    ("Q35 (closed)", "The chat list time stays on the second line, right-aligned, and the handle stays next to the name (U13).", "PF-04, PFM-03"),
+    ("Q36 (closed)", "No presence dot in v1 (U12).", "PF-02, PF-03"),
     ("Q22 (closed)", "Change password is entered from Settings, Security and recovery (producer decision). That page is designed in card PS-257; CP-00 is a placeholder with only the Change password row.", "CP-00"),
     ("Q24 (closed)", "The staged key file `<key file>.next` is the marker of an interrupted change (PS-251 criteria 6 and 8). CP-11 shows only when it is found; CP-12 and CP-12b cover the two states where a password unwraps but the database does not open.", "CP-11, CP-12, CP-12b, SEC-47"),
     ("Q25 (closed)", "`PRAGMA rekey` reports no progress, so the progress screen is indeterminate (words plus elapsed time, reduced-motion fallback); the determinate form stays as a variant for a store that reports totals.", "CP-04, CP-04c, SEC-44"),
@@ -335,6 +381,7 @@ ACCESSIBLE_NAMES = [
     ("Determinate progress, only if the store reports totals", "`a11y.progress`", "`role=progressbar` with the percentage in its name; announced at 25, 50, 75 and 100 percent only, never continuously. The status text is the programmatic focus target.", "CP-04c, CPM-04c"),
     ("Show control on the change-password fields", "`a11y.show_current`, `a11y.show_new`, `a11y.show_repeat`", "Same pattern as the other password fields: fixed accessible name, `aria-pressed` for the state, SEC-34 attributes.", "CP-01 to CP-09"),
     ("Option checkbox and its explanation", "`cp.option_label`", "One checkbox; the help text and, when ticked, the notice and the two sentences are tied to it with `aria-describedby`; the whole row is the hit area.", "CP-01 to CP-09"),
+    ("Account number on the Security and recovery page", "`a11y.account_number`", "Read on focus only, character by character in groups of four, never a live region; marked as not secret but not announced unasked.", "SR-01 to SR-04, SRM-01, SRM-03, SRM-04"),
     ("Link to a new account", "`a11y.new_account_link`", "A link-styled control named Move to a new account; the destination is the PS-230 flow (placeholder).", "CP-02, CP-03, CP-05"),
 ]
 # screens whose geometry changed in the width pass (user feedback on PS-252): (what was wrong, the fix, screens)
@@ -377,3 +424,85 @@ GEOMETRY_CHANGES = [
      "A fold never slices a notice: if the title and two lines would not stay above the fade, the fold moves into the gap above the notice (top frame) or below it (scrolled frame), leaving an empty band instead. The scroll area height now counts the card border, so the scrolled frames end exactly at the last content.",
      "CA-07, CA-07-scrolled, CA-08, CA-08-scrolled, CA-17, CA-17-scrolled, CA-18, CA-18-scrolled, CA-24, CA-24-scrolled, CAM-05, CAM-05-scrolled, LE-07d, LE-07d-scrolled, LN-01, LN-01-scrolled, LN-02, LN-02-scrolled, LNM-01, LNM-01-scrolled; every scrolling frame of the change-password flow"),
 ]
+
+# ---- profile images (PS-299): sizes the design displays, measured bytes, proposals -----------------------------------------
+# (picture, where, drawn at in CSS px)
+PROFILE_DISPLAY = [
+    ("Avatar", "Full profile (PF-03)", "112 x 112"),
+    ("Avatar", "Own profile (PF-01)", "96 x 96"),
+    ("Avatar", "Popover (PF-02), phone profile (PFM-01, PFM-02)", "80 x 80"),
+    ("Avatar", "Chat list row, phone (PFM-03)", "48 x 48"),
+    ("Avatar", "Chat list row and message author, desktop and phone (PF-04, PFM-04)", "40 x 40"),
+    ("Avatar", "Conversation header, phone (PFM-04)", "36 x 36"),
+    ("Avatar", "Conversation header, user panel and member list, desktop (PF-02c, PF-04)", "32 x 32"),
+    ("Banner", "Own profile, desktop (PF-01)", "600 x 200 (3 to 1)"),
+    ("Banner", "Full profile (PF-03)", "558 x 186 (3 to 1)"),
+    ("Banner", "Popover (PF-02)", "346 x 115 (3 to 1)"),
+    ("Banner", "Phone profile (PFM-02) and own profile (PFM-01)", "348 x 115 and 348 x 117 (3 to 1)"),
+]
+
+# how sharp one thumbnail is where it is drawn at 2x (3x on a phone): thumbnail pixels divided by physical pixels needed.
+# (picture, where, physical px needed, ratio with the small thumbnail, ratio with the larger one)
+PROFILE_RECHECK = [
+    ("Avatar", "Popover, 80 px at 2x", 160, "1.20 (sharp)", "192 x 192 is the only size proposed"),
+    ("Avatar", "Own profile, 96 px at 2x", 192, "1.00 (sharp)", ""),
+    ("Avatar", "Full profile, 112 px at 2x", 224, "0.86 (a little soft, the original replaces it)", ""),
+    ("Avatar", "Phone profile, 80 px at 3x", 240, "0.80 (the original replaces it)", ""),
+    ("Avatar", "Chat list, 40 px at 3x", 120, "1.60 (sharp)", ""),
+    ("Banner", "Popover, 346 px at 2x", 692, "600 px: 0.87 (slightly soft)", "768 px: 1.11 (sharp)"),
+    ("Banner", "Full profile, 558 px at 2x", 1116, "600 px: 0.54", "768 px: 0.69 (the original replaces it)"),
+    ("Banner", "Own profile, 600 px at 2x", 1200, "600 px: 0.50", "768 px: 0.64 (the original replaces it)"),
+    ("Banner", "Phone profile, 348 px at 3x", 1044, "600 px: 0.57", "768 px: 0.74 (the original replaces it)"),
+]
+
+# (candidate, measured by design/client/_build/profile_image_check.sh in the pinned dev image; bytes)
+# columns: sample, WebP q75, WebP q85, JPEG q80, PNG
+PROFILE_MEASURED = [
+    ("Avatar 128 x 128, logo", 2208, 3000, 3949, 20235),
+    ("Avatar 128 x 128, sticker", 3006, 3904, 4669, 17835),
+    ("Avatar 128 x 128, photo-like worst case", 1630, 3384, 3048, 32700),
+    ("Avatar 192 x 192, logo", 3358, 4706, 6714, 39250),
+    ("Avatar 192 x 192, sticker", 4724, 6204, 7813, 31334),
+    ("Avatar 192 x 192, photo-like worst case", 3202, 7348, 6015, 72873),
+    ("Avatar 256 x 256, logo", 4534, 6290, 9189, 63073),
+    ("Avatar 256 x 256, sticker", 6498, 8862, 11759, 43803),
+    ("Avatar 256 x 256, photo-like worst case", 5452, 13240, 10161, 128912),
+    ("Banner 480 x 160, gradient and sticker", 3540, 4908, 7051, 46908),
+    ("Banner 480 x 160, photo-like worst case", 6218, 15564, 11954, 151406),
+    ("Banner 600 x 200, gradient and sticker", 4756, 6478, 9393, 64266),
+    ("Banner 600 x 200, photo-like worst case", 9692, 24308, 18433, 235985),
+    ("Banner 768 x 256, gradient and sticker", 6492, 8526, 13424, 90709),
+    ("Banner 768 x 256, photo-like worst case", 15256, 38596, 28856, 385944),
+]
+
+# (item, proposal, provisional value of the crypto engineer or none, why)
+PROFILE_PROPOSAL = [
+    ("Avatar thumbnail, pixels", "192 x 192 (1 to 1, cropped to a square on the device, drawn round)", "none",
+     "the popover (80 px at 2x = 160) and the own profile (96 at 2x = 192) are sharp; the 32 to 48 px rows at 3x need 96 to 144; the full profile (224 at 2x) and the phone header (240 at 3x) show it 1.2 times enlarged until the original loads"),
+    ("Avatar thumbnail, byte cap", "12 KiB (12 288 bytes)", "16 KiB",
+     "measured 3 to 7 KiB at quality 75 to 85, also for the photo-like worst case; 12 KiB leaves 1.6 times headroom over the worst case at quality 85"),
+    ("Banner thumbnail, pixels", "768 x 256 (3 to 1), one thumbnail for the popover, the full profile and the phone", "none",
+     "the popover is the view seen most and draws the banner at 346 px, which needs 692 at 2x: 768 is sharp there (1.11) where 600 is slightly soft (0.87); the larger views show the original when it has arrived"),
+    ("Banner thumbnail, byte cap", "24 KiB (24 576 bytes)", "24 KiB",
+     "measured 6 to 9 KiB for graphics and 15 KiB for the photo-like worst case at quality 75; the worst case at quality 85 (39 KiB) is brought under the cap by the encoder loop at quality 75"),
+    ("Format of both", "WebP, lossy, opaque, static, sRGB, in the simple form only: RIFF plus one VP8 chunk. Refused: VP8L, VP8X, ALPH, ANIM, ICCP, EXIF, XMP. No JPEG fallback (one format, one parser to harden)", "WebP preferred",
+     "WebP is 1.7 to 2 times smaller than JPEG at the same dimensions (192 x 192 logo: 3.4 KiB against 6.7 KiB) and about 12 times smaller than PNG; a refused picture shows the first letter (PF-02b); decided with the security lead (CVE-2023-4863 was in the lossless path)"),
+    ("Encoder rule", "The sender always re-encodes: start at quality 80 with the slowest method; while over the cap lower the quality by 5 down to 40; if still over, refuse with a plain message and keep the old picture", "none",
+     "a camera file is never forwarded: this also strips location and camera data"),
+    ("Original avatar", "at most 1024 x 1024 px and 1 MiB, WebP in the same simple form; approved by the user", "none",
+     "the largest display need is 240 px (80 px at 3x); 1024 px leaves room to crop and to zoom; the Profile carries its hash, exact byte length, format and dimensions under both signatures"),
+    ("Original banner", "at most 1800 x 600 px and 2 MiB, WebP in the same simple form; approved by the user", "none",
+     "600 px at 3x is 1800; 2 MiB is far above the 0.2 to 0.5 MiB a normal banner takes; originals count against the owner's storage quota and are public content-addressed objects: a removed or replaced picture is never promised deleted"),
+]
+
+# the signed Profile against the 64 KiB control-plane cap (spec 4.3, ADR 0012 2.8): name, bytes with the proposal, bytes with the provisional caps
+PROFILE_BUDGET = [
+    ("Display name (cap)", 128, 128),
+    ("Avatar thumbnail (cap)", 12288, 16384),
+    ("Banner thumbnail (cap)", 24576, 24576),
+    ("Two hashes of the originals (2 x 32, estimate)", 64, 64),
+    ("ML-DSA-65 signature (ADR 0012 2.8)", 3309, 3309),
+    ("XEdDSA signature", 64, 64),
+    ("Version, `AccountId`, sequence, time, field tags and lengths (estimate, to be fixed by PS-020)", 512, 512),
+]
+PROFILE_CAP = 65536

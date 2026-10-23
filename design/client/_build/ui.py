@@ -9,7 +9,7 @@ either plain strings (sample data) or `Cp` strings from the copy table.
 """
 
 from a11y import spell
-from tokens import COLORS
+from tokens import COLORS, TEXT_STYLES
 
 BUTTON_KINDS = {
     # kind: (fill, hover fill, pressed fill, label colour)
@@ -388,18 +388,53 @@ def brand_row(d, parent, name_text):
     return row
 
 
-def mobile_root(d, name, x, y, back=True, w=390, h=844):
-    """Fixed-size phone frame (390 x 844) with its header. The caller adds the scroll area and the sticky bar."""
+def mobile_root(d, name, x, y, back=True, w=390, h=844, header_extra=None):
+    """Fixed-size phone frame (390 x 844) with its header. The caller adds the scroll area and the sticky bar.
+    `header_extra(d, header)` adds more to the header (an avatar and a name, for a conversation)."""
     root = d.frame(None, name, w=w, h=h, layout="v", fill="bg/surface", x=x, y=y, clip=True)
     header = d.frame(root, "Header", w="fill", h=56, layout="h", pad=[0, 8], gap=4, cross="center")
     if back:
         hit = d.frame(header, str(d.cp("a11y.back")) + " [44 x 44 target]", w=44, h=44, layout=None)
         d.path(hit, "chevron", "M26 12 L16 22 L26 32", (44, 44), stroke="text/primary", sw=2.5)
+    if header_extra:
+        header_extra(d, header)
     return root
 
 
-def settings_window(d, name, x, y, active="Devices", menu=None, w=1280, h=800, banner=None):
-    """User settings (spec 6.2): side menu plus content. Returns (root, content)."""
+# -- avatar and banner (PS-299) --------------------------------------------------------------------------------------
+AVATAR_TEXT = {24: "caption", 32: "small-strong", 36: "small-strong", 40: "body-strong", 48: "body-strong", 80: "display", 96: "display", 112: "display"}
+
+
+def avatar(d, parent, size, image=None, initial=None, tone="bg/raised", mode="fit", name=None):
+    """A round avatar of `size` px. With `image` (a path relative to design/) the picture is placed; without it the fallback
+    is the first letter of the name on a flat tone, which is also what a contact with no avatar looks like."""
+    box = d.tag(d.frame(parent, name or f"Avatar {size} px", w=size, h=size, layout=None, radius=size / 2, clip=True, fill=tone), "avatar")
+    if image:
+        d.add("image.place", {"path": image, "parent": box, "name": "Avatar image (placeholder picture)", "x": 0, "y": 0,
+                              "width": size, "height": size, "mode": mode})
+    else:
+        style = AVATAR_TEXT[size]
+        line = TEXT_STYLES[style][3]
+        d.text(box, "Initial (decorative, hidden from assistive technology)", initial or "?", style, "text/primary", w=size,
+               align="center", x=0, y=(size - line) / 2)
+    return box
+
+
+def banner(d, parent, width, height, filled=True, name=None):
+    """The banner: a 3 to 1 picture across the top of a profile header. Filled is a gradient standing in for the user's
+    photo; without a banner the header shows a flat tone."""
+    node = d.frame(parent, name or f"Banner {width} x {height} px (placeholder for the user's photo)", w="fill" if width is None else width,
+                   h=height, layout=None, fill=None if filled else "bg/raised")
+    if filled:
+        d.add("node.create", {"type": "rectangle", "parent": node, "name": "Banner picture", "x": 0, "y": 0, "width": width or 600,
+                              "height": height, "props": {"fills": [{"type": "linearGradient", "stops": ["#2f39c9", "#4ea1d3"],
+                                                                     "from": [0, 0.2], "to": [1, 0.8]}], "absolute": True}})
+    return node
+
+
+def settings_window(d, name, x, y, active="Devices", menu=None, w=1280, h=800, banner=None, scroll=False):
+    """User settings (spec 6.2): side menu plus content. Returns (root, content, banner). With `scroll` the content area
+    has no padding of its own: the caller puts a scroll area in it, and the page padding is inside the scrolling content."""
     root = d.frame(None, name, w=w, h=h, layout="v", fill="bg/surface", x=x, y=y, clip=True)
     banner_ref = banner(root) if banner else None
     row = d.frame(root, "Settings", w="fill", h="fill", layout="h", gap=0)
@@ -411,5 +446,5 @@ def settings_window(d, name, x, y, active="Devices", menu=None, w=1280, h=800, b
                         fill="bg/raised" if selected else None, radius=8, cross="center")
         d.text(entry, _name(item, "label"), str(item), "body-strong" if selected else "body",
                "text/primary" if selected else "text/secondary")
-    main = d.frame(row, "Content", w="fill", h="fill", layout="v", pad=[48, 64], gap=24, cross="min")
+    main = d.frame(row, "Content", w="fill", h="fill", layout="v", pad=0 if scroll else [48, 64], gap=24, cross="min")
     return root, main, banner_ref

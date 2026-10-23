@@ -16,6 +16,7 @@ ANY = None
 # (name, roles above, roles below, token); the first row that matches a pair wins. ANY matches every role.
 RULES = [
     ("bold first line of a notice or card to its text", {"lead"}, ANY, "space/1"),
+    ("list row to list row", {"row"}, {"row"}, "space/1"),
     ("label to field", {"label"}, {"input"}, "space/1"),
     ("field to help or error text", {"input"}, {"help"}, "space/1"),
     ("help or error text to the next label", {"field"}, {"field"}, "space/4"),

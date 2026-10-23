@@ -20,6 +20,8 @@ FLOW_MODULES = {
     "link-device": "flow_link_device",
     "revoke-device": "flow_revoke_device",
     "change-password": "flow_change_password",
+    "security-recovery": "flow_security",
+    "profile": "flow_profile",
 }
 
 

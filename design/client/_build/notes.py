@@ -6,7 +6,8 @@ import os
 
 from contrast import check_all
 from rhythm import table_rows
-from notes_data import ACCESSIBLE_NAMES, CLAIMS, DECISIONS, FINDINGS, GEOMETRY_CHANGES, QUESTIONS
+from notes_data import (ACCESSIBLE_NAMES, CLAIMS, DECISIONS, FINDINGS, GEOMETRY_CHANGES, PROFILE_BUDGET, PROFILE_CAP, PROFILE_DISPLAY,
+                        PROFILE_MEASURED, PROFILE_PROPOSAL, PROFILE_RECHECK, QUESTIONS)
 from strings import COPY
 from tokens import COLORS, RADIUS, SIZE, SPACE, TEXT_STYLES
 
@@ -15,6 +16,11 @@ SPEC = "docs/architecture/v1-design.md"
 PLATFORM_VARIANT_KEYS = {"presence.method.windows", "presence.method.ios", "presence.method.android"}
 
 PLATFORM_NAME = {"desktop": "Desktop", "mobile": "Mobile"}
+
+
+def num(value):
+    """A number with a space as the thousands separator."""
+    return f"{value:,}".replace(",", " ")
 
 
 def md_escape(text):
@@ -32,7 +38,7 @@ def build_notes(flows, out_path):
     w("<!-- SPDX" + "-License-Identifier: AGPL-3.0-only -->")
     w("<!-- SPDX" + "-FileCopyrightText: Pigeon Swarm contributors -->")
     w("")
-    w("# Client design notes (PS-223, PS-252): foundations and the M1 flows")
+    w("# Client design notes (PS-223, PS-252, PS-257, PS-299): foundations and the M1 flows")
     w("")
     w("Low-fidelity designs for the first client milestone, made in FigCraft under `design/client/`. "
       "They follow spec section 6 (`" + SPEC + "`), spec 3 (identity and devices), ADR 0001 (seed), "
@@ -62,7 +68,7 @@ def build_notes(flows, out_path):
       "The `renders/` folders are not committed (git ignores `design/**/renders/`); the sources are the `.figcraft` files, the `.script.json` files and `_build/`, and `python3 design/client/_build/build_all.py` regenerates every render (it needs `figcraft-cli` on macOS).")
     w("")
     w("Process and privacy: the designs were made with `figcraft-cli` only. No `collab.*`, `figcraft-server`, share link or plugin publishing was used, "
-      "and the only image placed is the project's own logo (`docs/assets/logo.png`). The fonts are the built-in Inter and Liberation Mono (SIL OFL); "
+      "and the only images placed are the project's own logo (`docs/assets/logo.png`) and its own stickers (`design/stickers/renders/`, used as placeholder avatars in the profile flow). The fonts are the built-in Inter and Liberation Mono (SIL OFL); "
       "no other image is used. Inter and Liberation Mono ship inside the app, so each needs an entry in `docs/assets.md` (SIL OFL 1.1; the licence texts are in the figcraft-cli folder as `OFL-inter.txt` and `OFL-liberation-mono.txt`): follow-up for card PS-050.")
     w("")
 
@@ -177,6 +183,7 @@ def build_notes(flows, out_path):
     w("| F06 | LN-01 to LN-09, LE-01 to LE-10 |")
     w("| F07 | RD-01 to RD-06 |")
     w("| F08 (entry and typo check only; the rest of the restore is reused) | UL-13 to UL-21 |")
+    w("| Spec 6.2 (Security and recovery), spec 3.3 and 3.5, ADR 0008 tiers, ADR 0001 2.5 (the seed is never shown again) | SR-01 to SR-04 |")
     w("| Spec 3.3, 3.4, ADR 0002 2.7 and the user decision of 2026-10-23 (changing the password; the option to replace the keys; implementation PS-251) | CP-00 to CP-12b |")
     w("")
     w("IDs that changed in this pass (the others kept their ID): in the link flow the order changed, so LE-04 is now \"code no longer works\" (it was \"code expired\"; LE-05 \"already used\" was merged into it and is gone), "
@@ -327,6 +334,10 @@ def build_notes(flows, out_path):
       "CP-02 fits the desktop window without scrolling: the option shows its help line, a short notice and one link that opens the full text (CP-02b); the long list of what the change does not do (F3) and the way out for an exposed seed are in full on CP-02b, CP-03 and CP-05, so they are read before the user commits. "
       "The link to a new account is a ghost button with its own accessible name; it goes nowhere yet (Q23). "
       "No new colour pair was needed: the danger ghost label on a dialog is the same pair as `danger/text` on `bg/surface`.")
+    w("- **Security and recovery (PS-257):** one scrolling settings page, so the kit has a scrolling settings variant: the whole content scrolls under the window edge with the page padding inside it, the scroll bar sits in the right margin, and the same fold rules apply (no notice sliced, fades at the cut edges; there is no footer, so no divider). "
+      "The fold rules (divider over the footer, 16 px fold gap, no notice sliced) apply to the render frames only: in the real app a scroll cuts wherever the edge falls, so the implementation keeps only the divider and the fade. "
+      "The page replaces the CP-00 placeholder of the change-password flow, which stays as approved. Sections in order: Password (enters the change-password flow), How this device is protected (the tier from the key file header, and one line that screen capture is always blocked where the system allows and cannot be on Linux or the web), Devices (Manage devices and Link a device lead to the RD flows), Recovery seed and account number (a reminder with a Check my paper copy entry; the seed is never shown, the account number is public), and the way out when the account may be exposed (the link to PS-230 is hidden until that flow exists). "
+      "Four states by tier; the no-password state is desktop only (U2), and the web state waits for PS-072. Check my paper copy is SR-05 to SR-09 (type, typed, too short, matches, does not match), compared through the account number derived from the typed seed, never partial (SEC-51).")
     w("- **Protect step on a linked device** runs after both devices confirmed the safety number: until then the received seed lives only in memory and is wiped if the link is aborted.")
     w("")
     w("## 8. Follow-ups proposed")
@@ -367,6 +378,74 @@ def build_notes(flows, out_path):
     w("")
     if unused:
         raise SystemExit(f"copy keys never used: {unused}")
+    # ---- profile images
+    w("")
+    w("## 10. Profile images: proposed sizes and caps (PS-299)")
+    w("")
+    w("The signed `Profile` carries two small inline thumbnails, an avatar and a banner; the originals are stored apart and referenced by hash (user decision 2026-10-23). "
+      "The whole signed Profile must fit the 64 KiB control-plane message cap together with both signatures (ADR 0012 2.8: an ML-DSA-65 signature of 3 309 bytes plus the XEdDSA signature). "
+      "The crypto engineer's provisional caps are 16 KiB for the avatar thumbnail and 24 KiB for the banner thumbnail; the proposal confirms 24 KiB for the banner and lowers the avatar to 12 KiB. The sizes below come from what the design displays (flow `profile`, screens PF-01 to PF-05 and PFM-01 to PFM-04: the compact popover, the full profile, the phone profile, the own profile, the chat list and the conversation). "
+      "The sizes and caps below were approved by the user on 2026-10-23 (U11) after the client-engineer feasibility APPROVE and the security-lead input, and are the values for PS-020.")
+    w("")
+    w("### Sizes the design displays")
+    w("")
+    w("| Picture | Where | Drawn at (px) |")
+    w("|---|---|---|")
+    for picture, where, size in PROFILE_DISPLAY:
+        w(f"| {picture} | {where} | {size} |")
+    w("")
+    w("One thumbnail per picture serves every view (a 3 to 1 banner, a 1 to 1 avatar). At 2x and 3x the physical pixels are twice and three times these. "
+      "Recheck of the first proposal (a 600 x 200 banner) against the narrower popover: sharpness is the thumbnail's pixels divided by the physical pixels the view needs (1 or more is sharp; the large views show the original, loaded by its hash, when it has arrived).")
+    w("")
+    w("| Picture | View | Physical px needed | Thumbnail ratio | Alternative |")
+    w("|---|---|---|---|---|")
+    for picture, where, need, ratio, other in PROFILE_RECHECK:
+        w(f"| {picture} | {where} | {need} | {ratio} | {other} |")
+    w("")
+    w("Result: the avatar stays 192 x 192. The banner moves from 600 x 200 to 768 x 256, because the popover is the view seen most and draws the banner at 346 px (692 at 2x), where 600 would be slightly soft. "
+      "The cost is small (graphic samples 6 KiB at quality 75 against 5 KiB; the photo-like worst case 15 KiB against 10 KiB), so the banner cap is the provisional 24 KiB.")
+    w("")
+    w("### Proposal")
+    w("")
+    w("| Item | Proposal | Provisional (crypto engineer) | Why |")
+    w("|---|---|---|---|")
+    for item, proposal, provisional, why in PROFILE_PROPOSAL:
+        w(f"| {item} | {md_escape(proposal)} | {provisional} | {md_escape(why)} |")
+    w("")
+    w("### The signed Profile against 64 KiB")
+    w("")
+    w("| Part | With the proposed caps (bytes) | With the provisional caps (bytes) |")
+    w("|---|---|---|")
+    total_a = sum(row[1] for row in PROFILE_BUDGET)
+    total_b = sum(row[2] for row in PROFILE_BUDGET)
+    for name, a_bytes, b_bytes in PROFILE_BUDGET:
+        w(f"| {name} | {num(a_bytes)} | {num(b_bytes)} |")
+    w(f"| **Total** | **{num(total_a)}** ({total_a / 1024:.1f} KiB) | **{num(total_b)}** ({total_b / 1024:.1f} KiB) |")
+    w(f"| Room left under the cap of {num(PROFILE_CAP)} bytes | {num(PROFILE_CAP - total_a)} ({(PROFILE_CAP - total_a) / PROFILE_CAP * 100:.0f} percent) | {num(PROFILE_CAP - total_b)} ({(PROFILE_CAP - total_b) / PROFILE_CAP * 100:.0f} percent) |")
+    w("")
+    w("Both fit. The proposed avatar cap is lower because every contact's Profile is fetched whole to show one avatar (Q33): at the cap a chat list of 100 contacts costs about 4.1 MB with the proposed caps and 4.5 MB with the provisional ones, "
+      "and about 1.9 MB with typical pictures (about 5 KiB avatar, 10 KiB banner and 4 KiB of signature and fields).")
+    w("")
+    w("### Quick real-world check")
+    w("")
+    w("Command (inside the pinned dev image, ImageMagick 6.9.11 with libwebp 1.2.4, no network image): `./dev sh design/client/_build/profile_image_check.sh`. "
+      "The samples are the project logo (`docs/assets/logo.png`), the `hi` sticker (`design/stickers/renders/hi.png`) on a flat tone, a gradient with the sticker for the banner, and a synthetic photo-like worst case "
+      "(fractal plasma with film grain, which is harder to compress than most real photographs). Every row is the byte size of the encoded file.")
+    w("")
+    w("| Sample | WebP q75 | WebP q85 | JPEG q80 | PNG |")
+    w("|---|---|---|---|---|")
+    for name, q75, q85, jpeg, png in PROFILE_MEASURED:
+        w(f"| {name} | {num(q75)} | {num(q85)} | {num(jpeg)} | {num(png)} |")
+    w("")
+    w("Reading: at 192 x 192 the avatar is 3 to 7 KiB in WebP, so 12 KiB holds with margin; at 768 x 256 the banner is 6 to 15 KiB at quality 75, and only the worst case at quality 85 (39 KiB) goes over the cap, which is why the encoder lowers the quality in steps of 5 until it fits. "
+      "WebP is 1.7 to 2 times smaller than JPEG and 10 to 15 times smaller than PNG. A real photograph is usually between the graphic samples and the worst case.")
+    w("")
+    w("### Rules the proposal assumes")
+    w("")
+    w("- Order (SEC-52): the record size cap, then both Profile signatures, then the WebP header parse (exact 192 x 192 and 768 x 256, the byte cap, the simple lossy form only), then the decode in Rust into a buffer sized from the exact dimensions. The UI receives only pixels the client decoded itself, never the received bytes or a data URL.")
+    w("- Without a picture the avatar is the first letter of the name on a flat tone and the banner is a flat tone (PF-02b, PFM-02b): nothing is blank.")
+    w("- The display name is never shown without the handle next to it (spec 3.6.6); the chat list, the member list, the conversation header, the messages, the popover and the full profile all show both.")
+
     with open(out_path, "w", encoding="utf-8") as handle:
         handle.write("\n".join(lines))
         handle.write("\n")

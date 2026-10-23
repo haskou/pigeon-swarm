@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `pending`
+ --> tests/ui/fail/pending_seed_confirm_twice.rs:9:13
+  |
+7 | fn twice(pending: PendingSeed) {
+  |          ------- move occurs because `pending` has type `PendingSeed`, which does not implement the `Copy` trait
+8 |     let _ = pending.confirm("abcd");
+  |                     --------------- `pending` moved due to this method call
+9 |     let _ = pending.confirm("abcd");
+  |             ^^^^^^^ value used here after move
+  |
+note: `pigeon_crypto::creation::PendingSeed::confirm` takes ownership of the receiver `self`, which moves `pending`
+ --> src/creation.rs
+  |
+  |     pub fn confirm(self, answer: &str) -> Result<Seed, ConfirmError> {
+  |                    ^^^^

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The recovery seed (spec §3.1, ADR 0001 sections 2.1 and 2.5).
+//! The recovery seed (spec §3.1, ADR 0001 sections 2.1, 2.2 and 2.5).
+
+mod generation;
+pub(crate) mod typed;
 
 use crate::error::{CryptoError, SeedError};
 use crate::identity::IdentityPrivateKey;
 use crate::secret::Secret;
+use rand09::CryptoRng;
 use zeroize::ZeroizeOnDrop;
 
 /// Length of the canonical seed: 64 ASCII bytes in `[0-9a-z]` (ADR 0001 section 2.1).
@@ -15,10 +19,11 @@ pub(crate) const SEED_LEN: usize = 64;
 /// `Display`, `Clone`, `PartialEq` or `Serialize`. The seed is filled in place
 /// from the validated input, so moving a `Seed` moves a pointer.
 ///
-/// Implemented so far: strict reading ([`Seed::from_provisioning`]) and the
-/// identity derivation ([`Seed::identity`]). Typed-input normalization
-/// (`parse_typed`), the creation flow (`creation::begin`, `PendingSeed`) and the
-/// history key belong to later cards (ADR 0001 sections 2.2, 2.5).
+/// Implemented so far: strict reading ([`Seed::from_provisioning`]), the
+/// typed-input normalizer ([`Seed::parse_typed`]) and the identity derivation
+/// ([`Seed::identity`]). A new seed comes only from the creation flow
+/// ([`crate::creation::begin`]); the history key belongs to a later card
+/// (ADR 0001 section 2.5).
 pub struct Seed(Secret<[u8; SEED_LEN]>);
 
 impl ZeroizeOnDrop for Seed {}
@@ -43,7 +48,51 @@ impl Seed {
             return Err(SeedError::InvalidCharacter { index });
         }
         let mut seed = Self(Secret::zeroed());
-        seed.0.expose_mut().copy_from_slice(payload);
+        seed.0.fill_in_place().copy_from_slice(payload);
+        Ok(seed)
+    }
+
+    /// Reads a seed that a human typed or pasted (recovery, ADR 0001 section 2.2).
+    ///
+    /// The input is read one Unicode scalar at a time: `0-9` and `a-z` are
+    /// kept, `A-Z` is ASCII-lowercased and kept, the 12 separators of the
+    /// section 2.2 table are skipped, anything else is refused. Exactly 64
+    /// characters must be kept. No Unicode case mapping, no NFKC, no
+    /// confusable folding, no truncation (the explicit non-rules of 2.2).
+    /// The kept characters are written in place into the zeroizing block, which
+    /// is wiped on every error path.
+    ///
+    /// # Errors
+    ///
+    /// [`SeedError::InvalidCharacter`] for the first refused scalar, with its
+    /// 0-based **character** index in `input` (not its byte offset);
+    /// [`SeedError::TooLong`] as soon as a 65th character is kept;
+    /// [`SeedError::TooShort`] if fewer than 64 were kept at the end. The
+    /// error never contains a character of the input.
+    pub fn parse_typed(input: &str) -> Result<Self, SeedError> {
+        let mut seed = Self(Secret::zeroed());
+        typed::normalize_typed(input, seed.0.fill_in_place())?;
+        Ok(seed)
+    }
+
+    /// Makes a new random seed (ADR 0001 section 2.6, "wrap for generation"):
+    /// libsignal's `AccountEntropyPool::generate` with the caller's CSPRNG,
+    /// written straight into the zeroizing block (see [`generation`]).
+    ///
+    /// `pub(crate)`, never `pub`, with exactly one caller,
+    /// [`crate::creation::begin`] (section 2.5 amendment A2; pinned by the source test
+    /// `seed_generate_is_called_only_by_creation_begin`).
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if libsignal's output is not 64 characters of
+    /// `[0-9a-z]` (an upstream format change, the fallback trigger of section 2.6).
+    pub(crate) fn generate<R: CryptoRng + ?Sized>(rng: &mut R) -> Result<Self, CryptoError> {
+        let mut seed = Self(Secret::zeroed());
+        generation::write_new_pool(rng, seed.0.fill_in_place())?;
+        if !seed.0.expose().iter().all(|byte| is_seed_byte(*byte)) {
+            return Err(CryptoError::Internal);
+        }
         Ok(seed)
     }
 
@@ -58,6 +107,14 @@ impl Seed {
     pub fn identity(&self) -> Result<IdentityPrivateKey, CryptoError> {
         IdentityPrivateKey::derive_from_seed(self.0.expose())
     }
+
+    /// Crate-private raw access to the 64 canonical bytes, for the creation
+    /// flow only: the one-time display and the confirmation (ADR 0001 section
+    /// 2.5, "raw buffer access" is `pub(crate)`, never `pub`). The test
+    /// `raw_seed_access_is_used_only_by_the_creation_flow` keeps it there.
+    pub(crate) fn canonical_bytes(&self) -> &[u8; SEED_LEN] {
+        self.0.expose()
+    }
 }
 
 #[cfg(test)]
@@ -68,7 +125,7 @@ impl Seed {
 }
 
 /// `[0-9a-z]`, the seed alphabet (36 symbols).
-fn is_seed_byte(byte: u8) -> bool {
+pub(crate) fn is_seed_byte(byte: u8) -> bool {
     byte.is_ascii_digit() || byte.is_ascii_lowercase()
 }
 
@@ -133,6 +190,77 @@ mod tests {
             Seed::from_provisioning(&non_ascii).err(),
             Some(SeedError::InvalidCharacter { index: 63 })
         );
+    }
+
+    #[test]
+    fn typed_input_is_lowercased_and_separators_are_dropped() {
+        let typed = "ABCD efgh-ijkl\u{00A0}mnop\tqrst\u{2014}uvwx\nyz01\r2345 6789 abcd efgh ijkl mnop qrst uvwx yz01";
+        let seed = Seed::parse_typed(typed).expect("grouped seed");
+        assert_eq!(seed.0.expose(), VECTOR_ONE);
+    }
+
+    #[test]
+    fn typed_canonical_input_is_unchanged() {
+        let canonical = std::str::from_utf8(VECTOR_ONE).expect("ascii");
+        let seed = Seed::parse_typed(canonical).expect("canonical seed");
+        assert_eq!(seed.0.expose(), VECTOR_ONE);
+    }
+
+    #[test]
+    fn typed_error_index_counts_characters_not_bytes() {
+        // U+00A0 and U+2014 are 2 and 3 bytes long; the `_` is the third scalar.
+        assert_eq!(
+            Seed::parse_typed("\u{00A0}\u{2014}_").err(),
+            Some(SeedError::InvalidCharacter { index: 2 })
+        );
+    }
+
+    #[test]
+    fn typed_input_refuses_unicode_case_and_compatibility_forms() {
+        // Kelvin sign, dotted capital I, fullwidth `a`, zero-width space, NUL,
+        // an accented letter, and the punctuation the ADR names.
+        for refused in [
+            '\u{212A}', '\u{0130}', '\u{FF41}', '\u{200B}', '\u{0000}', 'é', '_', '.', ',', '/',
+        ] {
+            let typed = format!(
+                "{refused}{}",
+                std::str::from_utf8(VECTOR_ONE).expect("ascii")
+            );
+            assert_eq!(
+                Seed::parse_typed(&typed).err(),
+                Some(SeedError::InvalidCharacter { index: 0 }),
+                "U+{:04X}",
+                u32::from(refused)
+            );
+        }
+    }
+
+    #[test]
+    fn typed_input_with_63_characters_is_too_short() {
+        let canonical = std::str::from_utf8(VECTOR_ONE).expect("ascii");
+        assert_eq!(
+            Seed::parse_typed(&canonical[..63]).err(),
+            Some(SeedError::TooShort)
+        );
+        assert_eq!(Seed::parse_typed("").err(), Some(SeedError::TooShort));
+        assert_eq!(Seed::parse_typed(" - ").err(), Some(SeedError::TooShort));
+    }
+
+    #[test]
+    fn typed_input_fails_at_the_65th_kept_character_without_truncating() {
+        let canonical = std::str::from_utf8(VECTOR_ONE).expect("ascii");
+        assert_eq!(
+            Seed::parse_typed(&format!("{canonical}a")).err(),
+            Some(SeedError::TooLong)
+        );
+        // The 65th kept character wins over a later refused one: input is read
+        // left to right and stops at the first error.
+        assert_eq!(
+            Seed::parse_typed(&format!("{canonical} a_")).err(),
+            Some(SeedError::TooLong)
+        );
+        // Trailing separators after exactly 64 characters are fine.
+        assert!(Seed::parse_typed(&format!("{canonical} \n")).is_ok());
     }
 
     #[test]

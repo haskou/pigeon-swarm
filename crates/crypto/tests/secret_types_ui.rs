@@ -3,10 +3,17 @@
 //!
 //! `tests/ui/fail/<type>_<trait>.rs` each try one forbidden operation (`Debug`,
 //! `Display`, `Serialize`, `Deserialize`, `Clone`, `Copy`, `PartialEq`, `Hash`
-//! or `Default`) on one of the three secret types and must **not compile**;
+//! or `Default`) on one of the five secret types (`Password`, `Seed`,
+//! `IdentityPrivateKey`, `DeviceAuthKey`, `PendingSeed`) and must **not compile**;
 //! the expected compiler output sits in the `.stderr` next to it, so a file
 //! that stops compiling for a different reason (a typo, a missing import) is
-//! also caught.
+//! also caught. The same directory holds the API-shape tests of ADR 0001
+//! section 2.5 (a)-(e) for the seed creation flow (`seed_generate_is_not_public`,
+//! `pending_seed_struct_literal`, `pending_seed_from_seed`,
+//! `seed_has_no_expose_for_display`, `display_text_cannot_escape_the_closure`,
+//! `pending_seed_confirm_twice`) and the other API-shape tests (`account_id_*`,
+//! `identity_public_key_*`, `libsignal_types_are_not_reexported`,
+//! `secret_blocks_are_private`).
 //!
 //! `tests/ui/pass/` is the negative control: a deliberately printable,
 //! cloneable, copyable, comparable, hashable, defaultable, serializable and

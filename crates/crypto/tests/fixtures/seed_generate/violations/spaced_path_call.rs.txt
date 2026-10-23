@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Spaces around `::`, `<` and `>` are legal Rust.
+fn other() -> Result<Seed, CryptoError> {
+    let _ = < Seed >::generate(&mut OsRng.unwrap_err());
+    Seed :: generate(&mut OsRng.unwrap_err())
+}

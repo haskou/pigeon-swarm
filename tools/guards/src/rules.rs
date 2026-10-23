@@ -197,7 +197,12 @@ pub const OTHER_RAND_SERIES: (&str, &str) = ("0", "10");
 /// refused, because `tests/public_inventory.rs` of the crate finds libsignal
 /// types by the crate name (`libsignal_protocol::…`), which an alias such as
 /// `signal = { package = "libsignal-protocol" }` would hide (PS-145).
-pub const CRYPTO_ALLOWED_RENAMES: &[(&str, &str)] = &[("rand09", RAND_PACKAGE)];
+pub const CRYPTO_ALLOWED_RENAMES: &[(&str, &str)] = &[
+    ("rand09", RAND_PACKAGE),
+    ("getrandom02", "getrandom"),
+    ("getrandom03", "getrandom"),
+    ("getrandom04", "getrandom"),
+];
 
 /// The clippy lints that carry the crate-local `disallowed-methods` and
 /// `disallowed-types` lists (PS-098, ADR 0002 section 2.4): suppressing one

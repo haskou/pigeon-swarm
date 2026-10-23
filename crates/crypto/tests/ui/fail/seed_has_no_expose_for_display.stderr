@@ -1,0 +1,5 @@
+error[E0599]: no method named `expose_for_display` found for mutable reference `&mut Seed` in the current scope
+ --> tests/ui/fail/seed_has_no_expose_for_display.rs:7:18
+  |
+7 |     let _ = seed.expose_for_display(|text| text.len());
+  |                  ^^^^^^^^^^^^^^^^^^ method not found in `&mut Seed`

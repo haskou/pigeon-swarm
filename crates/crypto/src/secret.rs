@@ -6,7 +6,7 @@
 //! written in place into a zeroed heap block, so moving a secret type moves
 //! one pointer and leaves no copy of the bytes on the stack, and the block is
 //! wiped before it is freed. The only way to fill it is `zeroed()` followed by
-//! `expose_mut()`; the by-value constructor is private. There is deliberately
+//! `fill_in_place()`; the by-value constructor is private. There is deliberately
 //! no `Debug`, `Display`, `Clone`, `PartialEq`, `Serialize`, `Deref` or `AsRef`.
 //! `Zeroizing<Box<[u8; N]>>` does not compile (`Box<[u8; N]>` is not `Zeroize`,
 //! ADR 0001 section 2.6), which is why the box is the outer type.
@@ -28,7 +28,7 @@ impl<Z: Zeroize> Secret<Z> {
     /// **Private on purpose** (review SL-PS017 finding 3): taking the secret by
     /// value means the caller already built it on its stack, and that copy is
     /// never wiped. Production code allocates with [`Secret::zeroed`] and fills
-    /// the block in place with [`Secret::expose_mut`]. Only this module (its
+    /// the block in place with [`Secret::fill_in_place`]. Only this module (its
     /// `zeroed` constructor and its tests, with a non-secret probe) uses `new`.
     fn new(value: Z) -> Self {
         Self(Box::new(Zeroizing::new(value)))
@@ -46,8 +46,11 @@ impl<const N: usize> Secret<[u8; N]> {
         Self::new([0_u8; N])
     }
 
-    /// Crate-private write access, for filling the block in place.
-    pub(crate) fn expose_mut(&mut self) -> &mut [u8; N] {
+    /// Crate-private write access, for filling the block in place (named so
+    /// that it is not an `expose_` function: ADR 0001 section 2.5 allows
+    /// exactly one, `PendingSeed::expose_for_display`; renamed from
+    /// `expose_mut` by PS-114).
+    pub(crate) fn fill_in_place(&mut self) -> &mut [u8; N] {
         &mut self.0
     }
 }
@@ -93,7 +96,7 @@ mod tests {
     fn zeroed_block_is_all_zero_and_writable_in_place() {
         let mut secret = Secret::<[u8; 8]>::zeroed();
         assert_eq!(secret.expose(), &[0_u8; 8]);
-        secret.expose_mut()[3] = 7;
+        secret.fill_in_place()[3] = 7;
         assert_eq!(secret.expose()[3], 7);
     }
 

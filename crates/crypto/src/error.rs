@@ -30,20 +30,52 @@ pub enum IdentityKeyError {
     NotCanonical,
 }
 
-/// Why a seed was refused (ADR 0001 section 2.1).
+/// Why a seed was refused (ADR 0001 sections 2.1 and 2.2).
 ///
-/// Never carries the offending character; `index` is only a position.
+/// Never carries the offending character (section 2.2 point 4); `index` is
+/// only a position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SeedError {
-    /// The seed is not exactly 64 bytes.
+    /// A provisioned seed is not exactly 64 bytes.
     #[error("a seed is exactly 64 characters")]
     WrongLength,
-    /// The byte at `index` is outside the alphabet `[0-9a-z]`.
-    #[error("the seed has a character outside 0-9 and a-z at position {index}")]
+    /// The character at `index` is not accepted: outside `[0-9a-z]` for a
+    /// provisioned seed, outside the classes of section 2.2 for a typed one.
+    #[error("the seed has a character that is not accepted at position {index}")]
     InvalidCharacter {
-        /// 0-based position in the input.
+        /// 0-based position in the input: a byte index for a provisioned
+        /// seed, a character (Unicode scalar) index for a typed one.
         index: usize,
     },
+    /// A typed seed has fewer than 64 seed characters once the separators are skipped.
+    #[error("the typed seed has fewer than 64 seed characters")]
+    TooShort,
+    /// A typed seed has a 65th seed character; nothing is truncated.
+    #[error("the typed seed has more than 64 seed characters")]
+    TooLong,
+}
+
+/// A [`crate::creation::PendingSeed`] was already shown once (ADR 0001 section
+/// 2.5): the seed is displayed at most once, and the closure was not called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("the seed was already displayed")]
+pub struct AlreadyDisplayed;
+
+/// Why a seed confirmation failed (ADR 0001 section 2.5, spec §3.5).
+///
+/// Every variant means the [`crate::creation::PendingSeed`] was consumed and
+/// its seed wiped: the creation restarts with [`crate::creation::begin`] and a
+/// new seed. No variant says which character was wrong or carries any
+/// character of the answer or the seed (section 2.2 point 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ConfirmError {
+    /// `confirm` was called before the seed was displayed.
+    #[error("the seed was not displayed before the confirmation")]
+    NotDisplayed,
+    /// The answer is not the asked group (wrong characters, wrong number of
+    /// characters, or a character outside the typed-seed classes).
+    #[error("the answer does not match the asked group; start again with a new seed")]
+    Mismatch,
 }
 
 /// Everything the session, bundle and signature functions can fail with.

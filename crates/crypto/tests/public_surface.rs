@@ -16,11 +16,14 @@ use std::time::SystemTime;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::clock::Clock;
+use pigeon_crypto::creation::{GROUP_COUNT, GROUP_LEN, PendingSeed, begin};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{
     DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN,
 };
-use pigeon_crypto::error::{CryptoError, IdentityKeyError, SeedError};
+use pigeon_crypto::error::{
+    AlreadyDisplayed, ConfirmError, CryptoError, IdentityKeyError, SeedError,
+};
 use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
 use pigeon_crypto::prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys};
 use pigeon_crypto::seed::Seed;
@@ -33,6 +36,13 @@ use zeroize::Zeroizing;
 fn every_public_function_has_the_documented_signature() {
     // seed.rs
     let _: fn(&[u8]) -> Result<Seed, SeedError> = Seed::from_provisioning;
+    let _: fn(&str) -> Result<Seed, SeedError> = Seed::parse_typed;
+    // creation.rs
+    let _: fn(&mut PendingSeed, fn(&str) -> u8) -> Result<u8, AlreadyDisplayed> =
+        PendingSeed::expose_for_display;
+    let _: fn(&PendingSeed) -> usize = PendingSeed::confirmation_group;
+    let _: fn() -> Result<PendingSeed, CryptoError> = begin;
+    let _: fn(PendingSeed, &str) -> Result<Seed, ConfirmError> = PendingSeed::confirm;
     let _: fn(&Seed) -> Result<IdentityPrivateKey, CryptoError> = Seed::identity;
     // identity.rs
     let _: fn(&IdentityPrivateKey) -> Result<IdentityPublicKey, CryptoError> =
@@ -121,4 +131,7 @@ fn the_public_limits_have_the_documented_values() {
     assert_eq!(MAX_CIPHERTEXT_BYTES, 256 * 1024);
     assert_eq!(SIGNATURE_LEN, 64);
     assert_eq!(ACCOUNT_ID_LEN, 32);
+    // Spec section 1 "Seed confirmation": 16 display groups of 4 characters.
+    assert_eq!(GROUP_COUNT, 16);
+    assert_eq!(GROUP_LEN, 4);
 }

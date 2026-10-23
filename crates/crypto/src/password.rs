@@ -89,7 +89,7 @@ impl Password {
     /// is written then.
     pub(crate) fn push_char(&mut self, c: char) -> Result<(), CapacityExceeded> {
         let end = self.end_after(c.len_utf8())?;
-        c.encode_utf8(&mut self.buf.expose_mut()[*self.len..end]);
+        c.encode_utf8(&mut self.buf.fill_in_place()[*self.len..end]);
         *self.len = end;
         Ok(())
     }
@@ -102,7 +102,7 @@ impl Password {
     /// written then (never a partial write).
     pub(crate) fn push_str(&mut self, s: &str) -> Result<(), CapacityExceeded> {
         let end = self.end_after(s.len())?;
-        self.buf.expose_mut()[*self.len..end].copy_from_slice(s.as_bytes());
+        self.buf.fill_in_place()[*self.len..end].copy_from_slice(s.as_bytes());
         *self.len = end;
         Ok(())
     }

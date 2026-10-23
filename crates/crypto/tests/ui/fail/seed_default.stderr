@@ -4,8 +4,13 @@ error[E0599]: no associated function or constant named `default` found for struc
 6 |         Seed::default()
   |               ^^^^^^^ associated function or constant not found in `Seed`
   |
-note: if you're trying to build a new `Seed`, consider using `Seed::from_provisioning` which returns `Result<Seed, SeedError>`
+note: if you're trying to build a new `Seed` consider using one of the following associated functions:
+      Seed::from_provisioning
+      Seed::parse_typed
  --> src/seed.rs
   |
   |     pub fn from_provisioning(payload: &[u8]) -> Result<Self, SeedError> {
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  |     pub fn parse_typed(input: &str) -> Result<Self, SeedError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

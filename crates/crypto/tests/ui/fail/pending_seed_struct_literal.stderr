@@ -1,0 +1,11 @@
+error[E0451]: fields `seed`, `group` and `displayed` of struct `PendingSeed` are private
+  --> tests/ui/fail/pending_seed_struct_literal.rs:9:9
+   |
+ 8 |     PendingSeed {
+   |     ----------- in this type
+ 9 |         seed,
+   |         ^^^^ private field
+10 |         group: 0,
+   |         ^^^^^ private field
+11 |         displayed: false,
+   |         ^^^^^^^^^ private field

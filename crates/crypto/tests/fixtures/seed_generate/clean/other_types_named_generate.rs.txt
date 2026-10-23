@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Other `generate` functions, and a type whose name ends in Seed.
+fn other() {
+    let _ = DeviceAuthKey::generate();
+    let _ = KeyPair::generate(&mut rng);
+    let _ = PendingSeed::generate();
+    let _ = AccountEntropyPool::generate(&mut rng);
+}
+
+impl DeviceAuthKey {
+    fn again() -> Result<Self, CryptoError> {
+        Self::generate()
+    }
+}

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The accepted shape: the call inside creation::begin.
+pub fn begin() -> Result<PendingSeed, CryptoError> {
+    let mut rng = OsRng.unwrap_err();
+    let seed = Seed::generate(&mut rng)?;
+    let group = rng.random_range(0..GROUP_COUNT);
+    Ok(PendingSeed::new(seed, group))
+}

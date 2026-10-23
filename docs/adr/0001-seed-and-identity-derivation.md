@@ -343,12 +343,15 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
 
   | Item | Visibility | Note |
   |---|---|---|
-  | `creation::begin(rng) -> PendingSeed` | `pub` | starts the creation flow; the only caller of `Seed::generate` |
+  | **[A8]** `creation::begin() -> Result<PendingSeed, CryptoError>` | `pub` | starts the creation flow; the only caller of `Seed::generate`; takes **no** rng (the OS CSPRNG, `OsRng.unwrap_err()`, is used inside, so no caller can pass a weak or seeded generator); `Err(Internal)` only if libsignal's output is not a canonical seed (the fallback trigger of 2.6) |
   | `PendingSeed` (the type) | `pub` | no `pub` constructor, no `pub` field, no `Default`/`From`/`Clone`; only `begin` creates one |
   | `PendingSeed::expose_for_display` | `pub` | see below; the only non-encrypting exit |
-  | `PendingSeed::confirm` | `pub` | consumes `self`, returns `Result<Seed, _>` (below) |
+  | `PendingSeed::confirm` | `pub` | consumes `self`, returns **[A8]** `Result<Seed, ConfirmError>` (`NotDisplayed`, `Mismatch`; below) |
+  | **[A8]** `PendingSeed::confirmation_group(&self) -> usize` | `pub` | the 0-based index of the display group the user must retype; not secret (it says where to look, not what is there) |
+  | **[A8]** `creation::GROUP_COUNT` (16), `creation::GROUP_LEN` (4) | `pub` | the display grouping the confirmation asks from (spec §1 "Seed confirmation") |
+  | **[A8]** `error::AlreadyDisplayed`, `error::ConfirmError` | `pub` | errors of the two calls above; no field, no character |
   | `Seed::parse_typed`, `Seed::from_provisioning`, `Seed::identity`, `Seed::history_key`, the encrypting persist/provision functions | `pub` | as above |
-  | `Seed::generate`, raw buffer access, the HKDF helper, the `PendingSeed` constructor | `pub(crate)` / `pub(in crate::creation)` | never `pub` |
+  | `Seed::generate`, raw buffer access (**[A8]** `Seed::canonical_bytes`, used only by `creation`, and the in-place writer `Secret::fill_in_place`), the HKDF helper, the `PendingSeed` constructor | `pub(crate)` / `pub(in crate::creation)` | never `pub` |
 
   A client that **receives** a `PendingSeed` (from the SDK, which got it from `begin`) may call
   `expose_for_display` on it, once, and may call `confirm`; it **cannot construct** one and cannot
@@ -377,7 +380,7 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
     reference cannot escape the call, and there is no owned `String`/`Vec` variant.
   - **Only on a value of the creation flow, enforced by construction.** `Seed` itself has no method of
     this name. The function belongs to the typestate `PendingSeed`, a type that only the
-    creation module can build (`creation::begin(rng)`, which is the only caller of `generate`); after the
+    creation module can build (~~`creation::begin(rng)`~~ **[A8]** `creation::begin()`, which is the only caller of `generate`); after the
     user confirms part of the seed (spec §3.5, checked inside `crates/crypto`) `PendingSeed` turns
     into a `Seed`, which has no display function. Everything the function needs from `Seed` is
     `pub(in crate::creation)` or `pub(crate)`, never `pub`. **[PS-089, rewording of the A1 text]**
@@ -388,7 +391,8 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
     through `PendingSeed`.
   - **No generic expose.** There is no `expose` for clipboard, logs, export, QR or any other use; a
     request for one is a new ADR addendum. A test (source grep in `crates/crypto`) asserts that
-    `fn expose_` appears exactly once in the crate, so that a grep and the review find the only place
+    `fn expose_` appears exactly once in the crate (**[A8]** the crate-private in-place writer of the
+    secret block, formerly `Secret::expose_mut`, is renamed `Secret::fill_in_place` so that this holds as written), so that a grep and the review find the only place
     where the secret leaves unencrypted.
   - It runs at most once per `PendingSeed`: a second call returns `Err(AlreadyDisplayed)` without
     calling the closure (the display is one-time by construction, not only by UI convention).
@@ -400,9 +404,11 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
     copied); a mismatch zeroizes and frees the buffer. **A failed confirmation restarts the creation with a new seed**: `confirm`
     consumed the `PendingSeed`, so the old seed is gone and the caller runs `creation::begin` again;
     there is no retry against the same seed (the confirmation cannot be used as an oracle for the
-    characters, and the one-time display is not reopened). How many positions are asked and which
-    are a spec/UX value that this ADR does not fix; the creation card asks the producer if the spec
-    still does not give it. The error carries no character of the answer or of the seed (2.2 point 4).
+    characters, and the one-time display is not reopened). **[A8]** The user retypes **one of the 16 display
+    groups of 4 characters** (characters `4i` to `4i+3`, `i` in `0..16`), drawn uniformly by `begin`
+    from the OS CSPRNG and shown by `confirmation_group()` (user decision 2026-10-23, spec §1 "Seed
+    confirmation" and §3.5); a malformed answer (wrong number of kept characters, a rejected
+    character) is a `Mismatch` like a wrong one. The error carries no character of the answer or of the seed (2.2 point 4).
   - Honest limit: a borrow does not stop the closure from copying the text. The closure belongs to
     the client and is a review point (it may draw the text and must not store it in a long-lived
     signal, clipboard or log); the text that the UI framework renders is outside this crate's
@@ -1129,3 +1135,16 @@ vector changes.
 | The keystore factor vectors of ADR 0008 §2.11 put the local-protection labels in the code (`crates/crypto/tests/factor_vectors.rs`), and the registry scan refused them | Twelve rows: the unlock infos `pigeon.unlock.v1`, `pigeon.unlock.nopw.v1` (not yet in code, PS-021) and `pigeon.unlock.pwonly.v1`; five factor infos `pigeon.factor.<kind>.v1`; two `hash_to_curve` DSTs; two fixed hardware inputs. All in `OTHER_PIGEON_STRINGS` | 2.3 [A4], [A7] |
 | A DST and a message that a TPM key MACs or signs are neither HKDF infos, hash prefixes nor signing domains | Two new kinds, "hash-to-curve DST" and "hardware input". Neither is a prefix of a signed message, so the prefix rules do not apply; distinctness from every other registered string does | 2.3 [A7] |
 | The registry test required `pigeon.<purpose>.v<N>` for every string, but ADR 0002 §2.6 (Accepted) writes `pigeon.<purpose>[.<mode>].v<N>` and card PS-093 fixes dotted labels | The one-purpose form stays for signing domains (where `.v1`/`.v10` prefix-freeness matters) and for hash prefixes (prefixes of hashed variable data; security review SL-PS093, L2); HKDF infos, DSTs and hardware inputs may have several segments. Tests: `every_registered_string_follows_the_label_form` (per kind), planted-bug controls `a_signing_domain_or_hash_prefix_may_not_use_the_segmented_form` and `malformed_segmented_labels_are_refused` | 2.3 [A7]; `crates/proto/src/signing_domains.rs` |
+
+### 2026-10-23 — A8 (card PS-114, CE-PS114; user decision D1 and producer decisions on PS-114)
+
+Changes are marked `[A8]` in the text (section 2.5 only). No label, vector, format or normalization rule
+changes. The new public items are a review point for security-lead with the card.
+
+| Point | Resolution | Where |
+|---|---|---|
+| Spec-fix request 3 of A2 (still open after PS-089): spec §3.5 gave no number or choice of confirmed seed positions | **Closed.** User decision 2026-10-23: the user retypes one of the 16 display groups of 4 characters, chosen at random by `crates/crypto` with the OS CSPRNG; the answer is normalized with the 2.2 rules and compared with `subtle::ConstantTimeEq`; a failure restarts with a new seed. Recorded in spec §1 ("Seed confirmation") and §3.5 | 2.5 confirmation; spec §1, §3.5 |
+| The client must know which group to ask for, and the A2 table listed no such item | `PendingSeed::confirmation_group(&self) -> usize`, `creation::GROUP_COUNT` = 16 and `creation::GROUP_LEN` = 4 are `pub` (not secret); `AlreadyDisplayed` and `ConfirmError` (`NotDisplayed`, `Mismatch`) are the error types | 2.5 table |
+| `creation::begin(rng)` would let a caller pass any generator, and a public rng type | `begin()` takes no rng and uses `OsRng.unwrap_err()` inside (as ADR 2.6 names); it returns `Result` so an upstream format change fails loudly (`Internal`) instead of making a non-canonical seed | 2.5 table |
+| "`fn expose_` appears exactly once" was false as written: the crate-private `Secret::expose_mut` (PS-017) also matched | Renamed `Secret::fill_in_place`; the source test `expose_for_display_is_the_only_expose_function` pins exactly one `fn expose_` (in `creation.rs`); `seed_generate_is_called_only_by_creation_begin` and `raw_seed_access_is_used_only_by_the_creation_flow` pin the other two rules | 2.5 |
+| Test `generate_into_zeroizing_buffer_without_heap_string` (2.6) cannot use a counting global allocator: that needs `unsafe`, which the workspace forbids | The test checks that the pool's text lands in the caller's zeroizing heap block through the `fmt::Write` sink (same address, 64 alphabet bytes); the generation function names no heap type | 2.6 (unchanged text); `crates/crypto/src/seed/generation.rs` |

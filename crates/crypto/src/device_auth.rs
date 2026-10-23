@@ -40,7 +40,7 @@ impl DeviceAuthKey {
     pub fn generate() -> Result<Self, CryptoError> {
         let mut key = Self(Secret::zeroed());
         OsRng
-            .try_fill_bytes(key.0.expose_mut())
+            .try_fill_bytes(key.0.fill_in_place())
             .map_err(|_| CryptoError::Internal)?;
         Ok(key)
     }

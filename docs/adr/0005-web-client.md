@@ -58,8 +58,14 @@ gates changes a desktop decision.
 
 ### 2.3 Where the wasm settings live (S1 recommendation 1, as card PS-068 fixes it)
 
-The two `getrandom` entries (versions 0.3 and 0.4, both in the graph, W2) go in **`crates/crypto/Cargo.toml`** as
-plain dependency entries with the feature `wasm_js`: no `[target]` table, no `cfg`. This is the variant of
+The three `getrandom` entries go in **`crates/crypto/Cargo.toml`** as plain dependency entries: version 0.3 and
+version 0.4 with the feature `wasm_js` (both in the graph, W2), and version 0.2 with the feature `js` (the 0.2 line
+is in the wasm graph through `libsignal-account-keys`, then `argon2`, `password-hash` and `rand_core` 0.6; it
+appeared with PS-114). No `[target]` table, no `cfg`. One manifest cannot name three versions of one package
+without alias keys, so the entries are `getrandom02`, `getrandom03` and `getrandom04`, each with
+`package = "getrandom"`; the architecture guard's `crypto-rename` rule allows exactly these three aliases next to
+`rand09` (`CRYPTO_ALLOWED_RENAMES` in `tools/guards/src/rules.rs`, with positive and negative test rows). The
+aliases hide no libsignal type from the public-inventory test, which is why the rule exists. This is the variant of
 card PS-068 criterion 3 ("plain feature in `crates/crypto`, no `[target]` table, proven harmless on native"), and
 it wins over the variant first drafted in this ADR (entries in `crates/platform` under a `wasm32` target table).
 Reasons:
@@ -71,9 +77,10 @@ Reasons:
 - The architecture guard does not treat `getrandom` as a cryptographic package
   (`tools/guards/src/rules.rs`, test list of non-crypto names), so `crypto` may depend on it directly.
 
-**Both variants fail loudly.** Without `wasm_js` the wasm build of `getrandom` stops with a compile error;
+**Both variants fail loudly.** Without `wasm_js` (`js` for 0.2) the wasm build of `getrandom` stops with a compile error;
 there is no silent weak random source. The choice is therefore about maintenance (no reliance on unification),
-not about security. PS-068 proves the plain feature harmless on native targets. On every libsignal tag bump,
+not about security. PS-068 proves the plain features harmless on native targets and runs the crypto tests on
+Node and headless Chromium in `just ci` (stage `wasm`, `docs/dev.md`). On every libsignal tag bump,
 check which `getrandom` versions are in the wasm graph
 (`cargo tree --target wasm32-unknown-unknown -i getrandom@<version>`).
 
@@ -135,3 +142,4 @@ Expected: native, Node v22.23.4 and headless Chromium tests all pass.
 |---|---|---|
 | 2026-10-23 | PS-018 | ADR written; status Accepted |
 | 2026-10-23 | PS-018 (rework) | `getrandom` `wasm_js` as a plain feature in `crates/crypto`, as card PS-068 fixes it (G1, 2.3, alternative 3); duplicate follow-up dropped; G3 no longer lists PS-069, G4 is card PS-194, the browser matrix is PS-192 criterion 3; gate G6 (browser hardening, PS-072) added; web second factor owned by PS-186 (G3) |
+| 2026-10-23 | PS-068 | Section 2.3: three `getrandom` entries, not two (0.2 with `js` added; it comes through `libsignal-account-keys`), under the alias keys `getrandom02`, `getrandom03`, `getrandom04`; the guard rule `crypto-rename` allows these aliases; gate G1 is the `wasm` stage of `just ci` |

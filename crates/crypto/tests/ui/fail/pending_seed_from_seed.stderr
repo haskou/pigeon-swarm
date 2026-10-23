@@ -1,0 +1,12 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/pending_seed_from_seed.rs:8:23
+  |
+7 | fn build(seed: Seed) -> PendingSeed {
+  |                         ----------- this return type influences the call expression's return type
+8 |     PendingSeed::from(seed)
+  |     ----------------- ^^^^ expected `PendingSeed`, found `Seed`
+  |     |
+  |     arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> $RUST/core/src/convert/mod.rs

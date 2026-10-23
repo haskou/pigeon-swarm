@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&PendingSeed`
+ --> tests/ui/fail/pending_seed_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &PendingSeed
+  |         |
+  |         &PendingSeed
+  |
+note: `PendingSeed` does not implement `PartialEq`
+ --> src/creation.rs
+  |
+  | pub struct PendingSeed {
+  | ^^^^^^^^^^^^^^^^^^^^^^ `PendingSeed` is defined in another crate

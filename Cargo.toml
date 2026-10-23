@@ -85,9 +85,15 @@ argon2 = { version = "=0.5.3", default-features = false, features = ["zeroize"] 
 async-trait = "0.1.92"
 hkdf = "0.13.0"
 hmac = { version = "0.13.0", features = ["zeroize"] }
+# ADR 0001 sections 2.6 and 2.8: `AccountEntropyPool::generate` makes new seeds
+# (wrap for generation); same pinned commit as `libsignal-protocol`.
+libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
 rand09 = { package = "rand", version = "0.9.4" }
 sha2 = { version = "0.11.1", features = ["zeroize"] }
+# ADR 0001 section 2.7 rules 4 and 9: `ConstantTimeEq` for the seed confirmation
+# (section 2.5), never `==` on secret bytes.
+subtle = "2.6.1"
 
 [workspace.lints.rust]
 # `crypto` may relax this later only through an ADR.

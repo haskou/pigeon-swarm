@@ -1,0 +1,8 @@
+error: lifetime may not live long enough
+ --> tests/ui/fail/display_text_cannot_escape_the_closure.rs:7:47
+  |
+7 |     let _ = pending.expose_for_display(|text| text);
+  |                                         ----- ^^^^ returning this value requires that `'1` must outlive `'2`
+  |                                         |   |
+  |                                         |   return type of closure is &'2 str
+  |                                         has type `&'1 str`

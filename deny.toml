@@ -95,8 +95,13 @@ allow-wildcard-paths = true
 crate = "fastrand"
 wrappers = ["tempfile"]
 
+# `oorandom` is allowed below one parent only: `wasm-bindgen-test`, the harness
+# that runs the wasm tests of `just wasm` (PS-068). It uses the generator for
+# benchmark statistics, never for keys, nonces or test data; it is a
+# dev-dependency of pigeon-crypto, so no product build contains it.
 [[bans.deny]]
 crate = "oorandom"
+wrappers = ["wasm-bindgen-test"]
 
 [[bans.deny]]
 crate = "nanorand"
@@ -213,12 +218,15 @@ crate = "rand_core@=0.9.5"
 [[bans.skip]]
 crate = "rand_core@=0.6.4"
 
-# getrandom 0.2.17: pulled by ring 0.17.14. (0.4.3 stays unskipped.)
+# getrandom 0.2.17: pulled by ring 0.17.14, by rand_core 0.6.4 (see above) and
+# by pigeon-crypto itself, which names it with the feature `js` so the wasm32
+# build has a random source (PS-068, ADR 0005 section 2.3). (0.4.3 stays unskipped.)
 [[bans.skip]]
 crate = "getrandom@=0.2.17"
 
 # getrandom 0.3.4: pulled by libp2p-noise 0.47.0, rand_core 0.9.5, snow
-# 0.10.0. (0.4.3 stays unskipped.)
+# 0.10.0 and by pigeon-crypto itself, which names it with the feature `wasm_js`
+# (PS-068, ADR 0005 section 2.3). (0.4.3 stays unskipped.)
 [[bans.skip]]
 crate = "getrandom@=0.3.4"
 
@@ -267,6 +275,16 @@ crate = "itertools@=0.14.0"
 [[bans.skip]]
 crate = "shlex@=1.3.0"
 
+# rustix 0.38.44: pulled by which 4.4.2 (protobuf-parse 3.7.2, build chain of
+# libsignal-account-keys, ADR 0001 section 2.6; PS-114). (1.1.5 stays unskipped.)
+[[bans.skip]]
+crate = "rustix@=0.38.44"
+
+# linux-raw-sys 0.4.15: pulled by rustix 0.38.44 (same build chain; PS-114).
+# (0.12.1 stays unskipped.)
+[[bans.skip]]
+crate = "linux-raw-sys@=0.4.15"
+
 # Other.
 
 # const-str 0.4.3: pulled by base256emoji 1.0.2. (1.1.0 stays unskipped.)
@@ -285,7 +303,7 @@ crate = "hashbrown@=0.15.5"
 [[bans.skip]]
 crate = "hashbrown@=0.16.1"
 
-# windows-sys 0.52.0: pulled by ring 0.17.14. (0.61.2 stays unskipped.)
+# windows-sys 0.52.0: pulled by ring 0.17.14 and rustix 0.38.44 (PS-114). (0.61.2 stays unskipped.)
 [[bans.skip]]
 crate = "windows-sys@=0.52.0"
 

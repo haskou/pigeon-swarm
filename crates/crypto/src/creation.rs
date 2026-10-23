@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The seed creation flow (spec §3.5, ADR 0001 section 2.5).
+//!
+//! [`begin`] makes a new seed and returns it as a [`PendingSeed`]. The seed
+//! can be shown to the user once ([`PendingSeed::expose_for_display`], the
+//! single non-encrypting exit of a secret in this crate). The user then
+//! retypes one of its [`GROUP_COUNT`] display groups of [`GROUP_LEN`]
+//! characters, chosen at random by [`begin`] (user decision 2026-10-23, spec
+//! §1 "Seed confirmation"), and [`PendingSeed::confirm`] turns the
+//! `PendingSeed` into a [`Seed`]. A failed confirmation consumes the
+//! `PendingSeed`: the old seed is wiped and the caller runs [`begin`] again, so
+//! the confirmation is never an oracle for the characters of one seed.
+//!
+//! Nothing outside this module can build a `PendingSeed`: it has no public
+//! constructor, field, `Default`, `From` or `Clone`, so a client can only
+//! display or confirm a value it received from [`begin`]. `crates/core` and
+//! `crates/sdk` only forward the client's closure and move the value.
+
+use rand09::rngs::OsRng;
+use rand09::{Rng as _, TryRngCore as _};
+use subtle::ConstantTimeEq as _;
+
+use crate::error::{AlreadyDisplayed, ConfirmError, CryptoError};
+use crate::secret::Secret;
+use crate::seed::typed::normalize_typed;
+use crate::seed::{SEED_LEN, Seed};
+use zeroize::ZeroizeOnDrop;
+
+/// Number of display groups the 64 seed characters are split into
+/// (spec §1 "Seed confirmation": 16 groups of 4).
+pub const GROUP_COUNT: usize = 16;
+
+/// Characters per display group (spec §1 "Seed confirmation").
+pub const GROUP_LEN: usize = 4;
+
+// The groups cover the seed exactly, and the group draw is over a power of two
+// (review SL-PS114, INFO): a change of either constant fails the build.
+const _: () = assert!(GROUP_COUNT * GROUP_LEN == SEED_LEN);
+const _: () = assert!(GROUP_COUNT.is_power_of_two());
+
+/// Starts the creation of an account seed: generates it from the OS CSPRNG
+/// (libsignal's `AccountEntropyPool`, ADR 0001 section 2.6) and draws the
+/// display group the user will retype, uniformly from `0..GROUP_COUNT`.
+///
+/// The randomness is not injectable on purpose: a caller cannot hand in a
+/// weak or seeded generator. This is the only caller of `Seed::generate`
+/// (section 2.5 amendment A2, source test `seed_generate_is_called_only_by_creation_begin`).
+///
+/// # Errors
+///
+/// [`CryptoError::Internal`] if libsignal's output is not a canonical seed.
+pub fn begin() -> Result<PendingSeed, CryptoError> {
+    let mut rng = OsRng.unwrap_err();
+    let seed = Seed::generate(&mut rng)?;
+    let group = rng.random_range(0..GROUP_COUNT);
+    Ok(PendingSeed::new(seed, group))
+}
+
+/// A freshly created seed that the user has not confirmed yet.
+///
+/// Invariants: built only inside this module; `group` is in `0..GROUP_COUNT`;
+/// `displayed` turns `true` at the first call of
+/// [`PendingSeed::expose_for_display`] and never back. The seed bytes live in
+/// the zeroizing heap block of [`Seed`] and are wiped when the value is
+/// dropped. No `Debug`, `Display`, `Clone`, `PartialEq`, `Default` or
+/// `Serialize` (secret-type policy, `lib.rs`).
+pub struct PendingSeed {
+    seed: Seed,
+    group: usize,
+    displayed: bool,
+}
+
+impl ZeroizeOnDrop for PendingSeed {}
+
+impl PendingSeed {
+    /// Wraps a new seed and the group the user will retype.
+    ///
+    /// `pub(in crate::creation)` by ADR 0001 section 2.5: only [`begin`]
+    /// creates a `PendingSeed` (and this module's tests, with a known seed).
+    pub(in crate::creation) fn new(seed: Seed, group: usize) -> Self {
+        debug_assert!(
+            group < GROUP_COUNT,
+            "the group is drawn from 0..GROUP_COUNT"
+        );
+        Self {
+            seed,
+            group,
+            displayed: false,
+        }
+    }
+
+    /// Shows the seed once: calls `show` with the 64 canonical characters and
+    /// returns what it returns (ADR 0001 section 2.5, spec §3.4.3 exception).
+    ///
+    /// The `&str` borrows the zeroizing buffer itself (no `String`, no copy)
+    /// and cannot outlive the call. The closure belongs to the client: it may
+    /// draw the text and must not store, copy or log it (ADR 0001 section 3).
+    ///
+    /// # Errors
+    ///
+    /// [`AlreadyDisplayed`] on every call after the first; `show` is then not
+    /// called. The display is one-time by construction, not by UI convention.
+    pub fn expose_for_display<R>(
+        &mut self,
+        show: impl FnOnce(&str) -> R,
+    ) -> Result<R, AlreadyDisplayed> {
+        if self.displayed {
+            return Err(AlreadyDisplayed);
+        }
+        self.displayed = true;
+        // Every constructor of `Seed` admits only `[0-9a-z]`, so the buffer is
+        // ASCII and this never fails; if it ever did, the display is refused as
+        // used up (fail closed) rather than shown in some other form.
+        let Ok(text) = core::str::from_utf8(self.seed.canonical_bytes()) else {
+            return Err(AlreadyDisplayed);
+        };
+        Ok(show(text))
+    }
+
+    /// The 0-based index (in `0..GROUP_COUNT`) of the display group the user
+    /// must retype to confirm: characters `GROUP_LEN * index` to
+    /// `GROUP_LEN * index + GROUP_LEN - 1` of the seed. Not secret: it says
+    /// where to look, not what is there.
+    #[must_use]
+    pub fn confirmation_group(&self) -> usize {
+        self.group
+    }
+
+    /// Confirms the seed with the user's retyped group (spec §3.5) and returns
+    /// it as a [`Seed`]; the heap block moves into the `Seed`, it is not copied.
+    ///
+    /// The answer is normalized with the typed-seed rules (ADR 0001 section
+    /// 2.2: case, separators) into a zeroizing block of exactly [`GROUP_LEN`]
+    /// characters and compared with the asked group by
+    /// `subtle::ConstantTimeEq` (rule 4), never `==`.
+    ///
+    /// # Errors
+    ///
+    /// Both consume `self` and wipe the seed; the caller restarts with
+    /// [`begin`] and a new seed (section 2.5: no retry against the same seed).
+    /// [`ConfirmError::NotDisplayed`] before a successful
+    /// [`PendingSeed::expose_for_display`]; [`ConfirmError::Mismatch`] for any
+    /// answer that is not the asked group.
+    pub fn confirm(self, answer: &str) -> Result<Seed, ConfirmError> {
+        if !self.displayed {
+            return Err(ConfirmError::NotDisplayed);
+        }
+        let mut typed = Secret::<[u8; GROUP_LEN]>::zeroed();
+        if normalize_typed(answer, typed.fill_in_place()).is_err() {
+            return Err(ConfirmError::Mismatch);
+        }
+        let start = self.group * GROUP_LEN;
+        let Some(asked) = self.seed.canonical_bytes().get(start..start + GROUP_LEN) else {
+            return Err(ConfirmError::Mismatch);
+        };
+        if bool::from(asked.ct_eq(typed.expose())) {
+            Ok(self.seed)
+        } else {
+            Err(ConfirmError::Mismatch)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VECTOR_ONE: &[u8; 64] =
+        b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+
+    fn pending(group: usize) -> PendingSeed {
+        PendingSeed::new(
+            Seed::from_provisioning(VECTOR_ONE).expect("canonical seed"),
+            group,
+        )
+    }
+
+    fn displayed(group: usize) -> PendingSeed {
+        let mut seed = pending(group);
+        seed.expose_for_display(|_| ()).expect("first display");
+        seed
+    }
+
+    /// The text of group `group` of vector 1.
+    fn group_text(group: usize) -> &'static str {
+        let start = group * GROUP_LEN;
+        std::str::from_utf8(&VECTOR_ONE[start..start + GROUP_LEN]).expect("ascii")
+    }
+
+    fn public_of(seed: &Seed) -> crate::identity::IdentityPublicKey {
+        seed.identity()
+            .expect("derive")
+            .public_key()
+            .expect("public key")
+    }
+
+    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+
+    /// The marker above is hand-written; this binds it to a field that
+    /// really wipes (`Seed`, whose block is a `Secret`).
+    #[test]
+    fn pending_seed_wipes_through_its_seed_field() {
+        const _: fn(PendingSeed) -> Seed = |pending| pending.seed;
+        assert_zeroize_on_drop::<Seed>();
+        assert_zeroize_on_drop::<PendingSeed>();
+    }
+
+    #[test]
+    fn the_first_display_shows_the_64_canonical_characters() {
+        let mut seed = pending(0);
+        let shown = seed
+            .expose_for_display(|text| text.as_bytes() == VECTOR_ONE)
+            .expect("first display");
+        assert!(shown);
+    }
+
+    #[test]
+    fn a_second_display_is_refused_without_calling_the_closure() {
+        let mut seed = pending(0);
+        seed.expose_for_display(|_| ()).expect("first display");
+        let mut called = false;
+        assert_eq!(
+            seed.expose_for_display(|_| called = true),
+            Err(AlreadyDisplayed)
+        );
+        assert!(!called, "the closure must not run on a refused display");
+    }
+
+    #[test]
+    fn the_display_borrows_the_buffer_instead_of_copying_it() {
+        let mut seed = pending(0);
+        let buffer = core::ptr::from_ref(seed.seed.canonical_bytes()).cast::<u8>();
+        let shown_at = seed.expose_for_display(str::as_ptr).expect("first display");
+        assert_eq!(shown_at, buffer, "the &str points into the zeroizing block");
+    }
+
+    #[test]
+    fn the_confirmation_group_is_the_one_drawn_at_creation() {
+        for group in 0..GROUP_COUNT {
+            assert_eq!(pending(group).confirmation_group(), group);
+        }
+        assert_eq!(
+            GROUP_COUNT * GROUP_LEN,
+            64,
+            "the groups cover the seed exactly"
+        );
+    }
+
+    #[test]
+    fn the_right_group_confirms_and_returns_the_same_seed() {
+        let expected = public_of(&Seed::from_provisioning(VECTOR_ONE).expect("seed"));
+        for group in 0..GROUP_COUNT {
+            let seed = displayed(group)
+                .confirm(group_text(group))
+                .expect("right group");
+            assert_eq!(public_of(&seed), expected, "group {group}");
+        }
+    }
+
+    #[test]
+    fn the_confirmed_seed_keeps_the_same_heap_block() {
+        let pending = displayed(3);
+        let block = core::ptr::from_ref(pending.seed.canonical_bytes());
+        let seed = pending.confirm(group_text(3)).expect("right group");
+        assert_eq!(core::ptr::from_ref(seed.canonical_bytes()), block);
+    }
+
+    #[test]
+    fn the_answer_is_normalized_like_a_typed_seed() {
+        // Group 0 of vector 1 is "abcd": upper case and separators are fine.
+        assert!(displayed(0).confirm(" A-b\u{2014}C d\n").is_ok());
+    }
+
+    #[test]
+    fn confirming_before_the_display_is_refused() {
+        assert_eq!(
+            pending(0).confirm(group_text(0)).err(),
+            Some(ConfirmError::NotDisplayed)
+        );
+    }
+
+    #[test]
+    fn a_wrong_group_or_a_wrong_answer_is_a_mismatch() {
+        for answer in [
+            group_text(1), // another group of the same seed
+            "abce",        // one character off
+            "abc",         // too short
+            "abcde",       // too long
+            "abc_",        // a refused character
+            "",
+        ] {
+            assert_eq!(
+                displayed(0).confirm(answer).err(),
+                Some(ConfirmError::Mismatch),
+                "{answer:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn begin_makes_a_canonical_seed_and_a_group_in_range() {
+        let mut pending = begin().expect("begin");
+        assert!(pending.confirmation_group() < GROUP_COUNT);
+        let canonical = pending
+            .expose_for_display(|text| {
+                text.len() == 64
+                    && text
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase())
+            })
+            .expect("first display");
+        assert!(canonical);
+    }
+
+    /// Review SL-PS114 L1: the group is drawn over all of `0..GROUP_COUNT`,
+    /// not stuck on one value. With 1000 uniform draws the chance that one of
+    /// the 16 groups never appears is below 16 * (15/16)^1000, about 2^-89.
+    #[test]
+    fn begin_draws_every_confirmation_group() {
+        let mut seen = [false; GROUP_COUNT];
+        for _ in 0..1000 {
+            seen[begin().expect("begin").confirmation_group()] = true;
+        }
+        assert!(
+            seen.iter().all(|group_seen| *group_seen),
+            "groups seen: {seen:?}"
+        );
+    }
+
+    #[test]
+    fn begin_confirms_with_its_own_group_and_restarts_with_a_new_seed() {
+        let mut first = begin().expect("begin");
+        let group = first.confirmation_group();
+        let mut answer = [0_u8; GROUP_LEN];
+        first
+            .expose_for_display(|text| {
+                answer.copy_from_slice(&text.as_bytes()[group * GROUP_LEN..][..GROUP_LEN]);
+            })
+            .expect("first display");
+        let answer_text = std::str::from_utf8(&answer).expect("ascii");
+        let confirmed = first.confirm(answer_text).expect("own group");
+        // A second run is a new seed: 64 random characters never repeat.
+        let mut second = begin().expect("begin");
+        let second_text_differs = second
+            .expose_for_display(|text| text.as_bytes() != confirmed.canonical_bytes())
+            .expect("first display");
+        assert!(second_text_differs);
+    }
+}

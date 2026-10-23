@@ -621,6 +621,14 @@ fn crypto_rename_is_allowed_only_for_rand09_of_rand() {
     let scratch = Scratch::new("cryptorename");
     for (package, alias, allowed) in [
         ("rand", "rand09", true),
+        ("getrandom", "getrandom02", true),
+        ("getrandom", "getrandom03", true),
+        ("getrandom", "getrandom04", true),
+        ("getrandom", "random", false),
+        // Each allowed alias belongs to its own package: not across.
+        ("rand", "getrandom02", false),
+        ("getrandom", "rand09", false),
+        ("libsignal-protocol", "getrandom03", false),
         ("rand", "rng", false),
         // The allowed alias on another package is not the allowed rename.
         ("libsignal-protocol", "rand09", false),

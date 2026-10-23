@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// `r#Seed` names the same type.
+fn other() -> Result<Seed, CryptoError> {
+    r#Seed::generate(&mut OsRng.unwrap_err())
+}

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Raw strings keep their delimiters after blanking; `r#"` is not an identifier.
+fn other() {
+    let a = r#"Seed::generate(&mut rng)"#;
+    let b = br#"Seed::r#generate"#;
+    let c = r##"<Seed>::generate"##;
+    let _ = (a, b, c);
+}

@@ -15,6 +15,7 @@ use std::process::{Command, Output};
 /// has each package below that one third-party crate.
 const WRAPPED: &[(&str, &str)] = &[
     ("fastrand", "tempfile"),
+    ("oorandom", "wasm-bindgen-test"),
     ("rand_pcg", "quinn-proto"),
     ("rand_xorshift", "proptest"),
 ];

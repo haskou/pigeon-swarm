@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A path in front of the type.
+fn other() -> Result<crate::seed::Seed, CryptoError> {
+    crate::seed::Seed::generate(&mut OsRng.unwrap_err())
+}

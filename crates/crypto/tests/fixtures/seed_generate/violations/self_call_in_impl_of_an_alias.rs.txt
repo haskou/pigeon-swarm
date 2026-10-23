@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// `Self::generate` inside an impl of an alias of Seed.
+use crate::seed::Seed as S;
+
+impl S {
+    fn other() -> Result<Self, CryptoError> {
+        Self::generate(&mut OsRng.unwrap_err())
+    }
+}

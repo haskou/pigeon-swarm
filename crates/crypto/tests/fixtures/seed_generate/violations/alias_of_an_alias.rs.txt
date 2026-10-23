@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A rename of a rename.
+use crate::seed::Seed as S;
+use S as T;
+
+fn other() -> Result<T, CryptoError> {
+    T::generate(&mut OsRng.unwrap_err())
+}

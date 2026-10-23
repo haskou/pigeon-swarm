@@ -11,6 +11,8 @@
 # of a re-exported item is bound in `tests/public_surface.rs`). Methods are
 # listed as `fn module::Type::name(signature)`.
 const account::ACCOUNT_ID_LEN:usize
+const creation::GROUP_COUNT:usize
+const creation::GROUP_LEN:usize
 const device_auth::SIGNATURE_LEN:usize
 const fn device::DeviceId::get(self)->u8
 const fn device::DeviceId::new(id:u8)->Result<Self,CryptoError>
@@ -21,6 +23,8 @@ derive Clone for account::AccountId
 derive Clone for device::DeviceId
 derive Clone for device_auth::DeviceAuthPublicKey
 derive Clone for device_auth::DeviceAuthSignature
+derive Clone for error::AlreadyDisplayed
+derive Clone for error::ConfirmError
 derive Clone for error::CryptoError
 derive Clone for error::IdentityKeyError
 derive Clone for error::SeedError
@@ -30,6 +34,8 @@ derive Copy for account::AccountId
 derive Copy for device::DeviceId
 derive Copy for device_auth::DeviceAuthPublicKey
 derive Copy for device_auth::DeviceAuthSignature
+derive Copy for error::AlreadyDisplayed
+derive Copy for error::ConfirmError
 derive Copy for error::CryptoError
 derive Copy for error::IdentityKeyError
 derive Copy for error::SeedError
@@ -38,6 +44,8 @@ derive Debug for account::AccountId
 derive Debug for device::DeviceId
 derive Debug for device_auth::DeviceAuthPublicKey
 derive Debug for device_auth::DeviceAuthSignature
+derive Debug for error::AlreadyDisplayed
+derive Debug for error::ConfirmError
 derive Debug for error::CryptoError
 derive Debug for error::IdentityKeyError
 derive Debug for error::SeedError
@@ -46,10 +54,14 @@ derive Eq for account::AccountId
 derive Eq for device::DeviceId
 derive Eq for device_auth::DeviceAuthPublicKey
 derive Eq for device_auth::DeviceAuthSignature
+derive Eq for error::AlreadyDisplayed
+derive Eq for error::ConfirmError
 derive Eq for error::CryptoError
 derive Eq for error::IdentityKeyError
 derive Eq for error::SeedError
 derive Eq for identity::IdentityPublicKey
+derive Error for error::AlreadyDisplayed
+derive Error for error::ConfirmError
 derive Error for error::CryptoError
 derive Error for error::IdentityKeyError
 derive Error for error::SeedError
@@ -61,15 +73,22 @@ derive PartialEq for account::AccountId
 derive PartialEq for device::DeviceId
 derive PartialEq for device_auth::DeviceAuthPublicKey
 derive PartialEq for device_auth::DeviceAuthSignature
+derive PartialEq for error::AlreadyDisplayed
+derive PartialEq for error::ConfirmError
 derive PartialEq for error::CryptoError
 derive PartialEq for error::IdentityKeyError
 derive PartialEq for error::SeedError
 derive PartialEq for identity::IdentityPublicKey
+enum error::ConfirmError
 enum error::CryptoError
 enum error::IdentityKeyError
 enum error::SeedError
 fn account::AccountId::as_bytes(&self)->&[u8;ACCOUNT_ID_LEN]
 fn account::AccountId::of(identity:&IdentityPublicKey)->Self
+fn creation::PendingSeed::confirm(self,answer:&str)->Result<Seed,ConfirmError>
+fn creation::PendingSeed::confirmation_group(&self)->usize
+fn creation::PendingSeed::expose_for_display<R>(&mut self,show:impl FnOnce(&str)->R)->Result<R,AlreadyDisplayed>
+fn creation::begin()->Result<PendingSeed,CryptoError>
 fn device_auth::DeviceAuthKey::generate()->Result<Self,CryptoError>
 fn device_auth::DeviceAuthKey::public_key(&self)->Result<DeviceAuthPublicKey,CryptoError>
 fn device_auth::DeviceAuthKey::sign(&self,message:&[u8])->Result<DeviceAuthSignature,CryptoError>
@@ -88,16 +107,19 @@ fn prekeys::PublicBundle::to_bytes(&self)->Result<Vec<u8>,CryptoError>
 fn prekeys::generate_prekeys(identity:&IdentityPrivateKey,device_id:DeviceId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn seed::Seed::from_provisioning(payload:&[u8])->Result<Self,SeedError>
 fn seed::Seed::identity(&self)->Result<IdentityPrivateKey,CryptoError>
+fn seed::Seed::parse_typed(input:&str)->Result<Self,SeedError>
 fn session::Session::accept(own:&IdentityPrivateKey,prekeys:PrivatePrekeys,remote_account:&AccountId,remote_device:DeviceId,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
 fn session::Session::initiate(own:&IdentityPrivateKey,own_device_id:DeviceId,remote_account:&AccountId,remote:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
 impl ZeroizeOnDrop for identity::IdentityPrivateKey
 impl ZeroizeOnDrop for password::Password
 impl ZeroizeOnDrop for seed::Seed
 mod account
 mod clock
+mod creation
 mod device
 mod device_auth
 mod error
@@ -107,10 +129,12 @@ mod prekeys
 mod seed
 mod session
 struct account::AccountId
+struct creation::PendingSeed
 struct device::DeviceId
 struct device_auth::DeviceAuthKey
 struct device_auth::DeviceAuthPublicKey
 struct device_auth::DeviceAuthSignature
+struct error::AlreadyDisplayed
 struct identity::IdentityPrivateKey
 struct identity::IdentityPublicKey
 struct password::Password
@@ -118,6 +142,9 @@ struct prekeys::PrivatePrekeys
 struct prekeys::PublicBundle
 struct seed::Seed
 struct session::Session
+use clock::Clock=pigeon_platform::clock::Clock
+variant error::ConfirmError::Mismatch
+variant error::ConfirmError::NotDisplayed
 variant error::CryptoError::ClockBeforeEpoch
 variant error::CryptoError::DecryptionFailed
 variant error::CryptoError::DuplicateMessage
@@ -133,5 +160,6 @@ variant error::IdentityKeyError::BadType
 variant error::IdentityKeyError::NotACurvePoint
 variant error::IdentityKeyError::NotCanonical
 variant error::SeedError::InvalidCharacter{index:usize}
-use clock::Clock=pigeon_platform::clock::Clock
+variant error::SeedError::TooLong
+variant error::SeedError::TooShort
 variant error::SeedError::WrongLength

@@ -34,7 +34,7 @@ impl IdentityPrivateKey {
     /// HKDF-expands the seed with the identity label straight into the secret block.
     pub(crate) fn derive_from_seed(seed: &[u8; SEED_LEN]) -> Result<Self, CryptoError> {
         let mut key = Self(Secret::zeroed());
-        derive::expand_label(seed, derive::IDENTITY_LABEL, key.0.expose_mut())?;
+        derive::expand_label(seed, derive::IDENTITY_LABEL, key.0.fill_in_place())?;
         Ok(key)
     }
 
@@ -63,7 +63,7 @@ impl IdentityPrivateKey {
     /// reference. Both blocks are wiped on drop.
     pub(crate) fn duplicate(&self) -> Self {
         let mut copy = Self(Secret::zeroed());
-        copy.0.expose_mut().copy_from_slice(self.0.expose());
+        copy.0.fill_in_place().copy_from_slice(self.0.expose());
         copy
     }
 
@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn a_duplicated_key_is_equal_in_value_and_separate_in_memory() {
         let mut original = IdentityPrivateKey::zeroed();
-        original.0.expose_mut()[0] = 7;
+        original.0.fill_in_place()[0] = 7;
         let copy = original.duplicate();
         assert_eq!(copy.0.expose(), original.0.expose());
         assert_ne!(copy.0.expose().as_ptr(), original.0.expose().as_ptr());
@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn the_public_half_of_a_libsignal_pair_matches_the_public_key() {
         let mut private = IdentityPrivateKey::zeroed();
-        private.0.expose_mut().fill(0x42);
+        private.0.fill_in_place().fill(0x42);
         let pair = private.libsignal_pair().expect("pair");
         let public = private.public_key().expect("public key");
         assert_eq!(

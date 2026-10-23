@@ -12,11 +12,14 @@
 //! - such a function is never renamed with `use ... as ...` and never used as a
 //!   value (`let open = message_decrypt;`), because both would hide a call from
 //!   the first rule;
-//! - the system clock and `KyberPreKeyRecord::generate` are never named.
+//! - the system clock and `KyberPreKeyRecord::generate` are never named;
+//! - `Seed::generate` is named only inside `creation::begin` ([`seed_generate`]).
 //!
 //! Every way past a rule that a reviewer or this file found is a permanent
 //! fixture under `tests/fixtures/source_rules/` (handbook: guards need
 //! adversarial fixtures).
+
+pub mod seed_generate;
 
 /// Name prefix of libsignal's plaintext-returning decrypt functions.
 const DECRYPT_PREFIX: &str = "message_decrypt";

@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// `Self::generate` inside an `impl Seed` block in another file (review SL-PS114 L2).
+impl Seed {
+    fn other() -> Result<Self, CryptoError> {
+        Self::generate(&mut OsRng.unwrap_err())
+    }
+}

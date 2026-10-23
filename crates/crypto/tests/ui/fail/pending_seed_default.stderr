@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `PendingSeed` in the current scope
+ --> tests/ui/fail/pending_seed_default.rs:6:22
+  |
+6 |         PendingSeed::default()
+  |                      ^^^^^^^ associated function or constant not found in `PendingSeed`

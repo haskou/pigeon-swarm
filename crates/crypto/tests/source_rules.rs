@@ -17,10 +17,50 @@ mod source_scan;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use source_scan::seed_generate::{
+    compact_paths, enclosing_function, seed_generate_uses, strip_raw_identifiers,
+};
 use source_scan::{code_only, forbidden_clock_lines, scan_decrypt_rule};
 
 const SRC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/source_rules");
+const SEED_GENERATE_FIXTURES: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/seed_generate");
+
+/// Ways to name `Seed::generate` outside `creation::begin` that the rule must
+/// report (review SL-PS114 L2 and this crate). Checked against the directory.
+const SEED_GENERATE_VIOLATIONS: &[&str] = &[
+    "alias_of_an_alias",
+    "associated_type_alias",
+    "comment_inside_the_path",
+    "empty_turbofish_on_the_type",
+    "full_path_call",
+    "function_pointer_binding",
+    "generic_arguments_in_a_qualified_path",
+    "plain_call",
+    "qualified_full_path_in_angle_brackets",
+    "qualified_type_path_call",
+    "raw_identifier_alias",
+    "raw_identifier_function_name",
+    "raw_identifier_type",
+    "self_call_in_impl_of_an_alias",
+    "self_call_in_impl_seed_outside_the_seed_module",
+    "spaced_path_call",
+    "turbofish_call",
+    "type_alias_call",
+    "use_alias_call",
+    "use_alias_in_a_multi_line_group",
+];
+
+/// Shapes the rule must accept; `known_escape_*` are documented escapes that
+/// need macro expansion (handbook review stopping rule).
+const SEED_GENERATE_CLEAN: &[&str] = &[
+    "begin_is_the_one_caller",
+    "known_escape_macro_built_path",
+    "mentions_in_comments_and_strings",
+    "other_types_named_generate",
+    "raw_strings_are_not_raw_identifiers",
+];
 
 /// The violation fixtures, as a manifest checked against the directory in both
 /// directions: deleting a file, or adding one without listing it, fails
@@ -81,9 +121,14 @@ fn rust_sources(dir: &Path) -> Vec<(String, String)> {
     found
 }
 
-/// The fixtures of one kind as (name without extension, text).
+/// The fixtures of one kind of the decrypt and clock rules.
 fn fixtures(kind: &str) -> Vec<(String, String)> {
-    let directory: PathBuf = Path::new(FIXTURES).join(kind);
+    fixtures_in(FIXTURES, kind)
+}
+
+/// The fixtures of one kind under `base` as (name without extension, text).
+fn fixtures_in(base: &str, kind: &str) -> Vec<(String, String)> {
+    let directory: PathBuf = Path::new(base).join(kind);
     let mut found = Vec::new();
     for entry in fs::read_dir(&directory).expect("fixture directory") {
         let path = entry.expect("entry").path();
@@ -99,7 +144,15 @@ fn fixtures(kind: &str) -> Vec<(String, String)> {
 
 /// Fails when the manifest and the directory differ, naming each difference.
 fn assert_manifest_equals_directory(kind: &str, manifest: &[&str]) {
-    let mut on_disk: Vec<String> = fixtures(kind).into_iter().map(|(name, _)| name).collect();
+    assert_manifest_equals(FIXTURES, kind, manifest);
+}
+
+/// [`assert_manifest_equals_directory`] for the fixtures under `base`.
+fn assert_manifest_equals(base: &str, kind: &str, manifest: &[&str]) {
+    let mut on_disk: Vec<String> = fixtures_in(base, kind)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
     on_disk.sort();
     let mut listed: Vec<&str> = manifest.to_vec();
     listed.sort_unstable();
@@ -245,5 +298,195 @@ fn the_clock_rule_is_not_fooled_by_comments_or_strings() {
         forbidden_clock_lines("// SystemTime::now()\n\"SystemTime::now\""),
         Vec::<usize>::new(),
         "comments and string literals are not code"
+    );
+}
+
+/// The name of every function whose name starts with `expose_`, in code only
+/// (comments and literals are blanked first).
+fn expose_functions(source: &str) -> Vec<String> {
+    let code = code_only(source);
+    code.match_indices("fn expose_")
+        .map(|(offset, _)| {
+            code[offset + "fn ".len()..]
+                .chars()
+                .take_while(|character| character.is_alphanumeric() || *character == '_')
+                .collect()
+        })
+        .collect()
+}
+
+/// The source file name of a path from [`rust_sources`].
+fn file_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .expect("file name")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// ADR 0001 section 2.5 "No generic expose": `fn expose_` appears exactly
+/// once in the crate, in `expose_for_display`, the only function through which
+/// a secret leaves unencrypted, so a grep and the review find it. (The
+/// in-place writer of `Secret` is `fill_in_place`, renamed from `expose_mut`
+/// by PS-114 for this rule.) Any new `expose_` fails here.
+#[test]
+fn expose_for_display_is_the_only_expose_function() {
+    let mut found: Vec<(String, String)> = rust_sources(Path::new(SRC))
+        .into_iter()
+        .flat_map(|(path, text)| {
+            let file = file_name(&path);
+            expose_functions(&text)
+                .into_iter()
+                .map(move |name| (file.clone(), name))
+        })
+        .collect();
+    found.sort();
+    let expected = [("creation.rs".to_owned(), "expose_for_display".to_owned())];
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn the_expose_scan_sees_code_and_ignores_comments_and_strings() {
+    let planted =
+        "pub fn expose_bytes(&self) {}\n// fn expose_in_comment\nlet s = \"fn expose_in_string\";";
+    assert_eq!(expose_functions(planted), ["expose_bytes"]);
+    assert_eq!(
+        expose_functions("fn expose(&self) {}"),
+        Vec::<String>::new()
+    );
+}
+
+/// ADR 0001 section 2.5: raw access to the seed bytes is `pub(crate)` and only
+/// the creation flow (display, confirmation) uses it.
+#[test]
+fn raw_seed_access_is_used_only_by_the_creation_flow() {
+    let mut users: Vec<String> = rust_sources(Path::new(SRC))
+        .into_iter()
+        .filter(|(_, text)| code_only(text).contains("canonical_bytes("))
+        .map(|(path, _)| file_name(&path))
+        .collect();
+    users.sort();
+    assert_eq!(users, ["creation.rs", "seed.rs"]);
+}
+
+/// The source path relative to `src/`, with `/` separators.
+fn relative_to_src(path: &str) -> String {
+    Path::new(path)
+        .strip_prefix(SRC)
+        .expect("a path below src")
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// ADR 0001 section 2.5 amendment A2: `Seed::generate` is `pub(crate)` and
+/// has exactly one caller, `creation::begin`, so no second seed generator can
+/// bypass the one-time display and the confirmation.
+#[test]
+fn seed_generate_is_called_only_by_creation_begin() {
+    let sources: Vec<(String, String)> = rust_sources(Path::new(SRC))
+        .into_iter()
+        .map(|(path, text)| (relative_to_src(&path), text))
+        .collect();
+    let mut uses = seed_generate_uses(&sources);
+    uses.sort();
+    assert_eq!(uses, [("creation.rs".to_owned(), "begin".to_owned())]);
+}
+
+#[test]
+fn the_seed_generate_fixture_manifests_equal_their_directories() {
+    assert_manifest_equals(
+        SEED_GENERATE_FIXTURES,
+        "violations",
+        SEED_GENERATE_VIOLATIONS,
+    );
+    assert_manifest_equals(SEED_GENERATE_FIXTURES, "clean", SEED_GENERATE_CLEAN);
+}
+
+#[test]
+fn every_known_way_to_name_seed_generate_elsewhere_is_reported() {
+    for (name, text) in fixtures_in(SEED_GENERATE_FIXTURES, "violations") {
+        let uses = seed_generate_uses(&[(name.clone(), text)]);
+        assert!(
+            uses.iter().any(|(_, function)| function == "other"),
+            "{name}: not reported, found {uses:?}"
+        );
+    }
+}
+
+#[test]
+fn the_accepted_shapes_of_the_seed_generate_rule_are_not_reported() {
+    for (name, text) in fixtures_in(SEED_GENERATE_FIXTURES, "clean") {
+        let uses = seed_generate_uses(&[(name.clone(), text)]);
+        assert!(
+            uses.iter().all(|(_, function)| function == "begin"),
+            "{name}: reported {uses:?}"
+        );
+    }
+    let begin = fixtures_in(SEED_GENERATE_FIXTURES, "clean")
+        .into_iter()
+        .find(|(name, _)| name == "begin_is_the_one_caller")
+        .expect("fixture");
+    assert_eq!(
+        seed_generate_uses(&[begin]),
+        [("begin_is_the_one_caller".to_owned(), "begin".to_owned())],
+        "the one accepted call is still seen"
+    );
+}
+
+/// An alias declared in one file and used in another is still followed: the
+/// aliases are collected over the whole crate before the calls are matched.
+#[test]
+fn an_alias_declared_in_another_file_is_followed() {
+    let files = [
+        (
+            "a.rs".to_owned(),
+            "pub(crate) use crate::seed::Seed as Root;".to_owned(),
+        ),
+        (
+            "b.rs".to_owned(),
+            "fn other() { let _ = Root::generate(r); }".to_owned(),
+        ),
+    ];
+    assert_eq!(
+        seed_generate_uses(&files),
+        [("b.rs".to_owned(), "other".to_owned())]
+    );
+}
+
+#[test]
+fn paths_are_compacted_and_the_enclosing_function_is_named() {
+    assert_eq!(compact_paths("< Seed > :: generate"), "<Seed>::generate");
+    assert_eq!(compact_paths("pub fn begin()"), "pub fn begin()");
+    let code = "fn first() {}\nfn second() { here }";
+    let at = code.find("here").expect("marker");
+    assert_eq!(enclosing_function(code, at), "second");
+    assert_eq!(enclosing_function("no function", 3), "");
+}
+
+#[test]
+fn raw_identifiers_lose_their_prefix_and_raw_strings_keep_theirs() {
+    assert_eq!(
+        strip_raw_identifiers("Seed::r#generate(r#S, r#_x)"),
+        "Seed::generate(S, _x)"
+    );
+    assert_eq!(
+        strip_raw_identifiers("r#\"  \"# br#\" \"#"),
+        "r#\"  \"# br#\" \"#"
+    );
+    assert_eq!(
+        strip_raw_identifiers("for#x"),
+        "for#x",
+        "no identifier before `r`"
+    );
+}
+
+/// The generic-argument skip is not cut short by the `->` of a function type
+/// (scanner robustness; not a claim that `Seed` takes this argument).
+#[test]
+fn an_arrow_inside_generic_arguments_does_not_end_them() {
+    let text = "fn other() { <Seed<fn() -> u8>>::generate(r); }";
+    assert_eq!(
+        seed_generate_uses(&[("x.rs".to_owned(), text.to_owned())]),
+        [("x.rs".to_owned(), "other".to_owned())]
     );
 }

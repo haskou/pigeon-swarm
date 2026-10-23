@@ -38,15 +38,30 @@ required-features = ["lint-negative-controls"]
 # that libsignal's feature unification puts back into the product graph (ADR 0002 2.4).
 argon2 = { workspace = true, features = ["alloc", "simple"], optional = true }
 async-trait = { workspace = true }
+# The browser has no system random source of its own: without these features the
+# three versions of `getrandom` in the wasm32 graph stop the build with a compile
+# error (ADR 0005 section 2.3, PS-068; 0.2 is reached through `argon2` and
+# `password-hash` from `libsignal-account-keys`). Plain features, no `[target]`
+# table: the entries sit in the crate that owns the libsignal dependencies, so
+# they are in every graph that has libsignal. Native builds ignore them. After a
+# libsignal bump check the versions with
+# `cargo tree --target wasm32-unknown-unknown -i getrandom@<version>`.
+getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 hkdf = { workspace = true }
 # Only here to switch on `zeroize` for the HMAC state inside `hkdf` (ADR 0001
 # rule 10, by Cargo feature unification); crypto never calls it directly.
 hmac = { workspace = true }
+# `AccountEntropyPool::generate` only, inside `Seed::generate` (ADR 0001 section 2.6).
+libsignal-account-keys = { workspace = true }
 libsignal-protocol = { workspace = true }
 # Owner of the `Clock` trait that `clock` re-exports (ADR 0004 section 4).
 pigeon-platform = { workspace = true }
 rand09 = { workspace = true }
 sha2 = { workspace = true }
+# Constant-time comparison of the seed confirmation (ADR 0001 section 2.5, rule 4).
+subtle = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true }
 
@@ -56,10 +71,13 @@ zeroize = { workspace = true }
 # (ADR 0001 section 2.7 rule 1); `proptest` drives the one-value-one-encoding
 # property (section 2.9).
 [dev-dependencies]
-proptest = "1.7"
+proptest = { version = "1.7", default-features = false, features = ["std"] }
 quote = "1.0.40"
 serde = { workspace = true }
 serde_json = { workspace = true }
 syn = { version = "2.0.98", features = ["full"] }
 tempfile = { workspace = true }
 trybuild = { workspace = true }
+# Runs `tests/wasm_node.rs` and `tests/wasm_browser.rs` on wasm32 (PS-068). Exact
+# pin: the version that matches `wasm-bindgen` 0.2.108 in Cargo.lock.
+wasm-bindgen-test = "=0.3.58"

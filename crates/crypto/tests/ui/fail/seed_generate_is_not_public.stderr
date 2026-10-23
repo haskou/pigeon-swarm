@@ -1,0 +1,10 @@
+error[E0624]: associated function `generate` is private
+ --> tests/ui/fail/seed_generate_is_not_public.rs:7:19
+  |
+7 |     let _ = Seed::generate(rng);
+  |                   ^^^^^^^^ private associated function
+  |
+ ::: src/seed.rs
+  |
+  |     pub(crate) fn generate<R: CryptoRng + ?Sized>(rng: &mut R) -> Result<Self, CryptoError> {
+  |     --------------------------------------------------------------------------------------- private associated function defined here

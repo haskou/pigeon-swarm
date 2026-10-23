@@ -9,7 +9,10 @@
 //! - [`prekeys::generate_prekeys`] makes the public bundle and the private
 //!   prekeys of a device, with an injected [`clock::Clock`];
 //! - [`session::Session`] runs PQXDH and the Double Ratchet between two devices;
-//! - [`device_auth::DeviceAuthKey`] signs mailbox challenges with `XEdDSA`.
+//! - [`device_auth::DeviceAuthKey`] signs mailbox challenges with `XEdDSA`;
+//! - [`seed::Seed::parse_typed`] reads a typed recovery seed (ADR 0001 section 2.2);
+//!   [`creation::begin`] makes a new seed as a [`creation::PendingSeed`], shown
+//!   once and confirmed by retyping one display group (section 2.5, PS-114).
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
 //! rule 1). The test `tests/public_inventory.rs` fails on any new public item
@@ -34,7 +37,7 @@
 //! `Password` is a fixed 1024-byte zeroizing block plus a zeroizing length with
 //! a bounded writer that refuses to exceed the capacity (ADR 0002 section 2.2,
 //! amended 2026-10-22); the others are fixed-size zeroizing blocks. A secret
-//! block can only be filled in place (`Secret::zeroed` then `expose_mut`):
+//! block can only be filled in place (`Secret::zeroed` then `fill_in_place`):
 //! the by-value constructor is private so no caller leaves a stack copy.
 //! `Password`, its writer and the password KDF arrive with the KDF card; its
 //! constructors stay crate-private until then.
@@ -49,6 +52,7 @@
 
 pub mod account;
 pub mod clock;
+pub mod creation;
 pub mod device;
 pub mod device_auth;
 pub mod error;

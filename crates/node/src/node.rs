@@ -11,108 +11,28 @@ use std::{
 };
 
 use libp2p::{
-    Multiaddr, PeerId, Swarm, SwarmBuilder,
+    Multiaddr, PeerId, Swarm,
     futures::StreamExt as _,
     identify,
     identity::Keypair,
-    noise, ping,
-    request_response::{self, OutboundRequestId, ProtocolSupport},
+    request_response::{self, OutboundRequestId},
     swarm::SwarmEvent,
-    tcp, yamux,
 };
 use pigeon_proto::mailbox::{Put, Request, Response};
 use tokio::sync::mpsc;
 
 use crate::{
     auth::MailboxAuth,
-    codec::{MailboxCodec, protocol},
     config::{Config, PeerAddr},
     service::MailboxService,
     store::MailboxStore,
 };
 
-/// Protocol version announced by `identify`.
-const IDENTIFY_PROTOCOL_VERSION: &str = "/pigeon/0";
+mod request_policy;
+mod swarm;
 
-/// Failure to build or start the node.
-#[derive(Debug, thiserror::Error)]
-pub enum NodeError {
-    /// The swarm could not be built.
-    #[error("cannot build the libp2p swarm: {0}")]
-    Build(String),
-    /// A listen address could not be used.
-    #[error("cannot listen on {addr}: {reason}")]
-    Listen {
-        /// The address that failed.
-        addr: Multiaddr,
-        /// Why.
-        reason: String,
-    },
-}
-
-/// Holds `Behaviour` apart because `#[derive(NetworkBehaviour)]` also emits a
-/// public `BehaviourEvent` enum with undocumented variants, and a lint level
-/// cannot be set on generated siblings from the struct; it is scoped to this
-/// module so `missing_docs` stays denied everywhere else (PS-111).
-mod behaviour {
-    #![allow(missing_docs)]
-
-    use super::{MailboxCodec, identify, ping, request_response};
-    use libp2p::swarm::NetworkBehaviour;
-
-    /// The behaviours of the node.
-    #[derive(NetworkBehaviour)]
-    pub struct Behaviour {
-        /// `/pigeon/mailbox/0`.
-        pub mailbox: request_response::Behaviour<MailboxCodec>,
-        /// Address and protocol exchange.
-        pub identify: identify::Behaviour,
-        /// Liveness.
-        pub ping: ping::Behaviour,
-    }
-}
-
-pub use behaviour::{Behaviour, BehaviourEvent};
-
-/// Builds a swarm with a fresh, in-memory identity. The private key is never
-/// written to disk or logged; the `PeerId` therefore changes at every start.
-///
-/// `request_timeout` bounds one mailbox request (up to a 256 KiB blob);
-/// `idle_connection_timeout` is how long an idle connection is kept. Both come
-/// from the validated [`Config`].
-///
-/// # Errors
-/// [`NodeError::Build`] when a transport cannot be initialized.
-pub fn build_swarm(
-    request_timeout: Duration,
-    idle_connection_timeout: Duration,
-) -> Result<Swarm<Behaviour>, NodeError> {
-    let build = |err: &dyn std::fmt::Display| NodeError::Build(err.to_string());
-    let swarm = SwarmBuilder::with_existing_identity(Keypair::generate_ed25519())
-        .with_tokio()
-        .with_tcp(
-            tcp::Config::default(),
-            noise::Config::new,
-            yamux::Config::default,
-        )
-        .map_err(|err| build(&err))?
-        .with_quic()
-        .with_behaviour(|key| Behaviour {
-            mailbox: request_response::Behaviour::new(
-                [(protocol(), ProtocolSupport::Full)],
-                request_response::Config::default().with_request_timeout(request_timeout),
-            ),
-            identify: identify::Behaviour::new(
-                identify::Config::new(IDENTIFY_PROTOCOL_VERSION.to_owned(), key.public())
-                    .with_agent_version(format!("pigeon-node/{}", env!("CARGO_PKG_VERSION"))),
-            ),
-            ping: ping::Behaviour::default(),
-        })
-        .map_err(|err| build(&err))?
-        .with_swarm_config(|cfg| cfg.with_idle_connection_timeout(idle_connection_timeout))
-        .build();
-    Ok(swarm)
-}
+use request_policy::RequestPolicy;
+pub use swarm::{Behaviour, BehaviourEvent, NodeError, build_swarm, build_swarm_with_identity};
 
 /// Logs how a peer answered a replica `Put`. A peer controls the response, so
 /// only its kind (or error code) is logged, never its content: a `Get`
@@ -147,6 +67,8 @@ pub struct Node {
     peers: Vec<PeerAddr>,
     replicate: bool,
     redial_interval: Duration,
+    /// The request-rate rules (PS-128).
+    request_policy: RequestPolicy,
     /// Outstanding replica `Put`s, to log how they ended.
     pending_replicas: HashMap<OutboundRequestId, PeerId>,
     connected: HashSet<PeerId>,
@@ -162,7 +84,28 @@ impl Node {
         store: Arc<dyn MailboxStore>,
         auth: Arc<dyn MailboxAuth>,
     ) -> Result<Self, NodeError> {
-        let mut swarm = build_swarm(config.request_timeout(), config.idle_connection_timeout())?;
+        Self::with_identity(config, store, auth, Keypair::generate_ed25519())
+    }
+
+    /// Like [`Node::new`] with a given identity (see [`build_swarm_with_identity`]).
+    ///
+    /// # Errors
+    /// [`NodeError`] when the swarm cannot be built or an address cannot be used.
+    pub fn with_identity(
+        config: &Config,
+        store: Arc<dyn MailboxStore>,
+        auth: Arc<dyn MailboxAuth>,
+        keypair: Keypair,
+    ) -> Result<Self, NodeError> {
+        let gate_limits = config
+            .gate_limits()
+            .map_err(|err| NodeError::Build(err.to_string()))?;
+        let mut swarm = build_swarm_with_identity(
+            keypair,
+            config.request_timeout(),
+            config.idle_connection_timeout(),
+            gate_limits,
+        )?;
         for addr in &config.listen {
             swarm
                 .listen_on(addr.clone())
@@ -178,6 +121,7 @@ impl Node {
             peers: config.peers.clone(),
             replicate: config.replicate,
             redial_interval: config.redial_interval(),
+            request_policy: RequestPolicy::new(config, &gate_limits),
             pending_replicas: HashMap::new(),
             connected: HashSet::new(),
         })
@@ -252,20 +196,31 @@ impl Node {
                     let _ = events.send(NodeEvent::StoppedListening(full));
                 }
             }
-            SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+            SwarmEvent::ConnectionEstablished {
+                peer_id,
+                connection_id,
+                endpoint,
+                ..
+            } => {
                 tracing::info!(%peer_id, "connected");
+                self.request_policy
+                    .connection_opened(connection_id, &endpoint);
                 if self.connected.insert(peer_id) {
                     let _ = events.send(NodeEvent::PeerConnected(peer_id));
                 }
             }
             SwarmEvent::ConnectionClosed {
                 peer_id,
-                num_established: 0,
+                connection_id,
+                num_established,
                 ..
             } => {
-                tracing::info!(%peer_id, "disconnected");
-                self.connected.remove(&peer_id);
-                let _ = events.send(NodeEvent::PeerDisconnected(peer_id));
+                self.request_policy.connection_closed(connection_id);
+                if num_established == 0 {
+                    tracing::info!(%peer_id, "disconnected");
+                    self.connected.remove(&peer_id);
+                    let _ = events.send(NodeEvent::PeerDisconnected(peer_id));
+                }
             }
             SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
                 tracing::debug!(?peer_id, %error, "outgoing connection failed");
@@ -287,12 +242,17 @@ impl Node {
         match event {
             Event::Message {
                 peer,
+                connection_id,
                 message:
                     Message::Request {
                         request, channel, ..
                     },
-                ..
             } => {
+                if !self.request_policy.admits(&peer, connection_id) {
+                    // Dropping the channel ends the stream without an answer:
+                    // no store access, no signature check, no challenge.
+                    return;
+                }
                 let handled = self.service.handle(&peer, request);
                 if self
                     .swarm

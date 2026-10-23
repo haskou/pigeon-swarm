@@ -12,15 +12,41 @@
 //! - **Expiry.** A nonce is good for [`ChallengeLimits::ttl`]. The time comes
 //!   from the injected [`Clock`]; a clock that moves backwards expires the
 //!   challenges it passed instead of extending them.
-//! - **Bounded, not flood-proof.** At most [`ChallengeLimits::max_outstanding`]
-//!   in total and [`ChallengeLimits::max_per_peer`] per requesting peer. The
-//!   per-peer limit means one peer can only displace *its own* challenges. At
-//!   the total limit the oldest entry is dropped *whatever its age*, so an
-//!   attacker with fresh peer ids can displace anyone's challenge: about
-//!   `max_outstanding / max_per_peer` free identities (4096 with the defaults)
-//!   or `max_outstanding / ttl` requests per second (about 2185 with the
-//!   defaults) are enough. New readers are never locked out, but readers can
-//!   be made to ask again. Real mitigation is card PS-128.
+//! - **Bounded, with a fair share.** At most
+//!   [`ChallengeLimits::max_outstanding`] in total and
+//!   [`ChallengeLimits::max_per_peer`] per requesting peer. The per-peer limit
+//!   means one peer can only displace *its own* challenges. At the total limit
+//!   the book drops the oldest challenge of the peer that holds the *most*
+//!   (among peers with the same count, the one whose oldest challenge is
+//!   oldest), not the oldest overall. A flood therefore pays for itself first.
+//! - **The real bound.** Write `C` for `max_outstanding` and `T` for the time
+//!   to live. A challenge leaves the book before `T` only (a) when its own
+//!   peer passes `max_per_peer`, or (b) at the total limit, when its peer holds
+//!   the most. A reader with one open challenge (the normal case) is therefore
+//!   evicted only when *every* one of the `C` open challenges belongs to a
+//!   different peer and its challenge is the oldest of them. That takes `C - 1`
+//!   challenges from `C - 1` distinct authenticated identities, and they must
+//!   all arrive inside the reader's own window: between the moment it gets its
+//!   challenge and the moment it uses it (using it removes it). The window is
+//!   at most `T`, and normally one round trip, so the flood needs at least
+//!   `(C - 1) / window` fresh identities per second (about 2184 per second
+//!   even for a whole `T` of 30 s, with the defaults). Peers that hold more
+//!   than one challenge are dropped first, so an attacker cannot get by with
+//!   fewer identities: before this rule `C / max_per_peer` identities (4096
+//!   with the defaults) were enough.
+//! - **What bounds the flood is not the connection limits.** They bound how
+//!   many connections exist *at once* (`crate::connection_gate`), not how fast
+//!   identities arrive: an identity can ask for its challenge and disconnect,
+//!   and its challenge stays in the book. With 128 pending slots and a 20 ms
+//!   handshake, about 6400 new identities per second can be set up. What
+//!   bounds the flood is the request rate: each identity needs a request, a
+//!   source prefix with `k` connection slots is served at most
+//!   `k x (burst + rate x t)` requests over `t`, whatever its reconnects
+//!   (`crate::request_limiter`), so reaching `C - 1` identities within a
+//!   window takes `(C - 1) / (k x (burst + rate x window))` prefixes working
+//!   in parallel. The book alone does not make a flood of that size harmless:
+//!   readers whose challenge is dropped ask again, and new readers are never
+//!   locked out.
 //! - **Nonce, never signature, is the key.** `XEdDSA` signatures are randomized
 //!   and malleable, so one valid proof has many byte-different forms; the book
 //!   never sees signature bytes.
@@ -35,9 +61,8 @@
 //! challenge and readers simply ask again.
 
 use std::{
-    collections::{BTreeMap, HashMap, hash_map::Entry},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use libp2p::PeerId;
@@ -48,6 +73,9 @@ use pigeon_proto::{
 };
 
 use crate::nonce_source::{NonceSource, SystemNonceSource};
+use state::{BookState, Outstanding};
+
+mod state;
 
 /// How many times a freshly drawn nonce may collide with an open one before
 /// the issue is refused. A collision of 256-bit values means a broken random
@@ -78,104 +106,6 @@ pub struct ChallengeLimits {
     pub max_outstanding: usize,
     /// Most challenges open at once for one requesting peer.
     pub max_per_peer: usize,
-}
-
-/// One open challenge.
-struct Outstanding {
-    mailbox_id: MailboxId,
-    requested_by: PeerId,
-    issued_at: SystemTime,
-    expires_at: SystemTime,
-    /// Position in issue order, the key of [`BookState::by_age`].
-    sequence: u64,
-}
-
-impl Outstanding {
-    /// A challenge is live from its issue time up to, not including, its
-    /// expiry. Before the issue time means the clock went backwards.
-    fn is_live_at(&self, now: SystemTime) -> bool {
-        self.issued_at <= now && now < self.expires_at
-    }
-}
-
-#[derive(Default)]
-struct BookState {
-    next_sequence: u64,
-    by_nonce: HashMap<ChallengeNonce, Outstanding>,
-    /// Open nonces from oldest to newest issue.
-    by_age: BTreeMap<u64, ChallengeNonce>,
-    /// Each requesting peer's open nonces from oldest to newest issue, keyed
-    /// by sequence like `by_age`. Invariant: a peer has an entry only while it
-    /// has an open challenge, and the sets together hold exactly `by_nonce`.
-    per_peer: HashMap<PeerId, BTreeMap<u64, ChallengeNonce>>,
-}
-
-impl BookState {
-    /// The next position in issue order.
-    fn take_sequence(&mut self) -> u64 {
-        let sequence = self.next_sequence;
-        self.next_sequence += 1;
-        sequence
-    }
-
-    fn insert(&mut self, nonce: ChallengeNonce, challenge: Outstanding) {
-        self.by_age.insert(challenge.sequence, nonce);
-        self.per_peer
-            .entry(challenge.requested_by)
-            .or_default()
-            .insert(challenge.sequence, nonce);
-        self.by_nonce.insert(nonce, challenge);
-    }
-
-    fn remove(&mut self, nonce: &ChallengeNonce) -> Option<Outstanding> {
-        let challenge = self.by_nonce.remove(nonce)?;
-        self.by_age.remove(&challenge.sequence);
-        if let Entry::Occupied(mut own) = self.per_peer.entry(challenge.requested_by) {
-            own.get_mut().remove(&challenge.sequence);
-            if own.get().is_empty() {
-                own.remove();
-            }
-        }
-        Some(challenge)
-    }
-
-    /// Drops challenges that are no longer live, oldest first. Stops at the
-    /// first live one: issue order is expiry order while the clock is steady.
-    fn purge_dead(&mut self, now: SystemTime) {
-        while let Some(&nonce) = self.by_age.values().next() {
-            let live = self
-                .by_nonce
-                .get(&nonce)
-                .is_some_and(|challenge| challenge.is_live_at(now));
-            if live {
-                break;
-            }
-            self.remove(&nonce);
-        }
-    }
-
-    /// Open challenges of `peer`, in constant time.
-    fn count_for(&self, peer: &PeerId) -> usize {
-        self.per_peer.get(peer).map_or(0, BTreeMap::len)
-    }
-
-    fn drop_oldest(&mut self) {
-        if let Some(&nonce) = self.by_age.values().next() {
-            self.remove(&nonce);
-        }
-    }
-
-    /// Drops the oldest open challenge of `peer` by reading the first entry
-    /// of its own set; the cost does not depend on other peers' challenges.
-    fn drop_oldest_of(&mut self, peer: &PeerId) {
-        let oldest = self
-            .per_peer
-            .get(peer)
-            .and_then(|own| own.values().next().copied());
-        if let Some(nonce) = oldest {
-            self.remove(&nonce);
-        }
-    }
 }
 
 /// The open challenges of one node. See the module documentation.
@@ -227,8 +157,10 @@ impl ChallengeBook {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Issues a fresh nonce for `mailbox_id` to `requester`, making room by
-    /// dropping the oldest challenges when a limit is reached.
+    /// Issues a fresh nonce for `mailbox_id` to `requester`, making room when a
+    /// limit is reached: at the per-peer limit the requester's own oldest
+    /// challenge goes, at the total limit the oldest challenge of the peer that
+    /// holds the most (see the module documentation).
     ///
     /// The mailbox does not have to exist: every mailbox id gets a challenge,
     /// so issuing reveals nothing about which mailboxes are registered.
@@ -252,7 +184,7 @@ impl ChallengeBook {
             state.drop_oldest_of(requester);
         }
         if state.by_nonce.len() >= self.limits.max_outstanding {
-            state.drop_oldest();
+            state.drop_heaviest_peers_oldest();
         }
         let sequence = state.take_sequence();
         state.insert(
@@ -495,14 +427,14 @@ mod tests {
         let _ = book.issue(&mailbox(1), &alice).unwrap();
         let _ = book.issue(&mailbox(1), &alice).unwrap();
         assert_eq!(book.open_challenges_for(&alice), LIMITS.max_per_peer);
-        // Total eviction: carol fills the book to 4, then dave evicts the oldest
-        // entry overall, which is bob's.
+        // Total eviction: carol fills the book to 4, then dave evicts from alice,
+        // who holds the most, and not the oldest challenge overall (bob's).
         let (carol, dave) = (PeerId::random(), PeerId::random());
         let _ = book.issue(&mailbox(1), &carol).unwrap();
         let _ = book.issue(&mailbox(1), &dave).unwrap();
         assert_eq!(book.open_challenges(), LIMITS.max_outstanding);
-        assert_eq!(book.open_challenges_for(&alice), 2);
-        assert_eq!(book.open_challenges_for(&bob), 0);
+        assert_eq!(book.open_challenges_for(&alice), 1);
+        assert_eq!(book.open_challenges_for(&bob), 1);
         // Expiry sweep empties every counter.
         clock.advance(Duration::from_secs(31));
         let erin = PeerId::random();
@@ -513,10 +445,7 @@ mod tests {
         assert_eq!(book.open_challenges_for(&erin), 1);
         let state = book.state();
         assert_eq!(state.per_peer.len(), 1, "no zero-count entries are kept");
-        assert_eq!(
-            state.per_peer.values().map(BTreeMap::len).sum::<usize>(),
-            state.by_nonce.len()
-        );
+        assert!(state.is_consistent());
     }
 
     #[test]
@@ -536,7 +465,10 @@ mod tests {
         let oldest = book.issue(&mailbox(1), &flooder).unwrap();
         let newest = book.issue(&mailbox(1), &flooder).unwrap();
         let mut state = book.state();
-        let flooder_set_len = state.per_peer.get(&flooder).map(BTreeMap::len);
+        let flooder_set_len = state
+            .per_peer
+            .get(&flooder)
+            .map(std::collections::BTreeMap::len);
         assert_eq!(flooder_set_len, Some(LIMITS.max_per_peer));
         // The peer's oldest is the first entry of its own set, not found by
         // walking the global order past the older entries of other peers.
@@ -547,6 +479,113 @@ mod tests {
         assert_eq!(state.by_nonce.len(), OTHERS + 1);
         assert!(state.by_nonce.contains_key(&newest));
         assert!(!state.by_nonce.contains_key(&oldest));
+    }
+
+    /// A book of 6 with at most 3 per peer, to give fair share room to show.
+    const FAIR_LIMITS: ChallengeLimits = ChallengeLimits {
+        ttl: Duration::from_secs(30),
+        max_outstanding: 6,
+        max_per_peer: 3,
+    };
+
+    fn fair_book() -> ChallengeBook {
+        let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
+        ChallengeBook::new(FAIR_LIMITS, clock).unwrap()
+    }
+
+    #[test]
+    fn at_the_total_limit_the_peer_holding_the_most_loses_its_oldest_challenge() {
+        let book = fair_book();
+        let (reader, flooder) = (PeerId::random(), PeerId::random());
+        // The reader's challenge is the oldest of the whole book.
+        let readers_nonce = book.issue(&mailbox(1), &reader).unwrap();
+        let flooders: Vec<ChallengeNonce> = (0..3)
+            .map(|_| book.issue(&mailbox(1), &flooder).unwrap())
+            .collect();
+        let _ = book.issue(&mailbox(1), &PeerId::random()).unwrap();
+        let _ = book.issue(&mailbox(1), &PeerId::random()).unwrap();
+        assert_eq!(book.open_challenges(), FAIR_LIMITS.max_outstanding);
+        // A newcomer arrives at the limit: the flooder pays, not the reader.
+        let _ = book.issue(&mailbox(1), &PeerId::random()).unwrap();
+        assert_eq!(book.open_challenges_for(&flooder), 2);
+        assert!(!book.redeem(&flooders[0], &mailbox(1), &flooder), "dropped");
+        assert!(book.redeem(&flooders[1], &mailbox(1), &flooder));
+        assert!(book.redeem(&readers_nonce, &mailbox(1), &reader));
+    }
+
+    #[test]
+    fn peers_with_the_same_count_lose_the_one_whose_oldest_challenge_is_oldest() {
+        let book = fair_book();
+        let (older, newer) = (PeerId::random(), PeerId::random());
+        let older_nonces: Vec<ChallengeNonce> = (0..2)
+            .map(|_| book.issue(&mailbox(1), &older).unwrap())
+            .collect();
+        let newer_nonces: Vec<ChallengeNonce> = (0..2)
+            .map(|_| book.issue(&mailbox(1), &newer).unwrap())
+            .collect();
+        for _ in 0..2 {
+            let _ = book.issue(&mailbox(1), &PeerId::random()).unwrap();
+        }
+        let _ = book.issue(&mailbox(1), &PeerId::random()).unwrap();
+        assert!(!book.redeem(&older_nonces[0], &mailbox(1), &older));
+        assert!(book.redeem(&newer_nonces[0], &mailbox(1), &newer));
+    }
+
+    #[test]
+    fn fewer_than_total_minus_one_identities_cannot_displace_a_reader_however_often_they_ask() {
+        let book = fair_book();
+        let reader = PeerId::random();
+        let readers_nonce = book.issue(&mailbox(1), &reader).unwrap();
+        // Four identities (one fewer than the five other slots) ask 100 times
+        // each, in turn. With the oldest-first rule the reader's challenge,
+        // the oldest, would be gone after the book first filled.
+        let flooders: Vec<PeerId> = (0..4).map(|_| PeerId::random()).collect();
+        for _ in 0..100 {
+            for flooder in &flooders {
+                let _ = book.issue(&mailbox(1), flooder).unwrap();
+            }
+        }
+        assert_eq!(book.open_challenges_for(&reader), 1);
+        assert!(book.redeem(&readers_nonce, &mailbox(1), &reader));
+    }
+
+    #[test]
+    fn a_reader_is_displaced_only_when_every_open_challenge_has_its_own_peer() {
+        let book = fair_book();
+        let reader = PeerId::random();
+        let readers_nonce = book.issue(&mailbox(1), &reader).unwrap();
+        // Five more peers hold one each: the book is full, the reader is the
+        // oldest, and everyone holds exactly one.
+        for _ in 0..5 {
+            let _ = book.issue(&mailbox(1), &PeerId::random()).unwrap();
+        }
+        assert!(book.state().is_consistent());
+        let _ = book.issue(&mailbox(1), &PeerId::random()).unwrap();
+        assert!(
+            !book.redeem(&readers_nonce, &mailbox(1), &reader),
+            "with six distinct peers, the oldest goes (the bound of the module documentation)"
+        );
+    }
+
+    #[test]
+    fn the_indexes_stay_consistent_through_issue_redeem_expiry_and_both_evictions() {
+        let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
+        let book = ChallengeBook::new(FAIR_LIMITS, clock.clone()).unwrap();
+        let peers: Vec<PeerId> = (0..4).map(|_| PeerId::random()).collect();
+        let mut nonces = Vec::new();
+        for round in 0..40_u64 {
+            let peer = peers[usize::try_from(round % 4).unwrap()];
+            nonces.push((peer, book.issue(&mailbox(1), &peer).unwrap()));
+            if round % 5 == 0 {
+                let (owner, nonce) = nonces[nonces.len() / 2];
+                let _ = book.redeem(&nonce, &mailbox(1), &owner);
+            }
+            if round % 11 == 0 {
+                clock.advance(Duration::from_secs(10));
+            }
+            assert!(book.state().is_consistent(), "round {round}");
+            assert!(book.open_challenges() <= FAIR_LIMITS.max_outstanding);
+        }
     }
 
     #[test]

@@ -6,12 +6,22 @@
 //! The default port policy belongs to spec §4.2 (configurable range) and is
 //! not decided here.
 
-use std::{num::NonZeroU64, path::PathBuf, time::Duration};
+use std::{
+    num::{NonZeroU32, NonZeroU64},
+    path::PathBuf,
+    time::Duration,
+};
 
 use clap::{Parser, Subcommand};
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 
-use crate::{challenge::ChallengeLimits, registration::AdmissionPolicy, store::StoreLimits};
+use crate::{
+    challenge::ChallengeLimits,
+    connection_gate::{GateLimits, PrefixLengthError, PrefixLengths},
+    registration::AdmissionPolicy,
+    request_limiter::RequestRate,
+    store::StoreLimits,
+};
 
 /// Largest `--challenge-ttl-secs`: user decision of 2026-10-22 (spec §1, §4.5).
 pub const MAX_CHALLENGE_TTL_SECS: u64 = 300;
@@ -114,10 +124,12 @@ pub struct Config {
     #[arg(long, env = "PIGEON_CHALLENGE_TTL_SECS", default_value_t = 30)]
     pub challenge_ttl_secs: u64,
 
-    /// Most read challenges open at once over all peers. At the limit the oldest
-    /// challenge is dropped whatever its age, so many fresh peer ids can make
-    /// other readers ask again; this is bounded memory, not flood protection
-    /// (card PS-128). At most 262144 (user decision 2026-10-22, spec §4.5).
+    /// Most read challenges open at once over all peers. At the limit the
+    /// oldest challenge of the peer that holds the most is dropped (fair
+    /// share), so only a flood from about this many distinct peer ids within
+    /// one time to live can make another reader ask again (see
+    /// `crate::challenge`, PS-128). At most 262144 (user decision 2026-10-22,
+    /// spec §4.5).
     #[arg(long, env = "PIGEON_MAX_CHALLENGES", default_value_t = 65536)]
     pub max_challenges: usize,
 
@@ -125,6 +137,50 @@ pub struct Config {
     /// own oldest is dropped. Must not exceed `--max-challenges`.
     #[arg(long, env = "PIGEON_MAX_CHALLENGES_PER_PEER", default_value_t = 16)]
     pub max_challenges_per_peer: usize,
+
+    /// Most established incoming connections over all sources (user decision
+    /// 2026-10-23, spec §4.5). Over it a new connection is refused before any
+    /// stream exists.
+    #[arg(long, env = "PIGEON_MAX_INCOMING_CONNECTIONS", default_value_t = 512)]
+    pub max_incoming_connections: u32,
+
+    /// Most incoming connections still in their handshake over all sources
+    /// (user decision 2026-10-23, spec §4.5).
+    #[arg(long, env = "PIGEON_MAX_PENDING_INCOMING", default_value_t = 128)]
+    pub max_pending_incoming: u32,
+
+    /// Most established connections to one peer, in both directions (user
+    /// decision 2026-10-23, spec §4.5). Must not exceed
+    /// `--max-incoming-connections`.
+    #[arg(long, env = "PIGEON_MAX_CONNECTIONS_PER_PEER", default_value_t = 4)]
+    pub max_connections_per_peer: u32,
+
+    /// Most incoming connections, pending and established, from one source
+    /// prefix (user decision 2026-10-23, spec §4.5). Must not exceed
+    /// `--max-incoming-connections`.
+    #[arg(long, env = "PIGEON_MAX_INCOMING_PER_PREFIX", default_value_t = 16)]
+    pub max_incoming_per_prefix: u32,
+
+    /// Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the
+    /// exact address (user decision 2026-10-23, spec §4.5).
+    #[arg(long, env = "PIGEON_IPV4_PREFIX_BITS", default_value_t = 32)]
+    pub ipv4_prefix_bits: u8,
+
+    /// Bits of an IPv6 address that form its source prefix, 1 to 128 (user
+    /// decision 2026-10-23, spec §4.5: 56, the size of a residential
+    /// allocation).
+    #[arg(long, env = "PIGEON_IPV6_PREFIX_BITS", default_value_t = 56)]
+    pub ipv6_prefix_bits: u8,
+
+    /// Mailbox requests per second one connection may sustain (user decision
+    /// 2026-10-23, spec §4.5). A request over the rate is dropped unanswered.
+    #[arg(long, env = "PIGEON_REQUESTS_PER_SECOND", default_value = "10")]
+    pub requests_per_second: NonZeroU32,
+
+    /// Mailbox requests one connection may send at once after being idle (user
+    /// decision 2026-10-23, spec §4.5).
+    #[arg(long, env = "PIGEON_REQUEST_BURST", default_value = "20")]
+    pub request_burst: NonZeroU32,
 
     /// Allow identities to register new mailboxes through this node (spec §4.5).
     /// Off unless set: a node whose owner did not opt in registers nobody.
@@ -205,6 +261,7 @@ impl Config {
         if self.max_challenges_per_peer > self.max_challenges {
             return Err("--max-challenges-per-peer must not exceed --max-challenges".to_owned());
         }
+        self.validate_connection_limits()?;
         match (self.allow_new_mailboxes, self.max_mailboxes) {
             (_, Some(0)) => {
                 return Err("--max-mailboxes must be greater than zero".to_owned());
@@ -231,6 +288,63 @@ impl Config {
             );
         }
         Ok(())
+    }
+
+    /// Rejects connection limits that cannot work: a zero count, a share that
+    /// exceeds the total it is part of, or a prefix length out of range.
+    fn validate_connection_limits(&self) -> Result<(), String> {
+        let counts = [
+            ("--max-incoming-connections", self.max_incoming_connections),
+            ("--max-pending-incoming", self.max_pending_incoming),
+            ("--max-connections-per-peer", self.max_connections_per_peer),
+            ("--max-incoming-per-prefix", self.max_incoming_per_prefix),
+        ];
+        for (flag, value) in counts {
+            if value == 0 {
+                return Err(format!("{flag} must be greater than zero"));
+            }
+        }
+        if self.max_connections_per_peer > self.max_incoming_connections {
+            return Err(
+                "--max-connections-per-peer must not exceed --max-incoming-connections".to_owned(),
+            );
+        }
+        if self.max_incoming_per_prefix > self.max_incoming_connections {
+            return Err(
+                "--max-incoming-per-prefix must not exceed --max-incoming-connections".to_owned(),
+            );
+        }
+        self.prefix_lengths()
+            .map_err(|err| format!("--ipv4-prefix-bits / --ipv6-prefix-bits: {err}"))?;
+        Ok(())
+    }
+
+    fn prefix_lengths(&self) -> Result<PrefixLengths, PrefixLengthError> {
+        PrefixLengths::new(self.ipv4_prefix_bits, self.ipv6_prefix_bits)
+    }
+
+    /// The limits of the connection gate.
+    ///
+    /// # Errors
+    /// [`PrefixLengthError`] when a prefix length is out of range;
+    /// [`Config::validate`] refuses such a configuration before this is called.
+    pub fn gate_limits(&self) -> Result<GateLimits, PrefixLengthError> {
+        Ok(GateLimits {
+            max_pending_incoming: self.max_pending_incoming,
+            max_established_incoming: self.max_incoming_connections,
+            max_established_per_peer: self.max_connections_per_peer,
+            max_incoming_per_prefix: self.max_incoming_per_prefix,
+            prefixes: self.prefix_lengths()?,
+        })
+    }
+
+    /// The request rate of one connection.
+    #[must_use]
+    pub const fn request_rate(&self) -> RequestRate {
+        RequestRate {
+            per_second: self.requests_per_second,
+            burst: self.request_burst,
+        }
     }
 
     /// The quota handed to the store.
@@ -572,5 +686,107 @@ mod tests {
         assert!(config.validate().unwrap_err().contains("status-max-age"));
         config.status_interval_secs = 0;
         assert!(config.validate().unwrap_err().contains("status-interval"));
+    }
+
+    #[test]
+    fn connection_and_request_limits_default_to_the_user_decision_of_2026_10_23() {
+        let config = parse(&[]);
+        config.validate().unwrap();
+        let gate = config.gate_limits().unwrap();
+        assert_eq!(gate.max_established_incoming, 512);
+        assert_eq!(gate.max_pending_incoming, 128);
+        assert_eq!(gate.max_established_per_peer, 4);
+        assert_eq!(gate.max_incoming_per_prefix, 16);
+        assert_eq!(gate.prefixes, PrefixLengths::new(32, 56).unwrap());
+        let rate = config.request_rate();
+        assert_eq!((rate.per_second.get(), rate.burst.get()), (10, 20));
+    }
+
+    #[test]
+    fn connection_and_request_limits_are_set_by_flags() {
+        let config = parse(&[
+            "--max-incoming-connections",
+            "100",
+            "--max-pending-incoming",
+            "7",
+            "--max-connections-per-peer",
+            "2",
+            "--max-incoming-per-prefix",
+            "9",
+            "--ipv4-prefix-bits",
+            "24",
+            "--ipv6-prefix-bits",
+            "64",
+            "--requests-per-second",
+            "3",
+            "--request-burst",
+            "5",
+        ]);
+        config.validate().unwrap();
+        let gate = config.gate_limits().unwrap();
+        assert_eq!(
+            (
+                gate.max_established_incoming,
+                gate.max_pending_incoming,
+                gate.max_established_per_peer,
+                gate.max_incoming_per_prefix
+            ),
+            (100, 7, 2, 9)
+        );
+        assert_eq!(gate.prefixes, PrefixLengths::new(24, 64).unwrap());
+        assert_eq!(config.request_rate().per_second.get(), 3);
+        assert_eq!(config.request_rate().burst.get(), 5);
+    }
+
+    #[test]
+    fn a_zero_connection_count_is_refused_naming_its_flag() {
+        for flag in [
+            "--max-incoming-connections",
+            "--max-pending-incoming",
+            "--max-connections-per-peer",
+            "--max-incoming-per-prefix",
+        ] {
+            let err = parse(&[flag, "0"]).validate().unwrap_err();
+            assert!(
+                err.contains(flag) && err.contains("greater than zero"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_share_larger_than_the_total_it_is_part_of_is_refused() {
+        let err = parse(&["--max-connections-per-peer", "513"])
+            .validate()
+            .unwrap_err();
+        assert!(err.contains("--max-connections-per-peer"), "{err}");
+        let err = parse(&["--max-incoming-per-prefix", "513"])
+            .validate()
+            .unwrap_err();
+        assert!(err.contains("--max-incoming-per-prefix"), "{err}");
+        // Equal to the total is allowed.
+        parse(&["--max-incoming-per-prefix", "512"])
+            .validate()
+            .unwrap();
+    }
+
+    #[test]
+    fn a_prefix_length_out_of_range_is_refused() {
+        for extra in [
+            &["--ipv4-prefix-bits", "0"][..],
+            &["--ipv4-prefix-bits", "33"][..],
+            &["--ipv6-prefix-bits", "0"][..],
+            &["--ipv6-prefix-bits", "129"][..],
+        ] {
+            let err = parse(extra).validate().unwrap_err();
+            assert!(err.contains("prefix"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_zero_request_rate_or_burst_is_a_usage_error() {
+        for flag in ["--requests-per-second", "--request-burst"] {
+            assert!(Config::try_parse_from(["pigeon-node", flag, "0"]).is_err());
+        }
     }
 }

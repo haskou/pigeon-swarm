@@ -18,7 +18,7 @@ use std::{sync::Arc, time::Duration};
 
 use clap::Parser as _;
 use common::{TestClient, WAIT, random_mailbox, signed_get};
-use libp2p::Multiaddr;
+use libp2p::{Multiaddr, PeerId};
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_node::{
     challenge_auth::SignedChallengeAuth,
@@ -147,6 +147,51 @@ async fn a_peer_over_its_challenge_budget_loses_only_its_own_old_challenges() {
             .await,
         the_blob()
     );
+}
+
+/// Fresh identities over a few connections ask for far more challenges than the
+/// node holds, while a reader whose challenge is the oldest of all still reads.
+///
+/// An identity is one authenticated connection, so a few connections are a few
+/// identities: each is held to its per-peer budget, and together they overflow
+/// the total limit of 8. The old rule (drop the oldest overall) would have
+/// dropped the reader's challenge at the first overflow.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reader_still_reads_while_fresh_identities_flood_challenges_over_few_connections() {
+    const FLOODERS: usize = 5;
+    const ASKS_EACH: usize = 40;
+    // The request rate is raised far above the flood so that this test shows
+    // the challenge book on its own; `tests/limits.rs` shows the rate limit.
+    let node = serve(&[
+        "--max-challenges",
+        "8",
+        "--max-challenges-per-peer",
+        "4",
+        "--requests-per-second",
+        "100000",
+        "--request-burst",
+        "100000",
+    ])
+    .await;
+    let mut reader = TestClient::new();
+    let reader_peer = reader.connect(&node.addr).await;
+    // The reader's challenge is issued first, so it is the oldest in the node.
+    let readers_nonce = reader.challenge(reader_peer, node.mailbox).await;
+
+    let mut flooders: Vec<(TestClient, PeerId)> = Vec::new();
+    for _ in 0..FLOODERS {
+        let mut flooder = TestClient::new();
+        let peer = flooder.connect(&node.addr).await;
+        flooders.push((flooder, peer));
+    }
+    for _ in 0..ASKS_EACH {
+        for (flooder, peer) in &mut flooders {
+            flooder.challenge(*peer, node.mailbox).await;
+        }
+    }
+
+    let get = signed_get(reader_peer, node.mailbox, &readers_nonce, &node.owner_key);
+    assert_eq!(reader.request(reader_peer, get).await.unwrap(), the_blob());
 }
 
 #[tokio::test(flavor = "multi_thread")]

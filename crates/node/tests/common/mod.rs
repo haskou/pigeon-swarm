@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use clap::Parser as _;
 use libp2p::{
     Multiaddr, PeerId, Swarm,
     futures::StreamExt as _,
@@ -18,7 +19,10 @@ use libp2p::{
     swarm::SwarmEvent,
 };
 use pigeon_crypto::device_auth::DeviceAuthKey;
-use pigeon_node::node::{Behaviour, BehaviourEvent, build_swarm};
+use pigeon_node::{
+    config::Config,
+    node::{Behaviour, BehaviourEvent, build_swarm},
+};
 use pigeon_proto::{
     challenge::{ChallengeNonce, ChallengeRequest, get_proof_message, register_proof_message},
     mailbox::{Get, MailboxId, Register, Request, Response},
@@ -88,7 +92,15 @@ pub struct TestClient {
 impl TestClient {
     pub fn new() -> Self {
         Self {
-            swarm: build_swarm(Duration::from_secs(30), Duration::from_secs(60)).unwrap(),
+            swarm: build_swarm(
+                Duration::from_secs(30),
+                Duration::from_secs(60),
+                Config::try_parse_from(["pigeon-node"])
+                    .unwrap()
+                    .gate_limits()
+                    .unwrap(),
+            )
+            .unwrap(),
             authenticated: HashSet::new(),
         }
     }
@@ -122,6 +134,30 @@ impl TestClient {
         .expect("timed out connecting");
         self.authenticated.insert(peer);
         peer
+    }
+
+    /// Dials `addr` and reports whether the connection was established
+    /// (`false` when the node refused it, for example at its connection limits).
+    pub async fn try_connect(&mut self, addr: &Multiaddr) -> bool {
+        let peer = peer_of(addr);
+        self.swarm.dial(addr.clone()).unwrap();
+        let connected = tokio::time::timeout(WAIT, async {
+            loop {
+                match self.swarm.select_next_some().await {
+                    SwarmEvent::ConnectionEstablished { peer_id, .. } if peer_id == peer => {
+                        return true;
+                    }
+                    SwarmEvent::OutgoingConnectionError { .. } => return false,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("timed out connecting");
+        if connected {
+            self.authenticated.insert(peer);
+        }
+        connected
     }
 
     /// Asks `node` for a challenge to read `mailbox`.

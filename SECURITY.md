@@ -49,7 +49,7 @@ details of the problem.
 
 The more of this a report has, the faster it can be confirmed:
 
-- **What is affected:** the crate, file and function, and the commit of the `rust` branch you tested.
+- **What is affected:** the crate, file and function, and the commit of the `main` branch you tested.
 - **Which property breaks:** confidentiality of messages or keys, authentication of a user, device or node,
   integrity of messages or records, metadata privacy (who talks to whom, who belongs to a private network), or
   availability (for example work an attacker can make a node do before it rejects a request).
@@ -77,7 +77,7 @@ any step yet. On a best-effort basis we will:
 1. Acknowledge the report in the private advisory as soon as we can.
 2. Confirm or dispute the issue, tell you how severe we think it is, and keep you updated in the advisory.
    Reports that expose keys, messages or identities come first.
-3. Fix it on the head of the `rust` branch.
+3. Fix it on the head of the `main` branch.
 4. Agree the publication date with you, then publish the advisory, crediting you unless you ask not to be
    named.
 
@@ -86,17 +86,17 @@ When the project has a first release, this section will state target response ti
 
 ## Supported versions
 
-There is no release yet. Security fixes go to the head of the `rust` branch only.
+There is no release yet. Security fixes go to the head of the `main` branch only.
 
 | Code | Gets security fixes |
 | --- | --- |
-| Head of the `rust` branch | Yes |
+| Head of the `main` branch | Yes |
 
 When a release exists, this table will list the release lines that get fixes.
 
 ## Scope
 
-In scope, on the `rust` branch:
+In scope, on the `main` branch:
 
 - The cryptography and encrypted storage: `crates/crypto` and `crates/store` (key derivation, encryption,
   signatures, the handling of secrets in memory and on disk).

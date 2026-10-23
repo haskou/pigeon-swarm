@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-242, review r3): a platform cfg whose `cfg` and `(`
+# are separated by a character rustc counts as whitespace (U+200E, the
+# left-to-right mark) but Unicode `White_Space` does not. rustc compiles it;
+# the platform-cfg rule must still report it.
+[workspace]
+resolver = "3"
+members = ["crates/node"]

@@ -49,6 +49,10 @@ pub enum Rule {
     /// feature of an entry enabled by a crate that has no entry of its own
     /// (ADR 0004 section 6, PS-237).
     TransitiveCrypto,
+    /// The operating system's generator (`OsRng`, `SysRng`) named outside the
+    /// draw sites ADR 0013 section 3.3 approves, or the `getrandom` crate
+    /// named anywhere (PS-242); see [`crate::drawsite`].
+    DrawSite,
     /// Unknown or missing workspace member.
     Membership,
     /// A suppression of the `disallowed_methods` / `disallowed_types` lints
@@ -76,6 +80,7 @@ impl fmt::Display for Rule {
             Rule::SecurityRandom => "security-random",
             Rule::PlatformTestSupport => "platform-test-support",
             Rule::TransitiveCrypto => "transitive-crypto",
+            Rule::DrawSite => "draw-site",
             Rule::Membership => "membership",
             Rule::LintSuppression => "lint-suppression",
             Rule::FileSize => "file-size",

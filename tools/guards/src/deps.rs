@@ -176,9 +176,17 @@ fn check_other_rand(
 /// itself (also reachable through a dependency that re-exports it) and the
 /// alias of every renamed `package = "rand"` entry, sorted.
 pub(crate) fn rand_crate_names(member: &Member<'_>) -> Result<Vec<String>, Error> {
-    let mut names = vec![rules::RAND_PACKAGE.to_owned()];
+    package_names(member, rules::RAND_PACKAGE)
+}
+
+/// The names under which `member`'s code can reach the package `package`:
+/// its own name (also reachable through a dependency that re-exports it) and
+/// the alias of every renamed `package = "…"` entry, in any dependency
+/// kind, sorted.
+pub(crate) fn package_names(member: &Member<'_>, package: &str) -> Result<Vec<String>, Error> {
+    let mut names = vec![package.to_owned()];
     for dependency in array_field(member.package, "dependencies")? {
-        if string_field(dependency, "name")? == rules::RAND_PACKAGE
+        if string_field(dependency, "name")? == package
             && let Some(alias) = optional_string_field(dependency, "rename")?
         {
             names.push(alias.to_owned());

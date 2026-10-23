@@ -413,6 +413,72 @@ pub const OS_RNG_SOURCE: &str = "SysRng";
 /// [`OS_RNG_SOURCE`].
 pub const CRYPTO_OS_RNG_SOURCE: &str = "OsRng";
 
+/// A file that ADR 0013 section 3.3 approves for drawing from the operating
+/// system's generator (PS-242).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DrawSite {
+    /// The workspace crate.
+    pub crate_name: &'static str,
+    /// The file, relative to the crate directory, with `/` separators.
+    pub file: &'static str,
+    /// The names of [`OS_GENERATOR_NAMES`] the file may use. No file may use
+    /// [`GETRANDOM_PACKAGE`].
+    pub names: &'static [&'static str],
+}
+
+/// The approved draw sites (ADR 0013 section 3.3 and section 3.8 rules 1 and
+/// 4; PS-242). Every other non-test file refuses the names of
+/// [`OS_GENERATOR_NAMES`] and `getrandom`. The sdk and node sites go when
+/// PS-239 and PS-240 move them behind the `pigeon-crypto` hedged API; an
+/// entry whose file or name vanishes fails
+/// `tests/draw_sites.rs`, so the table cannot go stale.
+pub const DRAW_SITES: &[DrawSite] = &[
+    // The one aborting draw path of the crypto crate (section 3.6).
+    DrawSite {
+        crate_name: "pigeon-crypto",
+        file: "src/random.rs",
+        names: &["OsRng"],
+    },
+    // Row 10, the mailbox id (until PS-239).
+    DrawSite {
+        crate_name: "pigeon-sdk",
+        file: "src/messenger.rs",
+        names: &["SysRng"],
+    },
+    // Row 12, the challenge nonce (until PS-240).
+    DrawSite {
+        crate_name: "pigeon-node",
+        file: "src/nonce_source.rs",
+        names: &["SysRng"],
+    },
+];
+
+/// The names of the operating system's generator in `rand` 0.9 (`OsRng`) and
+/// 0.10 (`SysRng`), including `rand_core`'s own `OsRng`.
+pub const OS_GENERATOR_NAMES: &[&str] = &["OsRng", "SysRng"];
+
+/// `SeedableRng` constructors that seed a generator from the operating
+/// system without naming `OsRng` or `SysRng`: `from_os_rng` and
+/// `try_from_os_rng` (`rand_core` 0.9, so `rand` 0.9) and `from_entropy`
+/// (`rand_core` 0.6). They are OS draws that no draw site lists, so they are
+/// refused in every non-test file, the sites included (PS-242).
+pub const OS_SEEDING_FUNCTIONS: &[&str] = &["from_os_rng", "try_from_os_rng", "from_entropy"];
+
+/// The `getrandom` package, whose crate name and every manifest rename
+/// (`getrandom02`, `getrandom03`, `getrandom04`) reach the operating system
+/// directly (ADR 0013 section 3.1). No draw site uses it.
+pub const GETRANDOM_PACKAGE: &str = "getrandom";
+
+/// The names `file` of `crate_name` may use, or an empty list when it is not
+/// an approved draw site. `file` is relative to the crate directory.
+#[must_use]
+pub fn draw_site_names(crate_name: &str, file: &str) -> &'static [&'static str] {
+    DRAW_SITES
+        .iter()
+        .find(|site| site.crate_name == crate_name && site.file == file)
+        .map_or(&[], |site| site.names)
+}
+
 /// Package names that `deny.toml` bans as direct dependencies of our crates
 /// (PS-146): non-cryptographic generators that must never supply a security
 /// value. Three stay allowed below one third-party parent each (see the root
@@ -707,6 +773,46 @@ mod tests {
             "libp2p-noise",
         ] {
             assert!(!super::is_transitive_crypto_package(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn draw_site_names_come_from_the_table_and_nothing_else_is_approved() {
+        use super::{DRAW_SITES, draw_site_names};
+        assert_eq!(draw_site_names("pigeon-crypto", "src/random.rs"), ["OsRng"]);
+        assert_eq!(
+            draw_site_names("pigeon-sdk", "src/messenger.rs"),
+            ["SysRng"]
+        );
+        assert_eq!(
+            draw_site_names("pigeon-node", "src/nonce_source.rs"),
+            ["SysRng"]
+        );
+        for (crate_name, file) in [
+            ("pigeon-crypto", "src/lib.rs"),
+            ("pigeon-sdk", "src/random.rs"),
+            ("pigeon-node", "src/messenger.rs"),
+            ("pigeon-net", "src/nonce_source.rs"),
+        ] {
+            assert!(
+                draw_site_names(crate_name, file).is_empty(),
+                "{crate_name} {file}"
+            );
+        }
+        for site in DRAW_SITES {
+            assert!(
+                super::is_known_crate(site.crate_name),
+                "{}",
+                site.crate_name
+            );
+            assert!(
+                !site.file.contains('\\') && !site.file.starts_with('/'),
+                "{}",
+                site.file
+            );
+            for name in site.names {
+                assert!(super::OS_GENERATOR_NAMES.contains(name), "{name}");
+            }
         }
     }
 

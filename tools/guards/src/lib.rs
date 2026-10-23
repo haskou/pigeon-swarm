@@ -48,6 +48,10 @@
 //!   transport toolkits of `pigeon-node` and `pigeon-sdk`), or such a feature
 //!   enabled by a crate without an entry of its own (ADR 0004 section 6,
 //!   PS-237; see [`transitive`], [`closure`] and [`exceptions`]);
+//! - [`Rule::DrawSite`]: in non-test code of every crate, the OS generator
+//!   (`OsRng`, `SysRng`) named outside the draw sites ADR 0013 section 3.3
+//!   approves ([`rules::DRAW_SITES`]), or the `getrandom` crate named anywhere,
+//!   under its own name or a manifest rename (PS-242; see [`drawsite`]);
 //! - [`Rule::SourceScope`]: a file the crate compiles or includes that lies
 //!   outside the crate directory or does not exist, a reference the guard
 //!   cannot resolve, an `include*` builtin named without `!` (renamed or
@@ -84,6 +88,7 @@
 //! (a new top-level `.cargo/` fails `just reuse`'s scope check first).
 
 pub mod cfgscan;
+pub mod drawsite;
 pub mod error;
 pub mod exceptions;
 pub mod filesize;
@@ -197,9 +202,11 @@ fn check_member(
     } else {
         randscan::Policy::product(&rand_names)
     };
+    let getrandom_names = deps::package_names(member, rules::GETRANDOM_PACKAGE)?;
     let checks = scope::SourceChecks {
         platform_cfg: !is_platform,
         security_random,
+        getrandom_names: &getrandom_names,
     };
     scope::scan_sources(member, checks, report)
 }

@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The draw-site rule (PS-242, ADR 0013 section 3.3): the OS generator is
+//! named only in the approved draw sites, and `getrandom` nowhere. The
+//! escapes a lexical scan could miss are in `tests/adversarial.rs`
+//! (`draw-site-escapes`); the unit tests of the scan are in
+//! `src/drawsite.rs`.
+
+use pigeon_guards::lexer::tokens;
+use pigeon_guards::rules::{DRAW_SITES, OS_GENERATOR_NAMES};
+use pigeon_guards::{Options, Rule, check_workspace};
+use std::path::{Path, PathBuf};
+
+fn manifest(fixture: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures")
+        .join(fixture)
+        .join("Cargo.toml")
+}
+
+/// `crate: file:line` of every draw-site violation of `fixture`, sorted.
+fn draw_site_violations(fixture: &str) -> Vec<String> {
+    let report = check_workspace(&manifest(fixture), &Options::default())
+        .unwrap_or_else(|error| panic!("guard could not run on {fixture}: {error}"));
+    let mut found: Vec<String> = report
+        .violations
+        .iter()
+        .filter(|violation| violation.rule == Rule::DrawSite)
+        .map(|violation| {
+            let place: Vec<&str> = violation.detail.splitn(3, ':').take(2).collect();
+            format!("{}: {}", violation.crate_name, place.join(":"))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn only_the_approved_files_may_name_the_generator_their_row_lists() {
+    // Planted: `getrandom` through a manifest rename (crypto lib.rs:9), the
+    // 0.10 generator in the crypto site (random.rs:13), the 0.9 generator in a
+    // file that is not a site (other.rs:5 and 8), the sdk's `SysRng` outside
+    // `messenger.rs` (lib.rs:7 and 10) and `OsRng` inside it (11), the node's
+    // `OsRng` (lib.rs:7) and renamed `getrandom` (lib.rs:12), and the node's
+    // file name in a crate that has no site (net: nonce_source.rs:5 and 8),
+    // and the constructors that seed from the OS without naming a generator,
+    // in crypto outside the site (other.rs:12 to 14) and inside it
+    // (random.rs:17).
+    // Clean: crypto `random.rs` 6 and 9, sdk `messenger.rs` 5 and 8, node
+    // `nonce_source.rs` 5 and 8, and the `#[cfg(test)]` module and `tests/`.
+    assert_eq!(
+        draw_site_violations("bad-draw-sites"),
+        [
+            "pigeon-crypto: src/lib.rs:9",
+            "pigeon-crypto: src/other.rs:12",
+            "pigeon-crypto: src/other.rs:13",
+            "pigeon-crypto: src/other.rs:14",
+            "pigeon-crypto: src/other.rs:5",
+            "pigeon-crypto: src/other.rs:8",
+            "pigeon-crypto: src/random.rs:13",
+            "pigeon-crypto: src/random.rs:17",
+            "pigeon-net: src/nonce_source.rs:5",
+            "pigeon-net: src/nonce_source.rs:8",
+            "pigeon-node: src/lib.rs:12",
+            "pigeon-node: src/lib.rs:7",
+            "pigeon-sdk: src/lib.rs:10",
+            "pigeon-sdk: src/lib.rs:7",
+            "pigeon-sdk: src/messenger.rs:11",
+        ]
+    );
+}
+
+#[test]
+fn the_pass_fixture_has_approved_sites_that_are_clean() {
+    assert_eq!(draw_site_violations("pass"), Vec::<String>::new());
+}
+
+#[test]
+fn every_approved_draw_site_exists_and_names_what_the_table_says() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for site in DRAW_SITES {
+        let crate_dir = root
+            .join("crates")
+            .join(site.crate_name.trim_start_matches("pigeon-"));
+        let path = crate_dir.join(site.file);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{}: {error} (stale DRAW_SITES entry)", path.display()));
+        assert!(!site.names.is_empty(), "{}: no names", site.file);
+        for name in site.names {
+            assert!(OS_GENERATOR_NAMES.contains(name), "{name}");
+            // Tokens, not text: a name in a comment or a string does not keep
+            // a stale row alive.
+            let named = tokens(&text)
+                .iter()
+                .any(|token| token.ident() == Some(name));
+            assert!(
+                named,
+                "{} does not name {name} in code: stale DRAW_SITES entry",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_real_workspace_has_no_draw_site_violation_outside_the_table() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
+    let report = check_workspace(&root, &Options::default()).expect("the guard runs");
+    let found: Vec<String> = report
+        .violations
+        .iter()
+        .filter(|violation| violation.rule == Rule::DrawSite)
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(found, Vec::<String>::new());
+}

@@ -32,6 +32,9 @@ const FIXTURES: &[&str] = &[
     "randomness-escapes",
     "cfg-test-in-macro-tree",
     "git-gateway-name",
+    "draw-site-escapes",
+    "shebang-comment",
+    "cfg-invisible-space",
     "lint-renamed-names",
     "lint-hyphenated-flags",
     "lint-inline-tables",
@@ -62,16 +65,20 @@ fn run(fixture: &str) -> Report {
         .unwrap_or_else(|error| panic!("guard could not run on {fixture}: {error}"))
 }
 
-/// The violations as `(rule, crate)` pairs and as text.
+/// The violations as `(rule, crate)` pairs and as text. The draw-site rule
+/// (PS-242) is left out except in its own test: the fixtures of the other
+/// rules name the OS generator in files that are not draw sites.
 fn summary(report: &Report) -> (Vec<(Rule, String)>, String) {
     let pairs = report
         .violations
         .iter()
+        .filter(|violation| violation.rule != Rule::DrawSite)
         .map(|violation| (violation.rule, violation.crate_name.clone()))
         .collect();
     let text = report
         .violations
         .iter()
+        .filter(|violation| violation.rule != Rule::DrawSite)
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n");
@@ -364,6 +371,89 @@ fn a_cfg_test_inside_a_macro_token_tree_does_not_hide_the_file_or_its_modules() 
     );
     let (_, text) = summary(&run("cfg-test-in-macro-tree"));
     assert!(!text.contains("leading.rs"), "{text}");
+}
+
+#[test]
+fn the_os_generator_and_getrandom_cannot_hide_behind_an_alias_a_raw_name_or_a_rename() {
+    // PS-242: `use … as` (6, 7, 8, 9), raw identifiers (12, 16), a manifest
+    // rename of getrandom (8, 20), rustix's getrandom (24) and a path through
+    // another module (28). Lines 34 and 35 (a name built by a macro) and 39 (an
+    // alias made inside the approved site) are known limits, pinned as
+    // passes; `src/nonce_source.rs` is an approved site.
+    let report = run("draw-site-escapes");
+    let mut found: Vec<usize> = report
+        .violations
+        .iter()
+        .filter(|violation| violation.rule == Rule::DrawSite)
+        .map(|violation| {
+            let place = violation.detail.split(": ").next().unwrap_or_default();
+            assert_eq!(violation.crate_name, "pigeon-node");
+            assert!(place.starts_with("src/lib.rs:"), "{violation}");
+            place["src/lib.rs:".len()..].parse().expect("a line number")
+        })
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    // The constructors that seed from the OS without naming a generator
+    // (43 to 45) are refused too.
+    assert_eq!(
+        found,
+        [6, 7, 8, 9, 12, 16, 20, 24, 28, 43, 44, 45],
+        "{:?}",
+        report.violations
+    );
+}
+
+#[test]
+fn a_shebang_that_opens_a_comment_hides_nothing_and_inner_attributes_are_not_shebangs() {
+    // PS-242 review: line 1 of `src/lib.rs` is `#!/usr/bin/env pigeon /*`.
+    // rustc strips it, so the draw (11), the generator (15) and the OS
+    // seeding (19) below it are code and must be reported. The three
+    // `attribute_*` files start with `#![cfg(test)]`, `#! [cfg(test)]` and
+    // `#!/*c*/[cfg(test)]`: inner attributes, so test-only and not reported.
+    // Two more must be reported: `nbsp_shebang.rs` (7) starts with `#!` and a
+    // no-break space, which is no whitespace for rustc, so line 1 is a
+    // shebang and the `/*` on it opens nothing; `bidi_attribute.rs` (1) starts
+    // with `#!` and a left-to-right mark, which is whitespace for rustc, so
+    // line 1 is an inner attribute followed by code.
+    let report = run("shebang-comment");
+    let mut places: Vec<String> = report
+        .violations
+        .iter()
+        .map(|violation| {
+            let place: Vec<&str> = violation.detail.splitn(3, ':').take(2).collect();
+            format!("{}: {}", violation.rule, place.join(":"))
+        })
+        .collect();
+    places.sort();
+    assert_eq!(
+        places,
+        [
+            "draw-site: src/bidi_attribute.rs:1",
+            "draw-site: src/lib.rs:15",
+            "draw-site: src/lib.rs:19",
+            "draw-site: src/nbsp_shebang.rs:7",
+            "security-random: src/lib.rs:11",
+        ],
+        "{:?}",
+        report.violations
+    );
+}
+
+#[test]
+fn an_invisible_space_inside_a_platform_cfg_does_not_hide_it() {
+    // PS-242 review r3: `#[cfg<U+200E>(unix)]` (4), `#[cfg_attr<U+200E>(windows,
+    // inline)]` (7) and `cfg<U+200E>!(unix)` (11) compile (a left-to-right
+    // mark is whitespace for rustc) and must be reported as platform cfgs.
+    assert_reports(
+        "cfg-invisible-space",
+        &[(Rule::PlatformCfg, "pigeon-node"); 3],
+        &[
+            "pigeon-node: src/lib.rs:4: platform cfg",
+            "pigeon-node: src/lib.rs:7: platform cfg",
+            "pigeon-node: src/lib.rs:11: platform cfg",
+        ],
+    );
 }
 
 #[test]

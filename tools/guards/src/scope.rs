@@ -34,6 +34,7 @@
 //! symbolic link anywhere in the crate directory is reported, not followed.
 
 use crate::cfgscan;
+use crate::drawsite;
 use crate::error::{Error, FileAction};
 use crate::lintcheck;
 use crate::metadata::{Member, array_field, string_array_field, string_field};
@@ -160,6 +161,9 @@ pub(crate) struct SourceChecks<'a> {
     /// The security-random scan of every member, `pigeon-crypto` included
     /// (PS-236): what it accepts depends on the member's `rand` series.
     pub(crate) security_random: randscan::Policy<'a>,
+    /// The names under which the member reaches the `getrandom` package
+    /// (PS-242: the draw-site scan).
+    pub(crate) getrandom_names: &'a [String],
 }
 
 /// The scan of one member.
@@ -286,6 +290,9 @@ impl CrateScan<'_> {
                 );
             }
         }
+        if !file.test_only {
+            self.draw_sites(&shown, &src);
+        }
         let found = srcscan::scan(&src);
         for name_use in found.builtin_name_uses {
             self.violation(format!(
@@ -297,6 +304,18 @@ impl CrateScan<'_> {
             self.reference(file, &shown, file_ref);
         }
         Ok(())
+    }
+
+    /// The draw-site scan of one non-test file (PS-242).
+    fn draw_sites(&mut self, shown: &str, src: &str) {
+        let allowed = rules::draw_site_names(self.member.name, &portable(shown));
+        for finding in drawsite::findings(src, allowed, self.checks.getrandom_names) {
+            self.report.push(
+                Rule::DrawSite,
+                self.member.name,
+                format!("{shown}:{}: {}", finding.line, finding.detail),
+            );
+        }
     }
 
     fn platform_cfgs(&mut self, shown: &str, src: &str) {

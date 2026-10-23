@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture (ADR 0013 section 3.3, PS-242): the OS generator named outside
+# the approved draw sites, and `getrandom` named anywhere, in every crate that
+# has a site (crypto, sdk, node) and in one that has none (net), next to the
+# approved files, which must stay clean. Test code is not scanned.
+[workspace]
+resolver = "3"
+members = ["crates/crypto", "crates/sdk", "crates/node", "crates/net"]

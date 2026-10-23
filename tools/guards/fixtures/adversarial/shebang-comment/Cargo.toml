@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-242, review): a shebang line that opens a comment
+# (`#!/usr/bin/env pigeon /*`). rustc strips the shebang, so the code below it
+# is compiled; a lexer that reads the `/*` hides the whole file from every
+# scanner. The hidden uses must be reported, while `#![cfg(test)]`, `#! [..]`
+# and `#!/*c*/[..]` stay inner attributes and make their files test-only.
+[workspace]
+resolver = "3"
+members = ["crates/node"]

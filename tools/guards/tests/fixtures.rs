@@ -27,16 +27,21 @@ fn run(fixture: &str, require_all_members: bool) -> Report {
     .unwrap_or_else(|e| panic!("guard could not run on {fixture}: {e}"))
 }
 
-/// `(rule, crate)` of every violation, and the violations as text.
+/// `(rule, crate)` of every violation, and the violations as text. The
+/// draw-site rule (PS-242) is left out: these fixtures name the OS generator
+/// in files that are not draw sites to test the other rules, and the draw
+/// sites have their own tests in `tests/draw_sites.rs`.
 fn summary(report: &Report) -> (Vec<(Rule, &str)>, String) {
     let pairs = report
         .violations
         .iter()
+        .filter(|violation| violation.rule != Rule::DrawSite)
         .map(|violation| (violation.rule, violation.crate_name.as_str()))
         .collect();
     let text = report
         .violations
         .iter()
+        .filter(|violation| violation.rule != Rule::DrawSite)
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n");
@@ -54,8 +59,9 @@ fn pass_fixture_keeps_every_rule() {
     assert_eq!(report.members.len(), 11);
     assert!(report.deps_checked >= 26, "checked {}", report.deps_checked);
     // One file per crate, plus proto's build.rs and `#[path]` module,
-    // platform's build.rs, crypto's `kdf` and platform's `clock` module.
-    assert_eq!(report.files_scanned, 16);
+    // platform's build.rs, crypto's `kdf` and platform's `clock` module, and
+    // the two approved draw sites (crypto's `random`, node's `nonce_source`).
+    assert_eq!(report.files_scanned, 18);
     // The workspace manifest and the 11 member manifests; the fixture has no
     // `justfile`, cargo config or script.
     assert_eq!(report.lint_files_checked, 12);
@@ -687,6 +693,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-security-random", "security-random"),
     fails_with("bad-security-random-nonos", "security-random"),
     fails_with("bad-security-random-crypto", "security-random"),
+    fails_with("bad-draw-sites", "draw-site"),
     fails_with("bad-platform-test-support", "platform-test-support"),
     fails_with("bad-lint-suppression", "lint-suppression"),
     passes("pass-store-sqlcipher"),

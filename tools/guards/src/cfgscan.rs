@@ -33,7 +33,9 @@
 //!
 //! Review catches these; the guard covers the direct forms.
 
-use crate::lexer::{is_ident_char, matching_paren, strip_comments, strip_comments_and_literals};
+use crate::lexer::{
+    is_ident_char, matching_paren, rustc_whitespace, strip_comments, strip_comments_and_literals,
+};
 use crate::rules::is_platform_cfg_ident;
 
 /// Built-in `cfg` keys that describe the target platform.
@@ -136,7 +138,7 @@ pub fn platform_cfgs(src: &str) -> Vec<CfgHit> {
 /// closing its predicate when that predicate names a platform key.
 fn platform_predicate_end(code: &[char], after_ident: usize, ident: &str) -> Option<usize> {
     let mut open = after_ident;
-    while open < code.len() && (code[open] == '!' || code[open].is_whitespace()) {
+    while open < code.len() && (code[open] == '!' || rustc_whitespace(code[open])) {
         open += 1;
     }
     if code.get(open) != Some(&'(') {
@@ -224,6 +226,33 @@ fn e() {}
 cfg_aliases::cfg_aliases! { web: { target_arch = \"wasm32\" } }
 ";
         assert_eq!(lines(src), vec![1, 3, 5, 6, 8, 9, 12]);
+    }
+
+    #[test]
+    fn rustc_whitespace_between_cfg_and_its_parenthesis_does_not_hide_a_shorthand_key() {
+        // PS-242 review r3: `unix` and `windows` are found only through the
+        // predicate of a `cfg`, so the space between `cfg` and `(` must be
+        // the one rustc skips (Pattern_White_Space), not Unicode White_Space:
+        // `#[cfg<U+200E>(unix)]` compiles. A character rustc does not skip is
+        // not valid Rust there and is not required to be seen.
+        for (character, pattern, name) in crate::lexer::WHITESPACE_CORPUS {
+            for key in ["unix", "windows"] {
+                let attribute = format!("#[cfg{character}({key})]\nfn f() {{}}\n");
+                let macro_call = format!("fn g() -> bool {{ cfg{character}!({key}) }}\n");
+                let not_attribute = format!("#[cfg_attr{character}({key}, inline)]\nfn h() {{}}\n");
+                for src in [attribute, not_attribute] {
+                    assert_eq!(
+                        platform_cfgs(&src).is_empty(),
+                        !*pattern,
+                        "{name} {key}: {src:?}"
+                    );
+                }
+                // `cfg!` takes the same whitespace after its `!`.
+                if *pattern {
+                    assert!(!platform_cfgs(&macro_call).is_empty(), "{name} {key}");
+                }
+            }
+        }
     }
 
     #[test]

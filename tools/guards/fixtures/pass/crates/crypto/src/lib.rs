@@ -2,3 +2,4 @@
 //! Guard fixture crate.
 
 pub mod kdf;
+mod random;

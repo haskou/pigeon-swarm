@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-242): the spellings that could hide the OS generator
+# or `getrandom` from a lexical scan (`use … as`, raw identifiers, a manifest
+# rename of getrandom, `rustix`'s own `getrandom`, a path through another
+# crate), and the two known limits pinned as passes (a name built by a macro,
+# and a type alias made inside an approved site).
+[workspace]
+resolver = "3"
+members = ["crates/node"]

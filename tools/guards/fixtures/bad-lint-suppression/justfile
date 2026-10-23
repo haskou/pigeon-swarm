@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: flags that lower the guarded lints.
+clippy:
+    cargo clippy --workspace -- -D warnings
+
+# Violation.
+lenient:
+    cargo clippy --workspace -- -A clippy::disallowed_methods

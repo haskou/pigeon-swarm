@@ -29,6 +29,12 @@ const FIXTURES: &[&str] = &[
     "macro-rules-rand-path",
     "sysrng-lookalikes",
     "cross-file-rand-alias",
+    "lint-renamed-names",
+    "lint-hyphenated-flags",
+    "lint-inline-tables",
+    "lint-split-flags",
+    "lint-macro-fragment",
+    "lint-negative-control-feature",
 ];
 
 fn adversarial_root() -> PathBuf {
@@ -309,6 +315,102 @@ fn cross_file_rand_alias_is_reported_where_it_is_made() {
     // lib.rs, alias.rs and user.rs are all read: the silence on user.rs is
     // the limitation, not a file the guard never reached.
     assert_eq!(report.files_scanned, 3, "{text}");
+}
+
+/// SL-PS098 finding 1a: the old names of the lints are aliases, and
+/// `renamed_and_removed_lints` hides the rename warning.
+#[test]
+fn old_lint_names_are_suppressions_in_source_and_in_a_manifest() {
+    assert_reports(
+        "lint-renamed-names",
+        &[(Rule::LintSuppression, "pigeon-proto"); 4],
+        &[
+            "pigeon-proto: crates/proto/Cargo.toml:13: `lints.clippy.disallowed_type` is set to `allow`",
+            "pigeon-proto: crates/proto/Cargo.toml:14: `lints.clippy.disallowed_method` is set to `allow`",
+            "pigeon-proto: src/lib.rs:5: `allow(clippy::disallowed_types)`",
+            "pigeon-proto: src/lib.rs:8: `expect(clippy::disallowed_methods)`",
+        ],
+    );
+}
+
+/// SL-PS098 finding 1b and 3: rustc reads `-` as `_` in a lint name; the
+/// `./dev` script and the dev image `Dockerfile` carry flags too.
+#[test]
+fn hyphenated_lint_names_in_flags_are_found_in_every_build_file() {
+    assert_reports(
+        "lint-hyphenated-flags",
+        &[(Rule::LintSuppression, "(workspace)"); 3],
+        &[
+            "(workspace): dev:3: `-A clippy::disallowed-methods`",
+            "(workspace): justfile:3: `-A clippy::disallowed-types`",
+            "(workspace): tools/dev/Dockerfile:3: `-A clippy::disallowed_type`",
+        ],
+    );
+}
+
+/// SL-PS098 finding 1c: inline and dotted lints tables, at every height.
+#[test]
+fn inline_and_dotted_lints_tables_are_read() {
+    assert_reports(
+        "lint-inline-tables",
+        &[
+            (Rule::LintSuppression, "(workspace)"),
+            (Rule::LintSuppression, "pigeon-crypto"),
+            (Rule::LintSuppression, "pigeon-platform"),
+            (Rule::LintSuppression, "pigeon-proto"),
+        ],
+        &[
+            "(workspace): Cargo.toml:12: `workspace.lints.clippy.disallowed_types` is set to `allow`",
+            "pigeon-crypto: crates/crypto/Cargo.toml:2: `lints.clippy.disallowed_types` is set to `allow`",
+            "pigeon-platform: crates/platform/Cargo.toml:10: `lints.clippy.disallowed_types` is set to `allow`",
+            "pigeon-proto: crates/proto/Cargo.toml:10: `lints.clippy.disallowed_methods` is set to `allow`",
+        ],
+    );
+}
+
+/// SL-PS098 finding 1d: a flag and its lint name on different lines.
+#[test]
+fn flags_split_across_lines_are_found() {
+    assert_reports(
+        "lint-split-flags",
+        &[(Rule::LintSuppression, "(workspace)"); 2],
+        &[
+            "(workspace): .cargo/config.toml:4: `-A clippy::disallowed_types`",
+            "(workspace): justfile:3: `-A clippy::disallowed_methods`",
+        ],
+    );
+}
+
+/// The heuristic: a macro that turns a lint name into an `allow` is not
+/// expanded, but the name handed to it is reported.
+#[test]
+fn a_lint_name_handed_to_a_macro_is_reported() {
+    assert_reports(
+        "lint-macro-fragment",
+        &[(Rule::LintSuppression, "pigeon-proto")],
+        &[
+            "pigeon-proto: src/lib.rs:11: `clippy::disallowed_types` is named outside a `deny`/`forbid` attribute",
+        ],
+    );
+}
+
+/// The examples behind `lint-negative-controls` must never compile by
+/// default: only the crate's own definition and `required-features` are fine.
+#[test]
+fn the_negative_control_feature_cannot_be_enabled_outside_its_test() {
+    assert_reports(
+        "lint-negative-control-feature",
+        &[
+            (Rule::LintSuppression, "(workspace)"),
+            (Rule::LintSuppression, "pigeon-crypto"),
+            (Rule::LintSuppression, "pigeon-platform"),
+        ],
+        &[
+            "(workspace): justfile:3: `lint-negative-controls` is named in a build file",
+            "pigeon-crypto: crates/crypto/Cargo.toml:14: `lint-negative-controls` is enabled or named here",
+            "pigeon-platform: crates/platform/Cargo.toml:10: `lint-negative-controls` is enabled or named here",
+        ],
+    );
 }
 
 #[test]

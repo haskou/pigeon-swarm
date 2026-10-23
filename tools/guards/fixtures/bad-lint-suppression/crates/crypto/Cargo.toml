@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-crypto"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+pigeon-proto = { path = "../proto" }
+pigeon-platform = { path = "../platform" }
+
+[lints.rust]
+# Violation: `warnings` contains every warning-level clippy lint.
+warnings = "allow"

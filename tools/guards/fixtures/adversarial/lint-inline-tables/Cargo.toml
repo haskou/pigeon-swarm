@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (SL-PS098): lints tables written as inline or dotted values, in every manifest.
+[workspace]
+resolver = "3"
+members = [
+    "crates/proto",
+    "crates/platform",
+    "crates/crypto",
+]
+
+[workspace.lints]
+clippy = { disallowed_types = "allow" }

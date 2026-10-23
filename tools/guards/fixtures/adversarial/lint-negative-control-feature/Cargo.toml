@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (SL-PS098): the negative-control feature of pigeon-crypto is enabled by default, redefined elsewhere and passed on a recipe line.
+[workspace]
+resolver = "3"
+members = [
+    "crates/proto",
+    "crates/platform",
+    "crates/crypto",
+]

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (SL-PS098): a macro turns a lint name into an `allow`; the guard does not expand macros but flags the name.
+[workspace]
+resolver = "3"
+members = [
+    "crates/proto",
+]

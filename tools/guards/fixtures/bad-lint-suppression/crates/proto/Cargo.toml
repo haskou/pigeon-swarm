@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-proto"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lints.clippy]
+# Written as its own table with a `level` key, and still a suppression.
+[lints.clippy.disallowed_types]
+level = "allow"
+priority = 1

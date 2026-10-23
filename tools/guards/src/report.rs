@@ -45,6 +45,11 @@ pub enum Rule {
     PlatformTestSupport,
     /// Unknown or missing workspace member.
     Membership,
+    /// A suppression of the `disallowed_methods` / `disallowed_types` lints
+    /// (or of a group that contains them) outside the places that may hold
+    /// one, in Rust source, a `[lints]` table or a compiler flag (ADR 0002
+    /// section 2.4, PS-098); see [`crate::lintscan`].
+    LintSuppression,
     /// A non-test Rust file over the line limit of the handbook ("Readability
     /// and maintainability"); see [`crate::filesize`].
     FileSize,
@@ -65,6 +70,7 @@ impl fmt::Display for Rule {
             Rule::SecurityRandom => "security-random",
             Rule::PlatformTestSupport => "platform-test-support",
             Rule::Membership => "membership",
+            Rule::LintSuppression => "lint-suppression",
             Rule::FileSize => "file-size",
         })
     }
@@ -112,6 +118,10 @@ pub struct Report {
     pub locked_packages_checked: usize,
     /// Distinct Rust files scanned, over all members.
     pub files_scanned: usize,
+    /// Manifests and build files read by the lint-suppression rule (the
+    /// workspace manifest, every member manifest, the `justfile`, cargo
+    /// config files and CI scripts that exist).
+    pub lint_files_checked: usize,
     /// Files whose non-test lines were counted by the file-size rule (0 when
     /// the rule did not run).
     pub files_sized: usize,

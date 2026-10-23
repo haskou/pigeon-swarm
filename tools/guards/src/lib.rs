@@ -44,6 +44,17 @@
 //!   cannot resolve, an `include*` builtin named without `!` (renamed or
 //!   re-exported), or a symbolic link (not followed); see [`scope`] for how
 //!   the module tree is followed;
+//! - [`Rule::LintSuppression`]: a suppression of the `disallowed_methods` /
+//!   `disallowed_types` clippy lints, or of a group that contains them
+//!   (`clippy::all`, `clippy::style`, `warnings`), outside the `kdf` module of
+//!   `pigeon-crypto` (the `disallowed_types` list only) and `SystemClock` of
+//!   `pigeon-platform`: `allow`,
+//!   `expect` and `warn` attributes (outer, inner, in `cfg_attr`), `[lints]`
+//!   tables of any manifest, and `-A`/`-W`/`--cap-lints` flags in the
+//!   `justfile`, cargo config, CI scripts, `./dev` and the dev `Dockerfile`;
+//!   old and hyphenated lint names count; the negative-control feature of
+//!   `pigeon-crypto` may not be enabled outside its own test (PS-098; see
+//!   [`lintscan`], [`lintconfig`] and [`lintflags`]);
 //! - [`Rule::FileSize`]: a non-test Rust file over 400 lines, counted by
 //!   `tools/refactor/loc.py` itself so the two tools cannot disagree (see
 //!   [`filesize`]; PS-111);
@@ -67,6 +78,9 @@ pub mod cfgscan;
 pub mod error;
 pub mod filesize;
 pub mod lexer;
+pub mod lintconfig;
+pub mod lintflags;
+pub mod lintscan;
 pub mod lockfile;
 pub mod randscan;
 pub mod report;
@@ -75,6 +89,7 @@ pub mod srcscan;
 pub mod testcode;
 
 mod deps;
+mod lintcheck;
 mod metadata;
 mod scope;
 mod testsupport;
@@ -82,7 +97,7 @@ mod testsupport;
 pub use error::{Error, FileAction};
 pub use report::{Options, Report, Rule, Violation};
 
-use metadata::{Member, array_field, string_field};
+use metadata::{Member, array_field};
 use serde_json::Value;
 use std::path::Path;
 
@@ -116,12 +131,14 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
     if options.require_all_members {
         check_all_members_present(&mut report);
     }
-    let workspace_root = Path::new(string_field(metadata, "workspace_root")?);
+    let workspace_root = lintcheck::workspace_root(metadata)?;
     report.locked_packages_checked =
         deps::check_local_packages(workspace_root, &members, &mut report)?;
     for member in &members {
         check_member(member, &members, &mut report)?;
     }
+    report.lint_files_checked =
+        lintcheck::check_configuration(workspace_root, &members, &mut report)?;
     report.finish();
     Ok(report)
 }

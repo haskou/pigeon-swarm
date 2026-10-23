@@ -78,6 +78,10 @@ zeroize = "1.9.1"
 # `hmac` is a direct dependency only to switch on its `zeroize` feature for
 # `hkdf`'s inner state (rule 10); `async-trait` implements libsignal's
 # `#[async_trait(?Send)]` store traits.
+# ADR 0002 section 2.2: RustCrypto `argon2`, exact version, `zeroize` only. The
+# KDF card adds the product dependency; until then `pigeon-crypto` names it
+# under the `lint-negative-controls` feature only (PS-098).
+argon2 = { version = "=0.5.3", default-features = false, features = ["zeroize"] }
 async-trait = "0.1.92"
 hkdf = "0.13.0"
 hmac = { version = "0.13.0", features = ["zeroize"] }

@@ -199,6 +199,101 @@ pub const OTHER_RAND_SERIES: (&str, &str) = ("0", "10");
 /// `signal = { package = "libsignal-protocol" }` would hide (PS-145).
 pub const CRYPTO_ALLOWED_RENAMES: &[(&str, &str)] = &[("rand09", RAND_PACKAGE)];
 
+/// The clippy lints that carry the crate-local `disallowed-methods` and
+/// `disallowed-types` lists (PS-098, ADR 0002 section 2.4): suppressing one
+/// silences every entry of the list at once.
+pub const GUARDED_LINTS: &[&str] = &["disallowed_methods", "disallowed_types"];
+
+/// Old names of the [`GUARDED_LINTS`] that rustc still accepts as aliases
+/// (`(old, current)`): `#[allow(clippy::disallowed_type)]` silences the
+/// current lint, and `#[allow(renamed_and_removed_lints)]` hides the rename
+/// warning. They count as the lint they stand for.
+pub const RENAMED_GUARDED_LINTS: &[(&str, &str)] = &[
+    ("disallowed_method", "disallowed_methods"),
+    ("disallowed_type", "disallowed_types"),
+];
+
+/// The guarded lint that `name` stands for: the lint itself, or one of its
+/// old names ([`RENAMED_GUARDED_LINTS`]). A `-` counts as `_`, because
+/// rustc accepts `-A clippy::disallowed-types` on the command line.
+#[must_use]
+pub fn guarded_lint(name: &str) -> Option<&'static str> {
+    let name = name.replace('-', "_");
+    GUARDED_LINTS
+        .iter()
+        .copied()
+        .find(|lint| *lint == name)
+        .or_else(|| {
+            RENAMED_GUARDED_LINTS
+                .iter()
+                .find(|(old, _)| *old == name)
+                .map(|(_, current)| *current)
+        })
+}
+
+/// Whether `name` is one of [`GUARDED_CLIPPY_GROUPS`] (with `-` read as `_`).
+#[must_use]
+pub fn is_guarded_group(name: &str) -> bool {
+    let name = name.replace('-', "_");
+    GUARDED_CLIPPY_GROUPS.contains(&name.as_str())
+}
+
+/// The cargo feature of `pigeon-crypto` that compiles the negative-control
+/// examples of its `clippy.toml`. They must not compile, so no manifest,
+/// script or config outside the crate's own definition may enable it
+/// (PS-098); only `tests/clippy_disallowed.rs` does, on the command line.
+pub const NEGATIVE_CONTROL_FEATURE: &str = "lint-negative-controls";
+
+/// Clippy lint groups that contain a [`GUARDED_LINTS`] lint (both are in
+/// `clippy::style`, and `clippy::all` contains `style`). Suppressing a group
+/// is refused everywhere: no module has a reason to silence them all.
+pub const GUARDED_CLIPPY_GROUPS: &[&str] = &["all", "style"];
+
+/// The rustc group `warnings`, which contains every clippy warning-level lint.
+pub const WARNINGS_GROUP: &str = "warnings";
+
+/// Attributes that lower a lint below `deny`: `allow`, `expect` (an
+/// unfulfilled `expect` fails, but a fulfilled one suppresses just as `allow`
+/// does) and `warn` (which turns the `-D` of a command line into a warning
+/// for the item).
+pub const SUPPRESSING_ATTRIBUTES: &[&str] = &["allow", "expect", "warn"];
+
+/// Where a [`GUARDED_LINTS`] lint may be suppressed: `(crate, path, lint)`.
+/// The path is relative to the crate directory and names a file, or a
+/// directory (every file below it).
+///
+/// - the `kdf` module of `pigeon-crypto` is the one place that builds the
+///   Argon2 hasher (`disallowed_types`); the forbidden *methods* (the
+///   one-shot API, `fill_memory`, the PHC-string API) stay forbidden there
+///   too: ADR 0002 section 2.4 step 4 allocates the matrix with
+///   `hash_password_into_with_memory` and its own wiped buffer;
+/// - `SystemClock` of `pigeon-platform` is the single `SystemTime::now` call
+///   site (ADR 0004 section 4); its `#[expect]` is also the negative control
+///   of that crate's `clippy.toml`.
+///
+/// A new row needs a technical-director review.
+pub const SUPPRESSION_EXCEPTIONS: &[(&str, &str, &str)] = &[
+    ("pigeon-crypto", "src/kdf.rs", "disallowed_types"),
+    ("pigeon-crypto", "src/kdf", "disallowed_types"),
+    ("pigeon-platform", "src/clock.rs", "disallowed_methods"),
+];
+
+/// Whether `lint` may be suppressed in `relative_path` of `crate_name`
+/// according to [`SUPPRESSION_EXCEPTIONS`]. `relative_path` uses `/`.
+#[must_use]
+pub fn suppression_allowed(crate_name: &str, relative_path: &str, lint: &str) -> bool {
+    SUPPRESSION_EXCEPTIONS
+        .iter()
+        .any(|(allowed_crate, allowed_path, allowed_lint)| {
+            *allowed_crate == crate_name
+                && *allowed_lint == lint
+                && (relative_path == *allowed_path
+                    || relative_path
+                        .strip_prefix(allowed_path)
+                        .is_some_and(|rest| rest.starts_with('/')))
+        })
+}
+
 /// `rand` items that are or build a `ThreadRng`, named anywhere outside
 /// [`CRYPTO_CRATE`] (ADR 0001 rule 9: `ThreadRng` panics when an OS reseed
 /// fails and is not reseeded after fork). `thread_rng` is the pre-0.9 name
@@ -334,7 +429,8 @@ pub fn is_known_crate(name: &str) -> bool {
 mod tests {
     use super::{
         ALLOWED_EDGES, CRYPTO_CRATE, CRYPTO_RAND_SERIES, OTHER_RAND_SERIES, PLATFORM_CRATE,
-        allowed_deps, is_crypto_package, is_platform_cfg_ident, requirement_stays_in_series,
+        allowed_deps, guarded_lint, is_crypto_package, is_guarded_group, is_platform_cfg_ident,
+        requirement_stays_in_series, suppression_allowed,
     };
     use std::collections::BTreeSet;
 
@@ -566,5 +662,97 @@ mod tests {
         for ident in ["test", "feature", "debug_assertions", "not", "any", "all"] {
             assert!(!is_platform_cfg_ident(ident));
         }
+    }
+
+    #[test]
+    fn the_kdf_module_of_crypto_may_suppress_the_types_list_only() {
+        for path in ["src/kdf.rs", "src/kdf/mod.rs", "src/kdf/memory/wipe.rs"] {
+            assert!(
+                suppression_allowed("pigeon-crypto", path, "disallowed_types"),
+                "{path}"
+            );
+            assert!(
+                !suppression_allowed("pigeon-crypto", path, "disallowed_methods"),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn old_and_hyphenated_lint_names_stand_for_the_lint() {
+        for (written, lint) in [
+            ("disallowed_types", Some("disallowed_types")),
+            ("disallowed_type", Some("disallowed_types")),
+            ("disallowed-types", Some("disallowed_types")),
+            ("disallowed-type", Some("disallowed_types")),
+            ("disallowed_methods", Some("disallowed_methods")),
+            ("disallowed_method", Some("disallowed_methods")),
+            ("disallowed-methods", Some("disallowed_methods")),
+            ("disallowed_names", None),
+            ("disallowed_typess", None),
+            ("", None),
+        ] {
+            assert_eq!(guarded_lint(written), lint, "{written}");
+        }
+        assert!(is_guarded_group("all") && is_guarded_group("style"));
+        assert!(!is_guarded_group("pedantic"));
+    }
+
+    #[test]
+    fn nothing_else_of_crypto_may_suppress() {
+        for path in [
+            "src/lib.rs",
+            "src/kdfx.rs",
+            "src/kdf_helpers.rs",
+            "src/other/kdf.rs",
+            "src/seed.rs",
+            "tests/kdf.rs",
+            "examples/forbidden_calls.rs",
+            "kdf.rs",
+            "src",
+        ] {
+            assert!(
+                !suppression_allowed("pigeon-crypto", path, "disallowed_types"),
+                "{path}"
+            );
+            assert!(
+                !suppression_allowed("pigeon-crypto", path, "disallowed_methods"),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_exceptions_belong_to_their_crate_and_their_lint() {
+        assert!(suppression_allowed(
+            "pigeon-platform",
+            "src/clock.rs",
+            "disallowed_methods"
+        ));
+        assert!(!suppression_allowed(
+            "pigeon-platform",
+            "src/clock.rs",
+            "disallowed_types"
+        ));
+        assert!(!suppression_allowed(
+            "pigeon-platform",
+            "src/lib.rs",
+            "disallowed_methods"
+        ));
+        assert!(!suppression_allowed(
+            "pigeon-node",
+            "src/kdf.rs",
+            "disallowed_types"
+        ));
+        assert!(!suppression_allowed(
+            "pigeon-crypto",
+            "src/clock.rs",
+            "disallowed_methods"
+        ));
+        assert!(!suppression_allowed(
+            "pigeon-crypto",
+            "src/kdf.rs",
+            "clippy::all"
+        ));
     }
 }

@@ -1,20 +1,52 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Clippy configuration of `pigeon-crypto` (PS-014; ADR 0002 section 2.4 adds its
-# Argon2 entries here in the KDF card).
+# Clippy configuration of `pigeon-crypto` (PS-014, PS-098).
 #
 # It sits in the crate, not at the workspace root, because it applies to this
 # crate only: `pigeon-node` reads the system clock on purpose (status.rs), and
-# the paths below must resolve in every crate that sees the file.
+# the paths below must resolve in every crate that sees the file. Clippy reads
+# the nearest file only, so the two `allow-*-in-tests` keys at the end repeat
+# the root file.
 #
+# Every entry has a negative control in `examples/` (feature
+# `lint-negative-controls`), run by `tests/clippy_disallowed.rs`: it fails if an
+# entry stops firing and if an entry has no control. The `argon2` entries keep
+# `allow-invalid` until the KDF card makes `argon2` a normal dependency: while
+# the crate does not link it, clippy cannot resolve the paths and would warn.
+# That card removes the key, so a misspelled path becomes a CI failure.
+
 # `std::time::SystemTime::now` panics on `wasm32-unknown-unknown`, and
 # libsignal's `KyberPreKeyRecord::generate` calls it internally. This crate
 # takes the time from an injected `Clock` (`clock.rs`) and builds Kyber prekeys
-# with `KyberPreKeyRecord::new`. `tests/clippy_disallowed.rs` proves both
-# entries fire (negative control `examples/forbidden_calls.rs`).
+# with `KyberPreKeyRecord::new` (spike S1, PS-014).
+#
+# The five `argon2` and `password_hash` methods are the entry points that
+# allocate the memory matrix themselves, unwiped, or handle it outside the
+# wiped buffer. They are forbidden everywhere in product code, the `kdf` module
+# included: it calls `hash_password_into_with_memory` with its own zeroized
+# buffer (ADR 0002 section 2.4, tested content of `spikes/s2-argon/clippy.toml`).
 disallowed-methods = [
   { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; take the time from an injected `Clock` (spike S1)" },
   { path = "libsignal_protocol::KyberPreKeyRecord::generate", reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; use KyberPreKeyRecord::new with a Clock timestamp (spike S1)" },
+  { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use kdf::pw_key (ADR 0002)", allow-invalid = true },
+  { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by kdf::pw_key through hash_password_into_with_memory (ADR 0002 section 2.4)", allow-invalid = true },
+  { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)", allow-invalid = true },
+  { path = "password_hash::PasswordHasher::hash_password_customized", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)", allow-invalid = true },
+  { path = "password_hash::PasswordVerifier::verify_password", reason = "blanket impl over PasswordHasher: re-derives with an unwiped matrix and parses an untrusted PHC string; use kdf::pw_key (ADR 0002)", allow-invalid = true },
 ]
+
+# `Argon2::default()` and `Params::default()` are trait-impl methods that clippy
+# cannot name by path ("does not refer to a reachable function", proven by the
+# spike), so the types are forbidden outside the `kdf` module, which carries the
+# only `#[allow(clippy::disallowed_types)]`; no module may suppress the methods
+# (the architecture guard enforces both, `tools/guards`, rule `lint-suppression`). This also covers
+# `ParamsBuilder::new().build()` and any other way to get a hasher with silent
+# parameters.
+disallowed-types = [
+  { path = "argon2::Argon2", reason = "construct Argon2 only inside kdf::pw_key from the validated header; Argon2::default() is 19 MiB, t=2, p=1 (ADR 0002)", allow-invalid = true },
+  { path = "argon2::Params", reason = "construct Params only inside kdf::pw_key from the validated header; Params::default() is 19 MiB, t=2, p=1 (ADR 0002)", allow-invalid = true },
+  { path = "argon2::ParamsBuilder", reason = "its build() falls back to library defaults; use kdf::pw_key (ADR 0002)", allow-invalid = true },
+]
+
 # Test code may unwrap and expect (PS-111); this file shadows the root
 # `clippy.toml`, so the two keys are repeated here.
 allow-unwrap-in-tests = true

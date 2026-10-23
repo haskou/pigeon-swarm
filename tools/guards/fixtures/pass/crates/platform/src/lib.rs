@@ -6,3 +6,5 @@ pub fn unix_only() {}
 
 #[cfg(windows)]
 pub fn windows_only() {}
+
+pub mod clock;

@@ -12,17 +12,31 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Compiles `examples/forbidden_calls.rs`, the negative control of the clippy
-# `disallowed-methods` list in `clippy.toml`. It must NOT build clean, so it is
-# off by default and only `tests/clippy_disallowed.rs` turns it on (it runs
-# clippy with this feature and expects exactly the two disallowed-method errors).
-lint-negative-controls = []
+# Compiles the examples in `examples/`, the negative controls of the clippy
+# `disallowed-methods` and `disallowed-types` lists in `clippy.toml` (PS-098).
+# They must NOT build clean, so the feature is off by default and only
+# `tests/clippy_disallowed.rs` turns it on: it runs clippy with this feature and
+# expects exactly one error per `clippy.toml` entry. It also pulls in `argon2`,
+# so the paths of the Argon2 entries resolve.
+lint-negative-controls = ["dep:argon2"]
 
 [[example]]
 name = "forbidden_calls"
 required-features = ["lint-negative-controls"]
 
+[[example]]
+name = "forbidden_argon2_calls"
+required-features = ["lint-negative-controls"]
+
+[[example]]
+name = "forbidden_argon2_types"
+required-features = ["lint-negative-controls"]
+
 [dependencies]
+# Optional: only the negative controls of `clippy.toml` name it, so that its paths
+# resolve (PS-098). `alloc` and `simple` expose the one-shot and PHC entry points
+# that libsignal's feature unification puts back into the product graph (ADR 0002 2.4).
+argon2 = { workspace = true, features = ["alloc", "simple"], optional = true }
 async-trait = { workspace = true }
 hkdf = { workspace = true }
 # Only here to switch on `zeroize` for the HMAC state inside `hkdf` (ADR 0001

@@ -35,6 +35,7 @@
 
 use crate::cfgscan;
 use crate::error::{Error, FileAction};
+use crate::lintcheck;
 use crate::metadata::{Member, array_field, string_array_field, string_field};
 use crate::randscan;
 use crate::report::{Report, Rule};
@@ -42,6 +43,11 @@ use crate::rules;
 use crate::srcscan::{self, FileRef, RefKind, RefTarget, ScopeSegment, SegmentDirectory};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
+
+/// `shown` (a path relative to the crate directory) with `/` separators.
+fn portable(shown: &str) -> String {
+    shown.replace(std::path::MAIN_SEPARATOR, "/")
+}
 
 /// Removes `.` and `..` components without touching the file system.
 fn normalize(path: &Path) -> PathBuf {
@@ -265,8 +271,11 @@ impl CrateScan<'_> {
         let src = std::fs::read_to_string(&file.path)
             .map_err(|source| Error::io(FileAction::Read, &file.path, source))?;
         let shown = self.shown(&file.path);
-        if self.scanned.insert(file.path.clone()) && self.checks.platform_cfg {
-            self.platform_cfgs(&shown, &src);
+        if self.scanned.insert(file.path.clone()) {
+            lintcheck::check_source(self.member.name, &portable(&shown), &src, self.report);
+            if self.checks.platform_cfg {
+                self.platform_cfgs(&shown, &src);
+            }
         }
         if let Some(rand_names) = self.checks.security_random
             && !file.test_only

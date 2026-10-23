@@ -94,6 +94,7 @@ fn workspace(root: &Path, packages: &[Value]) -> Value {
         })
         .collect();
     write_lock(root, &locked);
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
     let ids: Vec<Value> = packages
         .iter()
         .map(|package| package["id"].clone())

@@ -53,9 +53,12 @@ fn pass_fixture_keeps_every_rule() {
     );
     assert_eq!(report.members.len(), 11);
     assert!(report.deps_checked >= 26, "checked {}", report.deps_checked);
-    // One file per crate, plus proto's build.rs and `#[path]` module and
-    // platform's build.rs.
-    assert_eq!(report.files_scanned, 14);
+    // One file per crate, plus proto's build.rs and `#[path]` module,
+    // platform's build.rs, crypto's `kdf` and platform's `clock` module.
+    assert_eq!(report.files_scanned, 16);
+    // The workspace manifest and the 11 member manifests; the fixture has no
+    // `justfile`, cargo config or script.
+    assert_eq!(report.lint_files_checked, 12);
 }
 
 #[test]
@@ -415,6 +418,65 @@ fn non_os_and_seeded_generators_outside_crypto_fail_and_os_forms_pass() {
     assert!(!text.contains("] pigeon-crypto:"), "{text}");
 }
 
+#[test]
+fn lint_suppression_outside_the_allowed_places_fails() {
+    let report = run("bad-lint-suppression", false);
+    let (pairs, text) = summary(&report);
+    let expected: Vec<(Rule, &str)> = [
+        ("(workspace)", 3),
+        ("pigeon-crypto", 12),
+        ("pigeon-platform", 2),
+        ("pigeon-proto", 1),
+    ]
+    .iter()
+    .flat_map(|(crate_name, count)| {
+        std::iter::repeat_n((Rule::LintSuppression, *crate_name), *count)
+    })
+    .collect();
+    assert_eq!(pairs, expected, "{text}");
+    for needle in [
+        // Manifests: a group in the workspace table, `warnings` in a crate
+        // table, a `level = "allow"` sub-table.
+        "(workspace): Cargo.toml:16: `workspace.lints.clippy.style` is set to `allow`",
+        "pigeon-crypto: crates/crypto/Cargo.toml:15: `lints.rust.warnings` is set to `allow`",
+        "pigeon-proto: crates/proto/Cargo.toml:11: `lints.clippy.disallowed_types` is set to `allow`",
+        // Flags in the justfile and in a CI script.
+        "(workspace): justfile:8: `-A clippy::disallowed_methods`",
+        "(workspace): tools/dev/ci.sh:4: `-A warnings`",
+        // The kdf module: a group is refused even there, and so are the
+        // methods (it may suppress `disallowed_types` only).
+        "pigeon-crypto: src/kdf.rs:13: `allow(clippy::all)`",
+        "pigeon-crypto: src/kdf.rs:9: `expect(clippy::disallowed_methods)`",
+        // Outside kdf: the inner attribute and every form.
+        "pigeon-crypto: src/lib.rs:4: `allow(clippy::disallowed_types)`",
+        "pigeon-crypto: src/outside.rs:5: `allow(clippy::disallowed_types)`",
+        "pigeon-crypto: src/outside.rs:9: `expect(clippy::disallowed_methods)`",
+        "pigeon-crypto: src/outside.rs:13: `warn(clippy::disallowed_types)`",
+        "pigeon-crypto: src/outside.rs:17: `allow(clippy::disallowed_types)`",
+        "pigeon-crypto: src/outside.rs:21: `allow(clippy::disallowed_methods)`",
+        "pigeon-crypto: src/outside.rs:25: `allow(clippy::style)`",
+        "pigeon-crypto: src/outside.rs:26: `allow(warnings)`",
+        "pigeon-crypto: src/outside.rs:32: `allow(clippy::disallowed_types)`",
+        // pigeon-platform may expect `disallowed_methods` in clock.rs only.
+        "pigeon-platform: src/clock.rs:11: `allow(clippy::disallowed_types)`",
+        "pigeon-platform: src/lib.rs:7: `allow(clippy::disallowed_methods)`",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // Must-pass lines: the exceptions of kdf.rs and clock.rs, and a `deny`
+    // of a guarded lint in a lints table (workspace and crate).
+    for allowed in [
+        "src/kdf.rs:5:",
+        "src/clock.rs:5:",
+        "pigeon-platform: crates/platform/Cargo.toml",
+        "disallowed_methods` is set",
+    ] {
+        assert!(!text.contains(allowed), "`{allowed}` reported:\n{text}");
+    }
+    // The workspace manifest, three member manifests, the justfile and one script.
+    assert_eq!(report.lint_files_checked, 6, "{text}");
+}
+
 /// What the `pigeon-guards` binary must do on one fixture workspace.
 struct BinaryExpectation {
     /// Directory name under `fixtures/`.
@@ -462,6 +524,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-security-random", "security-random"),
     fails_with("bad-security-random-nonos", "security-random"),
     fails_with("bad-platform-test-support", "platform-test-support"),
+    fails_with("bad-lint-suppression", "lint-suppression"),
 ];
 
 /// Directories of `fixtures/` that are not workspaces themselves but hold

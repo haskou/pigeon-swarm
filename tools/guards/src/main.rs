@@ -49,11 +49,12 @@ fn main() -> ExitCode {
         }
         Ok(report) if report.violations.is_empty() => {
             println!(
-                "guards: OK — {} members, {} direct dependencies, {} locked packages, {} Rust source files checked, {} files sized (spec §2.2, ADR 0001 rule 9, handbook file size)",
+                "guards: OK — {} members, {} direct dependencies, {} locked packages, {} Rust source files checked, {} manifests and build files checked for lint suppression, {} files sized (spec §2.2, ADR 0001 rule 9, ADR 0002 section 2.4, handbook file size)",
                 report.members.len(),
                 report.deps_checked,
                 report.locked_packages_checked,
                 report.files_scanned,
+                report.lint_files_checked,
                 report.files_sized
             );
             ExitCode::SUCCESS
@@ -63,7 +64,7 @@ fn main() -> ExitCode {
                 eprintln!("guards: {violation}");
             }
             eprintln!(
-                "guards: FAIL — {} violation(s) of spec §2.2, ADR 0001 rule 9 or the file-size limit in {}",
+                "guards: FAIL — {} violation(s) of spec §2.2, ADR 0001 rule 9, ADR 0002 section 2.4 or the file-size limit in {}",
                 report.violations.len(),
                 manifest.display()
             );

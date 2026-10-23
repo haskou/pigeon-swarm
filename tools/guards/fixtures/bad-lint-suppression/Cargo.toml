@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: every way to silence the disallowed-methods/types lints that
+# the lint-suppression rule must refuse (PS-098). One violation per marked line.
+[workspace]
+resolver = "3"
+members = [
+    "crates/proto",
+    "crates/platform",
+    "crates/crypto",
+]
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+# A group that contains both lints.
+style = "allow"
+# Allowed: a `deny` keeps the lint an error.
+disallowed_methods = "deny"

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Hand-written guard fixture lock (the guard reads only name, version, source).
+version = 4
+
+[[package]]
+name = "pigeon-crypto"
+version = "0.0.0"
+
+[[package]]
+name = "pigeon-platform"
+version = "0.0.0"
+
+[[package]]
+name = "pigeon-proto"
+version = "0.0.0"

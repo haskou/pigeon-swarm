@@ -207,6 +207,12 @@ crate = "rand@=0.9.5"
 [[bans.skip]]
 crate = "rand_core@=0.9.5"
 
+# rand_core 0.6.4: pulled by password-hash 0.5.0 (argon2 0.5.3, which the
+# negative controls of crates/crypto/clippy.toml name; PS-098, and later the
+# password KDF of ADR 0002). (0.10.1 stays unskipped.)
+[[bans.skip]]
+crate = "rand_core@=0.6.4"
+
 # getrandom 0.2.17: pulled by ring 0.17.14. (0.4.3 stays unskipped.)
 [[bans.skip]]
 crate = "getrandom@=0.2.17"

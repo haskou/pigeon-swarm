@@ -4,8 +4,8 @@
 - Status: **Accepted** (2026-10-23, card PS-018 Done) (spike S7 verdict PASS WITH CONDITIONS and the user decisions of 2026-10-23; card
   PS-018). It applies the S7 fail path of ADR 0003 §3.6 and §5 to private networks (section 2.4) and so amends
   ADR 0003. The private-network performance shortfall of section 3 is a known gap, not a pass.
-  **Everything here about QUIC being on in a private network is pending user sign-off (ADR 0003 §6 q1)**, and the
-  default "off" is interim, to be confirmed by the user (2.4).
+  The user signed off on 2026-10-23 (card PS-196, ADR 0003 §6): QUIC on a private network is optional per
+  network, off by default, and turning it on shows a warning of what it reveals; the default "off" is confirmed (2.4).
 - Date: 2026-10-23
 - Author: TD-PS018 (technical-director), from the S7 report of PE-PS007 · Reviewer: code-reviewer (card PS-018);
   security-lead reviews the flood-protection items (2.5, follow-ups)
@@ -77,7 +77,7 @@ The winner is **our own block protocol on a libp2p stream** (the first candidate
 |---|---|---|
 | Public | QUIC | libp2p-quic with the vendored patch (2.5) |
 | Private, default | TCP + `pnet` + Noise + Yamux | ADR 0003 §3.6: QUIC off |
-| Private, QUIC on by the network's policy | QUIC behind the membership gate; TCP+pnet kept | **Pending user sign-off (ADR 0003 §6 q1).** Opt-in per network; the privacy cost is ADR 0003 §2 option 2. Not available until the user accepts it |
+| Private, QUIC on by the network's policy | QUIC behind the membership gate; TCP+pnet kept | Opt-in per network, accepted by the user on 2026-10-23 (ADR 0003 §6 q1). Turning it on shows a warning of the privacy cost, which is ADR 0003 §2 option 2 (spec §4.6) |
 | Client to gateway node | QUIC (native); WebRTC-direct (browser) | ADR 0003 §3.7, ADR 0005 |
 
 ### 2.3 Candidates not adopted
@@ -94,15 +94,17 @@ The winner is **our own block protocol on a libp2p stream** (the first candidate
 ADR 0003 §3.6 says the default of "QUIC on the network" becomes **on** only if TCP+pnet misses the S7 thresholds
 **and** the cost of rejecting non-members on QUIC is bounded; if TCP+pnet misses and that cost is not bounded, the
 S7 fail path applies. S7: TCP+pnet misses the loss threshold (1.1x) and M4 is not bounded on libp2p-quic 0.14.0
-as released. Therefore **the default stays QUIC off** (interim: the outcome of the decision rule and the only value consistent with ADR 0003 §6 q1 being open; to be confirmed by the user), and the private-network data-plane design is revised as
+as released. Therefore **the default stays QUIC off** (the outcome of the decision rule; confirmed by the user on 2026-10-23, ADR 0003 §6 q2), and the private-network data-plane design is revised as
 follows. The choice of winner does not change.
 
 1. Allow several TCP+pnet connections per peer for bulk data. This is expected to multiply throughput under loss
    by the number of connections (iperf3 with 4 streams gives 15.1 Mbit/s against 3.2) but is **not measured**:
    card PS-185 measures it.
-2. Enable QUIC per network by policy, as ADR 0003 §3.6 already allows (pending user sign-off, ADR 0003 §6 q1).
+2. Enable QUIC per network by policy, as ADR 0003 §3.6 already allows (accepted by the user on 2026-10-23, ADR 0003 §6 q1).
+   The switch is **not offered in the UI, CLI or SDK until PS-182 and PS-190 are Done** (2.5 b and f; E1 alone is
+   not enough; Retry is not a precondition until PS-183 closes), see spec §4.6.
 3. Revisit the default after the upstream pull request and the Retry defect (PS-182, PS-183), through a new
-   decision-log entry. Until then the default is off: ADR 0003 §6 questions 2 and 3 are **not answered**; "off" is the interim default, to be confirmed by the user.
+   decision-log entry. Until then the default is off: the user confirmed it on 2026-10-23, together with ADR 0003 §6 question 3 (M0 gate decision 2; card PS-196).
 
 ### 2.5 Required work, in order (the conditions of the S7 verdict)
 
@@ -212,3 +214,5 @@ rebuild of one crate: 15 to 60 s. The raw results of the report are in `spikes/s
 |---|---|---|
 | 2026-10-23 | PS-018 | ADR written; status Accepted. Records the S7 user decisions of 2026-10-23 and applies ADR 0003's fail path to private networks |
 | 2026-10-23 | PS-018 (rework) | Pending-sign-off marker (ADR 0003 §6 q1) in the status and in 2.2; questions 2 and 3 no longer called answered (2.4); condition 2.5 f mapped to PS-190 |
+| 2026-10-23 | PS-196 | User sign-off of ADR 0003 §6 recorded: pending and interim wording replaced in the status, 2.2 and 2.4 |
+| 2026-10-23 | PS-196 (rework) | 2.4 item 2: the QUIC switch waits for PS-182 and PS-190; question 3 recorded as confirmed by the user |

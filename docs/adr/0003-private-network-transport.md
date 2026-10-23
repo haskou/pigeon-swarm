@@ -1,20 +1,18 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0003 — Private network transport: pnet only on TCP, one port per network, browser
 
-- Status: **Proposed — requires user sign-off** (it changes the privacy property of private networks
-  promised in spec §4.2). Becomes Accepted when the user signs off and card PS-073 is Done. [R2, superseded by
-  r4] The r2 rule that the decision-log entry (Appendix A.1, spec §1 "Decisions") is applied together with the
-  acceptance, not before, no longer holds: r4 applied Appendix A to the spec on 2026-10-23, with the pending
-  marker below in every place that reads as decided.
-  [R4, PS-018, 2026-10-23] Spike S7 produced the inputs for questions 2 and 3 of section 6 (section 3.6 and section
-  5 below): the default of "QUIC on the network" is, for now, **off** (interim default, the outcome of the §3.6
-  decision rule and the only value consistent with question 1 being open; **to be confirmed by the user**), and
-  the S7 fail path applies to private networks (ADR 0009 §2.4). Appendix A was applied to the spec with that
-  default and the deviations listed in the r4 row of section 10. **The status stays Proposed: question 1 of
-  section 6 (the user's sign-off on the privacy trade-off of turning QUIC on) is still open and goes on the M0
-  gate agenda for the user. Everything that depends on QUIC being on for a private network is pending user
-  sign-off (ADR 0003 §6 q1).**
-- Date: 2026-10-22 (r1), 2026-10-22 (r2, after security-lead review SL-PS073; changes in section 10), 2026-10-23 (r4, S7 outcome)
+- Status: **Accepted** (2026-10-23, card PS-196). The user signed off on 2026-10-23 (user decision, given in chat
+  to the producer): QUIC is optional on private networks, off by default and with a warning; the default "off" is
+  confirmed. Answers to section 6: q1 accepted; q2 default off, confirmed; q3 confirmed by the user with q2 (M0 gate decision 2): TCP with `pnet` was held to the full thresholds and misses the loss threshold (1.1×).
+  Turning QUIC on shows a clear warning of what it reveals (section 4, spec §4.6), and the switch is not offered in the
+  UI, CLI or SDK until PS-182 and PS-190 are Done (section 3.6).
+  History of the open status: it was Proposed because it changes the privacy property of private networks promised
+  in spec §4.2. [R2, superseded by r4] The rule that the decision-log entry (Appendix A.1, spec §1 "Decisions") is
+  applied together with the acceptance no longer holds: r4 applied Appendix A to the spec on 2026-10-23.
+  [R4, PS-018, 2026-10-23] Spike S7 produced the inputs for questions 2 and 3 (section 3.6 and section 5): the
+  default is **off** (the outcome of the §3.6 decision rule) and the S7 fail path applies to private networks
+  (ADR 0009 §2.4). [R5, PS-196] The user's sign-off closes question 1 and confirms that default.
+- Date: 2026-10-22 (r1), 2026-10-22 (r2, after security-lead review SL-PS073; changes in section 10), 2026-10-23 (r4, S7 outcome), 2026-10-23 (r5, user sign-off)
 - Author: TD-PS073, TD-PS073-r2 (technical-director) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §1, §4.2, §4.3, §4.3.1, §4.6, §4.8, §7.3, §8 (S3, S7), §9
 - Inputs: spike S3 report, libp2p multi-network (studio-internal; spike S3, card PS-003, verified by TD and QA)
@@ -319,7 +317,10 @@ network opts in.
 ### 3.6 Per-network policy switch and its default [R2: rewritten]
 
 Add to the governance policy (§4.6) a setting **"QUIC on the network"** (on / off), changed like any other
-policy change. Off = option 1 for that network. **The default is a user decision** (no spec value exists).
+policy change. Off = option 1 for that network. **The default is a user decision** (no spec value existed). [R5] **User decision, 2026-10-23: off.** [R5] The switch is not offered in the UI, CLI or SDK until PS-182
+(vendored libp2p-quic patch with `max_incoming`, `max_pending_incoming` and the Retry hook) and PS-190 (rule E1
+on Initials only, with controls, and the cap sweep) are Done; E1 alone is not enough, and Retry is not a
+precondition until PS-183 closes (spec §4.6).
 
 | | Technical-director (r1) | Security-lead (SL-PS073) |
 |---|---|---|
@@ -340,7 +341,7 @@ design). A network can turn QUIC on at any time by policy and accepts the leaks 
 the loss threshold (1.1x the single-TCP-stream baseline against 2x; 99.8% of a 1 Gbit LAN passes) and M4 is **not
 bounded** on libp2p-quic 0.14.0 as released (spoofed Initials at 10 000 per second cut a running transfer to 267
 to 815 Mbit/s; with Retry the transfer holds up to 40 000 per second but members' connects fail 6 of 36, cause
-unknown). So the interim default stays **off** (to be confirmed by the user, section 6) and the S7 fail path applies to private networks: several TCP+pnet
+unknown). So the default stays **off** (confirmed by the user on 2026-10-23, section 6) and the S7 fail path applies to private networks: several TCP+pnet
 connections per peer (card PS-185), QUIC per network by policy, and a new look at the default after the
 upstream pull request and the Retry defect (cards PS-182, PS-183). The default can become **on** only through a new
 decision-log entry.
@@ -375,10 +376,12 @@ Positive:
 - No fork of libp2p; the gate uses public libp2p API (F8). [R2] One upstream PR (3.3.1, E2).
 
 Negative / accepted:
-- **Privacy change (requires user sign-off), only for networks with QUIC on:** an outsider learns the
+- **Privacy change (accepted by the user on 2026-10-23), only for networks with QUIC on:** an outsider learns the
   node's stable per-network PeerId and that it runs libp2p, though not which network; the TCP+UDP port
   pair marks it as a Pigeon private node; [R2] whoever controls an address listed for a member learns the
-  dialer's PeerId (F11). §4.2 and §4.8 must say so.
+  dialer's PeerId (F11). §4.2 and §4.8 must say so. [R5] Turning QUIC on shows a clear warning of exactly these
+  three leaks (stable per-network PeerId, port-pair fingerprint, dialer PeerId at a hijacked address); spec §4.6 holds
+  the requirement for the network-settings and governance cards.
 - [R2] With QUIC on, unauthenticated parties, including spoofed sources, can make the node do TLS
   handshakes; only host limits bound it until the upstream PR lands (3.3.1).
 - [R2] With QUIC off, a node that misses a PSK rotation needs an out-of-band path or re-admission (3.4).
@@ -433,13 +436,16 @@ Questions for the user (through the producer):
 3. [R2] Must TCP+pnet meet the full S7 thresholds (security-lead and TD recommendation: yes, it is the
    default path), or only be reported?
 
-[R4] State after S7 and PS-018, on the M0 gate agenda for the user:
-- Question 1 is **open** (no user answer is recorded): pending user sign-off.
-- Question 2: interim default off (outcome of the §3.6 decision rule, the only value consistent with q1 open), to be
-  confirmed by the user. Not answered.
-- Question 3: S7 applied the full thresholds to TCP+pnet, as recommended, and it misses the loss threshold, which is
-  why the fail path applies; interim default off (outcome of the §3.6 decision rule, the only value consistent
-  with q1 open), to be confirmed by the user. Not answered.
+[R5] **User decision, 2026-10-23 (card PS-196)**, given in chat to the producer (in Spanish; this repository is English only). In English: yes, QUIC is optional on
+private networks, off by default and with a warning; the user also confirms that the default is off.
+- Question 1: **accepted.** QUIC is optional per private network, and turning it on shows a clear warning of what it
+  reveals (section 4, spec §4.6).
+- Question 2: **off**, confirmed. It is also the outcome of the §3.6 decision rule on the S7 results.
+- Question 3: **q3 confirmed by the user with q2 (M0 gate decision 2): TCP with `pnet` was held to the full thresholds and misses the loss threshold (1.1×).** TCP+pnet was held to the full thresholds, as recommended; it misses the loss
+  threshold, which is why the S7 fail path applies (ADR 0009 §2.4).
+
+[R4] State after S7 and PS-018 (before the sign-off, kept as history): q1 open; q2 and q3 not answered, interim
+default off.
 
 Open points for other cards:
 - Client endpoint: its identity and what it reveals about the node's networks to a connected identity.
@@ -512,7 +518,7 @@ Open points for other cards:
   risks): sections 2 and 3; rejected alternatives in 7.
 - Criterion 2 (spec §4.2/§4.3 updated, ports per network, browser transport, decision log entry):
   Appendix A, exact text; [R2] the §1 "Decisions" row (A.1) is the decision-log entry and is applied
-  together with the ADR acceptance, by the producer, after user sign-off.
+  [R4, R5] by PS-018; the row for the user decision is added by PS-196.
 - Criterion 3 (what S7 must measure for the chosen option): section 5.
 
 ## 10. Revision log [R2]
@@ -524,6 +530,8 @@ Open points for other cards:
 | r3 | 2026-10-22 | TD-PS089 | Spec translated to English (PS-089): Appendix A rewritten in English against `docs/architecture/v1-design.md` with uniform Anchor/Replace/With labels (17 blocks, each Replace checked to occur exactly once); A.1 now also amends the §1 "Network" row and A.4 the data-plane candidate line; policy name "QUIC on the network"; spike report paths moved to the studio-internal folder. No decision changed; still Proposed, Appendix A not applied |
 | r4 | 2026-10-23 | TD-PS018 | S7 outcome recorded (3.6, section 6, ADR 0009). **Appendix A applied to the spec** with these deviations from its text: (1) A.1 "Network" row now names the own block protocol and ADR 0009; the "Private network transport" row says default **off** (S7), and says that ADR 0003 is still Proposed with question 1 pending, instead of "signed off by the user on <date>"; (2) A.3 first block: the policy default is **off** and it changes only through a new decision-log entry; (3) A.4 blocks 3 and 4 (the S7 candidate lines) are replaced by one text that records the S7 winner and the vendored libp2p-quic patch; (4) A.5 is merged into the rewritten §4.3.1 item 4 of ADR 0010 (Amino rejects `PUT_VALUE` under custom keys); (5) A.7 S7 row carries the user definitions of 2026-10-23 and the S7 result; (6) A.8 adds the keystore and rendezvous constructions and four risks. Everything else is verbatim. No decision of this ADR changed |
 | r4a | 2026-10-23 | TD-PS018 (rework) | The R2 sentence on applying the decision-log entry "with the acceptance" is marked superseded by r4; questions 2 and 3 of section 6 are no longer called answered: interim default off, to be confirmed by the user; question 1 goes on the M0 gate agenda; pending marker "pending user sign-off (ADR 0003 §6 q1)" added to the places in the spec and in ADR 0009 that read as decided |
+| r5 | 2026-10-23 | TD-PS196 | **Accepted**, on the user's sign-off of 2026-10-23: q1 accepted (QUIC optional per private network, with a warning on turning it on), q2 default off confirmed, q3 confirmed with q2 (M0 gate decision 2). Status, 3.6, section 4 (warning requirement), section 6, the section 9 and Appendix A notes updated; the "pending user sign-off" and "to be confirmed" wording removed. Spec: decision-log row, §4.2, §4.6, §6.3, §9 and the S3 and S7 rows of §8 updated; ADR 0009 status, 2.2 and 2.4 updated. No technical decision changed |
+| r5a | 2026-10-23 | TD-PS196 (rework, security-lead) | Precondition recorded in 3.6 and the Status: the switch is not offered in the UI, CLI or SDK until PS-182 and PS-190 are Done (E1 alone is not enough; Retry waits for PS-183); q3 recorded as confirmed by the user with q2 (M0 gate decision 2); warning content, timing and surfaces in spec §4.6. No technical decision changed |
 
 ---
 
@@ -532,7 +540,8 @@ Open points for other cards:
 [R4] **Applied to `docs/architecture/v1-design.md` by PS-018 on 2026-10-23**, with the deviations of the r4 row
 of section 10; the blocks below are kept as the record of what was proposed (A.1 to A.9 as written at r3, so their
 `Replace` texts no longer occur in the spec). It was first meant to be applied together with the ADR acceptance,
-after user sign-off; the sign-off of question 1 is still pending. The `[USER DECISION: …]` placeholders are replaced by the user's answers to section 6.
+after user sign-off. [R5] The sign-off came on 2026-10-23 (section 6): the `[USER DECISION: …]` placeholders
+correspond to q1 accepted, q2 off and q3 confirmed, and the spec carries those answers (§1 decision-log row of PS-196; §4.2, §4.6).
 The decision-log entry is the new row of the spec §1 "Decisions" table (A.1).
 
 [R3, PS-089] Rewritten in English against the translated spec `docs/architecture/v1-design.md` (the Spanish

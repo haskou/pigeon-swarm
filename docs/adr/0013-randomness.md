@@ -430,7 +430,9 @@ Residual risks (G4):
   root key never changes in v1). Likewise a password wrap keeps its Argon2 salt across password changes, so an
   attacker holding an old and a new wrap of one user tests each guess against both for one Argon2 cost; the salt's
   job, separating users, is kept by `HK`. With a working generator both salts are fresh per wrap, as ADR 0002 §2.7
-  requires.
+  requires. Under a constant `R` the database key of row 7 also repeats for a given root key (its only inputs are `HK`
+  and the format version); it is made once per profile, so this matters only for a profile re-created from the same
+  root key (PS-235 review).
 
 ## 7. Implementation map and follow-ups
 

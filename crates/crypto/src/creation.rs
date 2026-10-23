@@ -16,11 +16,11 @@
 //! display or confirm a value it received from [`begin`]. `crates/core` and
 //! `crates/sdk` only forward the client's closure and move the value.
 
-use rand09::rngs::OsRng;
-use rand09::{Rng as _, TryRngCore as _};
+use rand09::Rng as _;
 use subtle::ConstantTimeEq as _;
 
 use crate::error::{AlreadyDisplayed, ConfirmError, CryptoError};
+use crate::random::AbortingRng;
 use crate::secret::Secret;
 use crate::seed::typed::normalize_typed;
 use crate::seed::{SEED_LEN, Seed};
@@ -42,7 +42,8 @@ const _: () = assert!(GROUP_COUNT.is_power_of_two());
 /// (libsignal's `AccountEntropyPool`, ADR 0001 section 2.6) and draws the
 /// display group the user will retype, uniformly from `0..GROUP_COUNT`.
 ///
-/// The randomness is not injectable on purpose: a caller cannot hand in a
+/// The randomness is not injectable on purpose (it is the crate's one
+/// aborting draw path, ADR 0013 section 3.6): a caller cannot hand in a
 /// weak or seeded generator. This is the only caller of `Seed::generate`
 /// (section 2.5 amendment A2, source test `seed_generate_is_called_only_by_creation_begin`).
 ///
@@ -50,7 +51,9 @@ const _: () = assert!(GROUP_COUNT.is_power_of_two());
 ///
 /// [`CryptoError::Internal`] if libsignal's output is not a canonical seed.
 pub fn begin() -> Result<PendingSeed, CryptoError> {
-    let mut rng = OsRng.unwrap_err();
+    // ADR 0013 rows 1 and 2: the OS generator through the aborting draw path
+    // (no secret exists yet to hedge with, section 3.4).
+    let mut rng = AbortingRng;
     let seed = Seed::generate(&mut rng)?;
     let group = rng.random_range(0..GROUP_COUNT);
     Ok(PendingSeed::new(seed, group))

@@ -43,7 +43,7 @@ pub(crate) const TAG_LEN: usize = 16;
 /// Sealed root key plus tag.
 pub(crate) const SEALED_LEN: usize = ROOT_KEY_LEN + TAG_LEN;
 /// Version, mode, kind, flags.
-const PREAMBLE_LEN: usize = 4;
+pub(crate) const PREAMBLE_LEN: usize = 4;
 /// Length of a password-mode wrap.
 pub(crate) const PASSWORD_WRAP_LEN: usize = PREAMBLE_LEN + HEADER_LEN + NONCE_LEN + SEALED_LEN;
 /// Length of a no-password wrap.
@@ -146,9 +146,15 @@ impl Wrap {
     }
 
     fn preamble(&self) -> [u8; PREAMBLE_LEN] {
-        let flags = if self.pinned { FLAG_PINNED } else { 0 };
-        [FORMAT_VERSION, self.mode.byte(), self.kind.byte(), flags]
+        preamble_bytes(self.mode, self.kind, self.pinned)
     }
+}
+
+/// The 4 preamble bytes of a wrap: version, mode, kind, flags. Also the
+/// `context` of its hedged salt (ADR 0013 row 5), drawn before the wrap exists.
+pub(crate) fn preamble_bytes(mode: Mode, kind: FactorKindId, pinned: bool) -> [u8; PREAMBLE_LEN] {
+    let flags = if pinned { FLAG_PINNED } else { 0 };
+    [FORMAT_VERSION, mode.byte(), kind.byte(), flags]
 }
 
 /// `pinned` from the flags byte. Unknown bits, and a pinned flag on the

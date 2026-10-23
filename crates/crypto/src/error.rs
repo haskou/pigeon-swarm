@@ -236,9 +236,6 @@ pub enum LocalProtectionError {
     /// edited wrap. The three are not told apart on purpose.
     #[error("the password or the device key is wrong")]
     WrongPasswordOrFactor,
-    /// The operating system's random source failed.
-    #[error("the system random source failed")]
-    Random,
     /// An internal step failed (unreachable in practice).
     #[error("an internal cryptographic operation failed")]
     Internal,

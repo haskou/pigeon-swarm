@@ -11,14 +11,14 @@ use libsignal_protocol::{
     GenericSignedPreKey, KeyPair, KyberPreKeyId, KyberPreKeyRecord, PreKeyBundle, PreKeyId,
     PreKeyRecord, SignedPreKeyId, SignedPreKeyRecord, Timestamp, kem,
 };
-use rand09::rngs::OsRng;
-use rand09::{Rng, TryRngCore as _};
+use rand09::Rng;
 
 use crate::bundle_wire;
 use crate::clock::{Clock, epoch_millis};
 use crate::device::DeviceId;
 use crate::error::{CryptoError, internal};
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::random::AbortingRng;
 
 /// Largest registration id; Signal clients draw a 14-bit value. libsignal itself
 /// accepts any `u32`, so this is a convention, not a protocol limit.
@@ -46,7 +46,7 @@ pub fn generate_prekeys(
     clock: &dyn Clock,
 ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> {
     let created = Timestamp::from_epoch_millis(epoch_millis(clock)?);
-    let mut rng = OsRng.unwrap_err();
+    let mut rng = AbortingRng;
     let identity_pair = identity.libsignal_pair()?;
     let signing_key = identity_pair.private_key();
 

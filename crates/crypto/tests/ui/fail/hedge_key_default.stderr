@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `HedgeKey` in the current scope
+ --> tests/ui/fail/hedge_key_default.rs:6:19
+  |
+6 |         HedgeKey::default()
+  |                   ^^^^^^^ associated function or constant not found in `HedgeKey`

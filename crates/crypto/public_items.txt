@@ -175,6 +175,7 @@ fn local_protection::WrappedRootKey::from_bytes(bytes:&[u8])->Result<Self,LocalP
 fn local_protection::WrappedRootKey::to_bytes(&self)->Vec<u8>
 fn local_protection::change_password(current:&WrappedRootKey,old_password:&Password,new_password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::create_password_only(password:&Password,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
+fn local_protection::create_password_only_with_seed(password:&Password,seed:&Seed,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
 fn local_protection::database_key::DatabaseKey::with_sqlcipher_key_statement<E:From<LocalProtectionError>>(&self,apply:impl FnOnce(&str)->Result<(),E>)->Result<(),E>
 fn local_protection::database_key::WrappedDatabaseKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::database_key::create_database_key(root_key:&RootKey)->Result<(DatabaseKey,WrappedDatabaseKey),LocalProtectionError>
@@ -189,6 +190,7 @@ fn prekeys::PublicBundle::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn prekeys::PublicBundle::identity_key(&self)->&IdentityPublicKey
 fn prekeys::PublicBundle::to_bytes(&self)->Result<Vec<u8>,CryptoError>
 fn prekeys::generate_prekeys(identity:&IdentityPrivateKey,device_id:DeviceId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
+fn random::check_generator()
 fn seed::Seed::from_provisioning(payload:&[u8])->Result<Self,SeedError>
 fn seed::Seed::identity(&self)->Result<IdentityPrivateKey,CryptoError>
 fn seed::Seed::parse_typed(input:&str)->Result<Self,SeedError>
@@ -202,6 +204,7 @@ impl ZeroizeOnDrop for device_auth::DeviceAuthKey
 impl ZeroizeOnDrop for identity::IdentityPrivateKey
 impl ZeroizeOnDrop for local_protection::RootKey
 impl ZeroizeOnDrop for local_protection::database_key::DatabaseKey
+impl ZeroizeOnDrop for local_protection::hedge_key::HedgeKey
 impl ZeroizeOnDrop for password::Password
 impl ZeroizeOnDrop for seed::Seed
 mod account
@@ -214,8 +217,10 @@ mod identity
 mod kdf
 mod local_protection
 mod local_protection::database_key
+mod local_protection::hedge_key
 mod password
 mod prekeys
+mod random
 mod seed
 mod session
 struct account::AccountId
@@ -235,6 +240,7 @@ struct local_protection::UpgradeGate
 struct local_protection::WrappedRootKey
 struct local_protection::database_key::DatabaseKey
 struct local_protection::database_key::WrappedDatabaseKey
+struct local_protection::hedge_key::HedgeKey
 struct password::Password
 struct prekeys::PrivatePrekeys
 struct prekeys::PublicBundle
@@ -279,7 +285,6 @@ variant error::LocalProtectionError::Kdf(KdfError)
 variant error::LocalProtectionError::Malformed
 variant error::LocalProtectionError::ModeNotAllowed
 variant error::LocalProtectionError::PasswordNotForSet
-variant error::LocalProtectionError::Random
 variant error::LocalProtectionError::WrongPasswordOrFactor
 variant error::PasswordError::Empty
 variant error::PasswordError::TooLong

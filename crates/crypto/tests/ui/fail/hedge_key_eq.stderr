@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&HedgeKey`
+ --> tests/ui/fail/hedge_key_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &HedgeKey
+  |         |
+  |         &HedgeKey
+  |
+note: `HedgeKey` does not implement `PartialEq`
+ --> src/local_protection/hedge_key.rs
+  |
+  | pub struct HedgeKey(Secret<[u8; HEDGE_KEY_LEN]>);
+  | ^^^^^^^^^^^^^^^^^^^ `HedgeKey` is defined in another crate

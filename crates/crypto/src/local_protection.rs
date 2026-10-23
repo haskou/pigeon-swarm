@@ -34,15 +34,15 @@
 pub mod database_key;
 mod engine;
 mod format;
+pub mod hedge_key;
 mod mode;
 mod seal;
+mod wrap_writer;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pigeon_platform::memory::MemoryProbe;
-use rand09::TryRngCore as _;
-use rand09::rngs::OsRng;
 use subtle::ConstantTimeEq as _;
 use zeroize::ZeroizeOnDrop;
 
@@ -51,7 +51,9 @@ use self::format::{ROOT_KEY_LEN, Wrap};
 use crate::error::LocalProtectionError;
 use crate::kdf::{RamPolicy, UnlockBudget};
 use crate::password::Password;
+use crate::random;
 use crate::secret::Secret;
+use crate::seed::Seed;
 
 /// Whether this platform may write or read a wrap without a password (ADR
 /// 0002 section 2.6): a capability of the platform, not a user choice.
@@ -119,13 +121,17 @@ pub struct RootKey(Secret<[u8; ROOT_KEY_LEN]>);
 impl ZeroizeOnDrop for RootKey {}
 
 impl RootKey {
-    /// 32 bytes from the OS CSPRNG, written in place.
-    fn generate() -> Result<Self, LocalProtectionError> {
+    /// A new root key, written in place (ADR 0013 row 3): hedged with the
+    /// seed when one is in memory (`pigeon.random.root-key.v1`), otherwise 32
+    /// bytes from the aborting OS draw path (no secret exists yet, ADR 0013
+    /// section 3.4).
+    fn generate(seed: Option<&Seed>) -> Self {
         let mut root_key = Self::zeroed();
-        OsRng
-            .try_fill_bytes(root_key.fill_in_place())
-            .map_err(|_| LocalProtectionError::Random)?;
-        Ok(root_key)
+        match seed {
+            Some(seed) => seed.hedge_root_key_into(root_key.fill_in_place()),
+            None => random::fill(root_key.fill_in_place()),
+        }
+        root_key
     }
 
     fn zeroed() -> Self {
@@ -207,19 +213,48 @@ impl Unlocked {
 /// Creates a new root key protected by `password` alone (tier T2, ADR 0008
 /// section 2.3), at the spec floor (256 MiB, t = 3, p = 4).
 ///
+/// The root key made here is **not hedged**: it is 32 bytes from the OS
+/// generator only (ADR 0013 section 3.4). Whenever the account's seed is in
+/// memory (account creation, restore from the seed, linking after
+/// provisioning), callers use [`create_password_only_with_seed`] instead, so
+/// the root key survives a weak generator. This function is for the case
+/// where no seed is available.
+///
 /// # Errors
 ///
 /// [`LocalProtectionError::PasswordNotForSet`] for a password not built by
 /// [`Password::for_set`], [`LocalProtectionError::Kdf`] (a retryable memory
-/// error included), [`LocalProtectionError::Random`] or
-/// [`LocalProtectionError::Internal`].
+/// error included) or [`LocalProtectionError::Internal`]. A generator failure
+/// aborts the process instead (ADR 0013 section 3.6).
 pub fn create_password_only(
     password: &Password,
     environment: &UnlockEnvironment<'_>,
 ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
-    engine::create(
+    engine::create_with(
         &Secrets::PasswordOnly { password },
         engine::kind_none(),
+        None,
+        environment,
+    )
+}
+
+/// As [`create_password_only`], when the account's seed is in memory
+/// (account creation, restore, linking after provisioning): the root key is
+/// then hedged with the seed (ADR 0013 section 3.2, row 3), so it stays
+/// unpredictable to anyone without the seed even if the generator is weak.
+///
+/// # Errors
+///
+/// As [`create_password_only`].
+pub fn create_password_only_with_seed(
+    password: &Password,
+    seed: &Seed,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
+    engine::create_with(
+        &Secrets::PasswordOnly { password },
+        engine::kind_none(),
+        Some(seed),
         environment,
     )
 }
@@ -341,6 +376,7 @@ mod tests {
 
     use super::engine::{self, FactorBytes, Secrets};
     use super::format::Wrap;
+    use super::hedge_key::HedgeKey;
     use super::mode::FactorKindId;
     use super::*;
     use crate::error::KdfError;
@@ -1020,5 +1056,175 @@ mod tests {
         assert_eq!(ROOT_KEY_LEN, 32);
         assert_eq!(size_of::<RootKey>(), size_of::<usize>());
         assert_eq!(RootKey::zeroed().expose().len(), ROOT_KEY_LEN);
+    }
+
+    /// ADR 0013 rows 5 and 6, wiring: with a planted `R`, the salt of a new
+    /// wrap is the hedged derivation over `HK` and the preamble, and its nonce
+    /// the one over `HK`, the root key and the wrap's full AAD.
+    #[test]
+    fn a_new_wrap_takes_its_salt_and_nonce_from_the_hedged_derivation() {
+        use crate::random::tests::{derive_with, with_planted_r};
+        use crate::random::{WRAP_NONCE_DOMAIN, WRAP_SALT_DOMAIN, length_prefix};
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let factor = factor(0x31);
+        let secrets = Secrets::NoPassword { factor: &factor };
+        let r = [0x5c_u8; 32];
+        let (root_key, wrapped) =
+            with_planted_r(r, || engine::create(&secrets, macos_se(), &desktop)).expect("create");
+        let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
+        let bytes = wrapped.to_bytes();
+        let preamble: [u8; 4] = bytes[..4].try_into().expect("4");
+        let salt: [u8; 16] =
+            derive_with(&r, WRAP_SALT_DOMAIN, hedge_key.expose(), &[], &[&preamble]);
+        assert_eq!(&bytes[4..20], &salt);
+        let aad = [&bytes[4..20], &preamble[..]].concat();
+        let nonce: [u8; 12] = derive_with(
+            &r,
+            WRAP_NONCE_DOMAIN,
+            hedge_key.expose(),
+            root_key.expose(),
+            &[&length_prefix(&aad).expect("short"), &aad],
+        );
+        assert_eq!(&bytes[20..32], &nonce);
+        // The wrap still opens: the hedged values are the ones sealed under.
+        let (opened, _) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
+            .expect("unlock")
+            .into_parts();
+        assert!(opened.same_as(&root_key));
+    }
+
+    /// ADR 0013 rows 7 and 8, wiring: the database key and its nonce.
+    #[test]
+    fn the_database_key_and_its_nonce_come_from_the_hedged_derivation() {
+        use crate::random::tests::{derive_with, with_planted_r};
+        use crate::random::{DATABASE_KEY_DOMAIN, DATABASE_KEY_NONCE_DOMAIN, length_prefix};
+        let root_key = RootKey::generate(None);
+        let r = [0x3a_u8; 32];
+        let (key, wrapped) =
+            with_planted_r(r, || database_key::create_database_key(&root_key)).expect("create");
+        let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
+        let expected_key: [u8; 32] =
+            derive_with(&r, DATABASE_KEY_DOMAIN, hedge_key.expose(), &[], &[&[1]]);
+        let mut statement = String::new();
+        key.with_sqlcipher_key_statement(|text| {
+            statement.push_str(text);
+            Ok::<(), LocalProtectionError>(())
+        })
+        .expect("statement");
+        let hex = expected_key.iter().fold(String::new(), |mut text, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(text, "{byte:02X}");
+            text
+        });
+        assert_eq!(&statement[16..80], hex);
+        let aad = [b"pigeon.store.sqlcipher.v1".as_slice(), &[1]].concat();
+        let nonce: [u8; 12] = derive_with(
+            &r,
+            DATABASE_KEY_NONCE_DOMAIN,
+            hedge_key.expose(),
+            &expected_key,
+            &[&length_prefix(&aad).expect("short"), &aad],
+        );
+        assert_eq!(&wrapped.to_bytes()[1..13], &nonce);
+    }
+
+    /// ADR 0013 section 3.2 at the wrap level: under a constant generator,
+    /// two wraps of different root keys still get different nonces (their
+    /// `HK` and plaintext differ), and both open.
+    #[test]
+    fn a_constant_generator_still_gives_distinct_wrap_nonces() {
+        use crate::random::tests::with_planted_r;
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let factor = factor(0x32);
+        let secrets = Secrets::NoPassword { factor: &factor };
+        let (first, second) = with_planted_r([0x77; 32], || {
+            (
+                engine::create(&secrets, macos_se(), &desktop).expect("first"),
+                engine::create(&secrets, macos_se(), &desktop).expect("second"),
+            )
+        });
+        assert_ne!(first.1.to_bytes()[20..32], second.1.to_bytes()[20..32]);
+        for (root_key, wrapped) in [first, second] {
+            let (opened, _) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
+                .expect("unlock")
+                .into_parts();
+            assert!(opened.same_as(&root_key));
+        }
+    }
+
+    /// The seed test input of `tests/vectors/hedge_kat.txt` (row `root-key`).
+    const KAT_SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
+
+    /// Code review CR-PS235 (MEDIUM), wiring of the seed path: with a planted
+    /// `R`, `create_with(…, Some(seed), …)` makes the root key
+    /// `derive(R, pigeon.random.root-key.v1, seed)`, the OpenSSL known answer.
+    #[test]
+    fn create_with_a_seed_hedges_the_root_key_with_it() {
+        use crate::random::ROOT_KEY_DOMAIN;
+        use crate::random::tests::{counting, derive_with, kat, with_planted_r};
+        let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let factor = factor(0x34);
+        let secrets = Secrets::NoPassword { factor: &factor };
+        let r = counting::<32>(0xa0);
+        let (root_key, wrapped) = with_planted_r(r, || {
+            engine::create_with(&secrets, macos_se(), Some(&seed), &desktop)
+        })
+        .expect("create");
+        let expected: [u8; 32] = derive_with(&r, ROOT_KEY_DOMAIN, KAT_SEED, &[], &[]);
+        assert_eq!(expected, kat::<32>("root-key"));
+        assert!(root_key.same_as(&RootKey::from_test_bytes(expected)));
+        let (opened, _) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
+            .expect("unlock")
+            .into_parts();
+        assert!(opened.same_as(&root_key));
+
+        // Without a seed the root key is the OS draw, not the derivation.
+        let (unhedged, _) =
+            with_planted_r(r, || engine::create(&secrets, macos_se(), &desktop)).expect("create");
+        assert!(!unhedged.same_as(&root_key));
+    }
+
+    /// The public entry point takes the same path (real Argon2id at 256 MiB).
+    #[test]
+    fn create_password_only_with_seed_hedges_the_root_key_with_the_seed() {
+        use crate::random::tests::{counting, kat, with_planted_r};
+        let _lock = exclusive_memory_lock();
+        let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
+        let (root_key, wrapped) = with_planted_r(counting::<32>(0xa0), || {
+            create_password_only_with_seed(&password("seeded"), &seed, &environment)
+        })
+        .expect("create");
+        assert!(root_key.same_as(&RootKey::from_test_bytes(kat::<32>("root-key"))));
+        let (opened, _) = unlock_password_only(
+            &wrapped,
+            &password_for_unlock("seeded"),
+            RamPolicy::Checked,
+            &environment,
+        )
+        .expect("unlock")
+        .into_parts();
+        assert!(opened.same_as(&root_key));
     }
 }

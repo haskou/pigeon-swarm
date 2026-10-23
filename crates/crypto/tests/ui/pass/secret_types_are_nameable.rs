@@ -5,6 +5,7 @@ use pigeon_crypto::creation::PendingSeed;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
+use pigeon_crypto::local_protection::hedge_key::HedgeKey;
 use pigeon_crypto::local_protection::{RootKey, Unlocked};
 use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
@@ -18,6 +19,7 @@ fn borrow(
     _: &RootKey,
     _: &Unlocked,
     _: &DatabaseKey,
+    _: &HedgeKey,
 ) {
 }
 
@@ -30,6 +32,7 @@ fn consume(
     _: RootKey,
     _: Unlocked,
     _: DatabaseKey,
+    _: HedgeKey,
 ) {
 }
 

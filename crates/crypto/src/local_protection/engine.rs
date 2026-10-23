@@ -8,21 +8,19 @@
 use std::time::Duration;
 
 use pigeon_platform::memory::MemInfo;
-use rand09::TryRngCore as _;
-use rand09::rngs::OsRng;
-use zeroize::Zeroizing;
 
-use super::format::{KeySource, NONCE_LEN, SEALED_LEN, Wrap};
+use super::format::{KeySource, Wrap};
 use super::mode::{FactorKindId, Mode, check_mode};
-use super::{MonotonicClock, RootKey, UnlockEnvironment, Unlocked, WrappedRootKey, seal};
+use super::wrap_writer::{Parameters, wrap_key, write};
+use super::{RootKey, UnlockEnvironment, Unlocked, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
 use crate::kdf::RamPolicy;
-use crate::kdf::combine::{self, FACTOR_LEN, WRAP_KEY_LEN};
-use crate::kdf::derivation::pw_key;
-use crate::kdf::header::{KdfHeader, SALT_LEN};
+use crate::kdf::combine::FACTOR_LEN;
+use crate::kdf::header::KdfHeader;
 use crate::kdf::upgrade::{FLOOR_KIB, plan_upgrade};
 use crate::password::Password;
 use crate::secret::Secret;
+use crate::seed::Seed;
 
 /// A factor value for the factor modes.
 ///
@@ -32,7 +30,7 @@ use crate::secret::Secret;
 pub(crate) struct FactorBytes(Secret<[u8; FACTOR_LEN]>);
 
 impl FactorBytes {
-    fn expose(&self) -> &[u8; FACTOR_LEN] {
+    pub(super) fn expose(&self) -> &[u8; FACTOR_LEN] {
         self.0.expose()
     }
 
@@ -101,14 +99,27 @@ pub(super) const fn kind_none() -> FactorKindId {
 }
 
 /// A new root key under `secrets` at the floor, `pinned` clear.
+#[cfg(test)]
 pub(crate) fn create(
     secrets: &Secrets<'_>,
     kind: FactorKindId,
     environment: &UnlockEnvironment<'_>,
 ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
+    create_with(secrets, kind, None, environment)
+}
+
+/// Creates a new root key and its wrap (what the tests' `create` wrapper
+/// calls with no seed), with the root key hedged with `seed` when one is given
+/// (ADR 0013 row 3).
+pub(crate) fn create_with(
+    secrets: &Secrets<'_>,
+    kind: FactorKindId,
+    seed: Option<&Seed>,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
     check_mode(environment.password_rule, secrets.mode(), kind)?;
     secrets.require_new_password()?;
-    let root_key = RootKey::generate()?;
+    let root_key = RootKey::generate(seed);
     let parameters = Parameters {
         mode: secrets.mode(),
         kind,
@@ -297,100 +308,4 @@ fn raise(
     write(root_key, parameters, secrets, fresh_reading, None)
         .ok()
         .map(|(wrapped, _)| wrapped)
-}
-
-/// What a write produces, besides the fresh salt and nonce.
-#[derive(Debug, Clone, Copy)]
-struct Parameters {
-    mode: Mode,
-    kind: FactorKindId,
-    memory_kib: u32,
-    pinned: bool,
-}
-
-/// Seals `root_key` under fresh randomness and checks that the result opens
-/// again with the same key (ADR 0002 section 2.5 step 5). Always
-/// [`RamPolicy::Checked`]: a write is never the "Try anyway" call.
-fn write(
-    root_key: &RootKey,
-    parameters: Parameters,
-    secrets: &Secrets<'_>,
-    reading: Option<MemInfo>,
-    clock: Option<&dyn MonotonicClock>,
-) -> Result<(WrappedRootKey, Option<Duration>), LocalProtectionError> {
-    let key_source = if parameters.mode.takes_password() {
-        KeySource::Password(
-            KdfHeader::with_memory(parameters.memory_kib, random()?)
-                .map_err(crate::error::KdfError::from)?,
-        )
-    } else {
-        KeySource::NoPassword(random::<SALT_LEN>()?)
-    };
-    let mut wrap = Wrap {
-        mode: parameters.mode,
-        kind: parameters.kind,
-        pinned: parameters.pinned && parameters.mode.takes_password(),
-        key_source,
-        nonce: random::<NONCE_LEN>()?,
-        sealed: [0; SEALED_LEN],
-    };
-    let (wrap_key, elapsed) = wrap_key(&wrap, secrets, reading, RamPolicy::Checked, clock)?;
-    let aad = wrap.aad();
-    wrap.sealed = seal::seal(&wrap_key, &wrap.nonce, &aad, root_key)?;
-    let reopened = seal::open(&wrap_key, &wrap.nonce, &aad, &wrap.sealed)?;
-    if !reopened.same_as(root_key) {
-        return Err(LocalProtectionError::Internal);
-    }
-    Ok((WrappedRootKey(wrap), elapsed))
-}
-
-/// The wrap key of `wrap` from `secrets`, and the Argon2 time when `clock` is
-/// given. `secrets` must be of the wrap's mode; the pair was checked before.
-fn wrap_key(
-    wrap: &Wrap,
-    secrets: &Secrets<'_>,
-    reading: Option<MemInfo>,
-    ram: RamPolicy,
-    clock: Option<&dyn MonotonicClock>,
-) -> Result<(Zeroizing<[u8; WRAP_KEY_LEN]>, Option<Duration>), LocalProtectionError> {
-    let timed_pw_key = |password: &Password, header: &KdfHeader| {
-        let started = clock.map(MonotonicClock::now);
-        let derived = pw_key(password, header, reading, ram)?;
-        let elapsed = clock
-            .zip(started)
-            .map(|(clock, started)| clock.now().saturating_sub(started));
-        Ok::<_, LocalProtectionError>((derived, elapsed))
-    };
-    match (secrets, &wrap.key_source) {
-        (Secrets::PasswordAndFactor { password, factor }, KeySource::Password(header))
-            if wrap.mode == Mode::PasswordAndFactor =>
-        {
-            let (pw_key, elapsed) = timed_pw_key(password, header)?;
-            Ok((
-                combine::password_and_factor(&pw_key, factor.expose())?,
-                elapsed,
-            ))
-        }
-        (Secrets::PasswordOnly { password }, KeySource::Password(header))
-            if wrap.mode == Mode::PasswordOnly =>
-        {
-            let (pw_key, elapsed) = timed_pw_key(password, header)?;
-            Ok((combine::password_only(&pw_key)?, elapsed))
-        }
-        (Secrets::NoPassword { factor }, KeySource::NoPassword(salt))
-            if wrap.mode == Mode::NoPassword =>
-        {
-            Ok((combine::factor_only(factor.expose(), salt)?, None))
-        }
-        _ => Err(LocalProtectionError::InputsDoNotMatchMode),
-    }
-}
-
-/// `N` bytes from the OS CSPRNG (salts and nonces, ADR 0002 section 2.7).
-pub(super) fn random<const N: usize>() -> Result<[u8; N], LocalProtectionError> {
-    let mut bytes = [0_u8; N];
-    OsRng
-        .try_fill_bytes(&mut bytes)
-        .map_err(|_| LocalProtectionError::Random)?;
-    Ok(bytes)
 }

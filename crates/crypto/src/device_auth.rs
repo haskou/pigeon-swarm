@@ -6,12 +6,11 @@
 //! `DeviceList`; any node can verify with it. The private half never leaves
 //! the device and is not derived from the seed.
 
-use rand09::TryRngCore as _;
-use rand09::rngs::OsRng;
 use zeroize::ZeroizeOnDrop;
 
 use crate::curve_key::{self, PUBLIC_KEY_LEN, PublicKeyBytes};
 use crate::error::{CryptoError, IdentityKeyError};
+use crate::random::{self, AbortingRng};
 use crate::secret::Secret;
 use libsignal_protocol::PrivateKey;
 
@@ -32,16 +31,16 @@ pub struct DeviceAuthKey(Secret<[u8; DEVICE_KEY_LEN]>);
 impl ZeroizeOnDrop for DeviceAuthKey {}
 
 impl DeviceAuthKey {
-    /// A new random device authentication key.
+    /// A new random device authentication key, 32 bytes from the crate's
+    /// aborting draw path (ADR 0013 row 9; the hedge with `HK` is card PS-238).
     ///
     /// # Errors
     ///
-    /// [`CryptoError::Internal`] if the system random source fails.
+    /// None today: a generator failure aborts the process (ADR 0013 section
+    /// 3.6). The `Result` stays for the hedged form of PS-238.
     pub fn generate() -> Result<Self, CryptoError> {
         let mut key = Self(Secret::zeroed());
-        OsRng
-            .try_fill_bytes(key.0.fill_in_place())
-            .map_err(|_| CryptoError::Internal)?;
+        random::fill(key.0.fill_in_place());
         Ok(key)
     }
 
@@ -67,7 +66,7 @@ impl DeviceAuthKey {
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
     pub fn sign(&self, message: &[u8]) -> Result<DeviceAuthSignature, CryptoError> {
-        let mut rng = OsRng.unwrap_err();
+        let mut rng = AbortingRng;
         let signature = self
             .scalar()?
             .calculate_signature(message, &mut rng)

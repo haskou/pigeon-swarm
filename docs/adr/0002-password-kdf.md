@@ -377,11 +377,14 @@ Rules:
 - **`pigeon.unlock.nopw.v1` has a random per-wrap HKDF salt.** Decision (review SL-PS067, finding 4): the
   factor is the same for the life of the install, so with no salt the wrap key would be *identical for every
   wrap*: every password removal/re-add, every re-wrap and every backup of an older blob would share one
-  AES-GCM key, and one leaked wrap key would open all of them. Fix: `salt` = 16 bytes from the OS CSPRNG,
+  AES-GCM key, and one leaked wrap key would open all of them. Fix: `salt` = 16 bytes from the OS CSPRNG
+  (**[PS-235]** hedged per ADR 0013 §3.2 row 5: HKDF over fresh OS bytes and the hedge key `HK`, bound to the wrap's
+  preamble; fresh per wrap whenever the generator works),
   **new for every wrap**, stored in the blob next to the mode and covered by the blob's AAD, used as the HKDF
   salt: `wrap_key = HKDF-Expand(HKDF-Extract(salt, factor), "pigeon.unlock.nopw.v1", 32)`. Every wrap then
   encrypts exactly once under its own key, which also makes the 96-bit GCM nonce collision question moot;
-  PS-021 still draws a fresh random nonce per wrap. A salt was chosen over "random nonce only" because the
+  PS-021 still draws a fresh random nonce per wrap (**[PS-235]** hedged per ADR 0013 §3.2 row 6 and bound to the root
+  key and the full AAD, so a constant generator can repeat a nonce only with the same plaintext and AAD). A salt was chosen over "random nonce only" because the
   nonce does not change the key. This changes vector D (2.9); no blob has ever been written, so the label
   keeps its name (this ADR was still Proposed then; now that it is Accepted a label's definition never changes).
 - **The no-password mode is desktop-only: a platform capability, not a UI choice.** The platform adapter
@@ -406,7 +409,9 @@ Rules:
 ### 2.7 Salt, fresh values, password change
 
 - Salt: 16 bytes from the OS CSPRNG (`getrandom`), **generated for every wrap**: first creation, password
-  change, and parameter upgrade. Never derived from the password or reused.
+  change, and parameter upgrade. Never derived from the password or reused. **[PS-235]** Drawn through ADR 0013:
+  the aborting draw path (§3.6) and the hedged derivation of row 5 with `HK` (§3.2); the nonce of the same wrap is
+  row 6. Lengths, layout and vectors are unchanged; ADR 0013 §6 R4 states what a constant generator still repeats.
 - Changing the password (spec: "only re-wraps the root key"): derive with the new `Password`, new
   salt, header params = current params (never below the floor), new nonce, same atomic replace as 2.5 step 5.
   The old password is wiped by its owner as soon as the old blob is unwrapped.
@@ -751,6 +756,7 @@ sh spikes/s2-argon/openssl_check.sh
 | 2026-10-22 | PS-089 | Editorial: spec path `docs/architecture/v1-design.md` (English), spike reports in the studio-internal folder, spec quotes in English. Spec §3.3 now states that the web has no password-free mode (2.6, 2.8) |
 | 2026-10-23 | PS-018 | Editorial: card PS-018 maps **spike S2 (Argon2 question) to this ADR** and to ADR 0001. Spec §3.3 now quotes the values fixed here (p=4, 16-byte salt per wrap, header window 256 MiB to 1 GiB in 64 MiB steps with t=3), the §8 S2 row records the result and the §1 decision log has a row for them. The web floor of 2.8 is gate G3 of ADR 0005; the factor kinds and tiers behind 2.6 are ADR 0008. No normative value, label, vector or header window changes |
 | 2026-10-23 | PS-021 | Implementation record, no normative change: the wrap format that section 2.3 leaves to PS-021 is `crates/crypto/src/local_protection/format.rs` (preamble format version 1, mode `0x01` password and factor / `0x02` no password / `0x03` password only, the ADR 0008 kind byte, flags bit 0 = `pinned`; then the 30-byte header or the 16-byte `nopw` salt, a 12-byte nonce and the 48-byte sealed root key). AAD = header (or salt) ‖ preamble, so the header is its first part as 2.3 says. AES-256-GCM is libsignal's `signal_crypto` at the pinned commit. Every re-wrap (password change, "Reduce memory use", "Strengthen now") opens the current wrap first in the same call, so `pinned`, `m` and the root key come from a verified tag. Producer decisions on PS-021: (D1) `SQLCipher` 4.14.0 (bundled, vendored OpenSSL) with raw key, `cipher_memory_security=ON`, `cipher_log_level=NONE`, `secure_delete=ON`, `journal_mode=DELETE`, `temp_store=MEMORY`, all read back on open, `cipher_memory_security` switched on process-wide before any key statement (rework after review SL-R-PS021) (`crates/store/src/database.rs`); a new wrap (creation, password change) accepts only a `Password::for_set` password (`PasswordNotForSet`); the "deleted secret cannot be recovered" oracle decrypts every page with the `openssl` command (AES-256-CBC per page, `SQLCipher` 4 layout) independently of `SQLCipher`, with a `secure_delete=OFF` negative control (`crates/store/tests/database.rs`). (D2) the database key is 32 random bytes wrapped with AES-256-GCM under the root key, AAD = `pigeon.store.sqlcipher.v1` ‖ version (`crates/crypto/src/local_protection/database_key.rs`, ADR 0001 [A9]). (D3) files `<db>.rootkey` and `<db>.locator-<kind hex>`, 0600, `fsync`, atomic rename, directory `fsync` (`crates/platform/src/key_files.rs`, `crates/store/src/key_files.rs`, crash-order tests in `crates/store/tests/key_files.rs`). Flagged for security-lead review with the card |
+| 2026-10-23 | PS-235 | Text amendment, no normative value changes: the wrap salts (2.6, 2.7) and nonces come from ADR 0013's hedged derivation (rows 5 and 6) through its aborting draw path; marked `[PS-235]` |
 
 PS-107 findings of SL-PS067-r2 and where they are fixed:
 

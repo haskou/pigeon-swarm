@@ -32,7 +32,8 @@ use pigeon_crypto::local_protection::database_key::{
 };
 use pigeon_crypto::local_protection::{
     MonotonicClock, RootKey, UnlockEnvironment, Unlocked, UpgradeGate, WrappedRootKey,
-    change_password, create_password_only, reduce_memory_use, strengthen_now, unlock_password_only,
+    change_password, create_password_only, create_password_only_with_seed, reduce_memory_use,
+    strengthen_now, unlock_password_only,
 };
 use pigeon_crypto::password::Password;
 use pigeon_crypto::prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys};
@@ -152,6 +153,13 @@ fn every_local_protection_function_has_the_documented_signature() {
     ) -> Result<WrappedRootKey, LocalProtectionError> = strengthen_now;
     let _: fn(&(dyn MonotonicClock + 'static)) -> Duration = <dyn MonotonicClock>::now;
     let _: fn(&WrappedRootKey) -> u8 = WrappedRootKey::factor_kind_id;
+    // PS-235 (ADR 0013): the root key hedged with the seed; the health check.
+    let _: for<'a> fn(
+        &Password,
+        &Seed,
+        &UnlockEnvironment<'a>,
+    ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> = create_password_only_with_seed;
+    let _: fn() = pigeon_crypto::random::check_generator;
     // local_protection/database_key.rs (spec 3.3, PS-021 decision D2)
     let _: fn(&RootKey) -> Result<(DatabaseKey, WrappedDatabaseKey), LocalProtectionError> =
         create_database_key;

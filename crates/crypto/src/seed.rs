@@ -115,6 +115,20 @@ impl Seed {
     pub(crate) fn canonical_bytes(&self) -> &[u8; SEED_LEN] {
         self.0.expose()
     }
+
+    /// Writes the root key hedged with this seed into `root_key` (ADR 0013
+    /// section 3.2, row 3: `S` = the 64 canonical bytes, no `X`, empty
+    /// context). Here, next to [`Seed::canonical_bytes`], so the raw seed
+    /// bytes still have their two owners only (`creation.rs`, `seed.rs`).
+    pub(crate) fn hedge_root_key_into(&self, root_key: &mut [u8; 32]) {
+        crate::random::hedged(
+            crate::random::ROOT_KEY_DOMAIN,
+            self.canonical_bytes(),
+            &[],
+            &[],
+            root_key,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -274,5 +288,30 @@ mod tests {
             .public_key()
             .expect("key");
         assert_eq!(public_first, public_second);
+    }
+
+    /// ADR 0013 row 3, wiring: with a planted `R`, the root key made from a
+    /// seed is exactly the hedged derivation over the seed's canonical bytes,
+    /// and the derivation itself matches the OpenSSL row `root-key` of
+    /// `tests/vectors/hedge_kat.txt`.
+    #[test]
+    fn the_root_key_is_hedged_with_the_seed() {
+        use crate::random::tests::{counting, derive_with, kat, with_planted_r};
+        let seed = Seed::from_provisioning(
+            b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr",
+        )
+        .expect("canonical");
+        let r = counting::<32>(0xa0);
+        let mut root_key = [0_u8; 32];
+        with_planted_r(r, || seed.hedge_root_key_into(&mut root_key));
+        let expected: [u8; 32] = derive_with(
+            &r,
+            crate::random::ROOT_KEY_DOMAIN,
+            seed.canonical_bytes(),
+            &[],
+            &[],
+        );
+        assert_eq!(root_key, expected);
+        assert_eq!(root_key, kat::<32>("root-key"));
     }
 }

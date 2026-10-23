@@ -62,9 +62,8 @@ impl fmt::Write for BufferSink<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::random::AbortingRng;
     use crate::secret::Secret;
-    use rand09::TryRngCore as _;
-    use rand09::rngs::OsRng;
 
     #[test]
     fn the_sink_writes_in_place_and_refuses_to_overflow() {
@@ -93,7 +92,7 @@ mod tests {
     fn generate_into_zeroizing_buffer_without_heap_string() {
         let mut block = Secret::<[u8; SEED_LEN]>::zeroed();
         let address = core::ptr::from_ref(block.expose());
-        write_new_pool(&mut OsRng.unwrap_err(), block.fill_in_place()).expect("generation");
+        write_new_pool(&mut AbortingRng, block.fill_in_place()).expect("generation");
         assert_eq!(core::ptr::from_ref(block.expose()), address);
         assert!(
             block

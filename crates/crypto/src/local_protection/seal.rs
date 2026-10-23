@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn a_sealed_root_key_opens_only_with_the_same_key_nonce_and_aad() {
-        let root_key = RootKey::generate().expect("random");
+        let root_key = RootKey::generate(None);
         let sealed = seal(&KEY, &NONCE, b"aad", &root_key).expect("seal");
         assert_ne!(
             &sealed[..ROOT_KEY_LEN],

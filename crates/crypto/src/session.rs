@@ -20,8 +20,7 @@ use libsignal_protocol::{
     SignalProtocolError, SignedPreKeyStore, message_decrypt, message_encrypt,
     process_prekey_bundle,
 };
-use rand09::rngs::OsRng;
-use rand09::{CryptoRng, Rng, TryRngCore as _};
+use rand09::{CryptoRng, Rng};
 use zeroize::Zeroizing;
 
 use crate::account::AccountId;
@@ -33,6 +32,7 @@ use crate::framing;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_store::LocalIdentityStore;
 use crate::prekeys::{MAX_REGISTRATION_ID, PrivatePrekeys, PublicBundle};
+use crate::random::AbortingRng;
 use crate::ready::run_ready;
 
 /// The largest stored mailbox blob of `docs/architecture/v1-design.md` §4.5
@@ -120,7 +120,7 @@ impl Session {
         }
         let local = protocol_address(&AccountId::of(&own.public_key()?), own_device_id)?;
         let remote_address = protocol_address(remote_account, remote.device_id())?;
-        let mut rng = OsRng.unwrap_err();
+        let mut rng = AbortingRng;
         let registration_id = random_registration_id(&mut rng);
         let mut session = Self::empty(own, registration_id, local, remote_address, clock);
 
@@ -197,7 +197,7 @@ impl Session {
         if plaintext.len() > MAX_PLAINTEXT_BYTES {
             return Err(CryptoError::MessageTooLarge);
         }
-        let mut rng = OsRng.unwrap_err();
+        let mut rng = AbortingRng;
         let now = self.clock.now();
         let message = run_ready(message_encrypt(
             plaintext,
@@ -230,7 +230,7 @@ impl Session {
             return Err(CryptoError::MessageTooLarge);
         }
         let message = framing::unframe(ciphertext)?;
-        let mut rng = OsRng.unwrap_err();
+        let mut rng = AbortingRng;
         run_ready(decrypt_wrapped(&message, self, &mut rng))?
             .map_err(|error| map_protocol_error(&error))
     }

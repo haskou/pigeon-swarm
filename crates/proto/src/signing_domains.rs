@@ -127,12 +127,6 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.governance-op.v1",
     "pigeon.mls-binding.v1",
     // [A10] ADR 0013: PS-235 (the first six), then PS-238, PS-239, PS-240 and PS-211.
-    "pigeon.random.root-key.v1",
-    "pigeon.random.hedge-key.v1",
-    "pigeon.random.wrap-salt.v1",
-    "pigeon.random.wrap-nonce.v1",
-    "pigeon.random.database-key.v1",
-    "pigeon.random.database-key-nonce.v1",
     "pigeon.random.device-auth-key.v1",
     "pigeon.random.mailbox-id.v1",
     "pigeon.random.node-hedge-key.v1",

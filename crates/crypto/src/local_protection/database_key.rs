@@ -26,15 +26,14 @@
 //! checks it, before it runs this statement on any connection (review
 //! SL-R-PS021 finding 1).
 
-use rand09::TryRngCore as _;
-use rand09::rngs::OsRng;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::RootKey;
-use super::engine::random;
 use super::format::{NONCE_LEN, ROOT_KEY_LEN, SEALED_LEN};
+use super::hedge_key::HedgeKey;
 use super::seal::{open_block_into, seal_block};
 use crate::error::LocalProtectionError;
+use crate::random;
 use crate::secret::Secret;
 
 /// The purpose string at the start of the AAD (ADR 0001 section 2.3, amendment A9).
@@ -145,15 +144,34 @@ const fn hex_digit(nibble: u8) -> u8 {
 ///
 /// # Errors
 ///
-/// [`LocalProtectionError::Random`] or [`LocalProtectionError::Internal`].
+/// [`LocalProtectionError::Internal`] (unreachable in practice). A generator
+/// failure aborts the process instead (ADR 0013 section 3.6).
 pub fn create_database_key(
     root_key: &RootKey,
 ) -> Result<(DatabaseKey, WrappedDatabaseKey), LocalProtectionError> {
+    // ADR 0013 rows 7 and 8: the key and its nonce are hedged with `HK`; the
+    // nonce is bound to the key it seals and to the full AAD.
+    let hedge_key = HedgeKey::derive(root_key)?;
     let mut database_key = DatabaseKey::zeroed();
-    OsRng
-        .try_fill_bytes(database_key.0.fill_in_place())
-        .map_err(|_| LocalProtectionError::Random)?;
-    let nonce = random::<NONCE_LEN>()?;
+    random::hedged(
+        random::DATABASE_KEY_DOMAIN,
+        hedge_key.expose(),
+        &[],
+        &[&[FORMAT_VERSION]],
+        database_key.0.fill_in_place(),
+    );
+    let mut nonce = [0_u8; NONCE_LEN];
+    let associated_data = aad();
+    let prefix =
+        random::length_prefix(&associated_data).map_err(|_| LocalProtectionError::Internal)?;
+    random::hedged(
+        random::DATABASE_KEY_NONCE_DOMAIN,
+        hedge_key.expose(),
+        database_key.0.expose(),
+        &[&prefix, &associated_data],
+        &mut nonce,
+    );
+    drop(hedge_key);
     let sealed = seal_block(root_key.expose(), &nonce, &aad(), database_key.0.expose())?;
     let mut bytes = [0_u8; WrappedDatabaseKey::LEN];
     bytes[0] = FORMAT_VERSION;
@@ -210,13 +228,13 @@ mod tests {
 
     #[test]
     fn the_database_key_opens_with_its_root_key_only() {
-        let root_key = RootKey::generate().expect("random");
+        let root_key = RootKey::generate(None);
         let (key, wrapped) = create_database_key(&root_key).expect("create");
         let reread = WrappedDatabaseKey::from_bytes(&wrapped.to_bytes()).expect("round trip");
         let opened = open_database_key(&root_key, &reread).expect("open");
         assert_eq!(statement(&opened), statement(&key));
 
-        let other_root = RootKey::generate().expect("random");
+        let other_root = RootKey::generate(None);
         assert_eq!(
             open_database_key(&other_root, &wrapped).err(),
             Some(LocalProtectionError::WrongPasswordOrFactor)
@@ -232,7 +250,7 @@ mod tests {
 
     #[test]
     fn two_profiles_get_different_database_keys() {
-        let root_key = RootKey::generate().expect("random");
+        let root_key = RootKey::generate(None);
         let (first, _) = create_database_key(&root_key).expect("create");
         let (second, _) = create_database_key(&root_key).expect("create");
         assert_ne!(statement(&first), statement(&second));
@@ -240,7 +258,7 @@ mod tests {
 
     #[test]
     fn the_statement_is_sqlciphers_raw_key_form() {
-        let root_key = RootKey::generate().expect("random");
+        let root_key = RootKey::generate(None);
         let (key, _) = create_database_key(&root_key).expect("create");
         let text = statement(&key);
         assert_eq!(text.len(), 83);
@@ -258,7 +276,7 @@ mod tests {
     #[test]
     fn the_purpose_string_is_part_of_the_aad() {
         assert_eq!(&aad()[..25], b"pigeon.store.sqlcipher.v1");
-        let root_key = RootKey::generate().expect("random");
+        let root_key = RootKey::generate(None);
         let (_, wrapped) = create_database_key(&root_key).expect("create");
         let mut out = [0_u8; ROOT_KEY_LEN];
         let mut other = aad();

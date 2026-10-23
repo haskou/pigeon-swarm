@@ -490,3 +490,158 @@ fn an_arrow_inside_generic_arguments_does_not_end_them() {
         [("x.rs".to_owned(), "other".to_owned())]
     );
 }
+
+/// ADR 0013 section 3.1 rule 4 (D2) and rule 3.8.1: names that mean a
+/// generator other than the crate's one aborting draw path. Library functions
+/// that pick their own generator (`KyberPreKeyRecord::generate`), the OS
+/// generator outside `src/random.rs`, and every user-space generator or
+/// seeding call.
+const OWN_GENERATOR_NAMES: &[&str] = &[
+    "KyberPreKeyRecord::generate",
+    // libsignal: decrypts with its own `OsRng.unwrap_err()` (review SL-R-PS235).
+    "sealed_sender_decrypt",
+    // Every `getrandom` version and path (`getrandom02::getrandom`,
+    // `getrandom03::fill`, `getrandom04::fill`, review SL-R-PS235).
+    "getrandom",
+    "OsRng",
+    "SysRng",
+    "ThreadRng",
+    "thread_rng",
+    "rand09::rng(",
+    "rand::rng(",
+    "rand09::random",
+    "rand::random",
+    "from_entropy",
+    "from_os_rng",
+    "::from_seed(",
+    "seed_from_u64",
+    "StdRng",
+    "SmallRng",
+    "ChaCha",
+];
+
+/// The one file allowed to name the OS generator (ADR 0013 section 3.6).
+const DRAW_PATH_FILE: &str = "random.rs";
+
+/// Functions of `rand09` (and `rand`) that hand out a user-space generator or
+/// a value from one when imported by name: `use rand09::rng; rng()` or
+/// `use rand09::{rng, Rng}` (code review CR-PS235).
+const IMPORTED_GENERATOR_FUNCTIONS: &[&str] =
+    &["rng", "random", "thread_rng", "random_iter", "random_range"];
+
+/// The lines (1-based) of `source` that name an own generator; `OsRng` is
+/// allowed only when `allow_os_generator` (the draw-path file).
+fn own_generator_lines(source: &str, allow_os_generator: bool) -> Vec<(usize, &'static str)> {
+    let code = code_only(source);
+    let mut found = Vec::new();
+    for (number, line) in code.lines().enumerate() {
+        for name in OWN_GENERATOR_NAMES {
+            if allow_os_generator && *name == "OsRng" {
+                continue;
+            }
+            if line.contains(name) {
+                found.push((number + 1, *name));
+            }
+        }
+    }
+    found.extend(imported_generator_functions(&code));
+    found.sort_unstable();
+    found
+}
+
+/// Imports of a generator function from `rand09` or `rand`, also inside a
+/// `{…}` group that spans lines. Returns (line of the `use`, name).
+fn imported_generator_functions(code: &str) -> Vec<(usize, &'static str)> {
+    let mut found = Vec::new();
+    for crate_path in ["use rand09::", "use rand::"] {
+        let mut offset = 0;
+        while let Some(start) = code[offset..].find(crate_path) {
+            let absolute = offset + start;
+            let after = &code[absolute..];
+            let import = &after[..after.find(';').unwrap_or(after.len())];
+            let line = code[..absolute].matches('\n').count() + 1;
+            for word in import.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+                if let Some(name) = IMPORTED_GENERATOR_FUNCTIONS
+                    .iter()
+                    .find(|name| **name == word)
+                {
+                    found.push((line, *name));
+                }
+            }
+            offset = absolute + crate_path.len();
+        }
+    }
+    found
+}
+
+/// ADR 0013 D2 rule 4 and rule 3.8.1 (card PS-235): no product source calls a
+/// library function that picks its own generator, and only the draw-path
+/// file names the OS generator.
+#[test]
+fn no_source_picks_its_own_generator_and_only_the_draw_path_names_the_os_one() {
+    let mut draw_path_seen = false;
+    for (path, text) in rust_sources(Path::new(SRC)) {
+        let draw_path = relative_to_src(&path) == DRAW_PATH_FILE;
+        draw_path_seen |= draw_path;
+        let found = own_generator_lines(&text, draw_path);
+        assert!(
+            found.is_empty(),
+            "{path}: {found:?}: draw through crate::random"
+        );
+    }
+    assert!(
+        draw_path_seen,
+        "src/{DRAW_PATH_FILE} not found: the rule would pass vacuously"
+    );
+}
+
+#[test]
+fn the_generator_rule_reports_every_planted_name_and_ignores_comments_and_strings() {
+    for planted in [
+        "let k = KyberPreKeyRecord::generate(id, ts, &key);",
+        "let mut rng = OsRng.unwrap_err();",
+        "let mut rng = rand09::rngs::OsRng;",
+        "let x: u8 = rand::random();",
+        "let mut rng = rand09::rng();",
+        "let mut rng = StdRng::seed_from_u64(1);",
+        "let mut rng = ChaCha20Rng::from_entropy();",
+        "let mut rng = SmallRng::from_os_rng();",
+        "let t = thread_rng();",
+        "let n = getrandom02::getrandom(&mut buffer);",
+        "getrandom03::fill(&mut buffer)?;",
+        "getrandom04::fill(&mut buffer)?;",
+        "let r = getrandom::u64();",
+        "let plaintext = sealed_sender_decrypt(&ciphertext, &trust_root, ts, None, id, dev, &mut a, &mut b, &mut c, &mut d).await?;",
+        "use rand09::rng;\nlet x: u8 = rng().random();",
+        "use rand09::{Rng, rng};",
+        "use rand09::{\n    Rng,\n    rng,\n};",
+        "use rand::random;",
+    ] {
+        assert!(!own_generator_lines(planted, false).is_empty(), "{planted}");
+    }
+    assert!(
+        own_generator_lines("OsRng.try_fill_bytes(b);", true).is_empty(),
+        "draw path"
+    );
+    // Accepted imports: the traits, and methods on the crate's generator.
+    assert!(
+        own_generator_lines(
+            "use rand09::{CryptoRng, Rng};\nuse rand09::Rng as _;\nlet mut rng = AbortingRng;\nrng.random_range(1..=9)",
+            false
+        )
+        .is_empty(),
+        "importing the trait and calling methods on the crate's generator is fine"
+    );
+    assert!(
+        !own_generator_lines("KyberPreKeyRecord::generate(a);", true).is_empty(),
+        "never allowed"
+    );
+    assert!(
+        own_generator_lines(
+            "// OsRng\nlet s = \"KyberPreKeyRecord::generate\";\nKyberPreKeyRecord::new(a);",
+            false
+        )
+        .is_empty(),
+        "comments and strings are not code"
+    );
+}

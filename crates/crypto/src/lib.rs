@@ -68,6 +68,7 @@ pub mod kdf;
 pub mod local_protection;
 pub mod password;
 pub mod prekeys;
+pub mod random;
 pub mod seed;
 pub mod session;
 

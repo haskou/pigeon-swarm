@@ -749,6 +749,7 @@ sh spikes/s2-argon/openssl_check.sh
 | 2026-10-22 | PS-107 | **Status Proposed -> Accepted.** Addendum for the LOW findings of review SL-PS067-r2 (below). No change to any normative value, label, vector or header window; 2.9 vectors untouched |
 | 2026-10-22 | PS-017 (r2) | **Amendment (security-lead reviewed, SL-PS017-r2):** 2.2 Password storage changes from `Zeroizing<String>` (capacity 1024) to `Secret<[u8; 1024]>` plus `len` with a bounded writer that refuses to exceed 1024 bytes (producer decision M2, review SL-PS017). No normative value, label, vector or header window changes |
 | 2026-10-22 | PS-089 | Editorial: spec path `docs/architecture/v1-design.md` (English), spike reports in the studio-internal folder, spec quotes in English. Spec §3.3 now states that the web has no password-free mode (2.6, 2.8) |
+| 2026-10-23 | PS-018 | Editorial: card PS-018 maps **spike S2 (Argon2 question) to this ADR** and to ADR 0001. Spec §3.3 now quotes the values fixed here (p=4, 16-byte salt per wrap, header window 256 MiB to 1 GiB in 64 MiB steps with t=3), the §8 S2 row records the result and the §1 decision log has a row for them. The web floor of 2.8 is gate G3 of ADR 0005; the factor kinds and tiers behind 2.6 are ADR 0008. No normative value, label, vector or header window changes |
 
 PS-107 findings of SL-PS067-r2 and where they are fixed:
 

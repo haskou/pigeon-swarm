@@ -1069,3 +1069,13 @@ message or vector changes.
 Verified by reading libsignal `b2a5c30` in `pigeon-cargo-git`: `rust/core/src/curve.rs` (`KeyType::Djb` is
 `0x05`) and `rust/protocol/src/kem.rs` (`KeyType::Kyber1024` is `0x08`; `0x07` and `0x0A` only behind
 non-default features).
+
+### 2026-10-23 — editorial (card PS-018, TD-PS018)
+
+No decision, label, vector or rule changes. Card PS-018 maps every spike decision to an ADR: **spike S2 (libsignal
+APIs, seed and identity) is decided here and in ADR 0002 (Argon2)**, and the spec now says so. The spec carries
+the values this ADR froze: §3.1 states the input keying material of the identity derivation (the 64 ASCII bytes of
+the seed, no salt, section 2.3), the §8 S2 row records the result, and the §1 decision log has a row for the
+seed and password-KDF values. Two labels proposed by other spikes are still to be entered in the registry of
+2.3 by their own cards, not by this note: `pigeon.mls-binding.v1` (ADR 0006 §2.4, card PS-090) and the
+`pigeon.rendezvous*` and `pigeon.factor.*` labels (ADR 0010 §2.3 and ADR 0008 §2.1, cards PS-188 and PS-093).

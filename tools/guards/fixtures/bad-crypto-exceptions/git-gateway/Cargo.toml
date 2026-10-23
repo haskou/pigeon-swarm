@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture (PS-237): the member's rusqlite is a git package, not crates.io.
+# The guard must stop with an error, not pass.
+[workspace]
+resolver = "3"
+members = ["crates/store"]

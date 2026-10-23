@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture (PS-237): the same workspace as pass-store-sqlcipher without
+# tools/guards/crypto-exceptions.txt, so the SQLCipher path is refused.
+[workspace]
+resolver = "3"
+members = ["crates/store"]

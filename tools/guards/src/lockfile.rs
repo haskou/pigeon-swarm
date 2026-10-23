@@ -23,6 +23,10 @@ pub struct LockedPackage {
     /// Where it comes from (`registry+…`, `git+…`); `None` for a local
     /// (path) package.
     pub source: Option<String>,
+    /// Its `dependencies` entries as cargo writes them: `name`,
+    /// `name version` or `name version (source)`, in file order (PS-237:
+    /// the resolved graph the transitive-crypto rule walks).
+    pub dependencies: Vec<String>,
     /// 1-based line of its `[[package]]` header.
     pub line: usize,
 }
@@ -50,6 +54,7 @@ struct PackageFields {
     name: Option<String>,
     version: Option<String>,
     source: Option<String>,
+    dependencies: Vec<String>,
 }
 
 const PACKAGE_KEYS: &[&str] = &[
@@ -129,6 +134,7 @@ fn finish(table: Table, out: &mut Vec<LockedPackage>) -> Result<(), LockFormatEr
         name,
         version,
         source: fields.source,
+        dependencies: fields.dependencies,
         line,
     };
     if let Some(earlier) = out.iter().find(|earlier| {
@@ -176,9 +182,39 @@ fn package_field<'a>(
         "name" => fields.name = Some(string(value, line)?),
         "version" => fields.version = Some(string(value, line)?),
         "source" => fields.source = Some(string(value, line)?),
+        "dependencies" => fields.dependencies = string_array(value, line, lines)?,
         _ => any_value(value, line, lines)?,
     }
     Ok(())
+}
+
+/// An array of strings, one-line or multi-line.
+fn string_array<'a>(
+    value: &str,
+    line: usize,
+    lines: &mut impl Iterator<Item = (usize, &'a str)>,
+) -> Result<Vec<String>, LockFormatError> {
+    if value == "[" {
+        let mut items = Vec::new();
+        for (index, raw_line) in lines.by_ref() {
+            let item = raw_line.trim();
+            if item == "]" {
+                return Ok(items);
+            }
+            items.push(string(item.strip_suffix(',').unwrap_or(item), index + 1)?);
+        }
+        return Err(error(line, "array is never closed".into()));
+    }
+    let items = value
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .ok_or_else(|| error(line, format!("expected an array, found `{value}`")))?;
+    items
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| string(item, line))
+        .collect()
 }
 
 /// A string or an array of strings; a multi-line array (`[` ending the
@@ -276,6 +312,7 @@ version = "1.0.0"
             name: name.into(),
             version: version.into(),
             source: source.map(Into::into),
+            dependencies: Vec::new(),
             line,
         }
     }
@@ -289,7 +326,10 @@ version = "1.0.0"
         assert_eq!(
             packages(REAL_SHAPE).unwrap(),
             vec![
-                package("pigeon-core", "0.0.0", None, 5),
+                LockedPackage {
+                    dependencies: vec!["serde".into(), "sha2 0.10.9".into()],
+                    ..package("pigeon-core", "0.0.0", None, 5)
+                },
                 package(
                     "sha2",
                     "0.10.9",
@@ -305,6 +345,20 @@ version = "1.0.0"
         let text = "version = 4\n[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\nreplace = \"serde 1.0.0\"\n[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n";
         let found = packages(text).unwrap();
         assert_eq!(found[1], package("serde", "1.0.0", None, 7));
+    }
+
+    #[test]
+    fn dependencies_are_read_from_one_line_and_multi_line_arrays() {
+        let text = "[[package]]\nname = \"a\"\nversion = \"1\"\ndependencies = [\"b\", \"c 2.0.0\"]\n[[package]]\nname = \"d\"\nversion = \"1\"\ndependencies = []\n";
+        let found = packages(text).unwrap();
+        assert_eq!(found[0].dependencies, ["b", "c 2.0.0"]);
+        assert_eq!(found[1].dependencies, Vec::<String>::new());
+    }
+
+    #[test]
+    fn dependencies_that_are_not_an_array_are_an_error() {
+        let text = "[[package]]\nname = \"a\"\nversion = \"1\"\ndependencies = \"b\"\n";
+        assert!(reason(text).contains("expected an array"));
     }
 
     #[test]

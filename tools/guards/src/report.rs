@@ -43,6 +43,12 @@ pub enum Rule {
     /// enabled through the `test-support` feature outside
     /// `[dev-dependencies]`, so a product build would compile it.
     PlatformTestSupport,
+    /// A cryptographic toolkit (`openssl*`, `aws-lc*`, `ring`, …) in the
+    /// resolved dependency closure of a crate other than `pigeon-crypto`,
+    /// outside the entries of `tools/guards/crypto-exceptions.txt`, or a
+    /// feature of an entry enabled by a crate that has no entry of its own
+    /// (ADR 0004 section 6, PS-237).
+    TransitiveCrypto,
     /// Unknown or missing workspace member.
     Membership,
     /// A suppression of the `disallowed_methods` / `disallowed_types` lints
@@ -69,6 +75,7 @@ impl fmt::Display for Rule {
             Rule::CryptoRename => "crypto-rename",
             Rule::SecurityRandom => "security-random",
             Rule::PlatformTestSupport => "platform-test-support",
+            Rule::TransitiveCrypto => "transitive-crypto",
             Rule::Membership => "membership",
             Rule::LintSuppression => "lint-suppression",
             Rule::FileSize => "file-size",
@@ -122,6 +129,9 @@ pub struct Report {
     /// workspace manifest, every member manifest, the `justfile`, cargo
     /// config files and CI scripts that exist).
     pub lint_files_checked: usize,
+    /// Packages visited by the transitive-crypto walk, over all non-crypto
+    /// members (each member counts its own closure).
+    pub closure_packages_checked: usize,
     /// Files whose non-test lines were counted by the file-size rule (0 when
     /// the rule did not run).
     pub files_sized: usize,

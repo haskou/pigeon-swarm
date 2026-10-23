@@ -40,6 +40,14 @@
 //!   `StdRng`/`ChaCha*Rng` seeded from a non-OS source (PS-146), without an
 //!   allow comment stating the value has no security role (none is accepted
 //!   in `pigeon-crypto`; ADR 0001 rule 9; see [`randscan`]);
+//! - [`Rule::TransitiveCrypto`]: a cryptographic toolkit (`openssl*`, `aws-lc*`,
+//!   `ring`, …, see [`rules::TRANSITIVE_CRYPTO_PATTERNS`]) anywhere in the
+//!   resolved dependency closure of a crate other than `pigeon-crypto`, except
+//!   below a gateway named by an entry of `tools/guards/crypto-exceptions.txt`
+//!   (the `SQLCipher` feature of `rusqlite` under `pigeon-store`; the `libp2p`
+//!   transport toolkits of `pigeon-node` and `pigeon-sdk`), or such a feature
+//!   enabled by a crate without an entry of its own (ADR 0004 section 6,
+//!   PS-237; see [`transitive`], [`closure`] and [`exceptions`]);
 //! - [`Rule::SourceScope`]: a file the crate compiles or includes that lies
 //!   outside the crate directory or does not exist, a reference the guard
 //!   cannot resolve, an `include*` builtin named without `!` (renamed or
@@ -77,6 +85,7 @@
 
 pub mod cfgscan;
 pub mod error;
+pub mod exceptions;
 pub mod filesize;
 pub mod lexer;
 pub mod lintconfig;
@@ -89,11 +98,13 @@ pub mod rules;
 pub mod srcscan;
 pub mod testcode;
 
+mod closure;
 mod deps;
 mod lintcheck;
 mod metadata;
 mod scope;
 mod testsupport;
+mod transitive;
 
 pub use error::{Error, FileAction};
 pub use report::{Options, Report, Rule, Violation};
@@ -138,6 +149,7 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
     for member in &members {
         check_member(member, &members, &mut report)?;
     }
+    report.closure_packages_checked = transitive::check(workspace_root, &members, &mut report)?;
     report.lint_files_checked =
         lintcheck::check_configuration(workspace_root, &members, &mut report)?;
     report.finish();

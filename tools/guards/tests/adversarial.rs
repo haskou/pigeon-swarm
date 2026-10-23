@@ -31,6 +31,7 @@ const FIXTURES: &[&str] = &[
     "cross-file-rand-alias",
     "randomness-escapes",
     "cfg-test-in-macro-tree",
+    "git-gateway-name",
     "lint-renamed-names",
     "lint-hyphenated-flags",
     "lint-inline-tables",
@@ -363,6 +364,20 @@ fn a_cfg_test_inside_a_macro_token_tree_does_not_hide_the_file_or_its_modules() 
     );
     let (_, text) = summary(&run("cfg-test-in-macro-tree"));
     assert!(!text.contains("leading.rs"), "{text}");
+}
+
+#[test]
+fn a_git_package_named_like_the_gateway_is_not_the_gateway() {
+    // SL-R-PS237: pigeon-node depends on a git package named `rusqlite`
+    // that links openssl-sys; the entry of pigeon-store excuses only the
+    // crates.io package its own lock entry names.
+    assert_reports(
+        "git-gateway-name",
+        &[(Rule::TransitiveCrypto, "pigeon-node")],
+        &[
+            "pigeon-node: Cargo.lock: native cryptographic toolkit openssl-sys 0.9.117 is in the dependency closure (pigeon-node -> rusqlite -> openssl-sys)",
+        ],
+    );
 }
 
 #[test]

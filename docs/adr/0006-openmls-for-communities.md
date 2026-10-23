@@ -61,6 +61,14 @@ S4 found it fit, with the conditions of 2.6. The alternatives named by S4 stay a
   `crates/store` owns. `crates/store` and the provider must use the same `rusqlite` major (0.37 at S4). One
   database, one transaction scope: libsignal state and MLS state in the same file, so one transaction covers
   "session advanced and epoch advanced".
+- **The crypto library of `store` outside `pigeon-crypto` (ADR 0004 section 6, card PS-237).** `crates/store` enables
+  the `rusqlite` feature `bundled-sqlcipher-vendored-openssl`, which builds OpenSSL (`openssl-src`) and links it
+  (`openssl-sys`) under `libsqlite3-sys`. It is allowed for one reason, SQLCipher page encryption, and only there:
+  store code never calls OpenSSL directly (no `openssl*` dependency of `store`, enforced by `Rule::Crypto`; the
+  workspace lint `unsafe_code = "forbid"` blocks hand-written FFI to libcrypto), the database key comes from
+  `pigeon-crypto` as a `PRAGMA key` statement, and `just guards` walks the dependency closure of every other crate
+  so that no second path to OpenSSL appears (`tools/guards/crypto-exceptions.txt`; the only other entries are the
+  `libp2p` transport toolkits of `node` and `sdk`, ADR 0004 section 6).
 - `crates/store` sets `PRAGMA cipher_memory_security = ON` explicitly and a CI test asserts a non-empty
   `cipher_version` (the SQLCipher feature wins by Cargo feature unification today, which is an accident to pin).
 - **Unit of work** is the only way to call a mutating OpenMLS function: `BEGIN IMMEDIATE`, the operation,

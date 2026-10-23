@@ -210,6 +210,21 @@ pub(crate) fn check_target_dependency(
     Ok(())
 }
 
+/// The packages of `<workspace root>/Cargo.lock`.
+///
+/// # Errors
+/// If the file cannot be read or is not in the format the guard reads.
+pub(crate) fn read_lock(workspace_root: &Path) -> Result<Vec<lockfile::LockedPackage>, Error> {
+    let path = workspace_root.join("Cargo.lock");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|source| Error::io(FileAction::Read, &path, source))?;
+    lockfile::packages(&text).map_err(|format| Error::MalformedLock {
+        path,
+        line: format.line,
+        reason: format.reason,
+    })
+}
+
 /// Every source-less package of `<workspace root>/Cargo.lock` must be a
 /// workspace member, and every member must be in the lock.
 ///
@@ -219,14 +234,7 @@ pub(crate) fn check_local_packages(
     members: &[Member<'_>],
     report: &mut Report,
 ) -> Result<usize, Error> {
-    let path = workspace_root.join("Cargo.lock");
-    let text = std::fs::read_to_string(&path)
-        .map_err(|source| Error::io(FileAction::Read, &path, source))?;
-    let packages = lockfile::packages(&text).map_err(|format| Error::MalformedLock {
-        path: path.clone(),
-        line: format.line,
-        reason: format.reason,
-    })?;
+    let packages = read_lock(workspace_root)?;
     let local = |name: &str, version: &str| {
         packages.iter().any(|package| {
             package.source.is_none() && package.name == name && package.version == version

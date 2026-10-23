@@ -171,12 +171,67 @@ pub const CRYPTO_PATTERNS: &[&str] = &[
     "tokio-native-tls",
     "sodiumoxide",
     "libsodium-sys*",
+    "wolfssl*",
+    "mbedtls*",
+    "botan*",
+    "nettle*",
+    "gnutls*",
+    "bssl*",
+    "s2n-tls*",
+    "pqcrypto*",
+    "oqs*",
+    "secp256k1-sys",
+    "blst",
     "orion",
     // libp2p's transport-security crates: `net`/`node` use them through the
     // `libp2p` facade features, never by name.
     "libp2p-noise",
     "libp2p-tls",
 ];
+
+/// Cryptographic toolkits that no crate but [`CRYPTO_CRATE`] may have
+/// anywhere in its resolved dependency closure, not only as a direct
+/// dependency, apart from the entries of [`CRYPTO_EXCEPTIONS_PATH`] (PS-237;
+/// ADR 0004 section 6): the native C toolkits (`openssl*`, `boring*`,
+/// `aws-lc*`, `wolfssl*`, `mbedtls*`, `botan*`, `nettle*`, `gnutls*`,
+/// `bssl*`, `s2n-tls*`, `libsodium-sys*`, `native-tls`, `sodiumoxide`), the
+/// post-quantum and curve libraries that are not `RustCrypto` (`pqcrypto*`,
+/// `oqs*`, `secp256k1-sys`, `blst`) and `ring` (Rust with a large C and
+/// assembly core). The libp2p transport stack brings `ring` and `aws-lc*`;
+/// ADR 0004 section 6 accepts them below the `libp2p` facade of `node` and
+/// `sdk` through two entries each, not by leaving them off this list. Every
+/// pattern is also in [`CRYPTO_PATTERNS`] (a test checks it). Same pattern
+/// syntax as [`CRYPTO_PATTERNS`].
+pub const TRANSITIVE_CRYPTO_PATTERNS: &[&str] = &[
+    "openssl*",
+    "boring*",
+    "aws-lc*",
+    "ring",
+    "wolfssl*",
+    "mbedtls*",
+    "botan*",
+    "nettle*",
+    "gnutls*",
+    "bssl*",
+    "s2n-tls*",
+    "pqcrypto*",
+    "oqs*",
+    "secp256k1-sys",
+    "blst",
+    "native-tls",
+    "libsodium-sys*",
+    "sodiumoxide",
+];
+
+/// The source of every crates.io package in `Cargo.lock`; a gateway of the
+/// allow-list must have it, so a git or path package with the same name is
+/// not the gateway (PS-237).
+pub const CRATES_IO_SOURCE: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+/// Where the allow-list of [`TRANSITIVE_CRYPTO_PATTERNS`] exceptions lives,
+/// relative to the workspace root (PS-237). An absent file is an empty
+/// list; see [`crate::exceptions`] for the format.
+pub const CRYPTO_EXCEPTIONS_PATH: &str = "tools/guards/crypto-exceptions.txt";
 
 /// The `rand` package (ADR 0001 rule 9, amendment A3).
 pub const RAND_PACKAGE: &str = "rand";
@@ -411,14 +466,27 @@ pub fn is_platform_cfg_ident(ident: &str) -> bool {
     ident.starts_with("target_") || ident == "unix" || ident == "windows"
 }
 
-/// Whether `package` is a cryptographic library per [`CRYPTO_PATTERNS`].
-#[must_use]
-pub fn is_crypto_package(package: &str) -> bool {
-    CRYPTO_PATTERNS.iter().any(|pattern| {
+/// Whether `package` matches one of `patterns` (a name, or a prefix ending
+/// in `*`).
+fn matches_pattern(patterns: &[&str], package: &str) -> bool {
+    patterns.iter().any(|pattern| {
         pattern
             .strip_suffix('*')
             .map_or(package == *pattern, |prefix| package.starts_with(prefix))
     })
+}
+
+/// Whether `package` is a cryptographic library per [`CRYPTO_PATTERNS`].
+#[must_use]
+pub fn is_crypto_package(package: &str) -> bool {
+    matches_pattern(CRYPTO_PATTERNS, package)
+}
+
+/// Whether `package` is a native cryptographic toolkit per
+/// [`TRANSITIVE_CRYPTO_PATTERNS`].
+#[must_use]
+pub fn is_transitive_crypto_package(package: &str) -> bool {
+    matches_pattern(TRANSITIVE_CRYPTO_PATTERNS, package)
 }
 
 /// The crates `member` may depend on, or `None` if `member` is not a known
@@ -586,6 +654,59 @@ mod tests {
             "subtle-ish",
         ] {
             assert!(!is_crypto_package(name), "{name} should not be crypto");
+        }
+    }
+
+    #[test]
+    fn every_transitive_pattern_is_literally_a_direct_pattern_and_matches_its_toolkits() {
+        for pattern in super::TRANSITIVE_CRYPTO_PATTERNS {
+            assert!(
+                super::CRYPTO_PATTERNS.contains(pattern),
+                "{pattern} is not in CRYPTO_PATTERNS"
+            );
+        }
+        for name in [
+            "openssl",
+            "openssl-sys",
+            "openssl-src",
+            "boring-sys",
+            "native-tls",
+            "ring",
+            "aws-lc-rs",
+            "aws-lc-sys",
+            "wolfssl",
+            "mbedtls-sys-auto",
+            "botan-sys",
+            "nettle-sys",
+            "gnutls-sys",
+            "bssl-sys",
+            "s2n-tls-sys",
+            "pqcrypto-kyber",
+            "oqs-sys",
+            "secp256k1-sys",
+            "blst",
+            "libsodium-sys-stable",
+            "sodiumoxide",
+        ] {
+            assert!(super::is_transitive_crypto_package(name), "{name}");
+            assert!(
+                is_crypto_package(name),
+                "{name} is not a direct pattern match"
+            );
+        }
+        for name in [
+            "rustls",
+            "snow",
+            "sha2",
+            "rusqlite",
+            "libsqlite3-sys",
+            "pigeon-crypto",
+            "ringbuf",
+            "blstrs-ish",
+            "secp256k1",
+            "libp2p-noise",
+        ] {
+            assert!(!super::is_transitive_crypto_package(name), "{name}");
         }
     }
 

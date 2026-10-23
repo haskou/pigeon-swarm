@@ -527,6 +527,119 @@ fn lint_suppression_outside_the_allowed_places_fails() {
     assert_eq!(report.lint_files_checked, 6, "{text}");
 }
 
+#[test]
+fn the_allowed_sqlcipher_path_passes_and_is_walked() {
+    let report = run("pass-store-sqlcipher", false);
+    let (_, text) = summary(&report);
+    assert!(report.violations.is_empty(), "{text}");
+    // Store and node each walk rusqlite -> libsqlite3-sys -> openssl-sys ->
+    // openssl-src: 5 states each (the member and the four packages).
+    assert_eq!(report.closure_packages_checked, 10, "{text}");
+}
+
+#[test]
+fn two_members_with_their_own_entries_on_one_gateway_both_pass() {
+    let report = run("pass-two-members-one-gateway", false);
+    let (_, text) = summary(&report);
+    assert!(report.violations.is_empty(), "{text}");
+    assert_eq!(report.closure_packages_checked, 10, "{text}");
+}
+
+#[test]
+fn the_features_table_cannot_enable_the_sqlcipher_feature_in_another_crate() {
+    for (fixture, value) in [
+        (
+            "bad-transitive-feature-table",
+            "rusqlite/bundled-sqlcipher-vendored-openssl",
+        ),
+        (
+            "bad-transitive-feature-table-weak",
+            "sql?/bundled-sqlcipher-vendored-openssl",
+        ),
+    ] {
+        let report = run(fixture, false);
+        let (pairs, text) = summary(&report);
+        assert_eq!(
+            pairs,
+            vec![(Rule::TransitiveCrypto, "pigeon-node")],
+            "{fixture}: {text}"
+        );
+        let needle =
+            format!("pigeon-node: Cargo.toml: feature `sqlcipher` of [features] enables `{value}`");
+        assert!(
+            text.contains(&needle),
+            "{fixture}: missing `{needle}` in:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn a_direct_openssl_dependency_fails_even_beside_the_allowed_path() {
+    let report = run("bad-transitive-direct", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![
+            (Rule::Crypto, "pigeon-store"),
+            (Rule::TransitiveCrypto, "pigeon-store")
+        ],
+        "{text}"
+    );
+    for needle in [
+        "pigeon-store: depends on cryptographic library openssl (normal)",
+        "pigeon-store: Cargo.lock: native cryptographic toolkit openssl 0.10.80 is in the dependency closure (pigeon-store -> openssl)",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // The allowed path below rusqlite is not reported.
+    assert!(!text.contains("rusqlite ->"), "{text}");
+}
+
+#[test]
+fn another_crate_pulling_openssl_through_a_wrapper_fails_and_store_stays_allowed() {
+    let report = run("bad-transitive-indirect", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![(Rule::TransitiveCrypto, "pigeon-node")],
+        "{text}"
+    );
+    assert!(
+        text.contains("native cryptographic toolkit openssl-sys 0.9.117 is in the dependency closure (pigeon-node -> dbhelper -> openssl-sys)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn another_crate_enabling_the_sqlcipher_feature_fails() {
+    let report = run("bad-transitive-feature", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![(Rule::TransitiveCrypto, "pigeon-node")],
+        "{text}"
+    );
+    assert!(
+        text.contains("pigeon-node: Cargo.toml: enables feature `bundled-sqlcipher-vendored-openssl` of rusqlite (normal), which links openssl-src, openssl-sys; only pigeon-store may"),
+        "{text}"
+    );
+}
+
+#[test]
+fn without_an_allow_list_the_sqlcipher_path_is_refused() {
+    let report = run("bad-transitive-no-exception", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![(Rule::TransitiveCrypto, "pigeon-store")],
+        "{text}"
+    );
+    assert!(
+        text.contains("(pigeon-store -> rusqlite -> libsqlite3-sys -> openssl-sys)"),
+        "{text}"
+    );
+}
+
 /// What the `pigeon-guards` binary must do on one fixture workspace.
 struct BinaryExpectation {
     /// Directory name under `fixtures/`.
@@ -576,11 +689,19 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-security-random-crypto", "security-random"),
     fails_with("bad-platform-test-support", "platform-test-support"),
     fails_with("bad-lint-suppression", "lint-suppression"),
+    passes("pass-store-sqlcipher"),
+    passes("pass-two-members-one-gateway"),
+    fails_with("bad-transitive-feature-table", "transitive-crypto"),
+    fails_with("bad-transitive-feature-table-weak", "transitive-crypto"),
+    fails_with("bad-transitive-direct", "transitive-crypto"),
+    fails_with("bad-transitive-indirect", "transitive-crypto"),
+    fails_with("bad-transitive-feature", "transitive-crypto"),
+    fails_with("bad-transitive-no-exception", "transitive-crypto"),
 ];
 
 /// Directories of `fixtures/` that are not workspaces themselves but hold
 /// more of them; `tests/adversarial.rs` runs the ones inside.
-const FIXTURE_CONTAINERS: &[&str] = &["adversarial"];
+const FIXTURE_CONTAINERS: &[&str] = &["adversarial", "bad-crypto-exceptions"];
 
 fn fixtures_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")

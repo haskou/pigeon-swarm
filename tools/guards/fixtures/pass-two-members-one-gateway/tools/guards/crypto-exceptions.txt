@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Two entries, one gateway.
+allow member=pigeon-store dependency=rusqlite feature=bundled-sqlcipher-vendored-openssl packages=openssl-src,openssl-sys
+allow member=pigeon-node dependency=rusqlite feature=bundled-sqlcipher-vendored-openssl packages=openssl-src,openssl-sys

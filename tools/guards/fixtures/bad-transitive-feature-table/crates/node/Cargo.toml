@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-node"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+rusqlite = "0.40.2"
+
+[features]
+sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]

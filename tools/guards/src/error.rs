@@ -118,6 +118,28 @@ pub enum Error {
         /// What is wrong.
         reason: String,
     },
+    /// The allow-list of native cryptographic toolkits
+    /// (`tools/guards/crypto-exceptions.txt`) is malformed, or an entry
+    /// names something the workspace does not have.
+    #[error("{}:{line}: crypto exception list: {reason}", path.display())]
+    CryptoExceptions {
+        /// The allow-list file.
+        path: PathBuf,
+        /// 1-based line of the entry.
+        line: usize,
+        /// What is wrong.
+        reason: String,
+    },
+    /// A `dependencies` entry of `Cargo.lock` names no package, or more than one.
+    #[error("{}:{line}: Cargo.lock: {reason}", path.display())]
+    LockDependency {
+        /// The lock file.
+        path: PathBuf,
+        /// 1-based line of the package.
+        line: usize,
+        /// What is wrong.
+        reason: String,
+    },
     /// A member is not a source-less package of `Cargo.lock`, so the lock
     /// does not describe this workspace.
     #[error(

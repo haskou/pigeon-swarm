@@ -3,7 +3,7 @@
 
 - Status: **Accepted** once card PS-106 is Done (technical-director decision within spec §2.2; the
   one addition to the spec's text, `node -> platform`, is listed in section 5 for the decision log).
-- Date: 2026-10-22
+- Date: 2026-10-22 · amended 2026-10-23 by card PS-237 (section 6: the one crypto-library exception)
 - Author: TD-PS106 (technical-director) · Reviewer: code-reviewer
 - Spec: `docs/architecture/v1-design.md` §2.1 (crates), §2.2 (dependency rules),
   §3.4.4 (memory hardening)
@@ -11,6 +11,7 @@
   `crates/platform/src/hardening.rs` (`harden_process`, card PS-017); card PS-115 (`SystemClock`).
 - Enforced by: `tools/guards/src/rules.rs` (`ALLOWED_EDGES`), checked by `just guards` in `just ci`.
   `tools/guards/tests/adr_graph.rs` fails when the table in section 3 and `ALLOWED_EDGES` differ.
+  Section 6 is enforced by `tools/guards/src/transitive.rs` and `tools/guards/crypto-exceptions.txt`.
 
 ## 1. Context
 
@@ -153,3 +154,80 @@ Properties the guard's unit tests (`rules.rs`) and fixtures prove:
   `pigeon-platform` to `crates/crypto/Cargo.toml`; this card only allows the edge.
 - **Changing this table** needs a technical-director review and an amendment of this ADR; the
   sync test makes a change in only one of the two places fail.
+
+## 6. Cryptographic toolkits below other crates (amendment, card PS-237)
+
+**Context.** Spec §2.2 and this ADR say only `crypto` depends on cryptographic libraries. The guard
+checked only direct dependencies (`Rule::Crypto`, `CRYPTO_PATTERNS`), and it names `rusqlite` as not
+cryptographic. The code review of PS-021 found the gap: `crates/store` enables the `rusqlite` feature
+`bundled-sqlcipher-vendored-openssl`, which makes `libsqlite3-sys` depend on `openssl-sys` and
+`openssl-src` (`Cargo.lock`: `rusqlite` -> `libsqlite3-sys` -> `openssl-sys` -> `openssl-src`). A
+wrapper crate could add the same kind of dependency below any other crate and no rule would notice.
+The same walk shows that the `libp2p` facade (spec §2.2, `CRYPTO_PATTERNS`) brings `ring` (through
+`libp2p-noise` -> `snow`, and `libp2p-quic`) and `aws-lc-rs` / `aws-lc-sys` (through `libp2p-quic` ->
+`quinn-proto`) below `pigeon-node` and `pigeon-sdk`.
+
+**Decision.**
+
+1. **Two groups of exceptions, nothing else.** The only cryptographic libraries allowed in the
+   dependency closure of a crate other than `pigeon-crypto` are:
+   - **OpenSSL, as built by `openssl-src` and linked by `openssl-sys`, below `rusqlite` with the feature
+     `bundled-sqlcipher-vendored-openssl`, enabled by `pigeon-store` alone.** The reason is SQLCipher
+     page encryption: the encrypted database (spec §3.4, ADR 0006 §2.3) is SQLCipher, and SQLCipher
+     needs a crypto provider; the vendored build keeps it reproducible and independent of a system
+     OpenSSL. It is the encryption of pages at rest, not a protocol primitive of Pigeon Swarm.
+   - **The `libp2p` transport toolkits, `ring` and `aws-lc-rs` / `aws-lc-sys`, below the `libp2p` facade of
+     `pigeon-node` and `pigeon-sdk`.** This records, under the existing facade rule, what `libp2p` pulls
+     in for Noise and QUIC/TLS. `ring` is not pure Rust (it has a C and assembly core) and `aws-lc` is a
+     native C library; both are listed, not waved through. They reach `node` and `sdk` only: `cli` gets
+     them through `sdk`, and the walk does not enter another member. Removing `aws-lc` from the tree is
+     the follow-up PS-281.
+2. **Store code never calls OpenSSL directly.** No crate named `openssl*` (or any other entry of
+   `CRYPTO_PATTERNS`) is a direct dependency of `pigeon-store` or of any crate but `pigeon-crypto`
+   (`Rule::Crypto`, unchanged), so no store source can name `openssl` or `openssl_sys`; and the workspace
+   lint `unsafe_code = "forbid"` blocks hand-written FFI to libcrypto. The database key reaches
+   SQLCipher only through `pigeon-crypto` (`DatabaseKey::with_sqlcipher_key_statement`, ADR 0002), as a
+   `PRAGMA key` statement.
+3. **The closure is checked, not only the direct dependencies.** `Rule::TransitiveCrypto` walks the
+   resolved graph of `Cargo.lock` from every workspace member except `pigeon-crypto` (never into
+   another member, which is walked on its own) and refuses a package of `TRANSITIVE_CRYPTO_PATTERNS`,
+   reporting the path that reaches it: `openssl*`, `boring*`, `aws-lc*`, `ring`, `wolfssl*`, `mbedtls*`,
+   `botan*`, `nettle*`, `gnutls*`, `bssl*`, `s2n-tls*`, `pqcrypto*`, `oqs*`, `secp256k1-sys`, `blst`,
+   `native-tls`, `libsodium-sys*`, `sodiumoxide`. Each is also in `CRYPTO_PATTERNS` (a test checks
+   it). The RustCrypto crates and the Rust TLS and Noise stacks (`sha2`, `rustls`, `snow`, …) are not on
+   the list: the facade rule accepts them and they are not a second native implementation.
+4. **The allow-list is explicit**, `tools/guards/crypto-exceptions.txt`, one line per member, gateway
+   and feature: `pigeon-store` / `rusqlite` / `bundled-sqlcipher-vendored-openssl` (`openssl-src`,
+   `openssl-sys`), and `pigeon-node` and `pigeon-sdk` / `libp2p` / `noise` (`ring`) and `quic`
+   (`aws-lc-rs`, `aws-lc-sys`). An entry excuses its packages only below its **gateway**, the crates.io
+   package that the member's own lock entry names (a git or path package with the same name is not the
+   gateway); the same packages reached any other way are reported. Several entries may share a gateway
+   (two members on `libp2p`): a package is excused when any entry of a gateway on its path lists it.
+   The lock is unified over the whole workspace, so it cannot say which crate enabled a feature; a
+   second check closes that: a member with no entry of its own for a gateway and feature that enables
+   the feature on the gateway, in a dependency entry or in its `[features]` table (`<key>/<feature>` and
+   `<key>?/<feature>`), is a violation. A malformed entry, an entry for a crate, dependency, feature
+   or package the workspace does not have, a feature the member enables only as a dev or build
+   dependency, a gateway that is not a crates.io package, a package not reached below the gateway from
+   the entry's own member (a stale entry) or a duplicate stops the guard with an error (exit 2), never
+   a pass. A missing file is an empty list.
+
+**Consequences.**
+
+- Adding a native toolkit anywhere but under `pigeon-crypto` fails `just guards` until an ADR
+  amendment adds an entry, reviewed by security-lead.
+- `Cargo.lock` is feature-unified: `pigeon-node` lists `rusqlite` (feature `bundled`) directly, and
+  today the lock shows OpenSSL below it too, because `store` enables SQLCipher in the same workspace.
+  `cargo build --workspace` therefore builds one `libsqlite3-sys` with SQLCipher for both crates, while
+  `cargo build -p pigeon-node` does not. This is the "accident to pin" of ADR 0006 §2.3; the guard
+  does not decide it (follow-up PS-280). Features enabled per member through another dependency's
+  features (PS-278) and the `links` key of the native crates (PS-279) are follow-ups as well.
+- Cost of the check: it reads `Cargo.lock` only (no registry access), so it runs offline on the
+  hand-written fixtures.
+
+**Source.** Review finding of PS-021 (code-reviewer) and security review SL-R-PS237; `Cargo.lock` of
+the workspace on 2026-10-23 (`libsqlite3-sys` 0.38.2 depends on `openssl-sys` 0.9.117, which depends
+on `openssl-src` 300.6.1+3.6.3; `libp2p-quic` depends on `ring` 0.17.14 and, through `quinn-proto`,
+on `aws-lc-rs` 1.18.2); `crates/store/Cargo.toml` (feature on `rusqlite` 0.40.2); fixtures
+`tools/guards/fixtures/pass-store-sqlcipher`, `pass-two-members-one-gateway`, `bad-transitive-*`,
+`bad-crypto-exceptions/` and `adversarial/git-gateway-name`.

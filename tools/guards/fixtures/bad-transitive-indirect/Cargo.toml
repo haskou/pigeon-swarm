@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture (PS-237): pigeon-node names no crypto library, but its dependency
+# `dbhelper` pulls in openssl-sys. The allowed SQLCipher path of pigeon-store stays fine.
+[workspace]
+resolver = "3"
+members = ["crates/store", "crates/node"]

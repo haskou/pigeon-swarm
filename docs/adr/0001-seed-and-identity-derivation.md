@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0001 — Seed format and identity derivation
 
-- Status: **Accepted** (card PS-066 Done; amended in place by card PS-079, see section 9 "Amendments"; amended text is marked `[A1]` (first pass) and `[A2]` (rework after security-lead review SL-PS079); and by card PS-112 (decision SL-PS112, applied by PS-136), marked `[A3]` (rule 9 only); and by card PS-131 (SL-PS131), marked `[A4]` (registry of `pigeon.` strings and signing domains, 2.3 only); and by card PS-156, marked `[A5]` (identity-key signing domains and username hash prefixes in the same registry, 2.3 only))
+- Status: **Accepted** (card PS-066 Done; amended in place by card PS-079, see section 9 "Amendments"; amended text is marked `[A1]` (first pass) and `[A2]` (rework after security-lead review SL-PS079); and by card PS-112 (decision SL-PS112, applied by PS-136), marked `[A3]` (rule 9 only); and by card PS-131 (SL-PS131), marked `[A4]` (registry of `pigeon.` strings and signing domains, 2.3 only); and by card PS-156, marked `[A5]` (identity-key signing domains and username hash prefixes in the same registry, 2.3 only); and by card PS-090, marked `[A6]` (the identity-key domains of ADR 0011 in the same registry, 2.3 only); and by card PS-093, marked `[A7]` (the local-protection strings of ADR 0002 and ADR 0008 in the same registry, 2.3 only))
 - Date: 2026-10-22 (amended 2026-10-22)
 - Author: CE-PS066, amended by CE-PS079 and CE-PS079-r2 (crypto-engineer) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §3.1, §3.2, §3.4, §3.5, §4.4
@@ -163,7 +163,15 @@ is the registry for every kind, and `crates/proto/src/signing_domains.rs` checks
 **[A5]** It also lists the signing domains of the **account identity key** (records signed by the identity
 key, first `HandleEntry`, spec §3.6.4) and the hash prefixes of the username index keys (spec §3.6.4).
 A row whose "Defined in" cell starts with "not yet in code" is fixed by the design but not yet written in
-the code (rules below).
+the code (rules below). **[A6]** It also lists the domains of the other records the identity key signs
+(`IdentityDoc`, `DeviceList`, `Profile`, the governance-log operation, the MLS binding certificate); ADR 0011 maps
+each record to its domain. **[A7]** It also lists the local-protection strings (ADR 0002 §2.6, ADR 0008
+§2.8 and §2.9): the unlock and factor HKDF infos, the RFC 9380 `hash_to_curve` DSTs of the factor peer points
+(kind "hash-to-curve DST") and the fixed messages a TPM key MACs or signs (kind "hardware input"). Strings of
+these kinds and HKDF infos may have more than one dot-separated segment before the version,
+`pigeon.<segment>(.<segment>)*.v<N>` (ADR 0002 §2.6 already writes `pigeon.<purpose>[.<mode>].v<N>`); a signing
+domain of either key and a hash prefix keep the one-purpose form `pigeon.<purpose>.v<N>` (both are prefixes of
+variable data), and signing domains keep their prefix rules below.
 
 <!-- pigeon-string-registry:start -->
 | String | Bytes | Kind | Input it separates | Defined in | Use |
@@ -176,6 +184,23 @@ the code (rules below).
 | `pigeon.handle-entry.v1` | 22 | signing domain (identity key) | `XEdDSA` signature by the account identity key | not yet in code (PS-157, `pigeon-proto`) | `HandleEntry`: `"pigeon.handle-entry.v1" \|\| u8 kind \|\| u8 len(name) \|\| name \|\| account_id (32) \|\| identity_public_key (33) \|\| u8 len(network_id) \|\| network_id \|\| u64 version (BE) \|\| u64 published_at (BE)` (spec §3.6.4) |
 | `pigeon.handle-index-key.v1` | 26 | hash prefix | SHA-256 of a full handle | not yet in code (PS-157) | Full-handle index key: `SHA-256("pigeon.handle-index-key.v1" \|\| u8 len(name) \|\| name \|\| first 10 bytes of account_id)` (spec §3.6.4) |
 | `pigeon.handle-name-key.v1` | 25 | hash prefix | SHA-256 of a bare name | not yet in code (PS-157) | Name-only index key: `SHA-256("pigeon.handle-name-key.v1" \|\| u8 len(name) \|\| name)` (spec §3.6.4) |
+| `pigeon.identity-doc.v1` | 22 | signing domain (identity key) | `XEdDSA` signature by the account identity key | not yet in code (PS-160, `pigeon-proto`) | `IdentityDoc`: `"pigeon.identity-doc.v1" \|\| canonical record bytes` (spec §3.1; encoding fixed by PS-020; ADR 0011 §2.2) |
+| `pigeon.device-list.v1` | 21 | signing domain (identity key) | `XEdDSA` signature by the account identity key | not yet in code (PS-160, `pigeon-proto`) | `DeviceList`: `"pigeon.device-list.v1" \|\| canonical record bytes` (spec §3.1; encoding fixed by PS-020; ADR 0011 §2.2) |
+| `pigeon.profile.v1` | 17 | signing domain (identity key) | `XEdDSA` signature by the account identity key | not yet in code (PS-160, `pigeon-proto`) | `Profile`: `"pigeon.profile.v1" \|\| canonical record bytes` (spec §3.1; encoding fixed by PS-020; ADR 0011 §2.2) |
+| `pigeon.governance-op.v1` | 23 | signing domain (identity key) | `XEdDSA` signature by an administrator's identity key | not yet in code (PS-042, `pigeon-proto`) | Governance-log operation: `"pigeon.governance-op.v1" \|\| u8 operation kind \|\| canonical operation bytes` (spec §4.6; ADR 0011 §2.2) |
+| `pigeon.mls-binding.v1` | 21 | signing domain (identity key) | `XEdDSA` signature by the account identity key | not yet in code (the MLS binding card, phase 3, `pigeon-proto`) | MLS binding certificate: `"pigeon.mls-binding.v1" \|\| 0x00 \|\| the 88 certificate bytes before the signature` (ADR 0006 §2.4; ADR 0011 §2.2) |
+| `pigeon.unlock.v1` | 16 | HKDF info | HKDF of `pw_key ‖ factor` | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Wrap key of the root key, password and factor (ADR 0002 §2.6) |
+| `pigeon.unlock.nopw.v1` | 21 | HKDF info | HKDF of the factor, per-wrap salt | not yet in code (PS-021) | Wrap key without password, T0 and desktop only (ADR 0002 §2.6, ADR 0008 §2.9) |
+| `pigeon.unlock.pwonly.v1` | 23 | HKDF info | HKDF of `pw_key` | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Wrap key of the T2 tier, password only (ADR 0008 §2.9) |
+| `pigeon.factor.macos-se.v1` | 25 | HKDF info | HKDF of the raw Secure Enclave ECDH output | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Factor of kind `macos-se` (ADR 0008 §2.8) |
+| `pigeon.factor.windows-tpm.v1` | 28 | HKDF info | HKDF of the raw TPM ECDH output | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Factor of kind `windows-tpm` (ADR 0008 §2.8) |
+| `pigeon.factor.windows-tpm-rsa.v1` | 32 | HKDF info | HKDF of the raw TPM RSA signature | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Factor of kind `windows-tpm-rsa` (ADR 0008 §2.8) |
+| `pigeon.factor.linux-tpm.v1` | 26 | HKDF info | HKDF of the raw `TPM2_HMAC` output | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Factor of kind `linux-tpm` (ADR 0008 §2.8) |
+| `pigeon.factor.os-keychain.v1` | 28 | HKDF info | HKDF of the stored T1 value | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Factor of kind `os-keychain` (ADR 0008 §2.8) |
+| `pigeon.factor.macos-se.peer.v1` | 30 | hash-to-curve DST | RFC 9380 `hash_to_curve`, `P256_XMD:SHA-256_SSWU_RO_`, empty message | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Peer point of the `macos-se` ECDH (ADR 0008 §2.8) |
+| `pigeon.factor.windows-tpm.peer.v1` | 33 | hash-to-curve DST | RFC 9380 `hash_to_curve`, `P256_XMD:SHA-256_SSWU_RO_`, empty message | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Peer point of the `windows-tpm` ECDH (ADR 0008 §2.8) |
+| `pigeon.factor.linux-tpm.input.v1` | 32 | hardware input | `TPM2_HMAC` by the TPM-resident key | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Fixed HMAC message of kind `linux-tpm` (ADR 0008 §2.8) |
+| `pigeon.factor.windows-tpm-rsa.input.v1` | 38 | hardware input | RSA PKCS#1 v1.5 signature of its SHA-256 by the TPM key | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Fixed signed message of kind `windows-tpm-rsa` (ADR 0008 §2.8) |
 <!-- pigeon-string-registry:end -->
 
 Rules for signing domains of the device auth key:
@@ -234,6 +259,7 @@ Rules for signing domains of the device auth key:
   cells disagree. So the implementing card (PS-157 for the three [A5] strings) must take the string off
   that list, name its constant in the right list, and write the real "Defined in" cell. Registering a
   string before it is coded keeps any other card from taking a prefix-related or equal name meanwhile.
+- **[A6]** See also ADR 0011 (`docs/adr/0011-identity-signing-domains.md`): which record each identity-key domain signs, and the proof that no signing domain collides with a libsignal signing context or a protobuf message.
 
 Why these choices:
 
@@ -616,7 +642,9 @@ libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev =
 `spikes/s2-kat/Cargo.lock` confirms that this form resolves `libsignal-protocol`, `-account-keys`,
 `-core` and `-debug` to that commit. Bumping libsignal requires: the vectors of 2.4 pass unchanged;
 the equivalence and hazard tests are re-read; a diff review by security-lead of
-`rust/account-keys/src/lib.rs`, `rust/core/src/curve.rs`, `rust/protocol/src/identity_key.rs`.
+`rust/account-keys/src/lib.rs`, `rust/core/src/curve.rs`, `rust/protocol/src/identity_key.rs`; **[A6]** every
+`calculate_signature` caller in the libsignal crates of `Cargo.lock` is re-read, and any new signed message prefix
+is added to `LIBSIGNAL_SIGNING_CONTEXTS` and to ADR 0011 §2.3 (b).
 
 ### 2.9 [A1] `AccountId` ([A2]: computed only from a canonical key)
 
@@ -1079,3 +1107,25 @@ the seed, no salt, section 2.3), the §8 S2 row records the result, and the §1 
 seed and password-KDF values. Two labels proposed by other spikes are still to be entered in the registry of
 2.3 by their own cards, not by this note: `pigeon.mls-binding.v1` (ADR 0006 §2.4, card PS-090) and the
 `pigeon.rendezvous*` and `pigeon.factor.*` labels (ADR 0010 §2.3 and ADR 0008 §2.1, cards PS-188 and PS-093).
+
+### 2026-10-23 — A6 (card PS-090, CE-PS090; decisions of the producer on PS-090)
+
+Changes are marked `[A6]` in the text (2.3 [A4] subsection only). No existing label, prefix, signed message or
+vector changes.
+
+| Point | Resolution | Where |
+|---|---|---|
+| The identity key signs more records than `HandleEntry` (spec §3.1, §4.6; ADR 0006 §2.4), and none had a domain | Five rows, kind "signing domain (identity key)": `pigeon.identity-doc.v1`, `pigeon.device-list.v1`, `pigeon.profile.v1`, `pigeon.governance-op.v1` (one domain for every governance-log operation, then a u8 operation kind), `pigeon.mls-binding.v1`; all in `IDENTITY_KEY_SIGNING_DOMAINS` and `DESIGNED_NOT_YET_IN_CODE`. The record-to-domain map, the collision proof against libsignal and protobuf and its tests are in ADR 0011 | 2.3 [A4], [A6]; ADR 0011 |
+| Membership certificate, join request, node administration actions | Not registered here; their design cards register them (ADR 0011 §2.2) | ADR 0011 §2.2 |
+| A libsignal bump could add a signed message that collides with a domain (review SL-PS090) | The bump checklist re-reads every `calculate_signature` caller | 2.8 [A6] |
+
+### 2026-10-23 — A7 (card PS-093, CE-PS093)
+
+Changes are marked `[A7]` in the text (2.3 [A4] subsection only). No existing label, prefix, signed message or
+vector changes.
+
+| Point | Resolution | Where |
+|---|---|---|
+| The keystore factor vectors of ADR 0008 §2.11 put the local-protection labels in the code (`crates/crypto/tests/factor_vectors.rs`), and the registry scan refused them | Twelve rows: the unlock infos `pigeon.unlock.v1`, `pigeon.unlock.nopw.v1` (not yet in code, PS-021) and `pigeon.unlock.pwonly.v1`; five factor infos `pigeon.factor.<kind>.v1`; two `hash_to_curve` DSTs; two fixed hardware inputs. All in `OTHER_PIGEON_STRINGS` | 2.3 [A4], [A7] |
+| A DST and a message that a TPM key MACs or signs are neither HKDF infos, hash prefixes nor signing domains | Two new kinds, "hash-to-curve DST" and "hardware input". Neither is a prefix of a signed message, so the prefix rules do not apply; distinctness from every other registered string does | 2.3 [A7] |
+| The registry test required `pigeon.<purpose>.v<N>` for every string, but ADR 0002 §2.6 (Accepted) writes `pigeon.<purpose>[.<mode>].v<N>` and card PS-093 fixes dotted labels | The one-purpose form stays for signing domains (where `.v1`/`.v10` prefix-freeness matters) and for hash prefixes (prefixes of hashed variable data; security review SL-PS093, L2); HKDF infos, DSTs and hardware inputs may have several segments. Tests: `every_registered_string_follows_the_label_form` (per kind), planted-bug controls `a_signing_domain_or_hash_prefix_may_not_use_the_segmented_form` and `malformed_segmented_labels_are_refused` | 2.3 [A7]; `crates/proto/src/signing_domains.rs` |

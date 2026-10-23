@@ -30,6 +30,13 @@
 //! as a byte array.
 //!
 //! The module is compiled for tests only: nothing at run time reads the list.
+//!
+//! Submodules (ADR 0011): `cross_protocol` proves that no registered domain
+//! collides with a libsignal signing context or decodes as protobuf, and
+//! `adr_0011` keeps the ADR 0011 record table equal to the identity-key list.
+
+mod adr_0011;
+mod cross_protocol;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,31 +53,67 @@ const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[GET_PROOF_DOMAIN, REGISTER_PROOF
 /// (`crates/crypto/src/device_auth.rs`), so a signature by one never verifies
 /// under the other; the domains are still kept prefix-free against the device
 /// auth domains, because it costs nothing and holds if keys are ever shared.
-/// `pigeon.handle-entry.v1` (spec §3.6.4) is written out here until the card
-/// that implements `HandleEntry` (PS-157) defines it in `pigeon-proto`; then
-/// this line names that constant.
-const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[b"pigeon.handle-entry.v1"];
+/// One domain per record the identity key signs (ADR 0011 §2.2). Each one is
+/// written out here until the card that implements its record defines it in
+/// `pigeon-proto` (PS-157 for `HandleEntry`, PS-160 for `IdentityDoc`,
+/// `DeviceList` and `Profile`, PS-042 for the governance log, the MLS binding
+/// card for the binding certificate); then its line names that constant.
+const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
+    b"pigeon.handle-entry.v1",
+    b"pigeon.identity-doc.v1",
+    b"pigeon.device-list.v1",
+    b"pigeon.profile.v1",
+    b"pigeon.governance-op.v1",
+    b"pigeon.mls-binding.v1",
+];
 
 /// The `pigeon.` strings that are not signing domains: HKDF infos (ADR 0001
 /// §2.3), the `AccountId` hash prefix (§2.9) and the username index-key hash
 /// prefixes (spec §3.6.4, [A5]). The first three are defined in `pigeon-crypto`,
 /// which this crate cannot depend on, so they are written out here; the scan
-/// proves each one still exists in the code.
+/// proves each one still exists in the code. [A7] The local-protection labels
+/// (ADR 0002 §2.6, ADR 0008 §2.8 and §2.9): the unlock and factor HKDF infos,
+/// the RFC 9380 `hash_to_curve` DSTs of the peer points and the fixed inputs
+/// the TPM adapters MAC or sign. Until the factor module (PS-210) exists they are
+/// written only in `crates/crypto/tests/factor_vectors.rs`.
 const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.identity.v1", Kind::HkdfInfo),
     (b"pigeon.history.v1", Kind::HkdfInfo),
     (b"pigeon.account-id.v1", Kind::HashPrefix),
     (b"pigeon.handle-index-key.v1", Kind::HashPrefix),
     (b"pigeon.handle-name-key.v1", Kind::HashPrefix),
+    (b"pigeon.unlock.v1", Kind::HkdfInfo),
+    (b"pigeon.unlock.nopw.v1", Kind::HkdfInfo),
+    (b"pigeon.unlock.pwonly.v1", Kind::HkdfInfo),
+    (b"pigeon.factor.macos-se.v1", Kind::HkdfInfo),
+    (b"pigeon.factor.windows-tpm.v1", Kind::HkdfInfo),
+    (b"pigeon.factor.windows-tpm-rsa.v1", Kind::HkdfInfo),
+    (b"pigeon.factor.linux-tpm.v1", Kind::HkdfInfo),
+    (b"pigeon.factor.os-keychain.v1", Kind::HkdfInfo),
+    (b"pigeon.factor.macos-se.peer.v1", Kind::HashToCurveDst),
+    (b"pigeon.factor.windows-tpm.peer.v1", Kind::HashToCurveDst),
+    (b"pigeon.factor.linux-tpm.input.v1", Kind::HardwareInput),
+    (
+        b"pigeon.factor.windows-tpm-rsa.input.v1",
+        Kind::HardwareInput,
+    ),
 ];
 
-/// Registered strings that the design fixes (spec §3.6.4, ADR 0001 §2.3 [A5])
-/// but no code defines yet. Each one is also in its kind's list above. The
-/// card that writes one in the code (PS-157 for these three) removes it here.
+/// Registered strings that the design fixes (spec §3.6.4, ADR 0001 §2.3 [A5],
+/// ADR 0011 §2.2, ADR 0006 §2.4) but no code defines yet. Each one is also in
+/// its kind's list above. The card that writes one in the code (named in the
+/// doc of [`IDENTITY_KEY_SIGNING_DOMAINS`]; PS-157 for the three handle
+/// strings) removes it here.
 const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.handle-entry.v1",
     "pigeon.handle-index-key.v1",
     "pigeon.handle-name-key.v1",
+    "pigeon.identity-doc.v1",
+    "pigeon.device-list.v1",
+    "pigeon.profile.v1",
+    "pigeon.governance-op.v1",
+    "pigeon.mls-binding.v1",
+    "pigeon.unlock.nopw.v1",
 ];
 
 /// The first byte of every serialized libsignal public key the identity key
@@ -108,6 +151,10 @@ enum Kind {
     HashPrefix,
     SigningDomain,
     IdentitySigningDomain,
+    /// [A7] RFC 9380 `hash_to_curve` domain separation tag (ADR 0008 §2.8).
+    HashToCurveDst,
+    /// [A7] Fixed message a hardware key MACs or signs (ADR 0008 §2.8).
+    HardwareInput,
 }
 
 impl Kind {
@@ -117,6 +164,8 @@ impl Kind {
             "hash prefix" => Some(Self::HashPrefix),
             "signing domain (device auth key)" => Some(Self::SigningDomain),
             "signing domain (identity key)" => Some(Self::IdentitySigningDomain),
+            "hash-to-curve DST" => Some(Self::HashToCurveDst),
+            "hardware input" => Some(Self::HardwareInput),
             _ => None,
         }
     }
@@ -203,6 +252,47 @@ fn follows_the_label_form(domain: &[u8]) -> bool {
         && !version.starts_with('0')
         && version.bytes().all(|byte| byte.is_ascii_digit());
     purpose_ok && version_ok
+}
+
+/// [A7] Whether `label` is `pigeon.<segment>(.<segment>)*.v<N>`, each segment
+/// of lower-case ASCII letters, digits and `-`: the form of ADR 0002 §2.6
+/// (`pigeon.<purpose>[.<mode>].v<N>`) and ADR 0008 §2.8. Only strings that are
+/// never a signed prefix may use it; they are not checked for prefix-freeness.
+fn follows_the_segmented_label_form(label: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(label) else {
+        return false;
+    };
+    let Some(rest) = text.strip_prefix(PIGEON_PREFIX) else {
+        return false;
+    };
+    let Some((segments, version)) = rest.rsplit_once(".v") else {
+        return false;
+    };
+    let segments_ok = segments.split('.').all(|segment| {
+        !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    });
+    let version_ok = !version.is_empty()
+        && !version.starts_with('0')
+        && version.bytes().all(|byte| byte.is_ascii_digit());
+    segments_ok && version_ok
+}
+
+/// [A7] Whether `string` has the form its kind allows: a signing domain (either
+/// key) and a hash prefix keep the one-purpose form of [A4] (both are prefixes
+/// of variable data, where a prefix relation matters); HKDF infos, DSTs and
+/// hardware inputs may add segments.
+fn follows_the_form_of_its_kind(string: &[u8], kind: Kind) -> bool {
+    match kind {
+        Kind::SigningDomain | Kind::IdentitySigningDomain | Kind::HashPrefix => {
+            follows_the_label_form(string)
+        }
+        Kind::HkdfInfo | Kind::HashToCurveDst | Kind::HardwareInput => {
+            follows_the_segmented_label_form(string)
+        }
+    }
 }
 
 /// The contents of every string literal in `source` that starts with
@@ -409,10 +499,19 @@ mod tests {
     }
 
     #[test]
-    fn the_identity_list_registers_the_handle_entry_domain() {
+    fn the_identity_list_registers_one_domain_per_signed_record() {
+        // ADR 0011 §2.2: `HandleEntry`, `IdentityDoc`, `DeviceList`,
+        // `Profile`, the governance-log operation, the MLS binding certificate.
         assert_eq!(
             IDENTITY_KEY_SIGNING_DOMAINS,
-            [b"pigeon.handle-entry.v1".as_slice()]
+            [
+                b"pigeon.handle-entry.v1".as_slice(),
+                b"pigeon.identity-doc.v1",
+                b"pigeon.device-list.v1",
+                b"pigeon.profile.v1",
+                b"pigeon.governance-op.v1",
+                b"pigeon.mls-binding.v1",
+            ]
         );
     }
 
@@ -441,9 +540,53 @@ mod tests {
 
     #[test]
     fn every_registered_string_follows_the_label_form() {
-        for (string, _) in registered_strings() {
-            assert!(follows_the_label_form(string.as_bytes()), "`{string}`");
+        for (string, kind) in registered_strings() {
+            assert!(
+                follows_the_form_of_its_kind(string.as_bytes(), kind),
+                "`{string}` ({kind:?})"
+            );
         }
+    }
+
+    #[test]
+    fn a_signing_domain_or_hash_prefix_may_not_use_the_segmented_form() {
+        for kind in [
+            Kind::SigningDomain,
+            Kind::IdentitySigningDomain,
+            Kind::HashPrefix,
+        ] {
+            assert!(!follows_the_form_of_its_kind(
+                b"pigeon.mailbox.get.v1",
+                kind
+            ));
+        }
+        for kind in [Kind::HkdfInfo, Kind::HashToCurveDst, Kind::HardwareInput] {
+            assert!(follows_the_form_of_its_kind(b"pigeon.mailbox.get.v1", kind));
+        }
+    }
+
+    #[test]
+    fn malformed_segmented_labels_are_refused() {
+        for bad in [
+            b"pigeon.factor..v1".as_slice(),
+            b"pigeon..factor.v1",
+            b"pigeon.factor.macos-se.",
+            b"pigeon.factor.macos-se.v",
+            b"pigeon.factor.macos-se.v01",
+            b"pigeon.factor.macOS.v1",
+            b"pigeon.factor.macos se.v1",
+            b"pigeon.factor.macos-se.v1\0",
+            b"pigeon.v1",
+            b"signal.factor.macos-se.v1",
+            b"",
+            b"pigeon.factor.\xff.v1",
+        ] {
+            assert!(!follows_the_segmented_label_form(bad), "{bad:?}");
+        }
+        assert!(follows_the_segmented_label_form(
+            b"pigeon.factor.macos-se.peer.v1"
+        ));
+        assert!(follows_the_segmented_label_form(b"pigeon.unlock.v1"));
     }
 
     #[test]

@@ -57,6 +57,35 @@ Other tooling notes:
 - `figcraft-cli commands --filter <text>` lists the commands and their
   parameters.
 
+Behaviours of FigCraft that the client kit (`client/_build/`) relies on, found the
+hard way (PS-252):
+
+- **Every frame clips its children by default.** Anything that draws outside its
+  own box (a focus ring drawn with an outside stroke, a shadow) is cut by the
+  parent unless the parent sets `clip: false` or has padding for it. Pass
+  `clip=False` to `Doc.frame` for such a group.
+- **A stroke is laid out like padding.** A frame with a 1 px inside stroke has a
+  content box 2 px narrower and shorter than its width and height, so a fixed-width
+  child (a bar, a scroll area's content) sized from the outer width overflows by 2
+  px and is clipped. Size such children from `flowkit.card_inner_width` or
+  `ctx.inner_width`, never from a hard-coded number.
+- **Text wraps only at spaces.** An unbroken run (masked dots, a long code) spills
+  past its box instead of breaking; show it in groups separated by spaces.
+- The client kit checks all three on every frame at build time (`framecheck.py`:
+  width, vertical rhythm and scroll folds), so a new screen fails the build rather
+  than reaching a reviewer with one of these defects.
+
+Build prerequisites for the client designs (`python3 design/client/_build/build_all.py`):
+
+- macOS with `figcraft-cli` at `/Applications/figcraft-cli/` (the build runs it
+  from `design/` with the built-in fonts).
+- Plain `python3` (3.9 or newer is enough, no packages to install). Run it from
+  anywhere; the scripts do not write byte code (`sys.dont_write_bytecode`) and
+  write only under `design/client/`.
+- The project logo at `docs/assets/logo.png`: the one image the designs place
+  (`figkit.LOGO_PATH` is `../docs/assets/logo.png`, relative to `design/`, where
+  the CLI runs). Without it the welcome and unlock screens fail to build.
+
 ## Folder layout
 
 One subfolder per surface; one subfolder per screen for the client:

@@ -47,7 +47,15 @@ use crate::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_D
 /// Every domain prefix signed with the device auth key. Adding a signing
 /// domain is one line here, naming the `pigeon-proto` constant that the
 /// message builder uses, plus one row in the ADR 0001 §2.3 [A4] table.
-const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN];
+/// [A14] The last two are the static part of a device bundle and a batch of
+/// one-time prekeys (ADR 0014 §2.6); they are written out here until PS-309
+/// defines them in `pigeon-proto`.
+const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
+    GET_PROOF_DOMAIN,
+    REGISTER_PROOF_DOMAIN,
+    b"pigeon.device-bundle.v1",
+    b"pigeon.prekey-batch.v1",
+];
 
 /// Every domain prefix signed with the account identity key (ADR 0001 §2.3
 /// [A5]). The identity key is a different key from every device auth key
@@ -89,6 +97,12 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.device-address.v1", Kind::HashPrefix),
     (b"pigeon.handle-index-key.v1", Kind::HashPrefix),
     (b"pigeon.handle-name-key.v1", Kind::HashPrefix),
+    // [A14] The swarm keys of the identity records and of the device bundle
+    // (ADR 0014 section 2.3, PS-308).
+    (b"pigeon.identity-doc-key.v1", Kind::HashPrefix),
+    (b"pigeon.device-list-key.v1", Kind::HashPrefix),
+    (b"pigeon.profile-key.v1", Kind::HashPrefix),
+    (b"pigeon.device-bundle-key.v1", Kind::HashPrefix),
     (b"pigeon.unlock.v1", Kind::HkdfInfo),
     (b"pigeon.unlock.nopw.v1", Kind::HkdfInfo),
     (b"pigeon.unlock.pwonly.v1", Kind::HkdfInfo),
@@ -136,6 +150,13 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.random.node-hedge-key.v1",
     "pigeon.random.os-keychain-value.v1",
     "pigeon.random.challenge-nonce.v1",
+    // [A14] ADR 0014: PS-309 defines all six in `pigeon-proto`.
+    "pigeon.identity-doc-key.v1",
+    "pigeon.device-list-key.v1",
+    "pigeon.profile-key.v1",
+    "pigeon.device-bundle-key.v1",
+    "pigeon.device-bundle.v1",
+    "pigeon.prekey-batch.v1",
 ];
 
 /// The first byte of every serialized libsignal public key the identity key

@@ -92,7 +92,9 @@ pub(super) fn write(
 }
 
 /// The wrap key of `wrap` from `secrets`, and the Argon2 time when `clock` is
-/// given. `secrets` must be of the wrap's mode; the pair was checked before.
+/// given. `secrets` must be of the wrap's mode; the pair, the platform
+/// capability and the presence report were checked before (`check_mode`,
+/// ADR 0008 section 2.9 rule 1).
 pub(super) fn wrap_key(
     wrap: &Wrap,
     secrets: &Secrets<'_>,
@@ -124,7 +126,7 @@ pub(super) fn wrap_key(
             let (pw_key, elapsed) = timed_pw_key(password, header)?;
             Ok((combine::password_only(&pw_key)?, elapsed))
         }
-        (Secrets::NoPassword { factor }, KeySource::NoPassword(salt))
+        (Secrets::NoPassword { factor, .. }, KeySource::NoPassword(salt))
             if wrap.mode == Mode::NoPassword =>
         {
             Ok((combine::factor_only(factor.expose(), salt)?, None))

@@ -21,7 +21,10 @@
 //!
 //! - the (mode, kind) pair is checked before any Argon2, factor, HKDF or AEAD
 //!   work, on write and on read (ADR 0008 section 2.9 rule 1); the
-//!   no-password mode is refused where the password is mandatory (web);
+//!   no-password mode is refused where the password is mandatory (web), where
+//!   this build's platform capability has no such mode (web, mobile), with
+//!   `linux-tpm`, and unless the factor adapter reports "presence enforced"
+//!   for the key it uses (ADR 0008 section 2.5 D3, card PS-307);
 //! - the mode, the kind and the `pinned` flag are in the AAD, and `pinned` is
 //!   used only after the tag verified (ADR 0002 section 2.5);
 //! - unlock raises `m` at most once per [`UpgradeGate`], never lowers it, and a
@@ -36,6 +39,8 @@ mod engine;
 mod format;
 pub mod hedge_key;
 mod mode;
+#[cfg(test)]
+mod no_password_gate_tests;
 mod seal;
 mod wrap_writer;
 
@@ -57,11 +62,17 @@ use crate::seed::Seed;
 
 /// Whether this platform may write or read a wrap without a password (ADR
 /// 0002 section 2.6): a capability of the platform, not a user choice.
+///
+/// The writer and the reader also consult the platform capability of
+/// `pigeon-platform` themselves (ADR 0008 section 2.9 rule 1): on the web and
+/// on mobile the no-password mode is refused even when this rule says
+/// [`PasswordRule::Optional`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasswordRule {
     /// Desktop: the password is optional (only with a hardware factor).
     Optional,
-    /// Web: the password is mandatory; no-password wraps are refused.
+    /// Web, and mobile in v1: the password is mandatory; no-password wraps
+    /// are refused.
     Mandatory,
 }
 
@@ -297,8 +308,11 @@ pub fn unlock_password_only(
 /// [`LocalProtectionError::PasswordNotForSet`] when `new_password` was not
 /// built by [`Password::for_set`] (checked before any derivation),
 /// [`LocalProtectionError::WrongPasswordOrFactor`] for a wrong old password,
+/// [`LocalProtectionError::ModeNotAllowed`] or
 /// [`LocalProtectionError::InputsDoNotMatchMode`] when `current` is not a
-/// password-only wrap, and [`LocalProtectionError::Kdf`].
+/// password-only wrap (a no-password wrap is refused by the mode gate before
+/// the inputs are compared, ADR 0008 section 2.9 rule 1), and
+/// [`LocalProtectionError::Kdf`].
 pub fn change_password(
     current: &WrappedRootKey,
     old_password: &Password,
@@ -372,6 +386,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
+    use pigeon_platform::capability::Presence;
     use pigeon_platform::memory::{MemInfo, MemoryProbe};
 
     use super::engine::{self, FactorBytes, Secrets};
@@ -522,7 +537,10 @@ mod tests {
             Secrets::PasswordOnly {
                 password: &password,
             },
-            Secrets::NoPassword { factor: &right },
+            Secrets::NoPassword {
+                factor: &right,
+                presence: Presence::Enforced,
+            },
         ] {
             assert_eq!(
                 engine::unlock(&wrapped, &alone, RamPolicy::Checked, &environment).err(),
@@ -892,7 +910,10 @@ mod tests {
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let web = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
         let factor = factor(0x44);
-        let secrets = Secrets::NoPassword { factor: &factor };
+        let secrets = Secrets::NoPassword {
+            factor: &factor,
+            presence: Presence::Enforced,
+        };
         let (root_key, wrapped) =
             engine::create(&secrets, macos_se(), &desktop).expect("desktop T0");
         let (key, raised) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
@@ -937,7 +958,10 @@ mod tests {
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x55);
-        let secrets = Secrets::NoPassword { factor: &factor };
+        let secrets = Secrets::NoPassword {
+            factor: &factor,
+            presence: Presence::Enforced,
+        };
         let (_, first) = engine::create(&secrets, macos_se(), &desktop).expect("first");
         let (_, second) = engine::create(&secrets, macos_se(), &desktop).expect("second");
         let (first, second) = (first.to_bytes(), second.to_bytes());
@@ -962,19 +986,25 @@ mod tests {
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x66);
         let (_, wrapped) = engine::create(
-            &Secrets::NoPassword { factor: &factor },
+            &Secrets::NoPassword {
+                factor: &factor,
+                presence: Presence::Enforced,
+            },
             macos_se(),
             &desktop,
         )
         .expect("create");
         let some_password = password("unused");
+        // A password carries no "presence enforced" report, so the gate
+        // refuses the no-password wrap before the inputs are compared (ADR
+        // 0008 section 2.9 rule 1, PS-307).
         assert_eq!(
             unlock_password_only(&wrapped, &some_password, RamPolicy::Checked, &desktop).err(),
-            Some(LocalProtectionError::InputsDoNotMatchMode)
+            Some(LocalProtectionError::ModeNotAllowed)
         );
         assert_eq!(
             change_password(&wrapped, &some_password, &some_password, &desktop).err(),
-            Some(LocalProtectionError::InputsDoNotMatchMode)
+            Some(LocalProtectionError::ModeNotAllowed)
         );
     }
 
@@ -988,7 +1018,10 @@ mod tests {
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x77);
         let (_, wrapped) = engine::create(
-            &Secrets::NoPassword { factor: &factor },
+            &Secrets::NoPassword {
+                factor: &factor,
+                presence: Presence::Enforced,
+            },
             macos_se(),
             &desktop,
         )
@@ -1072,7 +1105,10 @@ mod tests {
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x31);
-        let secrets = Secrets::NoPassword { factor: &factor };
+        let secrets = Secrets::NoPassword {
+            factor: &factor,
+            presence: Presence::Enforced,
+        };
         let r = [0x5c_u8; 32];
         let (root_key, wrapped) =
             with_planted_r(r, || engine::create(&secrets, macos_se(), &desktop)).expect("create");
@@ -1146,7 +1182,10 @@ mod tests {
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x32);
-        let secrets = Secrets::NoPassword { factor: &factor };
+        let secrets = Secrets::NoPassword {
+            factor: &factor,
+            presence: Presence::Enforced,
+        };
         let (first, second) = with_planted_r([0x77; 32], || {
             (
                 engine::create(&secrets, macos_se(), &desktop).expect("first"),
@@ -1180,7 +1219,10 @@ mod tests {
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x34);
-        let secrets = Secrets::NoPassword { factor: &factor };
+        let secrets = Secrets::NoPassword {
+            factor: &factor,
+            presence: Presence::Enforced,
+        };
         let r = counting::<32>(0xa0);
         let (root_key, wrapped) = with_planted_r(r, || {
             engine::create_with(&secrets, macos_se(), Some(&seed), &desktop)

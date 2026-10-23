@@ -11,7 +11,7 @@
 //!   4  30  KDF header      ADR 0002 section 2.3
 //!  34  12  AES-GCM nonce   fresh per wrap
 //!  46  48  sealed root key (32) ‖ GCM tag (16)
-//! no-password mode (desktop, T0 kinds only), 80 bytes:
+//! no-password mode (desktop, kinds 0x01-0x03 with presence enforced), 80 bytes:
 //!   0   4  version, mode 0x02, kind, flags (must be 0)
 //!   4  16  HKDF salt       fresh per wrap (ADR 0002 section 2.6)
 //!  20  12  nonce

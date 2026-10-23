@@ -228,7 +228,9 @@ pub enum LocalProtectionError {
     Malformed,
     /// The (mode, kind) pair is not allowed here (ADR 0008 section 2.9 rule 1),
     /// for example a no-password wrap read or written where the password is
-    /// mandatory. Checked before any Argon2, factor, HKDF or AEAD work.
+    /// mandatory (web, mobile), with `linux-tpm`, or for a key whose factor
+    /// adapter does not report "presence enforced". Checked before any Argon2,
+    /// factor, HKDF or AEAD work.
     #[error("this protection mode is not allowed on this platform")]
     ModeNotAllowed,
     /// The secrets given do not fit the wrap's mode (a password for a

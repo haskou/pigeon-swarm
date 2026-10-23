@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Card PS-307: the writer and the reader refuse the no-password mode for the
+//! pairs of ADR 0008 section 2.9 rule 1 as amended by PS-226 (`linux-tpm`,
+//! `windows-tpm-rsa` without the Windows Hello presence policy, any key whose
+//! adapter does not report "presence enforced", the web and mobile), before
+//! any factor, HKDF or AEAD work.
+//!
+//! Real HKDF-SHA-256 and AES-256-GCM throughout; the no-password mode has no
+//! Argon2, so no memory lock is needed. The memory probe and the monotonic
+//! clock are platform readings, not cryptography: fixed test values.
+
+use std::time::Duration;
+
+use pigeon_platform::capability::{NoPasswordCapability, PlatformClass, Presence};
+use pigeon_platform::memory::{MemInfo, MemoryProbe};
+
+use super::engine::{self, FactorBytes, Secrets};
+use super::format::{KeySource, NONCE_LEN, SEALED_LEN, Wrap};
+use super::mode::{FactorKindId, Mode};
+use super::wrap_writer::wrap_key;
+use super::{
+    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, seal,
+};
+use crate::error::LocalProtectionError;
+use crate::kdf::header::SALT_LEN;
+use crate::kdf::{RamPolicy, UnlockBudget};
+
+const NOT_ALLOWED: Option<LocalProtectionError> = Some(LocalProtectionError::ModeNotAllowed);
+
+/// No memory reading: nothing to raise, and the web's answer.
+struct NoReading;
+
+impl MemoryProbe for NoReading {
+    fn read(&self) -> Option<MemInfo> {
+        None
+    }
+}
+
+/// A clock that never moves; the no-password mode never reads it.
+struct StoppedClock;
+
+impl MonotonicClock for StoppedClock {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+/// The rule a caller on `class` passes: optional only where the platform
+/// capability offers the no-password mode.
+fn rule_on(class: PlatformClass) -> PasswordRule {
+    match NoPasswordCapability::of(class) {
+        NoPasswordCapability::PresenceEnforcedOnly => PasswordRule::Optional,
+        NoPasswordCapability::Unavailable => PasswordRule::Mandatory,
+    }
+}
+
+fn environment(rule: PasswordRule, gate: &UpgradeGate) -> UnlockEnvironment<'_> {
+    UnlockEnvironment {
+        password_rule: rule,
+        memory: &NoReading,
+        clock: &StoppedClock,
+        budget: UnlockBudget::DEFAULT,
+        upgrade_gate: gate,
+    }
+}
+
+fn kind(byte: u8) -> FactorKindId {
+    FactorKindId::from_byte(byte).expect("a kind of the table")
+}
+
+fn no_password(factor: &FactorBytes, presence: Presence) -> Secrets<'_> {
+    Secrets::NoPassword { factor, presence }
+}
+
+/// A no-password wrap the writer would refuse, sealed by hand with the real
+/// wrap key of the factor (HKDF) and real AES-256-GCM, so its tag verifies:
+/// only the gate stands between it and an unlock.
+fn crafted_authentic_wrap(kind_byte: u8, factor: &FactorBytes) -> (RootKey, WrappedRootKey) {
+    let root_key = RootKey::from_test_bytes([0x5a; 32]);
+    let mut wrap = Wrap {
+        mode: Mode::NoPassword,
+        kind: kind(kind_byte),
+        pinned: false,
+        key_source: KeySource::NoPassword([0x11; SALT_LEN]),
+        nonce: [0x22; NONCE_LEN],
+        sealed: [0; SEALED_LEN],
+    };
+    let secrets = no_password(factor, Presence::Enforced);
+    let (key, _) = wrap_key(&wrap, &secrets, None, RamPolicy::Checked, None).expect("wrap key");
+    wrap.sealed = seal::seal(&key, &wrap.nonce, &wrap.aad(), &root_key).expect("seal");
+    let opened = seal::open(&key, &wrap.nonce, &wrap.aad(), &wrap.sealed).expect("authentic");
+    assert!(opened.same_as(&root_key), "the crafted wrap is authentic");
+    let stored = WrappedRootKey(wrap).to_bytes();
+    let read = WrappedRootKey::from_bytes(&stored).expect("well-formed on disk");
+    (root_key, read)
+}
+
+/// ADR 0008 section 2.9 rule 1 [PS-226]: `linux-tpm` never goes without a
+/// password, even when its adapter claims "presence enforced".
+#[test]
+fn the_writer_refuses_no_password_with_linux_tpm() {
+    let gate = UpgradeGate::new();
+    let desktop = environment(rule_on(PlatformClass::Desktop), &gate);
+    let factor = FactorBytes::from_test_bytes([0x04; 32]);
+    let secrets = no_password(&factor, Presence::Enforced);
+    assert_eq!(
+        engine::create(&secrets, kind(0x04), &desktop).err(),
+        NOT_ALLOWED
+    );
+}
+
+/// A well-formed, authentic no-password `linux-tpm` wrap (one a pre-PS-226
+/// writer or an attacker could store) is refused by the reader, not opened.
+#[test]
+fn the_reader_refuses_a_crafted_authentic_linux_tpm_no_password_wrap() {
+    let gate = UpgradeGate::new();
+    let desktop = environment(rule_on(PlatformClass::Desktop), &gate);
+    let factor = FactorBytes::from_test_bytes([0x44; 32]);
+    let (_, crafted) = crafted_authentic_wrap(0x04, &factor);
+    let secrets = no_password(&factor, Presence::Enforced);
+    assert_eq!(
+        engine::unlock(&crafted, &secrets, RamPolicy::Checked, &desktop).err(),
+        NOT_ALLOWED
+    );
+}
+
+/// Positive control for the crafted blob: the same construction with
+/// `macos-se` opens, so the refusal above is the gate and not the craft.
+#[test]
+fn a_crafted_macos_se_no_password_wrap_opens_with_presence_enforced() {
+    let gate = UpgradeGate::new();
+    let desktop = environment(rule_on(PlatformClass::Desktop), &gate);
+    let factor = FactorBytes::from_test_bytes([0x45; 32]);
+    let (root_key, crafted) = crafted_authentic_wrap(0x01, &factor);
+    let secrets = no_password(&factor, Presence::Enforced);
+    let unlocked = engine::unlock(&crafted, &secrets, RamPolicy::Checked, &desktop)
+        .expect("an allowed pair opens");
+    assert!(unlocked.into_parts().0.same_as(&root_key));
+}
+
+/// The reader's gate runs before the AEAD: a kind byte edited to `0x04` is
+/// refused as a mode, not as a failed tag (`WrongPasswordOrFactor`).
+#[test]
+fn the_reader_refuses_an_edited_linux_tpm_kind_before_the_tag_is_checked() {
+    let gate = UpgradeGate::new();
+    let desktop = environment(rule_on(PlatformClass::Desktop), &gate);
+    let factor = FactorBytes::from_test_bytes([0x46; 32]);
+    let secrets = no_password(&factor, Presence::Enforced);
+    let (_, wrapped) = engine::create(&secrets, kind(0x01), &desktop).expect("macos-se");
+    let mut bytes = wrapped.to_bytes();
+    bytes[2] = 0x04;
+    let edited = WrappedRootKey::from_bytes(&bytes).expect("still well-formed");
+    assert_eq!(
+        engine::unlock(&edited, &secrets, RamPolicy::Checked, &desktop).err(),
+        NOT_ALLOWED
+    );
+}
+
+/// ADR 0008 section 2.9 rule 1 [PS-226]: `windows-tpm-rsa` goes without a
+/// password only when its key carries the Windows Hello presence policy.
+#[test]
+fn the_writer_refuses_windows_tpm_rsa_without_the_hello_presence_policy() {
+    let gate = UpgradeGate::new();
+    let desktop = environment(rule_on(PlatformClass::Desktop), &gate);
+    let factor = FactorBytes::from_test_bytes([0x03; 32]);
+    let without_policy = no_password(&factor, Presence::NotEnforced);
+    assert_eq!(
+        engine::create(&without_policy, kind(0x03), &desktop).err(),
+        NOT_ALLOWED
+    );
+    let with_policy = no_password(&factor, Presence::Enforced);
+    assert!(engine::create(&with_policy, kind(0x03), &desktop).is_ok());
+}
+
+/// The reader asks for the same report: a `windows-tpm-rsa` no-password wrap
+/// (authentic, crafted with the right factor) does not open when the adapter
+/// does not report the Hello policy, and opens when it does.
+#[test]
+fn the_reader_refuses_windows_tpm_rsa_without_the_hello_presence_policy() {
+    let gate = UpgradeGate::new();
+    let desktop = environment(rule_on(PlatformClass::Desktop), &gate);
+    let factor = FactorBytes::from_test_bytes([0x33; 32]);
+    let (root_key, crafted) = crafted_authentic_wrap(0x03, &factor);
+    let without_policy = no_password(&factor, Presence::NotEnforced);
+    assert_eq!(
+        engine::unlock(&crafted, &without_policy, RamPolicy::Checked, &desktop).err(),
+        NOT_ALLOWED
+    );
+    let with_policy = no_password(&factor, Presence::Enforced);
+    let unlocked = engine::unlock(&crafted, &with_policy, RamPolicy::Checked, &desktop)
+        .expect("the Hello policy is reported");
+    assert!(unlocked.into_parts().0.same_as(&root_key));
+}
+
+/// ADR 0008 section 2.5 D3: every no-password kind needs "presence enforced"
+/// from its adapter, on write and on read.
+#[test]
+fn every_kind_needs_presence_enforced_to_go_without_a_password() {
+    let gate = UpgradeGate::new();
+    let desktop = environment(rule_on(PlatformClass::Desktop), &gate);
+    let factor = FactorBytes::from_test_bytes([0x12; 32]);
+    let not_enforced = no_password(&factor, Presence::NotEnforced);
+    for byte in [0x01, 0x02, 0x03, 0x04] {
+        assert_eq!(
+            engine::create(&not_enforced, kind(byte), &desktop).err(),
+            NOT_ALLOWED,
+            "write {byte:#04x}"
+        );
+        let (_, crafted) = crafted_authentic_wrap(byte, &factor);
+        assert_eq!(
+            engine::unlock(&crafted, &not_enforced, RamPolicy::Checked, &desktop).err(),
+            NOT_ALLOWED,
+            "read {byte:#04x}"
+        );
+    }
+}
+
+/// ADR 0008 section 2.9 rule 1: no no-password mode on the web or on mobile
+/// (platform capability). The writer cannot make one and the reader does not
+/// open an authentic one, for every hardware kind.
+#[test]
+fn web_and_mobile_writers_and_readers_refuse_no_password() {
+    let factor = FactorBytes::from_test_bytes([0x21; 32]);
+    let secrets = no_password(&factor, Presence::Enforced);
+    for class in [PlatformClass::Web, PlatformClass::Mobile] {
+        let gate = UpgradeGate::new();
+        let platform = environment(rule_on(class), &gate);
+        for byte in [0x01, 0x02, 0x03, 0x04] {
+            assert_eq!(
+                engine::create(&secrets, kind(byte), &platform).err(),
+                NOT_ALLOWED,
+                "{class:?} write {byte:#04x}"
+            );
+            let (_, crafted) = crafted_authentic_wrap(byte, &factor);
+            assert_eq!(
+                engine::unlock(&crafted, &secrets, RamPolicy::Checked, &platform).err(),
+                NOT_ALLOWED,
+                "{class:?} read {byte:#04x}"
+            );
+        }
+    }
+}
+
+/// The writer and the reader consult this build's own platform capability:
+/// the conditions the engine builds carry it whatever rule the caller passes.
+#[test]
+fn the_engine_takes_the_capability_from_the_platform_not_the_caller() {
+    let gate = UpgradeGate::new();
+    let factor = FactorBytes::from_test_bytes([0x13; 32]);
+    let secrets = no_password(&factor, Presence::Enforced);
+    for rule in [PasswordRule::Optional, PasswordRule::Mandatory] {
+        let conditions = engine::no_password_conditions(&environment(rule, &gate), &secrets);
+        assert_eq!(conditions.capability, NoPasswordCapability::CURRENT);
+        assert_eq!(conditions.rule, rule);
+        assert_eq!(conditions.presence, Presence::Enforced);
+    }
+}

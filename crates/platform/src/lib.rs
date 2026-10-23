@@ -5,9 +5,12 @@
 //! refusal of `SSLKEYLOGFILE` ([`refuse_key_log_env`], PS-097) and the wall
 //! clock ([`clock`], ADR 0004 section 4) and the memory probe of the password
 //! KDF ([`memory`], ADR 0002 sections 2.4 and 2.5) and the owner-only, atomic
-//! key files next to the database ([`key_files`], ADR 0008 section 2.10). Real logic for the other adapters
+//! key files next to the database ([`key_files`], ADR 0008 section 2.10) and the
+//! platform capabilities of the key protection ([`capability`], ADR 0008
+//! section 2.9 rule 1). Real logic for the other adapters
 //! lands in later cards.
 
+pub mod capability;
 pub mod clock;
 mod hardening;
 pub mod key_files;

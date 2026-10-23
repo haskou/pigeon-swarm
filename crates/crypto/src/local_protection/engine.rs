@@ -7,10 +7,11 @@
 
 use std::time::Duration;
 
+use pigeon_platform::capability::{NoPasswordCapability, Presence};
 use pigeon_platform::memory::MemInfo;
 
 use super::format::{KeySource, Wrap};
-use super::mode::{FactorKindId, Mode, check_mode};
+use super::mode::{FactorKindId, Mode, NoPasswordConditions, check_mode};
 use super::wrap_writer::{Parameters, wrap_key, write};
 use super::{RootKey, UnlockEnvironment, Unlocked, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
@@ -53,8 +54,14 @@ pub(crate) enum Secrets<'a> {
         password: &'a Password,
         factor: &'a FactorBytes,
     },
-    /// `pigeon.unlock.nopw.v1` (desktop, T0).
-    NoPassword { factor: &'a FactorBytes },
+    /// `pigeon.unlock.nopw.v1` (desktop, T0). `presence` is what the factor
+    /// adapter reported for the key it uses (ADR 0008 section 2.9 rule 1);
+    /// card PS-210 asks the adapter for it before the factor call, so the gate
+    /// can refuse before any factor, HKDF or AEAD work.
+    NoPassword {
+        factor: &'a FactorBytes,
+        presence: Presence,
+    },
     /// `pigeon.unlock.pwonly.v1` (T2).
     PasswordOnly { password: &'a Password },
 }
@@ -72,6 +79,15 @@ impl Secrets<'_> {
             Self::PasswordAndFactor { .. }
             | Self::PasswordOnly { .. }
             | Self::NoPassword { .. } => Ok(()),
+        }
+    }
+
+    /// The adapter's presence report as the gate sees it: only a no-password
+    /// factor carries one, so any other input cannot open a no-password wrap.
+    const fn presence(&self) -> Presence {
+        match self {
+            Self::NoPassword { presence, .. } => *presence,
+            Self::PasswordAndFactor { .. } | Self::PasswordOnly { .. } => Presence::NotEnforced,
         }
     }
 
@@ -98,6 +114,21 @@ pub(super) const fn kind_none() -> FactorKindId {
     FactorKindId::NONE
 }
 
+/// The conditions of the no-password mode for this process (ADR 0008
+/// section 2.9 rule 1): the caller's rule, this build's own platform
+/// capability (the writer and the reader consult it, never the caller's word
+/// for it) and the adapter's presence report carried by `secrets`.
+pub(super) fn no_password_conditions(
+    environment: &UnlockEnvironment<'_>,
+    secrets: &Secrets<'_>,
+) -> NoPasswordConditions {
+    NoPasswordConditions {
+        rule: environment.password_rule,
+        capability: NoPasswordCapability::CURRENT,
+        presence: secrets.presence(),
+    }
+}
+
 /// A new root key under `secrets` at the floor, `pinned` clear.
 #[cfg(test)]
 pub(crate) fn create(
@@ -117,7 +148,11 @@ pub(crate) fn create_with(
     seed: Option<&Seed>,
     environment: &UnlockEnvironment<'_>,
 ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
-    check_mode(environment.password_rule, secrets.mode(), kind)?;
+    check_mode(
+        no_password_conditions(environment, secrets),
+        secrets.mode(),
+        kind,
+    )?;
     secrets.require_new_password()?;
     let root_key = RootKey::generate(seed);
     let parameters = Parameters {
@@ -144,7 +179,11 @@ pub(crate) fn unlock(
     environment: &UnlockEnvironment<'_>,
 ) -> Result<Unlocked, LocalProtectionError> {
     let wrap = &wrapped.0;
-    check_mode(environment.password_rule, wrap.mode, wrap.kind)?;
+    check_mode(
+        no_password_conditions(environment, secrets),
+        wrap.mode,
+        wrap.kind,
+    )?;
     let first_reading = environment.memory.read();
     let may_raise = wrap.mode.takes_password()
         && first_reading.is_some()
@@ -248,7 +287,11 @@ fn open_password_wrap<'w>(
     environment: &UnlockEnvironment<'_>,
 ) -> Result<(&'w Wrap, KdfHeader, RootKey), LocalProtectionError> {
     let wrap = &current.0;
-    check_mode(environment.password_rule, wrap.mode, wrap.kind)?;
+    check_mode(
+        no_password_conditions(environment, proving),
+        wrap.mode,
+        wrap.kind,
+    )?;
     let KeySource::Password(header) = wrap.key_source else {
         return Err(LocalProtectionError::InputsDoNotMatchMode);
     };

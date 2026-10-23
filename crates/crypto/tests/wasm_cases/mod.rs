@@ -6,6 +6,10 @@
 //! the targets is a wasm problem. On a native target `wasm_bindgen_test` leaves
 //! the cases out, which is why these files are harmless in `cargo test`.
 //!
+//! One case is not cryptography: it asserts the platform capability the key
+//! protection reads on the web build (ADR 0008 section 2.9 rule 1, card PS-307),
+//! which only a real `wasm32` build can show.
+//!
 //! This directory has a `mod.rs`, so cargo does not build it as a test target of
 //! its own; the two files above include it with `mod wasm_cases;`.
 
@@ -13,6 +17,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::prekeys::{PublicBundle, generate_prekeys};
 use pigeon_crypto::session::Session;
+use pigeon_platform::capability::{NoPasswordCapability, PlatformClass};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 use crate::support::{SEED_V1, SEED_V2, clock, hex, identity_of};
@@ -71,5 +76,16 @@ fn two_prekey_bundles_of_one_device_differ_because_the_random_source_works() {
         first.to_bytes().expect("bytes"),
         second.to_bytes().expect("bytes"),
         "a constant random source would repeat the one-time keys"
+    );
+}
+
+/// ADR 0008 section 2.9 rule 1: the web build has no no-password mode, so the
+/// writer and the reader of the key protection refuse it whatever the caller says.
+#[wasm_bindgen_test]
+fn the_web_build_has_no_no_password_mode() {
+    assert_eq!(PlatformClass::CURRENT, PlatformClass::Web);
+    assert_eq!(
+        NoPasswordCapability::CURRENT,
+        NoPasswordCapability::Unavailable
     );
 }

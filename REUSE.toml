@@ -40,7 +40,7 @@ SPDX-FileCopyrightText = "Pigeon Swarm contributors"
 # Project documentation (prose written before headers were required, and the
 # dev image's ignore file): copyright and licence.
 [[annotations]]
-path = ["README.md", "docs/**", "tools/dev/.dockerignore"]
+path = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/**", "tools/dev/.dockerignore"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Pigeon Swarm contributors"
 SPDX-License-Identifier = "AGPL-3.0-only"

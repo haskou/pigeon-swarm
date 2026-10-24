@@ -344,6 +344,64 @@ Any `./dev` call, even `cargo --version`, creates the named volumes again, so
 the final `@clean --volumes` is part of the recipe. If a step fails midway, remove
 leftovers with `docker volume rm qa-tmp-target qa-tmp-reg qa-tmp-git`.
 
+## Mutation copy (negative controls on a copy, one command)
+
+A negative control that mutates source must never touch the shared tree or a
+warm shared target volume (a mutant left there makes the next person test the
+mutant). `tools/dev/mutate.sh` runs on the host, next to `./dev`, and does the
+whole dance with the image `./dev` already built (nothing is pulled):
+
+```sh
+tools/dev/mutate.sh --prefix ps123 --volume pigeon-target-ps123 \
+    --patch /path/to/mutant.diff -- cargo nextest run -p pigeon-platform --locked
+```
+
+1. Creates the throwaway volumes `pigeon-ps123-src` and `pigeon-ps123-target`.
+   It refuses to start if either exists, so it never adopts, and later
+   deletes, a volume that is not its own.
+2. Copies the whole workspace into the first (the repo is mounted read-only,
+   so `node_modules`, `apps/`, `spikes/`, `e2e/`, `site/` and `.git` all come
+   along) and clones `--volume` into the second (mounted read-only; default
+   `$DEV_VOL_TARGET`, else `pigeon-target`). Do not clone a volume while its
+   owner is building into it. The clone needs as much free Docker disk as the
+   volume holds, and the src volume costs the repo size on top (`node_modules`
+   and `.git` included); check `./dev` disk guard output or `docker system df -v`.
+3. Applies each `--patch` to the copy: a `*.py` file runs with `python3 -I` in
+   the copy (current directory = workspace root); any other file is a unified
+   diff applied with `patch -p1 --fuzz=0`. A patch that does not apply, or
+   patches that change no file, stop the run with exit 70 before the command
+   starts and print `mutate: mutated <file>` for every changed file otherwise.
+   `--patch` may be repeated or left out (a plain scratch copy, for example
+   for a full `just ci`).
+4. Runs the command in the dev image with the copy at `/w` and the clone at
+   `/target` (`CARGO_TARGET_DIR=/target`), with the same cargo environment as
+   `./dev`. The cargo registry and git volumes are the shared ones, as in
+   `./dev` (`DEV_VOL_REGISTRY`, `DEV_VOL_GIT`) and mounted read-write, like
+   `./dev`; the run is not offline, so a mutant should change workspace code
+   only and keep `--locked`.
+5. Prints `mutate: command exit=N` on stderr and exits with `N`, so the red
+   proof is `exit` non-zero plus the failing test name in the output.
+6. On exit, including a failed patch, a failed command, Ctrl-C and `kill`, a
+   trap removes its containers and both volumes. If something cannot be
+   removed it says which and exits 72 (remove that name by hand).
+
+Exit codes besides the command's own: 2 usage, 70 patch, 71 setup (the source
+volume is missing, a name is taken, the copy failed), 72 cleanup left
+something. `--dry-run` prints the docker commands and runs nothing.
+`MUTATE_IMAGE` and `MUTATE_DOCKER` replace the image tag and the docker binary
+(the self-test uses them). The helper always uses the plain `./dev` image; the
+derived wasm image of `just ci` and `just wasm` is not selected. Runs with
+different `--prefix` values are independent of each other.
+
+Self-test, docker-free (a fake docker that keeps volumes and containers as
+files): `bash tools/dev/mutate-selftest.sh`, also part of `just ci-selftest`.
+It checks success, a failing command, a failed patch (the command must not
+run), a leaked container, a taken volume or container name (must survive), usage errors and
+`--dry-run`, then runs the same assertions on seven planted-bug copies of the
+helper (cleanup trap skipped, volume removal skipped, container removal
+skipped, a foreign volume adopted, a failed patch ignored, the repo mounted
+read-write, the cloned volume mounted read-write) and requires each to be caught.
+
 ## Self-test (cache check)
 
 `tools/dev/selftest/` is a throwaway crate (one dependency). Time it twice:

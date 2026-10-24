@@ -204,12 +204,14 @@ least 2 nodes. The nodes of `compose.yml` accept new mailboxes
 
 1. `run.sh` builds the CLI image (`e2e/cli/Dockerfile`, tag `pigeon-cli:e2e`,
    `E2E_CLI_IMAGE`; `E2E_SKIP_BUILD=1` reuses it). The image, like the node image,
-   is non-root with a read-only root; its one writable path is `/share`.
+   is non-root with a read-only root; its writable paths are `/share` (the public
+   contact card) and `/profile` (the profile, below). Both exist in the image
+   owned by uid 65532, so a fresh named volume mounted there is writable.
 2. The harness draws a random payload (`PS016-CANARY-...`) and two random recovery
    seeds (the test keys). They live in shell variables only and reach the CLI
    containers on standard input, never as a file, an argument or an environment
-   variable. The CLIs keep every key in memory for one run; nothing secret is
-   written anywhere.
+   variable. The CLIs keep the keys in memory for one run; the only thing that
+   reaches a disk is the profile (below).
 3. CLI `b` (container `pigeon-ps016-cli-b`, on node2) registers a mailbox
    (challenge, proof of possession), writes its public contact card to the
    volume `pigeon-ps016-share` and waits. CLI `a` (on node1) reads the card
@@ -218,15 +220,30 @@ least 2 nodes. The nodes of `compose.yml` accept new mailboxes
    travels (a shared volume) is the out-of-band channel of the skeleton; node
    discovery through the DHT is a later card. The card names node2, so `a`
    writes to node2 directly and replication between nodes is not exercised.
+   **What the profile writes** (PS-392, `docs/guide/cli.md` section "The
+   profile"): each CLI gets its own named volume, `pigeon-ps016-profile-a` and
+   `pigeon-ps016-profile-b`, mounted at `/profile` (`--memory 768m`: the password
+   takes 256 MiB of Argon2). A profile is two files and nothing else:
+   `<name>.db` (a `SQLCipher` database with the registration id and the device
+   authentication key) and `<name>.db.rootkey` (the database key, locked by the
+   password only). Neither may hold the recovery seed, the password or the
+   payload in clear. The harness creates the volumes, removes them in its
+   teardown and checks that both files came back non-empty from each volume
+   before it trusts the scan.
 4. `b` decrypts and compares with the payload it was given on standard input;
    it prints only `payload matches` (`--expect-stdin`), so the payload is not in
    its output either.
 5. Canary, after the capture is collected: the payload and both seeds, as raw
    bytes, hex (lower and upper case) and base64 (three alignments), must not be in
-   (a) the disk of every node (`docker cp /data`) and the shared volume, (b) any
+   (a) the disk of every node (`docker cp /data`), the shared volume and the two
+   profile volumes (copied through a created container of the CLI image into
+   `skeleton/disk/profile-a` and `profile-b`), (b) any
    log (node logs, CLI stdout/stderr, `docker logs`), (c) `capture.pcap`. Before
-   the real scans, a **control** plants a copy of each canary in each of the three
+   the real scans, a **control** plants a copy of each canary in each of the four
    places and the scan must find it (exit 1); a scan that cannot is a failed run.
+   The profile place is planted for real: a seed is written into a throwaway
+   volume (`pigeon-ps016-profile-control`, owned by uid 65532, written by a
+   no-network helper) and collected exactly like the real profile volumes.
    The scan itself is `canary_scan` in `harness/canary.sh`: exit 0 clean, 1 hit,
    2 "nothing proven" (no paths, a missing path, an empty or too short pattern,
    grep failure). Its docker-free cases, and the buggy twins that the cases must

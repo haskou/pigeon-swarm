@@ -374,6 +374,33 @@ expect_fail "match: negated"                  ck_payload_match_ok "no payload ma
 expect_fail "match: suffix"                   ck_payload_match_ok "payload matches!"
 expect_fail "match: upper case"               ck_payload_match_ok "PAYLOAD MATCHES"
 
+grp profile_files
+# A profile volume copy must hold both files with content before the canary scan
+# of the profile place means anything (PS-415).
+mkdir -p "$CAN_TMP/prof-ok" "$CAN_TMP/prof-nodb" "$CAN_TMP/prof-nokey" "$CAN_TMP/prof-emptydb" "$CAN_TMP/prof-emptykey" "$CAN_TMP/prof-empty" "$CAN_TMP/prof-other"
+printf 'db' >"$CAN_TMP/prof-ok/a.db";           printf 'key' >"$CAN_TMP/prof-ok/a.db.rootkey"
+printf 'key' >"$CAN_TMP/prof-nodb/a.db.rootkey"
+printf 'db' >"$CAN_TMP/prof-nokey/a.db"
+: >"$CAN_TMP/prof-emptydb/a.db";                printf 'key' >"$CAN_TMP/prof-emptydb/a.db.rootkey"
+printf 'db' >"$CAN_TMP/prof-emptykey/a.db";     : >"$CAN_TMP/prof-emptykey/a.db.rootkey"
+printf 'db' >"$CAN_TMP/prof-other/b.db";        printf 'key' >"$CAN_TMP/prof-other/b.db.rootkey"
+expect_ok   "profile: both files with content" ck_profile_files_ok "$CAN_TMP/prof-ok" a.db
+expect_fail "profile: database missing"        quiet ck_profile_files_ok "$CAN_TMP/prof-nodb" a.db
+expect_fail "profile: key file missing"        quiet ck_profile_files_ok "$CAN_TMP/prof-nokey" a.db
+expect_fail "profile: database empty"          quiet ck_profile_files_ok "$CAN_TMP/prof-emptydb" a.db
+expect_fail "profile: key file empty"          quiet ck_profile_files_ok "$CAN_TMP/prof-emptykey" a.db
+expect_fail "profile: empty directory"         quiet ck_profile_files_ok "$CAN_TMP/prof-empty" a.db
+expect_fail "profile: files of another name"   quiet ck_profile_files_ok "$CAN_TMP/prof-other" a.db
+expect_fail "profile: missing directory"       quiet ck_profile_files_ok "$CAN_TMP/does-not-exist" a.db
+expect_fail "profile: empty name"              quiet ck_profile_files_ok "$CAN_TMP/prof-ok" ""
+expect_fail "profile: name with a slash"       quiet ck_profile_files_ok "$CAN_TMP/prof-ok" "../prof-ok/a.db"
+expect_fail "profile: no arguments"            quiet ck_profile_files_ok
+# The scan reads a profile copy like any other tree: a planted seed in the
+# database or key file is found, in a nested copy too, and clean files pass.
+printf 'SQLite format 3 %s' "$SECRET" >"$CAN_TMP/prof-emptydb/a.db"
+expect_ok   "profile scan: planted seed in the database is 1" is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/prof-emptydb"
+expect_ok   "profile scan: clean profile is 0"                is_rc 0 canary_scan "$CAN_TMP/pat" "$CAN_TMP/prof-ok"
+
 # AND-OR chains: `a AND b OR c` runs c when b fails, not only when a fails.
 # Fixtures are assembled from the operator variables so that this file holds
 # no chain itself (the scan below reads it too).

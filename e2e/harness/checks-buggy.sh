@@ -12,7 +12,7 @@
 # PLANTED lists the case groups (the `G=` names in selftest.sh) that carry a bug.
 
 # Exported because selftest.sh, which sources this file, reads it.
-export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan listen_addr payload_match trap_status"
+export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan listen_addr payload_match profile_files trap_status"
 
 # accepts any gid, even 0 ("65532:0"), and any non-empty text without a colon
 ck_user_ok() {
@@ -163,4 +163,10 @@ ck_payload_match_ok() {
 # re-raises the trap's $? as is: a set -u abort seen as 0 exits green
 trap_exit_status() {
   echo "${1:-0}"
+}
+
+# ck_profile_files_ok: a directory that exists is enough (empty files, a missing
+# key file and files of another profile pass)
+ck_profile_files_ok() {
+  [ -d "${1:-}" ]
 }

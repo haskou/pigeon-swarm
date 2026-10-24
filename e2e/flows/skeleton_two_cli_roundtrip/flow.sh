@@ -13,8 +13,9 @@
 #      keys) and two random profile passwords. They exist only in shell
 #      variables of this script and travel into the CLI containers on standard
 #      input: never in a file, an argument or an environment variable. Each CLI
-#      creates its profile (PS-392) on a private tmpfs, so the profile never
-#      outlives its container.
+#      creates its profile (PS-392) on its own named volume at /profile
+#      (PS-415), owned by the image's uid 65532; the harness removes the
+#      volumes at the end.
 #   2. CLI "b" (on node2) registers a mailbox, writes its public contact card to
 #      a shared volume and waits for a message.
 #   3. CLI "a" (registered on node1) reads the card, starts a libsignal session
@@ -27,19 +28,25 @@
 #      `payload matches`.
 #   5. After the capture is stopped, the canary scan looks for the payload, the
 #      seeds and the profile passwords (raw, hex, base64) on every node's disk,
-#      in every container log and in the pcap, and first proves with planted
-#      copies that it finds them.
+#      in every container log, in the profile volumes (the database and the
+#      `<name>.rootkey` file) and in the pcap, and first proves with planted
+#      copies that it finds them, the profile place included: a planted seed is
+#      written into a throwaway profile volume and collected like the real ones.
 
 SK_PREFIX=pigeon-ps016
 SK_VOLUME="$SK_PREFIX-share"
 SK_CLI_A="$SK_PREFIX-cli-a"
 SK_CLI_B="$SK_PREFIX-cli-b"
+SK_PROFILE_A="$SK_PREFIX-profile-a"
+SK_PROFILE_B="$SK_PREFIX-profile-b"
+SK_PROFILE_CONTROL="$SK_PREFIX-profile-control"
+SK_COLLECT="$SK_PREFIX-collect"
+SK_PLANT="$SK_PREFIX-plant"
 SK_CLI_IMAGE="${E2E_CLI_IMAGE:-pigeon-cli:e2e}"
 SK_PORT=4001
 # The profile password takes 256 MiB of Argon2 memory (ADR 0002), so the CLI
 # containers get more than the 256m the keyless skeleton ran in.
 SK_CLI_MEMORY=768m
-SK_PROFILE_MOUNT="/profile:rw,noexec,nosuid,nodev,size=16m,uid=65532,gid=65532,mode=0700"
 SK_TMP=""
 
 # sk_random <character class> <length>: random characters from the operating
@@ -79,17 +86,47 @@ skeleton_build() {
     || { tail -n 150 "$ART/build-cli.log" >&2; die "CLI image build failed (last 150 lines above, full log $ART/build-cli.log)"; }
 }
 
-# sk_cli <container name> <volume mount> <pigeon-cli arguments>...: one CLI
-# container with the same lockdown as the nodes (non-root image user, read-only
-# root, no capabilities). Its profile lives on a tmpfs at /profile, owned by
-# the image's runtime user. Standard input is the caller's pipe. The container
-# is kept (no --rm) so `docker logs` and `docker cp` can read it afterwards.
+# sk_cli <container name> <profile volume> <share mount> <pigeon-cli
+# arguments>...: one CLI container with the same lockdown as the nodes
+# (non-root image user, read-only root, no capabilities). Its profile lives on
+# the named volume, mounted at /profile, which the image creates owned by the
+# runtime user (e2e/cli/Dockerfile). Standard input is the caller's pipe. The
+# container is kept (no --rm) so `docker logs` can read it afterwards.
 sk_cli() {
-  sk_name=$1; sk_mount=$2; shift 2
+  sk_name=$1; sk_profile=$2; sk_mount=$3; shift 3
   docker run -i --name "$sk_name" --network "$NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --pids-limit 128 --memory "$SK_CLI_MEMORY" --tmpfs "$SK_PROFILE_MOUNT" \
-    -v "$sk_mount" "$SK_CLI_IMAGE" "$@"
+    --pids-limit 128 --memory "$SK_CLI_MEMORY" \
+    -v "$sk_profile:/profile" -v "$sk_mount" "$SK_CLI_IMAGE" "$@"
+}
+
+# sk_collect_profile <volume> <destination>: copies every file of a profile
+# volume to <destination> through a created (never started) container of the
+# CLI image, which carries the same uid and mount point as the real CLIs.
+# Returns 1, with the docker message on stderr, when a docker call fails.
+sk_collect_profile() {
+  scp_volume=$1; scp_dest=$2
+  scp_log="$SK_DIR/collect-${scp_volume##*-}.log"
+  docker create --name "$SK_COLLECT" -v "$scp_volume:/profile:ro" "$SK_CLI_IMAGE" >"$scp_log" 2>&1 \
+    || { cat "$scp_log" >&2; return 1; }
+  scp_rc=0
+  docker cp "$SK_COLLECT:/profile/." "$scp_dest" >>"$scp_log" 2>&1 || scp_rc=$?
+  # -v: the image declares /share as a volume, which the created container
+  # would leave behind as an anonymous one (the teardown check finds those).
+  docker rm -v "$SK_COLLECT" >>"$scp_log" 2>&1 || scp_rc=$?
+  if [ "$scp_rc" -ne 0 ]; then cat "$scp_log" >&2; return 1; fi
+  return 0
+}
+
+# sk_plant_profile <volume> <file name>: writes what arrives on standard input
+# into a fresh profile volume, owned by uid 65532 like a real one. The helper
+# is the tcpdump image (it has a shell) with no network, a read-only root and
+# only the capability that chown needs; it exists for this one call.
+sk_plant_profile() {
+  spp_volume=$1; spp_file=$2
+  docker run -i --rm --name "$SK_PLANT" --network none --read-only --cap-drop ALL --cap-add CHOWN \
+    --security-opt no-new-privileges:true -v "$spp_volume:/profile" \
+    --entrypoint sh "$CAP_IMAGE" -c 'cat >"/profile/$1" && chown -R 65532:65532 /profile' _ "$spp_file"
 }
 
 # skeleton_run: steps 1-4 above, then collects the logs and the disks. The scan
@@ -122,13 +159,15 @@ skeleton_run() {
   if [ "$addr1" = "$addr2" ]; then fail "skeleton: node1 and node2 report the same address $addr1"; return 0; fi
   log "skeleton: cli a on $addr1, cli b on $addr2"
 
-  docker volume create "$SK_VOLUME" >"$SK_DIR/volume-create.log" 2>&1 \
-    || { cat "$SK_DIR/volume-create.log" >&2; fail "skeleton: cannot create the share volume"; return 0; }
+  for v in "$SK_VOLUME" "$SK_PROFILE_A" "$SK_PROFILE_B"; do
+    docker volume create "$v" >"$SK_DIR/volume-create-$v.log" 2>&1 \
+      || { cat "$SK_DIR/volume-create-$v.log" >&2; fail "skeleton: cannot create the volume $v"; return 0; }
+  done
 
   # b: registers a mailbox on node2, writes its card, waits for the payload.
   # `--expect-stdin` makes b compare in memory and print only `payload matches`.
   printf '%s\n%s\n%s' "$SK_PASSWORD_B" "$SK_SEED_B" "$SK_PAYLOAD" \
-    | sk_cli "$SK_CLI_B" "$SK_VOLUME:/share" receive --profile /profile/b.db --node "$addr2" --card-out /share/b.card --expect-stdin --timeout-secs 90 \
+    | sk_cli "$SK_CLI_B" "$SK_PROFILE_B" "$SK_VOLUME:/share" receive --profile /profile/b.db --node "$addr2" --card-out /share/b.card --expect-stdin --timeout-secs 90 \
       >"$SK_DIR/logs/cli-b.stdout" 2>"$SK_DIR/logs/cli-b.stderr" &
   b_pid=$!
   n=0
@@ -148,7 +187,7 @@ skeleton_run() {
   # a: registers on node1, reads b's card (read-only mount) and sends.
   a_rc=0
   printf '%s\n%s\n%s' "$SK_PASSWORD_A" "$SK_SEED_A" "$SK_PAYLOAD" \
-    | sk_cli "$SK_CLI_A" "$SK_VOLUME:/share:ro" send --profile /profile/a.db --node "$addr1" --to /share/b.card \
+    | sk_cli "$SK_CLI_A" "$SK_PROFILE_A" "$SK_VOLUME:/share:ro" send --profile /profile/a.db --node "$addr1" --to /share/b.card \
       >"$SK_DIR/logs/cli-a.stdout" 2>"$SK_DIR/logs/cli-a.stderr" || a_rc=$?
   b_rc=0
   wait "$b_pid" || b_rc=$?
@@ -162,7 +201,8 @@ skeleton_run() {
   fi
 
   # Collect what the scan will read: container logs, every node's disk, the
-  # shared volume. Each docker call stands alone, its stderr goes to a file.
+  # shared volume and the two profile volumes. Each docker call stands alone,
+  # its stderr goes to a file.
   for c in "$SK_CLI_A" "$SK_CLI_B"; do
     docker logs "$c" >"$SK_DIR/logs/$c-docker.stdout" 2>"$SK_DIR/logs/$c-docker.stderr" \
       || { cat "$SK_DIR/logs/$c-docker.stderr" >&2; fail "skeleton: docker logs $c failed"; }
@@ -173,6 +213,18 @@ skeleton_run() {
   done
   docker cp "$SK_CLI_B:/share" "$SK_DIR/disk/share" >"$SK_DIR/cp-share.log" 2>&1 \
     || { cat "$SK_DIR/cp-share.log" >&2; fail "skeleton: cannot copy the shared volume"; }
+  # The profiles are collected under disk/, so the scan of the disk reads them.
+  # A profile that came back without its two files would make that scan empty.
+  for who in a b; do
+    case $who in a) sk_volume=$SK_PROFILE_A ;; b) sk_volume=$SK_PROFILE_B ;; esac
+    mkdir -p "$SK_DIR/disk/profile-$who"
+    if sk_collect_profile "$sk_volume" "$SK_DIR/disk/profile-$who" \
+      && ck_profile_files_ok "$SK_DIR/disk/profile-$who" "$who.db"; then
+      pass "skeleton: the profile volume of cli $who holds $who.db and $who.db.rootkey ($(find "$SK_DIR/disk/profile-$who" -type f | wc -l | tr -d ' ') files, scanned with the disk)"
+    else
+      fail "skeleton: the profile volume $sk_volume lacks $who.db or $who.db.rootkey (a canary scan of it would prove nothing)"
+    fi
+  done
   if [ -s "$SK_DIR/disk/share/b.card" ]; then pass "skeleton: the shared volume holds the public contact card only ($(for shared_file in "$SK_DIR/disk/share"/*; do printf '%s ' "${shared_file##*/}"; done))"
   else fail "skeleton: no contact card in the shared volume"; fi
 }
@@ -190,12 +242,20 @@ skeleton_scan() {
   # Control first: a planted copy of each canary, in each place the real scan
   # reads, must be found. A scan that cannot find these proves nothing.
   ctl="$SK_TMP/control"
-  mkdir -p "$ctl/traffic" "$ctl/logs" "$ctl/disk"
+  mkdir -p "$ctl/traffic" "$ctl/logs" "$ctl/disk" "$ctl/profile"
   if [ -f "$ART/capture.pcap" ]; then cat "$ART/capture.pcap" >"$ctl/traffic/capture.pcap"; else : >"$ctl/traffic/capture.pcap"; fi
   printf '%s' "$SK_PAYLOAD" >>"$ctl/traffic/capture.pcap"
   printf 'log line %s\n' "$SK_SEED_A" >"$ctl/logs/leaky.log"
   printf '%s' "$SK_SEED_B" | od -An -v -tx1 | tr -d ' \n' >"$ctl/disk/leaky.db"
-  for place in traffic logs disk; do
+  # The profile place: the seed goes into a real throwaway volume, owned by uid
+  # 65532, and comes back through the same collection as the real profiles.
+  if printf '%s' "$SK_SEED_A" | sk_plant_profile "$SK_PROFILE_CONTROL" planted.db \
+    && sk_collect_profile "$SK_PROFILE_CONTROL" "$ctl/profile"; then
+    :
+  else
+    fail "skeleton canary control: could not plant a seed in a profile volume (reason above)"
+  fi
+  for place in traffic logs disk profile; do
     rc=0; canary_scan "$SK_TMP/patterns" "$ctl/$place" >"$SK_DIR/control-$place.txt" 2>&1 || rc=$?
     if [ "$rc" -eq 1 ]; then pass "skeleton canary control: the scan finds a planted leak in $place"
     else fail "skeleton canary control: the scan returned $rc for a planted leak in $place (expected 1): it cannot be trusted"; fi
@@ -216,10 +276,12 @@ skeleton_scan() {
 # before skeleton_run (called from the teardown trap of run.sh).
 skeleton_cleanup() {
   names=$(docker ps -a --format '{{.Names}}') || { log "skeleton cleanup: cannot list containers (reason above)"; return 0; }
-  for c in "$SK_CLI_A" "$SK_CLI_B"; do
+  for c in "$SK_CLI_A" "$SK_CLI_B" "$SK_COLLECT" "$SK_PLANT"; do
     if sk_listed "$names" "$c"; then docker rm -f "$c" >/dev/null || log "skeleton cleanup: could not remove $c"; fi
   done
   volumes=$(docker volume ls -q) || { log "skeleton cleanup: cannot list volumes (reason above)"; return 0; }
-  if sk_listed "$volumes" "$SK_VOLUME"; then docker volume rm "$SK_VOLUME" >/dev/null || log "skeleton cleanup: could not remove volume $SK_VOLUME"; fi
+  for v in "$SK_VOLUME" "$SK_PROFILE_A" "$SK_PROFILE_B" "$SK_PROFILE_CONTROL"; do
+    if sk_listed "$volumes" "$v"; then docker volume rm "$v" >/dev/null || log "skeleton cleanup: could not remove volume $v"; fi
+  done
   if [ -n "$SK_TMP" ]; then rm -rf "$SK_TMP"; SK_TMP=""; fi
 }

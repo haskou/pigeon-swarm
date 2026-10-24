@@ -130,3 +130,19 @@ node_listen_addr() {
 ck_payload_match_ok() {
   printf '%s\n' "${1:-}" | grep -x -q -F 'payload matches'
 }
+
+# ck_profile_files_ok <directory> <profile name>: a copy of a CLI profile volume
+# holds the two files of a profile (PS-392), each with content: the SQLCipher
+# database `<name>` and the key file `<name>.rootkey`. A scan of a volume that
+# came back empty proves nothing, so the flow asserts this before it trusts the
+# canary scan of the profile files. An empty name, a name with a slash and a
+# missing directory fail.
+ck_profile_files_ok() {
+  pf_dir=${1:-}
+  pf_name=${2:-}
+  [ -d "$pf_dir" ] || return 1
+  case "$pf_name" in
+    ""|*/*) return 1 ;;
+  esac
+  [ -s "$pf_dir/$pf_name" ] && [ -s "$pf_dir/$pf_name.rootkey" ]
+}

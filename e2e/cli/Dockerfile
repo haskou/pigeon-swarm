@@ -41,10 +41,18 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-cli-registry \
     cargo build --locked --release -p pigeon-cli \
  && install -D -m 0755 target/release/pigeon-cli /out/pigeon-cli
 
-# /share is the only writable place of the CLI container: the public contact
-# card goes there. Created here (no shell in the runtime stage) and owned by the
-# runtime uid, so a fresh named volume mounted on /share inherits the ownership.
+# /share and /profile are the only writable places of the CLI container: the
+# public contact card goes to /share, the profile files to /profile. /share is
+# created here (no shell in the runtime stage) and owned by the runtime uid, so
+# a fresh named volume mounted on /share inherits the ownership.
 RUN install -d -m 0700 -o 65532 -g 65532 /out/share
+
+# /profile is where the CLI keeps its profile (PS-392): the SQLCipher database
+# and its `<name>.rootkey` file. Same trick as /share: created owned by the
+# runtime uid, so a fresh named volume mounted on /profile is writable by uid
+# 65532 with the root filesystem read-only. The e2e harness mounts one named
+# volume per CLI here and scans its files for the canaries (PS-415).
+RUN install -d -m 0700 -o 65532 -g 65532 /out/profile
 
 FROM ${RUNTIME_IMAGE} AS runtime
 
@@ -54,8 +62,9 @@ LABEL org.opencontainers.image.title="pigeon-cli-e2e" \
 
 COPY --from=builder /out/pigeon-cli /usr/local/bin/pigeon-cli
 COPY --from=builder --chown=65532:65532 /out/share /share
+COPY --from=builder --chown=65532:65532 /out/profile /profile
 
 USER 65532:65532
 WORKDIR /share
-VOLUME ["/share"]
+VOLUME ["/share", "/profile"]
 ENTRYPOINT ["/usr/local/bin/pigeon-cli"]

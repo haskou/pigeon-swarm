@@ -179,6 +179,7 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.identity.v1` | 18 | HKDF info | HKDF of the seed | `crates/crypto/src/derive.rs`, `IDENTITY_LABEL` | Account identity key (2.3) |
 | `pigeon.identity-pq.v1` | 21 | HKDF info | HKDF of the seed | `crates/crypto/src/derive.rs`, `IDENTITY_PQ_LABEL` | **[A12]** Seed ξ of the ML-DSA-65 identity key of the dual signatures (ADR 0012 §2.8, PS-265) |
 | `pigeon.history.v1` | 17 | HKDF info | HKDF of the seed | `crates/crypto/src/derive.rs`, `HISTORY_LABEL` (vector tests only until the history card) | `HistoryKey` (2.3) |
+| `pigeon.history.object-key.v1` | 28 | HKDF info | HKDF-Expand of `HistoryKey` (PRK), `info = label \|\| 0x00 \|\| header (35)` | not yet in code (F1, ADR 0019 §2.3) | **[A16]** Per-object key of an encrypted history object (ADR 0019 §2.3) |
 | `pigeon.account-id.v1` | 20 | hash prefix | SHA-256 of the identity public key | `crates/crypto/src/account.rs`, `ACCOUNT_ID_PREFIX` | `AccountId` (2.9) |
 | `pigeon.device-address.v1` | 24 | hash prefix | SHA-256 of a device authentication public key (33 bytes, canonical) | `crates/crypto/src/address.rs`, `DEVICE_ADDRESS_PREFIX` | **[A13]** Device part of a libsignal address name, `hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" \|\| device_auth_public_key))`, so a reused device id is a new address (ADR 0011 §2.6, decision S2) |
 | `pigeon.mailbox-get.v1` | 21 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/challenge.rs`, `GET_PROOF_DOMAIN` | `Get` proof: `"pigeon.mailbox-get.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| mailbox_id (32) \|\| nonce (32)` (spec §4.5, card PS-082) |
@@ -221,6 +222,7 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.random.node-hedge-key.v1` | 31 | HKDF info | HKDF of the node's persistent secret, no salt | not yet in code (PS-240, ADR 0013, after PS-103) | **[A10]** Node hedge key `NHK` (ADR 0013 row 11) |
 | `pigeon.random.os-keychain-value.v1` | 34 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-211, ADR 0013) | **[A10]** T1 `os-keychain` factor value (ADR 0013 row 20; ADR 0008 §2.8 row `0x10`) |
 | `pigeon.random.challenge-nonce.v1` | 32 | HKDF info | Hedged derivation, IKM = `NHK` | not yet in code (PS-240, ADR 0013, after PS-103) | **[A10]** Read and register challenge nonce (ADR 0013 row 12) |
+| `pigeon.random.history-object-id.v1` | 34 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| u32 BE len(plaintext) \|\| plaintext | not yet in code (F1, ADR 0019 §2.4) | **[A16]** Object id of an encrypted history object (ADR 0019 §2.4; ADR 0013 row 22) |
 <!-- pigeon-string-registry:end -->
 
 Rules for signing domains of the device auth key:
@@ -878,7 +880,7 @@ Negative / residual risks:
   and the 3168-byte ML-KEM-1024 secret key, as `kem::Key::serialize` writes it), all wiped on drop, from
   `generate_one_time_prekeys` / `generate_static_prekeys` / `generate_prekeys` until `Session::accept`,
   and are not written anywhere (the public key, id, creation time and signature kept beside them are not
-  secret). Type-binding tests in `prekeys.rs` fail to compile if a holder goes back to a libsignal record.
+  secret). Type-binding tests in `prekeys/secrets.rs` fail to compile if a holder goes back to a libsignal record.
   What is residual: (a) `KeyPair` and `PrivateKey` are `Copy`, `kem::KeyPair` holds its secret key in a
   plain `Box<[u8]>`, and the key bytes pass through stack and heap copies while a pair is generated
   (the `KeyPair` values in `generate` are dropped unwiped at its end) and again when a record is rebuilt;
@@ -1270,3 +1272,14 @@ changes. Card PS-366 (CE-PS366) extended the same bullet to the signed and Kyber
 | Point | Resolution | Where |
 |---|---|---|
 | libsignal's prekey records (`PreKeyRecord`, `SignedPreKeyRecord`, `KyberPreKeyRecord`) and its `Copy` key types are not wiped, and `Session::accept` copies them into the in-memory stores | One-time, signed and Kyber private keys are held in `OneTimePrekeySecret`, `SignedPrekeySecret` and `KyberPrekeySecret` (wiped) until accept (PS-366 added the last two); the libsignal-side copies are listed as residual risks with their type names; process hardening is the backstop | 3 [A15] |
+
+### 2026-10-24 — A16 (card PS-382, CE-PS382)
+
+Changes are marked `[A16]` in the text (2.3 [A4], two rows). No existing label, vector or format changes. Both strings
+are designed but not yet in code: F1 (the history format implementation) takes them off `DESIGNED_NOT_YET_IN_CODE`.
+
+| Point | Resolution | Where |
+|---|---|---|
+| ADR 0019 §2.3 derives one key per history object from `HistoryKey` | One row of kind "HKDF info": `pigeon.history.object-key.v1` (28 bytes), `HKDF-Expand` of `HistoryKey` with `info = label \|\| 0x00 \|\| header (35)` | 2.3 [A4]; ADR 0019 §2.3 |
+| ADR 0019 §2.4 hedges the object id per ADR 0013 §3.2 | One row of kind "HKDF info": `pigeon.random.history-object-id.v1` (34 bytes), IKM = `HK` \|\| u32 BE len(plaintext) \|\| plaintext; inventory row 22 of ADR 0013 | 2.3 [A4]; ADR 0019 §2.4; ADR 0013 row 22 |
+| The [A15] bullet named `prekeys.rs` for the type-binding tests, which moved when the secret holders were split out | Path corrected to `prekeys/secrets.rs` (wording only) | Section 3 [A15] |

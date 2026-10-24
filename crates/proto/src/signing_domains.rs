@@ -91,6 +91,8 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // ADR 0012 section 2.8 (PS-265): the ML-DSA-65 identity key seed.
     (b"pigeon.identity-pq.v1", Kind::HkdfInfo),
     (b"pigeon.history.v1", Kind::HkdfInfo),
+    // ADR 0019 section 2.3 (F1): the per-object key of encrypted history.
+    (b"pigeon.history.object-key.v1", Kind::HkdfInfo),
     (b"pigeon.account-id.v1", Kind::HashPrefix),
     // [A13] ADR 0011 section 2.6, decision S2 (PS-020): the device part of a
     // libsignal address name.
@@ -131,6 +133,8 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.node-hedge-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.os-keychain-value.v1", Kind::HkdfInfo),
     (b"pigeon.random.challenge-nonce.v1", Kind::HkdfInfo),
+    // ADR 0019 section 2.4 (F1): the id of an encrypted history object.
+    (b"pigeon.random.history-object-id.v1", Kind::HkdfInfo),
 ];
 
 /// Registered strings that the design fixes (spec §3.6.4, ADR 0001 §2.3 [A5],
@@ -150,6 +154,9 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.random.node-hedge-key.v1",
     "pigeon.random.os-keychain-value.v1",
     "pigeon.random.challenge-nonce.v1",
+    // ADR 0019 (F1, encrypted history): the object key and the object id.
+    "pigeon.history.object-key.v1",
+    "pigeon.random.history-object-id.v1",
     // [A14] ADR 0014: PS-309 defines the four swarm-key prefixes in
     // `pigeon-proto`; PS-310 defined the two signing domains.
     "pigeon.identity-doc-key.v1",

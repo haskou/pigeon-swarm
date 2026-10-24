@@ -557,6 +557,8 @@ Follow-up cards (proposed):
 
 ## 8. Proposed text for other documents (for the producer; not edited here)
 
+**Status:** card PS-382 applied the ADR 0001 [A4] rows (as amendment A16), ADR 0013 row 22 and ADR 0012 row V13. The spec §4.8 row below is still pending (PS-383).
+
 **ADR 0001 §2.3 [A4] registry**, two rows:
 
 | String | Bytes | Kind | Input it separates | Defined in | Use |
@@ -622,4 +624,4 @@ run, so every run is cold): about 6 to 10 seconds for the whole script on the st
 
 ## 12. Amendments
 
-None yet.
+None yet to this ADR. Card PS-382 (CE-PS382, 2026-10-24) applied the proposed text of section 8 to the other documents: the two ADR 0001 [A4] rows (amendment A16), ADR 0013 row 22 and ADR 0012 row V13. The spec §4.8 row stays pending (PS-383).

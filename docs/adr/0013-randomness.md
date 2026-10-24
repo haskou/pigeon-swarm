@@ -184,6 +184,7 @@ designs it.
 | 19 | `SQLCipher` per-page IVs and file salt | 16 | inside `SQLCipher` | OpenSSL 3.6 `RAND_bytes` (`sqlite3.c`, `sqlcipher_openssl_random`) | OS through OpenSSL's DRBG (reseeds on fork); not hedged (third-party) | — | — | — | — |
 | 20 | T1 `os-keychain` factor value (ADR 0008 §2.3 rule 3, §2.8 row `0x10`) | 32 | not in code (made once, when the T1 tier is set up) | ADR 0008: "32 B from the OS CSPRNG, given to the store" | Hedged; drawn by `pigeon-crypto` and handed to the `platform` store adapter. The set-up flow makes the root key **before** the T1 value (the root key takes no input from the factor), so `HK` always exists | `HK` / — | `pigeon.random.os-keychain-value.v1` | empty | PS-211 (with PS-210) |
 | 21 | ML-DSA signing randomness `rnd` (ADR 0012 §2.8 condition 7) | 32 | `crypto/src/identity_pq.rs` `IdentityPqKey::sign` | `random::nonzero_block` | OS: drawn by `pigeon-crypto` through the aborting path (an all-zero block aborts, §3.7) and handed to `sign_randomized` in a one-shot generator; **hedged by FIPS 204 itself** (ρ″ = H(K ‖ rnd ‖ μ)), as row 15 is by libsignal | — | — | — | PS-265 |
+| 22 | History object id (ADR 0019 §2.4) | 32 | not in code | — | Hedged, bound to the plaintext | `HK` / u32 BE len(plaintext) ‖ plaintext | `pigeon.random.history-object-id.v1` | format version ‖ cipher id ‖ key version ‖ u64 BE process start time (ms) ‖ u64 BE process counter | F1 |
 
 Rows 5 and 6 cover both wrap modes (password modes and the no-password mode); the mode byte in `context` and the AAD
 keeps their outputs independent.

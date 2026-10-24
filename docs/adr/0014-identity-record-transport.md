@@ -212,7 +212,8 @@ the node keeps, per account, the join of every `DeviceList` it accepted (the ent
 merges and publishes v+1). It serves the signed bytes of the highest accepted version, unchanged; the client joins on
 its own side. A revoked key is therefore never an active writer on this node once the node holds any signed list
 that revokes it, in any order of arrival (spec §3.1, §7.3 "resurrecting a revoked device through a merge"); a list
-that revokes it and arrives below the floor counts (next paragraph).
+that revokes it and arrives below the floor counts (next paragraph), and so does a higher list refused as `CONFLICT`
+(amendment PS-343, "Revocations carried by a list refused as `CONFLICT`" below).
 
 **Revocations that arrive below the floor (amendment PS-318).** The floor of 2.9 refuses a `DeviceList` at or below
 the stored version before any signature (2.5 step 4). Alone, that loses a revocation: the node stores v6 from an owner
@@ -270,6 +271,43 @@ never given; the rule guarantees that after it, no list of any version makes K a
   revocations propagate with priority (spec §4.7 step 3). Two follow-ups close what remains: the same learning rule on
   the client side (the client version rule of ADR 0011 §2.6 also refuses v4 after v6), and reconciliation that offers
   a lower `DeviceList` to a peer that holds a higher one (O7).
+
+**Revocations carried by a list refused as `CONFLICT` (amendment PS-343).** A list above the floor can revive one key
+and revoke another. The node holds v4, which revokes K and lists J; an owner device that never saw v4 publishes v6,
+which lists K and revokes J. v6 is `CONFLICT`, and before this amendment its revocation of J was dropped with it: J
+stayed an active writer on this node until a merged list arrived, which may be never if v6 reached the node by a
+relay, by replication or by a bridge and its publisher is offline (the gap PS-318 closed for stale lists). So a list
+refused as `CONFLICT` **teaches its tombstones, and nothing else**, by the rule for stale lists above:
+
+1. **Which lists.** A `DeviceList` above the floor whose two signatures verified under the stored `IdentityDoc`'s keys
+   and that the revival rule refuses. The node answers `CONFLICT` only after both signatures verified (amendment
+   PS-310 (e)), so the tombstones come from a list that is already verified: **no signature work is added**, only the
+   map lookups of point 2 of the stale rule. A list whose signature fails is `INVALID` before the revival rule is
+   asked, and teaches nothing. A list at or below the floor, an equal-version fork included, never reaches the revival
+   rule: it is a stale list (above), answered `STALE`, never `CONFLICT`.
+2. **What changes.** The list's new tombstones, computed and applied exactly as in points 2, 4 and 6 of the stale rule
+   (the same code, the same 1 024-entry cap: a key the join does not hold is added as revoked only while the join has
+   room, in ascending key order; a held key is marked revoked and keeps its id), in the transaction of 2.5 step 6,
+   against the join that transaction re-read, so two concurrent lists with the same tombstone apply it once. The
+   bundle and the pool of every key that stops being the active holder of its id are purged in the same transaction,
+   and from its commit that key's writes are `DEVICE_NOT_ACTIVE`. Nothing else of the list is taken: no listed key
+   (the key it revives stays revoked), no addition, no device id, no version. The stored join is **not** the received
+   list joined with the stored one (the merge that `VerifiedDeviceList::verify` computes), which would take the list's
+   additions and its version.
+3. **What does not change.** The answer is `CONFLICT`, with no `current` (2.2: `current` comes only with `STALE`),
+   whether or not a tombstone was learned, so the publisher still fetches, merges and publishes the next version. The
+   floor, the stored bytes and what `FetchRecord` serves do not move, and the list's bytes are not kept. A tombstone
+   only adds a revocation: it cannot remove an entry, change a held key's id or make a key active, so a list refused
+   as `CONFLICT` cannot be used to remove or replace anything in the join.
+4. **Cost.** Nothing new: the first copy costs the dual verification it already cost, plus map lookups. Residual
+   (low, unchanged by this amendment, present since PS-310): the floor never moves past a `CONFLICT` list, so unlike a
+   stale list its replay never becomes signature-free, and a peer that holds a copy (lists are public) can make the
+   node spend one dual verification per request, bounded by the per-connection bucket of 2.1; the order of cost of the
+   stale residual above.
+
+In either order of arrival of v4 and v6 the node ends with K and J revoked: v4 then v6 learns J from the `CONFLICT`
+list; v6 then v4 accepts v6 (which revokes J) and learns K from the stale v4. "Refused throughout" above therefore
+holds for every signed list the node receives, whatever it answers: accepted, `STALE` or `CONFLICT`.
 
 **What authorization does not give.** A revoked device that still holds the seed can sign a `DeviceList` v+1 and so
 re-authorize itself; revocation protects against lost devices that stay locked, not against a thief who has the seed
@@ -506,6 +544,8 @@ subject that only goes up.**
 
 - **A stale `DeviceList` still teaches its revocations** (2.4, "Revocations that arrive below the floor", amendment
   PS-318): it is refused as a record and the floor does not move, but its verified tombstones join the node's view.
+  So does a higher list refused as `CONFLICT` (2.4, "Revocations carried by a list refused as `CONFLICT`", amendment
+  PS-343): its verified tombstones join the node's view and the floor does not move.
 - `STALE` carries `current` only for the public records (the version is public) and, for the bundle and the batch,
   only after the `XEdDSA` signature verified (2.5 step 5).
 - A device that lost its counter (restored from a backup) learns the floor from `STALE` and continues above it.
@@ -607,8 +647,8 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   batch to another node (different peer id), the device's own retry after a consumed key, and the check order (a stale
   bundle with a bad signature does not reveal `current`).
 - Revival (amended by PS-318; v4 revokes K, v6 lists K and never saw v4; "throughout" as defined in 2.4):
-  - **v4 first:** v6 is `CONFLICT`, the floor stays 4 and the join is unchanged; K's bundle and batch are
-    `DEVICE_NOT_ACTIVE`; the merge v7 is accepted.
+  - **v4 first:** v6 is `CONFLICT`, the floor stays 4 and the join is unchanged (v6 revokes nothing the join lacks);
+    K's bundle and batch are `DEVICE_NOT_ACTIVE`; the merge v7 is accepted.
   - **v6 first:** v6 is accepted and K's bundle is accepted (control: the node has not been told); v4 is `STALE` with
     `current` 6, the floor and the served bytes stay v6's, the join holds K revoked, K's bundle and pool are gone in
     the same transaction, K's bundle and batch are then `DEVICE_NOT_ACTIVE` and `FetchBundle` for K's id never
@@ -633,6 +673,35 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
     the transaction of 2.5 step 6 re-reads the join.
   - **Planted-bug control:** with the stale path answering `STALE` before the tombstone test (the behaviour before
     PS-318), the "v6 first" test fails.
+- Lists refused as `CONFLICT` (amendment PS-343, 2.4 "Revocations carried by a list refused as `CONFLICT`"; v4 revokes
+  K and lists J, v6 lists K and revokes J). Tests tagged (crypto) are PS-342's, in `pigeon-crypto` (`device_join`, on
+  `DeviceListJoin::accept`); tests tagged (node) are PS-309's (a node answer, a purge or a transaction):
+  - **Revives one, revokes another (crypto):** after v4, v6 is refused as reviving K and J is revoked in the join
+    afterwards; K stays revoked; the join's version (the floor) stays 4; the merge v7 is accepted.
+  - **Revives one, revokes another (node):** after v4, v6 is answered `CONFLICT` with no `current`; the floor and the
+    served bytes stay v4's; J's bundle and pool are gone in the same transaction, and J's bundle and batch are then
+    `DEVICE_NOT_ACTIVE`.
+  - **Both orders (crypto):** v4 then v6 and v6 then v4 end with the same revoked set (K and J).
+  - **Bad signature teaches nothing (crypto):** v6 with a corrupted `XEdDSA` signature, and v6 with a corrupted
+    ML-DSA signature, are refused as an invalid signature, not as a revival, and the join is unchanged.
+  - **No extra signature work (crypto):** with a counting verifier, a `CONFLICT` list that teaches a tombstone costs
+    exactly the one `XEdDSA` and one ML-DSA-65 verification of a `CONFLICT` list that teaches none; a replay after
+    learning is refused as a revival and changes nothing.
+  - **Nothing but tombstones (crypto):** a `CONFLICT` list that also lists a key the join does not hold, gives a held
+    key another device id, or leaves a held key out, changes none of those: the unknown listed key is not in the join,
+    the held keys keep their ids and states, and the version stays.
+  - **Unknown-key tombstone (crypto):** a `CONFLICT` list that revokes a key the join does not hold adds it as revoked
+    under the list's id, and an active key that holds that id stays its active holder.
+  - **Cap (crypto):** with the join at 1 024 entries, a `CONFLICT` list whose only new tombstone is an unknown key is
+    refused as a revival and changes nothing; one that revokes a known key is learned.
+  - **Equal-version fork (crypto):** a v4' different from the stored v4, which lists K and revokes J, goes to the stale
+    path (not a revival) and J is learned there.
+  - **Concurrent `CONFLICT` lists (node):** two with the same new tombstone apply it once (the transaction of 2.5
+    step 6 re-reads the join).
+  - **Order proptest over received lists (crypto):** F4 of section 5; the harness checks the tombstones of every
+    received list whose signatures verify, `CONFLICT` lists included, instead of skipping them.
+  - **Planted-bug control (crypto):** with the revival refused without applying the tombstones (the behaviour before
+    PS-343), the "revives one, revokes another (crypto)" test and the order proptest (on v4, v6 in that order) fail.
 - One-time prekeys: two fetches never return the same key; consume-on-fetch is in one transaction (a failing store
   hands nothing out); a fetch from a connection with no IP source gets none; no pool, empty pool and rate-limited
   responses are byte-identical in shape; revocation purges the bundle and the pool.
@@ -711,7 +780,10 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   tombstones of a verified stale list (2.4), with an outcome that says "nothing new" before any signature is verified,
   and the order proptest (for every order of arrival of a generated set of signed lists of one account, forks,
   revocations and the merge, after each step no key that a received list revokes is active in the join, and with the
-  merge in the set the final join is the same for every order). F5, security-lead with crypto-engineer, 2 points: the
+  merge in the set the final join is the same for every order). **"Received" means every list whose two signatures
+  verify, whatever the node answers: accepted, `STALE` or `CONFLICT`** (amendment PS-343; a list refused as
+  `CONFLICT` teaches its tombstones, 2.4); a list whose signature fails is not counted, and teaches nothing. Done for
+  stale lists by PS-322; widened to `CONFLICT` lists by PS-342. F5, security-lead with crypto-engineer, 2 points: the
   same rule for contacts (an ADR 0011 §2.6 amendment: the client version rule also refuses v4 after v6). F6,
   sdk-engineer, inside PS-024: an owner device that gets `STALE` or `CONFLICT` for a `DeviceList`, or whose join holds
   a tombstone the latest list lacks, publishes the merge v+1.
@@ -748,3 +820,4 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 | 2026-10-24 | PS-310 | **Implementation details, no decision changed.** (a) `crates/proto/proto/directory.proto` is written in full from the sketch of 2.2; `pigeon_proto::directory` has the validated types and codec of `DeviceBundle`, `OneTimePrekey` and `PublishPrekeysRequest` (`PrekeyBatch`), the caps of 2.8 they need in `directory::limits` (4 096, 8 192, 100, with compile-time checks) and the two signing domains of 2.12 (`DEVICE_BUNDLE_DOMAIN`, `PREKEY_BATCH_DOMAIN`); PS-309 adds the other messages, caps and the four swarm-key prefixes. (b) The node peer id of the batch layout (2.6 rule 3) is 1 to 255 bytes; an empty one is refused by the signer and the verifier, since it would bind the batch to no node. (c) The digest of the last accepted batch (2.10) is SHA-256 of the canonical `PublishPrekeysRequest` encoding, which equals the received body; `pigeon-crypto` computes it (`VerifiedPrekeyBatch::body_digest`), because only `crypto` may name a hash (ADR 0004). (d) The node's join of 2.4 is `pigeon_crypto::identity_records::device_join::DeviceListJoin`, persisted as the fixed layout `u8 format 0x01 \|\| account_id (32) \|\| u64 version \|\| u16 count \|\| count x (device_auth_public_key (33) \|\| u8 device_id \|\| u8 state)` in ascending key order (state as in the `DeviceList` layout), read back with every check a received list gets; past the 1 024-entry cap it keeps the contacts' rule (the received revocations applied, nothing added). (e) The revival refusal (`CONFLICT`) is checked after both signatures verified, so only a list the identity signed gets that answer. (f) The `XEdDSA`-first order of 2.5 step 5 is in `dual_verify` itself, so every verifier of a dual-signed record (node and client) follows it. (g) The bundle verifier also requires a canonical scalar (`s < L`) on both identity prekey signatures, so a bundle has one encoding (handbook rule on canonical form). (h) Two equal ids inside one batch are not refused by the decoder; the node stores the id once and counts the rest in `rejected`, as for ids already in the pool (2.6 rules 3 and 4). (i) `generate_one_time_prekeys` draws each id from 1 to `0xFF_FFFF`, never one the device marks as used, with at most 64 draws per key. (j) **What is checked on the Kyber key.** The Kyber prekey of a bundle is checked for its exact length (1 569 bytes) and for the type byte `0x08` (the allow-list of ADR 0012 V8, checked by `pigeon-crypto` itself before libsignal reads the key, so it holds whatever libsignal features are compiled in: `0x0A` is refused), and nothing else: libsignal (`b2a5c30`, `kem.rs` `Key::deserialize`) keeps the bytes as they came and does not range-check the coefficients, so there is no "canonical Kyber form" beyond these two rules. A key with an out-of-range coefficient is stopped by the identity signature on the prekey, which covers its exact bytes, not by the parser. A coefficient range check is a follow-up. (k) **The device-bound session takes the verified bundle.** `Session::initiate_to_device` takes the `VerifiedDeviceBundle` and the optional one-time prekey instead of a `PublicBundle`, and refuses a bundle verified for another device than the `RemoteDevice` it is given, so a bundle with no device key (generated, or read from bytes) or one verified for a revoked holder of a reused id cannot start a session that the revoked device could read (2.6, "the client refuses anything else") |
 | 2026-10-24 | PS-330 | **Cheaper rejection order for a prekey batch (decision, security-lead; no wire or stored value changes).** SL-R-PS310 found that the verifier ran the form check of up to 100 keys (type byte and curve-point decompression each) before the account and device comparisons and before the single signature, so an unauthenticated peer could make a node do 100 point decompressions per request for nothing. 2.5 step 2 now leaves the key forms of a batch out of the structural checks, and a new paragraph "Order for a prekey batch" fixes the order: size, decode and canonical re-encode with the cheap structural rules (device id range, peer id length, count, 33-byte keys), account and device, the one `XEdDSA` signature, then the floor and the byte-identical-retry test, then the key forms (only for a batch to be stored), then the pool cap and the store. The paragraph explains why it is safe: the signed message and the digest of 2.10 contain the received 33 bytes verbatim, so the type byte and the point check change no signed byte; the layout-fixing checks stay before the signature; no key is stored or served unless both the signature and the key forms passed; a replayed old valid batch is answered `STALE` before any key form is checked. Tests that PS-309 and the crypto follow-up must ship: a batch with a bad key form and a bad signature answers the signature error; a batch with a bad key form and a good signature answers the key error; a batch with a bad key form and another device id answers `DEVICE_NOT_ACTIVE`; a stale batch (below the floor, or equal with a different body) with a bad key answers `STALE` and checks no key form; a byte-identical retry with a bad key is answered as applied; a counting seam or a timing-free probe shows that no key form is checked when the account, the device or the signature fails. `pigeon_crypto::prekey_batch::VerifiedPrekeyBatch::verify` today calls `check_key_forms` before the account, device and signature checks and must move it after the signature and after the floor test, which belongs to the node: the verifier is split in two calls, signature first and key forms last, with the node's floor and retry test between them (crypto-engineer follow-up; `sign_prekey_batch` may keep checking before it signs). The spec states no order for the keys of a batch (§4.5, "Who may write", says "canonical form and caps" in general), so it is not contradicted; a clarification sentence for §4.5 is listed for the producer in the card's hand-back |
 | 2026-10-24 | PS-318 | **Revocations learned out of order (decision, security-lead).** The version floor of 2.9 refused a `DeviceList` below it before any signature, so a revocation that arrived after a higher list that never saw it was lost until a merged list arrived, which contradicted the revival rule of 2.4 and its test in 2.13 ("in both orders of arrival", "throughout"). The node now learns the tombstones, and only the tombstones, of a verified stale list: new 2.4 paragraph "Revocations that arrive below the floor" (which lists, the cheap test before any signature, what changes and what does not, the cap, both orders, cost and readers), 2.5 step 4, 2.9 (first bullet), 2.10 (join row), 2.13 (revival tests), 5 (O7, F4 to F6). The record is still refused (`STALE`), the floor and the served bytes do not move, nothing new is stored beyond join entries under the existing cap. `DeviceListJoin` (PS-310) needs a new operation for it: follow-up F4 |
+| 2026-10-24 | PS-343 | **Lists refused as `CONFLICT` teach their tombstones (decision, security-lead).** SL-R-PS322 found the same gap PS-318 closed for stale lists one step higher: a list above the floor that revives a revoked key (v6 lists K, which v4 revoked) and revokes another (J) was answered `CONFLICT` and its revocation of J dropped, so J stayed an active writer until a merged list arrived, possibly never for a list that came by relay, replication or bridge. That contradicted "refused from the commit of the first signed list that revokes K to reach the node, whatever its version" (2.4). The list's signatures are already verified before `CONFLICT` is answered (PS-310 (e)), so its new tombstones are now applied in the transaction of 2.5 step 6 by the stale rule's code (same cap, same handling of unknown keys and held ids), with no extra signature work: new 2.4 paragraph "Revocations carried by a list refused as `CONFLICT`", the revival paragraph of 2.4, 2.13 (new group of tests, split between PS-342 and PS-309), 5 F4 (stated over every received list whose signatures verify). Unchanged: the answer (`CONFLICT`, no `current`), the floor, the stored and served bytes, the wire, the stored layout; the list's additions, ids and version are not taken, and an equal-version fork still goes to the stale path. Implemented by PS-342 |

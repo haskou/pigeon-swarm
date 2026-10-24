@@ -209,6 +209,32 @@ Process memory protection (invariant 4) cannot be achieved in a browser, and the
 ([spec §3.4, invariants 4 and 6](../architecture/v1-design.md#34-invariants-on-secrets);
 [spec §1, web client row](../architecture/v1-design.md#1-decisions)).
 
+### 2.8 Someone who can write to the node's own disk
+
+**Out of scope, and not detected.** The join of the `DeviceList`s that a node keeps for each account (the tombstones and
+the floors, [ADR 0014 §2.10](../adr/0014-identity-record-transport.md#210-what-a-node-stores-and-for-how-long)) has no
+integrity tag. A node reads it back and rejects a join that does not parse, but accepts one that is syntactically valid.
+So an attacker who edits the node's database file can, for example, drop a tombstone, and the node will not notice. The
+node would then accept a bundle from a key that a verified list had revoked, until it receives a list that revokes the
+key again.
+
+**Why this is accepted.** Whoever can write to the node's disk can already serve stale records, drop any record or
+refuse to store, and can replace the node's code with code that ignores every check. The node operator is trusted for
+availability and sees metadata, nothing more ([spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn),
+"Malicious node" row, and 2.1 above). A tag or a MAC kept on the same machine would need a key that the same attacker
+can read, so it would add no protection, only the look of one. The signed records themselves are not affected: the
+identity's two signatures cover each `DeviceList`, so an edited list does not verify at a contact, and the attacker can
+withhold a revocation but cannot forge a list.
+
+**What limits the damage.** The remedy is outside the node: a contact learns the tombstones of every verified list it
+receives, from any node, even one below the list it holds ([ADR 0011 §2.6, point 6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)),
+so a node that forgot a revocation does not make a contact accept the key again
+([ADR 0014 §5, F5](../adr/0014-identity-record-transport.md#5-open-points-and-follow-ups)); and a node learns the tombstones
+again from any verified list it is sent, also one below its floor ([ADR 0014 §2.4, "Revocations that arrive below the
+floor"](../adr/0014-identity-record-transport.md#24-who-may-write)), which the owner's devices and the reconciliation
+between nodes are meant to offer. Other nodes keep their own joins and are not affected by one node's disk. A user who suspects a node's disk was tampered
+with should stop using that node. Detecting the edit on the node itself is not a goal of v1.
+
 ## 3. Custom constructions that need external review
 
 The spec lists the constructions that are ours although built from standard primitives: identity derivation from the

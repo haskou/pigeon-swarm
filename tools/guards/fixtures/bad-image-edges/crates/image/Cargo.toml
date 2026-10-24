@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-image"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+pigeon-platform = { path = "../platform" }
+pigeon-proto = { path = "../proto" }
+
+# The tempting bypass: a dev-dependency back on core. Cargo accepts this
+# cycle (dev edges may point back), the guard must not.
+[dev-dependencies]
+pigeon-core = { path = "../core" }

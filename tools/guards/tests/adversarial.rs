@@ -41,6 +41,7 @@ const FIXTURES: &[&str] = &[
     "lint-split-flags",
     "lint-macro-fragment",
     "lint-negative-control-feature",
+    "renamed-codec-package",
 ];
 
 fn adversarial_root() -> PathBuf {
@@ -580,6 +581,26 @@ fn the_negative_control_feature_cannot_be_enabled_outside_its_test() {
             "(workspace): justfile:3: `lint-negative-controls` is named in a build file",
             "pigeon-crypto: crates/crypto/Cargo.toml:14: `lint-negative-controls` is enabled or named here",
             "pigeon-platform: crates/platform/Cargo.toml:10: `lint-negative-controls` is enabled or named here",
+        ],
+    );
+}
+
+#[test]
+fn a_codec_library_under_another_name_is_still_a_codec_library() {
+    // PS-354: the rule reads the real package of `cargo metadata`, so an alias,
+    // a dependency table with `package = …` and a renamed workspace key all
+    // count; the image crate renames freely.
+    assert_reports(
+        "renamed-codec-package",
+        &[
+            (Rule::CodecDependency, "pigeon-core"),
+            (Rule::CodecDependency, "pigeon-net"),
+            (Rule::CodecDependency, "pigeon-node"),
+        ],
+        &[
+            "pigeon-core: depends on image-codec library png (as `picture`) (normal)",
+            "pigeon-net: depends on image-codec library image-webp (as `decoder`) (normal)",
+            "pigeon-node: depends on image-codec library zune-jpeg (as `thumb`) (normal)",
         ],
     );
 }

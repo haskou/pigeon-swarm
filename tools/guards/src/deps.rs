@@ -2,6 +2,7 @@
 //! The dependency rules: direction ([`Rule::Direction`]), path dependencies
 //! ([`Rule::PathDep`]), local packages of the resolved graph
 //! ([`Rule::LocalPackage`]), cryptographic libraries ([`Rule::Crypto`]),
+//! image-codec libraries ([`Rule::CodecDependency`]),
 //! the `rand` series of `pigeon-crypto` ([`Rule::CryptoRand`]) and of every
 //! other crate ([`Rule::Rand09OutsideCrypto`]), the
 //! dependency renames of `pigeon-crypto` ([`Rule::CryptoRename`]) and
@@ -66,6 +67,19 @@ pub(crate) fn check_dependency(
             format!(
                 "depends on cryptographic library {dependency_name}{alias} ({kind}); only {} may (spec §2.2)",
                 rules::CRYPTO_CRATE
+            ),
+        );
+    }
+    if crate_name != rules::CODEC_CRATE && rules::is_codec_package(dependency_name) {
+        let alias = optional_string_field(dependency, "rename")?
+            .map(|alias| format!(" (as `{alias}`)"))
+            .unwrap_or_default();
+        report.push(
+            Rule::CodecDependency,
+            crate_name,
+            format!(
+                "depends on image-codec library {dependency_name}{alias} ({kind}); only {} may (ADR 0017 section 4)",
+                rules::CODEC_CRATE
             ),
         );
     }

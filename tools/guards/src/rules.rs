@@ -12,6 +12,12 @@ pub const CRYPTO_CRATE: &str = "pigeon-crypto";
 /// scanned (spec §2.2, handbook: "only `platform` has platform `cfg`").
 pub const PLATFORM_CRATE: &str = "pigeon-platform";
 
+/// The only crate allowed to depend directly on an image-codec library
+/// (ADR 0017 section 4, ADR 0004 section 7): the pure-Rust leaf that decodes
+/// and encodes pictures, so no other crate (the node least of all) parses an
+/// image.
+pub const CODEC_CRATE: &str = "pigeon-image";
+
 /// The feature of [`PLATFORM_CRATE`] that exposes its test doubles
 /// (`FixedClock`, `ManualClock`); only `[dev-dependencies]` may enable it
 /// (`crates/platform/Cargo.toml`, `[features]`).
@@ -33,9 +39,13 @@ pub const PLATFORM_TEST_SUPPORT_FEATURE: &str = "test-support";
 ///   re-exports).
 /// - `store` and `net` are I/O adapters: they may use `crypto`, `proto` and
 ///   `platform`, never `core` or `sdk`.
-/// - `core` has no direct I/O (§2.1): only `crypto` and `proto`; it defines
-///   ports as traits, and `sdk` wires the adapters (`store`, `net`,
-///   `platform`) into them. It reaches `platform` only through `crypto`.
+/// - `core` has no direct I/O (§2.1): only `crypto`, `proto` and the pure
+///   codec leaf `image`; it defines ports as traits, and `sdk` wires the
+///   adapters (`store`, `net`, `platform`) into them. It reaches `platform`
+///   only through `crypto`.
+/// - `image` is a leaf (ADR 0017 section 2.8, ADR 0004 section 7): pure
+///   computation on bytes, no internal dependency, and `core` is the only
+///   crate with an edge to it, so the node carries no codec.
 /// - `client` and `cli` reach everything through `sdk`; platform differences
 ///   come from `platform` (§2.2). `sdk-node` only translates `sdk` types.
 /// - `node` may also use `platform` for process hardening (`harden_process`,
@@ -43,6 +53,7 @@ pub const PLATFORM_TEST_SUPPORT_FEATURE: &str = "test-support";
 pub const ALLOWED_EDGES: &[(&str, &[&str])] = &[
     ("pigeon-proto", &[]),
     ("pigeon-platform", &[]),
+    ("pigeon-image", &[]),
     ("pigeon-crypto", &["pigeon-proto", "pigeon-platform"]),
     (
         "pigeon-store",
@@ -52,7 +63,10 @@ pub const ALLOWED_EDGES: &[(&str, &[&str])] = &[
         "pigeon-net",
         &["pigeon-crypto", "pigeon-proto", "pigeon-platform"],
     ),
-    ("pigeon-core", &["pigeon-crypto", "pigeon-proto"]),
+    (
+        "pigeon-core",
+        &["pigeon-crypto", "pigeon-proto", "pigeon-image"],
+    ),
     (
         "pigeon-sdk",
         &[
@@ -187,6 +201,27 @@ pub const CRYPTO_PATTERNS: &[&str] = &[
     // `libp2p` facade features, never by name.
     "libp2p-noise",
     "libp2p-tls",
+];
+
+/// Package names of image-codec libraries (ADR 0017 section 4): the decoders
+/// and encoders of the picture pipeline and the compression crates they bring.
+/// Only [`CODEC_CRATE`] may depend on one directly (`Rule::CodecDependency`).
+/// A trailing `*` matches any suffix.
+///
+/// Matched against the real package name of a *direct* dependency, so a
+/// renamed entry (`picture = { package = "png" }`) is matched by its package,
+/// not its alias. Transitive packages do not count: Rust code names only its
+/// direct dependencies, and a codec below a third-party crate (`png` brings
+/// `flate2` and `miniz_oxide`) is that crate's business.
+pub const CODEC_PATTERNS: &[&str] = &[
+    "image-webp",
+    "zenwebp",
+    "webpkit",
+    "png",
+    "zune-*",
+    "jpeg-*",
+    "flate2",
+    "miniz_oxide",
 ];
 
 /// Cryptographic toolkits that no crate but [`CRYPTO_CRATE`] may have
@@ -548,6 +583,12 @@ pub fn is_crypto_package(package: &str) -> bool {
     matches_pattern(CRYPTO_PATTERNS, package)
 }
 
+/// Whether `package` is an image-codec library per [`CODEC_PATTERNS`].
+#[must_use]
+pub fn is_codec_package(package: &str) -> bool {
+    matches_pattern(CODEC_PATTERNS, package)
+}
+
 /// Whether `package` is a native cryptographic toolkit per
 /// [`TRANSITIVE_CRYPTO_PATTERNS`].
 #[must_use]
@@ -574,9 +615,9 @@ pub fn is_known_crate(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ALLOWED_EDGES, CRYPTO_CRATE, CRYPTO_RAND_SERIES, OTHER_RAND_SERIES, PLATFORM_CRATE,
-        allowed_deps, guarded_lint, is_crypto_package, is_guarded_group, is_platform_cfg_ident,
-        requirement_stays_in_series, suppression_allowed,
+        ALLOWED_EDGES, CODEC_CRATE, CRYPTO_CRATE, CRYPTO_RAND_SERIES, OTHER_RAND_SERIES,
+        PLATFORM_CRATE, allowed_deps, guarded_lint, is_codec_package, is_crypto_package,
+        is_guarded_group, is_platform_cfg_ident, requirement_stays_in_series, suppression_allowed,
     };
     use std::collections::BTreeSet;
 
@@ -595,13 +636,77 @@ mod tests {
     #[test]
     fn graph_covers_spec_2_1_crates_and_names_only_known_ones() {
         let names: BTreeSet<_> = ALLOWED_EDGES.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names.len(), 11, "spec §2.1 lists 11 crates");
+        assert_eq!(
+            names.len(),
+            12,
+            "spec §2.1 lists 12 crates (11 and `image`, ADR 0017 section 2.8)"
+        );
         for (_, deps) in ALLOWED_EDGES {
             for dep in *deps {
                 assert!(names.contains(dep), "unknown crate {dep} in graph");
             }
         }
         assert!(names.contains(CRYPTO_CRATE) && names.contains(PLATFORM_CRATE));
+        assert!(names.contains(CODEC_CRATE));
+    }
+
+    #[test]
+    fn image_is_a_leaf_that_only_core_depends_on() {
+        // ADR 0017 section 2.8, ADR 0004 section 7: no edge out of `image`,
+        // one edge in (from `core`), and the node reaches no codec.
+        assert_eq!(allowed_deps(CODEC_CRATE), Some(&[] as &[&str]));
+        let dependants: Vec<&str> = ALLOWED_EDGES
+            .iter()
+            .filter(|(_, deps)| deps.contains(&CODEC_CRATE))
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(dependants, ["pigeon-core"]);
+        for name in [
+            "pigeon-crypto",
+            "pigeon-store",
+            "pigeon-net",
+            "pigeon-node",
+            "pigeon-platform",
+            "pigeon-proto",
+        ] {
+            assert!(!closure(name).contains(CODEC_CRATE), "{name} reaches image");
+        }
+        // `core` is the only crate with a direct edge; `sdk` reaches it through
+        // `core` and names `DisplayPng` through core's re-export.
+        assert!(closure("pigeon-sdk").contains(CODEC_CRATE));
+        assert!(!allowed_deps("pigeon-sdk").unwrap().contains(&CODEC_CRATE));
+    }
+
+    #[test]
+    fn codec_patterns_match_the_adr_0017_list_and_spare_others() {
+        for name in [
+            "image-webp",
+            "zenwebp",
+            "webpkit",
+            "png",
+            "zune-jpeg",
+            "zune-core",
+            "jpeg-decoder",
+            "flate2",
+            "miniz_oxide",
+        ] {
+            assert!(is_codec_package(name), "{name} should be a codec");
+        }
+        for name in [
+            "pigeon-image",
+            "pngquant-ish",
+            "libp2p",
+            "prost",
+            "serde",
+            "zeroize",
+            "zune",
+            "jpeg",
+            "miniz",
+            "image-ish",
+            "rusqlite",
+        ] {
+            assert!(!is_codec_package(name), "{name} should not be a codec");
+        }
     }
 
     #[test]

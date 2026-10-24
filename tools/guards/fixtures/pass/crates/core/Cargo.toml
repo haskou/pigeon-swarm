@@ -8,5 +8,6 @@ publish = false
 
 [dependencies]
 pigeon-crypto = { path = "../crypto" }
+pigeon-image = { path = "../image" }
 pigeon-proto = { path = "../proto" }
 serde = "1"

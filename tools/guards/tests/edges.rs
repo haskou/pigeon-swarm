@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// `(crate, dependency, fixture, crate directory)` for each edge ADR 0004
-/// added (section 2, decisions 2 and 3).
+/// added (section 2, decisions 2 and 3, and section 7 for `core -> image`).
 const ADDED_EDGES: &[(&str, &str, &str, &str)] = &[
     (
         "pigeon-crypto",
@@ -27,6 +27,7 @@ const ADDED_EDGES: &[(&str, &str, &str, &str)] = &[
         "edge-node-platform",
         "node",
     ),
+    ("pigeon-core", "pigeon-image", "edge-core-image", "core"),
 ];
 
 /// Which table of a manifest a line belongs to.
@@ -276,6 +277,38 @@ fn platform_stays_a_leaf_and_core_never_names_platform() {
     }
     // crypto -> platform is in the same fixture and is allowed.
     assert!(!text.contains("pigeon-crypto: depends on"), "{text}");
+}
+
+#[test]
+fn image_stays_a_leaf_and_only_core_names_it() {
+    let report = run("bad-image-edges");
+    let text = violations_text(&report);
+    let mut pairs: Vec<(Rule, &str)> = report
+        .violations
+        .iter()
+        .map(|violation| (violation.rule, violation.crate_name.as_str()))
+        .collect();
+    pairs.sort_by_key(|(_, name)| *name);
+    assert_eq!(
+        pairs,
+        vec![
+            (Rule::Direction, "pigeon-image"),
+            (Rule::Direction, "pigeon-image"),
+            (Rule::Direction, "pigeon-image"),
+            (Rule::Direction, "pigeon-node"),
+        ],
+        "{text}"
+    );
+    for needle in [
+        "pigeon-node: depends on pigeon-image (normal)",
+        "pigeon-image: depends on pigeon-platform (normal)",
+        "pigeon-image: depends on pigeon-proto (normal)",
+        "pigeon-image: depends on pigeon-core (dev)",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // core -> image is in the same fixture and is allowed.
+    assert!(!text.contains("pigeon-core: depends on"), "{text}");
 }
 
 const PACKAGE: &str = "[package]\nname = \"pigeon-crypto\"\nversion = \"0.0.0\"\n";

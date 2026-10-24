@@ -12,6 +12,7 @@ members = [
     "crates/net",
     "crates/core",
     "crates/platform",
+    "crates/image",
     "crates/sdk",
     "crates/sdk-node",
     "crates/cli",
@@ -38,6 +39,7 @@ pigeon-store = { path = "crates/store" }
 pigeon-net = { path = "crates/net" }
 pigeon-core = { path = "crates/core" }
 pigeon-platform = { path = "crates/platform" }
+pigeon-image = { path = "crates/image" }
 pigeon-sdk = { path = "crates/sdk" }
 
 # External dependencies shared by several members (PS-015: node and proto;

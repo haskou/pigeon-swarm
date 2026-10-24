@@ -56,15 +56,15 @@ fn pass_fixture_keeps_every_rule() {
         report.violations.is_empty(),
         "unexpected violations:\n{text}"
     );
-    assert_eq!(report.members.len(), 11);
+    assert_eq!(report.members.len(), 12);
     assert!(report.deps_checked >= 26, "checked {}", report.deps_checked);
     // One file per crate, plus proto's build.rs and `#[path]` module,
     // platform's build.rs, crypto's `kdf` and platform's `clock` module, and
     // the two approved draw sites (crypto's `random`, node's `nonce_source`).
-    assert_eq!(report.files_scanned, 18);
-    // The workspace manifest and the 11 member manifests; the fixture has no
+    assert_eq!(report.files_scanned, 19);
+    // The workspace manifest and the 12 member manifests; the fixture has no
     // `justfile`, cargo config or script.
-    assert_eq!(report.lint_files_checked, 12);
+    assert_eq!(report.lint_files_checked, 13);
 }
 
 #[test]
@@ -113,6 +113,30 @@ fn crypto_outside_crypto_crate_fails() {
 }
 
 #[test]
+fn codec_libraries_outside_the_image_crate_fail_and_the_image_crate_may_hold_them() {
+    let report = run("bad-codec-dependency", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![
+            (Rule::CodecDependency, "pigeon-core"),
+            (Rule::CodecDependency, "pigeon-node"),
+            (Rule::CodecDependency, "pigeon-store"),
+        ],
+        "{text}"
+    );
+    for needle in [
+        "pigeon-core: depends on image-codec library png (normal)",
+        "pigeon-node: depends on image-codec library image-webp (dev)",
+        "pigeon-store: depends on image-codec library flate2 (build)",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // pigeon-image names png, zenwebp and zune-jpeg in the same fixture.
+    assert!(!text.contains("] pigeon-image:"), "{text}");
+}
+
+#[test]
 fn platform_cfg_outside_platform_fails() {
     let report = run("bad-platform-cfg", false);
     let (pairs, text) = summary(&report);
@@ -148,7 +172,7 @@ fn require_all_members_flags_missing_crates() {
         .iter()
         .filter(|violation| violation.rule == Rule::Membership)
         .count();
-    assert_eq!(missing, 7, "11 crates of spec §2.1, fixture has 4");
+    assert_eq!(missing, 8, "12 crates of spec §2.1, fixture has 4");
 }
 
 #[test]
@@ -681,8 +705,11 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     passes("pass"),
     passes("edge-crypto-platform"),
     passes("edge-node-platform"),
+    passes("edge-core-image"),
     fails_with("bad-direction", "direction"),
     fails_with("bad-platform-edges", "direction"),
+    fails_with("bad-image-edges", "direction"),
+    fails_with("bad-codec-dependency", "codec-dependency"),
     fails_with("bad-crypto", "crypto"),
     fails_with("bad-platform-cfg", "platform-cfg"),
     fails_with("bad-path-dep", "path-dep"),

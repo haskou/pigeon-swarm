@@ -19,6 +19,11 @@
 //!   source and are limited by cargo-deny's `[sources]` (`deny.toml`);
 //! - [`Rule::Crypto`]: a direct dependency on a cryptographic library from
 //!   any crate other than `pigeon-crypto`;
+//! - [`Rule::CodecDependency`]: a direct dependency on an image-codec library
+//!   (`image-webp`, `zenwebp`, `webpkit`, `png`, `zune-*`, `jpeg-*`, `flate2`,
+//!   `miniz_oxide`, see [`rules::CODEC_PATTERNS`]) from any crate other than
+//!   `pigeon-image`, matched on the real package so a renamed entry does not
+//!   escape (ADR 0017 section 4, ADR 0004 section 7);
 //! - [`Rule::PlatformCfg`]: in every member except `pigeon-platform`, a
 //!   platform `cfg` in its Rust sources, a target-specific dependency in its
 //!   manifest, or a build script that reads the target platform or emits

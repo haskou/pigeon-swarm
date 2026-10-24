@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-image"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+# Positive control of the codec rule (ADR 0017 section 4): the image crate is the one
+# place that may name codec libraries.
+[dependencies]
+png = "0.18"

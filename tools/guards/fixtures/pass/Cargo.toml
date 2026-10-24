@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture: every rule of spec §2.2 holds (all 11 crates, allowed edges only).
+# Guard fixture: every rule of spec §2.2 holds (all 12 crates, allowed edges only).
 [workspace]
 resolver = "3"
 members = [
     "crates/proto",
     "crates/platform",
+    "crates/image",
     "crates/crypto",
     "crates/store",
     "crates/net",

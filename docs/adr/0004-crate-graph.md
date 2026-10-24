@@ -4,7 +4,8 @@
 - Status: **Accepted** once card PS-106 is Done (technical-director decision within spec §2.2; the
   one addition to the spec's text, `node -> platform`, is listed in section 5 for the decision log).
 - Date: 2026-10-22 · amended 2026-10-23 by card PS-237 (section 6: the one crypto-library exception)
-  · amended 2026-10-24 by card PS-302 (section 7: `pigeon-image`, decided, applied by the card that creates the crate)
+  · amended 2026-10-24 by card PS-302 (section 7: `pigeon-image`, decided) and applied by card PS-354, which
+  created the crate (section 3 rows, guard, fixtures)
 - Author: TD-PS106 (technical-director) · Reviewer: code-reviewer
 - Spec: `docs/architecture/v1-design.md` §2.1 (crates), §2.2 (dependency rules),
   §3.4.4 (memory hardening)
@@ -12,7 +13,8 @@
   `crates/platform/src/hardening.rs` (`harden_process`, card PS-017); card PS-115 (`SystemClock`).
 - Enforced by: `tools/guards/src/rules.rs` (`ALLOWED_EDGES`), checked by `just guards` in `just ci`.
   `tools/guards/tests/adr_graph.rs` fails when the table in section 3 and `ALLOWED_EDGES` differ.
-  Section 6 is enforced by `tools/guards/src/transitive.rs` and `tools/guards/crypto-exceptions.txt`.
+  Section 6 is enforced by `tools/guards/src/transitive.rs` and `tools/guards/crypto-exceptions.txt`;
+  section 7 by `Rule::CodecDependency` (`tools/guards/src/deps.rs`, `rules::CODEC_PATTERNS`).
 
 ## 1. Context
 
@@ -52,8 +54,8 @@ dev-dependency, so the guard has to forbid it explicitly.
    and every existing signature (`generate_prekeys`, `Session::initiate`, `Session::accept`) stay
    valid and `crypto`'s private `epoch_millis` stays in `crypto`. `platform` never depends on
    `crypto`. What PS-115 has to do is listed in section 4.
-5. **`core` stays free of direct I/O** (§2.1): its direct edges are `crypto` and `proto` only. With
-   decision 2 it reaches `platform` transitively through `crypto`, which is harmless: Rust code can
+5. **`core` stays free of direct I/O** (§2.1): its direct edges are `crypto`, `proto` and, since section 7, the
+   pure codec leaf `image` (no I/O, no platform call). With decision 2 it reaches `platform` transitively through `crypto`, which is harmless: Rust code can
    name only its direct dependencies, so `core` cannot call `platform`; it gets the clock through
    the `pigeon_crypto::clock::Clock` re-export and every adapter from `sdk`. `core` reaches neither
    `store` nor `net`, not even transitively.
@@ -68,8 +70,9 @@ Alternatives rejected for the clock:
   the orphan rule): it works, but then `platform` cannot ship the fixed-clock test double that PS-115
   asks for (a double in `platform` could not implement a `crypto` trait), and the adapter's impl
   would live outside the adapter crate.
-- **A new leaf crate for the trait** (`pigeon-time`): §2.1 lists exactly eleven crates; one trait
-  does not justify a twelfth.
+- **A new leaf crate for the trait** (`pigeon-time`): §2.1 listed exactly eleven crates at the time; one trait
+  does not justify a twelfth. (A twelfth, `pigeon-image`, came with section 7: a codec with five dependencies
+  and three decoders on untrusted input is the case this argument left open.)
 
 ## 3. Allowed edges
 
@@ -83,6 +86,7 @@ keep the format (backticked package names, three cells).
 |---|---|---|
 | `pigeon-proto` | — | Leaf: wire types shared by node and client (§2.1); they must compile everywhere with no logic below them. |
 | `pigeon-platform` | — | Leaf: operating-system services (hardening, locked memory, clock, keychain, disk); a leaf so `crypto -> platform` cannot close a cycle (decision 1). |
+| `pigeon-image` | — | Leaf: pure-Rust image codec (WebP, PNG, JPEG decode; WebP and PNG encode); limits come in as parameters, so it needs no wire type, no crypto and no platform call (ADR 0017 section 2.8). |
 | `pigeon-crypto` | `pigeon-proto` | Encodes and verifies the signed records whose wire form `proto` defines. |
 | `pigeon-crypto` | `pigeon-platform` | Locked-allocation port for secret buffers (ADR 0001 rule 11, PS-080) and the `Clock` trait it re-exports (decision 4). |
 | `pigeon-store` | `pigeon-crypto` | Database key handling and record encryption go through the facade, never a crypto library (§2.2). |
@@ -93,6 +97,7 @@ keep the format (backticked package names, three cells).
 | `pigeon-net` | `pigeon-platform` | Per-platform transport (TCP/QUIC native, WebTransport browser, §2.1). |
 | `pigeon-core` | `pigeon-crypto` | §2.2 chain `crypto` ← `core`: account, device and sync logic over the crypto facade. |
 | `pigeon-core` | `pigeon-proto` | Builds and reads the wire types of its flows; I/O stays behind ports (§2.1). |
+| `pigeon-core` | `pigeon-image` | Builds and validates the pictures of `Profile` and link previews; re-exports `DisplayPng` for `sdk` (ADR 0017 sections 2.4 to 2.6). |
 | `pigeon-sdk` | `pigeon-core` | §2.2 chain `core` ← `sdk`: the stable API over the domain logic. |
 | `pigeon-sdk` | `pigeon-crypto` | Hands crypto types (`Clock`, keys' public halves) across the public API. |
 | `pigeon-sdk` | `pigeon-proto` | Exposes wire-level identifiers in events. |
@@ -117,9 +122,13 @@ Properties the guard's unit tests (`rules.rs`) and fixtures prove:
 - `node`'s closure contains neither `core` nor `sdk`.
 - `core` has no direct edge to `store`, `net` or `platform`, and its closure contains neither
   `store` nor `net`.
+- `image` is a leaf and only `core` has an edge to it; no other crate's closure contains it except `sdk`'s
+  (through `core`), and `node`'s in particular does not: a node carries no codec (section 7).
 - Fixtures: `tools/guards/fixtures/edge-crypto-platform/` and `edge-node-platform/` pass with the
   new edges and fail with the old table; `bad-platform-edges/` (platform -> proto, a dev edge
-  platform -> crypto that cargo accepts as a cycle, core -> platform) fails three times.
+  platform -> crypto that cargo accepts as a cycle, core -> platform) fails three times;
+  `edge-core-image/` passes with `core -> image` and `bad-image-edges/` (node -> image, image -> platform,
+  image -> proto, a dev edge image -> core that cargo accepts as a cycle) fails four times.
 
 ## 4. What card PS-115 (`SystemClock`) must do
 
@@ -233,45 +242,35 @@ on `aws-lc-rs` 1.18.2); `crates/store/Cargo.toml` (feature on `rusqlite` 0.40.2)
 `tools/guards/fixtures/pass-store-sqlcipher`, `pass-two-members-one-gateway`, `bad-transitive-*`,
 `bad-crypto-exceptions/` and `adversarial/git-gateway-name`.
 
-## 7. Pending amendment: the image codec crate `pigeon-image` (card PS-302, ADR 0017 section 2.8)
+## 7. The image codec crate `pigeon-image` (card PS-302, ADR 0017 section 2.8; applied by card PS-354)
 
 **Decision (ADR 0017, proposed until the security-lead approves it).** A new leaf crate `pigeon-image`
 (`crates/image`): a pure-Rust image codec that depends on no internal crate. Its only dependant is `pigeon-core`
 (one new edge, `core -> image`); `core` re-exports what `sdk` must name, as it does for `Clock`. `node`, `store`,
 `net`, `crypto`, `proto` and `platform` never reach it, so the node carries no codec. The reasons, and why not
-`core`, `platform` or `sdk`, are in ADR 0017 section 2.8.
+`core`, `platform` or `sdk`, are in ADR 0017 section 2.8. The two rows are in the section 3 table.
 
-**Why it is not in the section 3 table yet.** The table and `ALLOWED_EDGES` must change in the same pass
-(`tools/guards/tests/adr_graph.rs`), and `just guards` runs with `--require-all-members` (`justfile`), which fails
-with `Rule::Membership` for a listed crate that is not a workspace member. Writing the rows now would turn `just ci`
-red for every card until `crates/image` exists, and that needs the root `Cargo.toml` and `Cargo.lock`. The rows below
-are therefore **not** between the `crate-graph` markers; the card that creates the crate moves them there.
+**Applied by card PS-354**, in one pass, following the checklist PS-302 derived (ADR 0017 section 7, probe 4):
 
-| Crate | May depend on | Why (one line) |
-|---|---|---|
-| `pigeon-image` | — | Leaf: pure-Rust image codec (WebP, PNG, JPEG decode; WebP and PNG encode); limits come in as parameters, so it needs no wire type, no crypto and no platform call (ADR 0017 section 2.8). |
-| `pigeon-core` | `pigeon-image` | Builds and validates the pictures of `Profile` and link previews; re-exports `DisplayPng` for `sdk` (ADR 0017 sections 2.4 to 2.6). |
-
-**What the card that creates the crate changes, together** (the checklist was derived by applying the two rows in a
-scratch copy of `tools/guards` and running its tests: ADR 0017 section 7, probe 4):
-
-1. Root `Cargo.toml` (member `crates/image`, `pigeon-image` in `[workspace.dependencies]`), `Cargo.lock`, the
-   crate skeleton, `crates/core/Cargo.toml` (the edge).
-2. This ADR: the two rows into section 3 (between the markers); the properties list of section 3 gains "`image` is a
-   leaf and only `core` has an edge to it; no other crate's closure contains it, `node`'s in particular"; this
-   section 7 becomes a note "applied by card PS-xxx". Section 1 and the intro lines say eleven crates: they say twelve.
-3. `tools/guards/src/rules.rs`: `ALLOWED_EDGES` (`("pigeon-image", &[])` and `pigeon-image` in `core`'s list; update
-   the doc comment above it); the test `graph_covers_spec_2_1_crates_and_names_only_known_ones` (11 becomes 12);
-   a new unit test that `image` has no edges, that `core` is its only direct dependant and that the closures of
-   `crypto`, `store`, `net`, `node`, `platform` and `proto` do not contain it.
-4. `tools/guards/tests/fixtures.rs`: `pass_fixture_keeps_every_rule` (members 11 becomes 12; the `pass` fixture gains
-   `crates/image` and the `core -> image` edge) and `require_all_members_flags_missing_crates` (7 becomes 8).
-5. Negative controls, each a fixture listed in `fixtures.rs` (and the first also in `ADDED_EDGES` of
-   `tests/edges.rs`, which checks fixtures in both directions): `edge-core-image` passes; `bad-image-edges` fails
-   with `direction` for `node -> image`, `image -> platform`, `image -> proto` and a dev-dependency `image -> core`
-   (a cycle cargo accepts, like `bad-platform-edges`).
-6. The new rule of ADR 0017 section 4 (codec crates only as direct dependencies of `pigeon-image`, matched on the
-   real package so a renamed dependency does not escape), with a fixture where `core` depends on `png` directly and an
-   adversarial fixture with `package = "png"` under another name.
-7. `deny.toml`: the exact skip `miniz_oxide@=0.8.9` (ADR 0017 section 4), copied to `tools/guards/deny.toml` if
-   `just deny` requires it; spec §2.1 and §2.2 (the producer).
+1. Root `Cargo.toml` (member `crates/image`, `pigeon-image` in `[workspace.dependencies]`), `Cargo.lock` (the new
+   package and the `core` dependency line only), the crate skeleton (`crates/image`: a crate doc, `missing_docs`
+   denied, **no codec code and no codec dependency yet**) and the edge in `crates/core/Cargo.toml`.
+2. The two rows in section 3, the properties list, section 1 and the intro lines (this file).
+3. `tools/guards/src/rules.rs`: `ALLOWED_EDGES`, the 11 to 12 crate-count test, and the unit tests
+   `image_is_a_leaf_that_only_core_depends_on` and `codec_patterns_match_the_adr_0017_list_and_spare_others`.
+4. `tools/guards/tests/fixtures.rs`: the `pass` fixture (12 members, `core -> image`, and `png` in the image crate as
+   the positive control of the codec rule) and `require_all_members_flags_missing_crates` (7 to 8).
+5. Negative controls: `edge-core-image` passes (listed in `ADDED_EDGES` of `tests/edges.rs`, which checks fixtures
+   in both directions); `bad-image-edges` fails with `direction` four times.
+6. The codec rule `Rule::CodecDependency` (`codec-dependency`): `CODEC_PATTERNS` (`image-webp`, `zenwebp`,
+   `webpkit`, `png`, `zune-*`, `jpeg-*`, `flate2`, `miniz_oxide`) are refused as direct dependencies of every crate
+   but `pigeon-image`, in every dependency kind, matched on the real package. Fixtures: `bad-codec-dependency`
+   (`core` on `png`, `node` on `image-webp` as a dev dependency, `store` on `flate2` as a build dependency, and the
+   image crate holding three codecs without a report) and the adversarial `renamed-codec-package` (`package = "png"`
+   under the alias `picture`, `[dependencies.thumb] package = "zune-jpeg"`, and the renamed workspace key `decoder`
+   for `image-webp`).
+7. `deny.toml`: **no change in this pass.** The skip `miniz_oxide@=0.8.9` (ADR 0017 section 4) is needed only once
+   `png` is in the tree, because `png` 0.18.1 depends on `miniz_oxide` 0.8.9 and `flate2` on 0.9.1; a skip for a
+   package that is not in the lock fails `just deny` (`-D unmatched-skip`). The card that adds `png` to
+   `crates/image/Cargo.toml` (ADR 0017 F2) adds the skip, with its parent named, in the same pass. Spec §2.1 and
+   §2.2 carry the `image` crate (this card applied the lines of ADR 0017 section 4).

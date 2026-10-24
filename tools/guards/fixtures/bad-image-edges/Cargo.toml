@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: negative control of ADR 0004 section 7. core -> image is allowed, but
+# image stays a leaf (no edge to platform or proto, and no dev edge back to core, a
+# cycle cargo accepts) and the node never names image.
+[workspace]
+resolver = "3"
+members = [
+    "crates/proto",
+    "crates/platform",
+    "crates/image",
+    "crates/core",
+    "crates/node",
+]

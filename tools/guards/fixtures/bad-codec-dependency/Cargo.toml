@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: ADR 0017 section 4. A codec library is a direct dependency of
+# pigeon-image only (positive control: it holds png, zenwebp and zune-jpeg). core, node
+# and store name one each, in a normal, a dev and a build dependency.
+[workspace]
+resolver = "3"
+members = [
+    "crates/image",
+    "crates/core",
+    "crates/node",
+    "crates/store",
+]

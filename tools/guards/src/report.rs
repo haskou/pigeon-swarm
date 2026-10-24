@@ -17,6 +17,9 @@ pub enum Rule {
     LocalPackage,
     /// Cryptographic library outside `pigeon-crypto`.
     Crypto,
+    /// An image-codec library (`png`, `image-webp`, `zune-*`, …) as a direct
+    /// dependency of a crate other than `pigeon-image` (ADR 0017 section 4).
+    CodecDependency,
     /// Platform `cfg` outside `pigeon-platform`.
     PlatformCfg,
     /// A compiled or included file outside the crate directory, one the
@@ -72,6 +75,7 @@ impl fmt::Display for Rule {
             Rule::PathDep => "path-dep",
             Rule::LocalPackage => "local-package",
             Rule::Crypto => "crypto",
+            Rule::CodecDependency => "codec-dependency",
             Rule::PlatformCfg => "platform-cfg",
             Rule::SourceScope => "source-scope",
             Rule::CryptoRand => "crypto-rand",

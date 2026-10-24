@@ -43,6 +43,29 @@ pub enum Error {
         /// Its standard error, unchanged.
         stderr: String,
     },
+    /// `cargo metadata` with dependencies (the kinds of locked packages, PS-376)
+    /// exited with an error, typically because a locked package is not in
+    /// the local cargo cache.
+    #[error(
+        "cargo metadata --offline --locked failed for {manifest} (the macro-rng rule needs the manifests of the locked packages: run `cargo fetch --locked` first):\n{stderr}"
+    )]
+    DependencyMetadataFailed {
+        /// The manifest it was run on.
+        manifest: PathBuf,
+        /// Its standard error, unchanged.
+        stderr: String,
+    },
+    /// A package of `Cargo.lock` is not in the metadata the kinds come from,
+    /// so the guard cannot tell whether it is a procedural macro.
+    #[error(
+        "{name} {version} is in Cargo.lock but not in the dependency metadata: the guard cannot tell whether it is a procedural macro"
+    )]
+    PackageNotInMetadata {
+        /// Package name.
+        name: String,
+        /// Package version.
+        version: String,
+    },
     /// `cargo metadata` printed something that is not JSON.
     #[error("cargo metadata output is not JSON: {0}")]
     MetadataNotJson(#[source] serde_json::Error),

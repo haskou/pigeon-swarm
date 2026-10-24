@@ -1,0 +1,140 @@
+{
+  "packages": [
+    {
+      "name": "hax-lib-macros",
+      "version": "0.3.7",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "hax_lib_macros"
+        }
+      ]
+    },
+    {
+      "name": "hax-lib-macros-types",
+      "version": "0.3.7",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "hax_lib_macros_types"
+        }
+      ]
+    },
+    {
+      "name": "uuid",
+      "version": "1.28.0",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "uuid"
+        }
+      ]
+    },
+    {
+      "name": "getrandom",
+      "version": "0.4.3",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "getrandom"
+        }
+      ]
+    },
+    {
+      "name": "rand_core",
+      "version": "0.10.1",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "rand_core"
+        }
+      ]
+    },
+    {
+      "name": "lookalike-derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "lookalike_derive"
+        }
+      ]
+    },
+    {
+      "name": "syn",
+      "version": "2.0.0",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "syn"
+        }
+      ]
+    },
+    {
+      "name": "rand",
+      "version": "0.10.3",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "rand"
+        }
+      ]
+    },
+    {
+      "name": "rules-gen",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "rules_gen"
+        }
+      ]
+    }
+  ],
+  "note": "trimmed cargo metadata: the guard reads packages[].name, version and targets[].kind"
+}

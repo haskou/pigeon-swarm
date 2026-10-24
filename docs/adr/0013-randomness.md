@@ -376,12 +376,44 @@ is used.
    (`#[derive(RngCore)]`) is refused. Accepted false positives: a string in a macro call or attribute that merely
    mentions a listed name as a word (`"uses RngCore inside"`, `#[doc = "RngCore is a trait"]`) is refused too; reword
    it. A string with an escape the lexer does not decode (`"\x52ngCore"`) and a byte string (`b"RngCore"`,
-   `br#"RngCore"#`) are not read at all. What stays open is a macro, derive or attribute from a dependency outside the workspace that spells the trait
-   in its own body, or a dependency's re-export under another name. It needs `rand_core` in that crate's manifest,
-   so it enters through a new package in `Cargo.lock`, which is reviewed; a lockfile rule for it is a follow-up. The
-   second open case is generated code: a `build.rs` (or any file) that writes `impl rand_core::RngCore for W {}`
-   into a string and a source file that `include!`s it from `OUT_DIR` is invisible to a per-file scan (follow-up
-   PS-376).
+   `br#"RngCore"#`) are not read at all.
+
+   What the source scan cannot see, two lockfile-level rules close (PS-376):
+
+   - Dependency macros (rule `MacroRng`, `src/macrorng.rs`). A macro, derive or attribute from a dependency can spell the
+     trait in its own body. The rule walks `Cargo.lock` for every workspace member (the walk never enters another
+     member), finds the packages in the closure that reach a `rand_core` package (any version; `rand-core` and
+     `rand_core_*` lookalikes count as the package reached; every dependency kind and target-specific entries count,
+     because the lock does not say which are active). A package is never exempt by its own name: a procedural macro
+     called `rand_core_derive` or `rand-core-macros` that depends on `rand_core` is checked and refused like
+     `evil-derive` (fixture `macro-rng-escapes`). The rule asks `cargo metadata --offline --locked` which of them have a target of kind
+     `proc-macro` (`src/packagekinds.rs`; cargo is started only when such a package exists, and a locked package the
+     metadata does not list is an error, never a pass). A procedural-macro package of that set is refused unless
+     `APPROVED_MACRO_PACKAGES` names it with its exact version, a reason and a source. The list holds one entry today:
+     `hax-lib-macros` 0.3.7, whose `rand_core` is reachable only through its `[target."cfg(hax)".dependencies]`
+     (`hax-lib-macros-types` -> `uuid` -> `getrandom`; registry source `hax-lib-macros-0.3.7/Cargo.toml`), a cfg no
+     build of this workspace sets. A new version is unlisted until someone reads it again.
+   - Build scripts (rule `GeneratedCode`, `src/buildcode.rs`). A `build.rs` can write `impl rand_core::RngCore for W {}`
+     with a plain `fs::write`, and the crate pulls the file in with `include!(concat!(env!("OUT_DIR"), …))`, directly
+     or through a dependency macro that expands to it. Cargo lists the build script of a member as a `custom-build`
+     target, so the rule refuses any member build script that `APPROVED_BUILD_SCRIPTS` does not list (member, exact
+     script path, reason, source), and pins the `OUT_DIR` files the listed member may `include!`
+     (`pigeon-proto`: `build.rs`, the three prost files `pigeon.mailbox.v0.rs`, `pigeon.identity.v1.rs` and
+     `pigeon.directory.v0.rs`). An `include!` of an `OUT_DIR` file that the row does not name, or in a crate with no
+     listed script, is refused; every other `include!` shape the guard cannot place is a `SourceScope` violation
+     already. `include_str!` and `include_bytes!` of `OUT_DIR` files are data, and `include!` in test code is exempt.
+   - Both lists are enforced in both directions: an unlisted entry fails `just guards`, and
+     `tools/guards/tests/approved_lists.rs` fails when a listed entry is no longer used by the real workspace.
+
+   What stays open after PS-376: (a) a `macro_rules!` crate from a dependency is an ordinary library in the lock and
+   the metadata, so it is not told apart (a dependency on `rand_core` is legitimate for a library); (b) a procedural
+   macro that spells the trait without `rand_core` in its own closure, relying on a `rand` the calling crate names,
+   is not seen by the lockfile rule (`rand` 0.10 is allowed in product crates), so a new procedural-macro package in
+   `Cargo.lock` stays a review item; (c) the guard checks that the listed build script is the listed one and that
+   nothing else is included, not what the listed script writes: a change to `crates/proto/build.rs` is a review item
+   (it is also a normal non-test file, so the lexical scans read it); (d) the macro rule reads the kinds from a
+   cargo cache, so it needs the manifests of the locked packages on disk (`cargo fetch --locked`), and fails loudly
+   when they are not; (e) build scripts of dependencies are not members and are not read.
 
 ## 4. Review checklist of the custom constructions
 

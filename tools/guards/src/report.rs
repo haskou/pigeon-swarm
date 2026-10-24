@@ -2,6 +2,8 @@
 //! What a guard run reports: the rules, each violation, and the counts that
 //! prove the run looked at something.
 
+use crate::packagekinds::DependencyMetadata;
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// Which rule a violation breaks.
@@ -62,6 +64,16 @@ pub enum Rule {
     /// trait the guard cannot read (PS-243, ADR 0013 sections 3.1 and 3.6);
     /// see [`crate::rngimpl`].
     RngImpl,
+    /// A procedural-macro package with `rand_core` in its own dependency
+    /// closure is in the closure of a workspace member and is not in
+    /// `APPROVED_MACRO_PACKAGES` (PS-376, ADR 0013 section 3.8 rule 8); see
+    /// [`crate::macrorng`].
+    MacroRng,
+    /// A member has a build script that `APPROVED_BUILD_SCRIPTS` does not list,
+    /// or includes Rust from its build script's `OUT_DIR` that the row does
+    /// not approve (PS-376, ADR 0013 section 3.8 rule 8); see
+    /// [`crate::buildcode`].
+    GeneratedCode,
     /// Unknown or missing workspace member.
     Membership,
     /// A suppression of the `disallowed_methods` / `disallowed_types` lints
@@ -92,6 +104,8 @@ impl fmt::Display for Rule {
             Rule::TransitiveCrypto => "transitive-crypto",
             Rule::DrawSite => "draw-site",
             Rule::RngImpl => "rng-impl",
+            Rule::MacroRng => "macro-rng",
+            Rule::GeneratedCode => "generated-code",
             Rule::Membership => "membership",
             Rule::LintSuppression => "lint-suppression",
             Rule::FileSize => "file-size",
@@ -128,6 +142,9 @@ pub struct Options {
     /// (used for the real workspace; fixtures hold only the crates they
     /// need).
     pub require_all_members: bool,
+    /// Where the macro-rng rule reads the kinds of dependency packages from
+    /// (PS-376); `cargo metadata` by default.
+    pub dependency_metadata: DependencyMetadata,
 }
 
 /// What a run looked at, so a pass is never vacuous.
@@ -151,6 +168,14 @@ pub struct Report {
     /// Files whose non-test lines were counted by the file-size rule (0 when
     /// the rule did not run).
     pub files_sized: usize,
+    /// Distinct packages inside a member closure that reach `rand_core`, whose
+    /// kind the macro-rng rule looked at (0 means it needed no cargo).
+    pub macro_candidates_checked: usize,
+    /// The approved-list rows the run used, as `rule: key` (for
+    /// [`crate::macrorng::approval_key`] and
+    /// [`crate::buildcode::script_key`], [`crate::buildcode::file_key`]): a row the real workspace no
+    /// longer uses is stale, which `tests/approved_lists.rs` fails on.
+    pub approvals_used: BTreeSet<String>,
     /// Everything that failed, sorted, without duplicates.
     pub violations: Vec<Violation>,
 }

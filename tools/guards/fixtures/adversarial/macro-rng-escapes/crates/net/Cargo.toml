@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-net"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+quiet = { package = "renamed-derive", version = "1" }
+optional-derive = { version = "1", optional = true }
+git-derive = { git = "https://example.invalid/git-derive" }
+chain-derive = "1"
+hyphen-derive = "1"
+plain-derive = "1"
+rand_core_derive = "1"
+rand-core-macros = "1"
+
+[dev-dependencies]
+dev-derive = "1"
+
+[build-dependencies]
+build-derive = "1"
+
+[target.'cfg(unix)'.dependencies]
+unix-derive = "1"

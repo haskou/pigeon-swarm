@@ -98,25 +98,23 @@
 //! - the `impl` a procedural macro writes with `quote!` is read where it is
 //!   written; when the trait is an interpolation (`impl #tr for #name {}`) the
 //!   header is refused as unreadable (`derive_source.rs`);
-//! - one case that stays open is a macro, derive or attribute from a
-//!   dependency outside the workspace that writes the `impl` with the trait
-//!   spelled in its own body (`other_crate::make_generators!(Wrapper)`,
-//!   `#[derive(DeriveGenerator)]`; `limits.rs` pins it as a pass), and a trait
-//!   reached only through a re-export under another name made by a
-//!   dependency. The decision is to leave it to dependency review: such a
-//!   macro crate needs `rand_core` (or a re-exporter) in its own manifest, so
-//!   it shows up as a new package in `Cargo.lock`, which is a shared file
-//!   changed only by cards that list it and reviewed by the technical director.
-//!   A mechanical closure (refuse a macro or proc-macro package that depends
-//!   on `rand_core` in the resolved closure of a product member) needs the
-//!   lockfile walk of `transitive.rs`, not a per-file scan: filed as a
-//!   follow-up;
-//! - the other case that stays open is code generated at build time: a
-//!   `build.rs` (or any file) that writes `impl rand_core::RngCore for W {}`
-//!   into a string (a plain `fs::write` call, not a macro) and a source file
-//!   that `include!`s it from `OUT_DIR`. The text is in no file the scan
-//!   reads, and the `include!` names no trait (`limits.rs` pins both as a
-//!   pass). It is filed as the follow-up card PS-376.
+//! - a macro, derive or attribute from a dependency outside the workspace
+//!   that writes the `impl` with the trait spelled in its own body
+//!   (`other_crate::make_generators!(Wrapper)`, `#[derive(DeriveGenerator)]`;
+//!   `limits.rs` pins this scan's blindness to it as a pass) is closed one
+//!   level up, by [`crate::macrorng`] (PS-376): a procedural-macro package that
+//!   has `rand_core` in its closure, inside the closure of a member, is
+//!   refused unless `APPROVED_MACRO_PACKAGES` lists it. What stays open there
+//!   is a `macro_rules!` crate (an ordinary library in the lock) and a macro
+//!   that relies on a `rand` the calling crate names; see that module;
+//! - code generated at build time (a `build.rs` that writes
+//!   `impl rand_core::RngCore for W {}` into a string with a plain
+//!   `fs::write`, and a source file that `include!`s it from `OUT_DIR`: the
+//!   text is in no file this scan reads, and the `include!` names no trait;
+//!   `limits.rs` pins both as a pass of this scan) is closed by
+//!   [`crate::buildcode`] (PS-376): a member build script is refused unless
+//!   `APPROVED_BUILD_SCRIPTS` lists it, and the `OUT_DIR` files it may include
+//!   are pinned. What a listed script writes stays a review item.
 
 pub use sites::{AllowedImpl, RNG_IMPL_SITES, RngImplSite, allowed_rng_impls};
 

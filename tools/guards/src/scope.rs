@@ -34,6 +34,7 @@
 //! (except the crate's own `target/` and any `node_modules/`), and a
 //! symbolic link anywhere in the crate directory is reported, not followed.
 
+use crate::buildcode::{self, OutDirInclude};
 use crate::cfgscan;
 use crate::drawsite;
 use crate::error::{Error, FileAction};
@@ -176,6 +177,8 @@ struct CrateScan<'a> {
     visited: BTreeSet<SourceFile>,
     scanned: BTreeSet<PathBuf>,
     queue: Vec<SourceFile>,
+    /// The `include!`s of `OUT_DIR` files in non-test code (PS-376).
+    out_dir_includes: BTreeSet<OutDirInclude>,
 }
 
 /// Scans every Rust file of `member`: platform cfg and build probes, and
@@ -202,6 +205,7 @@ pub(crate) fn scan_sources(
         visited: BTreeSet::new(),
         scanned: BTreeSet::new(),
         queue: Vec::new(),
+        out_dir_includes: BTreeSet::new(),
     };
     scan.queue_targets()?;
     scan.drain()?;
@@ -220,7 +224,7 @@ pub(crate) fn scan_sources(
         }
     }
     scan.report.files_scanned += scan.scanned.len();
-    Ok(())
+    buildcode::check(member, &scan.out_dir_includes, scan.report)
 }
 
 impl CrateScan<'_> {
@@ -362,6 +366,7 @@ impl CrateScan<'_> {
 
     /// Checks one reference of `file` and queues the code file it reaches.
     fn reference(&mut self, file: &SourceFile, shown: &str, file_ref: &FileRef) {
+        self.record_out_dir_include(file, shown, file_ref);
         let at = format!("{shown}:{}: {}", file_ref.line, file_ref.kind.name());
         let (written, candidates) = match self.candidates(file, file_ref) {
             Ok(Some(found)) => found,
@@ -388,6 +393,22 @@ impl CrateScan<'_> {
             None => self.violation(format!(
                 "{at} \"{written}\" names no existing file: the guard cannot see what rustc would compile"
             )),
+        }
+    }
+
+    /// Notes an `include!` of a file under `OUT_DIR` in non-test code: Rust
+    /// the build script wrote, for [`Rule::GeneratedCode`] (PS-376).
+    /// `include_str!` and `include_bytes!` are data and not noted.
+    fn record_out_dir_include(&mut self, file: &SourceFile, shown: &str, file_ref: &FileRef) {
+        let RefTarget::OutDir(generated) = &file_ref.target else {
+            return;
+        };
+        if file_ref.kind == RefKind::Include && !file.test_only && !file_ref.test_only {
+            self.out_dir_includes.insert(OutDirInclude {
+                file: portable(shown),
+                line: file_ref.line,
+                generated: generated.clone(),
+            });
         }
     }
 

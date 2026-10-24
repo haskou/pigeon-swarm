@@ -438,6 +438,44 @@ fn platform_cfg_is_allowed_only_in_platform() {
     );
 }
 
+/// A crate with `build.rs` as its build script (a `custom-build` target).
+fn crate_with_build_script(root: &Path, name: &str, build_script: &str) -> Value {
+    let mut package = crate_package(
+        root,
+        name,
+        &[("src/lib.rs", "//! ok\n"), ("build.rs", build_script)],
+    );
+    let source = path_string(&root.join(name).join("build.rs"));
+    package["targets"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "build-script-build", "kind": ["custom-build"], "src_path": source}));
+    package
+}
+
+#[test]
+fn a_platform_build_script_may_probe_the_target_and_another_crates_may_not() {
+    // Moved here from the `pass` fixture, whose platform crate used to hold
+    // this build script: a build script now needs a row of the generated-code
+    // rule (PS-376), which no fixture workspace crate but `pigeon-proto` has.
+    let probe = "fn main() {\n    if std::env::var(\"CARGO_CFG_TARGET_OS\").as_deref() == Ok(\"linux\") {\n        println!(\"cargo::rustc-cfg=linux_like\");\n    }\n}\n";
+    let scratch = Scratch::new("platform-build");
+    let platform = crate_with_build_script(scratch.root(), "pigeon-platform", probe);
+    let store = crate_with_build_script(scratch.root(), "pigeon-store", probe);
+    let found = violations(&workspace(scratch.root(), &[platform, store]));
+    let probes: Vec<&String> = found
+        .iter()
+        .filter(|text| text.starts_with("[platform-cfg]"))
+        .collect();
+    assert_eq!(probes.len(), 2, "{found:#?}");
+    assert!(
+        probes
+            .iter()
+            .all(|text| text.starts_with("[platform-cfg] pigeon-store: build.rs:")),
+        "{found:#?}"
+    );
+}
+
 #[test]
 fn path_dependency_must_be_a_member() {
     let scratch = Scratch::new("pathdep");

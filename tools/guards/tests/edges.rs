@@ -179,6 +179,7 @@ fn run(fixture: &str) -> Report {
         &fixtures_dir().join(fixture).join("Cargo.toml"),
         &Options {
             require_all_members: false,
+            ..Options::default()
         },
     )
     .unwrap_or_else(|e| panic!("guard could not run on {fixture}: {e}"))

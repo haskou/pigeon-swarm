@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial guard fixture (PS-376): every way to bring a procedural macro that reaches rand_core into
+# a member, none of which changes the lock graph the rule walks:
+# - dev-derive (dev-dependency), build-derive (build-dependency), unix-derive (target-specific),
+#   optional-derive (optional), quiet = renamed-derive (renamed in the manifest), git-derive (git source),
+#   chain-derive (four packages below), hyphen-derive (reaches the lookalike `rand-core`),
+#   rand_core_derive and rand-core-macros (procedural macros whose own NAME looks like rand_core: the
+#   name is not a safe harbour, they are checked like any other).
+# All are reported; `plain-derive` has no rand_core below it and is not.
+[workspace]
+resolver = "3"
+members = [
+    "crates/net",
+]

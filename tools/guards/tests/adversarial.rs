@@ -46,6 +46,8 @@ const FIXTURES: &[&str] = &[
     "target-codec-dependency",
     "git-codec-dependency",
     "rng-impl-escapes",
+    "macro-rng-escapes",
+    "generated-code-escapes",
 ];
 
 fn adversarial_root() -> PathBuf {
@@ -75,18 +77,30 @@ fn run(fixture: &str) -> Report {
 /// rules name the OS generator in files that are not draw sites. The
 /// generator-trait rule (PS-243) is left out too: lookalike fixtures alias
 /// names such as `Generator`, and the rule has its own tests in
-/// `tests/rng_impls.rs`.
+/// `tests/rng_impls.rs`. The macro-package and build-script rules (PS-376)
+/// are left out as well: they have `tests/macro_rng.rs` and
+/// `tests/generated_code.rs`.
 fn summary(report: &Report) -> (Vec<(Rule, String)>, String) {
     let pairs = report
         .violations
         .iter()
-        .filter(|violation| !matches!(violation.rule, Rule::DrawSite | Rule::RngImpl))
+        .filter(|violation| {
+            !matches!(
+                violation.rule,
+                Rule::DrawSite | Rule::RngImpl | Rule::MacroRng | Rule::GeneratedCode
+            )
+        })
         .map(|violation| (violation.rule, violation.crate_name.clone()))
         .collect();
     let text = report
         .violations
         .iter()
-        .filter(|violation| !matches!(violation.rule, Rule::DrawSite | Rule::RngImpl))
+        .filter(|violation| {
+            !matches!(
+                violation.rule,
+                Rule::DrawSite | Rule::RngImpl | Rule::MacroRng | Rule::GeneratedCode
+            )
+        })
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n");
@@ -146,7 +160,11 @@ fn assembled_build_probe_is_a_known_limitation() {
     // See tools/guards/src/cfgscan.rs, "Known limitations". If the guard
     // learns to see this, expect a [platform-cfg] violation for pigeon-net.
     let report = run("assembled-build-probe");
-    assert!(report.violations.is_empty(), "{:?}", report.violations);
+    // Since PS-376 the build script itself needs a row of the generated-code
+    // rule, so the run is no longer clean; the limitation is that no
+    // platform-cfg violation is reported for the assembled probe.
+    let rules: Vec<Rule> = report.violations.iter().map(|v| v.rule).collect();
+    assert_eq!(rules, [Rule::GeneratedCode], "{:?}", report.violations);
     assert_eq!(
         report.files_scanned, 2,
         "build.rs and src/lib.rs are both read"
@@ -761,16 +779,24 @@ fn a_git_codec_dependency_is_still_a_codec_dependency() {
 fn binary_fails_on_every_reported_bypass() {
     let binary = env!("CARGO_BIN_EXE_pigeon-guards");
     for fixture in FIXTURES {
-        let output = Command::new(binary)
+        let mut command = Command::new(binary);
+        // A workspace with registry packages keeps a trimmed copy of
+        // `cargo metadata` next to it (PS-376; see tests/macro_rng.rs).
+        let kinds = adversarial_root()
+            .join(fixture)
+            .join("dependency-metadata.json");
+        if kinds.is_file() {
+            command.arg("--dependency-metadata").arg(&kinds);
+        }
+        let output = command
             .arg("--manifest-path")
             .arg(manifest(fixture))
             .arg("--no-file-size")
             .output()
             .expect("run pigeon-guards");
-        let expected = i32::from(*fixture != "assembled-build-probe");
         assert_eq!(
             output.status.code(),
-            Some(expected),
+            Some(1),
             "{fixture}:\n{}",
             String::from_utf8_lossy(&output.stderr)
         );

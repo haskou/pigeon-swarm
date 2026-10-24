@@ -1,0 +1,125 @@
+{
+  "packages": [
+    {
+      "name": "derive-gen",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "derive_gen"
+        }
+      ]
+    },
+    {
+      "name": "wrapper",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "wrapper"
+        }
+      ]
+    },
+    {
+      "name": "deeper-derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "deeper_derive"
+        }
+      ]
+    },
+    {
+      "name": "rand",
+      "version": "0.10.3",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "rand"
+        }
+      ]
+    },
+    {
+      "name": "hax-lib-macros",
+      "version": "0.3.8",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "hax_lib_macros"
+        }
+      ]
+    },
+    {
+      "name": "rules-gen",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "rules_gen"
+        }
+      ]
+    },
+    {
+      "name": "rand_core",
+      "version": "0.6.4",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "rand_core"
+        }
+      ]
+    },
+    {
+      "name": "rand_core",
+      "version": "0.10.1",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "rand_core"
+        }
+      ]
+    }
+  ],
+  "note": "trimmed cargo metadata: the guard reads packages[].name, version and targets[].kind"
+}

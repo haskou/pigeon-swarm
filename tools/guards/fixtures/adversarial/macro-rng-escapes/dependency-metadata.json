@@ -1,0 +1,260 @@
+{
+  "packages": [
+    {
+      "name": "renamed-derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "renamed_derive"
+        }
+      ]
+    },
+    {
+      "name": "optional-derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "optional_derive"
+        }
+      ]
+    },
+    {
+      "name": "git-derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "git_derive"
+        }
+      ]
+    },
+    {
+      "name": "chain-derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "chain_derive"
+        }
+      ]
+    },
+    {
+      "name": "link-a",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "link_a"
+        }
+      ]
+    },
+    {
+      "name": "link-b",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "link_b"
+        }
+      ]
+    },
+    {
+      "name": "link-c",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "link_c"
+        }
+      ]
+    },
+    {
+      "name": "hyphen-derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "hyphen_derive"
+        }
+      ]
+    },
+    {
+      "name": "plain-derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "plain_derive"
+        }
+      ]
+    },
+    {
+      "name": "syn",
+      "version": "2.0.0",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "syn"
+        }
+      ]
+    },
+    {
+      "name": "dev-derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "dev_derive"
+        }
+      ]
+    },
+    {
+      "name": "build-derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "build_derive"
+        }
+      ]
+    },
+    {
+      "name": "unix-derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "unix_derive"
+        }
+      ]
+    },
+    {
+      "name": "rand_core",
+      "version": "0.10.1",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "rand_core"
+        }
+      ]
+    },
+    {
+      "name": "rand-core",
+      "version": "0.99.0",
+      "targets": [
+        {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "rand_core"
+        }
+      ]
+    },
+    {
+      "name": "rand_core_derive",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "rand_core_derive"
+        }
+      ]
+    },
+    {
+      "name": "rand-core-macros",
+      "version": "1.0.0",
+      "targets": [
+        {
+          "kind": [
+            "proc-macro"
+          ],
+          "crate_types": [
+            "proc-macro"
+          ],
+          "name": "rand_core_macros"
+        }
+      ]
+    }
+  ],
+  "note": "trimmed cargo metadata: the guard reads packages[].name, version and targets[].kind"
+}

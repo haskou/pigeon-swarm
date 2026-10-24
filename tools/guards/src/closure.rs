@@ -95,10 +95,21 @@ impl<'a> Graph<'a> {
         self.packages.iter().any(|package| package.name == name)
     }
 
-    fn local_index(&self, name: &str) -> Option<usize> {
+    pub(crate) fn local_index(&self, name: &str) -> Option<usize> {
         self.packages
             .iter()
             .position(|package| package.source.is_none() && package.name == name)
+    }
+
+    /// The packages every package reaches by one `dependencies` entry,
+    /// indexed like [`Graph::packages`] (PS-376: the macro-rng walk).
+    pub(crate) fn edges(&self) -> &[Vec<usize>] {
+        &self.edges
+    }
+
+    /// Whether `index` is a workspace member.
+    pub(crate) fn is_member(&self, index: usize) -> bool {
+        self.members.contains(&index)
     }
 
     /// The gateway packages of `exception`: the crates.io packages named

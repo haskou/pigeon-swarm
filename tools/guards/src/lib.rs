@@ -63,6 +63,16 @@
 //!   names, see [`rngimpl::RNG_TRAIT_NAMES`]) outside the files the ADRs
 //!   approve ([`rngimpl::RNG_IMPL_SITES`]), a rename of such a trait, or an
 //!   `impl` whose trait the guard cannot read (PS-243; see [`rngimpl`]);
+//! - [`Rule::MacroRng`]: a procedural-macro package that has `rand_core` in its
+//!   own dependency closure, inside the closure of a workspace member and not
+//!   in [`macrorng::APPROVED_MACRO_PACKAGES`]: a dependency macro can write an
+//!   `impl` of a generator trait that the source scan never reads (PS-376,
+//!   ADR 0013 section 3.8 rule 8; the kinds come from `cargo metadata`, see
+//!   [`macrorng`] and [`packagekinds`]);
+//! - [`Rule::GeneratedCode`]: a member that pulls Rust out of its build
+//!   script's `OUT_DIR` with `include!` and is not listed in
+//!   [`buildcode::APPROVED_BUILD_SCRIPTS`], or a listed row that no longer
+//!   matches (PS-376, ADR 0013 section 3.8 rule 8; see [`buildcode`]);
 //! - [`Rule::SourceScope`]: a file the crate compiles or includes that lies
 //!   outside the crate directory or does not exist, a reference the guard
 //!   cannot resolve, an `include*` builtin named without `!` (renamed or
@@ -98,6 +108,7 @@
 //! file keep the registry source in the lock, so they are not seen either
 //! (a new top-level `.cargo/` fails `just reuse`'s scope check first).
 
+pub mod buildcode;
 pub mod cfgscan;
 pub mod drawsite;
 pub mod error;
@@ -108,6 +119,8 @@ pub mod lintconfig;
 pub mod lintflags;
 pub mod lintscan;
 pub mod lockfile;
+pub mod macrorng;
+pub mod packagekinds;
 pub mod randscan;
 pub mod report;
 pub mod rngimpl;
@@ -124,6 +137,7 @@ mod testsupport;
 mod transitive;
 
 pub use error::{Error, FileAction};
+pub use packagekinds::DependencyMetadata;
 pub use report::{Options, Report, Rule, Violation};
 
 use metadata::{Member, array_field};
@@ -167,6 +181,12 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
         check_member(member, &members, &mut report)?;
     }
     report.closure_packages_checked = transitive::check(workspace_root, &members, &mut report)?;
+    macrorng::check(
+        workspace_root,
+        &members,
+        &options.dependency_metadata,
+        &mut report,
+    )?;
     report.lint_files_checked =
         lintcheck::check_configuration(workspace_root, &members, &mut report)?;
     report.finish();

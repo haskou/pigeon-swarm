@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial guard fixture (PS-376): every spelling of Rust pulled in from a build script.
+# GeneratedCode: net (std::include!, a nested module in another file, the same file twice),
+# node (core::include!), proto (listed, but the build script is tools/make.rs and not the row's
+# build.rs), image (a build script and a call of a macro that is not in this crate: nothing visible
+# is included, the build script alone is refused).
+# SourceScope, not GeneratedCode: net (include! inside a macro_rules! body), core (non-literal
+# argument, a second concat! part, an env! of another variable, an absolute path).
+# Clean: store (include_str!/include_bytes! of OUT_DIR files, a test-only include; no build script).
+[workspace]
+resolver = "3"
+members = [
+    "crates/net",
+    "crates/node",
+    "crates/proto",
+    "crates/image",
+    "crates/core",
+    "crates/store",
+]

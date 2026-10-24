@@ -22,6 +22,7 @@ fn run(fixture: &str, require_all_members: bool) -> Report {
         &manifest(fixture),
         &Options {
             require_all_members,
+            ..Options::default()
         },
     )
     .unwrap_or_else(|e| panic!("guard could not run on {fixture}: {e}"))
@@ -31,18 +32,30 @@ fn run(fixture: &str, require_all_members: bool) -> Report {
 /// draw-site rule (PS-242) is left out: these fixtures name the OS generator
 /// in files that are not draw sites to test the other rules, and the draw
 /// sites have their own tests in `tests/draw_sites.rs`. The generator-trait
-/// rule (PS-243) is left out for the same reason (`tests/rng_impls.rs`).
+/// rule (PS-243) is left out for the same reason (`tests/rng_impls.rs`), and
+/// so are the macro-package and build-script rules of PS-376 (`tests/macro_rng.rs`,
+/// `tests/generated_code.rs`).
 fn summary(report: &Report) -> (Vec<(Rule, &str)>, String) {
     let pairs = report
         .violations
         .iter()
-        .filter(|violation| !matches!(violation.rule, Rule::DrawSite | Rule::RngImpl))
+        .filter(|violation| {
+            !matches!(
+                violation.rule,
+                Rule::DrawSite | Rule::RngImpl | Rule::MacroRng | Rule::GeneratedCode
+            )
+        })
         .map(|violation| (violation.rule, violation.crate_name.as_str()))
         .collect();
     let text = report
         .violations
         .iter()
-        .filter(|violation| !matches!(violation.rule, Rule::DrawSite | Rule::RngImpl))
+        .filter(|violation| {
+            !matches!(
+                violation.rule,
+                Rule::DrawSite | Rule::RngImpl | Rule::MacroRng | Rule::GeneratedCode
+            )
+        })
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n");
@@ -60,9 +73,10 @@ fn pass_fixture_keeps_every_rule() {
     assert_eq!(report.members.len(), 12);
     assert!(report.deps_checked >= 26, "checked {}", report.deps_checked);
     // One file per crate, plus proto's build.rs and `#[path]` module,
-    // platform's build.rs, crypto's `kdf` and platform's `clock` module, and
-    // the two approved draw sites (crypto's `random`, node's `nonce_source`).
-    assert_eq!(report.files_scanned, 19);
+    // crypto's `kdf` and platform's `clock` module, and the two approved
+    // draw sites (crypto's `random`, node's `nonce_source`). Proto's build
+    // script is the one the generated-code rule lists (PS-376).
+    assert_eq!(report.files_scanned, 18);
     // The workspace manifest and the 12 member manifests; the fixture has no
     // `justfile`, cargo config or script.
     assert_eq!(report.lint_files_checked, 13);
@@ -732,6 +746,10 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-security-random-crypto", "security-random"),
     fails_with("bad-draw-sites", "draw-site"),
     fails_with("bad-rng-impls", "rng-impl"),
+    passes("pass-macro-rng"),
+    fails_with("bad-macro-rng", "macro-rng"),
+    passes("pass-generated-code"),
+    fails_with("bad-generated-code", "generated-code"),
     fails_with("bad-platform-test-support", "platform-test-support"),
     fails_with("bad-lint-suppression", "lint-suppression"),
     passes("pass-store-sqlcipher"),
@@ -838,7 +856,16 @@ fn identical_lists_compare_equal() {
 fn binary_exit_codes() {
     let bin = env!("CARGO_BIN_EXE_pigeon-guards");
     for expectation in BINARY_EXPECTATIONS {
-        let output = Command::new(bin)
+        let mut command = Command::new(bin);
+        // A workspace with registry packages keeps a trimmed copy of
+        // `cargo metadata` next to it (it cannot be resolved offline here).
+        let kinds = fixtures_root()
+            .join(expectation.fixture)
+            .join("dependency-metadata.json");
+        if kinds.is_file() {
+            command.arg("--dependency-metadata").arg(&kinds);
+        }
+        let output = command
             .arg("--manifest-path")
             .arg(manifest(expectation.fixture))
             // The fixtures hold no `tools/refactor/loc.py`; the file-size rule

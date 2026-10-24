@@ -12,19 +12,25 @@
 #   2. copies the whole workspace (read-only mount of the repo, so node_modules,
 #      apps/, spikes/, e2e/, site/ and .git come along) into the first, and clones
 #      the named target volume (mounted read-only) into the second;
-#   3. applies each --patch to the copy (a .py file is run with python3 in the
+#   3. applies one --patch to the copy (a .py file is run with python3 in the
 #      copy; any other file is a unified diff applied with patch -p1);
 #   4. runs the command with the copy at /w and the clone at /target
 #      (CARGO_TARGET_DIR=/target), like ./dev does;
-#   5. prints the command's exit code on stderr and exits with it;
+#   5. prints the command's exit code on stderr; with several --patch files it
+#      restores the copy (the clone stays) and repeats 3 and 4 for the next
+#      patch, so any number of mutants pay for one clone, then prints a table;
 #   6. removes the containers and the two volumes on exit, also on failure,
 #      patch error, or Ctrl-C (trap).
+# Before step 1 it measures the source volume and the free Docker disk and
+# refuses when the clone would leave less than DEV_MIN_FREE_GB free.
 # The shared tree is only ever mounted read-only and the named volume is only
 # ever read, so a mutant cannot leak into either.
 #
-# Exit codes: the command's own code when it ran; 2 usage; 70 a patch did not
-# apply or changed nothing; 71 setup failed (missing or taken volume, copy
-# failed); 72 cleanup left a resource behind (named on stderr).
+# Exit codes: with at most one patch, the command's own code; with several
+# patches 0 when every mutant made the command fail and 73 when one survived;
+# 2 usage; 70 a patch did not apply or changed nothing; 71 setup failed
+# (missing or taken volume, copy failed, not enough free Docker disk); 72
+# cleanup left a resource behind (named on stderr).
 #
 # Test hooks (used by tools/dev/mutate-selftest.sh): MUTATE_DOCKER replaces the
 # docker binary, MUTATE_IMAGE the dev image tag, --dry-run prints the plan.
@@ -34,10 +40,16 @@ readonly EX_USAGE=2
 readonly EX_PATCH=70
 readonly EX_SETUP=71
 readonly EX_LEFTOVER=72
+readonly EX_SURVIVOR=73
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
 docker_bin=${MUTATE_DOCKER:-docker}
+
+# disk_guard_free_kib parses `df -Pk` and refuses anything else (PS-395); the
+# same parser serves ./dev and this helper, so the two cannot drift apart.
+# shellcheck source=tools/dev/disk-guard.sh
+. "$here/disk-guard.sh"
 
 say() { printf 'mutate: %s\n' "$*" >&2; }
 die() { local code=$1; shift; say "$*"; exit "$code"; }
@@ -48,10 +60,13 @@ usage: tools/dev/mutate.sh --prefix <id> [--volume <target volume>] [--patch <fi
                            [--dry-run] -- <command...>
   --prefix   card prefix, [a-z0-9-], names the throwaway resources pigeon-<id>-*
   --volume   target volume to clone (default: $DEV_VOL_TARGET or pigeon-target)
-  --patch    mutation to apply to the copy: *.py runs with python3 in the copy,
-             anything else is a unified diff applied with patch -p1 (repeatable)
+  --patch    one mutant: *.py runs with python3 in the copy, anything else is a
+             unified diff applied with patch -p1. Repeatable: the command runs
+             once per patch, the copy is restored in between, one clone serves all
   --dry-run  print the docker commands, run nothing
   <command>  runs in the copy at /w with CARGO_TARGET_DIR=/target
+Env: DEV_MIN_FREE_GB (default 10, 0 = no disk check) is the free Docker disk that
+     must remain after the clone.
 USAGE
 }
 
@@ -201,26 +216,88 @@ create_volume() {
   created_volumes+=("$1")
 }
 
+# --- disk check ---------------------------------------------------------------
+# measure <suffix> <tool> <args...>: runs a read-only tool in the dev image over
+# the source volume (mounted at /a) and prints its output. It runs inside $(...),
+# a subshell, so it cannot register its container for the cleanup trap:
+# check_free_disk registers both names in the parent shell first. The image's
+# entrypoint is replaced (no pull, no ownership pass), as in disk-guard.sh.
+measure() {
+  local suffix=$1; shift
+  docker_cmd run --rm --name "$container_prefix-$suffix" \
+    --security-opt no-new-privileges \
+    -v "$source_volume":/a:ro --entrypoint "$1" "$image" "${@:2}"
+}
+
+# gib_ceiling <kib>: KiB rounded up to whole GiB, for messages.
+gib_ceiling() { echo $((($1 + 1048575) / 1048576)); }
+
+# check_free_disk: the clone is a full copy of the source volume, and the Docker
+# VM has one disk shared by every agent. Refuse, before creating anything, when
+# the free space left after the clone would be under DEV_MIN_FREE_GB (the same
+# knob and default as the ./dev guard). A reading that cannot be parsed stops
+# the run too: guessing would turn a broken df or du into a silent pass.
+check_free_disk() {
+  local min_gb=${DEV_MIN_FREE_GB-$DISK_GUARD_DEFAULT_MIN_FREE_GB}
+  case "$min_gb" in
+    '' | *[!0-9]*) die "$EX_USAGE" "DEV_MIN_FREE_GB must be a whole number of GiB, got '$min_gb'" ;;
+  esac
+  if [ "$min_gb" -eq 0 ]; then
+    say "disk check is off (DEV_MIN_FREE_GB=0)"
+    return 0
+  fi
+  if [ "$dry_run" = 1 ]; then
+    say "dry-run: the disk check (df and du over $source_volume) is not run"
+    return 0
+  fi
+  local df_text du_text free_kib clone_kib
+  started_containers+=("$container_prefix-df" "$container_prefix-du")
+  df_text=$(measure df df -Pk /a) || die "$EX_SETUP" "could not run df in the dev image (DEV_MIN_FREE_GB=0 skips the check)"
+  free_kib=$(printf '%s\n' "$df_text" | disk_guard_free_kib) || die "$EX_SETUP" "could not read the free Docker disk"
+  du_text=$(measure du du -sk /a) || die "$EX_SETUP" "could not run du over $source_volume in the dev image"
+  if [ "$(printf '%s\n' "$du_text" | grep -c . || true)" -ne 1 ]; then
+    die "$EX_SETUP" "expected one line of 'du -sk' output over $source_volume, got: $du_text"
+  fi
+  clone_kib=${du_text%%[[:space:]]*}
+  case "$clone_kib" in
+    '' | *[!0-9]*) die "$EX_SETUP" "the size of $source_volume is not a number: '$clone_kib'" ;;
+  esac
+  local left_kib=$((free_kib - clone_kib)) min_kib=$((min_gb * 1024 * 1024))
+  if [ "$left_kib" -lt "$min_kib" ]; then
+    say "refusing to clone $source_volume: the Docker disk is too full."
+    say "  clone size $(gib_ceiling "$clone_kib") GiB, free now $(gib_ceiling "$free_kib") GiB, so about $((left_kib / 1048576)) GiB would be left; at least $min_gb GiB must remain."
+    say "  Free space first (remove only the volumes of your own finished cards), or pass a smaller --volume."
+    say "  Never run ./dev @clean --all or docker system prune. Threshold: DEV_MIN_FREE_GB (default $DISK_GUARD_DEFAULT_MIN_FREE_GB); see docs/dev.md, \"Mutation copy\"."
+    exit "$EX_SETUP"
+  fi
+}
+
 # --- setup --------------------------------------------------------------------
 if [ "$dry_run" != 1 ] && ! volume_exists "$source_volume"; then
   die "$EX_SETUP" "target volume $source_volume does not exist (it would be cloned empty)"
 fi
 require_absent "$src_volume"
 require_absent "$clone_volume"
-for suffix in copy patch run; do
+for suffix in df du copy reset patch run; do
   require_container_absent "$container_prefix-$suffix"
 done
+check_free_disk
 create_volume "$src_volume"
 create_volume "$clone_volume"
 
 # The copy runs as root (it writes into fresh root-owned volumes) and hands the
-# result to the invoking user, which is who ./dev runs as.
+# result to the invoking user, which is who ./dev runs as. The marker file it
+# leaves in the clone records when the copy was made: a file newer than it was
+# changed by a patch or by the command, which is how restore_workspace finds
+# what to undo (it sits in the clone, not in the workspace, so the mutated tree
+# stays free of strays that `just reuse` or the guards would flag).
 say "copying the workspace into $src_volume and cloning $source_volume into $clone_volume"
 started_containers+=("$container_prefix-copy")
 # shellcheck disable=SC2016 # script text for the container shell, $1 and $2 must stay literal
 copy_script='set -eu
 cp -a /orig/. /dst/
 cp -a /a/. /b/
+touch /b/.mutate-copied
 if [ "$1" != 0 ]; then chown -R "$1:$2" /dst /b; fi'
 if ! docker_cmd run --rm --name "$container_prefix-copy" \
   --security-opt no-new-privileges \
@@ -230,66 +307,123 @@ if ! docker_cmd run --rm --name "$container_prefix-copy" \
   die "$EX_SETUP" "copying the workspace or cloning the volume failed"
 fi
 
+# restore_workspace: puts the copy back as it was after the first copy, between
+# two mutants, without touching the clone. The work is done by
+# tools/dev/mutate-reset.sh (mounted into the container; read its header for the
+# steps): it deletes whatever the mutant added or moved, copies the tree again,
+# and gives every restored file a new modification time, because cp -a alone
+# brings back the old one and cargo would then keep the previous mutant's code.
+# It copies the live repo again, so an edit another agent makes in the shared
+# tree between two patches changes the base of the next patch.
+restore_workspace() {
+  say "restoring the copy in $src_volume (the clone stays)"
+  if ! docker_cmd run --rm --name "$container_prefix-reset" \
+    --security-opt no-new-privileges \
+    -v "$root":/orig:ro -v "$src_volume":/dst -v "$clone_volume":/b \
+    -v "$here/mutate-reset.sh":/mutate/reset.sh:ro \
+    --entrypoint sh "$image" /mutate/reset.sh /orig /dst /b/.mutate-copied "$uid" "$gid"; then
+    die "$EX_SETUP" "restoring the copy between patches failed"
+  fi
+}
+
 # --- mutation -----------------------------------------------------------------
-# One container applies every patch, then insists that some file changed: a
-# mutation that silently does nothing would make a "red" proof meaningless.
-if [ ${#patch_files[@]} -gt 0 ]; then
-  # shellcheck disable=SC2016 # script text for the container shell, the $ must stay literal
-  patch_script='set -eu
+# apply_patch <file>: one container applies the patch, then insists that some
+# file changed: a mutation that silently does nothing would make a "red" proof
+# meaningless.
+# shellcheck disable=SC2016 # script text for the container shell, the $ must stay literal
+patch_script='set -eu
 marker=/tmp/mutate-marker
 touch "$marker"
 sleep 1
-while [ $# -gt 0 ]; do
-  kind=$1; file=$2; shift 2
-  case "$kind" in
-    py) python3 -I "$file" ;;
-    diff) patch -p1 --forward --fuzz=0 --batch --no-backup-if-mismatch --reject-file=- -i "$file" ;;
-  esac
-done
+kind=$1; file=$2
+case "$kind" in
+  py) python3 -I "$file" ;;
+  diff) patch -p1 --forward --fuzz=0 --batch --no-backup-if-mismatch --reject-file=- -i "$file" ;;
+esac
 changed=$(find /w -newer "$marker" -type f -not -path "/w/.git/*")
 if [ -z "$changed" ]; then
-  echo "mutate: the patches changed no file" >&2
+  echo "mutate: the patch changed no file" >&2
   exit 1
 fi
 echo "$changed" | sed "s/^/mutate: mutated /" >&2'
-  patch_args=()
-  patch_mounts=()
-  index=0
-  for patch in "${patch_files[@]}"; do
-    index=$((index + 1))
-    case "$patch" in
-      *.py) kind=py ;;
-      *) kind="diff" ;;
-    esac
-    patch_mounts+=(-v "$patch:/mutate/patch-$index:ro")
-    patch_args+=("$kind" "/mutate/patch-$index")
-  done
-  started_containers+=("$container_prefix-patch")
-  say "applying ${#patch_files[@]} patch(es) to the copy"
+apply_patch() {
+  local patch=$1 kind
+  case "$patch" in
+    *.py) kind=py ;;
+    *) kind="diff" ;;
+  esac
+  say "applying $(basename "$patch") to the copy"
   if ! docker_cmd run --rm --name "$container_prefix-patch" \
     --security-opt no-new-privileges \
     -e DEV_UID="$uid" -e DEV_GID="$gid" \
-    -v "$src_volume":/w "${patch_mounts[@]}" -w /w \
-    "$image" sh -c "$patch_script" sh "${patch_args[@]}"; then
+    -v "$src_volume":/w -v "$patch:/mutate/patch-1:ro" -w /w \
+    "$image" sh -c "$patch_script" sh "$kind" /mutate/patch-1; then
     die "$EX_PATCH" "a patch did not apply or changed nothing; the command was not run"
   fi
-fi
+}
 
 # --- run ----------------------------------------------------------------------
-say "running in the copy: $*"
+# run_command <label> <command...>: sets command_status.
+command_status=0
+run_command() {
+  local label=$1; shift
+  say "running in the copy: $*"
+  command_status=0
+  docker_cmd run --rm --name "$container_prefix-run" \
+    --security-opt no-new-privileges -i \
+    -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
+    -e CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}" \
+    -e CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-line-tables-only}" \
+    -e CARGO_TARGET_DIR=/target \
+    -e DEV_UID="$uid" -e DEV_GID="$gid" \
+    -v "$src_volume":/w \
+    -v "${DEV_VOL_REGISTRY:-pigeon-cargo-registry}":/usr/local/cargo/registry \
+    -v "${DEV_VOL_GIT:-pigeon-cargo-git}":/usr/local/cargo/git \
+    -v "$clone_volume":/target \
+    -w /w "$image" "$@" || command_status=$?
+  say "command exit=$command_status${label:+ ($label)}"
+}
+
 started_containers+=("$container_prefix-run")
-status=0
-docker_cmd run --rm --name "$container_prefix-run" \
-  --security-opt no-new-privileges -i \
-  -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
-  -e CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}" \
-  -e CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-line-tables-only}" \
-  -e CARGO_TARGET_DIR=/target \
-  -e DEV_UID="$uid" -e DEV_GID="$gid" \
-  -v "$src_volume":/w \
-  -v "${DEV_VOL_REGISTRY:-pigeon-cargo-registry}":/usr/local/cargo/registry \
-  -v "${DEV_VOL_GIT:-pigeon-cargo-git}":/usr/local/cargo/git \
-  -v "$clone_volume":/target \
-  -w /w "$image" "$@" || status=$?
-say "command exit=$status"
-exit "$status"
+if [ ${#patch_files[@]} -eq 0 ]; then
+  run_command "" "$@"
+  exit "$command_status"
+fi
+
+started_containers+=("$container_prefix-patch" "$container_prefix-reset")
+mutant_names=()
+mutant_codes=()
+for patch in "${patch_files[@]}"; do
+  if [ ${#mutant_names[@]} -gt 0 ]; then
+    restore_workspace
+  fi
+  apply_patch "$patch"
+  run_command "$(basename "$patch")" "$@"
+  mutant_names+=("$(basename "$patch")")
+  mutant_codes+=("$command_status")
+done
+if [ ${#patch_files[@]} -eq 1 ]; then
+  exit "$command_status"
+fi
+
+# Several mutants: the run passes only if every one made the command fail.
+survivors=0
+say "results (a mutant is killed when the command fails):"
+for index in "${!mutant_names[@]}"; do
+  if [ "${mutant_codes[$index]}" = 0 ]; then
+    verdict=SURVIVED
+    survivors=$((survivors + 1))
+  else
+    verdict=killed
+  fi
+  printf 'mutate:   %-40s exit=%-4s %s\n' "${mutant_names[$index]}" "${mutant_codes[$index]}" "$verdict" >&2
+done
+if [ "$dry_run" = 1 ]; then
+  exit 0
+fi
+if [ "$survivors" -gt 0 ]; then
+  say "$survivors of ${#mutant_names[@]} mutants survived (the command passed with the mutation in place)"
+  exit "$EX_SURVIVOR"
+fi
+say "all ${#mutant_names[@]} mutants killed"
+exit 0

@@ -356,51 +356,110 @@ tools/dev/mutate.sh --prefix ps123 --volume pigeon-target-ps123 \
     --patch /path/to/mutant.diff -- cargo nextest run -p pigeon-platform --locked
 ```
 
-1. Creates the throwaway volumes `pigeon-ps123-src` and `pigeon-ps123-target`.
+1. Checks the disk first. It measures the source volume (`du -sk` in the dev
+   image, volume mounted read-only) and the free space of the Docker VM disk
+   (`df -Pk`, the parser `./dev` uses, `tools/dev/disk-guard.sh`). If the free
+   space minus the size of the clone would fall below `DEV_MIN_FREE_GB`
+   (default 10, the same knob as the `./dev` guard; 0 switches the check off),
+   it refuses with exit 71 and a message with both sizes, before it creates
+   anything. A `df` or `du` reading it cannot parse also stops the run. The
+   workspace copy (a few hundred MB) is not added to the clone size: the
+   `DEV_MIN_FREE_GB` margin covers it. Never lower the threshold to get past
+   the refusal: free space (only your own finished cards' volumes) or clone a
+   smaller `--volume`.
+2. Creates the throwaway volumes `pigeon-ps123-src` and `pigeon-ps123-target`.
    It refuses to start if either exists, so it never adopts, and later
    deletes, a volume that is not its own.
-2. Copies the whole workspace into the first (the repo is mounted read-only,
+3. Copies the whole workspace into the first (the repo is mounted read-only,
    so `node_modules`, `apps/`, `spikes/`, `e2e/`, `site/` and `.git` all come
    along) and clones `--volume` into the second (mounted read-only; default
    `$DEV_VOL_TARGET`, else `pigeon-target`). Do not clone a volume while its
-   owner is building into it. The clone needs as much free Docker disk as the
-   volume holds, and the src volume costs the repo size on top (`node_modules`
-   and `.git` included); check `./dev` disk guard output or `docker system df -v`.
-3. Applies each `--patch` to the copy: a `*.py` file runs with `python3 -I` in
+   owner is building into it. The src volume costs the repo size (`node_modules`
+   and `.git` included); `docker system df -v` shows the disk.
+4. Applies one `--patch` to the copy: a `*.py` file runs with `python3 -I` in
    the copy (current directory = workspace root); any other file is a unified
    diff applied with `patch -p1 --fuzz=0`. A patch that does not apply, or
-   patches that change no file, stop the run with exit 70 before the command
-   starts and print `mutate: mutated <file>` for every changed file otherwise.
-   `--patch` may be repeated or left out (a plain scratch copy, for example
-   for a full `just ci`).
-4. Runs the command in the dev image with the copy at `/w` and the clone at
+   changes no file, stops the run with exit 70 before the command starts;
+   otherwise `mutate: mutated <file>` is printed for every changed file.
+5. Runs the command in the dev image with the copy at `/w` and the clone at
    `/target` (`CARGO_TARGET_DIR=/target`), with the same cargo environment as
    `./dev`. The cargo registry and git volumes are the shared ones, as in
    `./dev` (`DEV_VOL_REGISTRY`, `DEV_VOL_GIT`) and mounted read-write, like
    `./dev`; the run is not offline, so a mutant should change workspace code
    only and keep `--locked`.
-5. Prints `mutate: command exit=N` on stderr and exits with `N`, so the red
-   proof is `exit` non-zero plus the failing test name in the output.
-6. On exit, including a failed patch, a failed command, Ctrl-C and `kill`, a
+6. Prints `mutate: command exit=N` on stderr. With zero or one patch it exits
+   with `N`, so the red proof is `exit` non-zero plus the failing test name in
+   the output.
+7. On exit, including a failed patch, a failed command, Ctrl-C and `kill`, a
    trap removes its containers and both volumes. If something cannot be
    removed it says which and exits 72 (remove that name by hand).
 
-Exit codes besides the command's own: 2 usage, 70 patch, 71 setup (the source
-volume is missing, a name is taken, the copy failed), 72 cleanup left
-something. `--dry-run` prints the docker commands and runs nothing.
-`MUTATE_IMAGE` and `MUTATE_DOCKER` replace the image tag and the docker binary
-(the self-test uses them). The helper always uses the plain `./dev` image; the
-derived wasm image of `just ci` and `just wasm` is not selected. Runs with
-different `--prefix` values are independent of each other.
+### Several mutants, one clone
+
+Repeat `--patch` to test several mutants of one card against one clone (the
+clone is the 5 to 17 GB part; the copy is a few hundred MB):
+
+```sh
+tools/dev/mutate.sh --prefix ps123 --volume pigeon-target-ps123 \
+    --patch m1.diff --patch m2.diff --patch m3.py -- cargo nextest run -p pigeon-platform --locked
+```
+
+Steps 4 and 5 run once per patch, in the order given, each patch alone on a
+fresh copy: between two mutants the helper restores the workspace from the
+read-only repo mount (a copy, cheap) and keeps the clone, so cargo rebuilds
+only what the next mutant touches. The restore also touches every file the
+previous mutant or command changed, so cargo does not mistake the reverted
+files for older than the artifacts built from the mutant. The restore is
+`tools/dev/mutate-reset.sh`: it first deletes every file or symlink of the copy
+that the original tree does not have (a renamed or moved file keeps its old
+modification time, so no time test is used), then copies the tree again. It
+copies the live repo, so another agent's edit in the shared tree between two
+patches changes the base of the next patch. The patches are not
+combined; to test two changes together, put them in one patch. A patch that
+does not apply stops the whole run with 70.
+
+Exit code with two or more patches: the run passes only if every mutant made
+the command fail (every mutant is killed).
+
+| Result | Exit |
+| --- | --- |
+| every command exited non-zero (all mutants killed) | 0 |
+| at least one command exited 0 (a mutant survived) | 73 |
+
+The helper prints one line per patch (`name`, `exit=N`, `killed` or
+`SURVIVED`) and the count of survivors. A single patch keeps the rule above:
+the exit code is the command's own.
+
+Exit codes besides the above: 2 usage, 70 patch, 71 setup (the source volume
+is missing, a name is taken, not enough free Docker disk, the copy failed), 72
+cleanup left something, 73 a mutant survived (two or more patches).
+`--dry-run` prints the docker commands and runs nothing (no disk check
+either). `MUTATE_IMAGE` and `MUTATE_DOCKER` replace the image tag and the
+docker binary (the self-test uses them). The helper always uses the plain
+`./dev` image; the derived wasm image of `just ci` and `just wasm` is not
+selected. Runs with different `--prefix` values are independent of each other,
+but each clone takes real disk: check `docker volume ls` for other
+`pigeon-*-target` clones before you start one.
 
 Self-test, docker-free (a fake docker that keeps volumes and containers as
-files): `bash tools/dev/mutate-selftest.sh`, also part of `just ci-selftest`.
-It checks success, a failing command, a failed patch (the command must not
-run), a leaked container, a taken volume or container name (must survive), usage errors and
-`--dry-run`, then runs the same assertions on seven planted-bug copies of the
-helper (cleanup trap skipped, volume removal skipped, container removal
-skipped, a foreign volume adopted, a failed patch ignored, the repo mounted
-read-write, the cloned volume mounted read-write) and requires each to be caught.
+files, with a fake `df` and `du`): `bash tools/dev/mutate-selftest.sh`, also
+part of `just ci-selftest`. It checks success, a failing command, a failed
+patch (the command must not run), a leaked container, a taken volume or
+container name (must survive), usage errors, `--dry-run`, the free-disk check
+(refusal, the exact boundary, `DEV_MIN_FREE_GB`, check off, unparseable
+readings), measuring containers left behind (the trap must remove them), the
+reset script on temporary directories (edit, delete, create, rename of a file
+and of a directory, symlinks) and several patches (container order, one clone, restore between
+mutants, survivors, a second patch that fails), then runs the same assertions
+on fourteen planted-bug copies of the helper (and four of the reset script:
+reverse scan dropped, reverse scan that tests the mtime, restored files not
+touched, stray directories kept) (cleanup trap skipped, volume
+removal skipped, container removal skipped, a foreign volume adopted, a failed
+patch ignored, the repo mounted read-write, the cloned volume mounted
+read-write, disk check skipped, a disk check that never refuses, one that
+ignores the clone size, a broken `df` guessed, the copy not restored between
+patches, surviving mutants reported as a pass, the measuring containers not
+registered for the trap) and requires each to be caught.
 
 ## Self-test (cache check)
 

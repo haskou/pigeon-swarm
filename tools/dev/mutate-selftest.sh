@@ -7,7 +7,9 @@
 # and containers as files in a state directory and logs every call. The same
 # assertions then run against planted-bug copies of mutate.sh (cleanup trap
 # skipped, volume removal skipped, a volume that is not ours adopted, a failed
-# patch ignored); each copy must be caught, or the assertions prove nothing.
+# patch ignored, the free-disk check skipped, the copy not restored between
+# patches, surviving mutants reported as a pass); each copy must be caught, or
+# the assertions prove nothing.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -17,7 +19,12 @@ trap 'rm -rf "$work"' EXIT
 # --- fake docker ---------------------------------------------------------------
 # State: $FAKE_STATE/volumes/<name>, $FAKE_STATE/containers/<name>, log in
 # $FAKE_STATE/log. Knobs: FAKE_PATCH_EXIT, FAKE_RUN_EXIT, FAKE_RUN_LEAK=1 (the run
-# container is left behind, as when the client is interrupted).
+# container is left behind, as when the client is interrupted); FAKE_PATCH_EXITS
+# and FAKE_RUN_EXITS, space-separated lists used one per call (several patches);
+# FAKE_DF_AVAIL_KIB and FAKE_DU_KIB (what the fake df and du report, default 100
+# GiB free and 1 GiB used) or FAKE_DF_TEXT and FAKE_DU_TEXT (the whole output);
+# FAKE_DF_EXIT and FAKE_DU_EXIT (the measuring container fails) and
+# FAKE_LEAK_SUFFIX=df|du (that container is left behind, as when interrupted).
 cat >"$work/fake-docker" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -60,11 +67,35 @@ case "$1" in
     done
     : >"$state/containers/$name"
     code=0
+    # nth_exit <list> <default> <counter>: the next entry of a space-separated list.
+    nth_exit() {
+      local count=0 entry
+      [ -e "$state/$3" ] && count=$(cat "$state/$3")
+      echo $((count + 1)) >"$state/$3"
+      [ -n "$1" ] || { echo "$2"; return; }
+      # shellcheck disable=SC2086 # splitting the list is the point
+      set -- $1
+      shift "$count"
+      echo "${1:-0}"
+    }
     case "$name" in
-      *-patch) code=${FAKE_PATCH_EXIT:-0} ;;
-      *-run) code=${FAKE_RUN_EXIT:-0} ;;
+      *-patch) code=$(nth_exit "${FAKE_PATCH_EXITS:-}" "${FAKE_PATCH_EXIT:-0}" patch-count) ;;
+      *-run) code=$(nth_exit "${FAKE_RUN_EXITS:-}" "${FAKE_RUN_EXIT:-0}" run-count) ;;
+      *-df)
+        code=${FAKE_DF_EXIT:-0}
+        if [ -n "${FAKE_DF_TEXT+x}" ]; then printf '%s\n' "$FAKE_DF_TEXT"; else
+          printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda1 83886080 1000 %s 1%% /t\n' "${FAKE_DF_AVAIL_KIB:-104857600}"
+        fi ;;
+      *-du)
+        code=${FAKE_DU_EXIT:-0}
+        if [ -n "${FAKE_DU_TEXT+x}" ]; then printf '%s\n' "$FAKE_DU_TEXT"; else
+          printf '%s\t/a\n' "${FAKE_DU_KIB:-1048576}"
+        fi ;;
     esac
-    if [ "${FAKE_RUN_LEAK:-0}" != 1 ] || [ "${name##*-}" != run ]; then rm "$state/containers/$name"; fi
+    leak=0
+    [ "${FAKE_RUN_LEAK:-0}" = 1 ] && [ "${name##*-}" = run ] && leak=1
+    [ "${FAKE_LEAK_SUFFIX:-}" = "${name##*-}" ] && leak=1
+    if [ "$leak" = 0 ]; then rm "$state/containers/$name"; fi
     exit "$code" ;;
 esac
 echo "fake docker: unsupported call: $*" >&2
@@ -74,6 +105,11 @@ chmod +x "$work/fake-docker"
 
 echo '# mutant' >"$work/mutant.py"
 echo 'diff' >"$work/mutant.diff"
+# mutate.sh sources disk-guard.sh from its own directory; planted copies live in $work.
+cp "$here/disk-guard.sh" "$work/disk-guard.sh"
+cp "$here/mutate-reset.sh" "$work/mutate-reset.sh"
+
+readonly GIB=1048576 # KiB per GiB
 
 # new_state: fresh fake-docker state with the volume to clone present.
 new_state() {
@@ -126,6 +162,7 @@ assert_helper() {
   expect_log "pigeon-t-src:/w" && expect_log "pigeon-t-target:/target" || return 1
   expect_log "CARGO_TARGET_DIR=/target" && expect_log "pigeon-dev:test cargo test" || return 1
   expect_err "command exit=0" || return 1
+  expect_log "--entrypoint df" && expect_log "--entrypoint du" || return 1
   # The shared target volume is only ever read.
   expect_no_log "volume rm pigeon-target-src" || return 1
   [ -e "$st/volumes/pigeon-target-src" ] || fail "the named volume was removed" || return 1
@@ -186,6 +223,88 @@ assert_helper() {
   expect_code 2 && expect_err "not a file" || return 1
   [ ! -s "$st/log" ] || fail "docker was called for a usage error" || return 1
 
+  label=disk-refuses-when-the-clone-would-leave-too-little
+  # 12 GiB free, clone 5 GiB: 7 GiB would remain, under the default 10.
+  st=$(new_state diskfull); state=$st
+  run_helper "$script" "$st" FAKE_DF_AVAIL_KIB=$((12 * GIB)) FAKE_DU_KIB=$((5 * GIB)) -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+  expect_code 71 && expect_err "refusing to clone pigeon-target-src" && expect_err "clone size 5 GiB, free now 12 GiB" || return 1
+  expect_no_log "volume create" && expect_no_log "--name pigeon-t-copy" && expect_no_log "--name pigeon-t-run" && expect_clean || return 1
+  # One KiB under the line is refused, exactly on the line is allowed.
+  run_helper "$script" "$st" FAKE_DF_AVAIL_KIB=$((15 * GIB - 1)) FAKE_DU_KIB=$((5 * GIB)) -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+  expect_code 71 || return 1
+  st=$(new_state diskedge); state=$st
+  run_helper "$script" "$st" FAKE_DF_AVAIL_KIB=$((15 * GIB)) FAKE_DU_KIB=$((5 * GIB)) -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+  expect_code 0 && expect_clean || return 1
+
+  label=disk-threshold-follows-dev-min-free-gb
+  st=$(new_state diskmin); state=$st
+  run_helper "$script" "$st" DEV_MIN_FREE_GB=96 FAKE_DF_AVAIL_KIB=$((100 * GIB)) FAKE_DU_KIB=$((5 * GIB)) -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+  expect_code 71 && expect_err "at least 96 GiB must remain" || return 1
+  run_helper "$script" "$st" DEV_MIN_FREE_GB=95 FAKE_DF_AVAIL_KIB=$((100 * GIB)) FAKE_DU_KIB=$((5 * GIB)) -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+  expect_code 0 || return 1
+
+  label=disk-check-off
+  st=$(new_state diskoff); state=$st
+  run_helper "$script" "$st" DEV_MIN_FREE_GB=0 FAKE_DF_AVAIL_KIB=1 -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+  expect_code 0 && expect_err "disk check is off" && expect_no_log "--entrypoint df" && expect_no_log "--entrypoint du" || return 1
+
+  label=disk-readings-that-cannot-be-parsed
+  st=$(new_state diskgarbled); state=$st
+  run_helper "$script" "$st" FAKE_DF_TEXT=nonsense -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+  expect_code 71 && expect_err "could not read the free Docker disk" && expect_no_log "volume create" || return 1
+  run_helper "$script" "$st" FAKE_DU_TEXT='lots /a' -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+  expect_code 71 && expect_err "is not a number" && expect_no_log "volume create" || return 1
+  run_helper "$script" "$st" FAKE_DU_TEXT= -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+  expect_code 71 && expect_err "expected one line" && expect_no_log "volume create" || return 1
+  run_helper "$script" "$st" DEV_MIN_FREE_GB=ten -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+  expect_code 2 && expect_err "whole number of GiB" && expect_no_log "volume create" || return 1
+
+  label=measuring-containers-are-cleaned-up
+  # The measuring container is interrupted or fails and is left behind: the trap must remove it.
+  for suffix in df du; do
+    st=$(new_state "leak-$suffix"); state=$st
+    suffix_upper=$(echo "$suffix" | tr '[:lower:]' '[:upper:]')
+    run_helper "$script" "$st" "FAKE_${suffix_upper}_EXIT=3" FAKE_LEAK_SUFFIX=$suffix -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+    expect_code 71 && expect_clean && expect_no_log "volume create" || return 1
+    expect_log "rm -f pigeon-t-$suffix" || return 1
+  done
+
+  label=single-patch-keeps-the-command-exit-code
+  st=$(new_state onepatch); state=$st
+  run_helper "$script" "$st" FAKE_RUN_EXIT=7 -- --prefix t --volume pigeon-target-src --patch "$work/mutant.py" -- cargo test || return 1
+  expect_code 7 && expect_clean && expect_no_log "--name pigeon-t-reset" || return 1
+
+  label=several-patches-share-one-clone
+  st=$(new_state several); state=$st
+  run_helper "$script" "$st" FAKE_RUN_EXITS="1 101" -- --prefix t --volume pigeon-target-src --patch "$work/mutant.py" --patch "$work/mutant.diff" -- cargo test || return 1
+  expect_code 0 && expect_clean || return 1
+  expect_err "mutant.py" && expect_err "exit=1 " && expect_err "exit=101" && expect_err "all 2 mutants killed" || return 1
+  # One clone, the copy restored between the two mutants, never before the first.
+  local sequence
+  sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
+  [ "$sequence" = "df du copy patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
+  expect_log "patch-1:ro" && expect_log "mutate-reset.sh:/mutate/reset.sh:ro" || return 1
+
+  label=a-surviving-mutant-fails-the-run
+  st=$(new_state survivor); state=$st
+  run_helper "$script" "$st" FAKE_RUN_EXITS="1 0" -- --prefix t --volume pigeon-target-src --patch "$work/mutant.py" --patch "$work/mutant.diff" -- cargo test || return 1
+  expect_code 73 && expect_clean && expect_err "SURVIVED" && expect_err "1 of 2 mutants survived" || return 1
+  run_helper "$script" "$st" FAKE_RUN_EXITS="0 0" -- --prefix t --volume pigeon-target-src --patch "$work/mutant.py" --patch "$work/mutant.diff" -- cargo test || return 1
+  expect_code 73 && expect_err "2 of 2 mutants survived" || return 1
+
+  label=second-patch-fails-to-apply
+  st=$(new_state patch2); state=$st
+  run_helper "$script" "$st" FAKE_PATCH_EXITS="0 1" -- --prefix t --volume pigeon-target-src --patch "$work/mutant.py" --patch "$work/mutant.diff" -- cargo test || return 1
+  expect_code 70 && expect_clean && expect_err "did not apply" || return 1
+  sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
+  [ "$sequence" = "df du copy patch run reset patch " ] || fail "container order was '$sequence'" || return 1
+
+  label=dry-run-with-several-patches
+  st=$(new_state drymany); state=$st
+  run_helper "$script" "$st" -- --prefix t --dry-run --patch "$work/mutant.py" --patch "$work/mutant.diff" -- cargo test || return 1
+  expect_code 0 && expect_err "+ docker run" || return 1
+  [ ! -s "$st/log" ] || fail "dry-run called docker" || return 1
+
   label=dry-run
   st=$(new_state dry); state=$st
   run_helper "$script" "$st" -- --prefix t --dry-run --patch "$work/mutant.py" -- cargo test || return 1
@@ -197,7 +316,83 @@ assert_helper() {
 if ! out=$(assert_helper "$here/mutate.sh" 2>&1); then
   echo "selftest: the real helper FAILED"; echo "$out"; exit 1
 fi
-echo "ok: mutate.sh behaviours hold (success, failing command, failed patch, leaked container, taken volume or container, usage, dry-run)"
+echo "ok: mutate.sh behaviours hold (success, failing command, failed patch, leaked container, taken volume or container, usage, dry-run, free-disk check, several patches)"
+
+# --- the reset script, on temporary directories -----------------------------------
+# assert_reset <script>: runs a copy of mutate-reset.sh on a mutated tree and
+# requires the original tree back: edit, delete, create, rename (file and
+# directory) and symlink changes, with the created and renamed files carrying
+# OLD modification times (a rename keeps its mtime, so an mtime test cannot see it).
+assert_reset() {
+  local script=$1 root orig copy link name
+  root=$(mktemp -d "$work/reset.XXXXXX")
+  orig=$root/orig copy=$root/copy
+  mkdir -p "$orig/src/deep" "$orig/empty-dir"
+  echo one >"$orig/src/edit.rs"; echo two >"$orig/src/delete.rs"; echo three >"$orig/src/rename-me.rs"
+  echo four >"$orig/src/deep/keep.rs"; echo five >"$orig/untouched.rs"
+  ln -s edit.rs "$orig/src/link"; ln -s edit.rs "$orig/src/link-to-file"
+  find "$orig" -exec touch -h -t 201001010000 {} +
+  cp -a "$orig"/. "$copy"/
+  touch -t 202001010000 "$root/marker"
+
+  # The mutant's work. Everything created or moved keeps a 2005 or 2010 mtime.
+  echo mutated >"$copy/src/edit.rs"; touch -t 202101010000 "$copy/src/edit.rs"
+  rm "$copy/src/delete.rs"
+  mv "$copy/src/rename-me.rs" "$copy/src/renamed.rs"
+  echo created >"$copy/src/created-old.rs"; touch -t 200501010000 "$copy/src/created-old.rs"
+  mv "$copy/src/deep" "$copy/src/deeper"
+  ln -s edit.rs "$copy/src/extra-link"
+  rm "$copy/src/link"; ln -s elsewhere "$copy/src/link"
+  rm "$copy/src/link-to-file"; echo not-a-link >"$copy/src/link-to-file"
+  mkdir "$copy/new-dir"; echo x >"$copy/new-dir/inner.rs"
+
+  label=reset-script
+  if ! sh "$script" "$orig" "$copy" "$root/marker" 0 0 >"$work/out" 2>"$work/err"; then
+    fail "the reset script failed" || return 1
+  fi
+  if ! diff <(cd "$orig" && find . | sort) <(cd "$copy" && find . | sort) >"$work/out"; then
+    fail "the restored tree lists differently: $(cat "$work/out")" || return 1
+  fi
+  diff -r "$orig" "$copy" >"$work/out" || { fail "contents differ: $(cat "$work/out")" || return 1; }
+  for link in src/link src/link-to-file; do
+    [ -L "$copy/$link" ] && [ "$(readlink "$copy/$link")" = "$(readlink "$orig/$link")" ] || fail "$link is not the original link" || return 1
+  done
+  # Restored files are newer than the originals (cargo must rebuild them); files nobody
+  # touched keep their time; nothing is newer than the marker the next scan will use.
+  for name in src/edit.rs src/delete.rs src/rename-me.rs src/deep/keep.rs; do
+    [ "$copy/$name" -nt "$orig/$name" ] || fail "$name was not given a new modification time" || return 1
+    [ ! "$copy/$name" -nt "$root/marker" ] || fail "$name is newer than the marker" || return 1
+  done
+  [ ! "$copy/untouched.rs" -nt "$orig/untouched.rs" ] || fail "an untouched file got a new modification time" || return 1
+}
+
+# plant_reset <name> <exact text in mutate-reset.sh> <replacement>
+plant_reset() {
+  local name=$1 needle=$2 replacement=$3 text planted
+  text=$(cat "$here/mutate-reset.sh")
+  planted=${text/"$needle"/"$replacement"}
+  if [ "$planted" = "$text" ]; then
+    echo "selftest: planted reset bug '$name' did not change the script (marker moved?)"; exit 1
+  fi
+  printf '%s\n' "$planted" >"$work/planted-reset-$name.sh"
+  if assert_reset "$work/planted-reset-$name.sh" >/dev/null 2>&1; then
+    echo "selftest: planted reset bug '$name' NOT caught (assertions are vacuous)"; exit 1
+  fi
+  echo "ok: planted bug caught: reset-$name"
+}
+
+if ! out=$(assert_reset "$here/mutate-reset.sh" 2>&1); then
+  echo "selftest: the real reset script FAILED"; echo "$out"; exit 1
+fi
+echo "ok: mutate-reset.sh restores edit, delete, create, rename and symlink changes"
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-reset.sh
+plant_reset reverse-scan-dropped '<"$scratch/dst-files"' '</dev/null'
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-reset.sh
+plant_reset reverse-scan-tests-the-mtime '<"$scratch/dst-files"' '<"$scratch/changed"'
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-reset.sh
+plant_reset restored-files-not-touched '<"$scratch/touch"' '</dev/null'
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-reset.sh
+plant_reset stray-directories-kept '<"$scratch/dst-dirs"' '</dev/null'
 
 # plant <name> <exact text in mutate.sh> <replacement>
 plant() {
@@ -227,4 +422,23 @@ plant failed-patch-ignored 'die "$EX_PATCH" "a patch did not apply or changed no
 plant source-not-read-only '-v "$root":/orig:ro' '-v "$root":/orig'
 # shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
 plant clone-source-not-read-only '-v "$source_volume":/a:ro' '-v "$source_volume":/a'
-echo "mutate selftest: PASS (seven planted bugs caught)"
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant disk-check-skipped 'check_free_disk
+create_volume "$src_volume"' 'create_volume "$src_volume"'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant disk-check-never-refuses '[ "$left_kib" -lt "$min_kib" ]' '[ 0 -gt 1 ]'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant disk-check-ignores-the-clone-size 'local left_kib=$((free_kib - clone_kib))' 'local left_kib=$((free_kib))'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant broken-df-guessed '|| die "$EX_SETUP" "could not read the free Docker disk"' '|| free_kib=999999999'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant copy-not-restored-between-patches '    restore_workspace
+  fi
+  apply_patch' '    :
+  fi
+  apply_patch'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant surviving-mutants-pass 'exit "$EX_SURVIVOR"' 'exit 0'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant measuring-containers-not-registered 'started_containers+=("$container_prefix-df" "$container_prefix-du")' ':'
+echo "mutate selftest: PASS (fourteen planted bugs in mutate.sh and four in mutate-reset.sh caught)"

@@ -21,8 +21,9 @@ const CARD_VERSION: u8 = 1;
 /// well under this; the bound only keeps a hostile card small.
 pub const MAX_NODE_ADDRESS_BYTES: usize = 512;
 
-/// Largest card accepted: a prekey bundle is 1814 bytes (`pigeon-crypto`), so
-/// 8 KiB leaves room for the address and for a larger bundle later.
+/// Largest card accepted: a prekey bundle is 1778 bytes, or 1815 bytes with a
+/// one-time prekey (`bundle_wire` v2 in `pigeon-crypto`), so 8 KiB leaves room
+/// for the address and for a larger bundle later.
 pub const MAX_CARD_BYTES: usize = 8 * 1024;
 
 /// Bytes before the node address: version, mailbox id, address length.

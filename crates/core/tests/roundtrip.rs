@@ -211,11 +211,23 @@ fn first_blob(seed: &[u8; 64], bob: &Recipient, plaintext: &[u8]) -> Vec<u8> {
         .unwrap()
 }
 
+/// PS-320: every new session draws its own random registration id, which
+/// libsignal writes as a varint, so a session-starting blob is 1 byte longer
+/// when the id is 128 or more (for example 2830 instead of 2829 bytes in the
+/// first bucket). 127 of the 16380 possible ids are below 128, so about 0.8% of
+/// sessions are the shorter one. The byte comes from the session, not from the
+/// message: two messages of one session never differ. The padding property is
+/// therefore checked inside one session, where the blobs differ only in the
+/// plaintext length.
 #[test]
 fn first_messages_of_different_lengths_in_one_bucket_have_the_same_stored_length() {
+    let alice = Account::from_seed_bytes(ALICE_SEED).unwrap();
     let bob = recipient(BOB_SEED);
-    let short = first_blob(ALICE_SEED, &bob, b"hi");
-    let long = first_blob(ALICE_SEED, &bob, &[b'x'; 900]);
+    let mut conversation = OutboundConversation::start(&alice, &bob.card, clock()).unwrap();
+
+    // Bob has not answered, so both blobs still start the session.
+    let short = conversation.seal(b"hi").unwrap();
+    let long = conversation.seal(&[b'x'; 900]).unwrap();
 
     assert_eq!(
         short.len(),

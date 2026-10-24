@@ -202,7 +202,9 @@ account's own seed (type `AccountKeys`, which only those two make), never with a
 other than the one the verifier pinned for the account is refused (ADR 0012 §2.8).
 
 **Version rule** (spec §3.1). A record whose version is equal to or lower than the one the verifier knows for that
-account and record kind is refused, whatever its signatures; `u64::MAX` has no successor.
+account and record kind is refused, whatever its signatures; `u64::MAX` has no successor. One exception, for
+`DeviceList` only: a list refused for its version still teaches its revocations (point 6 below for contacts, ADR 0014
+§2.4 for nodes). It stays refused as a record: the held version, ids and additions do not change.
 
 **Fields.**
 
@@ -270,6 +272,99 @@ id) limited an account to 127 device ids for its whole life. Now:
    every revocation of the received one and adds nothing (an addition it cannot hold is not trusted; a revocation is
    never lost). Tests `at_the_cap_adding_and_an_oversized_merge_are_refused_and_revoking_still_works`,
    `a_contact_at_the_cap_still_applies_every_revocation`.
+6. **Contacts learn the tombstones of a list below the one they hold** (amendment PS-323; the client side of ADR 0014
+   §2.4, amendments PS-318 and PS-343). Point 4 joins only a **newer** list, and the version rule refuses the others
+   before any signature. So a verifier loses a revocation that reaches it late: it holds v6 from an owner device that
+   never saw v4, then v4, which revokes key K, arrives; `verify` answers `NotNewer`, and K stays the active holder of
+   its id for that verifier (it keeps encrypting to K and accepting K's messages) until a merged v7 reaches it, which
+   may be never. The rule applies to every verifier that holds a list: a contact, and an owner device for its own
+   account.
+   1. **Which lists.** Every `DeviceList` the verifier receives, on any path: a fetch from any node, each answer of a
+      fetch that asks several nodes, a relay, a bridge. A version above the held one goes to `verify` (point 4); a
+      version equal to or below it (lower, equal and identical, or an equal-version fork) goes to the stale step. A
+      fetch that asks several nodes passes **every** answer on, the lower ones included; keeping only the highest
+      answer would drop the revocation (the client form of ADR 0014 O7).
+   2. **The stale step** is the node's rule of ADR 0014 §2.4 and the same code (`new_tombstones`, `with_tombstones`):
+      canonical decode, key forms and the account, with no signature; the format ratchet of ADR 0014 §2.9 (AG6,
+      PS-261), applied by the client to the signing-domain version it holds for the account (the client floor is the one
+      that counts for a reader): a list in a refused format teaches nothing; then the **new tombstones**: keys the list
+      revokes that the held list has as not revoked, and keys it revokes that the held list lacks, while the held list
+      has room under the 1 024-entry cap, in ascending key order. If there is none, nothing is learned and **no
+      signature is verified**: a replay, an identical copy of the held version or an already learned list costs a
+      decode and map lookups. Otherwise both signatures under the keys of "Which keys verify" above (`XEdDSA` first,
+      ML-DSA-65 only if it passed); a failure teaches nothing. The result is the held list with only those tombstones
+      applied: a held key is marked revoked and keeps its id, an unknown key is added as revoked under the list's id.
+      No listed key, no addition, no id and no version of the stale list is taken.
+   3. **A list that revives a key** (the `CONFLICT` list of ADR 0014 §2.4, amendment PS-343). A contact does not
+      refuse it: point 4 joins, so a newer v6 that lists K (revoked in the held v4) and revokes J leaves K and J
+      revoked, with v6's additions and version. The client keeps a `VerifiedDeviceList`, not the node's
+      `DeviceListJoin`: `DeviceListJoin::accept` refuses such a list and keeps its floor, which a node needs (it
+      serves the stored bytes, and its answer makes the publisher merge) and a contact does not (joining also gives it
+      v6's new devices). **Exception, finding LOW:** the cap fallback of point 5 (`DeviceSet::with_revocations_of`)
+      marks revoked only the keys the held list has, and drops a tombstone for a key it lacks even when it has room for
+      it. A later newer list that lists that key, with a union under the cap, would then make it active for the
+      contact although a verified list revoked it (reachable only near the 1 024 lifetime entries, with a fork). The
+      fallback applies the received list's tombstones by the rule of the stale step (2), so a revocation the contact
+      has room for is never dropped.
+   4. **Both orders** (v4 revokes K and lists J; v6 lists K, revokes J and never saw v4). v4 then v6: the join is v6
+      with K and J revoked. v6 then v4: the held list stays v6, K is learned from v4, K and J are revoked. The revoked
+      set is the same in both orders. The active set can differ only by the additions of the lower list, which the
+      stale step does not take (a delay for a new device, never a revival); the merged v7 (ADR 0014 F6) closes it.
+   5. **Sessions and messages of a key that becomes revoked.** In the same SQLCipher transaction that stores the
+      updated list, the client deletes every libsignal session record under that key's address
+      (`device_address(account, key)`, decision S2 below) and drops the outgoing copies queued for that device (they are
+      not sent to another device). From that commit nothing is encrypted to the key (a send goes only to the
+      `active_device` holders, and S2 makes a new holder of the id a new address), and a message from it is refused: a
+      message is accepted only from a device whose key is the active holder of its id in the held list (an unknown
+      address makes the client fetch the account's `DeviceList` first). The check uses the sender's address before
+      decryption when the address is known, otherwise right after, and a session that the message created is deleted
+      with it. So a `PreKeySignalMessage` that names the revoked address is refused too, although libsignal would
+      accept it (it checks only the identity key, which every device shares). This refusal binds an honest or locked
+      revoked device only: messages are not signed by the device key and every device shares the identity key, so a
+      revoked device whose identity key is in an attacker's hands can name another device's address; that limit is ADR
+      0014 §2.4 "What authorization does not give". A refused message is not shown or acknowledged. Messages accepted before the commit stay as they are: a `DeviceList` carries no revocation time, so
+      they cannot be judged after the fact. At start-up the client deletes the sessions of every key its stored lists
+      hold revoked, so a crash between learning and deleting leaves no usable session.
+   6. **What the user sees.** The safety number does not change (the identity key is the same), so sending is not
+      blocked and no verification warning appears. In the conversations with that contact, one system notice says that
+      one of their devices was removed and that its messages are no longer accepted. The notice is the same whether
+      the revocation came in a newer list or was learned from a stale one. The wording belongs to the UX card.
+   7. **Cost.** No signature work when nothing is new. A list with a new tombstone costs at most one dual
+      verification, once; after it is learned, every replay is nothing new. A forged tombstone costs one `XEdDSA`
+      verification, as a forged newer list does. Residual (LOW, as on the node): a node or relay that holds a genuine
+      stale list whose tombstone the client has not learned can corrupt its ML-DSA signature and make the client spend
+      one ML-DSA-65 verification per answer, bounded by the fetches the client itself makes.
+   8. **Timing.** A client refuses a key from the commit of the **first verified list that revokes it to reach that
+      client, whatever its version** (the client form of "refused throughout", ADR 0014 §2.4). No client can refuse a
+      key for a revocation it was never given; the merged list (ADR 0014 F6) and the reconciliation of ADR 0014 O7
+      bound how long that lasts.
+
+   **Code.** A stale step on `VerifiedDeviceList` next to `verify` (outcomes: nothing new, learned with the held list
+   at its version, not stale), sharing `new_tombstones` and `with_tombstones` with `DeviceListJoin::learn_from_stale`
+   so nodes and clients run one code; and the cap fallback of `verify` through the same rule (3). Follow-up card for
+   crypto-engineer. Tests (crypto, `crates/crypto/tests/contact_stale_lists.rs` through the public API, and the
+   proptest in `crates/crypto/tests/identity_records_merge.rs`):
+   `a_contact_that_holds_v6_learns_the_revocation_of_a_verified_v4`,
+   `a_contact_that_holds_v4_joins_v6_with_both_revocations`,
+   `both_arrival_orders_give_a_contact_the_same_revoked_keys`,
+   `a_stale_list_with_no_new_tombstone_teaches_a_contact_nothing_and_verifies_no_signature` (both signatures
+   corrupted; an identical copy of the held version),
+   `a_stale_list_with_a_new_tombstone_and_a_bad_signature_teaches_a_contact_nothing` (`XEdDSA` corrupted, ML-DSA
+   corrupted, another account's keys), `a_stale_list_gives_a_contact_no_addition_no_id_and_no_version`,
+   `an_equal_version_fork_that_revokes_a_key_is_learned_by_a_contact`,
+   `an_unknown_key_a_stale_list_revokes_never_becomes_active_for_a_contact`,
+   `a_contact_whose_join_would_pass_the_cap_keeps_an_unknown_key_tombstone_it_has_room_for`, the proptest
+   `no_key_a_received_list_revokes_is_active_for_a_contact_in_any_arrival_order` (with the node's `DeviceListJoin`
+   over the same lists as a differential: the same revoked set below the cap), and the planted-bug control
+   `planted_bug_a_contact_that_drops_lists_below_its_version_keeps_the_revoked_key_active` (`verify` alone, the
+   behaviour before this amendment, fails the first test). Tests (core, the card that holds contacts' lists and
+   sessions, F07): `learning_a_revocation_deletes_the_sessions_of_the_revoked_device`,
+   `a_message_from_a_revoked_device_is_refused_and_not_shown`,
+   `a_prekey_message_that_names_a_revoked_device_opens_no_session`,
+   `a_device_list_below_the_held_version_from_another_node_revokes_the_device`,
+   `every_answer_of_a_fetch_from_several_nodes_reaches_the_stale_step`,
+   `sessions_of_revoked_keys_are_deleted_at_start_up`,
+   `a_learned_revocation_shows_one_notice_and_keeps_the_safety_number`.
 
 Proptests (`crates/crypto/tests/identity_records_merge.rs`): `no_merge_revives_a_revoked_device`,
 `every_addition_that_no_input_revoked_survives`, `the_merge_is_commutative_associative_and_idempotent`,
@@ -387,3 +482,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-23 | PS-020 (decision A, producer) | S2: a device's libsignal address name includes a hash of its device key (`pigeon.device-address.v1`), so device-id reuse is safe by construction; `RemoteDevice` and the device-bound session constructors; the open block is closed |
 | 2026-10-23 | PS-020 (decision B, user) | Final image values: banner thumbnail 768x256 and 24 KiB (changed from 600x200 and 20 KiB), the others as proposed; no value pending |
 | 2026-10-23 | PS-020 (rework SL-R-PS020) | Contacts join device lists and never replace them (2.6 point 4); `MAX_DEVICE_ENTRIES` enforced, with revocations still publishable at the cap (point 5); non-canonical `XEdDSA` scalars `s >= L` refused; S2 confirmed by security-lead |
+| 2026-10-24 | PS-323 (decision, security-lead) | **Contacts learn the tombstones of a stale `DeviceList`** (2.6 point 6; the client side of ADR 0014 §2.4, amendments PS-318 and PS-343). `verify` refused a list at or below the held version before any signature, so a contact that held v6 lost the revocation of a verified v4 and kept K active. Every received list at or below the held version now goes through the node's stale step (same code, no signature when nothing is new, tombstones only); a reviving list is still joined, not refused; the cap fallback keeps unknown-key tombstones it has room for (finding LOW); sessions of a newly revoked key are deleted and its messages refused; the version rule of 2.6 names the exception. Code and tests: crypto-engineer follow-up card; core tests in the F07 card |

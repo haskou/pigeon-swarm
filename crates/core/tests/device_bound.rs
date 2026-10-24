@@ -23,11 +23,13 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     clock::Clock,
+    device::DeviceId,
     device_auth::DeviceAuthKey,
     device_bundle::VerifiedDeviceBundle,
     error::CryptoError,
     identity_records::{
-        device_list::{RemoteDevice, VerifiedDeviceList},
+        RecordSigner,
+        device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
     prekeys::PrivatePrekeys,
@@ -99,6 +101,32 @@ fn peer(seed: &[u8; 64], with_one_time_prekey: bool) -> Peer {
         one_time_prekey,
         private_prekeys: records.private_prekeys,
     }
+}
+
+/// The second device of the account behind `owner`, as a verifier reads it
+/// from a newer `DeviceList` that lists the first device and a new device with
+/// id 2 under a key of its own.
+fn second_device_of(owner: &Peer) -> RemoteDevice {
+    let identity = owner.account.identity().unwrap();
+    let identity_pq = owner.account.identity_pq().unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let networks = network_ids(&[b"public".to_vec()]).unwrap();
+    let doc_bytes = signer.identity_doc(FIRST_VERSION, networks).unwrap();
+    let doc =
+        VerifiedIdentityDoc::verify(&doc_bytes, &owner.account.account_id().unwrap(), None, None)
+            .unwrap();
+    let second_id = DeviceId::new(2).unwrap();
+    let mut devices = DeviceSet::new();
+    devices
+        .add(owner.remote.device_id(), *owner.remote.key())
+        .unwrap();
+    let second_key = DeviceAuthKey::generate().unwrap();
+    devices
+        .add(second_id, second_key.public_key().unwrap())
+        .unwrap();
+    let list_bytes = signer.device_list(FIRST_VERSION + 1, &devices).unwrap();
+    let list = VerifiedDeviceList::verify(&list_bytes, doc.keys(), None).unwrap();
+    list.active_device(second_id).unwrap()
 }
 
 fn start(sender: &Account, recipient: &Peer) -> OutboundConversation {
@@ -202,6 +230,29 @@ fn a_new_holder_of_a_device_id_does_not_reach_the_session_of_the_old_one() {
     assert_eq!(result.err(), Some(CoreError::NoPrekeysLeft));
 }
 
+/// Pins the current behaviour, not a wished-for one. The envelope names the
+/// sender account and device id but never the device key (ADR 0011 section 2.6,
+/// decision S2: the key only labels the receiver's session slot), so a first
+/// blob sealed under the old key opens with the `RemoteDevice` of the key that
+/// holds the id now. PS-441 decides whether that attribution is acceptable; if
+/// it decides to bind the device key, this test flips to `SenderMismatch`.
+#[test]
+fn a_first_blob_under_the_old_device_key_is_attributed_to_the_current_holder_of_the_device_id() {
+    let old_alice = peer(ALICE_SEED, false);
+    let new_alice = peer(ALICE_SEED, false);
+    assert_eq!(old_alice.remote.device_id(), new_alice.remote.device_id());
+    assert_ne!(old_alice.remote.key(), new_alice.remote.key());
+    let bob = peer(BOB_SEED, false);
+    let first_from_old = start(&old_alice.account, &bob).seal(b"old").unwrap();
+    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+
+    let opened = inbox
+        .open_from_device(&bob.account, &first_from_old, &new_alice.remote)
+        .unwrap();
+
+    assert_eq!(opened.as_slice(), b"old");
+}
+
 #[test]
 fn a_replayed_device_bound_blob_is_refused() {
     let alice = peer(ALICE_SEED, false);
@@ -214,7 +265,51 @@ fn a_replayed_device_bound_blob_is_refused() {
 
     let result = inbox.open_from_device(&bob.account, &first, &alice.remote);
 
-    assert!(result.is_err(), "a replay must not decrypt twice");
+    assert_eq!(
+        result.err(),
+        Some(CoreError::Crypto(CryptoError::DuplicateMessage))
+    );
+}
+
+#[test]
+fn a_blob_of_one_device_is_refused_for_another_device_id_of_the_same_account() {
+    let alice = peer(ALICE_SEED, false);
+    let alice_second_device = second_device_of(&alice);
+    assert_eq!(alice.remote.account_id(), alice_second_device.account_id());
+    assert_ne!(alice.remote.device_id(), alice_second_device.device_id());
+    let bob = peer(BOB_SEED, false);
+    let first = start(&alice.account, &bob)
+        .seal(b"from device one")
+        .unwrap();
+    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+
+    let result = inbox.open_from_device(&bob.account, &first, &alice_second_device);
+
+    assert_eq!(result.err(), Some(CoreError::SenderMismatch));
+    let opened = inbox
+        .open_from_device(&bob.account, &first, &alice.remote)
+        .unwrap();
+    assert_eq!(opened.as_slice(), b"from device one");
+}
+
+#[test]
+fn a_bundle_of_one_device_is_refused_for_another_device_id_of_the_same_account() {
+    let alice = peer(ALICE_SEED, false);
+    let bob = peer(BOB_SEED, false);
+    let bob_second_device = second_device_of(&bob);
+
+    let result = OutboundConversation::start_to_device(
+        &alice.account,
+        &bob_second_device,
+        &bob.bundle,
+        None,
+        clock(),
+    );
+
+    assert_eq!(
+        result.err(),
+        Some(CoreError::Crypto(CryptoError::InvalidBundle))
+    );
 }
 
 #[test]

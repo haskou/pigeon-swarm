@@ -3,7 +3,9 @@
 //! blob.
 
 use pigeon_core::{contact::ContactError, error::CoreError};
-use pigeon_crypto::error::{AlreadyDisplayed, ConfirmError, CryptoError};
+use pigeon_crypto::error::{
+    AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, RecordError,
+};
 use pigeon_net::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox::ErrorCode;
 use pigeon_store::error::StoreError;
@@ -58,6 +60,14 @@ pub enum SdkError {
     /// A cryptographic operation of the mailbox key failed.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
+    /// A signed record of a peer (`IdentityDoc`, `DeviceList`) was refused by
+    /// its verifier.
+    #[error(transparent)]
+    PeerRecord(#[from] RecordError),
+    /// The device bundle of a peer, or its one-time prekey, was refused by its
+    /// verifier, or the `DeviceList` does not list the device as active.
+    #[error(transparent)]
+    PeerBundle(#[from] DirectoryError),
     /// The profile could not give or take its records.
     #[error(transparent)]
     Store(#[from] StoreError),

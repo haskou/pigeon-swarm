@@ -8,6 +8,7 @@ use std::{
 };
 
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 
 use crate::{error::TransportError, port::DirectoryNode};
 
@@ -45,12 +46,16 @@ impl DirectoryNode for ScriptedNode {
 }
 
 /// A directory that accepts what it is given and serves its records back, and
-/// remembers every request in order. It checks nothing: the node's checks are
+/// remembers every request in order. `FetchBundle` hands out the bundle it was
+/// given and removes one one-time prekey of the published batch per call, as a
+/// node does (ADR 0014 section 2.7). It checks nothing: the node's checks are
 /// proven by the node and by the e2e flow F01.
 #[derive(Default)]
 pub(crate) struct MemoryDirectory {
     pub(crate) requests: Vec<DirectoryRequest>,
     records: HashMap<u8, Vec<u8>>,
+    bundle: Option<DeviceBundle>,
+    one_time_prekeys: VecDeque<OneTimePrekey>,
     /// Serve a different record than the one stored (a broken node).
     pub(crate) serve_altered_records: bool,
 }
@@ -96,14 +101,25 @@ impl MemoryDirectory {
                 },
                 None => DirectoryResponse::error(ErrorCode::NotFound),
             },
-            DirectoryRequest::PublishBundle(_) => DirectoryResponse::PublishBundle { version: 1 },
-            DirectoryRequest::PublishPrekeys(batch) => DirectoryResponse::PublishPrekeys {
-                stored: u32::try_from(batch.one_time_prekeys.len()).unwrap_or(u32::MAX),
-                rejected: 0,
-            },
-            DirectoryRequest::FetchBundle { .. } | DirectoryRequest::Unreadable(_) => {
-                DirectoryResponse::error(ErrorCode::Invalid)
+            DirectoryRequest::PublishBundle(bundle) => {
+                self.bundle = Some(*bundle);
+                DirectoryResponse::PublishBundle { version: 1 }
             }
+            DirectoryRequest::PublishPrekeys(batch) => {
+                self.one_time_prekeys.extend(batch.one_time_prekeys.iter());
+                DirectoryResponse::PublishPrekeys {
+                    stored: u32::try_from(batch.one_time_prekeys.len()).unwrap_or(u32::MAX),
+                    rejected: 0,
+                }
+            }
+            DirectoryRequest::FetchBundle { .. } => self.bundle.as_ref().map_or_else(
+                || DirectoryResponse::error(ErrorCode::NotFound),
+                |bundle| DirectoryResponse::FetchBundle {
+                    bundle: Box::new(bundle.clone()),
+                    one_time_prekey: self.one_time_prekeys.pop_front(),
+                },
+            ),
+            DirectoryRequest::Unreadable(_) => DirectoryResponse::error(ErrorCode::Invalid),
         }
     }
 }

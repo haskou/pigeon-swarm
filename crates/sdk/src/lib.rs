@@ -21,12 +21,14 @@
 //!   `/pigeon/directory/0` (ADR 0014), on the wire types of `pigeon-net`;
 //! - [`directory`]: typed calls of that protocol;
 //! - [`identity`]: create an identity, show its seed once, publish its records
-//!   and prekeys (flow F01).
+//!   and prekeys (flow F01);
+//! - [`peer`]: fetch the records and the bundle of a peer device and verify
+//!   them, the first step of a session with it.
 //!
 //! Module graph, without cycles: [`error`] ← [`port`] ← [`messenger`];
 //! [`mailbox_codec`] ← [`libp2p_node`] and [`directory_codec`] ←
 //! [`directory_node`] (which implement [`port`]) ← `transport`;
-//! [`port`] ← [`directory`] ← [`identity`].
+//! [`port`] ← [`directory`] ← {[`identity`], [`peer`]}.
 
 #![deny(missing_docs)]
 
@@ -40,6 +42,7 @@ pub mod libp2p_node;
 pub(crate) mod mailbox_auth;
 pub mod mailbox_codec;
 pub mod messenger;
+pub mod peer;
 pub mod port;
 pub mod profile;
 #[cfg(test)]
@@ -52,6 +55,7 @@ pub use identity::{
 };
 pub use libp2p_node::Libp2pConnector;
 pub use messenger::{Messenger, Receiver};
+pub use peer::{PeerPins, ResolvedPeer, resolve_peer};
 pub use pigeon_core::{account::Account, contact::ContactCard};
 pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
 pub use pigeon_crypto::registration_id::RegistrationId;

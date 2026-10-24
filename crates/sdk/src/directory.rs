@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Typed calls of `/pigeon/directory/0` over a [`DirectoryNode`] connection
 //! (ADR 0014 section 2.2): publish an identity record, a device bundle or a
-//! batch of one-time prekeys, and fetch a record.
+//! batch of one-time prekeys, fetch a record, and fetch a device bundle.
 //!
 //! A refusal of the node (`ErrorResponse`) becomes
 //! [`TransportError::DirectoryRefused`]; an answer of the wrong kind becomes
@@ -10,7 +10,7 @@
 //! and the node verifies them (ADR 0014 section 2.5).
 
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
-use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
+use pigeon_proto::directory::{DeviceBundle, OneTimePrekey, PrekeyBatch};
 
 use crate::{error::TransportError, port::DirectoryNode};
 
@@ -21,6 +21,18 @@ pub struct PrekeyReceipt {
     pub stored: u32,
     /// Keys of the batch that the node did not add.
     pub rejected: u32,
+}
+
+/// What `FetchBundle` gave: the stored bundle and, only if the node handed one
+/// out, a one-time prekey. Neither is verified here: `crate::peer` checks both
+/// against the signed records of the account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchedBundle {
+    /// The static part of the device bundle, as the node stored it.
+    pub bundle: DeviceBundle,
+    /// The one-time prekey the node handed out and removed from its pool, or
+    /// `None` (every reason for none looks the same, ADR 0014 section 2.11).
+    pub one_time_prekey: Option<OneTimePrekey>,
 }
 
 /// The directory of one node, reached through `N`.
@@ -107,6 +119,42 @@ impl<N: DirectoryNode> DirectoryClient<N> {
             .await?
         {
             DirectoryResponse::PublishBundle { version } => Ok(version),
+            _ => Err(TransportError::UnexpectedResponse),
+        }
+    }
+
+    /// Fetches the bundle of `device_id` of `account_id` and **consumes** one
+    /// of its one-time prekeys on the node (ADR 0014 sections 2.6 and 2.7): a
+    /// second call hands out another key, and a key that is fetched and not
+    /// used is lost. Call it only when a session with that device is about to
+    /// start, and not to look at a contact.
+    ///
+    /// The answer is unverified; use `crate::peer::resolve_peer`, which checks
+    /// the signed records first and fetches the bundle last, so a record that
+    /// fails costs no prekey.
+    ///
+    /// # Errors
+    /// [`TransportError`] when the request fails or the node refuses it (for
+    /// example `NotFound` or `Invalid`).
+    pub async fn fetch_bundle(
+        &mut self,
+        account_id: [u8; 32],
+        device_id: u8,
+    ) -> Result<FetchedBundle, TransportError> {
+        match self
+            .send(DirectoryRequest::FetchBundle {
+                account_id,
+                device_id,
+            })
+            .await?
+        {
+            DirectoryResponse::FetchBundle {
+                bundle,
+                one_time_prekey,
+            } => Ok(FetchedBundle {
+                bundle: *bundle,
+                one_time_prekey,
+            }),
             _ => Err(TransportError::UnexpectedResponse),
         }
     }
@@ -214,6 +262,93 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(record, vec![5, 6]);
+    }
+
+    fn stored_bundle() -> DeviceBundle {
+        use pigeon_proto::directory::{KyberPrekey, SignedPrekey};
+        let mut kyber_key = Box::new([0_u8; pigeon_proto::directory::limits::KYBER_PREKEY_BYTES]);
+        kyber_key[0] = 0x08;
+        DeviceBundle {
+            account_id: [3; 32],
+            device_id: 2,
+            version: 5,
+            registration_id: 9,
+            identity_public_key: [4; 33],
+            device_auth_public_key: [5; 33],
+            signed_prekey: SignedPrekey {
+                id: 1,
+                public_key: [6; 33],
+                signature: [7; 64],
+            },
+            kyber_prekey: KyberPrekey {
+                id: 2,
+                public_key: kyber_key,
+                signature: [8; 64],
+            },
+            signature: [9; 64],
+        }
+    }
+
+    #[tokio::test]
+    async fn a_fetched_bundle_is_returned_with_its_one_time_prekey_for_the_asked_device() {
+        let one_time = OneTimePrekey {
+            id: 11,
+            public_key: [2; 33],
+        };
+        let node = ScriptedNode::answering(vec![DirectoryResponse::FetchBundle {
+            bundle: Box::new(stored_bundle()),
+            one_time_prekey: Some(one_time),
+        }]);
+        let mut client = DirectoryClient::new(node);
+        let fetched = client.fetch_bundle([3; 32], 2).await.unwrap();
+        assert_eq!(fetched.bundle, stored_bundle());
+        assert_eq!(fetched.one_time_prekey, Some(one_time));
+        assert_eq!(
+            client.into_node().requests,
+            vec![DirectoryRequest::FetchBundle {
+                account_id: [3; 32],
+                device_id: 2,
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fetched_bundle_may_come_without_a_one_time_prekey() {
+        let node = ScriptedNode::answering(vec![DirectoryResponse::FetchBundle {
+            bundle: Box::new(stored_bundle()),
+            one_time_prekey: None,
+        }]);
+        let fetched = DirectoryClient::new(node)
+            .fetch_bundle([3; 32], 2)
+            .await
+            .unwrap();
+        assert_eq!(fetched.one_time_prekey, None);
+    }
+
+    #[tokio::test]
+    async fn a_missing_bundle_is_a_refusal_that_names_not_found() {
+        let node = ScriptedNode::answering(vec![DirectoryResponse::error(ErrorCode::NotFound)]);
+        let error = DirectoryClient::new(node)
+            .fetch_bundle([3; 32], 2)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            TransportError::DirectoryRefused {
+                code: ErrorCode::NotFound,
+                current: None
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_of_the_wrong_kind_to_a_bundle_request_is_unexpected() {
+        let node = ScriptedNode::answering(vec![DirectoryResponse::PublishBundle { version: 1 }]);
+        let error = DirectoryClient::new(node)
+            .fetch_bundle([3; 32], 2)
+            .await
+            .unwrap_err();
+        assert_eq!(error, TransportError::UnexpectedResponse);
     }
 
     #[tokio::test]

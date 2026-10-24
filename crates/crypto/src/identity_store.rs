@@ -24,9 +24,9 @@
 //! contacts is a later card).
 //!
 //! On the initiator side that address is built from the `AccountId` the caller
-//! passed to `Session::initiate` (the account it means to talk to), not from
+//! passed to `Session::initiate_with_registration_id` (the account it means to talk to), not from
 //! the bundle. A bundle of another identity, even an honest and correctly
-//! signed one, is therefore refused twice: `Session::initiate` compares the
+//! signed one, is therefore refused twice: `Session::initiate_with_registration_id` compares the
 //! bundle's identity with that `AccountId` before libsignal runs, and this
 //! store refuses the key again when libsignal saves it at that address.
 

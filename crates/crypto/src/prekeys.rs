@@ -268,7 +268,7 @@ impl PublicBundle {
 /// signed and Kyber prekeys and any number of one-time prekeys.
 ///
 /// The one-time, signed and Kyber private keys stay in wiped heap blocks
-/// ([`OneTimePrekeySecret`], [`SignedPrekeySecret`], [`KyberPrekeySecret`])
+/// (`OneTimePrekeySecret`, `SignedPrekeySecret`, `KyberPrekeySecret`)
 /// until [`crate::session::Session::accept`] builds the libsignal records from
 /// them. The records libsignal holds from then on are not wiped on drop
 /// (residual risks in ADR 0001 section 3; process hardening is the backstop).
@@ -293,7 +293,7 @@ impl PrivatePrekeys {
 
 /// The private halves of a batch of one-time prekeys
 /// (`crate::prekey_batch::generate_one_time_prekeys`). Each private key is held
-/// in a wiped heap block ([`OneTimePrekeySecret`]) until it is added to a
+/// in a wiped heap block (`OneTimePrekeySecret`) until it is added to a
 /// [`PrivatePrekeys`] and accepted; no `Debug`, `Clone` or `Serialize`.
 pub struct PrivateOneTimePrekeys(pub(crate) Vec<OneTimePrekeySecret>);
 

@@ -880,7 +880,7 @@ Negative / residual risks:
   Kyber private keys are kept in `OneTimePrekeySecret` and `SignedPrekeySecret` (each a
   `Secret<[u8; 32]>` heap block) and `KyberPrekeySecret` (a `Secret<[u8; 3169]>` block: the key-type byte
   and the 3168-byte ML-KEM-1024 secret key, as `kem::Key::serialize` writes it), all wiped on drop, from
-  `generate_one_time_prekeys` / `generate_static_prekeys` / `generate_prekeys` until `Session::accept`,
+  `generate_one_time_prekeys` / `generate_static_prekeys_with_registration_id` / `generate_prekeys_with_registration_id` until `Session::accept`,
   and are not written anywhere (the public key, id, creation time and signature kept beside them are not
   secret). Type-binding tests in `prekeys/secrets.rs` fail to compile if a holder goes back to a libsignal record.
   What is residual: (a) `KeyPair` and `PrivateKey` are `Copy`, `kem::KeyPair` holds its secret key in a

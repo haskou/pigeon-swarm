@@ -51,7 +51,7 @@ dev-dependency, so the guard has to forbid it explicitly.
    generic time source (`fn now(&self) -> SystemTime`, `Send + Sync`), not cryptography.
    `pigeon_platform::clock` defines the trait and the `SystemClock` adapter; `pigeon_crypto::clock`
    re-exports the trait (`pub use pigeon_platform::clock::Clock;`), so `pigeon_crypto::clock::Clock`
-   and every existing signature (`generate_prekeys`, `Session::initiate`, `Session::accept`) stay
+   and every existing signature (`generate_prekeys_with_registration_id`, `Session::initiate_with_registration_id`, `Session::accept`) stay
    valid and `crypto`'s private `epoch_millis` stays in `crypto`. `platform` never depends on
    `crypto`. What PS-115 has to do is listed in section 4.
 5. **`core` stays free of direct I/O** (§2.1): its direct edges are `crypto`, `proto` and, since section 7, the

@@ -27,7 +27,7 @@
 //! not hedged yet: a profile wraps its device key once (and again only when
 //! the key is replaced), under a root key that wraps two other values, so the
 //! collision odds of a random 96-bit nonce are negligible. ADR 0013 row 23
-//! (domain `pigeon.random.device-auth-key-nonce.v1`, ADR 0001 [A17]) fixes the
+//! (domain `pigeon.random.device-auth-key-nonce.v1`, ADR 0001 `[A17]`) fixes the
 //! hedged nonce that PS-238 adds.
 
 use subtle::ConstantTimeEq as _;

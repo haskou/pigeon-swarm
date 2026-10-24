@@ -527,7 +527,7 @@ once, to one sender**. Five rules follow.
    device's own retry after a timeout cannot put a consumed key back; any other request at or below the floor is
    `STALE`. Ids already in the pool are not added twice.
 4. **Random ids (requirement for PS-022 and the device code).** A device draws every one-time prekey id at random from
-   the 24-bit range with the OS generator, as `generate_prekeys` does (`MAX_PREKEY_ID`), and never reuses an id it
+   the 24-bit range with the OS generator, as `generate_prekeys_with_registration_id` does (`MAX_PREKEY_ID`), and never reuses an id it
    still holds or has served. Sequential ids would show a node how many keys the device has made and used, and let an
    id come back after it was served. The node ignores an id already in the pool (counted in `rejected`).
 5. **A pool cap.** At most `max_one_time_prekeys_per_device` (2.7) per device. Keys that do not fit are not stored and
@@ -831,7 +831,7 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   ceiling; the user accepted this.
 - `crates/crypto` needs a small API for the node and the client: build and verify the `DeviceBundle` and the batch
   messages with the device auth key; assemble a `PublicBundle` from a static part and an optional one-time prekey (the
-  current `bundle_wire` layout requires one, and `generate_prekeys` makes one); the join of `DeviceList`s as persistent
+  current `bundle_wire` layout requires one, and `generate_prekeys_with_registration_id` makes one); the join of `DeviceList`s as persistent
   state (follow-ups F1, F2).
 
 ## 4. Alternatives rejected

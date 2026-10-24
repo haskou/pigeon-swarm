@@ -118,7 +118,7 @@ the fixed prefix of the message it signs:
 | Sealed sender server and sender certificates (`sealed_sender.rs`) | server keys, not identity | protobuf bytes (covered by (c)) |
 
 For the two prekeys, libsignal defines the message (the serialized key) but Pigeon makes the call: the real signer is
-`generate_prekeys` in `crates/crypto/src/prekeys.rs`, which signs `signed_pair.public_key.serialize()` and
+`generate_prekeys_with_registration_id` in `crates/crypto/src/prekeys.rs`, which signs `signed_pair.public_key.serialize()` and
 `kyber_pair.public_key.serialize()` with the identity key. The libsignal calls in `session_management.rs` are
 `cfg(test)`; `KyberPreKeyRecord::generate` (`state/kyber_prekey.rs`) signs the same message and Pigeon does not call
 it. Every Pigeon domain starts with `p` (`0x70`), none of these prefixes. The test checks all of them, not only the
@@ -395,8 +395,8 @@ leaves addresses out of the message MAC (`SignalMessage::serialize_addresses`, `
 address only selects the session, and nothing on the wire changes.
 
 The peer of a device-bound session is a `RemoteDevice`, which only `VerifiedDeviceList::active_device` makes (the
-active holder of an id in a verified list): `Session::initiate_to_device` and `Session::accept_from_device`. The
-earlier constructors `Session::initiate` and `Session::accept` keep the account-only name for callers without a device
+active holder of an id in a verified list): `Session::initiate_to_device_with_registration_id` and `Session::accept_from_device`. The
+earlier constructors `Session::initiate_with_registration_id` and `Session::accept` keep the account-only name for callers without a device
 list (`pigeon-core`'s skeleton flow); they must not be used where ids are reused, and moving `pigeon-core` over is a
 follow-up card outside PS-020's paths. Tests (`crates/crypto/src/session/tests.rs`):
 `a_session_with_the_revoked_holder_of_an_id_is_never_used_for_the_new_holder`, with the negative control

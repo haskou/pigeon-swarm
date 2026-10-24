@@ -14,7 +14,7 @@
 //!   be found for the new one: id reuse is safe by construction.
 //! - [`protocol_address`]: the name is `hex(AccountId)` only. Kept for the
 //!   sessions opened without a `DeviceList` (the walking-skeleton constructors
-//!   `Session::initiate` and `Session::accept`); it must not be used where
+//!   `Session::initiate_with_registration_id` and `Session::accept`); it must not be used where
 //!   device ids are reused.
 //!
 //! The names are not libsignal service ids, so libsignal leaves the addresses

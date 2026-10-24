@@ -119,3 +119,98 @@ impl DeviceState {
         &self.auth_key
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs::OpenOptions;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    use pigeon_crypto::kdf::UnlockBudget;
+    use pigeon_crypto::local_protection::database_key::{create_database_key, open_database_key};
+    use pigeon_crypto::local_protection::{
+        MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
+    };
+    use pigeon_crypto::password::Password;
+    use pigeon_platform::memory::{MemInfo, MemoryProbe};
+
+    use super::*;
+
+    struct UnknownMemory;
+
+    impl MemoryProbe for UnknownMemory {
+        fn read(&self) -> Option<MemInfo> {
+            None
+        }
+    }
+
+    struct CountingClock(AtomicU64);
+
+    impl MonotonicClock for CountingClock {
+        fn now(&self) -> Duration {
+            Duration::from_millis(self.0.fetch_add(1, Ordering::SeqCst))
+        }
+    }
+
+    /// A real Argon2id root key (256 MiB), serialized across test processes
+    /// with the lock file `pigeon-crypto`'s tests use (handbook "Toolchain").
+    fn real_root_key() -> RootKey {
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
+            .expect("lock file");
+        lock.lock().expect("lock");
+        let password = Password::for_set("device state unit test password").expect("password");
+        let (memory, clock, gate) = (
+            UnknownMemory,
+            CountingClock(AtomicU64::new(0)),
+            UpgradeGate::new(),
+        );
+        let environment = UnlockEnvironment {
+            password_rule: PasswordRule::Optional,
+            memory: &memory,
+            clock: &clock,
+            budget: UnlockBudget::DEFAULT,
+            upgrade_gate: &gate,
+        };
+        create_password_only(&password, &environment)
+            .expect("root key")
+            .0
+    }
+
+    /// The lost-insert branch of `create`: another handle inserted the record
+    /// after this caller found none. `create` must return the stored state
+    /// and leave the record untouched, never the state it drew itself. The
+    /// public tests cannot reach this branch, because their first `load`
+    /// already finds the record (PS-389, PS-403).
+    #[test]
+    fn create_returns_the_stored_state_when_another_handle_inserted_first() {
+        let root_key = real_root_key();
+        let (database_key, wrapped) = create_database_key(&root_key).expect("database key");
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("profile.db");
+        let first = Database::create(&path, &database_key).expect("create database");
+        let second = Database::open(
+            &path,
+            &open_database_key(&root_key, &wrapped).expect("open database key"),
+        )
+        .expect("second handle");
+
+        let winner = DeviceState::create(&first, &root_key).expect("winner");
+        let stored_before = second.get(RECORD_NAME).expect("get").expect("record");
+
+        // The loser skipped `load` (it saw no record) and goes straight to
+        // `create`, which draws a fresh id and key and loses the insert.
+        let loser = DeviceState::create(&second, &root_key).expect("loser");
+
+        assert_eq!(loser.registration_id(), winner.registration_id());
+        assert_eq!(
+            loser.auth_key().public_key().expect("public key"),
+            winner.auth_key().public_key().expect("public key")
+        );
+        let stored_after = first.get(RECORD_NAME).expect("get").expect("record");
+        assert_eq!(*stored_after, *stored_before, "record not rewritten");
+    }
+}

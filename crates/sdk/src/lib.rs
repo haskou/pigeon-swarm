@@ -6,6 +6,8 @@
 //! the inbox. The domain rules live in `pigeon-core`; this crate adds the
 //! network:
 //!
+//! - [`contacts`]: a contact with the signed records the profile last accepted,
+//!   verified again on load and handed to [`peer`] as its pins (PS-446);
 //! - [`device`]: the account of a device, opened with the `registration_id` that
 //!   its `DeviceState` keeps (spec §3.2);
 //! - `mailbox_auth`: the one device authentication key that registers and reads
@@ -32,6 +34,7 @@
 
 #![deny(missing_docs)]
 
+pub mod contacts;
 pub mod device;
 pub mod directory;
 pub mod directory_codec;
@@ -49,13 +52,14 @@ pub mod profile;
 mod scripted;
 pub(crate) mod transport;
 
+pub use contacts::StoredContact;
 pub use identity::{
     Confirmation, ConfirmedIdentity, DeviceIdentity, PendingIdentity, PublishRequest, Published,
     begin_identity,
 };
 pub use libp2p_node::Libp2pConnector;
 pub use messenger::{Messenger, Receiver};
-pub use peer::{PeerPins, ResolvedPeer, resolve_peer};
+pub use peer::{HeldDeviceList, HeldIdentityDoc, PeerPins, ResolvedPeer, resolve_peer};
 pub use pigeon_core::{account::Account, contact::ContactCard};
 pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
 pub use pigeon_crypto::registration_id::RegistrationId;

@@ -141,6 +141,31 @@ impl Database {
         Ok(inserted == 1)
     }
 
+    /// Replaces the value under `name` by `value` only if the stored value is
+    /// still exactly `expected`: a compare-and-swap. Returns `true` when this
+    /// call replaced it and `false` when the name is missing or holds another
+    /// value (which is left untouched).
+    ///
+    /// One statement, so the comparison and the write are atomic across
+    /// handles and processes on the same file: of two callers that both read
+    /// `expected`, exactly one gets `true`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`].
+    pub fn replace_if(
+        &self,
+        name: &str,
+        expected: &[u8],
+        value: &[u8],
+    ) -> Result<bool, StoreError> {
+        let replaced = self.connection.execute(
+            "UPDATE records SET value = ?3 WHERE name = ?1 AND value = ?2",
+            (name, expected, value),
+        )?;
+        Ok(replaced == 1)
+    }
+
     /// The value under `name`, in a zeroizing buffer (records may be secrets).
     ///
     /// # Errors

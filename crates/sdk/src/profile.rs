@@ -359,5 +359,6 @@ impl MonotonicClock for ProcessClock {
 
 mod claims;
 mod held_prekeys;
+mod stored_contacts;
 #[cfg(test)]
 mod tests;

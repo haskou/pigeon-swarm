@@ -82,6 +82,24 @@ pub enum StoreError {
     /// evicted and nothing is published.
     #[error("the device would hold more one-time prekeys than the cap allows")]
     HeldPrekeysOverCap,
+    /// A stored contact record is not exactly what the store writes (format,
+    /// lengths, trailing bytes), or a signed record handed to it is empty or
+    /// over the cap (PS-446). Nothing is rewritten over a stored one.
+    #[error("the contact record is malformed")]
+    ContactMalformed,
+    /// A contact was offered whose versions go below the stored ones, or whose
+    /// record differs from the stored one at an equal version (PS-446).
+    #[error("the contact record is not newer than the stored one")]
+    ContactNotNewer,
+    /// A contact was offered pinned to another identity key than the stored
+    /// one (PS-446).
+    #[error("the contact is pinned to another identity key")]
+    ContactPinChanged,
+    /// The stored contact is no longer the one the caller read: another handle
+    /// or process wrote it in between. Nothing was written; read it again and
+    /// decide again (PS-446).
+    #[error("the stored contact changed since it was read")]
+    ContactChanged,
     /// A wrap or key failed in the crypto facade.
     #[error(transparent)]
     Protection(#[from] LocalProtectionError),

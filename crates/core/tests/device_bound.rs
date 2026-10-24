@@ -35,7 +35,7 @@ use pigeon_crypto::{
     },
     prekeys::PrivatePrekeys,
     registration_id::RegistrationId,
-    session::Session,
+    session::{Session, first_message_one_time_prekey_id},
 };
 use pigeon_proto::directory::OneTimePrekey;
 
@@ -54,6 +54,13 @@ impl Clock for TestClock {
 
 fn clock() -> Arc<dyn Clock> {
     Arc::new(TestClock)
+}
+
+/// The one-time prekey id a blob claims on the wire, read before any open.
+/// The id is not authenticated (PS-433 R1): tests use it to name the prekey a
+/// first message was built for, never as proof of what an open spent.
+fn claimed_prekey_id(blob: &[u8]) -> Option<u32> {
+    first_message_one_time_prekey_id(&Envelope::decode(blob).unwrap().ciphertext).unwrap()
 }
 
 /// One device with its published records as a verifier reads them.
@@ -455,7 +462,7 @@ fn a_replayed_first_message_whose_one_time_prekey_is_spent_is_refused_without_a_
     let alice = peer(ALICE_SEED, false);
     let bob = peer(BOB_SEED, true);
     let first = start(&alice.account, &bob).seal(b"once").unwrap();
-    let spent = Inbox::first_message_prekey_id(&first).unwrap().unwrap();
+    let spent = claimed_prekey_id(&first).unwrap();
     let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
     // The prekey was spent before this inbox existed (PS-433 removed it from
     // the profile record and resealed): the first message finds nothing.
@@ -476,11 +483,11 @@ fn the_held_set_keeps_the_spent_prekey_after_an_open_until_the_caller_removes_it
     let alice = peer(ALICE_SEED, false);
     let bob = peer(BOB_SEED, true);
     let first = start(&alice.account, &bob).seal(b"once").unwrap();
-    let spent = Inbox::first_message_prekey_id(&first).unwrap().unwrap();
     let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
-    inbox
+    let opened = inbox
         .open_from_device(&bob.account, &first, &alice.remote)
         .unwrap();
+    let spent = opened.spent_one_time_prekey.unwrap();
     assert!(inbox.held_prekeys().one_time_prekey_ids().contains(&spent));
 
     assert!(inbox.remove_spent_one_time_prekey(spent));

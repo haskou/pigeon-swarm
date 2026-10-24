@@ -14,7 +14,7 @@ use std::{
 
 use pigeon_core::{
     account::Account,
-    envelope::Envelope,
+    envelope::{Envelope, EnvelopeError},
     error::CoreError,
     inbox::Inbox,
     outbound::OutboundConversation,
@@ -31,7 +31,7 @@ use pigeon_crypto::{
     },
     prekeys::{PrivatePrekeys, generate_prekeys_with_registration_id},
     registration_id::RegistrationId,
-    session::Session,
+    session::{Session, first_message_one_time_prekey_id},
 };
 use pigeon_proto::directory::OneTimePrekey;
 
@@ -50,6 +50,13 @@ impl Clock for TestClock {
 
 fn clock() -> Arc<dyn Clock> {
     Arc::new(TestClock)
+}
+
+/// The one-time prekey id a blob claims on the wire, read before any open.
+/// The id is not authenticated (PS-433 R1): tests use it to name the prekey a
+/// first message was built for, never as proof of what an open spent.
+fn claimed_prekey_id(blob: &[u8]) -> Option<u32> {
+    first_message_one_time_prekey_id(&Envelope::decode(blob).unwrap().ciphertext).unwrap()
 }
 
 /// One device with its published records as a verifier reads them.
@@ -135,7 +142,7 @@ fn a_first_message_names_the_one_time_prekey_it_spends() {
     let handed_out = bob.one_time_prekey.unwrap().id;
     let first = start(&alice.account, &bob).seal(b"first").unwrap();
 
-    let id = Inbox::first_message_prekey_id(&first).unwrap();
+    let id = claimed_prekey_id(&first);
 
     assert_eq!(id, Some(handed_out));
 }
@@ -146,24 +153,9 @@ fn a_first_message_without_a_one_time_prekey_names_none() {
     let bob = peer(BOB_SEED, false);
     let first = start(&alice.account, &bob).seal(b"first").unwrap();
 
-    let id = Inbox::first_message_prekey_id(&first).unwrap();
+    let id = claimed_prekey_id(&first);
 
     assert_eq!(id, None);
-}
-
-#[test]
-fn reading_the_prekey_id_does_not_stop_the_message_from_opening() {
-    let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, true);
-    let first = start(&alice.account, &bob).seal(b"still opens").unwrap();
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
-    Inbox::first_message_prekey_id(&first).unwrap();
-
-    let opened = inbox
-        .open_from_device(&bob.account, &first, &alice.remote)
-        .unwrap();
-
-    assert_eq!(opened.plaintext.as_slice(), b"still opens");
 }
 
 /// A blob that carries a ratchet message: Alice starts a session with Bob,
@@ -212,19 +204,18 @@ fn ratchet_blob() -> Vec<u8> {
 fn a_message_after_the_first_names_no_prekey_and_is_refused() {
     let blob = ratchet_blob();
 
-    let result = Inbox::first_message_prekey_id(&blob);
+    let ciphertext = Envelope::decode(&blob).unwrap().ciphertext;
 
-    assert_eq!(
-        result.err(),
-        Some(CoreError::Crypto(CryptoError::MalformedMessage))
-    );
+    let result = first_message_one_time_prekey_id(&ciphertext);
+
+    assert_eq!(result.err(), Some(CryptoError::MalformedMessage));
 }
 
 #[test]
-fn a_blob_that_is_not_an_envelope_names_no_prekey() {
+fn envelope_decode_refuses_a_truncated_blob() {
     assert!(matches!(
-        Inbox::first_message_prekey_id(b"not a blob"),
-        Err(CoreError::Envelope(_))
+        Envelope::decode(b"not a blob"),
+        Err(EnvelopeError::Truncated)
     ));
 }
 
@@ -310,7 +301,7 @@ fn open_refuses_a_first_message_whose_one_time_prekey_was_spent_earlier() {
     let alice = peer(ALICE_SEED, false);
     let bob = peer(BOB_SEED, true);
     let first = start(&alice.account, &bob).seal(b"once").unwrap();
-    let spent = Inbox::first_message_prekey_id(&first).unwrap().unwrap();
+    let spent = claimed_prekey_id(&first).unwrap();
     let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
     assert!(inbox.remove_spent_one_time_prekey(spent));
 
@@ -359,7 +350,7 @@ fn second_message_naming_the_prekey(alice: &Peer, bob: &Peer) -> (Vec<u8>, Vec<u
     let first = conversation.seal(b"first").unwrap();
     let second = conversation.seal(b"second").unwrap();
     assert_eq!(
-        Inbox::first_message_prekey_id(&second).unwrap(),
+        claimed_prekey_id(&second),
         bob.one_time_prekey.map(|prekey| prekey.id),
         "message 2 carries the first-message wrapper"
     );
@@ -496,7 +487,7 @@ fn open_reports_no_prekey_for_message_2_whose_wrapper_id_was_rewritten() {
     let other_held = bob.one_time_prekey_ids[1];
     let rewritten = rewrite_envelope_prekey_id(&second, other_held);
     assert_eq!(
-        Inbox::first_message_prekey_id(&rewritten).unwrap(),
+        claimed_prekey_id(&rewritten),
         Some(other_held),
         "the rewrite names a prekey the device really holds"
     );
@@ -532,7 +523,7 @@ fn fresh_first_message_with_rewritten_id() -> (Peer, Peer, Vec<u8>, Vec<u8>) {
     let other_held = bob.one_time_prekey_ids[1];
     let rewritten = rewrite_envelope_prekey_id(&first, other_held);
     assert_eq!(
-        Inbox::first_message_prekey_id(&rewritten).unwrap(),
+        claimed_prekey_id(&rewritten),
         Some(other_held),
         "the rewrite names a prekey the device really holds"
     );

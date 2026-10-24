@@ -22,7 +22,9 @@ use pigeon_core::{
     outbound::OutboundConversation,
     padding::{BUCKET_BYTES, MAX_PAYLOAD_BYTES},
 };
-use pigeon_crypto::{clock::Clock, registration_id::RegistrationId};
+use pigeon_crypto::{
+    clock::Clock, registration_id::RegistrationId, session::first_message_one_time_prekey_id,
+};
 use pigeon_proto::mailbox::MailboxId;
 
 const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -39,6 +41,13 @@ impl Clock for TestClock {
 
 fn clock() -> Arc<dyn Clock> {
     Arc::new(TestClock)
+}
+
+/// The one-time prekey id a blob claims on the wire, read before any open.
+/// The id is not authenticated (PS-433 R1): tests use it to name the prekey a
+/// first message was built for, never as proof of what an open spent.
+fn claimed_prekey_id(blob: &[u8]) -> Option<u32> {
+    first_message_one_time_prekey_id(&Envelope::decode(blob).unwrap().ciphertext).unwrap()
 }
 
 struct Recipient {
@@ -198,7 +207,7 @@ fn two_first_messages_naming_one_prekey(bob: &Recipient) -> (Vec<u8>, Vec<u8>, u
         .unwrap()
         .seal(b"mallory")
         .unwrap();
-    let spent = Inbox::first_message_prekey_id(&first).unwrap().unwrap();
+    let spent = claimed_prekey_id(&first).unwrap();
     (first, second, spent)
 }
 

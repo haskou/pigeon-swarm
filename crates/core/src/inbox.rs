@@ -169,32 +169,6 @@ impl Inbox {
         })
     }
 
-    /// Reads the one-time prekey id a first message names, without decrypting
-    /// it. `Some(id)` when the sender spent a one-time prekey, `None` when the
-    /// first message was sent without one.
-    ///
-    /// To learn which prekey an open really spent, use
-    /// [`OpenOutcome::spent_one_time_prekey`] instead.
-    ///
-    /// The envelope is decoded as in [`Inbox::peek_sender`].
-    ///
-    /// The id is an unauthenticated claim until the open succeeds: anyone who
-    /// can write to the mailbox can put any id in a blob. A caller must remove
-    /// the prekey with that id only when [`Inbox::open_from_device`] reports it
-    /// in [`OpenOutcome::spent_one_time_prekey`] (a fresh accept that
-    /// succeeded), never on the claim alone, or a forged blob would burn a
-    /// prekey that a real sender still needs (PS-433 R1).
-    ///
-    /// # Errors
-    /// [`CoreError::Envelope`] when the blob is not a valid envelope;
-    /// [`CoreError::Crypto`] (`MalformedMessage`) when the ciphertext does not
-    /// parse or is not a first message, and `MessageTooLarge` past the
-    /// ciphertext limit.
-    pub fn first_message_prekey_id(blob: &[u8]) -> Result<Option<u32>, CoreError> {
-        let envelope = Envelope::decode(blob)?;
-        Ok(first_message_one_time_prekey_id(&envelope.ciphertext)?)
-    }
-
     /// Opens one mailbox blob from `sender`, a device taken from the sender's
     /// verified `DeviceList` (decision S2). The session is bound to that
     /// device's key; the first message completes the key agreement with the

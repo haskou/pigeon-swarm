@@ -34,6 +34,8 @@ fn blocked_on_stdin() -> Child {
     command
         .args([
             "receive",
+            "--profile",
+            "/nonexistent/profile.db",
             "--node",
             NODE_ADDRESS,
             "--card-out",
@@ -119,8 +121,11 @@ fn a_running_cli_has_core_dumps_disabled() {
 
 #[test]
 fn a_seed_that_is_not_canonical_stops_the_command_without_echoing_it() {
+    let directory = tempfile::tempdir().unwrap();
     let mut child = cli()
-        .args(["send", "--node", NODE_ADDRESS, "--to", "/nonexistent/card"])
+        .args(["send", "--profile"])
+        .arg(directory.path().join("profile.db"))
+        .args(["--node", NODE_ADDRESS, "--to", "/nonexistent/card"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -130,7 +135,7 @@ fn a_seed_that_is_not_canonical_stops_the_command_without_echoing_it() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"NOT-A-SEED-MARKER\nthe message\n")
+        .write_all(b"a password\nNOT-A-SEED-MARKER\nthe message\n")
         .unwrap();
 
     let output = child.wait_with_output().unwrap();
@@ -140,12 +145,41 @@ fn a_seed_that_is_not_canonical_stops_the_command_without_echoing_it() {
     assert!(stderr.contains("seed"), "{stderr}");
     assert!(!stderr.contains("NOT-A-SEED-MARKER"), "{stderr}");
     assert!(!stderr.contains("the message"), "{stderr}");
+    assert_eq!(
+        fs::read_dir(directory.path()).unwrap().count(),
+        0,
+        "a bad seed creates no profile"
+    );
+}
+
+#[test]
+fn standard_input_without_a_password_line_stops_the_command() {
+    let mut child = cli()
+        .args(["send", "--profile", "/nonexistent/profile.db"])
+        .args(["--node", NODE_ADDRESS, "--to", "/nonexistent/card"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("cannot start pigeon-cli");
+    drop(child.stdin.take());
+
+    let output = child.wait_with_output().unwrap();
+
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("password line"));
 }
 
 #[test]
 fn standard_input_without_a_seed_line_stops_the_command() {
+    let directory = tempfile::tempdir().unwrap();
+    let password_file = directory.path().join("password");
+    fs::write(&password_file, b"a password\n").unwrap();
     let mut child = cli()
-        .args(["send", "--node", NODE_ADDRESS, "--to", "/nonexistent/card"])
+        .args(["send", "--profile", "/nonexistent/profile.db"])
+        .arg("--password-file")
+        .arg(&password_file)
+        .args(["--node", NODE_ADDRESS, "--to", "/nonexistent/card"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

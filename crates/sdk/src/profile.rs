@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The profile of a device on disk: a `SQLCipher` database and the key file
+//! next to it, opened with the local password (spec §3.3, ADR 0002, ADR 0008).
+//!
+//! [`Profile::open_or_create`] runs the whole chain:
+//!
+//! 1. no `<db>.rootkey` yet: a new root key is made under the password and
+//!    hedged with the account's seed (ADR 0013 row 3,
+//!    `create_password_only_with_seed`), the database key is made and wrapped
+//!    under it, the key file is written, and only then the database file is
+//!    created (a database without its key file could never be opened again);
+//! 2. a key file exists: the root key is unlocked with the password (Argon2id,
+//!    ADR 0002), the parameters are raised and the key file rewritten when the
+//!    machine allows it (ADR 0002 section 2.5), and the database is opened with
+//!    the database key that the root key opens;
+//! 3. the [`DeviceState`] is read from the database, or drawn and written on the
+//!    first use (spec §3.2): the registration id and the device authentication
+//!    key the [`Messenger`](crate::Messenger) registers mailboxes with.
+//!
+//! The password arrives as bytes and goes straight into the zeroizing
+//! `Password` type; this module never copies, logs or stores it. A wrong
+//! password and an edited key file are one error on purpose (ADR 0002).
+
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use pigeon_crypto::{
+    error::{LocalProtectionError, PasswordError, SeedError},
+    kdf::{RamPolicy, UnlockBudget},
+    local_protection::{
+        MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate,
+        create_password_only_with_seed,
+        database_key::{DatabaseKey, create_database_key, open_database_key},
+        unlock_password_only,
+    },
+    password::Password,
+    seed::Seed,
+};
+use pigeon_platform::memory::SystemMemoryProbe;
+use pigeon_store::{
+    database::Database,
+    device_state::DeviceState,
+    error::StoreError,
+    key_files::{KeyFile, KeyFiles, PlatformFiles},
+};
+
+/// Why a profile could not be opened or created. No variant carries the
+/// password, the seed or a key.
+#[derive(Debug, thiserror::Error)]
+pub enum ProfileError {
+    /// The password bytes are not UTF-8 text.
+    #[error("the password is not valid UTF-8 text")]
+    PasswordEncoding,
+    /// The password cannot be used (empty, too long, or, for a new profile, a
+    /// code point that is not assigned).
+    #[error(transparent)]
+    Password(#[from] PasswordError),
+    /// The seed is not canonical.
+    #[error(transparent)]
+    Seed(#[from] SeedError),
+    /// The key wraps refused: a wrong password, or an edited key file.
+    #[error(transparent)]
+    Protection(#[from] LocalProtectionError),
+    /// The key file or the database could not be used.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// A device's profile, open: what the device keeps between runs.
+///
+/// Holds a secret (the device authentication key), so it has no `Debug`,
+/// `Clone` or `Serialize`.
+pub struct Profile {
+    device: Arc<DeviceState>,
+}
+
+impl Profile {
+    /// Opens the profile whose database is the file `database_path`, or creates
+    /// it when it has no key file yet (see the module documentation).
+    ///
+    /// `password` is the typed text as bytes (UTF-8). A new profile applies the
+    /// set-time checks of ADR 0002 section 2.2 to it; an existing one only
+    /// derives from it. `seed_bytes` (64 characters of `[0-9a-z]`) hedges the
+    /// root key of a new profile; an existing profile does not read it.
+    ///
+    /// Argon2id runs for about a second and uses 256 MiB or more, so call this
+    /// before the async runtime is busy, or on a blocking thread.
+    ///
+    /// # Errors
+    /// [`ProfileError::Protection`] with `WrongPasswordOrFactor` for a wrong
+    /// password; [`ProfileError::Password`] and [`ProfileError::PasswordEncoding`]
+    /// for a password that cannot be used; [`ProfileError::Seed`] for a seed
+    /// that is not canonical; [`ProfileError::Store`] for a missing or damaged
+    /// database or key file, or a database file without a key file.
+    pub fn open_or_create(
+        database_path: &Path,
+        password: &[u8],
+        seed_bytes: &[u8],
+    ) -> Result<Self, ProfileError> {
+        let seed = Seed::from_provisioning(seed_bytes)?;
+        let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
+        let files = KeyFiles::new(database_path, &PlatformFiles)?;
+        let environment = Environment::new();
+        let (root_key, database) = match files.read_for_unlock() {
+            Ok((key_file, _locator)) => {
+                unlock(&files, &key_file, typed, database_path, &environment)?
+            }
+            Err(StoreError::NoProfile) => {
+                create(&files, typed, &seed, database_path, &environment)?
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let device = DeviceState::load_or_create(&database, &root_key)?;
+        Ok(Self {
+            device: Arc::new(device),
+        })
+    }
+
+    /// The state of this device: its registration id and authentication key.
+    #[must_use]
+    pub const fn device(&self) -> &Arc<DeviceState> {
+        &self.device
+    }
+}
+
+/// Opens an existing profile: unlock, store a raised wrap, open the database.
+fn unlock(
+    files: &KeyFiles<'_>,
+    key_file: &KeyFile,
+    typed: &str,
+    database_path: &Path,
+    environment: &Environment,
+) -> Result<(RootKey, Database), ProfileError> {
+    let password = Password::for_unlock(typed)?;
+    let unlocked = environment.with(|unlock_environment| {
+        unlock_password_only(
+            &key_file.root_key,
+            &password,
+            RamPolicy::Checked,
+            unlock_environment,
+        )
+    })?;
+    let (root_key, raised) = unlocked.into_parts();
+    if let Some(raised) = raised {
+        // The old wrap still opens, so a failed write loses nothing (ADR 0002
+        // section 2.5): the raise is tried again at the next start.
+        if let Err(error) = files.replace_root_key(&raised) {
+            tracing::warn!(%error, "the raised key parameters could not be stored");
+        }
+    }
+    let database_key: DatabaseKey = open_database_key(&root_key, &key_file.database_key)?;
+    let database = Database::open(database_path, &database_key)?;
+    Ok((root_key, database))
+}
+
+/// Creates a new profile: key file first, then the database it opens.
+fn create(
+    files: &KeyFiles<'_>,
+    typed: &str,
+    seed: &Seed,
+    database_path: &Path,
+    environment: &Environment,
+) -> Result<(RootKey, Database), ProfileError> {
+    // A database file without a key file cannot be opened by anyone: refuse
+    // before anything is written, instead of stranding a new key file.
+    if database_path.exists() {
+        return Err(StoreError::DatabaseFile.into());
+    }
+    let password = Password::for_set(typed)?;
+    let (root_key, wrapped_root_key) = environment.with(|unlock_environment| {
+        create_password_only_with_seed(&password, seed, unlock_environment)
+    })?;
+    let (database_key, wrapped_database_key) = create_database_key(&root_key)?;
+    let key_file = KeyFile {
+        root_key: wrapped_root_key,
+        database_key: wrapped_database_key,
+    };
+    files.create(&key_file, None)?;
+    let database = Database::create(database_path, &database_key)?;
+    Ok((root_key, database))
+}
+
+/// The platform side of the unlock chain: memory reading, a monotonic clock
+/// and the one raise attempt of this process (ADR 0002 section 2.5).
+///
+/// The password rule is [`PasswordRule::Mandatory`]: this client only writes
+/// password-only profiles, so a wrap of another mode is refused (ADR 0008
+/// section 2.9 rule 1) instead of being read.
+struct Environment {
+    memory: SystemMemoryProbe,
+    clock: ProcessClock,
+    gate: UpgradeGate,
+}
+
+impl Environment {
+    fn new() -> Self {
+        Self {
+            memory: SystemMemoryProbe,
+            clock: ProcessClock(Instant::now()),
+            gate: UpgradeGate::new(),
+        }
+    }
+
+    fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
+        operation(&UnlockEnvironment {
+            password_rule: PasswordRule::Mandatory,
+            memory: &self.memory,
+            clock: &self.clock,
+            budget: UnlockBudget::DEFAULT,
+            upgrade_gate: &self.gate,
+        })
+    }
+}
+
+/// Monotonic time since the process built it, for the raise policy.
+struct ProcessClock(Instant);
+
+impl MonotonicClock for ProcessClock {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+}
+
+#[cfg(test)]
+mod tests;

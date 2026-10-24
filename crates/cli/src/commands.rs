@@ -5,20 +5,21 @@ use std::{fs, io::Write as _, path::Path, sync::Arc, time::Duration};
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Account, ContactCard, DeviceIdentity, Libp2pConnector, Messenger, PublishRequest,
-    RegistrationId, error::SdkError,
+    ContactCard, DeviceIdentity, DeviceState, Libp2pConnector, Messenger, ProfileError,
+    PublishRequest, device::device_account, error::SdkError,
 };
 
 use crate::{
     args::{CreateIdentityArgs, ReceiveArgs, SendArgs},
     hex,
-    input::SeedAndMessage,
+    input::{Input, InputError},
 };
 
 /// How often `receive` asks the node for new blobs.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-/// Why a command failed. No variant carries the seed or the message.
+/// Why a command failed. No variant carries the password, the seed or the
+/// message.
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
     /// The domain or the network refused.
@@ -44,20 +45,32 @@ pub enum CommandError {
     /// Standard input ended before the user answered the seed question.
     #[error("standard input ended before the seed group was typed")]
     NoAnswer,
+    /// The profile could not be opened or created: a wrong password, a damaged
+    /// profile or a password that cannot be used.
+    #[error("cannot open the profile: {0}")]
+    Profile(#[from] ProfileError),
+    /// The password file could not be read.
+    #[error(transparent)]
+    Input(#[from] InputError),
+    /// The password was expected on standard input and is not there.
+    #[error("no password was read")]
+    NoPassword,
 }
 
-/// The messenger of this run.
+/// The messenger of this run, on the device of the profile.
 ///
-/// The CLI keeps no profile (no database, no root key): each run is a new
-/// device, so it draws a new `registration_id` and uses it for every bundle and
-/// session of the run (spec §3.2). A CLI that keeps a profile reads the id from
-/// `pigeon_sdk::DeviceState` through `pigeon_sdk::device::device_account`.
-fn messenger(input: &SeedAndMessage) -> Result<Messenger<Libp2pConnector>, CommandError> {
-    let account = Account::from_seed_bytes(input.seed(), RegistrationId::generate())
-        .map_err(SdkError::from)?;
-    Ok(Messenger::new(
+/// The registration id of every bundle and session, and the key every mailbox
+/// registers with, come from the profile's `DeviceState` (spec §3.2); the same
+/// device on the next run uses the same ones.
+fn messenger(
+    input: &Input,
+    device: Arc<DeviceState>,
+) -> Result<Messenger<Libp2pConnector>, CommandError> {
+    let account = device_account(input.seed(), &device)?;
+    Ok(Messenger::with_device(
         Libp2pConnector,
         account,
+        device,
         Arc::new(SystemClock),
     ))
 }
@@ -83,8 +96,12 @@ fn read_card(path: &Path) -> Result<ContactCard, CommandError> {
 ///
 /// # Errors
 /// [`CommandError`] for a bad seed or card, or a node that cannot be used.
-pub async fn send(args: &SendArgs, input: &SeedAndMessage) -> Result<(), CommandError> {
-    let messenger = messenger(input)?;
+pub async fn send(
+    args: &SendArgs,
+    input: &Input,
+    device: Arc<DeviceState>,
+) -> Result<(), CommandError> {
+    let messenger = messenger(input, device)?;
     let card = read_card(&args.to)?;
     let (_receiver, own_card) = messenger.publish_inbox(&args.node).await?;
     tracing::info!("inbox registered");
@@ -104,8 +121,12 @@ pub async fn send(args: &SendArgs, input: &SeedAndMessage) -> Result<(), Command
 /// # Errors
 /// [`CommandError`] for a bad seed, a node that cannot be used, a timeout, or
 /// (with `--expect-stdin`) a message that differs.
-pub async fn receive(args: &ReceiveArgs, input: &SeedAndMessage) -> Result<(), CommandError> {
-    let messenger = messenger(input)?;
+pub async fn receive(
+    args: &ReceiveArgs,
+    input: &Input,
+    device: Arc<DeviceState>,
+) -> Result<(), CommandError> {
+    let messenger = messenger(input, device)?;
     let (mut receiver, card) = messenger.publish_inbox(&args.node).await?;
     write_card(&args.card_out, &card)?;
     tracing::info!("inbox registered, contact card written, waiting for a message");
@@ -128,9 +149,9 @@ pub async fn receive(args: &ReceiveArgs, input: &SeedAndMessage) -> Result<(), C
 /// `create-identity`, second half: publish the records and the one-time
 /// prekeys of a confirmed identity on the node.
 ///
-/// The private halves of the prekeys are dropped when the command ends: this
-/// CLI keeps no profile yet (PS-392), so the published one-time prekeys cannot
-/// be used to open a session. The account id is public and goes to standard
+/// The private halves of the prekeys are dropped when the command ends:
+/// `create-identity` does not use the profile yet (PS-411), so the published
+/// one-time prekeys cannot be used to open a session. The account id is public and goes to standard
 /// output as one line.
 ///
 /// # Errors

@@ -5,53 +5,28 @@
 //!
 //! Every inbox of a device uses that same key, so the node sees one key per
 //! device and the `DeviceList` entry matches what the mailboxes carry. The key
-//! is shared by reference counting, never copied: [`DeviceAuthKey`] has no
-//! `Clone`.
+//! is the one in the device's [`DeviceState`], shared by reference counting and
+//! never copied: [`DeviceAuthKey`] has no `Clone`. There is no way to build a
+//! messenger with another key (PS-392): an app with a profile can only register
+//! the key its `DeviceList` lists.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_store::device_state::DeviceState;
 
-use crate::error::SdkError;
-
 /// The key of one messenger, shared by the messenger and each of its
 /// receivers through an [`Arc`].
-pub(crate) enum MailboxAuth {
-    /// The key of a device that keeps a profile: the one in its
-    /// [`DeviceState`].
-    Stored(Arc<DeviceState>),
-    /// A device that keeps no profile (the CLI): a key made on first use and
-    /// kept for the life of the messenger, so that its inboxes still share one.
-    Ephemeral(OnceLock<DeviceAuthKey>),
-}
+pub(crate) struct MailboxAuth(Arc<DeviceState>);
 
 impl MailboxAuth {
     /// The key of the device behind `device`.
-    pub(crate) const fn stored(device: Arc<DeviceState>) -> Self {
-        Self::Stored(device)
-    }
-
-    /// A key that is made when first asked for.
-    pub(crate) const fn ephemeral() -> Self {
-        Self::Ephemeral(OnceLock::new())
+    pub(crate) const fn new(device: Arc<DeviceState>) -> Self {
+        Self(device)
     }
 
     /// The one key of this device.
-    ///
-    /// # Errors
-    /// [`SdkError::Crypto`] when an ephemeral key cannot be generated.
-    pub(crate) fn key(&self) -> Result<&DeviceAuthKey, SdkError> {
-        match self {
-            Self::Stored(device) => Ok(device.auth_key()),
-            Self::Ephemeral(cell) => {
-                if let Some(key) = cell.get() {
-                    return Ok(key);
-                }
-                // A racing caller that loses drops its key, which zeroizes.
-                let fresh = DeviceAuthKey::generate()?;
-                Ok(cell.get_or_init(|| fresh))
-            }
-        }
+    pub(crate) fn key(&self) -> &DeviceAuthKey {
+        self.0.auth_key()
     }
 }

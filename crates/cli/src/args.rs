@@ -10,11 +10,13 @@ use crate::hex;
 
 /// `pigeon-cli`: headless Pigeon Swarm client (skeleton).
 ///
-/// Keys live in memory for one run and nothing secret touches the disk. The
-/// first line of standard input is the 64-character recovery seed; the rest of
-/// standard input is the message (`send`) or, with `--expect-stdin`, the
-/// message `receive` must see. The seed and the message never appear in
-/// arguments, in the environment or in the log.
+/// `send` and `receive` keep a profile (`--profile`): an encrypted database and
+/// its key file, opened with the local password. The password is the first line
+/// of standard input, or the first line of `--password-file`; then comes the
+/// 64-character recovery seed; the rest of standard input is the message
+/// (`send`) or, with `--expect-stdin`, the message `receive` must see. The
+/// password, the seed and the message never appear in arguments, in the
+/// environment or in the log.
 #[derive(Debug, Parser)]
 #[command(name = "pigeon-cli", version)]
 pub struct Cli {
@@ -43,9 +45,27 @@ pub enum Command {
     CreateIdentity(CreateIdentityArgs),
 }
 
+/// Where the profile of this device is and how to unlock it.
+#[derive(Debug, Args)]
+pub struct ProfileArgs {
+    /// The profile database file. It is created, with the key file
+    /// `<profile>.rootkey` next to it, when the key file does not exist yet;
+    /// otherwise it is opened.
+    #[arg(long)]
+    pub profile: PathBuf,
+    /// Read the local password from the first line of this file instead of
+    /// from standard input. A path such as `/dev/fd/3` reads a descriptor the
+    /// caller opened.
+    #[arg(long)]
+    pub password_file: Option<PathBuf>,
+}
+
 /// Arguments of `send`.
 #[derive(Debug, Args)]
 pub struct SendArgs {
+    /// The profile of this device.
+    #[command(flatten)]
+    pub profile: ProfileArgs,
     /// Node that keeps this device's own mailbox: a multiaddr ending in
     /// `/p2p/<peer-id>`.
     #[arg(long)]
@@ -61,6 +81,9 @@ pub struct SendArgs {
 /// Arguments of `receive`.
 #[derive(Debug, Args)]
 pub struct ReceiveArgs {
+    /// The profile of this device.
+    #[command(flatten)]
+    pub profile: ProfileArgs,
     /// Node that keeps the mailbox: a multiaddr ending in `/p2p/<peer-id>`.
     #[arg(long)]
     pub node: String,

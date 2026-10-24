@@ -10,6 +10,8 @@
 //!   its `DeviceState` keeps (spec §3.2);
 //! - `mailbox_auth`: the one device authentication key that registers and reads
 //!   every mailbox (spec §3.2);
+//! - [`profile`]: the profile of a device on disk, opened with the local password
+//!   (spec §3.3), which yields its `DeviceState`;
 //! - [`port`]: the traits the use cases need from a node connection (mailbox
 //!   and directory);
 //! - `transport`: one authenticated `libp2p` connection, shared by the adapters;
@@ -39,6 +41,7 @@ pub(crate) mod mailbox_auth;
 pub mod mailbox_codec;
 pub mod messenger;
 pub mod port;
+pub mod profile;
 #[cfg(test)]
 mod scripted;
 pub(crate) mod transport;
@@ -53,3 +56,4 @@ pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as 
 pub use pigeon_crypto::registration_id::RegistrationId;
 pub use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 pub use pigeon_store::device_state::DeviceState;
+pub use profile::{Profile, ProfileError};

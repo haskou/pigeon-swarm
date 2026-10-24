@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Secrets come in through standard input only.
+//! Secrets come in through standard input (or, for the password, a file).
 //!
-//! Standard input is read once, into a buffer that is wiped when dropped. The
-//! first line is the recovery seed; everything after it is the message.
+//! Standard input is read once, into a buffer that is wiped when dropped. When
+//! the password is on standard input it is the first line; then comes the
+//! recovery seed line; everything after it is the message.
 
 use std::io::Read;
 
@@ -26,6 +27,26 @@ fn fill(reader: impl Read, buffer: &mut Zeroizing<Vec<u8>>) -> std::io::Result<(
     Ok(())
 }
 
+/// Reads the first line of `reader` (a password file), at most
+/// [`MAX_INPUT_BYTES`] bytes, into a buffer that is wiped when dropped. The
+/// line end is not part of the line; a carriage return is.
+///
+/// # Errors
+/// [`InputError`] when the read fails or the file is larger than the limit.
+pub fn read_first_line(reader: impl Read) -> Result<Zeroizing<Vec<u8>>, InputError> {
+    let mut all = Zeroizing::new(Vec::with_capacity(INPUT_CAPACITY));
+    fill(reader, &mut all)?;
+    if all.len() > MAX_INPUT_BYTES {
+        return Err(InputError::TooLarge);
+    }
+    let line_len = all
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .unwrap_or(all.len());
+    all.truncate(line_len);
+    Ok(all)
+}
+
 /// Why standard input could not be used.
 #[derive(Debug, thiserror::Error)]
 pub enum InputError {
@@ -38,44 +59,77 @@ pub enum InputError {
     /// There is no newline after the seed.
     #[error("standard input must start with the seed line")]
     NoSeedLine,
+    /// The password is meant to be the first line of standard input, and there
+    /// is no newline after it.
+    #[error("standard input must start with the password line, then the seed line")]
+    NoPasswordLine,
 }
 
-/// Standard input, split into the seed line and the rest.
-pub struct SeedAndMessage {
+/// Standard input, split into an optional password line, the seed line and the
+/// rest.
+pub struct Input {
     all: Zeroizing<Vec<u8>>,
+    /// Length of the password line, when standard input carries one.
+    password_len: Option<usize>,
+    /// Where the seed line starts in `all`.
+    seed_start: usize,
+    /// Length of the seed line.
     seed_len: usize,
 }
 
-impl SeedAndMessage {
-    /// The first line, without its newline.
+impl Input {
+    /// The password line without its newline, when the password came on
+    /// standard input.
     #[must_use]
-    pub fn seed(&self) -> &[u8] {
-        &self.all[..self.seed_len]
+    pub fn password(&self) -> Option<&[u8]> {
+        self.password_len.map(|len| &self.all[..len])
     }
 
-    /// Everything after the first newline.
+    /// The seed line, without its newline.
+    #[must_use]
+    pub fn seed(&self) -> &[u8] {
+        &self.all[self.seed_start..self.seed_start + self.seed_len]
+    }
+
+    /// Everything after the seed line's newline.
     #[must_use]
     pub fn message(&self) -> &[u8] {
-        &self.all[self.seed_len + 1..]
+        &self.all[self.seed_start + self.seed_len + 1..]
     }
 }
 
-/// Reads and splits `reader` (standard input in production).
+/// Reads and splits `reader` (standard input in production). With
+/// `password_first` the first line is the password and the second the seed;
+/// without it the first line is the seed.
 ///
 /// # Errors
-/// [`InputError`] when the read fails, the input is too large or has no
-/// newline after the first line.
-pub fn read_seed_and_message(reader: impl Read) -> Result<SeedAndMessage, InputError> {
+/// [`InputError`] when the read fails, the input is too large or a line has no
+/// newline after it.
+pub fn read_input(reader: impl Read, password_first: bool) -> Result<Input, InputError> {
     let mut all = Zeroizing::new(Vec::with_capacity(INPUT_CAPACITY));
     fill(reader, &mut all)?;
     if all.len() > MAX_INPUT_BYTES {
         return Err(InputError::TooLarge);
     }
-    let seed_len = all
-        .iter()
-        .position(|byte| *byte == b'\n')
-        .ok_or(InputError::NoSeedLine)?;
-    Ok(SeedAndMessage { all, seed_len })
+    let (password_len, seed_start) = if password_first {
+        let len = line_len(&all, 0).ok_or(InputError::NoPasswordLine)?;
+        (Some(len), len + 1)
+    } else {
+        (None, 0)
+    };
+    let seed_len = line_len(&all, seed_start).ok_or(InputError::NoSeedLine)?;
+    Ok(Input {
+        all,
+        password_len,
+        seed_start,
+        seed_len,
+    })
+}
+
+/// The length of the line that starts at `start`, without its newline; `None`
+/// when the buffer has no newline after `start`.
+fn line_len(buffer: &[u8], start: usize) -> Option<usize> {
+    buffer.get(start..)?.iter().position(|byte| *byte == b'\n')
 }
 
 #[cfg(test)]
@@ -105,20 +159,80 @@ mod tests {
 
     #[test]
     fn the_first_line_is_the_seed_and_the_rest_is_the_message() {
-        let input = read_seed_and_message(&b"seedline\nline one\nline two"[..]).unwrap();
+        let input = read_input(&b"seedline\nline one\nline two"[..], false).unwrap();
         assert_eq!(input.seed(), b"seedline");
         assert_eq!(input.message(), b"line one\nline two");
     }
 
     #[test]
+    fn with_a_password_line_the_password_comes_first_then_the_seed_then_the_message() {
+        let input = read_input(&b"the password\nseedline\nthe message"[..], true).unwrap();
+        assert_eq!(input.password(), Some(&b"the password"[..]));
+        assert_eq!(input.seed(), b"seedline");
+        assert_eq!(input.message(), b"the message");
+    }
+
+    #[test]
+    fn without_a_password_line_there_is_no_password() {
+        let input = read_input(&b"seedline\nmessage"[..], false).unwrap();
+        assert_eq!(input.password(), None);
+    }
+
+    #[test]
+    fn a_password_line_may_be_empty_so_the_profile_can_refuse_it_with_its_own_error() {
+        let input = read_input(&b"\nseedline\n"[..], true).unwrap();
+        assert_eq!(input.password(), Some(&b""[..]));
+        assert_eq!(input.seed(), b"seedline");
+    }
+
+    #[test]
+    fn a_password_line_without_a_newline_is_refused() {
+        let result = read_input(&b"the password"[..], true);
+        assert!(matches!(result, Err(InputError::NoPasswordLine)));
+    }
+
+    #[test]
+    fn a_password_line_and_no_seed_line_is_refused() {
+        let result = read_input(&b"the password\nseed without newline"[..], true);
+        assert!(matches!(result, Err(InputError::NoSeedLine)));
+    }
+
+    #[test]
+    fn the_first_line_of_a_password_file_is_the_password() {
+        let line = read_first_line(&b"the password\nsecond line\n"[..]).unwrap();
+        assert_eq!(line.as_slice(), b"the password");
+    }
+
+    #[test]
+    fn a_password_file_without_a_newline_is_one_line() {
+        let line = read_first_line(&b"the password"[..]).unwrap();
+        assert_eq!(line.as_slice(), b"the password");
+    }
+
+    #[test]
+    fn a_carriage_return_stays_part_of_the_password() {
+        let line = read_first_line(&b"word\r\n"[..]).unwrap();
+        assert_eq!(line.as_slice(), b"word\r");
+    }
+
+    #[test]
+    fn a_password_file_past_the_limit_is_refused() {
+        let bytes = vec![b'x'; MAX_INPUT_BYTES + 1];
+        assert!(matches!(
+            read_first_line(&bytes[..]),
+            Err(InputError::TooLarge)
+        ));
+    }
+
+    #[test]
     fn a_message_may_be_empty() {
-        let input = read_seed_and_message(&b"seedline\n"[..]).unwrap();
+        let input = read_input(&b"seedline\n"[..], false).unwrap();
         assert_eq!(input.message(), b"");
     }
 
     #[test]
     fn input_without_a_newline_is_refused() {
-        let result = read_seed_and_message(&b"seedline"[..]);
+        let result = read_input(&b"seedline"[..], false);
         assert!(matches!(result, Err(InputError::NoSeedLine)));
     }
 
@@ -127,7 +241,7 @@ mod tests {
         let mut bytes = b"seed\n".to_vec();
         bytes.resize(MAX_INPUT_BYTES + 1, b'x');
         assert!(matches!(
-            read_seed_and_message(&bytes[..]),
+            read_input(&bytes[..], false),
             Err(InputError::TooLarge)
         ));
     }
@@ -136,6 +250,6 @@ mod tests {
     fn input_exactly_at_the_limit_is_accepted() {
         let mut bytes = b"seed\n".to_vec();
         bytes.resize(MAX_INPUT_BYTES, b'x');
-        assert!(read_seed_and_message(&bytes[..]).is_ok());
+        assert!(read_input(&bytes[..], false).is_ok());
     }
 }

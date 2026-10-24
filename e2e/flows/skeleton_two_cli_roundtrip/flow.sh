@@ -9,10 +9,12 @@
 # e2e/harness/canary.sh and covered by the docker-free selftest.
 #
 # What happens:
-#   1. The harness picks a random payload and two random recovery seeds (the
-#      test keys). They exist only in shell variables of this script and travel
-#      into the CLI containers on standard input: never in a file, an argument
-#      or an environment variable.
+#   1. The harness picks a random payload, two random recovery seeds (the test
+#      keys) and two random profile passwords. They exist only in shell
+#      variables of this script and travel into the CLI containers on standard
+#      input: never in a file, an argument or an environment variable. Each CLI
+#      creates its profile (PS-392) on a private tmpfs, so the profile never
+#      outlives its container.
 #   2. CLI "b" (on node2) registers a mailbox, writes its public contact card to
 #      a shared volume and waits for a message.
 #   3. CLI "a" (registered on node1) reads the card, starts a libsignal session
@@ -23,9 +25,10 @@
 #      is not part of the skeleton.
 #   4. b decrypts, compares with the payload it was given and prints
 #      `payload matches`.
-#   5. After the capture is stopped, the canary scan looks for the payload and
-#      the seeds (raw, hex, base64) on every node's disk, in every container log
-#      and in the pcap, and first proves with planted copies that it finds them.
+#   5. After the capture is stopped, the canary scan looks for the payload, the
+#      seeds and the profile passwords (raw, hex, base64) on every node's disk,
+#      in every container log and in the pcap, and first proves with planted
+#      copies that it finds them.
 
 SK_PREFIX=pigeon-ps016
 SK_VOLUME="$SK_PREFIX-share"
@@ -33,6 +36,10 @@ SK_CLI_A="$SK_PREFIX-cli-a"
 SK_CLI_B="$SK_PREFIX-cli-b"
 SK_CLI_IMAGE="${E2E_CLI_IMAGE:-pigeon-cli:e2e}"
 SK_PORT=4001
+# The profile password takes 256 MiB of Argon2 memory (ADR 0002), so the CLI
+# containers get more than the 256m the keyless skeleton ran in.
+SK_CLI_MEMORY=768m
+SK_PROFILE_MOUNT="/profile:rw,noexec,nosuid,nodev,size=16m,uid=65532,gid=65532,mode=0700"
 SK_TMP=""
 
 # sk_random <character class> <length>: random characters from the operating
@@ -74,13 +81,15 @@ skeleton_build() {
 
 # sk_cli <container name> <volume mount> <pigeon-cli arguments>...: one CLI
 # container with the same lockdown as the nodes (non-root image user, read-only
-# root, no capabilities). Standard input is the caller's pipe. The container is
-# kept (no --rm) so `docker logs` and `docker cp` can read it afterwards.
+# root, no capabilities). Its profile lives on a tmpfs at /profile, owned by
+# the image's runtime user. Standard input is the caller's pipe. The container
+# is kept (no --rm) so `docker logs` and `docker cp` can read it afterwards.
 sk_cli() {
   sk_name=$1; sk_mount=$2; shift 2
   docker run -i --name "$sk_name" --network "$NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --pids-limit 128 --memory 256m -v "$sk_mount" "$SK_CLI_IMAGE" "$@"
+    --pids-limit 128 --memory "$SK_CLI_MEMORY" --tmpfs "$SK_PROFILE_MOUNT" \
+    -v "$sk_mount" "$SK_CLI_IMAGE" "$@"
 }
 
 # skeleton_run: steps 1-4 above, then collects the logs and the disks. The scan
@@ -96,9 +105,11 @@ skeleton_run() {
   SK_PAYLOAD="PS016-CANARY-$(sk_random 'A-Za-z0-9' 32)"
   SK_SEED_A=$(sk_random 'a-z0-9' 64)
   SK_SEED_B=$(sk_random 'a-z0-9' 64)
+  SK_PASSWORD_A="PS392-PW-$(sk_random 'A-Za-z0-9' 24)"
+  SK_PASSWORD_B="PS392-PW-$(sk_random 'A-Za-z0-9' 24)"
   # The pattern file is the one place the canaries are written, outside the
   # artifacts directory, and it is removed by skeleton_cleanup.
-  canary_patterns_file "$SK_TMP/patterns" "$SK_PAYLOAD" "$SK_SEED_A" "$SK_SEED_B" \
+  canary_patterns_file "$SK_TMP/patterns" "$SK_PAYLOAD" "$SK_SEED_A" "$SK_SEED_B" "$SK_PASSWORD_A" "$SK_PASSWORD_B" \
     || die "skeleton: cannot build the canary patterns (reason above)"
 
   addr1=""; addr2=""
@@ -116,8 +127,8 @@ skeleton_run() {
 
   # b: registers a mailbox on node2, writes its card, waits for the payload.
   # `--expect-stdin` makes b compare in memory and print only `payload matches`.
-  printf '%s\n%s' "$SK_SEED_B" "$SK_PAYLOAD" \
-    | sk_cli "$SK_CLI_B" "$SK_VOLUME:/share" receive --node "$addr2" --card-out /share/b.card --expect-stdin --timeout-secs 90 \
+  printf '%s\n%s\n%s' "$SK_PASSWORD_B" "$SK_SEED_B" "$SK_PAYLOAD" \
+    | sk_cli "$SK_CLI_B" "$SK_VOLUME:/share" receive --profile /profile/b.db --node "$addr2" --card-out /share/b.card --expect-stdin --timeout-secs 90 \
       >"$SK_DIR/logs/cli-b.stdout" 2>"$SK_DIR/logs/cli-b.stderr" &
   b_pid=$!
   n=0
@@ -136,8 +147,8 @@ skeleton_run() {
 
   # a: registers on node1, reads b's card (read-only mount) and sends.
   a_rc=0
-  printf '%s\n%s' "$SK_SEED_A" "$SK_PAYLOAD" \
-    | sk_cli "$SK_CLI_A" "$SK_VOLUME:/share:ro" send --node "$addr1" --to /share/b.card \
+  printf '%s\n%s\n%s' "$SK_PASSWORD_A" "$SK_SEED_A" "$SK_PAYLOAD" \
+    | sk_cli "$SK_CLI_A" "$SK_VOLUME:/share:ro" send --profile /profile/a.db --node "$addr1" --to /share/b.card \
       >"$SK_DIR/logs/cli-a.stdout" 2>"$SK_DIR/logs/cli-a.stderr" || a_rc=$?
   b_rc=0
   wait "$b_pid" || b_rc=$?
@@ -193,11 +204,11 @@ skeleton_scan() {
   # The real scans.
   for place in disk logs; do
     rc=0; canary_scan "$SK_TMP/patterns" "$SK_DIR/$place" >"$SK_DIR/scan-$place.txt" 2>"$SK_DIR/scan-$place.err" || rc=$?
-    if [ "$rc" -eq 0 ]; then pass "skeleton canary: payload and seeds are not in the $place ($(find "$SK_DIR/$place" -type f | wc -l | tr -d ' ') files scanned)"
+    if [ "$rc" -eq 0 ]; then pass "skeleton canary: payload, seeds and passwords are not in the $place ($(find "$SK_DIR/$place" -type f | wc -l | tr -d ' ') files scanned)"
     else cat "$SK_DIR/scan-$place.txt" "$SK_DIR/scan-$place.err" >&2; fail "skeleton canary: scan of the $place returned $rc (1 = a canary was found in the files above)"; fi
   done
   rc=0; canary_scan "$SK_TMP/patterns" "$ART/capture.pcap" >"$SK_DIR/scan-traffic.txt" 2>"$SK_DIR/scan-traffic.err" || rc=$?
-  if [ "$rc" -eq 0 ]; then pass "skeleton canary: payload and seeds are not in the captured traffic ($(wc -c <"$ART/capture.pcap" | tr -d ' ') bytes)"
+  if [ "$rc" -eq 0 ]; then pass "skeleton canary: payload, seeds and passwords are not in the captured traffic ($(wc -c <"$ART/capture.pcap" | tr -d ' ') bytes)"
   else cat "$SK_DIR/scan-traffic.txt" "$SK_DIR/scan-traffic.err" >&2; fail "skeleton canary: scan of the traffic returned $rc (1 = a canary was found)"; fi
 }
 

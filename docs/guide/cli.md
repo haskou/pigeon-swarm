@@ -5,7 +5,8 @@
 commands. `create-identity` makes a new account and publishes it on a node.
 `send` and `receive` prove one thing end to end: a message encrypted on one
 machine reaches another machine through a node's mailbox and is decrypted
-there. It is not a chat client yet.
+there. They keep a profile on disk, protected by a password (see
+[The profile](#the-profile)). It is not a chat client yet.
 
 This page lists every command and flag that exists. A test in `crates/cli`
 compares it with the real command line and fails when a command or a flag is
@@ -13,19 +14,22 @@ missing here or documented here without existing.
 
 ## How it works
 
-- Keys live in memory for one run. Nothing secret is written to disk, to the
-  arguments or to the environment.
-- For `send` and `receive`, the first line of standard input is the 64-character
-  recovery seed. The rest of standard input is the message (`send`) or the
-  message that `receive` expects (`--expect-stdin`). `create-identity` makes its
-  own seed and reads no seed line (see below).
+- The seed and the message live in memory for one run. The seed is never
+  written to disk, to the arguments or to the environment. What `send` and
+  `receive` keep on disk is the profile, and the password never reaches it.
+- For `send` and `receive`, standard input is, in this order: the password line
+  (unless `--password-file` supplies the password), the 64-character recovery
+  seed line, and the rest, which is the message (`send`) or the message that
+  `receive` expects (`--expect-stdin`). `create-identity` makes its own seed and
+  reads no password or seed line (see below).
 - Standard input is limited to 300 KiB. Longer input is refused.
-- For `send` and `receive` the seed is read before the command runs, so they
-  always need a seed line, even when they only check something.
+- For `send` and `receive` the password and the seed are read before the
+  command runs, so they always need a seed line, even when they only check
+  something.
 - Logs go to standard error. Set `RUST_LOG` to change the levels (the default is
   `info`). The libsignal crates stay capped at `warn` whatever `RUST_LOG` says,
-  because they log identifiers at `info`. Neither the seed nor the message is
-  ever logged.
+  because they log identifiers at `info`. Neither the password, the seed nor the
+  message is ever logged.
 - Before it does anything else the process disables core dumps and refuses to
   start when the environment variable `SSLKEYLOGFILE` is set (even for
   `--help`), so TLS session secrets cannot reach a file.
@@ -36,6 +40,48 @@ missing here or documented here without existing.
 | --- | --- |
 | `--help` | Prints the usage of the program, or of a command (`send --help`), and exits 0. |
 | `--version` | Prints the program version and exits 0. |
+
+## The profile
+
+`send` and `receive` keep the state of this device in a profile, so that it is
+the same device on every run (spec section 3.2). A profile is two files:
+
+- the database, at the path you give to `--profile`: an encrypted `SQLCipher`
+  file that holds the device's registration id and device authentication key;
+- the key file, next to it, named `<profile>.rootkey` (for `--profile
+  alice.db` that is `alice.db.rootkey`): the database key, locked by the
+  password. It holds no secret in the clear.
+
+`--profile` is required: the CLI has no default location. The first run with a
+path that has no key file creates the profile and sets its password to the one
+you supply. Later runs open it and need the same password; a wrong password
+stops the command before it touches the network, with the error `the password
+or the device key is wrong`. The same error appears if the key file was edited.
+The password is stretched with Argon2id (256 MiB of memory at least, about one
+second) and the parameters are raised on open when the machine allows it
+(ADR 0002). There is no password recovery: a lost password loses the profile.
+If the database file is deleted but its key file is not, the command stops with
+an error; delete the key file too to start a new profile.
+
+Where the password comes from:
+
+- By default, the first line of standard input. The line end is not part of the
+  password. This is an interim: the terminal shows what you type, so use it only
+  from a script until the no-echo prompt exists.
+- With `--password-file <path>`, the first line of that file; standard input then
+  starts with the seed line. Use a file with owner-only access, or a descriptor
+  the caller opens, for example `--password-file /dev/fd/3` with `3<<<"$PASSWORD"`
+  in the shell. The password is never taken from an argument or from the
+  environment, because both are visible to other programs.
+
+A password is 1 to 1024 bytes of UTF-8 text. A new profile also refuses a
+password with a character that Unicode 17 does not assign. The password is
+normalized (NFKC) before use, so the same text typed in another form still
+opens the profile.
+
+The recovery seed on standard input is still required on every run: the profile
+does not keep it. A new profile mixes the seed into its root key, and an old
+profile does not read it.
 
 ## Running it through `./dev`
 
@@ -50,7 +96,7 @@ There is no Rust on the host, so build and run through `./dev` (see
 The seed and the message reach the program on standard input, for example:
 
 ```sh
-printf '%s\n%s' "$SEED" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --node "$NODE" --to bob.card
+printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --profile alice.db --node "$NODE" --to bob.card
 ```
 
 `./dev` runs each command in its own container, so a client started that way
@@ -108,6 +154,8 @@ and prints it.
 
 | Flag | Required | Default | What it does |
 | --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; created with its key file when none exists (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
 | `--node <multiaddr>` | yes | none | The node that keeps your mailbox: an address ending in `/p2p/<peer-id>`, as the node prints it on its `LISTEN` lines. |
 | `--card-out <path>` | yes | none | Where to write your contact card once the inbox is ready. The card is public data: give it to the sender. |
 | `--timeout-secs <n>` | no | `60` | Seconds to wait for a message before failing. |
@@ -115,10 +163,14 @@ and prints it.
 
 Without `--expect-stdin` the decrypted message is written to standard output
 exactly as received, with no added newline. Standard input still has to carry
-the seed line.
+the password line (unless `--password-file` is given) and the seed line.
+
+The inbox registers with the device authentication key of the profile, the one
+the device's `DeviceList` entry carries, so every run of this profile presents
+the same key to the node.
 
 ```sh
-printf '%s\n' "$SEED" | ./dev cargo run -q -p pigeon-cli -- receive --node "$NODE" --card-out bob.card --timeout-secs 90
+printf '%s\n%s\n' "$PASSWORD" "$SEED" | ./dev cargo run -q -p pigeon-cli -- receive --profile bob.db --node "$NODE" --card-out bob.card --timeout-secs 90
 ```
 
 The line `contact card written` appears on standard error once the card exists;
@@ -131,12 +183,14 @@ stores it in that contact's mailbox.
 
 | Flag | Required | Default | What it does |
 | --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; created with its key file when none exists (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
 | `--node <multiaddr>` | yes | none | The node that keeps this device's own mailbox: an address ending in `/p2p/<peer-id>`. `send` registers an inbox there so the contact can answer. |
 | `--to <path>` | yes | none | The contact card of the recipient, written by the recipient's `--card-out`. The message is written to the node that the card names. |
 | `--card-out <path>` | no | none | Where to write this device's own contact card, so the recipient can write back. |
 
 ```sh
-printf '%s\n%s' "$SEED" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --node "$NODE" --to bob.card --card-out alice.card
+printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --profile alice.db --node "$NODE" --to bob.card --card-out alice.card
 ```
 
 ## Exit codes
@@ -144,17 +198,18 @@ printf '%s\n%s' "$SEED" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --nod
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the seed), a bad seed, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a timeout, a payload that differs under `--expect-stdin`, or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or the seed), an unreadable password file, a wrong or unusable password, a damaged profile, a bad seed, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a timeout, a payload that differs under `--expect-stdin`, or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 
 ## What is not implemented yet
 
-- `create-identity` keeps nothing: the seed, the device key and the private
-  halves of the prekeys are gone when the command exits. The published records
-  are real and the node serves them, but nobody can open a session with the
-  published one-time prekeys, because their private halves were not kept. A
-  profile on disk, protected by a password, comes later. To use the account
-  again, you need the seed.
+- `create-identity` does not use the profile yet: the seed, the device key and
+  the private halves of the prekeys are gone when the command exits. The
+  published records are real and the node serves them, but nobody can open a
+  session with the published one-time prekeys, because their private halves
+  were not kept, and the device key in the published `DeviceList` is not the one
+  a profile of `send` and `receive` holds. To use the account again, you need
+  the seed. Keeping all of that in the profile is the next step.
 - The question is read from the terminal with the answer visible; the answer is
   four characters of a seed you just wrote down.
 - Only the first device of an account is published. Linking more devices and
@@ -167,8 +222,11 @@ printf '%s\n%s' "$SEED" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --nod
   not look for the message on any node other than the one in the card.
 - One message per run: `receive` waits for a single message and exits. There is
   no history, no conversation, no group and no delivery receipt.
-- No state is kept between runs. The seed is the only identity, and it has to be
+- `send` and `receive` keep a profile, but it holds only the registration id and
+  the device authentication key. The seed is the only identity, and it has to be
   supplied on every run.
+- The password is read from standard input or a file, never from a prompt
+  without echo.
 - The node must accept new mailboxes (`--allow-new-mailboxes` with
   `--max-mailboxes`), because `send` and `receive` register an inbox.
 - There is no configuration file and no bot runner yet.

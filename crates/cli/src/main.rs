@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `pigeon-cli`: headless client and bot runner (skeleton: `send` and `receive`).
+//! `pigeon-cli`: headless client and bot runner (`create-identity`, `send` and
+//! `receive`).
 //!
 //! The first statement of `main` is [`startup::secure_process`]: core dumps are
 //! disabled and `SSLKEYLOGFILE` is refused before the command line is parsed,
@@ -14,6 +15,7 @@ mod guide_tests;
 mod hex;
 mod input;
 mod logging;
+mod profile;
 mod startup;
 
 use std::process::ExitCode;
@@ -22,8 +24,8 @@ use clap::Parser as _;
 use pigeon_platform::Hardening;
 
 use crate::{
-    args::{Cli, Command, CreateIdentityArgs},
-    input::SeedAndMessage,
+    args::{Cli, Command, CreateIdentityArgs, ProfileArgs},
+    input::Input,
 };
 
 fn main() -> ExitCode {
@@ -63,21 +65,24 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     match &cli.command {
         Command::CreateIdentity(args) => create_identity(args),
         Command::Send(args) => {
-            let input = read_input()?;
-            runtime()?.block_on(commands::send(args, &input))?;
+            let input = read_input(&args.profile)?;
+            let device = profile::open_device(&args.profile, &input)?;
+            runtime()?.block_on(commands::send(args, &input, device))?;
             Ok(())
         }
         Command::Receive(args) => {
-            let input = read_input()?;
-            runtime()?.block_on(commands::receive(args, &input))?;
+            let input = read_input(&args.profile)?;
+            let device = profile::open_device(&args.profile, &input)?;
+            runtime()?.block_on(commands::receive(args, &input, device))?;
             Ok(())
         }
     }
 }
 
-/// Standard input, split into the seed line and the rest.
-fn read_input() -> Result<SeedAndMessage, input::InputError> {
-    input::read_seed_and_message(std::io::stdin().lock())
+/// Standard input, split into the password line (unless `--password-file`
+/// supplies the password), the seed line and the rest.
+fn read_input(profile: &ProfileArgs) -> Result<Input, input::InputError> {
+    input::read_input(std::io::stdin().lock(), profile.password_file.is_none())
 }
 
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {

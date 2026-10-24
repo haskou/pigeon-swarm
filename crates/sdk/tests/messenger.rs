@@ -328,27 +328,6 @@ async fn devices_with_different_profiles_register_with_different_auth_keys() {
     assert_ne!(keys[0], keys[1]);
 }
 
-#[tokio::test]
-async fn a_messenger_without_a_profile_uses_one_key_for_all_its_inboxes() {
-    let network = FakeNetwork::default();
-    let device = TestProfile::new().device_state();
-    let profile_key = public_key_of(&device);
-    let alice = Messenger::new(
-        network.clone(),
-        device_account(ALICE_SEED, &device).unwrap(),
-        Arc::new(TestClock),
-    );
-
-    let (mut first_inbox, _first_card) = alice.publish_inbox(NODE_A).await.unwrap();
-    let (_second_inbox, _second_card) = alice.publish_inbox(NODE_B).await.unwrap();
-    first_inbox.poll().await.unwrap();
-
-    let keys = network.registered_keys();
-    assert_eq!(keys[0], keys[1]);
-    assert_eq!(network.fetch_keys(), vec![keys[0].clone()]);
-    assert_ne!(keys[0], profile_key, "the key is not the profile key");
-}
-
 #[test]
 fn the_account_of_a_device_carries_the_registration_id_of_its_state() {
     let device = TestProfile::new().device_state();

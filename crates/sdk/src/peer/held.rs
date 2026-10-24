@@ -18,6 +18,15 @@
 //!   two records signed for one version, [`SdkError::PeerEquivocation`]; when
 //!   they do not, the signature error, because an unsigned record proves
 //!   nothing about the account.
+//!
+//! The equivocation is the answer of [`verify_device_list`] for a fork, and
+//! `resolve_peer` returns it as it is: it stores nothing and returns no peer
+//! on an error, so a revocation learned from the fork would be lost with it,
+//! and it fails closed instead of starting a session on a list the account
+//! signed twice. The revocation is learned where the contact is stored:
+//! `contacts::accept` takes the [`SdkError::PeerEquivocation`] of a
+//! `DeviceList` to the stale step, stores what the fork teaches and still
+//! reports the equivocation (ADR 0011 section 2.6 point 6.1, PS-460).
 
 use pigeon_crypto::{
     account::AccountId,

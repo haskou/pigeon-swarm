@@ -32,7 +32,9 @@
 //! the bytes in the order the caller learned them and checks only their
 //! number and size; an encoder writes format 1 when there are none and
 //! format 2 otherwise, so one contact has exactly one encoding and a format 2
-//! record with no list is refused.
+//! record with no list is refused. While the newest `DeviceList` stays the
+//! same, a replacement must keep every stale list it had (PS-460); only a
+//! newer list may carry fewer, because its own bytes can carry the revocation.
 //!
 //! **Replacing is a compare-and-swap.** [`replace`] takes the contact the
 //! caller read (`expected`) and writes the new one only if the stored value is
@@ -192,18 +194,33 @@ impl ContactRecord {
     }
 
     /// Whether replacing `self` by `newer` keeps the pin and goes forward on
-    /// both records.
+    /// both records, and, while the newest `DeviceList` stays the same, never
+    /// forgets a stale list: a revocation learned from one must not be
+    /// dropped by a writer that only re-wrote the contact (PS-460). Only a
+    /// newer list may carry fewer stale lists, because its own bytes can
+    /// carry the revocation.
     fn is_followed_by(&self, newer: &Self) -> Result<(), StoreError> {
         if self.identity_pq != newer.identity_pq {
             return Err(StoreError::ContactPinChanged);
         }
         if self.identity_doc.is_followed_by(&newer.identity_doc)
             && self.device_list.is_followed_by(&newer.device_list)
+            && self.keeps_stale_lists_in(newer)
         {
             Ok(())
         } else {
             Err(StoreError::ContactNotNewer)
         }
+    }
+
+    /// Whether `newer` holds every stale list of `self`, or has a higher
+    /// `DeviceList` version (which replaces the set).
+    fn keeps_stale_lists_in(&self, newer: &Self) -> bool {
+        newer.device_list.version > self.device_list.version
+            || self
+                .stale_device_lists
+                .iter()
+                .all(|list| newer.stale_device_lists.contains(list))
     }
 }
 
@@ -241,7 +258,8 @@ pub fn load(
 ///
 /// [`StoreError::ContactPinChanged`] when `new` is pinned to another key than
 /// `expected`; [`StoreError::ContactNotNewer`] when a version of `new` is
-/// below the one in `expected`, or equal with other bytes;
+/// below the one in `expected`, equal with other bytes, or when `new` keeps
+/// the same `DeviceList` and forgets a stale list of `expected`;
 /// [`StoreError::ContactChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
 /// [`StoreError::Sqlite`].

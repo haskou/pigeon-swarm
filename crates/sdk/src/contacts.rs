@@ -43,6 +43,8 @@
 //! A reloaded list carries the same revocations as the list in memory had; the
 //! listed (active) devices come from the newest bytes alone, as before.
 
+mod fork;
+
 use std::fmt;
 
 use pigeon_crypto::{
@@ -60,6 +62,8 @@ use pigeon_store::{
     error::StoreError,
 };
 
+pub(crate) use self::fork::Acceptance;
+use self::fork::{learn_from_fork, learn_from_older_list};
 use crate::{
     error::SdkError,
     peer::{HeldDeviceList, HeldIdentityDoc, PeerPins, verify_device_list, verify_identity_doc},
@@ -265,7 +269,10 @@ struct AcceptedList {
 /// signed by the account and revokes something the contact does not have
 /// revoked, the contact learns that revocation and keeps the list as a stale
 /// list (see the module documentation). The contact keeps its newest list and
-/// version.
+/// version. So does a **fork**, another list signed for the held version (ADR
+/// 0011 section 2.6 point 6.1): the contact learns its revocations, and the
+/// [`Acceptance`] still says it was an equivocation, so the caller can store
+/// what was learned and report it.
 ///
 /// # Errors
 ///
@@ -273,15 +280,16 @@ struct AcceptedList {
 /// signature, a pinned key that changed, or a version older than the held
 /// one, for a `DeviceList` only when it teaches no revocation);
 /// [`SdkError::PeerEquivocation`] when a record other than the held one is
-/// signed for the held version. The contact may need more stale lists than
-/// the store keeps: that is refused where it becomes a record
+/// signed for the held version and, for a `DeviceList`, teaches no
+/// revocation. The contact may need more stale lists than the store keeps:
+/// that is refused where it becomes a record
 /// (`StoreError::ContactStaleListsFull`, see [`StoredContact::to_record`]).
 pub(crate) fn accept(
     held: Option<&StoredContact>,
     account_id: &AccountId,
     identity_doc_bytes: &[u8],
     device_list_bytes: &[u8],
-) -> Result<StoredContact, SdkError> {
+) -> Result<Acceptance, SdkError> {
     // The one copy of the version rules is the one `resolve_peer` applies.
     let pins = held.map(StoredContact::pins).unwrap_or_default();
     let identity_doc = verify_identity_doc(
@@ -291,20 +299,30 @@ pub(crate) fn accept(
         pins.identity_doc,
     )?;
     let keys = identity_doc.keys();
-    let accepted = match (
+    let (accepted, equivocation) = match (
         verify_device_list(device_list_bytes, keys, pins.device_list),
         held,
     ) {
-        (Ok(joined), _) => after_newer_list(held, joined, device_list_bytes, keys)?,
+        (Ok(joined), _) => (
+            after_newer_list(held, joined, device_list_bytes, keys)?,
+            None,
+        ),
         (Err(SdkError::PeerRecord(RecordError::NotNewer { received, known })), Some(held))
             if received < known =>
         {
             let refused = SdkError::PeerRecord(RecordError::NotNewer { received, known });
-            learn_from_older_list(held, device_list_bytes, keys, refused)?
+            (
+                learn_from_older_list(held, device_list_bytes, keys, refused)?,
+                None,
+            )
         }
+        (Err(SdkError::PeerEquivocation { kind }), Some(held)) => (
+            learn_from_fork(held, device_list_bytes, keys, kind)?,
+            Some(kind),
+        ),
         (Err(refused), _) => return Err(refused),
     };
-    Ok(StoredContact {
+    let contact = StoredContact {
         account_id: *account_id,
         identity_pq: keys.identity_pq_public_key().clone(),
         identity_doc,
@@ -312,6 +330,10 @@ pub(crate) fn accept(
         device_list: accepted.list,
         device_list_bytes: accepted.bytes,
         stale_device_lists: accepted.stale_device_lists,
+    };
+    Ok(Acceptance {
+        contact,
+        equivocation,
     })
 }
 
@@ -340,28 +362,4 @@ fn after_newer_list(
         bytes: bytes.to_vec(),
         stale_device_lists,
     })
-}
-
-/// The list after the older list `bytes` was served for `held`: the held list
-/// with the revocations `bytes` teaches, or `refused` when it teaches none.
-fn learn_from_older_list(
-    held: &StoredContact,
-    bytes: &[u8],
-    keys: &AccountKeys,
-    refused: SdkError,
-) -> Result<AcceptedList, SdkError> {
-    match VerifiedDeviceList::learn_from_stale(bytes, keys, &held.device_list)? {
-        StaleListOutcome::Learned(list) => {
-            let newest = VerifiedDeviceList::verify(&held.device_list_bytes, keys, None)?;
-            let stale = held.stale_device_lists.iter().map(Vec::as_slice);
-            let stale_device_lists =
-                stale_lists_to_keep(newest, keys, stale.chain(std::iter::once(bytes)))?;
-            Ok(AcceptedList {
-                list,
-                bytes: held.device_list_bytes.clone(),
-                stale_device_lists,
-            })
-        }
-        StaleListOutcome::NothingNew | StaleListOutcome::NotStale => Err(refused),
-    }
 }

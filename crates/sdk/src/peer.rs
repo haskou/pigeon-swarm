@@ -154,7 +154,10 @@ impl ResolvedPeer {
 /// verify (wrong account, bad signature, changed PQ key, non-canonical form,
 /// or a version older than the one held in `pins`);
 /// [`SdkError::PeerEquivocation`] when a record other than the held one is
-/// signed for the held version;
+/// signed for the held version (a `DeviceList` fork is reported, not
+/// resolved: nothing is stored here, so the revocation it may teach is
+/// learned by `Profile::accept_contact` from the same bytes, ADR 0011
+/// section 2.6 point 6.1);
 /// [`SdkError::PeerBundle`] when the list does not name the device as active
 /// (`DeviceNotActive`) or the bundle does not verify (another account or
 /// device, a bad signature, a non-canonical key).

@@ -636,3 +636,59 @@ fn a_stored_record_with_a_stale_list_count_above_the_cap_is_malformed() {
         Some(StoreError::ContactMalformed)
     );
 }
+
+// A stale-list set never shrinks without a newer list (PS-460)
+
+#[test]
+fn a_contact_that_forgets_a_stale_list_of_the_same_device_list_is_refused() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let learned = with_stale(
+        contact(&pin, (1, b"doc"), (6, b"list v6")),
+        &[b"stale v4", b"stale v5"],
+    );
+    replace(&profile.database, &alice, None, &learned).unwrap();
+
+    for kept in [&[b"stale v4".as_slice()][..], &[]] {
+        let shrunk = with_stale(contact(&pin, (1, b"doc"), (6, b"list v6")), kept);
+        assert_eq!(
+            replace(&profile.database, &alice, Some(&learned), &shrunk),
+            Err(StoreError::ContactNotNewer)
+        );
+    }
+
+    assert!(stored(&profile.database, &alice) == learned);
+}
+
+#[test]
+fn a_newer_identity_doc_cannot_drop_a_stale_list_of_the_same_device_list() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let learned = with_stale(contact(&pin, (1, b"doc"), (6, b"list v6")), &[b"stale v4"]);
+    replace(&profile.database, &alice, None, &learned).unwrap();
+
+    let outcome = replace(
+        &profile.database,
+        &alice,
+        Some(&learned),
+        &contact(&pin, (2, b"doc v2"), (6, b"list v6")),
+    );
+
+    assert_eq!(outcome, Err(StoreError::ContactNotNewer));
+}
+
+#[test]
+fn a_contact_may_grow_its_stale_lists_while_the_device_list_stays() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let first = with_stale(contact(&pin, (1, b"doc"), (6, b"list v6")), &[b"stale v4"]);
+    replace(&profile.database, &alice, None, &first).unwrap();
+    let grown = with_stale(
+        contact(&pin, (1, b"doc"), (6, b"list v6")),
+        &[b"stale v4", b"fork v6"],
+    );
+
+    replace(&profile.database, &alice, Some(&first), &grown).unwrap();
+
+    assert!(stored(&profile.database, &alice) == grown);
+}

@@ -123,6 +123,16 @@ impl Person {
             .unwrap()
     }
 
+    /// A signed `IdentityDoc` of `version` listing `networks`.
+    pub(super) fn identity_doc(&self, version: u64, networks: &[&[u8]]) -> Vec<u8> {
+        let raw: Vec<Vec<u8>> = networks.iter().map(|network| network.to_vec()).collect();
+        let (identity, identity_pq) = self.private_keys();
+        RecordSigner::new(&identity, &identity_pq)
+            .unwrap()
+            .identity_doc(version, network_ids(&raw).unwrap())
+            .unwrap()
+    }
+
     /// The bundle of device `device_id` under `key`, signed by `key`.
     pub(super) fn bundle_of(&self, device_id: u8, key: &DeviceAuthKey) -> DeviceBundle {
         let (identity, _) = self.private_keys();
@@ -134,6 +144,18 @@ impl Person {
         )
         .unwrap();
         sign_device_bundle(key, 1, &public).unwrap()
+    }
+
+    /// The set with the first device only.
+    pub(super) fn first_devices(&self) -> DeviceSet {
+        let mut devices = DeviceSet::new();
+        devices
+            .add(
+                self.account.device_id(),
+                self.device_key.public_key().unwrap(),
+            )
+            .unwrap();
+        devices
     }
 
     /// The set with the first device and, as device 2, `second`.

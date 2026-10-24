@@ -5,6 +5,7 @@
 
 mod fixture;
 mod refusals;
+mod rollback;
 
 use pigeon_core::registration::one_time_prekey_batch;
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
@@ -149,6 +150,7 @@ async fn the_pq_key_of_the_account_is_the_one_to_pin_and_the_pin_is_honoured() {
 
     let pins = PeerPins {
         identity_pq: Some(&pinned),
+        ..PeerPins::default()
     };
     let again = served
         .resolve_with(&alice.account_id(), 1, &pins)

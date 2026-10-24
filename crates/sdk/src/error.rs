@@ -6,7 +6,7 @@ use pigeon_core::{contact::ContactError, error::CoreError};
 use pigeon_crypto::error::{
     AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, RecordError,
 };
-use pigeon_net::directory::ErrorCode as DirectoryErrorCode;
+use pigeon_net::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
 use pigeon_proto::mailbox::ErrorCode;
 use pigeon_store::error::StoreError;
 
@@ -64,6 +64,14 @@ pub enum SdkError {
     /// its verifier.
     #[error(transparent)]
     PeerRecord(#[from] RecordError),
+    /// The node served, for the version a contact already holds, a record
+    /// other than the held one, and its signatures verify: two records signed
+    /// for one version (ADR 0014 section 2.9).
+    #[error("the node served another {kind:?} signed for the version already held")]
+    PeerEquivocation {
+        /// The kind of the record.
+        kind: RecordKind,
+    },
     /// The device bundle of a peer, or its one-time prekey, was refused by its
     /// verifier, or the `DeviceList` does not list the device as active.
     #[error(transparent)]

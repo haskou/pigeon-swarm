@@ -22,10 +22,12 @@
 //! prekey. For the same reason call this only when a session is about to
 //! start.
 //!
-//! Not done here, because the sdk keeps no contacts yet: the version floor
-//! against records held from an earlier resolution (`known_version` of the
-//! verifiers) and pinning the PQ key. [`ResolvedPeer::account_keys`] gives the
-//! key to pin; [`PeerPins::identity_pq`] takes it back.
+//! A stored contact is enforced through [`PeerPins`]: the pinned PQ key
+//! ([`ResolvedPeer::account_keys`] gives the key to pin) and the records held
+//! from an earlier resolution. A served record older than the held one is
+//! refused, so a node cannot bring a revoked device back with an old signed
+//! `DeviceList`; the same record again is accepted, another record signed for
+//! the held version is an equivocation (ADR 0014 section 2.9).
 
 use pigeon_crypto::{
     account::AccountId,
@@ -45,12 +47,22 @@ use pigeon_proto::directory::OneTimePrekey;
 
 use crate::{directory::DirectoryClient, error::SdkError, port::DirectoryNode};
 
+mod held;
+
+pub use held::{HeldDeviceList, HeldIdentityDoc};
+
 /// What the caller already holds about a peer and wants enforced.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PeerPins<'pinned> {
     /// The ML-DSA-65 identity key pinned for the account when it was first
     /// seen; an `IdentityDoc` that carries another one is refused.
     pub identity_pq: Option<&'pinned IdentityPqPublicKey>,
+    /// The `IdentityDoc` held for the account; a served one must be newer, or
+    /// the same bytes.
+    pub identity_doc: Option<HeldIdentityDoc<'pinned>>,
+    /// The `DeviceList` held for the account; a served one must be newer, or
+    /// the same bytes. A newer one is joined to it, so no revocation is lost.
+    pub device_list: Option<HeldDeviceList<'pinned>>,
 }
 
 /// A peer device whose records and bundle were verified. Public data.
@@ -112,7 +124,10 @@ impl ResolvedPeer {
 /// # Errors
 /// [`SdkError::Transport`] when a request fails or the node refuses it;
 /// [`SdkError::PeerRecord`] when the `IdentityDoc` or the `DeviceList` does not
-/// verify (wrong account, bad signature, changed PQ key, non-canonical form);
+/// verify (wrong account, bad signature, changed PQ key, non-canonical form,
+/// or a version older than the one held in `pins`);
+/// [`SdkError::PeerEquivocation`] when a record other than the held one is
+/// signed for the held version;
 /// [`SdkError::PeerBundle`] when the list does not name the device as active
 /// (`DeviceNotActive`) or the bundle does not verify (another account or
 /// device, a bad signature, a non-canonical key).
@@ -126,11 +141,12 @@ pub async fn resolve_peer<N: DirectoryNode>(
     let doc_bytes = directory
         .fetch_record(RecordKind::IdentityDoc, account)
         .await?;
-    let identity_doc = VerifiedIdentityDoc::verify(&doc_bytes, account_id, pins.identity_pq, None)?;
+    let identity_doc =
+        held::verify_identity_doc(&doc_bytes, account_id, pins.identity_pq, pins.identity_doc)?;
     let list_bytes = directory
         .fetch_record(RecordKind::DeviceList, account)
         .await?;
-    let device_list = VerifiedDeviceList::verify(&list_bytes, identity_doc.keys(), None)?;
+    let device_list = held::verify_device_list(&list_bytes, identity_doc.keys(), pins.device_list)?;
     let device = device_list
         .active_device(device_id)
         .ok_or(DirectoryError::DeviceNotActive)?;

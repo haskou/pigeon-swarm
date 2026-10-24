@@ -22,7 +22,7 @@ use std::{
 use pigeon_crypto::{clock::Clock, device_auth::DeviceAuthKey};
 use pigeon_proto::mailbox::{ErrorCode, MailboxId};
 use pigeon_sdk::{
-    ContactCard, Messenger,
+    ContactCard, DeviceState, Messenger,
     device::device_account,
     error::{SdkError, TransportError},
     port::{MailboxNode, NodeConnector},
@@ -50,6 +50,10 @@ impl Clock for TestClock {
 struct Network {
     blobs: HashMap<(String, MailboxId), Vec<Vec<u8>>>,
     registered: HashSet<(String, MailboxId)>,
+    /// The public key each registration carried, in the order registered.
+    registered_keys: Vec<Vec<u8>>,
+    /// The public key of each read, in the order read.
+    fetch_keys: Vec<Vec<u8>>,
 }
 
 #[derive(Clone, Default)]
@@ -64,6 +68,14 @@ impl FakeNetwork {
             .filter(|((address, _), _)| address == node)
             .flat_map(|(_, blobs)| blobs.clone())
             .collect()
+    }
+
+    fn registered_keys(&self) -> Vec<Vec<u8>> {
+        self.0.lock().unwrap().registered_keys.clone()
+    }
+
+    fn fetch_keys(&self) -> Vec<Vec<u8>> {
+        self.0.lock().unwrap().fetch_keys.clone()
     }
 
     fn put_raw(&self, node: &str, mailbox: MailboxId, blob: Vec<u8>) {
@@ -96,10 +108,13 @@ impl MailboxNode for FakeNode {
     async fn register(
         &mut self,
         mailbox: &MailboxId,
-        _key: &DeviceAuthKey,
+        key: &DeviceAuthKey,
     ) -> Result<(), TransportError> {
         let mut network = self.network.0.lock().unwrap();
         network.registered.insert((self.address.clone(), *mailbox));
+        network
+            .registered_keys
+            .push(key.public_key().unwrap().serialize().to_vec());
         Ok(())
     }
 
@@ -111,9 +126,12 @@ impl MailboxNode for FakeNode {
     async fn fetch(
         &mut self,
         mailbox: &MailboxId,
-        _key: &DeviceAuthKey,
+        key: &DeviceAuthKey,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
-        let network = self.network.0.lock().unwrap();
+        let mut network = self.network.0.lock().unwrap();
+        network
+            .fetch_keys
+            .push(key.public_key().unwrap().serialize().to_vec());
         let slot = (self.address.clone(), *mailbox);
         if !network.registered.contains(&slot) {
             return Err(TransportError::Rejected(ErrorCode::Denied));
@@ -124,9 +142,20 @@ impl MailboxNode for FakeNode {
 
 fn messenger(network: &FakeNetwork, seed: &[u8; 64]) -> Messenger<FakeNetwork> {
     let device = TestProfile::new().device_state();
-    Messenger::new(
+    Messenger::with_device(
         network.clone(),
         device_account(seed, &device).unwrap(),
+        Arc::new(device),
+        Arc::new(TestClock),
+    )
+}
+
+/// A messenger on the device whose state is `device`.
+fn messenger_of(network: &FakeNetwork, device: DeviceState) -> Messenger<FakeNetwork> {
+    Messenger::with_device(
+        network.clone(),
+        device_account(ALICE_SEED, &device).unwrap(),
+        Arc::new(device),
         Arc::new(TestClock),
     )
 }
@@ -219,16 +248,12 @@ async fn every_inbox_of_a_device_publishes_the_registration_id_of_its_device_sta
     let network = FakeNetwork::default();
     let profile = TestProfile::new();
     let device = profile.device_state();
-    let alice = Messenger::new(
-        network.clone(),
-        device_account(ALICE_SEED, &device).unwrap(),
-        Arc::new(TestClock),
-    );
+    let expected = device.registration_id().get();
+    let alice = messenger_of(&network, device);
 
     let (_first_inbox, first_card) = alice.publish_inbox(NODE_A).await.unwrap();
     let (_second_inbox, second_card) = alice.publish_inbox(NODE_B).await.unwrap();
 
-    let expected = device.registration_id().get();
     assert_eq!(registration_id_of(&first_card), expected);
     assert_eq!(registration_id_of(&second_card), expected);
 }
@@ -240,14 +265,88 @@ async fn a_restarted_device_publishes_the_registration_id_it_had_before() {
     let before = profile.device_state().registration_id();
 
     let reloaded = profile.device_state();
-    let alice = Messenger::new(
-        network.clone(),
-        device_account(ALICE_SEED, &reloaded).unwrap(),
-        Arc::new(TestClock),
-    );
+    let alice = messenger_of(&network, reloaded);
     let (_inbox, card) = alice.publish_inbox(NODE_A).await.unwrap();
 
     assert_eq!(registration_id_of(&card), before.get());
+}
+
+fn public_key_of(device: &DeviceState) -> Vec<u8> {
+    device.auth_key().public_key().unwrap().serialize().to_vec()
+}
+
+#[tokio::test]
+async fn two_inboxes_of_one_device_register_with_the_device_auth_key() {
+    let network = FakeNetwork::default();
+    let device = TestProfile::new().device_state();
+    let expected = public_key_of(&device);
+    let alice = messenger_of(&network, device);
+
+    let (_first_inbox, _first_card) = alice.publish_inbox(NODE_A).await.unwrap();
+    let (_second_inbox, _second_card) = alice.publish_inbox(NODE_B).await.unwrap();
+
+    assert_eq!(network.registered_keys(), vec![expected.clone(), expected]);
+}
+
+#[tokio::test]
+async fn every_receiver_of_a_device_reads_with_the_device_auth_key() {
+    let network = FakeNetwork::default();
+    let device = TestProfile::new().device_state();
+    let expected = public_key_of(&device);
+    let alice = messenger_of(&network, device);
+    let (mut first_inbox, _first_card) = alice.publish_inbox(NODE_A).await.unwrap();
+    let (mut second_inbox, _second_card) = alice.publish_inbox(NODE_B).await.unwrap();
+
+    first_inbox.poll().await.unwrap();
+    second_inbox.poll().await.unwrap();
+
+    assert_eq!(network.fetch_keys(), vec![expected.clone(), expected]);
+}
+
+#[tokio::test]
+async fn a_restarted_device_registers_its_inboxes_with_the_auth_key_it_had_before() {
+    let network = FakeNetwork::default();
+    let profile = TestProfile::new();
+    let before = public_key_of(&profile.device_state());
+
+    let alice = messenger_of(&network, profile.device_state());
+    let (_inbox, _card) = alice.publish_inbox(NODE_A).await.unwrap();
+
+    assert_eq!(network.registered_keys(), vec![before]);
+}
+
+#[tokio::test]
+async fn devices_with_different_profiles_register_with_different_auth_keys() {
+    let network = FakeNetwork::default();
+    let first = messenger(&network, ALICE_SEED);
+    let second = messenger(&network, BOB_SEED);
+
+    let (_first_inbox, _first_card) = first.publish_inbox(NODE_A).await.unwrap();
+    let (_second_inbox, _second_card) = second.publish_inbox(NODE_A).await.unwrap();
+
+    let keys = network.registered_keys();
+    assert_ne!(keys[0], keys[1]);
+}
+
+#[tokio::test]
+async fn a_messenger_without_a_profile_uses_one_key_for_all_its_inboxes() {
+    let network = FakeNetwork::default();
+    let device = TestProfile::new().device_state();
+    let profile_key = public_key_of(&device);
+    let alice = Messenger::new(
+        network.clone(),
+        device_account(ALICE_SEED, &device).unwrap(),
+        Arc::new(TestClock),
+    );
+
+    let (mut first_inbox, _first_card) = alice.publish_inbox(NODE_A).await.unwrap();
+    let (_second_inbox, _second_card) = alice.publish_inbox(NODE_B).await.unwrap();
+    first_inbox.poll().await.unwrap();
+
+    let keys = network.registered_keys();
+    assert_eq!(keys[0], keys[1]);
+    assert_eq!(network.fetch_keys(), vec![keys[0].clone()]);
+    assert_ne!(keys[0], profile_key, "the key is not the profile key");
 }
 
 #[test]

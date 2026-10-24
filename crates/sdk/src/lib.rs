@@ -8,6 +8,8 @@
 //!
 //! - [`device`]: the account of a device, opened with the `registration_id` that
 //!   its `DeviceState` keeps (spec §3.2);
+//! - `mailbox_auth`: the one device authentication key that registers and reads
+//!   every mailbox (spec §3.2);
 //! - [`port`]: the two traits the messenger needs from a node connection;
 //! - [`libp2p_node`]: the adapter that speaks `/pigeon/mailbox/0` over libp2p;
 //! - [`mailbox_codec`]: the request-response framing used by that adapter.
@@ -20,6 +22,7 @@
 pub mod device;
 pub mod error;
 pub mod libp2p_node;
+pub(crate) mod mailbox_auth;
 pub mod mailbox_codec;
 pub mod messenger;
 pub mod port;

@@ -20,7 +20,7 @@
 //! [`Inbox::open_from_device`] bind the session to the device key of a
 //! verified `DeviceList` (decision S2).
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, fmt, sync::Arc};
 
 use pigeon_crypto::{
     account::AccountId,
@@ -47,6 +47,38 @@ pub struct ClaimedSender {
     pub account_id: AccountId,
     /// The device id the envelope names.
     pub device_id: DeviceId,
+}
+
+/// What an open produced: the plaintext and the one-time prekey it spent.
+///
+/// `spent_one_time_prekey` comes from what the inbox actually did, never from
+/// a claim on the wire. It is `Some(id)` only when this open started a session
+/// (a fresh accept that succeeded) and the first message named a one-time
+/// prekey; the id is read from the message that fresh accept used. It is
+/// `None` when an established session decrypted the blob, because such a blob
+/// (message 2 before the first reply) still carries the first-message wrapper
+/// whose prekey id is unauthenticated, and when the fresh accept used no
+/// one-time prekey. The caller removes the prekey with
+/// [`Inbox::remove_spent_one_time_prekey`] only on `Some`. `None` does not
+/// prove that libsignal consumed no prekey inside an established session; it
+/// only says that this open was not a fresh accept.
+///
+/// No `Clone` or `Serialize`; `Debug` is written by hand and leaves the
+/// plaintext out, because it is message content.
+pub struct OpenOutcome {
+    /// The decrypted payload with its padding removed, wiped on drop.
+    pub plaintext: Zeroizing<Vec<u8>>,
+    /// The id of the one-time prekey a fresh accept spent, if any.
+    pub spent_one_time_prekey: Option<u32>,
+}
+
+impl fmt::Debug for OpenOutcome {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OpenOutcome")
+            .field("spent_one_time_prekey", &self.spent_one_time_prekey)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Key of a device-bound session: the id and the key of the device, so a new
@@ -114,10 +146,10 @@ impl Inbox {
     }
 
     /// Drops the private half of the one-time prekey `id` from the held set and
-    /// returns whether one was held. Call it only after a first message that
-    /// named `id` opened through a fresh accept (see
-    /// [`Inbox::first_message_prekey_id`]); `false` means the prekey was
-    /// already spent.
+    /// returns whether one was held. Call it only with the id an open reported
+    /// in [`OpenOutcome::spent_one_time_prekey`] (a fresh accept that
+    /// succeeded), never with an id read from a blob; `false` means the prekey
+    /// was already spent.
     pub fn remove_spent_one_time_prekey(&mut self, id: u32) -> bool {
         self.prekeys.remove_one_time_prekey(id)
     }
@@ -141,14 +173,17 @@ impl Inbox {
     /// it. `Some(id)` when the sender spent a one-time prekey, `None` when the
     /// first message was sent without one.
     ///
+    /// To learn which prekey an open really spent, use
+    /// [`OpenOutcome::spent_one_time_prekey`] instead.
+    ///
     /// The envelope is decoded as in [`Inbox::peek_sender`].
     ///
     /// The id is an unauthenticated claim until the open succeeds: anyone who
     /// can write to the mailbox can put any id in a blob. A caller must remove
-    /// the prekey with that id only after [`Inbox::open_from_device`] succeeded
-    /// on a fresh accept (a first message that started a session), never on
-    /// the claim alone, or a forged blob would burn a prekey that a real
-    /// sender still needs (PS-433 R1).
+    /// the prekey with that id only when [`Inbox::open_from_device`] reports it
+    /// in [`OpenOutcome::spent_one_time_prekey`] (a fresh accept that
+    /// succeeded), never on the claim alone, or a forged blob would burn a
+    /// prekey that a real sender still needs (PS-433 R1).
     ///
     /// # Errors
     /// [`CoreError::Envelope`] when the blob is not a valid envelope;
@@ -166,7 +201,8 @@ impl Inbox {
     /// private prekeys given to [`Inbox::with_prekeys`].
     ///
     /// A first message that does not open leaves the held prekeys as they
-    /// were, whatever the cause (see [`Inbox::open`]).
+    /// were, whatever the cause (see [`Inbox::open`]). The outcome says which
+    /// one-time prekey a fresh accept spent (see [`OpenOutcome`]).
     ///
     /// # Errors
     /// [`CoreError::SenderMismatch`] when the envelope names another account or
@@ -176,7 +212,7 @@ impl Inbox {
         account: &Account,
         blob: &[u8],
         sender: &RemoteDevice,
-    ) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+    ) -> Result<OpenOutcome, CoreError> {
         let envelope = Envelope::decode(blob)?;
         if AccountId::of(&envelope.sender_identity) != *sender.account_id()
             || envelope.sender_device != sender.device_id()
@@ -186,7 +222,10 @@ impl Inbox {
         let key = (*sender.account_id(), sender.device_id(), *sender.key());
         if let Some(session) = self.device_sessions.get_mut(&key) {
             let padded = session.decrypt(&envelope.ciphertext)?;
-            return remove_padding(&padded);
+            return Ok(OpenOutcome {
+                plaintext: remove_padding(&padded)?,
+                spent_one_time_prekey: None,
+            });
         }
         let mut session = Session::accept_from_device(
             &account.identity()?,
@@ -196,8 +235,12 @@ impl Inbox {
         )?;
         let padded = session.decrypt(&envelope.ciphertext)?;
         let plaintext = remove_padding(&padded)?;
+        let spent_one_time_prekey = first_message_one_time_prekey_id(&envelope.ciphertext)?;
         self.device_sessions.insert(key, session);
-        Ok(plaintext)
+        Ok(OpenOutcome {
+            plaintext,
+            spent_one_time_prekey,
+        })
     }
 
     /// Opens one mailbox blob: reads the envelope, decrypts with the session
@@ -207,23 +250,23 @@ impl Inbox {
     /// The held prekeys are borrowed for a first message and never moved: a
     /// garbled, replayed or forged first blob, or one with bad padding, costs
     /// the inbox nothing (card PS-163). A successful open leaves the spent
-    /// one-time prekey in the set until the caller removes it.
+    /// one-time prekey in the set until the caller removes it; the outcome
+    /// names it only when this open was a fresh accept (see [`OpenOutcome`]).
     ///
     /// # Errors
     /// A [`CoreError`] for malformed padding or envelope, a ciphertext that
     /// does not authenticate, or a replay (the session of its sender, or a
     /// one-time prekey no longer held, refuse it).
-    pub fn open(
-        &mut self,
-        account: &Account,
-        blob: &[u8],
-    ) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+    pub fn open(&mut self, account: &Account, blob: &[u8]) -> Result<OpenOutcome, CoreError> {
         let envelope = Envelope::decode(blob)?;
         let sender = AccountId::of(&envelope.sender_identity);
         let key = (sender, envelope.sender_device);
         if let Some(session) = self.sessions.get_mut(&key) {
             let padded = session.decrypt(&envelope.ciphertext)?;
-            return remove_padding(&padded);
+            return Ok(OpenOutcome {
+                plaintext: remove_padding(&padded)?,
+                spent_one_time_prekey: None,
+            });
         }
         let mut session = Session::accept(
             &account.identity()?,
@@ -234,8 +277,12 @@ impl Inbox {
         )?;
         let padded = session.decrypt(&envelope.ciphertext)?;
         let plaintext = remove_padding(&padded)?;
+        let spent_one_time_prekey = first_message_one_time_prekey_id(&envelope.ciphertext)?;
         self.sessions.insert(key, session);
-        Ok(plaintext)
+        Ok(OpenOutcome {
+            plaintext,
+            spent_one_time_prekey,
+        })
     }
 }
 

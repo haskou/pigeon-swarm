@@ -155,13 +155,13 @@ fn roundtrip(with_one_time_prekey: bool) {
     let opened = inbox
         .open_from_device(&bob.account, &first, &alice.remote)
         .unwrap();
-    assert_eq!(opened.as_slice(), b"PS305-first");
+    assert_eq!(opened.plaintext.as_slice(), b"PS305-first");
 
     let second = conversation.seal(b"PS305-second").unwrap();
     let opened = inbox
         .open_from_device(&bob.account, &second, &alice.remote)
         .unwrap();
-    assert_eq!(opened.as_slice(), b"PS305-second");
+    assert_eq!(opened.plaintext.as_slice(), b"PS305-second");
 }
 
 #[test]
@@ -209,7 +209,7 @@ fn a_blob_from_another_device_than_the_verified_one_is_refused_and_spends_no_pre
     let opened = inbox
         .open_from_device(&bob.account, &first, &alice.remote)
         .unwrap();
-    assert_eq!(opened.as_slice(), b"from alice");
+    assert_eq!(opened.plaintext.as_slice(), b"from alice");
 }
 
 #[test]
@@ -236,8 +236,8 @@ fn a_new_holder_of_a_device_id_starts_a_session_beside_the_old_one_and_never_rea
         .open_from_device(&bob.account, &later, &old_alice.remote)
         .unwrap();
 
-    assert_eq!(opened_new.as_slice(), b"new");
-    assert_eq!(opened_later.as_slice(), b"old again");
+    assert_eq!(opened_new.plaintext.as_slice(), b"new");
+    assert_eq!(opened_later.plaintext.as_slice(), b"old again");
 }
 
 /// Pins the current behaviour, not a wished-for one. The envelope names the
@@ -260,7 +260,7 @@ fn a_first_blob_under_the_old_device_key_is_attributed_to_the_current_holder_of_
         .open_from_device(&bob.account, &first_from_old, &new_alice.remote)
         .unwrap();
 
-    assert_eq!(opened.as_slice(), b"old");
+    assert_eq!(opened.plaintext.as_slice(), b"old");
 }
 
 #[test]
@@ -299,7 +299,7 @@ fn a_blob_of_one_device_is_refused_for_another_device_id_of_the_same_account() {
     let opened = inbox
         .open_from_device(&bob.account, &first, &alice.remote)
         .unwrap();
-    assert_eq!(opened.as_slice(), b"from device one");
+    assert_eq!(opened.plaintext.as_slice(), b"from device one");
 }
 
 #[test]
@@ -378,7 +378,7 @@ fn a_first_blob_that_does_not_open_leaves_the_held_set_able_to_open_the_real_one
     let opened = inbox
         .open_from_device(&bob.account, &first, &alice.remote)
         .unwrap();
-    assert_eq!(opened.as_slice(), b"the real one");
+    assert_eq!(opened.plaintext.as_slice(), b"the real one");
 }
 
 #[test]
@@ -412,7 +412,7 @@ fn a_first_blob_with_bad_padding_leaves_the_held_set_able_to_open_the_real_one()
     let opened = inbox
         .open_from_device(&bob.account, &real, &alice.remote)
         .unwrap();
-    assert_eq!(opened.as_slice(), b"padded");
+    assert_eq!(opened.plaintext.as_slice(), b"padded");
 }
 
 #[test]
@@ -447,7 +447,7 @@ fn a_forged_first_message_in_the_name_of_a_contact_leaves_the_held_set_able_to_o
     let opened = inbox
         .open_from_device(&bob.account, &real, &alice.remote)
         .unwrap();
-    assert_eq!(opened.as_slice(), b"from alice");
+    assert_eq!(opened.plaintext.as_slice(), b"from alice");
 }
 
 #[test]
@@ -485,5 +485,8 @@ fn the_held_set_keeps_the_spent_prekey_after_an_open_until_the_caller_removes_it
 
     assert!(inbox.remove_spent_one_time_prekey(spent));
 
-    assert_eq!(inbox.held_prekeys().one_time_prekey_ids(), Vec::<u32>::new());
+    assert_eq!(
+        inbox.held_prekeys().one_time_prekey_ids(),
+        Vec::<u32>::new()
+    );
 }

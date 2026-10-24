@@ -80,8 +80,8 @@ fn a_message_is_sealed_padded_and_opened_by_the_recipient() {
         !sealed.windows(10).any(|window| window == b"PS016-CANA"),
         "the plaintext is not in the blob"
     );
-    let plaintext = bob.inbox.open(&bob.account, &sealed).unwrap();
-    assert_eq!(plaintext.as_slice(), b"PS016-CANARY-hello bob");
+    let opened = bob.inbox.open(&bob.account, &sealed).unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"PS016-CANARY-hello bob");
 }
 
 #[test]
@@ -94,11 +94,19 @@ fn later_messages_use_the_session_the_first_one_started() {
     let second = conversation.seal(b"two").unwrap();
 
     assert_eq!(
-        bob.inbox.open(&bob.account, &first).unwrap().as_slice(),
+        bob.inbox
+            .open(&bob.account, &first)
+            .unwrap()
+            .plaintext
+            .as_slice(),
         b"one"
     );
     assert_eq!(
-        bob.inbox.open(&bob.account, &second).unwrap().as_slice(),
+        bob.inbox
+            .open(&bob.account, &second)
+            .unwrap()
+            .plaintext
+            .as_slice(),
         b"two"
     );
 }
@@ -137,7 +145,11 @@ fn the_largest_plaintext_still_fits_the_largest_blob() {
         "it is in the largest bucket"
     );
     assert_eq!(
-        bob.inbox.open(&bob.account, &sealed).unwrap().as_slice(),
+        bob.inbox
+            .open(&bob.account, &sealed)
+            .unwrap()
+            .plaintext
+            .as_slice(),
         plaintext
     );
 }
@@ -217,7 +229,7 @@ fn a_second_new_sender_opens_while_the_caller_has_not_removed_the_spent_prekey()
 
     let opened = bob.inbox.open(&bob.account, &second).unwrap();
 
-    assert_eq!(opened.as_slice(), b"mallory");
+    assert_eq!(opened.plaintext.as_slice(), b"mallory");
 }
 
 #[test]

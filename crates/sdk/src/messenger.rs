@@ -127,7 +127,7 @@ impl<N: MailboxNode> Receiver<N> {
         while let Some(blob) = blobs.get(self.seen) {
             self.seen += 1;
             match self.inbox.open(&self.account, blob) {
-                Ok(plaintext) => return Ok(Some(plaintext)),
+                Ok(opened) => return Ok(Some(opened.plaintext)),
                 Err(error) => tracing::warn!(%error, "skipped a blob that does not open"),
             }
         }

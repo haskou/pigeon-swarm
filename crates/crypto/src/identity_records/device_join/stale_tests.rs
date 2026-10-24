@@ -12,7 +12,7 @@ use pigeon_proto::identity_records::{
     Signed,
 };
 
-use super::tests::Fixture;
+use super::tests::{Fixture, accepted};
 use super::*;
 use crate::device_auth::DeviceAuthKey;
 use crate::dual_signature::dual_sign;
@@ -48,7 +48,7 @@ fn encode(signed: &Signed<DeviceList>) -> Vec<u8> {
 }
 
 /// The same list with one bit of its `XEdDSA` signature flipped.
-fn corrupt_classical(bytes: &[u8]) -> Vec<u8> {
+pub(super) fn corrupt_classical(bytes: &[u8]) -> Vec<u8> {
     let signed = decode(bytes);
     let mut classical = *signed.signature.classical();
     classical[0] ^= 1;
@@ -60,7 +60,7 @@ fn corrupt_classical(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// The same list with one bit of its ML-DSA-65 signature flipped.
-fn corrupt_post_quantum(bytes: &[u8]) -> Vec<u8> {
+pub(super) fn corrupt_post_quantum(bytes: &[u8]) -> Vec<u8> {
     let signed = decode(bytes);
     let mut post_quantum = Box::new(*signed.signature.post_quantum());
     post_quantum[0] ^= 1;
@@ -111,7 +111,7 @@ fn with_non_canonical_listed_key(bytes: &[u8]) -> Vec<u8> {
     encode(&signed)
 }
 
-fn third() -> DeviceAuthKey {
+pub(super) fn third() -> DeviceAuthKey {
     DeviceAuthKey::generate().expect("random")
 }
 
@@ -361,8 +361,12 @@ fn a_list_of_another_account_or_a_join_of_another_account_is_refused() {
         learn(&fixture, &bobs_list, &v6),
         Err(RecordError::WrongAccount)
     );
-    let bobs_join = DeviceListJoin::accept(&bob.device_list(6, &fixture.both()), &bob.keys(), None)
-        .expect("bob");
+    let bobs_join = accepted(DeviceListJoin::accept(
+        &bob.device_list(6, &fixture.both()),
+        &bob.keys(),
+        None,
+    ))
+    .expect("bob");
     let alices_list = fixture.alice.device_list(4, &fixture.second_revoked());
     assert_eq!(
         learn(&fixture, &alices_list, &bobs_join),

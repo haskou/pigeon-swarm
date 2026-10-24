@@ -6,6 +6,23 @@ use super::*;
 use crate::device_auth::DeviceAuthKey;
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
 
+/// The node's accepting step, so a planted-bug control can swap it.
+pub(super) type Acceptor =
+    fn(&[u8], &AccountKeys, Option<&DeviceListJoin>) -> Result<AcceptOutcome, RecordError>;
+
+/// The join of an accepted list; a refusal as `CONFLICT` is
+/// [`RecordError::RevivesRevokedKey`].
+pub(super) fn accepted(
+    outcome: Result<AcceptOutcome, RecordError>,
+) -> Result<DeviceListJoin, RecordError> {
+    match outcome? {
+        AcceptOutcome::Accepted(join) => Ok(join),
+        AcceptOutcome::Conflict | AcceptOutcome::ConflictLearned(_) => {
+            Err(RecordError::RevivesRevokedKey)
+        }
+    }
+}
+
 pub(super) struct Fixture {
     pub(super) alice: TestAccount,
     pub(super) first: DeviceAuthKey,
@@ -21,17 +38,30 @@ impl Fixture {
         }
     }
 
+    /// The node's answer for a list signed by Alice.
+    pub(super) fn outcome(
+        &self,
+        version: u64,
+        devices: &DeviceSet,
+        current: Option<&DeviceListJoin>,
+    ) -> Result<AcceptOutcome, RecordError> {
+        DeviceListJoin::accept(
+            &self.alice.device_list(version, devices),
+            &self.alice.keys(),
+            current,
+        )
+    }
+
+    /// The join of an accepted list; a list refused as `CONFLICT` is
+    /// [`RecordError::RevivesRevokedKey`] here, whether or not it taught
+    /// tombstones (the tests of `conflict_tests` look at the outcome itself).
     pub(super) fn accept(
         &self,
         version: u64,
         devices: &DeviceSet,
         current: Option<&DeviceListJoin>,
     ) -> Result<DeviceListJoin, RecordError> {
-        DeviceListJoin::accept(
-            &self.alice.device_list(version, devices),
-            &self.alice.keys(),
-            current,
-        )
+        accepted(self.outcome(version, devices, current))
     }
 
     /// Devices 1 and 2 listed.
@@ -147,8 +177,12 @@ fn an_equal_or_lower_version_is_refused() {
 fn a_list_checked_against_another_accounts_join_is_refused() {
     let fixture = Fixture::new();
     let bob = TestAccount::of(SEED_V2);
-    let bobs = DeviceListJoin::accept(&bob.device_list(1, &fixture.both()), &bob.keys(), None)
-        .expect("bob");
+    let bobs = accepted(DeviceListJoin::accept(
+        &bob.device_list(1, &fixture.both()),
+        &bob.keys(),
+        None,
+    ))
+    .expect("bob");
     assert_eq!(
         fixture.accept(2, &fixture.both(), Some(&bobs)),
         Err(RecordError::WrongAccount)

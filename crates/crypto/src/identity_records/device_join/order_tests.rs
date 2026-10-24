@@ -2,20 +2,24 @@
 //! The order proptest of ADR 0014 section 5, follow-up F4: for every order of
 //! arrival of a generated set of signed `DeviceList`s of one account (forks,
 //! revocations, equal versions, and the merge), after each step no key that a
-//! processed list revokes is active in the join, and with the merge in the
+//! received list revokes is active in the join, and with the merge in the
 //! set the final join is the same for every order.
 //!
-//! The harness plays the node of ADR 0014 section 2.5 step 4: a list above the
-//! floor goes to `accept` (a `CONFLICT` refusal is the publisher's to merge,
-//! so that list is not "processed"), a list at or below it to
-//! `learn_from_stale`. Real keys and real dual signatures; only the shape of
-//! the lists is generated.
+//! A list is received when its signatures verify, whatever the node answers:
+//! accepted, `STALE` or `CONFLICT` (ADR 0014 section 5 F4, amendment PS-343).
+//! The harness plays the node of section 2.5 step 4: a list above the floor
+//! goes to `accept`, and a refusal as `CONFLICT` is processed like any other
+//! list because it teaches its tombstones (`ConflictLearned`); a list at or
+//! below the floor goes to `learn_from_stale`. Every generated list is
+//! genuinely signed, so every one is received. Real keys and real dual
+//! signatures; only the shape of the lists is generated.
 
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 
 use pigeon_proto::identity_records::{DeviceEntry, DeviceState};
 
+use super::tests::Acceptor;
 use super::*;
 use crate::device_auth::DeviceAuthKey;
 use crate::identity_records::device_list::DeviceStatus;
@@ -27,6 +31,21 @@ const KEY_COUNT: usize = 4;
 const MAX_VERSION: u64 = 6;
 
 type Learner = fn(&[u8], &AccountKeys, &DeviceListJoin) -> Result<StaleOutcome, RecordError>;
+
+/// The node's two steps, so the planted-bug controls can swap either one.
+#[derive(Clone, Copy)]
+struct Steps {
+    accept: Acceptor,
+    learn_stale: Learner,
+}
+
+impl Steps {
+    /// The code under test.
+    const REAL: Self = Self {
+        accept: DeviceListJoin::accept,
+        learn_stale: DeviceListJoin::learn_from_stale,
+    };
+}
 
 /// Where one key stands in a generated list.
 #[derive(Clone, Copy, Debug)]
@@ -142,52 +161,47 @@ fn check_tombstones_hold(
     Ok(())
 }
 
-/// What the node did with one received list.
-enum Delivered {
-    /// Accepted or stale-processed: the join after it. The list is processed.
-    Processed(DeviceListJoin),
-    /// Refused as `CONFLICT`: the join is unchanged and the list is not
-    /// processed (its publisher fetches, merges and publishes the next version).
-    Conflict,
-}
-
-/// The node's step for one received list.
+/// The node's step for one received list: the join after it. A list refused
+/// as `CONFLICT` is processed too, with the tombstones it taught.
 fn deliver(
     alice: &TestAccount,
-    learn_stale: Learner,
+    steps: Steps,
     join: Option<&DeviceListJoin>,
     list: &SignedList,
-) -> Result<Delivered, String> {
+) -> Result<DeviceListJoin, String> {
     let keys = alice.keys();
     let Some(current) = join else {
-        return DeviceListJoin::accept(&list.bytes, &keys, None)
-            .map(Delivered::Processed)
-            .map_err(|error| format!("first list refused: {error}"));
+        return match (steps.accept)(&list.bytes, &keys, None) {
+            Ok(AcceptOutcome::Accepted(first)) => Ok(first),
+            other => Err(format!("first list not accepted: {other:?}")),
+        };
     };
     if list.version > current.version() {
-        return match DeviceListJoin::accept(&list.bytes, &keys, Some(current)) {
-            Ok(joined) => Ok(Delivered::Processed(joined)),
-            Err(RecordError::RevivesRevokedKey) => Ok(Delivered::Conflict),
+        return match (steps.accept)(&list.bytes, &keys, Some(current)) {
+            Ok(AcceptOutcome::Accepted(joined) | AcceptOutcome::ConflictLearned(joined)) => {
+                Ok(joined)
+            }
+            Ok(AcceptOutcome::Conflict) => Ok(current.clone()),
             Err(error) => Err(format!("a genuine higher list refused: {error}")),
         };
     }
-    match learn_stale(&list.bytes, &keys, current) {
-        Ok(StaleOutcome::NothingNew) => Ok(Delivered::Processed(current.clone())),
-        Ok(StaleOutcome::Learned(learned)) => Ok(Delivered::Processed(learned)),
+    match (steps.learn_stale)(&list.bytes, &keys, current) {
+        Ok(StaleOutcome::NothingNew) => Ok(current.clone()),
+        Ok(StaleOutcome::Learned(learned)) => Ok(learned),
         Ok(StaleOutcome::NotStale) => Err("a stale list was called newer".to_owned()),
         Err(error) => Err(format!("a genuine stale list refused: {error}")),
     }
 }
 
 /// Delivers the lists in `order` (indexes into `lists`, the merge last) and
-/// checks after each step that every processed list's tombstones hold, that
+/// checks after each step that every received list's tombstones hold, that
 /// the revoked set only grows and that the floor never falls. With `merge`
 /// false the merge is left out. Returns the final join.
 fn run(
     shapes: &[ListShape],
     order: &[usize],
     merge: bool,
-    learn_stale: Learner,
+    steps: Steps,
 ) -> Result<(Vec<SignedList>, Option<DeviceListJoin>), String> {
     let alice = TestAccount::of(SEED_V1);
     let keys: Vec<DeviceAuthKey> = (0..KEY_COUNT)
@@ -196,18 +210,16 @@ fn run(
     let lists = signed_lists(&alice, &keys, shapes);
     let merge_index = lists.len() - 1;
     let mut join: Option<DeviceListJoin> = None;
-    let mut processed: Vec<&SignedList> = Vec::new();
+    let mut received: Vec<&SignedList> = Vec::new();
     for &index in order.iter().filter(|&&index| merge || index != merge_index) {
         let list = &lists[index];
         let before = join.clone();
-        if let Delivered::Processed(after) = deliver(&alice, learn_stale, join.as_ref(), list)? {
-            processed.push(list);
-            join = Some(after);
+        let now = deliver(&alice, steps, join.as_ref(), list)?;
+        received.push(list);
+        for earlier in &received {
+            check_tombstones_hold(&now, earlier, &keys)?;
         }
-        let Some(now) = join.as_ref() else { continue };
-        for earlier in &processed {
-            check_tombstones_hold(now, earlier, &keys)?;
-        }
+        join = Some(now.clone());
         if let Some(before) = before.as_ref() {
             if now.version() < before.version() {
                 return Err("the floor fell".to_owned());
@@ -233,8 +245,10 @@ fn check_final_join_is_the_merge(
     alice: &TestAccount,
 ) -> Result<(), String> {
     let merge = lists.last().ok_or("no merge")?;
-    let expected = DeviceListJoin::accept(&merge.bytes, &alice.keys(), None)
-        .map_err(|error| format!("merge refused: {error}"))?;
+    let expected = match DeviceListJoin::accept(&merge.bytes, &alice.keys(), None) {
+        Ok(AcceptOutcome::Accepted(expected)) => expected,
+        other => return Err(format!("merge not accepted: {other:?}")),
+    };
     match join {
         Some(join) if join.to_bytes() == expected.to_bytes() => Ok(()),
         _ => Err("the final join is not the merge's".to_owned()),
@@ -253,11 +267,12 @@ fn config() -> Config {
 proptest! {
     #![proptest_config(config())]
 
-    /// F4, first half: in any order of arrival no key that a processed list
-    /// revokes is ever active, and the revoked set never shrinks.
+    /// F4, first half: in any order of arrival no key that a received list
+    /// revokes is ever active (`CONFLICT` lists included), and the revoked
+    /// set never shrinks.
     #[test]
     fn no_arrival_order_makes_a_revoked_key_active((shapes, order) in arrival()) {
-        run(&shapes, &order, false, DeviceListJoin::learn_from_stale)
+        run(&shapes, &order, false, Steps::REAL)
             .map_err(TestCaseError::fail)?;
     }
 
@@ -265,17 +280,16 @@ proptest! {
     /// same join, the merge's.
     #[test]
     fn with_the_merge_every_arrival_order_ends_in_the_same_join((shapes, order) in arrival()) {
-        let (lists, join) = run(&shapes, &order, true, DeviceListJoin::learn_from_stale)
+        let (lists, join) = run(&shapes, &order, true, Steps::REAL)
             .map_err(TestCaseError::fail)?;
         check_final_join_is_the_merge(&lists, join.as_ref(), &TestAccount::of(SEED_V1))
             .map_err(TestCaseError::fail)?;
     }
 }
 
-#[test]
-fn planted_bug_a_node_that_forgets_stale_tombstones_fails_the_order_property() {
-    // v6 lists the second key, v4 revokes it, v6 arrives first: the behaviour
-    // before PS-318 (the stale list answers STALE and teaches nothing).
+/// v4 lists the first key and revokes the second; v6 revokes the first and
+/// lists the second (it never saw v4).
+fn v4_and_v6() -> [ListShape; 2] {
     let v4 = ListShape {
         version: 4,
         places: [
@@ -288,23 +302,45 @@ fn planted_bug_a_node_that_forgets_stale_tombstones_fails_the_order_property() {
     let v6 = ListShape {
         version: 6,
         places: [
-            Place::Listed(1),
+            Place::Revoked(1),
             Place::Listed(2),
             Place::Absent,
             Place::Absent,
         ],
     };
-    let shapes = [v4, v6];
+    [v4, v6]
+}
+
+#[test]
+fn planted_bug_a_node_that_forgets_stale_tombstones_fails_the_order_property() {
+    // v6 lists the second key, v4 revokes it, v6 arrives first: the behaviour
+    // before PS-318 (the stale list answers STALE and teaches nothing).
+    let shapes = v4_and_v6();
     let v6_then_v4_then_merge = [1, 0, 2];
-    let before_ps_318: Learner = |_, _, _| Ok(StaleOutcome::NothingNew);
+    let before_ps_318 = Steps {
+        learn_stale: |_, _, _| Ok(StaleOutcome::NothingNew),
+        ..Steps::REAL
+    };
     assert!(run(&shapes, &v6_then_v4_then_merge, false, before_ps_318).is_err());
-    assert!(
-        run(
-            &shapes,
-            &v6_then_v4_then_merge,
-            false,
-            DeviceListJoin::learn_from_stale
-        )
-        .is_ok()
-    );
+    assert!(run(&shapes, &v6_then_v4_then_merge, false, Steps::REAL).is_ok());
+}
+
+#[test]
+fn planted_bug_a_node_that_refuses_a_revival_without_its_tombstones_fails_the_order_property() {
+    // v4 first, then v6, which lists the second key (revoked by v4) and
+    // revokes the first: the behaviour before PS-343 (CONFLICT teaches
+    // nothing, so the first key stays an active writer).
+    let shapes = v4_and_v6();
+    let v4_then_v6_then_merge = [0, 1, 2];
+    let before_ps_343 = Steps {
+        accept: |bytes, keys, current| {
+            DeviceListJoin::accept(bytes, keys, current).map(|outcome| match outcome {
+                AcceptOutcome::ConflictLearned(_) => AcceptOutcome::Conflict,
+                other => other,
+            })
+        },
+        ..Steps::REAL
+    };
+    assert!(run(&shapes, &v4_then_v6_then_merge, false, before_ps_343).is_err());
+    assert!(run(&shapes, &v4_then_v6_then_merge, false, Steps::REAL).is_ok());
 }

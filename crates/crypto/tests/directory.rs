@@ -18,7 +18,7 @@ use pigeon_crypto::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use pigeon_crypto::error::{CryptoError, DirectoryError, RecordError};
 use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::identity_pq::IdentityPqKey;
-use pigeon_crypto::identity_records::device_join::DeviceListJoin;
+use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin};
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::prekey_batch::{
@@ -120,11 +120,23 @@ fn publish(bob: &Account, one_time_count: usize, keep_one_time: bool) -> Publish
     }
 }
 
+/// The join of a list the node accepted; a refused list fails the test.
+fn accepted(outcome: Result<AcceptOutcome, RecordError>) -> DeviceListJoin {
+    match outcome {
+        Ok(AcceptOutcome::Accepted(join)) => join,
+        other => panic!("the list is accepted, got {other:?}"),
+    }
+}
+
 /// The node: decodes both messages from their bytes and verifies them
 /// against its join of Bob's `DeviceList`; returns the one-time prekeys it
 /// would store.
 fn node_accepts(bob: &Account, published: &Published) -> Vec<OneTimePrekey> {
-    let join = DeviceListJoin::accept(&bob.device_list(), &bob.keys(), None).expect("join");
+    let join = accepted(DeviceListJoin::accept(
+        &bob.device_list(),
+        &bob.keys(),
+        None,
+    ));
     let writer = join.active_device(device(1)).expect("active writer");
     let bundle = DeviceBundle::decode(&published.bundle.encode().expect("encodes")).expect("ok");
     VerifiedDeviceBundle::verify(&bundle, &bob.keys(), &writer).expect("bundle verifies");
@@ -289,20 +301,24 @@ fn a_bundle_verified_for_one_holder_of_an_id_is_refused_for_the_next_holder() {
 fn the_node_join_refuses_a_list_that_brings_back_a_revoked_writer() {
     let bob = Account::of(SEED_V2);
     let published = publish(&bob, 2, true);
-    let first = DeviceListJoin::accept(&bob.device_list(), &bob.keys(), None).expect("v1");
+    let first = accepted(DeviceListJoin::accept(
+        &bob.device_list(),
+        &bob.keys(),
+        None,
+    ));
     let mut revoked = bob.devices();
     revoked
         .revoke(&bob.device_key.public_key().expect("public"))
         .expect("revoked");
     let v2 = bob.signer().device_list(2, &revoked).expect("signed");
-    let join = DeviceListJoin::accept(&v2, &bob.keys(), Some(&first)).expect("v2");
+    let join = accepted(DeviceListJoin::accept(&v2, &bob.keys(), Some(&first)));
     // The stored state survives a restart of the node.
     let join = DeviceListJoin::from_bytes(&join.to_bytes(), bob.keys().account_id()).expect("ok");
     assert_eq!(join.active_device(device(1)), None, "no writer for id 1");
     let stale_owner = bob.signer().device_list(3, &bob.devices()).expect("signed");
     assert_eq!(
         DeviceListJoin::accept(&stale_owner, &bob.keys(), Some(&join)),
-        Err(RecordError::RevivesRevokedKey)
+        Ok(AcceptOutcome::Conflict)
     );
     // The revoked key's bundle has no writer to be verified against.
     let old_writer = first.active_device(device(1)).expect("was active");

@@ -9,11 +9,30 @@
 //! [`DeviceListJoin::accept`] verifies a received list exactly as a contact
 //! does ([`VerifiedDeviceList::verify`] with the known list), and in addition
 //! **refuses** a list that lists as not revoked a key the join holds as
-//! revoked ([`RecordError::RevivesRevokedKey`], `CONFLICT`): the publisher
+//! revoked ([`AcceptOutcome::Conflict`], `CONFLICT`): the publisher
 //! fetches, merges and publishes the next version. A revoked key is therefore
 //! never an active writer on the node, in any order of arrival of the lists
 //! the node accepts. The node serves the signed bytes of the highest accepted
 //! version unchanged; this join is its own state.
+//!
+//! **Revocations carried by a list refused as `CONFLICT`** (amendment PS-343,
+//! card PS-342). A list above the floor can revive one key and revoke
+//! another (the node holds v4, which revokes K and lists J; v6 lists K and
+//! revokes J). The refusal must not drop the revocation of J.
+//! [`DeviceListJoin::accept`] therefore answers [`AcceptOutcome::Conflict`] or
+//! [`AcceptOutcome::ConflictLearned`], never [`AcceptOutcome::Accepted`], and
+//! the second holds the join with the list's new tombstones applied by the
+//! rule below for stale lists (the same code: same cap, same handling of
+//! unknown keys and held ids). Both signatures were already verified when the
+//! revival is found, so **no signature work is added**; a list whose signature
+//! fails is an error and teaches nothing. Nothing else of the list is taken: no
+//! listed key (the key it revives stays revoked), no addition, no id, no
+//! version. The node answers `CONFLICT` in both cases, keeps the floor, the
+//! stored bytes and what it serves, never stores the received list, and stores
+//! the learned join in the transaction that purges what stopped being active.
+//! The stored join is **not** the merge that [`VerifiedDeviceList::verify`]
+//! computes, which would take the list's additions and its version; that merge
+//! is dropped.
 //!
 //! **Revocations that arrive below the floor** (amendment PS-318, card
 //! PS-322). A revocation can reach the node after a higher list that never
@@ -49,8 +68,9 @@
 //! is refused by the node before this call; here the only domain is `.v1` and a
 //! signature made under any other domain does not verify. The order proptest
 //! of ADR 0014 section 5 F4 (`order_tests`) covers every arrival order of a set
-//! of lists: no key a processed list revokes is ever active, and with the
-//! merge in the set the final join is the same.
+//! of lists: no key a received list revokes is ever active (received means
+//! both signatures verify, whatever the node answers: accepted, `STALE` or
+//! `CONFLICT`), and with the merge in the set the final join is the same.
 //!
 //! **Persistent state** ([`DeviceListJoin::to_bytes`],
 //! [`DeviceListJoin::from_bytes`]), a fixed layout with one encoding, big-endian
@@ -110,6 +130,27 @@ pub enum StaleOutcome {
     NotStale,
 }
 
+/// What a node does with a `DeviceList` above its floor whose signatures
+/// verify ([`DeviceListJoin::accept`]). Public data. The variants keep an
+/// accepted list apart from a refused one, so a caller cannot store the join of
+/// a refused list as an accepted record.
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[must_use = "a refused list must still be answered, and a learned join stored"]
+pub enum AcceptOutcome {
+    /// The list is accepted: the join with it. The node stores the record and
+    /// this join, and purges what stopped being active
+    /// ([`DeviceListJoin::no_longer_active`]).
+    Accepted(DeviceListJoin),
+    /// The list lists as not revoked a key the join holds as revoked and
+    /// revokes nothing new: refused as `CONFLICT`, nothing to store.
+    Conflict,
+    /// Refused as `CONFLICT` as well, and it revokes something new: the join
+    /// with only those tombstones applied, at the same version. The node
+    /// stores this join (never the list or the merge) and purges what stopped
+    /// being active; it still answers `CONFLICT`, with no `current`.
+    ConflictLearned(DeviceListJoin),
+}
+
 /// The join of every `DeviceList` a node accepted for one account. Public data.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DeviceListJoin(VerifiedDeviceList);
@@ -121,32 +162,46 @@ impl DeviceListJoin {
     ///
     /// The checks of [`VerifiedDeviceList::verify`] (canonical form, keys,
     /// account, a version above `current`'s, both signatures, `XEdDSA` first),
-    /// then the revival rule, then the join. The idempotent case (a list
-    /// byte-identical to the stored one) is the node's, before this call (ADR
-    /// 0014 section 2.9).
+    /// then the revival rule, then the join. A list that lists as not revoked a
+    /// key `current` holds as revoked is refused (`CONFLICT`): the outcome is
+    /// [`AcceptOutcome::Conflict`], or [`AcceptOutcome::ConflictLearned`] with
+    /// the list's new tombstones applied when it revokes something the join
+    /// lacks (module documentation, amendment PS-343). The idempotent case (a
+    /// list byte-identical to the stored one) is the node's, before this call
+    /// (ADR 0014 section 2.9).
     ///
     /// # Errors
     ///
-    /// [`RecordError::RevivesRevokedKey`] if the list lists as not revoked a
-    /// key `current` holds as revoked; [`RecordError::WrongAccount`] if
-    /// `current` is another account's; otherwise the first check that fails,
-    /// as for [`VerifiedDeviceList::verify`].
+    /// [`RecordError::WrongAccount`] if `current` is another account's;
+    /// otherwise the first check that fails, as for
+    /// [`VerifiedDeviceList::verify`]. A list that fails a check teaches
+    /// nothing. A revival is not an error: it is an [`AcceptOutcome`].
     pub fn accept(
         bytes: &[u8],
         keys: &AccountKeys,
         current: Option<&Self>,
-    ) -> Result<Self, RecordError> {
+    ) -> Result<AcceptOutcome, RecordError> {
         let known = current.map(|join| &join.0);
         let joined = VerifiedDeviceList::verify(bytes, keys, known)?;
+        let Some(current) = current else {
+            return Ok(AcceptOutcome::Accepted(Self(joined)));
+        };
         // Only a list the identity signed reaches this check (ADR 0014 section
         // 2.4: `CONFLICT`). The join itself lost which keys the list revived,
         // so the verified bytes are read once more.
-        if let Some(known) = known
-            && revives_a_revoked_key(bytes, known.devices())?
-        {
-            return Err(RecordError::RevivesRevokedKey);
+        let received =
+            DeviceSet::from_entries(&<DeviceList as RecordCodec>::decode(bytes)?.fields.devices)?
+                .entries();
+        if !revives_a_revoked_key(&received, current.devices()) {
+            return Ok(AcceptOutcome::Accepted(Self(joined)));
         }
-        Ok(Self(joined))
+        let tombstones = new_tombstones(&current.devices().entries(), &received);
+        if tombstones.is_empty() {
+            return Ok(AcceptOutcome::Conflict);
+        }
+        current
+            .with_learned(&tombstones)
+            .map(AcceptOutcome::ConflictLearned)
     }
 
     /// Learns the tombstones of a `DeviceList` whose version is at or below
@@ -185,12 +240,20 @@ impl DeviceListJoin {
             return Ok(StaleOutcome::NothingNew);
         }
         verify_decoded(&signed, keys, None, None)?;
-        let devices = DeviceSet::from_entries(&with_tombstones(&held, &tombstones)?)?;
-        Ok(StaleOutcome::Learned(Self(VerifiedDeviceList::stored(
-            *current.account_id(),
-            current.version(),
+        current.with_learned(&tombstones).map(StaleOutcome::Learned)
+    }
+
+    /// This join with `tombstones` (from `new_tombstones` over this join)
+    /// applied, at the same version: the one place where a refused list's
+    /// revocations enter the join, for stale lists and `CONFLICT` lists alike.
+    fn with_learned(&self, tombstones: &[DeviceEntry]) -> Result<Self, RecordError> {
+        let held = self.devices().entries();
+        let devices = DeviceSet::from_entries(&with_tombstones(&held, tombstones)?)?;
+        Ok(Self(VerifiedDeviceList::stored(
+            *self.account_id(),
+            self.version(),
             devices,
-        ))))
+        )))
     }
 
     /// The account.
@@ -306,18 +369,17 @@ impl DeviceListJoin {
     }
 }
 
-/// Whether the `DeviceList` in `bytes` lists as not revoked a key that
-/// `known` holds as revoked.
-fn revives_a_revoked_key(bytes: &[u8], known: &DeviceSet) -> Result<bool, RecordError> {
-    let received = <DeviceList as RecordCodec>::decode(bytes)?;
+/// Whether `received`, the entries of a verified `DeviceList`, lists as not
+/// revoked a key that `known` holds as revoked.
+fn revives_a_revoked_key(received: &[DeviceEntry], known: &DeviceSet) -> bool {
     let revoked: Vec<_> = known
         .revoked()
         .iter()
         .map(DeviceAuthPublicKey::serialize)
         .collect();
-    Ok(received.fields.devices.iter().any(|entry| {
-        entry.state == DeviceState::Listed && revoked.contains(&entry.auth_public_key)
-    }))
+    received
+        .iter()
+        .any(|entry| entry.state == DeviceState::Listed && revoked.contains(&entry.auth_public_key))
 }
 
 /// One stored entry; the key and the id are checked by `DeviceSet::from_entries`.
@@ -337,6 +399,8 @@ fn entry_from_state(chunk: &[u8; ENTRY_BYTES]) -> Result<DeviceEntry, RecordErro
 
 mod stale;
 
+#[cfg(test)]
+mod conflict_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]

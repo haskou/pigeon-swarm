@@ -17,6 +17,8 @@
 # Env: CLEAN_CLONE_TMP  parent of the clone (default /tmp; must be shared with Docker)
 #      CLEAN_CLONE_CMD  command run in the clone (default `./dev just ci`; the self-test overrides it)
 #      CLEAN_CLONE_KEEP=1  keep the clone (printed) instead of removing it
+#      DEV_SCCACHE      defaults to 0 here: the gate must not trust the shared compiler cache
+#                       (docs/dev.md, Compiler cache, Trust). An explicit value from the caller wins.
 #      DEV_VOL_TARGET etc. pass through to `./dev` (a separate target volume gives a cold build)
 # Exit: the exit code of the command in the clone; 2 = cannot build the clone.
 set -euo pipefail
@@ -62,7 +64,8 @@ clean_clone_main() {
   rm -f "$names_file"; names_file=""
 
   status=0
-  (cd "$clone" && bash -c "${CLEAN_CLONE_CMD:-./dev just ci}") || status=$?
+  # `-` not `:-`: an explicit but empty or invalid value reaches ./dev, which refuses it loudly.
+  (cd "$clone" && export DEV_SCCACHE="${DEV_SCCACHE-0}" && bash -c "${CLEAN_CLONE_CMD:-./dev just ci}") || status=$?
   echo "clean-clone-ci: command exit=$status"
   return "$status"
 }

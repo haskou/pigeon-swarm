@@ -274,7 +274,12 @@ no remote or cloud backend is configured and nothing is sent anywhere.
   run `./dev` on it, like the cargo registry volume; a process in a `./dev`
   container can write any entry. Entries are checked by their key only, so this
   is a convenience cache for a developer machine, not a build-provenance
-  store: a release or an audit build uses `DEV_SCCACHE=0`.
+  store: a release or an audit build uses `DEV_SCCACHE=0`. The clean-clone gate
+  (`tools/dev/clean-clone-ci.sh`, `just clean-clone-ci`) follows that rule: it
+  defaults `DEV_SCCACHE=0` for the `./dev just ci` run in the clone, so the gate
+  compiles from source. A `DEV_SCCACHE` set by the caller wins (for example
+  `DEV_SCCACHE=1` to warm a throwaway run);
+  `tools/dev/clean-clone-ci-selftest.sh` asserts both.
 - **Statistics are per container.** The server dies with the container, so read
   the hit rate in the same run:
   `./dev sh -c 'cargo test -p pigeon-crypto; sccache --show-stats'`. A second

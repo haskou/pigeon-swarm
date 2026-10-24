@@ -70,6 +70,43 @@ check test -z "$(ls -A "$tmpd")"
 CLEAN_CLONE_TMP=$parent CLEAN_CLONE_KEEP=1 CLEAN_CLONE_CMD=true bash "$here/clean-clone-ci.sh" >"$work/keep.out" 2>&1
 check test -n "$(ls -A "$parent")"
 
+# Compiler cache: the clone run defaults DEV_SCCACHE=0; an explicit caller value wins (card PS-551).
+# `sccache_seen_by <script> [VAR=value ...]` prints what the clone command sees; `unset` leaves it undefined.
+sccache_seen_by() {
+  local script=$1; shift
+  env -u DEV_SCCACHE "$@" CLEAN_CLONE_TMP="$parent" CLEAN_CLONE_CMD="echo \"seen=\${DEV_SCCACHE-unset}\"" \
+    bash "$script" 2>&1 | grep -x 'seen=.*' || true
+}
+sccache_defaults_off() { [ "$(sccache_seen_by "$1")" = "seen=0" ]; }
+sccache_caller_wins() {
+  [ "$(sccache_seen_by "$1" DEV_SCCACHE=1)" = "seen=1" ] && [ "$(sccache_seen_by "$1" DEV_SCCACHE=0)" = "seen=0" ]
+}
+# An empty or invalid explicit value is passed through untouched, so ./dev refuses it loudly.
+sccache_explicit_passes_through() {
+  [ "$(sccache_seen_by "$1" DEV_SCCACHE=)" = "seen=" ] && [ "$(sccache_seen_by "$1" DEV_SCCACHE=2)" = "seen=2" ]
+}
+check sccache_defaults_off "$here/clean-clone-ci.sh"
+check sccache_explicit_passes_through "$here/clean-clone-ci.sh"
+check sccache_caller_wins "$here/clean-clone-ci.sh"
+
+# Control: a planted script that runs the command without the default (the unset variable reaches ./dev, cache on)
+# and one that forces 0 over the caller must both be rejected by the matching assertion.
+cat >"$work/planted-nodefault.sh" <<'PLANTED'
+#!/usr/bin/env bash
+bash -c "$CLEAN_CLONE_CMD"
+PLANTED
+cat >"$work/planted-forced.sh" <<'PLANTED'
+#!/usr/bin/env bash
+DEV_SCCACHE=0 bash -c "$CLEAN_CLONE_CMD"
+PLANTED
+cat >"$work/planted-colon.sh" <<'PLANTED'
+#!/usr/bin/env bash
+DEV_SCCACHE="${DEV_SCCACHE:-0}" bash -c "$CLEAN_CLONE_CMD"
+PLANTED
+if sccache_explicit_passes_through "$work/planted-colon.sh"; then echo "FAIL control: script with :- default accepted"; fail=1; else echo "ok   control: script with :- default rejected"; fi
+if sccache_defaults_off "$work/planted-nodefault.sh"; then echo "FAIL control: script without default accepted"; fail=1; else echo "ok   control: script without default rejected"; fi
+if sccache_caller_wins "$work/planted-forced.sh"; then echo "FAIL control: script that overrides the caller accepted"; fail=1; else echo "ok   control: script that overrides the caller rejected"; fi
+
 if [ "$fail" -eq 0 ]; then
     echo "clean-clone-ci selftest: PASS"
 else

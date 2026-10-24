@@ -7,9 +7,10 @@
 //! ([`SignedPrekeyBatch`]); it holds no key in a form that was checked. This
 //! module orders what is left:
 //!
-//! 1. the sequence against the floor of the writer's pool: below it, or equal
-//!    with another body, is `STALE`; equal with the byte-identical body is
-//!    answered as applied. **Neither path checks a key form**: the identical
+//! 1. the sequence against the floor of the writer's **key** (`device_floors`,
+//!    which a purge keeps): below it, or equal with another body, is `STALE`;
+//!    equal with the body of the pool that is still stored is answered as
+//!    applied. After a purge no body is stored, so an equal sequence is `STALE`. **Neither path checks a key form**: the identical
 //!    retry was checked when it was first accepted, and a stale batch is never
 //!    stored;
 //! 2. only then the key forms, for a batch that is going to be stored;
@@ -24,6 +25,7 @@ use super::PrekeyPublishOutcome;
 use super::pool::{self, PoolState};
 use super::rate::TargetDevice;
 use crate::records::RecordStoreError;
+use crate::records::device_floors;
 use crate::records::refusal::Refusal;
 
 /// Applies the floor, the key forms, the cap and the store to `signed`, which
@@ -42,21 +44,20 @@ pub(in crate::records) fn store(
     pool_size: u32,
 ) -> Result<PrekeyPublishOutcome, RecordStoreError> {
     let writer_key = writer.serialize();
+    // The floor is the key's and is read in this transaction: it is still there
+    // after a purge, and no concurrent writer can lower it.
+    let floor = device_floors::read(connection, &target.account_id, &writer_key)?.batch_sequence;
     let existing = pool::read_state(connection, target)?;
     // A pool of another key is a purge that lost a race: it is no floor.
-    let floor = existing.filter(|state| state.writer_key == writer_key);
-    let settled = match &floor {
-        Some(floor) => settle_against_floor(connection, target, floor, &signed)?,
-        None => None,
-    };
-    if let Some(settled) = settled {
+    let own_pool = existing.filter(|state| state.writer_key == writer_key);
+    if let Some(settled) = settle_against_floor(connection, target, floor, own_pool, &signed)? {
         return Ok(settled);
     }
     let verified = match check_key_forms(signed) {
         Ok(verified) => verified,
         Err(error) => return Ok(PrekeyPublishOutcome::Refused(Refusal::of(error))),
     };
-    if existing.is_some() && floor.is_none() {
+    if existing.is_some() && own_pool.is_none() {
         pool::delete_keys(connection, target)?;
     }
     pool::write_state(
@@ -64,31 +65,48 @@ pub(in crate::records) fn store(
         target,
         &PoolState {
             writer_key,
-            sequence: verified.sequence(),
             body_digest: *verified.body_digest(),
         },
+    )?;
+    device_floors::raise_batch_sequence(
+        connection,
+        &target.account_id,
+        &writer_key,
+        verified.sequence(),
     )?;
     add_keys(connection, target, &verified, pool_size)
 }
 
-/// The answer for a batch at or below the floor, or `None` for a batch above it.
+/// The answer for a batch at or below the key's `floor`, or `None` for a batch
+/// above it (or a key that never published one).
+///
+/// A pool of the key without a floor cannot happen (one transaction writes
+/// both) and is [`RecordStoreError::CorruptRecord`].
 fn settle_against_floor(
     connection: &Connection,
     target: &TargetDevice,
-    floor: &PoolState,
+    floor: Option<u64>,
+    own_pool: Option<PoolState>,
     signed: &SignedPrekeyBatch,
 ) -> Result<Option<PrekeyPublishOutcome>, RecordStoreError> {
-    if signed.sequence() > floor.sequence {
+    let Some(floor) = floor else {
+        return if own_pool.is_some() {
+            Err(RecordStoreError::CorruptRecord)
+        } else {
+            Ok(None)
+        };
+    };
+    if signed.sequence() > floor {
         return Ok(None);
     }
-    if signed.sequence() == floor.sequence && *signed.body_digest() == floor.body_digest {
+    let retry_of_stored_batch = signed.sequence() == floor
+        && own_pool.is_some_and(|pool| pool.body_digest == *signed.body_digest());
+    if retry_of_stored_batch {
         return Ok(Some(PrekeyPublishOutcome::Identical {
             stored: pool::len(connection, target)?,
         }));
     }
-    Ok(Some(PrekeyPublishOutcome::Stale {
-        current: floor.sequence,
-    }))
+    Ok(Some(PrekeyPublishOutcome::Stale { current: floor }))
 }
 
 /// Appends the keys of `verified` in order: an id already in the pool, and any

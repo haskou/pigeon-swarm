@@ -14,6 +14,7 @@ use super::PrekeyPublishOutcome;
 use super::batch::key_form_checks;
 use crate::records::bundle::BundleStore as _;
 use crate::records::bundle::test_support::{Device, Node, bad_key, fresh_keys, set_of};
+use crate::records::device_floors;
 use crate::records::device_list::DeviceListStore as _;
 use crate::records::identity_doc::IdentityDocStore as _;
 use crate::records::refusal::Refusal;
@@ -65,16 +66,22 @@ fn an_identical_retry_with_a_bad_key_is_answered_as_applied_and_decompresses_no_
     .body_digest();
     node.raw()
         .execute(
-            "INSERT INTO prekey_pools (account_id, device_id, writer_key, sequence, body_digest)
-             VALUES (?1, 1, ?2, ?3, ?4)",
+            "INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest)
+             VALUES (?1, 1, ?2, ?3)",
             params![
                 node.alice.bytes().as_slice(),
                 device.public.serialize().as_slice(),
-                7_u64.to_be_bytes().as_slice(),
                 digest.as_slice()
             ],
         )
         .unwrap();
+    device_floors::raise_batch_sequence(
+        &node.raw(),
+        &node.alice.bytes(),
+        &device.public.serialize(),
+        7,
+    )
+    .unwrap();
 
     let before = key_form_checks::count();
     assert_eq!(

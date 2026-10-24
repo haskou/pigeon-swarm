@@ -16,10 +16,12 @@ use pigeon_proto::directory::{DeviceBundle, DirectoryEncodingError, PrekeyBatch}
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::TransactionBehavior;
 
+use super::schema::StoredBundle;
 use super::{BundleFetchOutcome, BundlePublishOutcome, BundleStore, authority, fetch, schema};
 use crate::connection_gate::SourcePrefix;
 use crate::records::RecordStoreError;
 use crate::records::database::RecordDatabase;
+use crate::records::device_floors;
 use crate::records::device_list::{AccountKeyLookup, DeviceListStore};
 use crate::records::prekeys::{
     PrekeyLimits, PrekeyPublishOutcome, PrekeyRateLimiter, TargetDevice, batch,
@@ -105,19 +107,13 @@ impl BundleStore for SqliteBundleStore {
         if let Some(refusal) = authority::confirm(&transaction, &keys, &device)? {
             return Ok(BundlePublishOutcome::Refused(refusal));
         }
+        // The floor is the key's and is read in this transaction: it is still
+        // there after a purge, and no concurrent writer can lower it.
+        let floor = device_floors::read(&transaction, &account_id, &writer_key)?.bundle_version;
         let stored =
             schema::read_written_by(&transaction, &account_id, device_id.get(), &writer_key)?;
-        if let Some(stored) = stored {
-            if stored.record == record {
-                return Ok(BundlePublishOutcome::Identical {
-                    version: stored.version,
-                });
-            }
-            if verified.version() <= stored.version {
-                return Ok(BundlePublishOutcome::Stale {
-                    current: stored.version,
-                });
-            }
+        if let Some(settled) = settle_against_floor(floor, stored, record, verified.version())? {
+            return Ok(settled);
         }
         let written = schema::write(
             &transaction,
@@ -125,7 +121,15 @@ impl BundleStore for SqliteBundleStore {
             device_id.get(),
             &writer_key,
             record,
-        );
+        )
+        .and_then(|()| {
+            device_floors::raise_bundle_version(
+                &transaction,
+                &account_id,
+                &writer_key,
+                verified.version(),
+            )
+        });
         match written {
             Ok(()) => {}
             Err(error) if error.is_missing_identity_doc() => {
@@ -200,6 +204,34 @@ impl BundleStore for SqliteBundleStore {
     ) -> Result<BundleFetchOutcome, RecordStoreError> {
         fetch::fetch(self, account_id, device_id, requester, now)
     }
+}
+
+/// The answer for a bundle at or below the key's floor, or `None` for one above
+/// it. A bundle byte-identical to the stored one is answered as applied; after a
+/// purge there are no stored bytes, so an equal version is `STALE` (ADR 0014
+/// section 2.6, "The purge deletes the bytes and the keys, never the floors").
+///
+/// A stored bundle whose version is not the floor's cannot happen (the same
+/// transaction writes both) and is [`RecordStoreError::CorruptRecord`].
+fn settle_against_floor(
+    floor: Option<u64>,
+    stored: Option<StoredBundle>,
+    record: &[u8],
+    version: u64,
+) -> Result<Option<BundlePublishOutcome>, RecordStoreError> {
+    if let Some(stored) = stored {
+        if floor != Some(stored.version) {
+            return Err(RecordStoreError::CorruptRecord);
+        }
+        if stored.record == record {
+            return Ok(Some(BundlePublishOutcome::Identical {
+                version: stored.version,
+            }));
+        }
+    }
+    Ok(floor
+        .filter(|floor| version <= *floor)
+        .map(|current| BundlePublishOutcome::Stale { current }))
 }
 
 fn refused(error: DirectoryError) -> BundlePublishOutcome {

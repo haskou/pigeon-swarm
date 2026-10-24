@@ -26,7 +26,7 @@ use super::identity_doc::SqliteIdentityDocStore;
 use super::profile::SqliteProfileStore;
 
 /// The tables and triggers of the file, in the order they were created.
-const EXPECTED_SCHEMA: [(&str, &str); 14] = [
+const EXPECTED_SCHEMA: [(&str, &str); 16] = [
     ("table", "identity_docs"),
     ("table", "admitted_identities"),
     ("table", "profiles"),
@@ -34,12 +34,14 @@ const EXPECTED_SCHEMA: [(&str, &str); 14] = [
     ("trigger", "device_lists_need_an_identity_doc"),
     ("trigger", "profiles_need_an_identity_doc"),
     ("table", "device_bundles"),
+    ("table", "device_floors"),
     ("table", "prekey_pools"),
     ("table", "one_time_prekeys"),
     // The index and the sequence table that `one_time_prekeys` brings along.
     ("index", "sqlite_autoindex_one_time_prekeys_1"),
     ("table", "sqlite_sequence"),
     ("trigger", "device_bundles_need_an_identity_doc"),
+    ("trigger", "device_floors_need_an_identity_doc"),
     ("trigger", "prekey_pools_need_an_identity_doc"),
     ("trigger", "one_time_prekeys_need_an_identity_doc"),
 ];

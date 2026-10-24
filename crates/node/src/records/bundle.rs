@@ -40,6 +40,8 @@ mod store;
 #[cfg(test)]
 mod fetch_tests;
 #[cfg(test)]
+mod floor_tests;
+#[cfg(test)]
 mod publish_tests;
 #[cfg(test)]
 mod purge_tests;

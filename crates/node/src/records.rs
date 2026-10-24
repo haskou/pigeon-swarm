@@ -26,6 +26,7 @@
 
 pub mod bundle;
 mod database;
+mod device_floors;
 pub mod device_list;
 mod error;
 #[cfg(test)]

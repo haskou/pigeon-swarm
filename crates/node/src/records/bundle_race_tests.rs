@@ -10,12 +10,13 @@ use std::sync::{Arc, Mutex};
 
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::identity_records::device_join::DeviceListJoin;
-use pigeon_crypto::identity_records::device_list::RemoteDevice;
+use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::RecordStoreError;
 use super::bundle::test_support::{
-    Device, Node, batch_for, bundle_bytes, fresh_keys, revoking, set_of, users_limits,
+    Device, Node, batch_for, bundle_bytes, fresh_keys, revoking, set_of, standby_and_active,
+    users_limits,
 };
 use super::bundle::{BundlePublishOutcome, BundleStore as _, SqliteBundleStore};
 use super::device_list::{DeviceListStore, PublishOutcome, SqliteDeviceListStore};
@@ -294,4 +295,165 @@ fn a_batch_checked_under_keys_replaced_after_the_authorization_is_refused() {
         ))
     );
     assert_eq!(node.pool_ids(1), Vec::<u32>::new());
+}
+
+/// Alice's `kept` (id 1) published bundle 7 and batch 4. `standby_and_active`
+/// gives the key that a larger key pushes to standby, and the larger key.
+fn alice_with_a_key_that_can_be_pushed_to_standby() -> (Node, Device, Device, DeviceSet) {
+    let (standby, active, both) = standby_and_active(1);
+    let node = Node::new();
+    node.alice_list(1, &set_of(&[&standby]));
+    node.publish_bundle(&standby, 7);
+    node.fill_pool(&standby, 4, 2);
+    (node, standby, active, both)
+}
+
+/// The race of a purge: the key is authorized, then a list makes it standby
+/// (the purge deletes its bytes and keys) and another list makes it the holder
+/// again, and only then does the write reach its transaction.
+fn standby_and_active_again_after_authorizing(
+    node: &Node,
+    active: &Device,
+    both: &DeviceSet,
+) -> impl FnOnce() + Send + use<> {
+    let lists = node.lists.clone();
+    let standby_list = node.alice_list_bytes(2, both);
+    let active_again_list = node.alice_list_bytes(3, &revoking(both.clone(), active));
+    move || {
+        for list in [standby_list, active_again_list] {
+            assert!(matches!(
+                lists.publish(&list).unwrap(),
+                PublishOutcome::Accepted { .. }
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_bundle_authorized_before_a_purge_and_a_return_to_active_meets_the_kept_floor() {
+    let (node, standby, active, both) = alice_with_a_key_that_can_be_pushed_to_standby();
+    let racing = store_authorized_then(
+        &node,
+        standby_and_active_again_after_authorizing(&node, &active, &both),
+    );
+
+    let outcome = racing
+        .publish_bundle(&bundle_bytes(&node.alice, &standby, 5))
+        .unwrap();
+
+    assert_eq!(outcome, BundlePublishOutcome::Stale { current: 7 });
+    assert_eq!(node.stored_bundle(1), None, "the purge deleted the bytes");
+}
+
+#[test]
+fn a_batch_authorized_before_a_purge_and_a_return_to_active_meets_the_kept_floor() {
+    let (node, standby, active, both) = alice_with_a_key_that_can_be_pushed_to_standby();
+    let racing = store_authorized_then(
+        &node,
+        standby_and_active_again_after_authorizing(&node, &active, &both),
+    );
+
+    let outcome = racing
+        .publish_prekeys(&node.batch(&standby, 3, fresh_keys(1)))
+        .unwrap();
+
+    assert_eq!(outcome, PrekeyPublishOutcome::Stale { current: 4 });
+    assert_eq!(node.pool_ids(1), Vec::<u32>::new());
+}
+
+#[test]
+fn a_bundle_authorized_before_a_higher_version_was_stored_is_stale_and_the_floor_stays() {
+    let node = Node::new();
+    let device = Device::new(1);
+    node.alice_list(1, &set_of(&[&device]));
+    node.publish_bundle(&device, 1);
+    let other_store = Arc::new(node.restarted_store(users_limits()));
+    let higher = bundle_bytes(&node.alice, &device, 9);
+    let racing = store_authorized_then(&node, {
+        let higher = higher.clone();
+        move || {
+            assert_eq!(
+                other_store.publish_bundle(&higher).unwrap(),
+                BundlePublishOutcome::Accepted { version: 9 }
+            );
+        }
+    });
+
+    let outcome = racing
+        .publish_bundle(&bundle_bytes(&node.alice, &device, 5))
+        .unwrap();
+
+    assert_eq!(outcome, BundlePublishOutcome::Stale { current: 9 });
+    assert_eq!(node.stored_bundle(1), Some(higher));
+}
+
+#[test]
+fn a_batch_authorized_before_a_higher_sequence_was_stored_is_stale_and_the_floor_stays() {
+    let node = Node::new();
+    let device = Device::new(1);
+    node.alice_list(1, &set_of(&[&device]));
+    node.fill_pool(&device, 1, 1);
+    let other_store = Arc::new(node.restarted_store(users_limits()));
+    let higher = node.batch(&device, 9, fresh_keys(2));
+    let racing = store_authorized_then(&node, {
+        let higher = higher.clone();
+        move || {
+            assert!(matches!(
+                other_store.publish_prekeys(&higher).unwrap(),
+                PrekeyPublishOutcome::Stored { .. }
+            ));
+        }
+    });
+
+    let outcome = racing
+        .publish_prekeys(&node.batch(&device, 5, fresh_keys(1)))
+        .unwrap();
+
+    assert_eq!(outcome, PrekeyPublishOutcome::Stale { current: 9 });
+    assert_eq!(node.pool_ids(1).len(), 3, "the stale batch added nothing");
+}
+
+#[test]
+fn concurrent_writers_of_one_key_never_lower_its_floor() {
+    let node = Node::new();
+    let device = Device::new(1);
+    node.alice_list(1, &set_of(&[&device]));
+    let bundles: Vec<Vec<u8>> = (1..=8)
+        .map(|version| bundle_bytes(&node.alice, &device, version))
+        .collect();
+    let batches: Vec<Vec<u8>> = (1..=8)
+        .map(|sequence| node.batch(&device, sequence, fresh_keys(1)))
+        .collect();
+    let stores: Vec<SqliteBundleStore> = (0..4)
+        .map(|_| node.restarted_store(users_limits()))
+        .collect();
+
+    std::thread::scope(|scope| {
+        for (index, store) in stores.iter().enumerate() {
+            let (bundles, batches) = (&bundles, &batches);
+            scope.spawn(move || {
+                // Each thread writes the eight in its own order, high ones last
+                // for some and first for others.
+                for step in 0..8 {
+                    let position = if index % 2 == 0 { step } else { 7 - step };
+                    let bundle = store.publish_bundle(&bundles[position]).unwrap();
+                    let batch = store.publish_prekeys(&batches[position]).unwrap();
+                    assert!(!matches!(bundle, BundlePublishOutcome::Refused(_)));
+                    assert!(!matches!(batch, PrekeyPublishOutcome::Refused(_)));
+                }
+            });
+        }
+    });
+
+    let (version, sequence): (Vec<u8>, Vec<u8>) = node
+        .raw()
+        .query_row(
+            "SELECT bundle_version, batch_sequence FROM device_floors",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(version, 8_u64.to_be_bytes());
+    assert_eq!(sequence, 8_u64.to_be_bytes());
+    assert_eq!(node.stored_bundle(1), Some(bundles[7].clone()));
 }

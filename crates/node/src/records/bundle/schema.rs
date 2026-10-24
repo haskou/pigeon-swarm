@@ -17,10 +17,12 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 
 use crate::records::RecordStoreError;
 use crate::records::database::guard_table;
+use crate::records::device_floors;
 use crate::records::prekeys::pool;
 
 /// The table. `record` is the received `DeviceBundle`, canonical, unchanged;
-/// its version is read back by decoding it, the only copy of the number.
+/// its version is read back by decoding it. The floor of the key that wrote it
+/// is not here: it is the key's row in `device_floors`, which outlives this one.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS device_bundles (
     account_id BLOB NOT NULL CHECK (length(account_id) = 32),
@@ -39,8 +41,10 @@ CREATE TABLE IF NOT EXISTS device_bundles (
 /// first.
 pub(in crate::records) fn create_tables(connection: &Connection) -> Result<(), RecordStoreError> {
     connection.execute_batch(SCHEMA)?;
+    device_floors::create_table(connection)?;
     pool::create_tables(connection)?;
-    for table in ["device_bundles"].into_iter().chain(pool::TABLES) {
+    let tables = ["device_bundles", device_floors::TABLE];
+    for table in tables.into_iter().chain(pool::TABLES) {
         guard_table(connection, table)?;
     }
     Ok(())
@@ -127,14 +131,16 @@ pub(super) fn delete_written_by(
     Ok(())
 }
 
-/// Deletes every bundle and every pool of `account_id`, through `connection`,
-/// which belongs to the caller's open transaction: the removal of an account
-/// (PS-352) commits or rolls back with the `IdentityDoc` it removes.
+/// Deletes every bundle, every pool and every floor of `account_id`, through
+/// `connection`, which belongs to the caller's open transaction: the removal of
+/// an account (PS-352) commits or rolls back with the `IdentityDoc` it removes.
+/// The floors go only here, never with a purge.
 pub(in crate::records) fn delete_account(
     connection: &Connection,
     account_id: &[u8; ACCOUNT_ID_BYTES],
 ) -> Result<(), RecordStoreError> {
     pool::delete_for_account(connection, account_id)?;
+    device_floors::delete_for_account(connection, account_id)?;
     connection.execute(
         "DELETE FROM device_bundles WHERE account_id = ?1",
         [account_id.as_slice()],

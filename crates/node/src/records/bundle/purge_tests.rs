@@ -402,9 +402,11 @@ fn the_purge_source_has_no_commit_no_nested_transaction_and_only_deletes() {
     assert_eq!(purge_violations(purge), Vec::<&str>::new());
     let schema = include_str!("schema.rs");
     let pool = include_str!("../prekeys/pool.rs");
+    let floors = include_str!("../device_floors.rs");
     let deleting = [
         function_source(schema, "delete_written_by"),
         function_source(schema, "delete_account"),
+        function_source(floors, "delete_for_account"),
         function_source(pool, "delete_written_by"),
         function_source(pool, "delete_for_account"),
     ];
@@ -415,8 +417,10 @@ fn the_purge_source_has_no_commit_no_nested_transaction_and_only_deletes() {
             "{function}"
         );
     }
-    // The purge reaches the tables through these functions only.
+    // The purge reaches the tables through these functions only, and never
+    // reaches the floors (ADR 0014 section 2.6, amendment PS-369).
     assert!(purge.contains("delete_written_by"));
+    assert!(!purge.contains("device_floors"));
 }
 
 #[test]

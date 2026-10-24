@@ -21,6 +21,7 @@ ci:
 ci-selftest:
     bash tools/dev/ci-stages-selftest.sh
     bash tools/dev/scratch-mount-selftest.sh
+    bash tools/dev/disk-guard-selftest.sh
     bash tools/dev/wasm/selftest.sh
 
 # Rustdoc for the whole workspace, warnings are errors (broken or private intra-doc links).

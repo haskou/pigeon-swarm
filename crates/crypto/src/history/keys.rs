@@ -23,8 +23,6 @@ use crate::derive;
 use crate::secret::Secret;
 use crate::seed::SEED_LEN;
 
-/// Root label of key version 1 (ADR 0001 section 2.3, ADR 0019 section 2.3 rule 4).
-const ROOT_LABEL_KEY_VERSION_1: &[u8] = b"pigeon.history.v1";
 /// `info` prefix of the per-object key (ADR 0019 section 2.3, registered in ADR
 /// 0001 section 2.3 [A4] by amendment A16). The `0x00` after it ends the label.
 const OBJECT_KEY_LABEL: &[u8] = b"pigeon.history.object-key.v1";
@@ -36,7 +34,7 @@ const KEY_LEN: usize = 32;
 fn root_label(key_version: u8) -> Result<&'static [u8], HistoryError> {
     match key_version {
         0 => Err(HistoryError::KeyVersionBelowFloor),
-        1 => Ok(ROOT_LABEL_KEY_VERSION_1),
+        1 => Ok(derive::HISTORY_LABEL),
         _ => Err(HistoryError::KeyVersionUnknown),
     }
 }

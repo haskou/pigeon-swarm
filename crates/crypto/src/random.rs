@@ -18,7 +18,9 @@
 //!   gate** (straight from `OsRng`, so the initializer never re-enters the
 //!   `OnceLock`) and refused if either is all zero or both are equal
 //!   (section 3.7). Binaries also call [`check_generator`] at start.
-//! - **C1, the hedged derivation** (`hedged`): for a value this crate derives
+//! - **C1, the hedged derivation** (`hedged`, and `hedged_pieces` for a row
+//!   whose `X` is a variable-length plaintext given in pieces, which writes the
+//!   `u32` BE length of `X` itself, section 3.2): for a value this crate derives
 //!   while a device secret `S` exists,
 //!   `OKM = HKDF-Expand(HKDF-Extract(salt = R, IKM = S ‖ X), domain ‖ 0x00 ‖ context, L)`
 //!   with `R` 32 fresh bytes from the draw path (an all-zero `R` is refused):
@@ -33,7 +35,7 @@
 //! function that picks its own generator (rule 3.8.6).
 //!
 //! The API is deliberately small (card PS-251 builds on it): `fill`,
-//! `nonzero_block` (PS-265), `AbortingRng`, `hedged` and the registered
+//! `nonzero_block` (PS-265), `AbortingRng`, `hedged`, `hedged_pieces` (PS-406) and the registered
 //! domains below, plus the public [`check_generator`] for binaries.
 
 use std::io::Write as _;
@@ -181,12 +183,7 @@ pub(crate) const BLOCK_LEN: usize = R_LEN;
 /// row 21, ADR 0012 section 2.8 condition 4). The tests plant the block with
 /// the same hook as `R` (`tests::with_planted_r`).
 pub(crate) fn nonzero_block(block: &mut [u8; BLOCK_LEN]) {
-    planted_or_fresh(block);
-    enforce(if all_zero(block) {
-        Err(Refusal::AllZero)
-    } else {
-        Ok(())
-    });
+    draw_nonzero_r(block);
 }
 
 /// The generator handed to libsignal (`rand09::RngCore + CryptoRng`), over
@@ -233,13 +230,19 @@ pub(crate) fn hedged<const S: usize, const X: usize, const L: usize>(
     output: &mut [u8; L],
 ) {
     let mut r = Zeroizing::new([0_u8; R_LEN]);
-    planted_or_fresh(&mut r);
+    draw_nonzero_r(&mut r);
+    derive(&r, domain, secret, extra, context, output);
+}
+
+/// The fresh `R` of one hedged value; an all-zero `R` aborts (ADR 0013
+/// section 3.7).
+fn draw_nonzero_r(r: &mut [u8; R_LEN]) {
+    planted_or_fresh(r);
     enforce(if all_zero(&r[..]) {
         Err(Refusal::AllZero)
     } else {
         Ok(())
     });
-    derive(&r, domain, secret, extra, context, output);
 }
 
 /// The fresh `R` of one hedged value (a planted one in the tests that check
@@ -263,10 +266,24 @@ fn derive<const S: usize, const X: usize, const L: usize>(
     context: &[&[u8]],
     output: &mut [u8; L],
 ) {
+    derive_from_pieces(r, domain, &[&secret[..], &extra[..]], context, output);
+}
+
+/// C1 over `ikm_pieces`, fed to HMAC one after the other (never joined into a
+/// buffer): extract with `R` as the salt, wipe the PRK copy at once, expand
+/// with `domain ‖ 0x00 ‖ context`. The one body of both hedged entries.
+fn derive_from_pieces<const L: usize>(
+    r: &[u8; R_LEN],
+    domain: &[u8],
+    ikm_pieces: &[&[u8]],
+    context: &[&[u8]],
+    output: &mut [u8; L],
+) {
     const { assert!(L <= MAX_OUTPUT_LEN, "ADR 0013 section 3.2: L is at most 64") };
     let mut extract = HkdfExtract::<Sha256>::new(Some(&r[..]));
-    extract.input_ikm(&secret[..]);
-    extract.input_ikm(&extra[..]);
+    for piece in ikm_pieces {
+        extract.input_ikm(piece);
+    }
     let (mut prk, expander) = extract.finalize();
     prk[..].zeroize();
     let mut info: Vec<&[u8]> = Vec::with_capacity(context.len() + 2);
@@ -276,6 +293,67 @@ fn derive<const S: usize, const X: usize, const L: usize>(
     // `L ≤ 64` is checked at compile time above, far below HKDF-SHA-256's
     // limit of 255 · 32 bytes, so the only error of `expand` cannot happen.
     let _cannot_fail = expander.expand_multi_info(&info, output);
+}
+
+/// The extra input `X` of a variable-length row is longer than its `u32`
+/// length prefix can state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ExtraTooLong;
+
+/// The hedged derivation of ADR 0013 section 3.2 for a row whose `X` is a
+/// variable-length plaintext, given in `extra_pieces` (their concatenation is
+/// the plaintext). As the section says for "a future domain with variable
+/// plaintext", `X = u32 BE length ‖ plaintext`: this function writes the
+/// length itself, so no caller can forget it and `S ‖ X` stays canonical. The
+/// pieces are fed to HMAC one after the other and never joined; `R` is the
+/// same aborting draw as [`hedged`] (an all-zero `R` aborts, the PRK copy is
+/// wiped).
+///
+/// # Errors
+///
+/// [`ExtraTooLong`] if the pieces together are longer than `u32::MAX` bytes;
+/// refused before `R` is drawn.
+pub(crate) fn hedged_pieces<const S: usize, const L: usize>(
+    domain: &[u8],
+    secret: &[u8; S],
+    extra_pieces: &[&[u8]],
+    context: &[&[u8]],
+    output: &mut [u8; L],
+) -> Result<(), ExtraTooLong> {
+    let length = extra_length_prefix(extra_pieces)?;
+    let mut r = Zeroizing::new([0_u8; R_LEN]);
+    draw_nonzero_r(&mut r);
+    derive_pieces(&r, domain, secret, (&length, extra_pieces), context, output);
+    Ok(())
+}
+
+/// The deterministic derivation of [`hedged_pieces`], for fixed `R`.
+fn derive_pieces<const S: usize, const L: usize>(
+    r: &[u8; R_LEN],
+    domain: &[u8],
+    secret: &[u8; S],
+    (length, extra_pieces): (&[u8; 4], &[&[u8]]),
+    context: &[&[u8]],
+    output: &mut [u8; L],
+) {
+    let mut ikm_pieces: Vec<&[u8]> = Vec::with_capacity(extra_pieces.len() + 2);
+    ikm_pieces.push(&secret[..]);
+    ikm_pieces.push(length);
+    ikm_pieces.extend_from_slice(extra_pieces);
+    derive_from_pieces(r, domain, &ikm_pieces, context, output);
+}
+
+/// The `u32` big-endian length of the concatenated `pieces`.
+fn extra_length_prefix(pieces: &[&[u8]]) -> Result<[u8; 4], ExtraTooLong> {
+    let mut total: u64 = 0;
+    for piece in pieces {
+        total = total
+            .checked_add(u64::try_from(piece.len()).map_err(|_| ExtraTooLong)?)
+            .ok_or(ExtraTooLong)?;
+    }
+    u32::try_from(total)
+        .map(u32::to_be_bytes)
+        .map_err(|_| ExtraTooLong)
 }
 
 /// A context field longer than a `u16` length prefix can state.
@@ -337,6 +415,27 @@ pub(crate) mod tests {
         let mut output = [0_u8; L];
         derive(r, domain, secret, extra, context, &mut output);
         output
+    }
+
+    /// The deterministic derivation of [`hedged_pieces`], for fixed `R`.
+    pub(crate) fn derive_pieces_with<const S: usize, const L: usize>(
+        r: &[u8; R_LEN],
+        domain: &[u8],
+        secret: &[u8; S],
+        extra_pieces: &[&[u8]],
+        context: &[&[u8]],
+    ) -> Result<[u8; L], ExtraTooLong> {
+        let length = extra_length_prefix(extra_pieces)?;
+        let mut output = [0_u8; L];
+        derive_pieces(
+            r,
+            domain,
+            secret,
+            (&length, extra_pieces),
+            context,
+            &mut output,
+        );
+        Ok(output)
     }
 
     pub(crate) fn unhex<const N: usize>(text: &str) -> [u8; N] {
@@ -514,6 +613,111 @@ pub(crate) mod tests {
         assert_ne!(fresh, planted, "outside the scope R is fresh again");
     }
 
+    /// The pieces entry is `hedged` with `X = u32 BE length ‖ plaintext`, however the
+    /// plaintext is cut into pieces.
+    #[test]
+    fn hedged_pieces_is_hedged_over_the_length_prefixed_plaintext() {
+        let r = counting::<32>(0xa0);
+        let secret = counting::<32>(0x60);
+        let plaintext = counting::<37>(0x10);
+        let mut prefixed = 37_u32.to_be_bytes().to_vec();
+        prefixed.extend_from_slice(&plaintext);
+        let context: [&[u8]; 2] = [&[1, 2], &[3]];
+        let expected: [u8; 32] = {
+            let mut output = [0_u8; 32];
+            let ikm = [&secret[..], &prefixed[..]].concat();
+            derive_from_pieces(&r, WRAP_NONCE_DOMAIN, &[&ikm], &context, &mut output);
+            output
+        };
+        for cut in [&[37_usize][..], &[0, 37], &[1, 36], &[10, 20, 7], &[37, 0]] {
+            let mut pieces: Vec<&[u8]> = Vec::new();
+            let mut start = 0;
+            for length in cut {
+                pieces.push(&plaintext[start..start + length]);
+                start += length;
+            }
+            let got: [u8; 32] =
+                derive_pieces_with(&r, WRAP_NONCE_DOMAIN, &secret, &pieces, &context)
+                    .expect("short");
+            assert_eq!(got, expected, "cut {cut:?}");
+        }
+    }
+
+    /// The length of `X` is part of the input: a plaintext and the same
+    /// plaintext with a byte moved from the plaintext into the context differ.
+    #[test]
+    fn hedged_pieces_binds_the_length_of_the_plaintext() {
+        let r = [7_u8; 32];
+        let secret = [1_u8; 32];
+        let long: [u8; 32] =
+            derive_pieces_with(&r, WRAP_NONCE_DOMAIN, &secret, &[&[1, 2, 3]], &[&[]])
+                .expect("short");
+        let short: [u8; 32] =
+            derive_pieces_with(&r, WRAP_NONCE_DOMAIN, &secret, &[&[1, 2]], &[&[3]]).expect("short");
+        assert_ne!(long, short);
+        let empty: [u8; 32] =
+            derive_pieces_with(&r, WRAP_NONCE_DOMAIN, &secret, &[], &[]).expect("short");
+        let empty_piece: [u8; 32] =
+            derive_pieces_with(&r, WRAP_NONCE_DOMAIN, &secret, &[&[]], &[]).expect("short");
+        assert_eq!(empty, empty_piece, "empty pieces add nothing");
+        let fixed: [u8; 32] = derive_with(&r, WRAP_NONCE_DOMAIN, &secret, &[0, 0, 0, 0], &[]);
+        assert_eq!(empty, fixed, "an empty plaintext is X = 00 00 00 00");
+    }
+
+    #[test]
+    fn the_length_prefix_of_the_pieces_counts_all_of_them() {
+        assert_eq!(extra_length_prefix(&[]), Ok([0; 4]));
+        assert_eq!(extra_length_prefix(&[&[1; 3], &[2; 5]]), Ok([0, 0, 0, 8]));
+    }
+
+    /// `X` longer than its `u32` prefix can state is refused before `R` is drawn:
+    /// under a planted all-zero `R` (which would abort) the call returns the error.
+    /// One lazily zeroed 1 GiB buffer is referenced several times, never copied.
+    #[test]
+    fn pieces_longer_than_u32_max_are_refused_before_r_is_drawn() {
+        if usize::BITS < 64 {
+            // A 1 GiB buffer does not fit a 32-bit address space.
+            return;
+        }
+        let buffer = vec![0_u8; 1 << 30];
+        let piece: &[u8] = &buffer;
+        let exactly_one_over: [&[u8]; 4] = [piece; 4];
+        let well_over: [&[u8]; 5] = [piece; 5];
+        let at_the_limit: [&[u8]; 4] = [piece, piece, piece, &piece[1..]];
+        assert_eq!(
+            extra_length_prefix(&at_the_limit),
+            Ok(u32::MAX.to_be_bytes())
+        );
+        for pieces in [&exactly_one_over[..], &well_over[..]] {
+            assert_eq!(extra_length_prefix(pieces), Err(ExtraTooLong));
+            let mut output = [0_u8; 32];
+            let outcome = with_planted_r([0; 32], || {
+                hedged_pieces(WRAP_NONCE_DOMAIN, &[1; 32], pieces, &[], &mut output)
+            });
+            assert_eq!(outcome, Err(ExtraTooLong));
+        }
+    }
+
+    #[test]
+    fn a_planted_r_is_used_by_the_pieces_entry() {
+        let planted: [u8; 32] = with_planted_r([7; 32], || {
+            let mut output = [0_u8; 32];
+            hedged_pieces(
+                WRAP_NONCE_DOMAIN,
+                &[1; 32],
+                &[&[9, 9]],
+                &[&[4]],
+                &mut output,
+            )
+            .expect("short");
+            output
+        });
+        let expected: [u8; 32] =
+            derive_pieces_with(&[7; 32], WRAP_NONCE_DOMAIN, &[1; 32], &[&[9, 9]], &[&[4]])
+                .expect("short");
+        assert_eq!(planted, expected);
+    }
+
     /// The child side of the abort tests: does nothing unless the parent test
     /// set the variable, then fails the way the variable names.
     const CHILD_VARIABLE: &str = "PIGEON_PS235_ABORT_CHILD";
@@ -526,6 +730,12 @@ pub(crate) mod tests {
                 let mut output = [0_u8; 16];
                 with_planted_r([0; 32], || {
                     hedged(WRAP_SALT_DOMAIN, &[1; 32], &[], &[], &mut output);
+                });
+            }
+            Ok("zero-r-pieces") => {
+                let mut output = [0_u8; 32];
+                with_planted_r([0; 32], || {
+                    let _ = hedged_pieces(WRAP_NONCE_DOMAIN, &[1; 32], &[&[1]], &[], &mut output);
                 });
             }
             Ok("zero-block") => {
@@ -562,7 +772,13 @@ pub(crate) mod tests {
     /// abort (no exit code: killed by a signal) and the one fixed line.
     #[test]
     fn every_refusal_aborts_the_process_with_the_fixed_line() {
-        for case in ["health", "zero-r", "zero-block", "poisoned"] {
+        for case in [
+            "health",
+            "zero-r",
+            "zero-r-pieces",
+            "zero-block",
+            "poisoned",
+        ] {
             let output = run_child(case);
             assert!(!output.status.success(), "{case}: the process went on");
             assert_ne!(output.status.code(), Some(0), "{case}: not a normal exit");

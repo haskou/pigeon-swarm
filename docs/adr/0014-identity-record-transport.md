@@ -287,8 +287,10 @@ Cheap before expensive, no signature work for what a counter refuses, and the sa
 answers do not depend on the implementation:
 
 1. **Size**, while reading the stream: more than the cap of 2.8 for this message is refused before any decoding.
-2. Decode and the canonical-form re-encode check; exact lengths and caps; key forms (ADR 0001 §2.9). **Every
-   `device_id` field (`DeviceBundle`, `FetchBundleRequest`, `PublishPrekeysRequest`) outside 1 to 127 is refused
+2. Decode and the canonical-form re-encode check; exact lengths and caps; key forms (ADR 0001 §2.9), **except the
+   one-time keys of a prekey batch: here only their length (33 bytes), their count (0 to 100) and their ids' width are
+   checked, and the type byte and the curve-point check wait for step 5 (see "Order for a prekey batch" below)**.
+   **Every `device_id` field (`DeviceBundle`, `FetchBundleRequest`, `PublishPrekeysRequest`) outside 1 to 127 is refused
    (`INVALID`) here, as a `uint32`, before any conversion to `u8` for a swarm key or a signed message**, so a value
    such as 257 can never wrap to a valid id.
 3. Admission and prerequisites (account known or admissible, `DeviceList` stored, writer active).
@@ -304,6 +306,42 @@ answers do not depend on the implementation:
    key never learns a floor (2.9, 2.11); the `XEdDSA` check is cheap.
 6. Store in one transaction that **re-reads the floor** it just compared against (a concurrent writer cannot slip
    an equal or lower version in between).
+
+**Order for a prekey batch (PS-330).** A batch carries up to 100 one-time keys, and the form check of a key (type
+byte `0x05` and the decompression of the curve point, `curve_public_key`) is the expensive part of its structure: 100
+of them cost far more than the one `XEdDSA` verification, and anyone can send a batch. So the node pays for them last:
+
+1. Size (step 1), then decode and the canonical re-encode check, with the cheap structural rules: `device_id` 1 to 127
+   as a `uint32`, the node peer id of 1 to 255 bytes, the count 0 to 100, every key exactly 33 bytes and every id a
+   `uint32`. These stay first because the signed message is built from them, and a message built from a
+   malformed field would not be the exact bytes the device signed.
+2. Account and writer (step 3): the `account_id` equals the join's, the `device_id` is the active holder's. Both are
+   comparisons on values already decoded; the answers are `WRONG_ACCOUNT` and `DEVICE_NOT_ACTIVE`.
+3. **The single `XEdDSA` signature** under the device key of the join, over the message rebuilt from the decoded
+   fields with the node's own peer id (2.6 rule 3). A failure is `INVALID`.
+4. **The sequence against the floor** (step 4, after the signature for a batch, as above): a sequence below the floor,
+   or equal to it with a body that is not byte-identical (the digest of 2.10), is `STALE`; equal with a byte-identical
+   body is answered as applied, changing nothing (2.6 rule 3). Neither path checks a key form: the identical retry
+   was checked when it was first accepted, and a stale batch is never stored.
+5. **Then the key forms**, for every key of the batch, only for a batch that is going to be stored; a key that fails
+   is `INVALID`, and the whole batch is refused. Then the pool cap, the duplicate ids and the store (step 6).
+
+Why this is safe. (a) The signed message holds each key as the 33 received bytes, copied verbatim; the digest of 2.10
+is a SHA-256 of the canonical encoding of the request, also over the received bytes. Neither is computed from a parsed
+key, so no check that the signed bytes depend on is moved: the lengths and counts that fix the layout stay before the
+signature, and the type byte and the curve point do not change a single signed byte. The signature is therefore
+verified over the exact canonical bytes. (b) No key is trusted before the signature and the key forms have both passed:
+the keys leave the verifier only in a verified batch, and nothing is stored or served from a batch that stopped
+earlier. (c) A peer without the device key is refused after comparisons and one `XEdDSA` check, never after 100
+decompressions. A peer that replays an old valid batch passes the signature, but is answered `STALE` (or "applied" for
+the byte-identical retry) before any key form is checked, so the 100 decompressions are spent only for a fresh batch
+signed by the active device key, which the sequence rule and the request limiter already bound. (d) The answers are
+the same on every node: a batch with several faults gets the first of the order above (for example a wrong device wins
+over a bad key; a bad signature wins over a bad key; `STALE` wins over a bad key), which is also why the order is
+written down. (e) Less leaks: a peer
+that cannot sign learns nothing about the form of the keys it sent. If a later change makes the signed message or the
+digest depend on a parsed key (for example a re-serialized key), that parse is part of step 1 again and the order of
+this paragraph no longer applies.
 
 ### 2.6 The device bundle and the one-time prekeys
 
@@ -708,4 +746,5 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 | Date | Card | Change |
 |---|---|---|
 | 2026-10-24 | PS-310 | **Implementation details, no decision changed.** (a) `crates/proto/proto/directory.proto` is written in full from the sketch of 2.2; `pigeon_proto::directory` has the validated types and codec of `DeviceBundle`, `OneTimePrekey` and `PublishPrekeysRequest` (`PrekeyBatch`), the caps of 2.8 they need in `directory::limits` (4 096, 8 192, 100, with compile-time checks) and the two signing domains of 2.12 (`DEVICE_BUNDLE_DOMAIN`, `PREKEY_BATCH_DOMAIN`); PS-309 adds the other messages, caps and the four swarm-key prefixes. (b) The node peer id of the batch layout (2.6 rule 3) is 1 to 255 bytes; an empty one is refused by the signer and the verifier, since it would bind the batch to no node. (c) The digest of the last accepted batch (2.10) is SHA-256 of the canonical `PublishPrekeysRequest` encoding, which equals the received body; `pigeon-crypto` computes it (`VerifiedPrekeyBatch::body_digest`), because only `crypto` may name a hash (ADR 0004). (d) The node's join of 2.4 is `pigeon_crypto::identity_records::device_join::DeviceListJoin`, persisted as the fixed layout `u8 format 0x01 \|\| account_id (32) \|\| u64 version \|\| u16 count \|\| count x (device_auth_public_key (33) \|\| u8 device_id \|\| u8 state)` in ascending key order (state as in the `DeviceList` layout), read back with every check a received list gets; past the 1 024-entry cap it keeps the contacts' rule (the received revocations applied, nothing added). (e) The revival refusal (`CONFLICT`) is checked after both signatures verified, so only a list the identity signed gets that answer. (f) The `XEdDSA`-first order of 2.5 step 5 is in `dual_verify` itself, so every verifier of a dual-signed record (node and client) follows it. (g) The bundle verifier also requires a canonical scalar (`s < L`) on both identity prekey signatures, so a bundle has one encoding (handbook rule on canonical form). (h) Two equal ids inside one batch are not refused by the decoder; the node stores the id once and counts the rest in `rejected`, as for ids already in the pool (2.6 rules 3 and 4). (i) `generate_one_time_prekeys` draws each id from 1 to `0xFF_FFFF`, never one the device marks as used, with at most 64 draws per key. (j) **What is checked on the Kyber key.** The Kyber prekey of a bundle is checked for its exact length (1 569 bytes) and for the type byte `0x08` (the allow-list of ADR 0012 V8, checked by `pigeon-crypto` itself before libsignal reads the key, so it holds whatever libsignal features are compiled in: `0x0A` is refused), and nothing else: libsignal (`b2a5c30`, `kem.rs` `Key::deserialize`) keeps the bytes as they came and does not range-check the coefficients, so there is no "canonical Kyber form" beyond these two rules. A key with an out-of-range coefficient is stopped by the identity signature on the prekey, which covers its exact bytes, not by the parser. A coefficient range check is a follow-up. (k) **The device-bound session takes the verified bundle.** `Session::initiate_to_device` takes the `VerifiedDeviceBundle` and the optional one-time prekey instead of a `PublicBundle`, and refuses a bundle verified for another device than the `RemoteDevice` it is given, so a bundle with no device key (generated, or read from bytes) or one verified for a revoked holder of a reused id cannot start a session that the revoked device could read (2.6, "the client refuses anything else") |
+| 2026-10-24 | PS-330 | **Cheaper rejection order for a prekey batch (decision, security-lead; no wire or stored value changes).** SL-R-PS310 found that the verifier ran the form check of up to 100 keys (type byte and curve-point decompression each) before the account and device comparisons and before the single signature, so an unauthenticated peer could make a node do 100 point decompressions per request for nothing. 2.5 step 2 now leaves the key forms of a batch out of the structural checks, and a new paragraph "Order for a prekey batch" fixes the order: size, decode and canonical re-encode with the cheap structural rules (device id range, peer id length, count, 33-byte keys), account and device, the one `XEdDSA` signature, then the floor and the byte-identical-retry test, then the key forms (only for a batch to be stored), then the pool cap and the store. The paragraph explains why it is safe: the signed message and the digest of 2.10 contain the received 33 bytes verbatim, so the type byte and the point check change no signed byte; the layout-fixing checks stay before the signature; no key is stored or served unless both the signature and the key forms passed; a replayed old valid batch is answered `STALE` before any key form is checked. Tests that PS-309 and the crypto follow-up must ship: a batch with a bad key form and a bad signature answers the signature error; a batch with a bad key form and a good signature answers the key error; a batch with a bad key form and another device id answers `DEVICE_NOT_ACTIVE`; a stale batch (below the floor, or equal with a different body) with a bad key answers `STALE` and checks no key form; a byte-identical retry with a bad key is answered as applied; a counting seam or a timing-free probe shows that no key form is checked when the account, the device or the signature fails. `pigeon_crypto::prekey_batch::VerifiedPrekeyBatch::verify` today calls `check_key_forms` before the account, device and signature checks and must move it after the signature and after the floor test, which belongs to the node: the verifier is split in two calls, signature first and key forms last, with the node's floor and retry test between them (crypto-engineer follow-up; `sign_prekey_batch` may keep checking before it signs). The spec states no order for the keys of a batch (§4.5, "Who may write", says "canonical form and caps" in general), so it is not contradicted; a clarification sentence for §4.5 is listed for the producer in the card's hand-back |
 | 2026-10-24 | PS-318 | **Revocations learned out of order (decision, security-lead).** The version floor of 2.9 refused a `DeviceList` below it before any signature, so a revocation that arrived after a higher list that never saw it was lost until a merged list arrived, which contradicted the revival rule of 2.4 and its test in 2.13 ("in both orders of arrival", "throughout"). The node now learns the tombstones, and only the tombstones, of a verified stale list: new 2.4 paragraph "Revocations that arrive below the floor" (which lists, the cheap test before any signature, what changes and what does not, the cap, both orders, cost and readers), 2.5 step 4, 2.9 (first bullet), 2.10 (join row), 2.13 (revival tests), 5 (O7, F4 to F6). The record is still refused (`STALE`), the floor and the served bytes do not move, nothing new is stored beyond join entries under the existing cap. `DeviceListJoin` (PS-310) needs a new operation for it: follow-up F4 |

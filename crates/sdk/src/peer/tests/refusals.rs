@@ -6,6 +6,7 @@
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     error::{DirectoryError, RecordError},
+    prekeys::MAX_PREKEY_ID,
 };
 use pigeon_proto::{
     directory::OneTimePrekey,
@@ -387,6 +388,22 @@ async fn a_one_time_prekey_id_outside_the_24_bit_range_is_refused() {
     let good = served.one_time_prekey.unwrap();
     served.one_time_prekey = Some(OneTimePrekey {
         id: 0,
+        public_key: good.public_key,
+    });
+    let outcome = served.resolve(&alice.account_id(), 1).await;
+    assert_eq!(
+        outcome.error(),
+        Some(&SdkError::PeerBundle(DirectoryError::InvalidKey))
+    );
+}
+
+#[tokio::test]
+async fn a_one_time_prekey_id_just_above_the_24_bit_maximum_is_refused() {
+    let alice = Person::new(ALICE_SEED);
+    let mut served = alice.served();
+    let good = served.one_time_prekey.unwrap();
+    served.one_time_prekey = Some(OneTimePrekey {
+        id: MAX_PREKEY_ID + 1,
         public_key: good.public_key,
     });
     let outcome = served.resolve(&alice.account_id(), 1).await;

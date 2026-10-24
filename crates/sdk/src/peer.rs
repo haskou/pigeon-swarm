@@ -40,7 +40,6 @@ use pigeon_crypto::{
         device_list::{RemoteDevice, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
-    prekeys::MAX_PREKEY_ID,
 };
 use pigeon_net::directory::RecordKind;
 use pigeon_proto::directory::OneTimePrekey;
@@ -153,26 +152,16 @@ pub async fn resolve_peer<N: DirectoryNode>(
 
     let fetched = directory.fetch_bundle(account, device_id.get()).await?;
     let bundle = VerifiedDeviceBundle::verify(&fetched.bundle, identity_doc.keys(), &device)?;
-    check_one_time_prekey(&bundle, fetched.one_time_prekey.as_ref())?;
+    // The unsigned one-time prekey is checked for its form (id range and
+    // canonical key) where the public bundle is built; refuse a bad one now and
+    // not when the session starts.
+    drop(bundle.public_bundle(fetched.one_time_prekey.as_ref())?);
     Ok(ResolvedPeer {
         identity_doc,
         device_list,
         bundle,
         one_time_prekey: fetched.one_time_prekey,
     })
-}
-
-/// The unsigned one-time prekey can only be checked for its form: the id in
-/// `1..=MAX_PREKEY_ID` (ADR 0014 section 2.6 rule 4) and the key in canonical
-/// form. A bad one is refused here and not when the session starts.
-fn check_one_time_prekey(
-    bundle: &VerifiedDeviceBundle,
-    one_time_prekey: Option<&OneTimePrekey>,
-) -> Result<(), DirectoryError> {
-    if one_time_prekey.is_some_and(|prekey| !(1..=MAX_PREKEY_ID).contains(&prekey.id)) {
-        return Err(DirectoryError::InvalidKey);
-    }
-    bundle.public_bundle(one_time_prekey).map(drop)
 }
 
 #[cfg(test)]

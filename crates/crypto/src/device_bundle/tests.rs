@@ -317,3 +317,30 @@ fn a_non_canonical_one_time_prekey_is_refused() {
         Some(DirectoryError::InvalidKey)
     );
 }
+
+/// ADR 0014 section 2.6 rule 4: the valid ids are `1..=MAX_PREKEY_ID`.
+#[test]
+fn a_one_time_prekey_id_is_accepted_only_inside_one_to_the_24_bit_maximum() {
+    let fixture = Fixture::new();
+    let verified = fixture.verify(&fixture.signed(1)).expect("verifies");
+    let (one_time, _) =
+        crate::prekey_batch::generate_one_time_prekeys(1, &|_| false).expect("one-time");
+    let cases = [
+        (0, false),
+        (1, true),
+        (MAX_PREKEY_ID, true),
+        (MAX_PREKEY_ID + 1, false),
+        (u32::MAX, false),
+    ];
+    for (id, accepted) in cases {
+        let prekey = OneTimePrekey {
+            id,
+            public_key: one_time[0].public_key,
+        };
+        let outcome = verified.public_bundle(Some(&prekey));
+        assert_eq!(outcome.is_ok(), accepted, "id {id}");
+        if !accepted {
+            assert_eq!(outcome.err(), Some(DirectoryError::InvalidKey), "id {id}");
+        }
+    }
+}

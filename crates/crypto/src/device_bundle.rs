@@ -44,7 +44,7 @@ use crate::error::{CryptoError, DirectoryError};
 use crate::identity::IdentityPublicKey;
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
-use crate::prekeys::PublicBundle;
+use crate::prekeys::{MAX_PREKEY_ID, PublicBundle};
 
 /// Signs the static part of `bundle` (its one-time prekey, if any, is left
 /// out: one-time prekeys travel in batches, `crate::prekey_batch`) as
@@ -168,7 +168,9 @@ impl VerifiedDeviceBundle {
     /// A [`PublicBundle`] to start a session from: this static part with the
     /// one-time prekey the node handed out, or none (ADR 0014 section 2.6,
     /// "Without a one-time prekey"). The one-time prekey is unsigned (ADR 0011
-    /// section 2.6 point 3); only its key form is checked here. The bundle
+    /// section 2.6 point 3); only its form is checked here: the id in
+    /// `1..=`[`MAX_PREKEY_ID`] (ADR 0014 section 2.6 rule 4) and the key in
+    /// canonical form, so no caller has to repeat the id check. The bundle
     /// keeps the device key it was verified under
     /// ([`PublicBundle::device_key`]), for the caller's information. The
     /// device-bound session does not take this bundle: it takes the
@@ -178,14 +180,18 @@ impl VerifiedDeviceBundle {
     ///
     /// # Errors
     ///
-    /// [`DirectoryError::InvalidKey`] for a one-time key that is not
-    /// canonical; [`DirectoryError::Internal`] if libsignal refuses the bundle.
+    /// [`DirectoryError::InvalidKey`] for a one-time prekey whose id is outside
+    /// `1..=`[`MAX_PREKEY_ID`] or whose key is not canonical;
+    /// [`DirectoryError::Internal`] if libsignal refuses the bundle.
     pub fn public_bundle(
         &self,
         one_time_prekey: Option<&OneTimePrekey>,
     ) -> Result<PublicBundle, DirectoryError> {
         let one_time = one_time_prekey
             .map(|prekey| {
+                if !(1..=MAX_PREKEY_ID).contains(&prekey.id) {
+                    return Err(DirectoryError::InvalidKey);
+                }
                 curve_public_key(&prekey.public_key)
                     .map(|key| (prekey.id, key))
                     .map_err(|_| DirectoryError::InvalidKey)

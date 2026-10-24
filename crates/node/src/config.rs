@@ -18,6 +18,7 @@ use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 use crate::{
     challenge::ChallengeLimits,
     connection_gate::{GateLimits, PrefixLengthError, PrefixLengths},
+    records::prekeys::{PrekeyLimits, PrekeyLimitsError},
     registration::AdmissionPolicy,
     request_limiter::RequestRate,
     store::StoreLimits,
@@ -195,6 +196,33 @@ pub struct Config {
     #[arg(long, env = "PIGEON_MAX_MAILBOXES")]
     pub max_mailboxes: Option<u64>,
 
+    /// One-time prekeys one requester (source prefix) may take per hour from
+    /// one device (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60.
+    #[arg(long, env = "PIGEON_PREKEY_REQUESTER_PER_HOUR", default_value_t = 10)]
+    pub prekey_requester_per_hour: u32,
+
+    /// One-time prekeys one requester may take from one device at once after
+    /// being idle (user decision 2026-10-24). 1 to 20, at most
+    /// `--prekey-requester-per-hour`.
+    #[arg(long, env = "PIGEON_PREKEY_REQUESTER_BURST", default_value_t = 5)]
+    pub prekey_requester_burst: u32,
+
+    /// One-time prekeys handed out per hour for one device, over all requesters
+    /// (user decision 2026-10-24). 1 to 1000, at least
+    /// `--prekey-requester-per-hour`. At a limit the bundle is served without a
+    /// one-time prekey.
+    #[arg(long, env = "PIGEON_PREKEY_TARGET_PER_HOUR", default_value_t = 200)]
+    pub prekey_target_per_hour: u32,
+
+    /// Most one-time prekeys the node holds for one device (ADR 0014 section
+    /// 2.7). 1 to 100, the wire maximum of one batch.
+    #[arg(
+        long,
+        env = "PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE",
+        default_value_t = 100
+    )]
+    pub max_one_time_prekeys_per_device: u32,
+
     /// Seconds between refreshes of the health status the node publishes.
     #[arg(
         long,
@@ -279,6 +307,7 @@ impl Config {
             }
             _ => {}
         }
+        self.prekey_limits().map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -376,6 +405,22 @@ impl Config {
             }
             _ => AdmissionPolicy::Closed,
         }
+    }
+
+    /// The limits of the one-time prekeys (ADR 0014 section 2.7), validated as
+    /// a set.
+    ///
+    /// # Errors
+    /// [`PrekeyLimitsError`] naming the flag that is out of range or the pair
+    /// that is inconsistent; [`Config::validate`] refuses such a configuration
+    /// before this is called.
+    pub fn prekey_limits(&self) -> Result<PrekeyLimits, PrekeyLimitsError> {
+        PrekeyLimits::new(
+            self.prekey_requester_per_hour,
+            self.prekey_requester_burst,
+            self.prekey_target_per_hour,
+            self.max_one_time_prekeys_per_device,
+        )
     }
 
     /// Redial period as a [`Duration`].

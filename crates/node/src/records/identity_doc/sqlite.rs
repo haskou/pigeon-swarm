@@ -17,6 +17,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use super::{IdentityDocStore, account_of, peek};
 use crate::records::RecordStoreError;
+use crate::records::bundle;
 use crate::records::device_list::{self, AccountKeyLookup};
 use crate::records::versioned::{
     self, FloorVerdict, RecordPublishOutcome, RecordTable, check_floor, open_database,
@@ -185,6 +186,7 @@ impl IdentityDocStore for SqliteIdentityDocStore {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // The records that depend on the document go first and in the same
         // transaction: a failure of any delete keeps all of them.
+        bundle::delete_account(&transaction, account_id)?;
         device_list::delete_row(&transaction, account_id)?;
         versioned::delete(&transaction, RecordTable::Profile, account_id)?;
         let removed = versioned::delete(&transaction, RecordTable::IdentityDoc, account_id)?;

@@ -70,14 +70,12 @@ pub trait IdentityDocStore: Send + Sync {
         account_id: &[u8; ACCOUNT_ID_BYTES],
     ) -> Result<Option<Vec<u8>>, RecordStoreError>;
 
-    /// Removes an account: its `IdentityDoc`, its `Profile` and its
-    /// `DeviceList` row with the join and the floor, in one transaction, so a
-    /// re-created account never inherits the old join or a floor (PS-309
-    /// review; ADR 0014 section 2.10, "until the node's owner removes the
-    /// account"). Returns whether the account had a stored `IdentityDoc`.
-    ///
-    /// Device bundles and one-time prekey pools (PS-351) are removed with the
-    /// account by the bundle store, which joins this transaction.
+    /// Removes an account: its `IdentityDoc`, its `Profile`, its `DeviceList`
+    /// row with the join and the floor, and its device bundles and one-time
+    /// prekey pools (PS-351), in one transaction, so a re-created account never
+    /// inherits the old join, a floor, a bundle or a key (PS-309 review; ADR
+    /// 0014 section 2.10, "until the node's owner removes the account").
+    /// Returns whether the account had a stored `IdentityDoc`.
     ///
     /// # Errors
     /// [`RecordStoreError`] when the database fails; nothing was removed.

@@ -23,9 +23,10 @@ use crate::records::device_list::RecordFormat;
 /// the `DeviceList` store, which shares the file).
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Tables whose rows may only exist for an account that has an `IdentityDoc`:
-/// a record written for a removed account would give a re-created account an
-/// old floor (and, for the `DeviceList`, an old join).
+/// Tables of this module's stores whose rows may only exist for an account that
+/// has an `IdentityDoc`: a record written for a removed account would give a
+/// re-created account an old floor (and, for the `DeviceList`, an old join). The
+/// bundle and prekey tables are guarded the same way by `bundle::create_tables`.
 const GUARDED_TABLES: [&str; 2] = ["device_lists", "profiles"];
 
 /// Opens the database of the directory records at `path`: WAL mode with
@@ -47,14 +48,23 @@ pub(super) fn open_database(path: &Path) -> Result<Connection, RecordStoreError>
     RecordTable::Profile.create(&connection)?;
     crate::records::device_list::create_table(&connection)?;
     for table in GUARDED_TABLES {
-        connection.execute_batch(&format!(
-            "CREATE TRIGGER IF NOT EXISTS {table}_need_an_identity_doc
-             BEFORE INSERT ON {table}
-             WHEN NOT EXISTS (SELECT 1 FROM identity_docs WHERE account_id = NEW.account_id)
-             BEGIN SELECT RAISE(ABORT, 'the account has no identity doc'); END;"
-        ))?;
+        guard_table(&connection, table)?;
     }
+    crate::records::bundle::create_tables(&connection)?;
     Ok(connection)
+}
+
+/// Makes `table` refuse a row for an account without an `IdentityDoc`. `table`
+/// is a fixed identifier of this crate, never input, and has an `account_id`
+/// column. The trigger reads `identity_docs` only when it fires.
+pub(super) fn guard_table(connection: &Connection, table: &str) -> Result<(), RecordStoreError> {
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER IF NOT EXISTS {table}_need_an_identity_doc
+         BEFORE INSERT ON {table}
+         WHEN NOT EXISTS (SELECT 1 FROM identity_docs WHERE account_id = NEW.account_id)
+         BEGIN SELECT RAISE(ABORT, 'the account has no identity doc'); END;"
+    ))?;
+    Ok(())
 }
 
 /// What the node answers to a published `IdentityDoc` or `Profile` (ADR 0014

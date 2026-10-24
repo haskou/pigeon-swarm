@@ -24,7 +24,7 @@
 //!      stored: it returns the [`VerifiedPrekeyBatch`], the only holder of
 //!      the keys. The pool cap and the duplicate ids come after.
 
-use libsignal_protocol::{KeyPair, PreKeyId, PreKeyRecord};
+use libsignal_protocol::{KeyPair, PreKeyId};
 use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 use pigeon_proto::directory::{DirectoryEncodingError, OneTimePrekey, PrekeyBatch};
 use rand09::Rng;
@@ -37,7 +37,7 @@ use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthSignature};
 use crate::error::DirectoryError;
 use crate::identity_records::device_list::RemoteDevice;
-use crate::prekeys::{MAX_PREKEY_ID, PrivateOneTimePrekeys};
+use crate::prekeys::{MAX_PREKEY_ID, OneTimePrekeySecret, PrivateOneTimePrekeys};
 use crate::random::AbortingRng;
 
 /// Draws per key before [`generate_one_time_prekeys`] gives up. A device that
@@ -84,7 +84,10 @@ pub fn generate_one_time_prekeys(
             public_key: curve_key::from_libsignal(&pair.public_key)
                 .map_err(|_| DirectoryError::Internal)?,
         });
-        private.push(PreKeyRecord::new(PreKeyId::from(id), &pair));
+        private.push(
+            OneTimePrekeySecret::new(PreKeyId::from(id), &pair)
+                .map_err(|_| DirectoryError::Internal)?,
+        );
     }
     Ok((public, PrivateOneTimePrekeys(private)))
 }

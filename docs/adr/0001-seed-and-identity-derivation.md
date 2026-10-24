@@ -872,6 +872,19 @@ Negative / residual risks:
   (§3.4.4) is the backstop. **[A1]** `mlock` (rule 11) covers only our own heap buffers.
 - **[A1]** libsignal-internal copies of decrypted plaintext (including the provisioning message that
   carries the seed) and of key material around `message_decrypt` are outside our control (rule 5).
+- **[A15]** libsignal prekey records at `b2a5c30` are not wiped. Our side is: the one-time private
+  keys are kept in `OneTimePrekeySecret` (a `Secret<[u8; 32]>` heap block, wiped on drop) from
+  `generate_one_time_prekeys` / `generate_prekeys` until `Session::accept`, and are not written anywhere.
+  What is residual: (a) `KeyPair` and `PrivateKey` are `Copy` and the key bytes pass through
+  stack copies while a pair is generated and again when the record is rebuilt; (b) `PreKeyRecord`
+  (also `Clone` and `Debug`) holds the private key in a plain `Vec<u8>` of its `PreKeyRecordStructure`,
+  and `Session::accept` builds one per key (a local `PreKeyRecord`, dropped unwiped after
+  `InMemPreKeyStore::save_pre_key` clones it) and puts the clone in `InMemPreKeyStore` (a
+  `HashMap<PreKeyId, PreKeyRecord>`), whose `get_pre_key` clones it and whose `remove_pre_key` drops it
+  unwiped, so an accepted session holds unwiped one-time keys for its lifetime; (c) `SignedPreKeyRecord` and `KyberPreKeyRecord` (inside
+  `PrivatePrekeys` itself, and the copies in `InMemSignedPreKeyStore` / `InMemKyberPreKeyStore`) are
+  the same plain-`Vec<u8>` records, with no wrapper on our side. Process hardening (§3.4.4) is the
+  backstop.
 - **[A1]** The one-time display (2.5) hands a `&str` to client code; a closure that copies or logs it,
   and the text kept by the UI framework while it is on screen, are outside this crate's control and
   are a code-review point of the client card.
@@ -1240,3 +1253,13 @@ are designed, not yet in code (`DESIGNED_NOT_YET_IN_CODE`); PS-309 defines them 
 | ADR 0014 §2.3 locates the identity records and the device bundle in the swarm from the `AccountId` (and the device id), and spec §3.6.4's pattern (one hash prefix per key purpose) applies | Four rows of kind "hash prefix": `pigeon.identity-doc-key.v1`, `pigeon.device-list-key.v1`, `pigeon.profile-key.v1`, `pigeon.device-bundle-key.v1`, each `SHA-256(prefix \|\| fixed-length input)`. They end in `-key`, so none is a prefix of a signing domain (`pigeon.profile-key.v1` against `pigeon.profile.v1`) | 2.3 [A4], [A14]; ADR 0014 §2.3 |
 | The static part of a device bundle and the batches of one-time prekeys are written by a device and must be bound to the active device key (ADR 0014 §2.4, §2.6); ADR 0011 §2.6 keeps the identity from signing them | Two rows of kind "signing domain (device auth key)": `pigeon.device-bundle.v1` and `pigeon.prekey-batch.v1`, both in `DEVICE_AUTH_SIGNING_DOMAINS`, prefix-free against the other domains of both lists. **No identity-key domain is added** | 2.3 [A4], [A14]; ADR 0014 §2.6, §2.12 |
 | PS-310 writes the two device-auth signing domains of ADR 0014 §2.6 in code | "Defined in" = `crates/proto/src/directory.rs` with the constant's name (`DEVICE_BUNDLE_DOMAIN`, `PREKEY_BATCH_DOMAIN`); both off `DESIGNED_NOT_YET_IN_CODE`. The four swarm-key prefixes stay designed for PS-309 | 2.3 [A4], [A14]; ADR 0014 §2.6, §8 |
+
+
+### 2026-10-24 — A15 (card PS-332, CE-PS332)
+
+Changes are marked `[A15]` in the text (section 3, one bullet). Residual-risk note only: no label, vector or format
+changes.
+
+| Point | Resolution | Where |
+|---|---|---|
+| libsignal's prekey records (`PreKeyRecord`, `SignedPreKeyRecord`, `KyberPreKeyRecord`) and its `Copy` key types are not wiped, and `Session::accept` copies them into the in-memory stores | One-time private keys are held in `OneTimePrekeySecret` (wiped) until accept; the libsignal-side copies are listed as residual risks with their type names; process hardening is the backstop | 3 [A15] |

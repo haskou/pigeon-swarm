@@ -21,6 +21,7 @@ use libsignal_protocol::{
     PreKeyId, PreKeyRecord, PublicKey, SignedPreKeyId, SignedPreKeyRecord, Timestamp, kem,
 };
 use rand09::Rng;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::bundle_wire;
 use crate::clock::{Clock, epoch_millis};
@@ -29,6 +30,7 @@ use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::{CryptoError, internal};
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::random::AbortingRng;
+use crate::secret::Secret;
 
 /// Largest registration id; Signal clients draw a 14-bit value. libsignal itself
 /// accepts any `u32`, so this is a convention, not a protocol limit.
@@ -124,8 +126,8 @@ fn generate(
         device_id,
         one_time: one_time
             .iter()
-            .map(|(id, pair)| PreKeyRecord::new(*id, pair))
-            .collect(),
+            .map(|(id, pair)| OneTimePrekeySecret::new(*id, pair))
+            .collect::<Result<_, _>>()?,
         signed: SignedPreKeyRecord::new(signed_id, created, &signed_pair, &signed_signature),
         kyber: KyberPreKeyRecord::new(kyber_id, created, &kyber_pair, &kyber_signature),
     };
@@ -255,14 +257,17 @@ impl PublicBundle {
 /// The private halves of a bundle, kept on the device that generated it: the
 /// signed and Kyber prekeys and any number of one-time prekeys.
 ///
-/// Holds libsignal's prekey records, whose secret bytes libsignal does not
-/// wipe on drop (a residual risk next to ADR 0001 section 3; process hardening
-/// is the backstop). No `Debug`, `Clone` or `Serialize`. Consumed by
+/// The one-time private keys stay in [`OneTimePrekeySecret`] (a wiped heap
+/// block) until [`crate::session::Session::accept`] hands them to libsignal.
+/// The signed and Kyber prekeys are libsignal records, whose secret bytes
+/// libsignal does not wipe on drop, and so are the copies libsignal makes when
+/// a session is accepted (residual risks in ADR 0001 section 3; process
+/// hardening is the backstop). No `Debug`, `Clone` or `Serialize`. Consumed by
 /// [`crate::session::Session::accept`]; persisting them is the store card.
 pub struct PrivatePrekeys {
     pub(crate) registration_id: u32,
     pub(crate) device_id: DeviceId,
-    pub(crate) one_time: Vec<PreKeyRecord>,
+    pub(crate) one_time: Vec<OneTimePrekeySecret>,
     pub(crate) signed: SignedPreKeyRecord,
     pub(crate) kyber: KyberPreKeyRecord,
 }
@@ -277,16 +282,119 @@ impl PrivatePrekeys {
 }
 
 /// The private halves of a batch of one-time prekeys
-/// (`crate::prekey_batch::generate_one_time_prekeys`). The same rules and the
-/// same residual risk as [`PrivatePrekeys`]: libsignal records, no `Debug`,
-/// `Clone` or `Serialize`.
-pub struct PrivateOneTimePrekeys(pub(crate) Vec<PreKeyRecord>);
+/// (`crate::prekey_batch::generate_one_time_prekeys`). Each private key is held
+/// in a wiped heap block ([`OneTimePrekeySecret`]) until it is added to a
+/// [`PrivatePrekeys`] and accepted; no `Debug`, `Clone` or `Serialize`.
+pub struct PrivateOneTimePrekeys(pub(crate) Vec<OneTimePrekeySecret>);
+
+/// One one-time prekey's private key and id, wiped on drop.
+///
+/// libsignal's `PreKeyRecord` keeps the private key in a plain `Vec<u8>` that
+/// is not wiped on drop and is `Clone` and `Debug`, and its `KeyPair` and
+/// `PrivateKey` are `Copy`. So this crate builds the record only at the moment
+/// of [`crate::session::Session::accept`] (`to_record`); until then the
+/// secret exists only here. What libsignal holds from that point on is a
+/// residual risk (ADR 0001 section 3).
+pub(crate) struct OneTimePrekeySecret {
+    id: PreKeyId,
+    /// Not secret; kept so the record can be rebuilt without a derivation.
+    public_key: PublicKey,
+    private_key: Secret<[u8; ONE_TIME_PRIVATE_KEY_LEN]>,
+}
+
+/// Length of a serialized Curve25519 private key.
+const ONE_TIME_PRIVATE_KEY_LEN: usize = 32;
+
+impl OneTimePrekeySecret {
+    /// Moves the private key of `pair` into a wiped block under `id`.
+    ///
+    /// The `KeyPair` the caller holds is `Copy` and stays outside our control.
+    pub(crate) fn new(id: PreKeyId, pair: &KeyPair) -> Result<Self, CryptoError> {
+        let serialized = Zeroizing::new(pair.private_key.serialize());
+        let mut private_key = Secret::<[u8; ONE_TIME_PRIVATE_KEY_LEN]>::zeroed();
+        let bytes: &[u8; ONE_TIME_PRIVATE_KEY_LEN] =
+            serialized.as_slice().try_into().map_err(internal)?;
+        *private_key.fill_in_place() = *bytes;
+        Ok(Self {
+            id,
+            public_key: pair.public_key,
+            private_key,
+        })
+    }
+
+    /// The prekey id.
+    pub(crate) const fn id(&self) -> PreKeyId {
+        self.id
+    }
+
+    /// The public half, which is not secret.
+    #[cfg(test)]
+    pub(crate) const fn public_key(&self) -> &PublicKey {
+        &self.public_key
+    }
+
+    /// The libsignal record to hand to the session's prekey store.
+    ///
+    /// Called at accept only: the record is a plain, unwiped copy.
+    pub(crate) fn to_record(&self) -> Result<PreKeyRecord, CryptoError> {
+        let pair = KeyPair::from_public_and_private(
+            &self.public_key.serialize(),
+            self.private_key.expose(),
+        )
+        .map_err(internal)?;
+        Ok(PreKeyRecord::new(self.id, &pair))
+    }
+}
+
+impl ZeroizeOnDrop for OneTimePrekeySecret {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::clock::tests::clock_at_millis;
     use crate::seed::Seed;
+
+    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+
+    /// The `ZeroizeOnDrop` marker on `OneTimePrekeySecret` is hand-written, so
+    /// this binds every holder of a one-time private key, from generation to
+    /// accept, to the wiped block: if one of them goes back to a libsignal
+    /// `PreKeyRecord` (a plain `Vec<u8>`), this does not compile.
+    #[test]
+    fn one_time_private_keys_stay_in_wiped_blocks_until_accept() {
+        const _: fn(OneTimePrekeySecret) -> Secret<[u8; ONE_TIME_PRIVATE_KEY_LEN]> =
+            |secret| secret.private_key;
+        const _: fn(PrivateOneTimePrekeys) -> Vec<OneTimePrekeySecret> = |batch| batch.0;
+        const _: fn(PrivatePrekeys) -> Vec<OneTimePrekeySecret> = |prekeys| prekeys.one_time;
+        assert_zeroize_on_drop::<Secret<[u8; ONE_TIME_PRIVATE_KEY_LEN]>>();
+        assert_zeroize_on_drop::<OneTimePrekeySecret>();
+    }
+
+    #[test]
+    fn generated_one_time_prekeys_are_held_as_secrets_not_records() {
+        let clock = clock_at_millis(1);
+        let (public, private) = generate_prekeys(&identity(), device(), &clock).expect("ok");
+        assert_eq!(private.one_time.len(), 1);
+        assert_eq!(
+            public.bundle.pre_key_id().expect("id"),
+            Some(private.one_time[0].id())
+        );
+    }
+
+    #[test]
+    fn the_record_built_at_accept_holds_the_generated_key_pair() {
+        let pair = KeyPair::generate(&mut AbortingRng);
+        let secret = OneTimePrekeySecret::new(PreKeyId::from(9), &pair).expect("secret");
+        assert_eq!(secret.id(), PreKeyId::from(9));
+        let record = secret.to_record().expect("record");
+        assert_eq!(record.id().expect("id"), PreKeyId::from(9));
+        let rebuilt = record.key_pair().expect("key pair");
+        assert_eq!(rebuilt.public_key, pair.public_key);
+        assert_eq!(
+            rebuilt.private_key.serialize(),
+            pair.private_key.serialize()
+        );
+    }
 
     fn identity() -> IdentityPrivateKey {
         Seed::from_provisioning(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01")

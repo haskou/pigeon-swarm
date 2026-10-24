@@ -336,9 +336,9 @@ impl Session {
 
         // Every one-time prekey the device holds: the first message names the
         // one it used, or none (ADR 0014 section 2.6, "Without a one-time prekey").
-        for record in &one_time {
-            let one_time_id = record.id().map_err(internal)?;
-            run_ready(session.pre_keys.save_pre_key(one_time_id, record))?.map_err(internal)?;
+        for secret in &one_time {
+            let record = secret.to_record()?;
+            run_ready(session.pre_keys.save_pre_key(secret.id(), &record))?.map_err(internal)?;
         }
         let signed_id = signed.id().map_err(internal)?;
         run_ready(

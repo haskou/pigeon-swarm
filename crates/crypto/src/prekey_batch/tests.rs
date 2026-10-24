@@ -114,8 +114,8 @@ fn more_than_one_batch_of_keys_is_refused() {
 fn each_published_key_is_the_public_half_of_its_private_record() {
     let (keys, private) = generate_one_time_prekeys(3, &|_| false).expect("generated");
     for (key, record) in keys.iter().zip(&private.0) {
-        assert_eq!(u32::from(record.id().expect("id")), key.id);
-        let public = record.public_key().expect("public").serialize();
+        assert_eq!(u32::from(record.id()), key.id);
+        let public = record.public_key().serialize();
         assert_eq!(&*public, key.public_key.as_slice());
     }
 }

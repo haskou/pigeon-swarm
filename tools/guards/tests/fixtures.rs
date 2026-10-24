@@ -30,18 +30,19 @@ fn run(fixture: &str, require_all_members: bool) -> Report {
 /// `(rule, crate)` of every violation, and the violations as text. The
 /// draw-site rule (PS-242) is left out: these fixtures name the OS generator
 /// in files that are not draw sites to test the other rules, and the draw
-/// sites have their own tests in `tests/draw_sites.rs`.
+/// sites have their own tests in `tests/draw_sites.rs`. The generator-trait
+/// rule (PS-243) is left out for the same reason (`tests/rng_impls.rs`).
 fn summary(report: &Report) -> (Vec<(Rule, &str)>, String) {
     let pairs = report
         .violations
         .iter()
-        .filter(|violation| violation.rule != Rule::DrawSite)
+        .filter(|violation| !matches!(violation.rule, Rule::DrawSite | Rule::RngImpl))
         .map(|violation| (violation.rule, violation.crate_name.as_str()))
         .collect();
     let text = report
         .violations
         .iter()
-        .filter(|violation| violation.rule != Rule::DrawSite)
+        .filter(|violation| !matches!(violation.rule, Rule::DrawSite | Rule::RngImpl))
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n");
@@ -721,6 +722,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-security-random-nonos", "security-random"),
     fails_with("bad-security-random-crypto", "security-random"),
     fails_with("bad-draw-sites", "draw-site"),
+    fails_with("bad-rng-impls", "rng-impl"),
     fails_with("bad-platform-test-support", "platform-test-support"),
     fails_with("bad-lint-suppression", "lint-suppression"),
     passes("pass-store-sqlcipher"),

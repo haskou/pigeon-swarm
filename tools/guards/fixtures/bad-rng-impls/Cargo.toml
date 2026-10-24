@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture (ADR 0013 sections 3.1 and 3.6, PS-243): a hand-written
+# generator trait implementation in non-test code, one per trait and per
+# spelling, in a crate that has no approved site (net) and in one that has
+# three (crypto), next to the approved implementations, which must stay clean.
+# Test code (`#[cfg(test)]`, `#![cfg(test)]`, `tests/`) is not scanned;
+# `examples/` and `benches/` are.
+[workspace]
+resolver = "3"
+members = ["crates/crypto", "crates/net"]

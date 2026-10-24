@@ -2,7 +2,8 @@
 //! Source scope: which Rust files a member compiles, and the scans run on
 //! each ([`Rule::SourceScope`], plus [`Rule::PlatformCfg`] through
 //! [`crate::cfgscan`] and [`Rule::SecurityRandom`] through
-//! [`crate::randscan`]).
+//! [`crate::randscan`], [`Rule::DrawSite`] through [`crate::drawsite`] and
+//! [`Rule::RngImpl`] through [`crate::rngimpl`]).
 //!
 //! A file is test-only when it is the root of a `test` target, lies under
 //! the crate's `tests/` directory, or is reached only through a reference
@@ -40,6 +41,7 @@ use crate::lintcheck;
 use crate::metadata::{Member, array_field, string_array_field, string_field};
 use crate::randscan;
 use crate::report::{Report, Rule};
+use crate::rngimpl;
 use crate::rules;
 use crate::srcscan::{self, FileRef, RefKind, RefTarget, ScopeSegment, SegmentDirectory};
 use std::collections::BTreeSet;
@@ -292,6 +294,7 @@ impl CrateScan<'_> {
         }
         if !file.test_only {
             self.draw_sites(&shown, &src);
+            self.rng_impls(&shown, &src);
         }
         let found = srcscan::scan(&src);
         for name_use in found.builtin_name_uses {
@@ -312,6 +315,18 @@ impl CrateScan<'_> {
         for finding in drawsite::findings(src, allowed, self.checks.getrandom_names) {
             self.report.push(
                 Rule::DrawSite,
+                self.member.name,
+                format!("{shown}:{}: {}", finding.line, finding.detail),
+            );
+        }
+    }
+
+    /// The generator-trait scan of one non-test file (PS-243).
+    fn rng_impls(&mut self, shown: &str, src: &str) {
+        let allowed = rngimpl::allowed_rng_traits(self.member.name, &portable(shown));
+        for finding in rngimpl::findings(src, allowed) {
+            self.report.push(
+                Rule::RngImpl,
                 self.member.name,
                 format!("{shown}:{}: {}", finding.line, finding.detail),
             );

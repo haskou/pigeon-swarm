@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-243): the spellings that could hide a hand-written
+# generator trait implementation from a lexical scan (a rename in another
+# file, comments and braces inside the header, raw identifiers, a trait given
+# by a macro fragment or a `paste!` group, a header that never ends, the
+# test-code exemption read too widely), and the known limits pinned as passes
+# (an `impl` written by a macro or derive that lives elsewhere).
+[workspace]
+resolver = "3"
+members = ["crates/node"]

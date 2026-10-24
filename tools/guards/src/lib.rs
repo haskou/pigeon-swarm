@@ -57,6 +57,12 @@
 //!   (`OsRng`, `SysRng`) named outside the draw sites ADR 0013 section 3.3
 //!   approves ([`rules::DRAW_SITES`]), or the `getrandom` crate named anywhere,
 //!   under its own name or a manifest rename (PS-242; see [`drawsite`]);
+//! - [`Rule::RngImpl`]: in non-test code of every crate, an `impl` of a
+//!   random-number-generator trait (`RngCore`, `TryRngCore`, `CryptoRng`,
+//!   `TryCryptoRng`, `SeedableRng`, `BlockRngCore` and the `rand_core` 0.10
+//!   names, see [`rngimpl::RNG_TRAIT_NAMES`]) outside the files the ADRs
+//!   approve ([`rngimpl::RNG_IMPL_SITES`]), a rename of such a trait, or an
+//!   `impl` whose trait the guard cannot read (PS-243; see [`rngimpl`]);
 //! - [`Rule::SourceScope`]: a file the crate compiles or includes that lies
 //!   outside the crate directory or does not exist, a reference the guard
 //!   cannot resolve, an `include*` builtin named without `!` (renamed or
@@ -104,6 +110,7 @@ pub mod lintscan;
 pub mod lockfile;
 pub mod randscan;
 pub mod report;
+pub mod rngimpl;
 pub mod rules;
 pub mod srcscan;
 pub mod testcode;

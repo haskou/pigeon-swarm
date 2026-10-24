@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Hand-written guard fixture: the packages cargo records for this workspace
+# that matter to the guard (it reads name, version, source and dependencies).
+version = 4
+
+[[package]]
+name = "pigeon-crypto"
+version = "0.0.0"
+
+[[package]]
+name = "pigeon-net"
+version = "0.0.0"

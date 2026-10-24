@@ -42,6 +42,7 @@ const FIXTURES: &[&str] = &[
     "lint-macro-fragment",
     "lint-negative-control-feature",
     "renamed-codec-package",
+    "rng-impl-escapes",
 ];
 
 fn adversarial_root() -> PathBuf {
@@ -68,18 +69,21 @@ fn run(fixture: &str) -> Report {
 
 /// The violations as `(rule, crate)` pairs and as text. The draw-site rule
 /// (PS-242) is left out except in its own test: the fixtures of the other
-/// rules name the OS generator in files that are not draw sites.
+/// rules name the OS generator in files that are not draw sites. The
+/// generator-trait rule (PS-243) is left out too: lookalike fixtures alias
+/// names such as `Generator`, and the rule has its own tests in
+/// `tests/rng_impls.rs`.
 fn summary(report: &Report) -> (Vec<(Rule, String)>, String) {
     let pairs = report
         .violations
         .iter()
-        .filter(|violation| violation.rule != Rule::DrawSite)
+        .filter(|violation| !matches!(violation.rule, Rule::DrawSite | Rule::RngImpl))
         .map(|violation| (violation.rule, violation.crate_name.clone()))
         .collect();
     let text = report
         .violations
         .iter()
-        .filter(|violation| violation.rule != Rule::DrawSite)
+        .filter(|violation| !matches!(violation.rule, Rule::DrawSite | Rule::RngImpl))
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n");
@@ -400,6 +404,69 @@ fn the_os_generator_and_getrandom_cannot_hide_behind_an_alias_a_raw_name_or_a_re
     assert_eq!(
         found,
         [6, 7, 8, 9, 12, 16, 20, 24, 28, 43, 44, 45],
+        "{:?}",
+        report.violations
+    );
+}
+
+#[test]
+fn a_hand_written_generator_cannot_hide_in_a_header_a_macro_a_rename_or_a_widened_test_exemption() {
+    // PS-243. headers.rs: comments inside the header (5), a header over
+    // lines (8, the trait line), array and const-generic arguments (10, 11),
+    // higher-ranked bounds (12, 13), a raw identifier (14), `unsafe impl`
+    // (15), an `impl` on a line of its own after a derive (16), a where
+    // clause with commas (17), a const argument with `>` in a bound before the
+    // trait (25). Not reported: a trait argument that names the trait (18), a
+    // const argument with `>` after the trait (19), and text in strings and
+    // comments (22 to 24). fragments.rs: the trait comes from a fragment (7),
+    // from `$crate::$fragment` (13) or from a `paste!` group (19); the
+    // bodies of `plain_traits!` (25 to 28) are fine. alias_source.rs:4 is the
+    // rename; `alias_user.rs` uses it and is not reported, because the rename
+    // is. cut_off.rs:5 is a header that never ends. exemption.rs: only the
+    // exact `#[cfg(test)]` exempts, so `all(test, …)` (6), `any(test, …)`
+    // (9), `not(test)` (12), `cfg_attr` (15), a `#[test]` function (20) and
+    // an attribute hidden in a macro call (24) are all reported, and so is
+    // the item after the exempt ones (38); the exempt module (28, 29), item
+    // (33) and unsafe item (36) are not. `limits.rs` is the known limit,
+    // pinned as a pass: a macro or derive defined elsewhere writes the
+    // `impl`.
+    let report = run("rng-impl-escapes");
+    let mut found: Vec<String> = report
+        .violations
+        .iter()
+        .filter(|violation| violation.rule == Rule::RngImpl)
+        .map(|violation| {
+            assert_eq!(violation.crate_name, "pigeon-node");
+            violation
+                .detail
+                .splitn(3, ':')
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(":")
+        })
+        .collect();
+    found.sort();
+    let mut expected: Vec<String> = [
+        ("alias_source", &[4][..]),
+        ("cut_off", &[5]),
+        ("exemption", &[6, 9, 12, 15, 20, 24, 38]),
+        ("fragments", &[7, 13, 19]),
+        ("headers", &[5, 8, 10, 11, 12, 13, 14, 15, 16, 17, 25]),
+    ]
+    .iter()
+    .flat_map(|(file, lines)| {
+        lines
+            .iter()
+            .map(move |line| format!("src/{file}.rs:{line}"))
+    })
+    .collect();
+    expected.sort();
+    assert_eq!(found, expected, "{:?}", report.violations);
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|violation| violation.detail.contains("never ends")),
         "{:?}",
         report.violations
     );

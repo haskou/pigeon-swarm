@@ -56,6 +56,12 @@ pub enum Rule {
     /// draw sites ADR 0013 section 3.3 approves, or the `getrandom` crate
     /// named anywhere (PS-242); see [`crate::drawsite`].
     DrawSite,
+    /// Non-test code implements a random-number-generator trait (`RngCore`,
+    /// `CryptoRng`, `SeedableRng`, `TryRng`, …) by hand, outside the files
+    /// the ADRs approve, or renames such a trait, or writes an `impl` whose
+    /// trait the guard cannot read (PS-243, ADR 0013 sections 3.1 and 3.6);
+    /// see [`crate::rngimpl`].
+    RngImpl,
     /// Unknown or missing workspace member.
     Membership,
     /// A suppression of the `disallowed_methods` / `disallowed_types` lints
@@ -85,6 +91,7 @@ impl fmt::Display for Rule {
             Rule::PlatformTestSupport => "platform-test-support",
             Rule::TransitiveCrypto => "transitive-crypto",
             Rule::DrawSite => "draw-site",
+            Rule::RngImpl => "rng-impl",
             Rule::Membership => "membership",
             Rule::LintSuppression => "lint-suppression",
             Rule::FileSize => "file-size",

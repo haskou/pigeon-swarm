@@ -42,6 +42,11 @@ pub enum StoreError {
     /// its identity until the user decides (spec §3.2).
     #[error("the device state record is malformed")]
     DeviceStateMalformed,
+    /// The device-state record was written by a concurrent creator and was
+    /// gone again when it was read back. Nothing was created over it; the
+    /// caller may retry.
+    #[error("the device state record disappeared while it was created")]
+    DeviceStateVanished,
     /// A wrap or key failed in the crypto facade.
     #[error(transparent)]
     Protection(#[from] LocalProtectionError),

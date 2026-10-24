@@ -121,6 +121,26 @@ impl Database {
         Ok(())
     }
 
+    /// Stores `value` under `name` only when no value is stored there yet.
+    /// Returns `true` when this call inserted it and `false` when a value was
+    /// already there (which is left untouched).
+    ///
+    /// One statement, so the check and the insert are atomic across handles
+    /// and processes on the same file: of two callers racing on a missing
+    /// name, exactly one gets `true` (`SQLite` serializes writers; a busy
+    /// writer waits for the driver's default busy timeout).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`].
+    pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
+        let inserted = self.connection.execute(
+            "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
+            (name, value),
+        )?;
+        Ok(inserted == 1)
+    }
+
     /// The value under `name`, in a zeroizing buffer (records may be secrets).
     ///
     /// # Errors

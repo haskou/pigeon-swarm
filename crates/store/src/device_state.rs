@@ -20,8 +20,10 @@
 //!
 //! [`DeviceState::load_or_create`] never replaces a record it cannot read: a
 //! malformed or foreign record is an error, not a reason to draw a new
-//! identity. One process owns a profile at a time (the profile lock of the
-//! client), so reading and then writing needs no further lock.
+//! identity. The record is created with [`Database::put_if_absent`] and then
+//! read back, so two processes or handles that both find the device without a
+//! state still end with one identity: the first insert wins and the other
+//! caller returns that stored state, not the one it drew (PS-389).
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::local_protection::RootKey;
@@ -52,6 +54,8 @@ impl DeviceState {
     /// # Errors
     ///
     /// [`StoreError::DeviceStateMalformed`] for a record that does not parse,
+    /// [`StoreError::DeviceStateVanished`] when a record inserted by a
+    /// concurrent creator is gone again at the read-back,
     /// [`StoreError::Protection`] when the key does not open under
     /// `root_key` (another profile's root key, an edited record, a format
     /// version this build does not read), and [`StoreError::Sqlite`].
@@ -88,6 +92,9 @@ impl DeviceState {
         }))
     }
 
+    /// Draws a state and inserts it only if the record is still missing, then
+    /// returns what is stored: the drawn state when this call won the insert,
+    /// the winner's state otherwise (the drawn key is dropped and zeroized).
     fn create(database: &Database, root_key: &RootKey) -> Result<Self, StoreError> {
         let registration_id = RegistrationId::generate();
         let auth_key = DeviceAuthKey::generate()?;
@@ -95,11 +102,8 @@ impl DeviceState {
         let mut record = Vec::with_capacity(WrappedDeviceAuthKey::LEN + REGISTRATION_ID_LEN);
         record.extend_from_slice(&wrapped.to_bytes());
         record.extend_from_slice(&registration_id.get().to_be_bytes());
-        database.put(RECORD_NAME, &record)?;
-        Ok(Self {
-            registration_id,
-            auth_key,
-        })
+        database.put_if_absent(RECORD_NAME, &record)?;
+        Self::load(database, root_key)?.ok_or(StoreError::DeviceStateVanished)
     }
 
     /// The registration id of this device: the same value for every bundle

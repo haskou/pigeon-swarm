@@ -4347,7 +4347,7 @@
   "params": {
    "type": "text",
    "name": "revoke.warning_body",
-   "text": "Every device holds your recovery seed, so someone who opened this device can still read your history and add a new device. Only a new account stops that.",
+   "text": "Every device holds your recovery seed, so someone who opened this device can still read your history and add a new device. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -4373,6 +4373,76 @@
    ],
    "field": "fill",
    "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "seedx.link",
+   "props": {
+    "fills": [],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     8,
+     16,
+     8,
+     16
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 242
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "seedx.link",
+   "text": "What to do if your seed may be exposed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#a4abff",
+    "textAlign": "center",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 267
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 268
+    }
+   ],
+   "field": "fill",
+   "variable": "text/link"
+  }
+ },
+ {
+  "command": "node.set",
+  "params": {
+   "id": {
+    "$step": 267
+   },
+   "name": "What to do if your recovery seed may be exposed (opens guidance) [opens SE-01]"
   }
  },
  {
@@ -4415,7 +4485,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 267
+    "$step": 271
    }
   }
  },
@@ -4435,7 +4505,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 268
+    "$step": 272
    }
   }
  },
@@ -4444,7 +4514,7 @@
   "params": {
    "ids": [
     {
-     "$step": 269
+     "$step": 273
     }
    ],
    "field": "fill",
@@ -4482,7 +4552,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 267
+    "$step": 271
    }
   }
  },
@@ -4491,7 +4561,7 @@
   "params": {
    "ids": [
     {
-     "$step": 271
+     "$step": 275
     }
    ],
    "field": "fill",
@@ -4503,7 +4573,7 @@
   "params": {
    "ids": [
     {
-     "$step": 271
+     "$step": 275
     }
    ],
    "field": "stroke",
@@ -4515,7 +4585,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 271
+    "$step": 275
    },
    "name": "Caret",
    "width": 2,
@@ -4532,7 +4602,7 @@
   "params": {
    "ids": [
     {
-     "$step": 274
+     "$step": 278
     }
    ],
    "field": "fill",
@@ -4552,7 +4622,7 @@
    "height": 1,
    "type": "frame",
    "parent": {
-    "$step": 271
+    "$step": 275
    }
   }
  },
@@ -4580,7 +4650,7 @@
    "height": 32,
    "type": "frame",
    "parent": {
-    "$step": 271
+    "$step": 275
    }
   }
  },
@@ -4600,7 +4670,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 277
+    "$step": 281
    }
   }
  },
@@ -4609,7 +4679,7 @@
   "params": {
    "ids": [
     {
-     "$step": 278
+     "$step": 282
     }
    ],
    "field": "fill",
@@ -4674,7 +4744,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 280
+    "$step": 284
    }
   }
  },
@@ -4683,7 +4753,7 @@
   "params": {
    "ids": [
     {
-     "$step": 281
+     "$step": 285
     }
    ],
    "field": "fill",
@@ -4695,7 +4765,7 @@
   "params": {
    "ids": [
     {
-     "$step": 281
+     "$step": 285
     }
    ],
    "field": "stroke",
@@ -4718,7 +4788,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 281
+    "$step": 285
    }
   }
  },
@@ -4727,7 +4797,7 @@
   "params": {
    "ids": [
     {
-     "$step": 284
+     "$step": 288
     }
    ],
    "field": "fill",
@@ -4760,7 +4830,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 280
+    "$step": 284
    }
   }
  },
@@ -4769,7 +4839,7 @@
   "params": {
    "ids": [
     {
-     "$step": 286
+     "$step": 290
     }
    ],
    "field": "fill",
@@ -4792,7 +4862,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 286
+    "$step": 290
    }
   }
  },
@@ -4801,7 +4871,7 @@
   "params": {
    "ids": [
     {
-     "$step": 288
+     "$step": 292
     }
    ],
    "field": "fill",
@@ -4833,7 +4903,7 @@
   "params": {
    "ids": [
     {
-     "$step": 290
+     "$step": 294
     }
    ],
    "field": "fill",
@@ -4868,7 +4938,7 @@
   "params": {
    "ids": [
     {
-     "$step": 292
+     "$step": 296
     }
    ],
    "field": "fill",
@@ -4893,7 +4963,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 292
+    "$step": 296
    }
   }
  },
@@ -4922,7 +4992,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 294
+    "$step": 298
    }
   }
  },
@@ -4931,7 +5001,7 @@
   "params": {
    "ids": [
     {
-     "$step": 295
+     "$step": 299
     }
    ],
    "field": "fill",
@@ -4955,7 +5025,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 295
+    "$step": 299
    }
   }
  },
@@ -4964,7 +5034,7 @@
   "params": {
    "ids": [
     {
-     "$step": 297
+     "$step": 301
     }
    ],
    "field": "fill",
@@ -4995,7 +5065,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 295
+    "$step": 299
    }
   }
  },
@@ -5016,7 +5086,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 299
+    "$step": 303
    }
   }
  },
@@ -5025,7 +5095,7 @@
   "params": {
    "ids": [
     {
-     "$step": 300
+     "$step": 304
     }
    ],
    "field": "fill",
@@ -5058,7 +5128,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 295
+    "$step": 299
    }
   }
  },
@@ -5067,7 +5137,7 @@
   "params": {
    "ids": [
     {
-     "$step": 302
+     "$step": 306
     }
    ],
    "field": "fill",
@@ -5091,7 +5161,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 302
+    "$step": 306
    }
   }
  },
@@ -5100,7 +5170,7 @@
   "params": {
    "ids": [
     {
-     "$step": 304
+     "$step": 308
     }
    ],
    "field": "fill",
@@ -5131,7 +5201,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 295
+    "$step": 299
    }
   }
  },
@@ -5152,7 +5222,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 306
+    "$step": 310
    }
   }
  },
@@ -5161,7 +5231,7 @@
   "params": {
    "ids": [
     {
-     "$step": 307
+     "$step": 311
     }
    ],
    "field": "fill",
@@ -5192,7 +5262,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 295
+    "$step": 299
    }
   }
  },
@@ -5213,7 +5283,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 309
+    "$step": 313
    }
   }
  },
@@ -5222,7 +5292,7 @@
   "params": {
    "ids": [
     {
-     "$step": 310
+     "$step": 314
     }
    ],
    "field": "fill",
@@ -5252,7 +5322,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 294
+    "$step": 298
    }
   }
  },
@@ -5274,7 +5344,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 312
+    "$step": 316
    }
   }
  },
@@ -5296,7 +5366,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 313
+    "$step": 317
    }
   }
  },
@@ -5318,7 +5388,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 314
+    "$step": 318
    }
   }
  },
@@ -5340,7 +5410,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 315
+    "$step": 319
    }
   }
  },
@@ -5361,7 +5431,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 316
+    "$step": 320
    }
   }
  },
@@ -5370,7 +5440,7 @@
   "params": {
    "ids": [
     {
-     "$step": 317
+     "$step": 321
     }
    ],
    "field": "fill",
@@ -5394,7 +5464,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 316
+    "$step": 320
    }
   }
  },
@@ -5403,7 +5473,7 @@
   "params": {
    "ids": [
     {
-     "$step": 319
+     "$step": 323
     }
    ],
    "field": "fill",
@@ -5436,7 +5506,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 315
+    "$step": 319
    }
   }
  },
@@ -5445,7 +5515,7 @@
   "params": {
    "ids": [
     {
-     "$step": 321
+     "$step": 325
     }
    ],
    "field": "fill",
@@ -5468,7 +5538,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 321
+    "$step": 325
    }
   }
  },
@@ -5477,7 +5547,7 @@
   "params": {
    "ids": [
     {
-     "$step": 323
+     "$step": 327
     }
    ],
    "field": "fill",
@@ -5510,7 +5580,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 314
+    "$step": 318
    }
   }
  },
@@ -5519,7 +5589,7 @@
   "params": {
    "ids": [
     {
-     "$step": 325
+     "$step": 329
     }
    ],
    "field": "fill",
@@ -5531,7 +5601,7 @@
   "params": {
    "ids": [
     {
-     "$step": 325
+     "$step": 329
     }
    ],
    "field": "stroke",
@@ -5556,7 +5626,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 325
+    "$step": 329
    }
   }
  },
@@ -5579,7 +5649,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 328
+    "$step": 332
    }
   }
  },
@@ -5599,7 +5669,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 329
+    "$step": 333
    }
   }
  },
@@ -5608,7 +5678,7 @@
   "params": {
    "ids": [
     {
-     "$step": 330
+     "$step": 334
     }
    ],
    "field": "fill",
@@ -5646,7 +5716,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 329
+    "$step": 333
    }
   }
  },
@@ -5655,7 +5725,7 @@
   "params": {
    "ids": [
     {
-     "$step": 332
+     "$step": 336
     }
    ],
    "field": "fill",
@@ -5667,7 +5737,7 @@
   "params": {
    "ids": [
     {
-     "$step": 332
+     "$step": 336
     }
    ],
    "field": "stroke",
@@ -5690,7 +5760,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 332
+    "$step": 336
    }
   }
  },
@@ -5699,7 +5769,7 @@
   "params": {
    "ids": [
     {
-     "$step": 335
+     "$step": 339
     }
    ],
    "field": "fill",
@@ -5737,7 +5807,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 329
+    "$step": 333
    }
   }
  },
@@ -5746,7 +5816,7 @@
   "params": {
    "ids": [
     {
-     "$step": 337
+     "$step": 341
     }
    ],
    "field": "fill",
@@ -5758,7 +5828,7 @@
   "params": {
    "ids": [
     {
-     "$step": 337
+     "$step": 341
     }
    ],
    "field": "stroke",
@@ -5781,7 +5851,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 337
+    "$step": 341
    }
   }
  },
@@ -5790,7 +5860,7 @@
   "params": {
    "ids": [
     {
-     "$step": 340
+     "$step": 344
     }
    ],
    "field": "fill",
@@ -5814,7 +5884,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 325
+    "$step": 329
    }
   }
  },
@@ -5823,7 +5893,7 @@
   "params": {
    "ids": [
     {
-     "$step": 342
+     "$step": 346
     }
    ],
    "field": "fill",
@@ -5847,7 +5917,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 325
+    "$step": 329
    }
   }
  },
@@ -5856,7 +5926,7 @@
   "params": {
    "ids": [
     {
-     "$step": 344
+     "$step": 348
     }
    ],
    "field": "fill",
@@ -5889,7 +5959,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 314
+    "$step": 318
    }
   }
  },
@@ -5898,7 +5968,7 @@
   "params": {
    "ids": [
     {
-     "$step": 346
+     "$step": 350
     }
    ],
    "field": "fill",
@@ -5910,7 +5980,7 @@
   "params": {
    "ids": [
     {
-     "$step": 346
+     "$step": 350
     }
    ],
    "field": "stroke",
@@ -5935,7 +6005,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 346
+    "$step": 350
    }
   }
  },
@@ -5958,7 +6028,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 349
+    "$step": 353
    }
   }
  },
@@ -5978,7 +6048,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 350
+    "$step": 354
    }
   }
  },
@@ -5987,7 +6057,7 @@
   "params": {
    "ids": [
     {
-     "$step": 351
+     "$step": 355
     }
    ],
    "field": "fill",
@@ -6025,7 +6095,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 350
+    "$step": 354
    }
   }
  },
@@ -6034,7 +6104,7 @@
   "params": {
    "ids": [
     {
-     "$step": 353
+     "$step": 357
     }
    ],
    "field": "fill",
@@ -6046,7 +6116,7 @@
   "params": {
    "ids": [
     {
-     "$step": 353
+     "$step": 357
     }
    ],
    "field": "stroke",
@@ -6069,7 +6139,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 353
+    "$step": 357
    }
   }
  },
@@ -6078,7 +6148,7 @@
   "params": {
    "ids": [
     {
-     "$step": 356
+     "$step": 360
     }
    ],
    "field": "fill",
@@ -6109,7 +6179,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 349
+    "$step": 353
    }
   }
  },
@@ -6129,7 +6199,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 358
+    "$step": 362
    }
   }
  },
@@ -6138,7 +6208,7 @@
   "params": {
    "ids": [
     {
-     "$step": 359
+     "$step": 363
     }
    ],
    "field": "fill",
@@ -6149,7 +6219,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 358
+    "$step": 362
    },
    "name": "Remove Phone [accessible name]"
   }
@@ -6171,7 +6241,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 346
+    "$step": 350
    }
   }
  },
@@ -6180,7 +6250,7 @@
   "params": {
    "ids": [
     {
-     "$step": 362
+     "$step": 366
     }
    ],
    "field": "fill",
@@ -6213,7 +6283,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 314
+    "$step": 318
    }
   }
  },
@@ -6222,7 +6292,7 @@
   "params": {
    "ids": [
     {
-     "$step": 364
+     "$step": 368
     }
    ],
    "field": "fill",
@@ -6234,7 +6304,7 @@
   "params": {
    "ids": [
     {
-     "$step": 364
+     "$step": 368
     }
    ],
    "field": "stroke",
@@ -6259,7 +6329,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 364
+    "$step": 368
    }
   }
  },
@@ -6282,7 +6352,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 367
+    "$step": 371
    }
   }
  },
@@ -6302,7 +6372,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 368
+    "$step": 372
    }
   }
  },
@@ -6311,7 +6381,7 @@
   "params": {
    "ids": [
     {
-     "$step": 369
+     "$step": 373
     }
    ],
    "field": "fill",
@@ -6349,7 +6419,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 368
+    "$step": 372
    }
   }
  },
@@ -6358,7 +6428,7 @@
   "params": {
    "ids": [
     {
-     "$step": 371
+     "$step": 375
     }
    ],
    "field": "fill",
@@ -6370,7 +6440,7 @@
   "params": {
    "ids": [
     {
-     "$step": 371
+     "$step": 375
     }
    ],
    "field": "stroke",
@@ -6393,7 +6463,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 371
+    "$step": 375
    }
   }
  },
@@ -6402,7 +6472,7 @@
   "params": {
    "ids": [
     {
-     "$step": 374
+     "$step": 378
     }
    ],
    "field": "fill",
@@ -6433,7 +6503,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 367
+    "$step": 371
    }
   }
  },
@@ -6453,7 +6523,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 376
+    "$step": 380
    }
   }
  },
@@ -6462,7 +6532,7 @@
   "params": {
    "ids": [
     {
-     "$step": 377
+     "$step": 381
     }
    ],
    "field": "fill",
@@ -6473,7 +6543,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 376
+    "$step": 380
    },
    "name": "Remove Browser on a shared PC [accessible name]"
   }
@@ -6495,7 +6565,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 364
+    "$step": 368
    }
   }
  },
@@ -6504,7 +6574,7 @@
   "params": {
    "ids": [
     {
-     "$step": 380
+     "$step": 384
     }
    ],
    "field": "fill",
@@ -6516,7 +6586,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 292
+    "$step": 296
    },
    "name": "Scrim",
    "width": 1280,
@@ -6537,7 +6607,7 @@
   "params": {
    "ids": [
     {
-     "$step": 382
+     "$step": 386
     }
    ],
    "field": "fill",
@@ -6565,7 +6635,7 @@
    "y": 0,
    "type": "frame",
    "parent": {
-    "$step": 292
+    "$step": 296
    }
   }
  },
@@ -6595,7 +6665,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 384
+    "$step": 388
    }
   }
  },
@@ -6604,7 +6674,7 @@
   "params": {
    "ids": [
     {
-     "$step": 385
+     "$step": 389
     }
    ],
    "field": "fill",
@@ -6616,7 +6686,7 @@
   "params": {
    "ids": [
     {
-     "$step": 385
+     "$step": 389
     }
    ],
    "field": "stroke",
@@ -6628,7 +6698,7 @@
   "params": {
    "ids": [
     {
-     "$step": 385
+     "$step": 389
     }
    ],
    "effect": {
@@ -6657,7 +6727,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 385
+    "$step": 389
    }
   }
  },
@@ -6666,7 +6736,7 @@
   "params": {
    "ids": [
     {
-     "$step": 389
+     "$step": 393
     }
    ],
    "field": "fill",
@@ -6690,7 +6760,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 385
+    "$step": 389
    }
   }
  },
@@ -6699,7 +6769,7 @@
   "params": {
    "ids": [
     {
-     "$step": 391
+     "$step": 395
     }
    ],
    "field": "fill",
@@ -6723,7 +6793,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 385
+    "$step": 389
    }
   }
  },
@@ -6732,7 +6802,7 @@
   "params": {
    "ids": [
     {
-     "$step": 393
+     "$step": 397
     }
    ],
    "field": "fill",
@@ -6765,7 +6835,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 385
+    "$step": 389
    }
   }
  },
@@ -6774,7 +6844,7 @@
   "params": {
    "ids": [
     {
-     "$step": 395
+     "$step": 399
     }
    ],
    "field": "fill",
@@ -6786,7 +6856,7 @@
   "params": {
    "ids": [
     {
-     "$step": 395
+     "$step": 399
     }
    ],
    "field": "stroke",
@@ -6806,7 +6876,7 @@
    "height": 22,
    "type": "frame",
    "parent": {
-    "$step": 395
+    "$step": 399
    }
   }
  },
@@ -6815,7 +6885,7 @@
   "params": {
    "type": "polygon",
    "parent": {
-    "$step": 398
+    "$step": 402
    },
    "name": "disc",
    "x": 0,
@@ -6835,7 +6905,7 @@
   "params": {
    "ids": [
     {
-     "$step": 399
+     "$step": 403
     }
    ],
    "field": "fill",
@@ -6847,7 +6917,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 398
+    "$step": 402
    },
    "name": "stem",
    "width": 2.0166666666666666,
@@ -6868,7 +6938,7 @@
   "params": {
    "ids": [
     {
-     "$step": 401
+     "$step": 405
     }
    ],
    "field": "fill",
@@ -6880,7 +6950,7 @@
   "params": {
    "type": "ellipse",
    "parent": {
-    "$step": 398
+    "$step": 402
    },
    "name": "dot",
    "width": 2.3833333333333333,
@@ -6899,7 +6969,7 @@
   "params": {
    "ids": [
     {
-     "$step": 403
+     "$step": 407
     }
    ],
    "field": "fill",
@@ -6924,7 +6994,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 395
+    "$step": 399
    }
   }
  },
@@ -6945,7 +7015,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 405
+    "$step": 409
    }
   }
  },
@@ -6954,7 +7024,7 @@
   "params": {
    "ids": [
     {
-     "$step": 406
+     "$step": 410
     }
    ],
    "field": "fill",
@@ -6966,7 +7036,7 @@
   "params": {
    "type": "text",
    "name": "revoke.warning_body",
-   "text": "Every device holds your recovery seed, so someone who opened this device can still read your history and add a new device. Only a new account stops that.",
+   "text": "Every device holds your recovery seed, so someone who opened this device can still read your history and add a new device. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -6978,7 +7048,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 405
+    "$step": 409
    }
   }
  },
@@ -6987,11 +7057,81 @@
   "params": {
    "ids": [
     {
-     "$step": 408
+     "$step": 412
     }
    ],
    "field": "fill",
    "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "seedx.link",
+   "props": {
+    "fills": [],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     8,
+     16,
+     8,
+     16
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 389
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "seedx.link",
+   "text": "What to do if your seed may be exposed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#a4abff",
+    "textAlign": "center",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 414
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 415
+    }
+   ],
+   "field": "fill",
+   "variable": "text/link"
+  }
+ },
+ {
+  "command": "node.set",
+  "params": {
+   "id": {
+    "$step": 414
+   },
+   "name": "What to do if your recovery seed may be exposed (opens guidance) [opens SE-01]"
   }
  },
  {
@@ -7011,7 +7151,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 385
+    "$step": 389
    }
   }
  },
@@ -7020,7 +7160,7 @@
   "params": {
    "ids": [
     {
-     "$step": 410
+     "$step": 418
     }
    ],
    "field": "fill",
@@ -7050,7 +7190,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 385
+    "$step": 389
    }
   }
  },
@@ -7085,7 +7225,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 412
+    "$step": 420
    }
   }
  },
@@ -7094,7 +7234,7 @@
   "params": {
    "ids": [
     {
-     "$step": 413
+     "$step": 421
     }
    ],
    "field": "fill",
@@ -7106,7 +7246,7 @@
   "params": {
    "ids": [
     {
-     "$step": 413
+     "$step": 421
     }
    ],
    "field": "stroke",
@@ -7129,7 +7269,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 413
+    "$step": 421
    }
   }
  },
@@ -7138,7 +7278,7 @@
   "params": {
    "ids": [
     {
-     "$step": 416
+     "$step": 424
     }
    ],
    "field": "fill",
@@ -7171,7 +7311,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 412
+    "$step": 420
    }
   }
  },
@@ -7180,7 +7320,7 @@
   "params": {
    "ids": [
     {
-     "$step": 418
+     "$step": 426
     }
    ],
    "field": "fill",
@@ -7203,7 +7343,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 418
+    "$step": 426
    }
   }
  },
@@ -7212,7 +7352,7 @@
   "params": {
    "ids": [
     {
-     "$step": 420
+     "$step": 428
     }
    ],
    "field": "fill",
@@ -7244,7 +7384,7 @@
   "params": {
    "ids": [
     {
-     "$step": 422
+     "$step": 430
     }
    ],
    "field": "fill",
@@ -7279,7 +7419,7 @@
   "params": {
    "ids": [
     {
-     "$step": 424
+     "$step": 432
     }
    ],
    "field": "fill",
@@ -7304,7 +7444,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 424
+    "$step": 432
    }
   }
  },
@@ -7333,7 +7473,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 426
+    "$step": 434
    }
   }
  },
@@ -7342,7 +7482,7 @@
   "params": {
    "ids": [
     {
-     "$step": 427
+     "$step": 435
     }
    ],
    "field": "fill",
@@ -7366,7 +7506,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 427
+    "$step": 435
    }
   }
  },
@@ -7375,7 +7515,7 @@
   "params": {
    "ids": [
     {
-     "$step": 429
+     "$step": 437
     }
    ],
    "field": "fill",
@@ -7406,7 +7546,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 427
+    "$step": 435
    }
   }
  },
@@ -7427,7 +7567,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 431
+    "$step": 439
    }
   }
  },
@@ -7436,7 +7576,7 @@
   "params": {
    "ids": [
     {
-     "$step": 432
+     "$step": 440
     }
    ],
    "field": "fill",
@@ -7469,7 +7609,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 427
+    "$step": 435
    }
   }
  },
@@ -7478,7 +7618,7 @@
   "params": {
    "ids": [
     {
-     "$step": 434
+     "$step": 442
     }
    ],
    "field": "fill",
@@ -7502,7 +7642,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 434
+    "$step": 442
    }
   }
  },
@@ -7511,7 +7651,7 @@
   "params": {
    "ids": [
     {
-     "$step": 436
+     "$step": 444
     }
    ],
    "field": "fill",
@@ -7542,7 +7682,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 427
+    "$step": 435
    }
   }
  },
@@ -7563,7 +7703,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 438
+    "$step": 446
    }
   }
  },
@@ -7572,7 +7712,7 @@
   "params": {
    "ids": [
     {
-     "$step": 439
+     "$step": 447
     }
    ],
    "field": "fill",
@@ -7603,7 +7743,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 427
+    "$step": 435
    }
   }
  },
@@ -7624,7 +7764,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 441
+    "$step": 449
    }
   }
  },
@@ -7633,7 +7773,7 @@
   "params": {
    "ids": [
     {
-     "$step": 442
+     "$step": 450
     }
    ],
    "field": "fill",
@@ -7663,7 +7803,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 426
+    "$step": 434
    }
   }
  },
@@ -7685,7 +7825,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 444
+    "$step": 452
    }
   }
  },
@@ -7707,7 +7847,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 445
+    "$step": 453
    }
   }
  },
@@ -7729,7 +7869,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 446
+    "$step": 454
    }
   }
  },
@@ -7751,7 +7891,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 447
+    "$step": 455
    }
   }
  },
@@ -7772,7 +7912,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 448
+    "$step": 456
    }
   }
  },
@@ -7781,7 +7921,7 @@
   "params": {
    "ids": [
     {
-     "$step": 449
+     "$step": 457
     }
    ],
    "field": "fill",
@@ -7805,7 +7945,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 448
+    "$step": 456
    }
   }
  },
@@ -7814,7 +7954,7 @@
   "params": {
    "ids": [
     {
-     "$step": 451
+     "$step": 459
     }
    ],
    "field": "fill",
@@ -7847,7 +7987,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 447
+    "$step": 455
    }
   }
  },
@@ -7856,7 +7996,7 @@
   "params": {
    "ids": [
     {
-     "$step": 453
+     "$step": 461
     }
    ],
    "field": "fill",
@@ -7879,7 +8019,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 453
+    "$step": 461
    }
   }
  },
@@ -7888,7 +8028,7 @@
   "params": {
    "ids": [
     {
-     "$step": 455
+     "$step": 463
     }
    ],
    "field": "fill",
@@ -7921,7 +8061,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 446
+    "$step": 454
    }
   }
  },
@@ -7930,7 +8070,7 @@
   "params": {
    "ids": [
     {
-     "$step": 457
+     "$step": 465
     }
    ],
    "field": "fill",
@@ -7942,7 +8082,7 @@
   "params": {
    "ids": [
     {
-     "$step": 457
+     "$step": 465
     }
    ],
    "field": "stroke",
@@ -7967,7 +8107,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 457
+    "$step": 465
    }
   }
  },
@@ -7990,7 +8130,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 460
+    "$step": 468
    }
   }
  },
@@ -8010,7 +8150,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 461
+    "$step": 469
    }
   }
  },
@@ -8019,7 +8159,7 @@
   "params": {
    "ids": [
     {
-     "$step": 462
+     "$step": 470
     }
    ],
    "field": "fill",
@@ -8057,7 +8197,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 461
+    "$step": 469
    }
   }
  },
@@ -8066,7 +8206,7 @@
   "params": {
    "ids": [
     {
-     "$step": 464
+     "$step": 472
     }
    ],
    "field": "fill",
@@ -8078,7 +8218,7 @@
   "params": {
    "ids": [
     {
-     "$step": 464
+     "$step": 472
     }
    ],
    "field": "stroke",
@@ -8101,7 +8241,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 464
+    "$step": 472
    }
   }
  },
@@ -8110,7 +8250,7 @@
   "params": {
    "ids": [
     {
-     "$step": 467
+     "$step": 475
     }
    ],
    "field": "fill",
@@ -8148,7 +8288,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 461
+    "$step": 469
    }
   }
  },
@@ -8157,7 +8297,7 @@
   "params": {
    "ids": [
     {
-     "$step": 469
+     "$step": 477
     }
    ],
    "field": "fill",
@@ -8169,7 +8309,7 @@
   "params": {
    "ids": [
     {
-     "$step": 469
+     "$step": 477
     }
    ],
    "field": "stroke",
@@ -8192,7 +8332,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 469
+    "$step": 477
    }
   }
  },
@@ -8201,7 +8341,7 @@
   "params": {
    "ids": [
     {
-     "$step": 472
+     "$step": 480
     }
    ],
    "field": "fill",
@@ -8225,7 +8365,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 457
+    "$step": 465
    }
   }
  },
@@ -8234,7 +8374,7 @@
   "params": {
    "ids": [
     {
-     "$step": 474
+     "$step": 482
     }
    ],
    "field": "fill",
@@ -8258,7 +8398,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 457
+    "$step": 465
    }
   }
  },
@@ -8267,7 +8407,7 @@
   "params": {
    "ids": [
     {
-     "$step": 476
+     "$step": 484
     }
    ],
    "field": "fill",
@@ -8300,7 +8440,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 446
+    "$step": 454
    }
   }
  },
@@ -8309,7 +8449,7 @@
   "params": {
    "ids": [
     {
-     "$step": 478
+     "$step": 486
     }
    ],
    "field": "fill",
@@ -8321,7 +8461,7 @@
   "params": {
    "ids": [
     {
-     "$step": 478
+     "$step": 486
     }
    ],
    "field": "stroke",
@@ -8346,7 +8486,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 478
+    "$step": 486
    }
   }
  },
@@ -8369,7 +8509,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 481
+    "$step": 489
    }
   }
  },
@@ -8389,7 +8529,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 482
+    "$step": 490
    }
   }
  },
@@ -8398,7 +8538,7 @@
   "params": {
    "ids": [
     {
-     "$step": 483
+     "$step": 491
     }
    ],
    "field": "fill",
@@ -8436,7 +8576,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 482
+    "$step": 490
    }
   }
  },
@@ -8445,7 +8585,7 @@
   "params": {
    "ids": [
     {
-     "$step": 485
+     "$step": 493
     }
    ],
    "field": "fill",
@@ -8457,7 +8597,7 @@
   "params": {
    "ids": [
     {
-     "$step": 485
+     "$step": 493
     }
    ],
    "field": "stroke",
@@ -8480,7 +8620,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 485
+    "$step": 493
    }
   }
  },
@@ -8489,7 +8629,7 @@
   "params": {
    "ids": [
     {
-     "$step": 488
+     "$step": 496
     }
    ],
    "field": "fill",
@@ -8520,7 +8660,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 481
+    "$step": 489
    }
   }
  },
@@ -8540,7 +8680,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 490
+    "$step": 498
    }
   }
  },
@@ -8549,7 +8689,7 @@
   "params": {
    "ids": [
     {
-     "$step": 491
+     "$step": 499
     }
    ],
    "field": "fill",
@@ -8560,7 +8700,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 490
+    "$step": 498
    },
    "name": "Remove Phone [accessible name]"
   }
@@ -8582,7 +8722,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 478
+    "$step": 486
    }
   }
  },
@@ -8591,7 +8731,7 @@
   "params": {
    "ids": [
     {
-     "$step": 494
+     "$step": 502
     }
    ],
    "field": "fill",
@@ -8624,7 +8764,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 446
+    "$step": 454
    }
   }
  },
@@ -8633,7 +8773,7 @@
   "params": {
    "ids": [
     {
-     "$step": 496
+     "$step": 504
     }
    ],
    "field": "fill",
@@ -8645,7 +8785,7 @@
   "params": {
    "ids": [
     {
-     "$step": 496
+     "$step": 504
     }
    ],
    "field": "stroke",
@@ -8670,7 +8810,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 496
+    "$step": 504
    }
   }
  },
@@ -8693,7 +8833,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 499
+    "$step": 507
    }
   }
  },
@@ -8713,7 +8853,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 500
+    "$step": 508
    }
   }
  },
@@ -8722,7 +8862,7 @@
   "params": {
    "ids": [
     {
-     "$step": 501
+     "$step": 509
     }
    ],
    "field": "fill",
@@ -8760,7 +8900,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 500
+    "$step": 508
    }
   }
  },
@@ -8769,7 +8909,7 @@
   "params": {
    "ids": [
     {
-     "$step": 503
+     "$step": 511
     }
    ],
    "field": "fill",
@@ -8781,7 +8921,7 @@
   "params": {
    "ids": [
     {
-     "$step": 503
+     "$step": 511
     }
    ],
    "field": "stroke",
@@ -8804,7 +8944,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 503
+    "$step": 511
    }
   }
  },
@@ -8813,7 +8953,7 @@
   "params": {
    "ids": [
     {
-     "$step": 506
+     "$step": 514
     }
    ],
    "field": "fill",
@@ -8844,7 +8984,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 499
+    "$step": 507
    }
   }
  },
@@ -8864,7 +9004,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 508
+    "$step": 516
    }
   }
  },
@@ -8873,7 +9013,7 @@
   "params": {
    "ids": [
     {
-     "$step": 509
+     "$step": 517
     }
    ],
    "field": "fill",
@@ -8884,7 +9024,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 508
+    "$step": 516
    },
    "name": "Remove Browser on a shared PC [accessible name]"
   }
@@ -8906,7 +9046,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 496
+    "$step": 504
    }
   }
  },
@@ -8915,7 +9055,7 @@
   "params": {
    "ids": [
     {
-     "$step": 512
+     "$step": 520
     }
    ],
    "field": "fill",
@@ -8927,7 +9067,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 424
+    "$step": 432
    },
    "name": "Scrim",
    "width": 1280,
@@ -8948,7 +9088,7 @@
   "params": {
    "ids": [
     {
-     "$step": 514
+     "$step": 522
     }
    ],
    "field": "fill",
@@ -8976,7 +9116,7 @@
    "y": 0,
    "type": "frame",
    "parent": {
-    "$step": 424
+    "$step": 432
    }
   }
  },
@@ -9006,7 +9146,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 516
+    "$step": 524
    }
   }
  },
@@ -9015,7 +9155,7 @@
   "params": {
    "ids": [
     {
-     "$step": 517
+     "$step": 525
     }
    ],
    "field": "fill",
@@ -9027,7 +9167,7 @@
   "params": {
    "ids": [
     {
-     "$step": 517
+     "$step": 525
     }
    ],
    "field": "stroke",
@@ -9039,7 +9179,7 @@
   "params": {
    "ids": [
     {
-     "$step": 517
+     "$step": 525
     }
    ],
    "effect": {
@@ -9068,7 +9208,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 517
+    "$step": 525
    }
   }
  },
@@ -9077,7 +9217,7 @@
   "params": {
    "ids": [
     {
-     "$step": 521
+     "$step": 529
     }
    ],
    "field": "fill",
@@ -9101,7 +9241,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 517
+    "$step": 525
    }
   }
  },
@@ -9110,7 +9250,7 @@
   "params": {
    "ids": [
     {
-     "$step": 523
+     "$step": 531
     }
    ],
    "field": "fill",
@@ -9134,7 +9274,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 517
+    "$step": 525
    }
   }
  },
@@ -9143,7 +9283,7 @@
   "params": {
    "ids": [
     {
-     "$step": 525
+     "$step": 533
     }
    ],
    "field": "fill",
@@ -9176,7 +9316,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 517
+    "$step": 525
    }
   }
  },
@@ -9185,7 +9325,7 @@
   "params": {
    "ids": [
     {
-     "$step": 527
+     "$step": 535
     }
    ],
    "field": "fill",
@@ -9197,7 +9337,7 @@
   "params": {
    "ids": [
     {
-     "$step": 527
+     "$step": 535
     }
    ],
    "field": "stroke",
@@ -9217,7 +9357,7 @@
    "height": 22,
    "type": "frame",
    "parent": {
-    "$step": 527
+    "$step": 535
    }
   }
  },
@@ -9226,7 +9366,7 @@
   "params": {
    "type": "polygon",
    "parent": {
-    "$step": 530
+    "$step": 538
    },
    "name": "disc",
    "x": 0,
@@ -9246,7 +9386,7 @@
   "params": {
    "ids": [
     {
-     "$step": 531
+     "$step": 539
     }
    ],
    "field": "fill",
@@ -9258,7 +9398,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 530
+    "$step": 538
    },
    "name": "stem",
    "width": 2.0166666666666666,
@@ -9279,7 +9419,7 @@
   "params": {
    "ids": [
     {
-     "$step": 533
+     "$step": 541
     }
    ],
    "field": "fill",
@@ -9291,7 +9431,7 @@
   "params": {
    "type": "ellipse",
    "parent": {
-    "$step": 530
+    "$step": 538
    },
    "name": "dot",
    "width": 2.3833333333333333,
@@ -9310,7 +9450,7 @@
   "params": {
    "ids": [
     {
-     "$step": 535
+     "$step": 543
     }
    ],
    "field": "fill",
@@ -9335,7 +9475,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 527
+    "$step": 535
    }
   }
  },
@@ -9356,7 +9496,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 537
+    "$step": 545
    }
   }
  },
@@ -9365,7 +9505,7 @@
   "params": {
    "ids": [
     {
-     "$step": 538
+     "$step": 546
     }
    ],
    "field": "fill",
@@ -9377,7 +9517,7 @@
   "params": {
    "type": "text",
    "name": "revoke.warning_body",
-   "text": "Every device holds your recovery seed, so someone who opened this device can still read your history and add a new device. Only a new account stops that.",
+   "text": "Every device holds your recovery seed, so someone who opened this device can still read your history and add a new device. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -9389,7 +9529,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 537
+    "$step": 545
    }
   }
  },
@@ -9398,11 +9538,81 @@
   "params": {
    "ids": [
     {
-     "$step": 540
+     "$step": 548
     }
    ],
    "field": "fill",
    "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "seedx.link",
+   "props": {
+    "fills": [],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     8,
+     16,
+     8,
+     16
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 525
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "seedx.link",
+   "text": "What to do if your seed may be exposed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#a4abff",
+    "textAlign": "center",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 550
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 551
+    }
+   ],
+   "field": "fill",
+   "variable": "text/link"
+  }
+ },
+ {
+  "command": "node.set",
+  "params": {
+   "id": {
+    "$step": 550
+   },
+   "name": "What to do if your recovery seed may be exposed (opens guidance) [opens SE-01]"
   }
  },
  {
@@ -9423,7 +9633,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 517
+    "$step": 525
    }
   }
  },
@@ -9445,7 +9655,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 542
+    "$step": 554
    }
   }
  },
@@ -9465,7 +9675,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 543
+    "$step": 555
    }
   }
  },
@@ -9474,7 +9684,7 @@
   "params": {
    "ids": [
     {
-     "$step": 544
+     "$step": 556
     }
    ],
    "field": "fill",
@@ -9512,7 +9722,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 542
+    "$step": 554
    }
   }
  },
@@ -9521,7 +9731,7 @@
   "params": {
    "ids": [
     {
-     "$step": 546
+     "$step": 558
     }
    ],
    "field": "fill",
@@ -9533,7 +9743,7 @@
   "params": {
    "ids": [
     {
-     "$step": 546
+     "$step": 558
     }
    ],
    "field": "stroke",
@@ -9545,7 +9755,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 546
+    "$step": 558
    },
    "name": "Caret",
    "width": 2,
@@ -9562,7 +9772,7 @@
   "params": {
    "ids": [
     {
-     "$step": 549
+     "$step": 561
     }
    ],
    "field": "fill",
@@ -9582,7 +9792,7 @@
    "height": 1,
    "type": "frame",
    "parent": {
-    "$step": 546
+    "$step": 558
    }
   }
  },
@@ -9610,7 +9820,7 @@
    "height": 32,
    "type": "frame",
    "parent": {
-    "$step": 546
+    "$step": 558
    }
   }
  },
@@ -9630,7 +9840,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 552
+    "$step": 564
    }
   }
  },
@@ -9639,7 +9849,7 @@
   "params": {
    "ids": [
     {
-     "$step": 553
+     "$step": 565
     }
    ],
    "field": "fill",
@@ -9664,7 +9874,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 542
+    "$step": 554
    }
   }
  },
@@ -9681,7 +9891,7 @@
    "height": 18,
    "type": "frame",
    "parent": {
-    "$step": 555
+    "$step": 567
    }
   }
  },
@@ -9690,7 +9900,7 @@
   "params": {
    "type": "ellipse",
    "parent": {
-    "$step": 556
+    "$step": 568
    },
    "name": "disc",
    "width": 18,
@@ -9709,7 +9919,7 @@
   "params": {
    "ids": [
     {
-     "$step": 557
+     "$step": 569
     }
    ],
    "field": "fill",
@@ -9721,7 +9931,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 556
+    "$step": 568
    },
    "name": "stem",
    "width": 1.6500000000000001,
@@ -9742,7 +9952,7 @@
   "params": {
    "ids": [
     {
-     "$step": 559
+     "$step": 571
     }
    ],
    "field": "fill",
@@ -9754,7 +9964,7 @@
   "params": {
    "type": "ellipse",
    "parent": {
-    "$step": 556
+    "$step": 568
    },
    "name": "dot",
    "width": 2.0999999999999996,
@@ -9773,7 +9983,7 @@
   "params": {
    "ids": [
     {
-     "$step": 561
+     "$step": 573
     }
    ],
    "field": "fill",
@@ -9797,7 +10007,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 555
+    "$step": 567
    }
   }
  },
@@ -9806,7 +10016,7 @@
   "params": {
    "ids": [
     {
-     "$step": 563
+     "$step": 575
     }
    ],
    "field": "fill",
@@ -9836,7 +10046,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 517
+    "$step": 525
    }
   }
  },
@@ -9871,7 +10081,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 565
+    "$step": 577
    }
   }
  },
@@ -9880,7 +10090,7 @@
   "params": {
    "ids": [
     {
-     "$step": 566
+     "$step": 578
     }
    ],
    "field": "fill",
@@ -9892,7 +10102,7 @@
   "params": {
    "ids": [
     {
-     "$step": 566
+     "$step": 578
     }
    ],
    "field": "stroke",
@@ -9915,7 +10125,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 566
+    "$step": 578
    }
   }
  },
@@ -9924,7 +10134,7 @@
   "params": {
    "ids": [
     {
-     "$step": 569
+     "$step": 581
     }
    ],
    "field": "fill",
@@ -9957,7 +10167,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 565
+    "$step": 577
    }
   }
  },
@@ -9966,7 +10176,7 @@
   "params": {
    "ids": [
     {
-     "$step": 571
+     "$step": 583
     }
    ],
    "field": "fill",
@@ -9989,7 +10199,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 571
+    "$step": 583
    }
   }
  },
@@ -9998,7 +10208,7 @@
   "params": {
    "ids": [
     {
-     "$step": 573
+     "$step": 585
     }
    ],
    "field": "fill",
@@ -10030,7 +10240,7 @@
   "params": {
    "ids": [
     {
-     "$step": 575
+     "$step": 587
     }
    ],
    "field": "fill",
@@ -10065,7 +10275,7 @@
   "params": {
    "ids": [
     {
-     "$step": 577
+     "$step": 589
     }
    ],
    "field": "fill",
@@ -10090,7 +10300,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 577
+    "$step": 589
    }
   }
  },
@@ -10119,7 +10329,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 579
+    "$step": 591
    }
   }
  },
@@ -10128,7 +10338,7 @@
   "params": {
    "ids": [
     {
-     "$step": 580
+     "$step": 592
     }
    ],
    "field": "fill",
@@ -10152,7 +10362,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 580
+    "$step": 592
    }
   }
  },
@@ -10161,7 +10371,7 @@
   "params": {
    "ids": [
     {
-     "$step": 582
+     "$step": 594
     }
    ],
    "field": "fill",
@@ -10192,7 +10402,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 580
+    "$step": 592
    }
   }
  },
@@ -10213,7 +10423,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 584
+    "$step": 596
    }
   }
  },
@@ -10222,7 +10432,7 @@
   "params": {
    "ids": [
     {
-     "$step": 585
+     "$step": 597
     }
    ],
    "field": "fill",
@@ -10255,7 +10465,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 580
+    "$step": 592
    }
   }
  },
@@ -10264,7 +10474,7 @@
   "params": {
    "ids": [
     {
-     "$step": 587
+     "$step": 599
     }
    ],
    "field": "fill",
@@ -10288,7 +10498,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 587
+    "$step": 599
    }
   }
  },
@@ -10297,7 +10507,7 @@
   "params": {
    "ids": [
     {
-     "$step": 589
+     "$step": 601
     }
    ],
    "field": "fill",
@@ -10328,7 +10538,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 580
+    "$step": 592
    }
   }
  },
@@ -10349,7 +10559,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 591
+    "$step": 603
    }
   }
  },
@@ -10358,7 +10568,7 @@
   "params": {
    "ids": [
     {
-     "$step": 592
+     "$step": 604
     }
    ],
    "field": "fill",
@@ -10389,7 +10599,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 580
+    "$step": 592
    }
   }
  },
@@ -10410,7 +10620,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 594
+    "$step": 606
    }
   }
  },
@@ -10419,7 +10629,7 @@
   "params": {
    "ids": [
     {
-     "$step": 595
+     "$step": 607
     }
    ],
    "field": "fill",
@@ -10449,7 +10659,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 579
+    "$step": 591
    }
   }
  },
@@ -10471,7 +10681,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 597
+    "$step": 609
    }
   }
  },
@@ -10493,7 +10703,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 598
+    "$step": 610
    }
   }
  },
@@ -10515,7 +10725,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 599
+    "$step": 611
    }
   }
  },
@@ -10537,7 +10747,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 600
+    "$step": 612
    }
   }
  },
@@ -10558,7 +10768,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 601
+    "$step": 613
    }
   }
  },
@@ -10567,7 +10777,7 @@
   "params": {
    "ids": [
     {
-     "$step": 602
+     "$step": 614
     }
    ],
    "field": "fill",
@@ -10591,7 +10801,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 601
+    "$step": 613
    }
   }
  },
@@ -10600,7 +10810,7 @@
   "params": {
    "ids": [
     {
-     "$step": 604
+     "$step": 616
     }
    ],
    "field": "fill",
@@ -10633,7 +10843,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 600
+    "$step": 612
    }
   }
  },
@@ -10642,7 +10852,7 @@
   "params": {
    "ids": [
     {
-     "$step": 606
+     "$step": 618
     }
    ],
    "field": "fill",
@@ -10665,7 +10875,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 606
+    "$step": 618
    }
   }
  },
@@ -10674,7 +10884,7 @@
   "params": {
    "ids": [
     {
-     "$step": 608
+     "$step": 620
     }
    ],
    "field": "fill",
@@ -10707,7 +10917,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 599
+    "$step": 611
    }
   }
  },
@@ -10716,7 +10926,7 @@
   "params": {
    "ids": [
     {
-     "$step": 610
+     "$step": 622
     }
    ],
    "field": "fill",
@@ -10728,7 +10938,7 @@
   "params": {
    "ids": [
     {
-     "$step": 610
+     "$step": 622
     }
    ],
    "field": "stroke",
@@ -10753,7 +10963,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 610
+    "$step": 622
    }
   }
  },
@@ -10776,7 +10986,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 613
+    "$step": 625
    }
   }
  },
@@ -10796,7 +11006,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 614
+    "$step": 626
    }
   }
  },
@@ -10805,7 +11015,7 @@
   "params": {
    "ids": [
     {
-     "$step": 615
+     "$step": 627
     }
    ],
    "field": "fill",
@@ -10843,7 +11053,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 614
+    "$step": 626
    }
   }
  },
@@ -10852,7 +11062,7 @@
   "params": {
    "ids": [
     {
-     "$step": 617
+     "$step": 629
     }
    ],
    "field": "fill",
@@ -10864,7 +11074,7 @@
   "params": {
    "ids": [
     {
-     "$step": 617
+     "$step": 629
     }
    ],
    "field": "stroke",
@@ -10887,7 +11097,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 617
+    "$step": 629
    }
   }
  },
@@ -10896,7 +11106,7 @@
   "params": {
    "ids": [
     {
-     "$step": 620
+     "$step": 632
     }
    ],
    "field": "fill",
@@ -10934,7 +11144,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 614
+    "$step": 626
    }
   }
  },
@@ -10943,7 +11153,7 @@
   "params": {
    "ids": [
     {
-     "$step": 622
+     "$step": 634
     }
    ],
    "field": "fill",
@@ -10955,7 +11165,7 @@
   "params": {
    "ids": [
     {
-     "$step": 622
+     "$step": 634
     }
    ],
    "field": "stroke",
@@ -10978,7 +11188,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 622
+    "$step": 634
    }
   }
  },
@@ -10987,7 +11197,7 @@
   "params": {
    "ids": [
     {
-     "$step": 625
+     "$step": 637
     }
    ],
    "field": "fill",
@@ -11011,7 +11221,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 610
+    "$step": 622
    }
   }
  },
@@ -11020,7 +11230,7 @@
   "params": {
    "ids": [
     {
-     "$step": 627
+     "$step": 639
     }
    ],
    "field": "fill",
@@ -11044,7 +11254,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 610
+    "$step": 622
    }
   }
  },
@@ -11053,7 +11263,7 @@
   "params": {
    "ids": [
     {
-     "$step": 629
+     "$step": 641
     }
    ],
    "field": "fill",
@@ -11086,7 +11296,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 599
+    "$step": 611
    }
   }
  },
@@ -11095,7 +11305,7 @@
   "params": {
    "ids": [
     {
-     "$step": 631
+     "$step": 643
     }
    ],
    "field": "fill",
@@ -11107,7 +11317,7 @@
   "params": {
    "ids": [
     {
-     "$step": 631
+     "$step": 643
     }
    ],
    "field": "stroke",
@@ -11132,7 +11342,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 631
+    "$step": 643
    }
   }
  },
@@ -11155,7 +11365,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 634
+    "$step": 646
    }
   }
  },
@@ -11175,7 +11385,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 635
+    "$step": 647
    }
   }
  },
@@ -11184,7 +11394,7 @@
   "params": {
    "ids": [
     {
-     "$step": 636
+     "$step": 648
     }
    ],
    "field": "fill",
@@ -11222,7 +11432,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 635
+    "$step": 647
    }
   }
  },
@@ -11231,7 +11441,7 @@
   "params": {
    "ids": [
     {
-     "$step": 638
+     "$step": 650
     }
    ],
    "field": "fill",
@@ -11243,7 +11453,7 @@
   "params": {
    "ids": [
     {
-     "$step": 638
+     "$step": 650
     }
    ],
    "field": "stroke",
@@ -11266,7 +11476,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 638
+    "$step": 650
    }
   }
  },
@@ -11275,7 +11485,7 @@
   "params": {
    "ids": [
     {
-     "$step": 641
+     "$step": 653
     }
    ],
    "field": "fill",
@@ -11306,7 +11516,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 634
+    "$step": 646
    }
   }
  },
@@ -11326,7 +11536,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 643
+    "$step": 655
    }
   }
  },
@@ -11335,7 +11545,7 @@
   "params": {
    "ids": [
     {
-     "$step": 644
+     "$step": 656
     }
    ],
    "field": "fill",
@@ -11346,7 +11556,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 643
+    "$step": 655
    },
    "name": "Remove Phone [accessible name]"
   }
@@ -11368,7 +11578,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 631
+    "$step": 643
    }
   }
  },
@@ -11377,7 +11587,7 @@
   "params": {
    "ids": [
     {
-     "$step": 647
+     "$step": 659
     }
    ],
    "field": "fill",
@@ -11410,7 +11620,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 599
+    "$step": 611
    }
   }
  },
@@ -11419,7 +11629,7 @@
   "params": {
    "ids": [
     {
-     "$step": 649
+     "$step": 661
     }
    ],
    "field": "fill",
@@ -11431,7 +11641,7 @@
   "params": {
    "ids": [
     {
-     "$step": 649
+     "$step": 661
     }
    ],
    "field": "stroke",
@@ -11456,7 +11666,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 649
+    "$step": 661
    }
   }
  },
@@ -11479,7 +11689,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 652
+    "$step": 664
    }
   }
  },
@@ -11499,7 +11709,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 653
+    "$step": 665
    }
   }
  },
@@ -11508,7 +11718,7 @@
   "params": {
    "ids": [
     {
-     "$step": 654
+     "$step": 666
     }
    ],
    "field": "fill",
@@ -11546,7 +11756,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 653
+    "$step": 665
    }
   }
  },
@@ -11555,7 +11765,7 @@
   "params": {
    "ids": [
     {
-     "$step": 656
+     "$step": 668
     }
    ],
    "field": "fill",
@@ -11567,7 +11777,7 @@
   "params": {
    "ids": [
     {
-     "$step": 656
+     "$step": 668
     }
    ],
    "field": "stroke",
@@ -11590,7 +11800,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 656
+    "$step": 668
    }
   }
  },
@@ -11599,7 +11809,7 @@
   "params": {
    "ids": [
     {
-     "$step": 659
+     "$step": 671
     }
    ],
    "field": "fill",
@@ -11630,7 +11840,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 652
+    "$step": 664
    }
   }
  },
@@ -11650,7 +11860,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 661
+    "$step": 673
    }
   }
  },
@@ -11659,7 +11869,7 @@
   "params": {
    "ids": [
     {
-     "$step": 662
+     "$step": 674
     }
    ],
    "field": "fill",
@@ -11670,7 +11880,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 661
+    "$step": 673
    },
    "name": "Remove Browser on a shared PC [accessible name]"
   }
@@ -11692,7 +11902,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 649
+    "$step": 661
    }
   }
  },
@@ -11701,7 +11911,7 @@
   "params": {
    "ids": [
     {
-     "$step": 665
+     "$step": 677
     }
    ],
    "field": "fill",
@@ -11713,7 +11923,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 577
+    "$step": 589
    },
    "name": "Scrim",
    "width": 1280,
@@ -11734,7 +11944,7 @@
   "params": {
    "ids": [
     {
-     "$step": 667
+     "$step": 679
     }
    ],
    "field": "fill",
@@ -11762,7 +11972,7 @@
    "y": 0,
    "type": "frame",
    "parent": {
-    "$step": 577
+    "$step": 589
    }
   }
  },
@@ -11792,7 +12002,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 669
+    "$step": 681
    }
   }
  },
@@ -11801,7 +12011,7 @@
   "params": {
    "ids": [
     {
-     "$step": 670
+     "$step": 682
     }
    ],
    "field": "fill",
@@ -11813,7 +12023,7 @@
   "params": {
    "ids": [
     {
-     "$step": 670
+     "$step": 682
     }
    ],
    "field": "stroke",
@@ -11825,7 +12035,7 @@
   "params": {
    "ids": [
     {
-     "$step": 670
+     "$step": 682
     }
    ],
    "effect": {
@@ -11854,7 +12064,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 670
+    "$step": 682
    }
   }
  },
@@ -11863,7 +12073,7 @@
   "params": {
    "ids": [
     {
-     "$step": 674
+     "$step": 686
     }
    ],
    "field": "fill",
@@ -11887,7 +12097,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 670
+    "$step": 682
    }
   }
  },
@@ -11896,7 +12106,7 @@
   "params": {
    "ids": [
     {
-     "$step": 676
+     "$step": 688
     }
    ],
    "field": "fill",
@@ -11920,7 +12130,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 670
+    "$step": 682
    }
   }
  },
@@ -11929,7 +12139,7 @@
   "params": {
    "ids": [
     {
-     "$step": 678
+     "$step": 690
     }
    ],
    "field": "fill",
@@ -11962,7 +12172,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 670
+    "$step": 682
    }
   }
  },
@@ -11971,7 +12181,7 @@
   "params": {
    "ids": [
     {
-     "$step": 680
+     "$step": 692
     }
    ],
    "field": "fill",
@@ -11983,7 +12193,7 @@
   "params": {
    "ids": [
     {
-     "$step": 680
+     "$step": 692
     }
    ],
    "field": "stroke",
@@ -12003,7 +12213,7 @@
    "height": 22,
    "type": "frame",
    "parent": {
-    "$step": 680
+    "$step": 692
    }
   }
  },
@@ -12012,7 +12222,7 @@
   "params": {
    "type": "polygon",
    "parent": {
-    "$step": 683
+    "$step": 695
    },
    "name": "disc",
    "x": 0,
@@ -12032,7 +12242,7 @@
   "params": {
    "ids": [
     {
-     "$step": 684
+     "$step": 696
     }
    ],
    "field": "fill",
@@ -12044,7 +12254,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 683
+    "$step": 695
    },
    "name": "stem",
    "width": 2.0166666666666666,
@@ -12065,7 +12275,7 @@
   "params": {
    "ids": [
     {
-     "$step": 686
+     "$step": 698
     }
    ],
    "field": "fill",
@@ -12077,7 +12287,7 @@
   "params": {
    "type": "ellipse",
    "parent": {
-    "$step": 683
+    "$step": 695
    },
    "name": "dot",
    "width": 2.3833333333333333,
@@ -12096,7 +12306,7 @@
   "params": {
    "ids": [
     {
-     "$step": 688
+     "$step": 700
     }
    ],
    "field": "fill",
@@ -12121,7 +12331,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 680
+    "$step": 692
    }
   }
  },
@@ -12142,7 +12352,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 690
+    "$step": 702
    }
   }
  },
@@ -12151,7 +12361,7 @@
   "params": {
    "ids": [
     {
-     "$step": 691
+     "$step": 703
     }
    ],
    "field": "fill",
@@ -12163,7 +12373,7 @@
   "params": {
    "type": "text",
    "name": "revoke.warning_body",
-   "text": "Every device holds your recovery seed, so someone who opened this device can still read your history and add a new device. Only a new account stops that.",
+   "text": "Every device holds your recovery seed, so someone who opened this device can still read your history and add a new device. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -12175,7 +12385,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 690
+    "$step": 702
    }
   }
  },
@@ -12184,11 +12394,81 @@
   "params": {
    "ids": [
     {
-     "$step": 693
+     "$step": 705
     }
    ],
    "field": "fill",
    "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "seedx.link",
+   "props": {
+    "fills": [],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     8,
+     16,
+     8,
+     16
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 682
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "seedx.link",
+   "text": "What to do if your seed may be exposed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#a4abff",
+    "textAlign": "center",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 707
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 708
+    }
+   ],
+   "field": "fill",
+   "variable": "text/link"
+  }
+ },
+ {
+  "command": "node.set",
+  "params": {
+   "id": {
+    "$step": 707
+   },
+   "name": "What to do if your recovery seed may be exposed (opens guidance) [opens SE-01]"
   }
  },
  {
@@ -12217,7 +12497,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 670
+    "$step": 682
    }
   }
  },
@@ -12226,7 +12506,7 @@
   "params": {
    "ids": [
     {
-     "$step": 695
+     "$step": 711
     }
    ],
    "field": "fill",
@@ -12238,7 +12518,7 @@
   "params": {
    "ids": [
     {
-     "$step": 695
+     "$step": 711
     }
    ],
    "field": "stroke",
@@ -12258,7 +12538,7 @@
    "height": 22,
    "type": "frame",
    "parent": {
-    "$step": 695
+    "$step": 711
    }
   }
  },
@@ -12267,7 +12547,7 @@
   "params": {
    "type": "polygon",
    "parent": {
-    "$step": 698
+    "$step": 714
    },
    "name": "disc",
    "x": 0,
@@ -12287,7 +12567,7 @@
   "params": {
    "ids": [
     {
-     "$step": 699
+     "$step": 715
     }
    ],
    "field": "fill",
@@ -12299,7 +12579,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 698
+    "$step": 714
    },
    "name": "stem",
    "width": 2.0166666666666666,
@@ -12320,7 +12600,7 @@
   "params": {
    "ids": [
     {
-     "$step": 701
+     "$step": 717
     }
    ],
    "field": "fill",
@@ -12332,7 +12612,7 @@
   "params": {
    "type": "ellipse",
    "parent": {
-    "$step": 698
+    "$step": 714
    },
    "name": "dot",
    "width": 2.3833333333333333,
@@ -12351,7 +12631,7 @@
   "params": {
    "ids": [
     {
-     "$step": 703
+     "$step": 719
     }
    ],
    "field": "fill",
@@ -12376,7 +12656,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 695
+    "$step": 711
    }
   }
  },
@@ -12397,7 +12677,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 705
+    "$step": 721
    }
   }
  },
@@ -12406,7 +12686,7 @@
   "params": {
    "ids": [
     {
-     "$step": 706
+     "$step": 722
     }
    ],
    "field": "fill",
@@ -12430,7 +12710,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 705
+    "$step": 721
    }
   }
  },
@@ -12439,7 +12719,7 @@
   "params": {
    "ids": [
     {
-     "$step": 708
+     "$step": 724
     }
    ],
    "field": "fill",
@@ -12464,7 +12744,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 670
+    "$step": 682
    }
   }
  },
@@ -12486,7 +12766,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 710
+    "$step": 726
    }
   }
  },
@@ -12506,7 +12786,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 711
+    "$step": 727
    }
   }
  },
@@ -12515,7 +12795,7 @@
   "params": {
    "ids": [
     {
-     "$step": 712
+     "$step": 728
     }
    ],
    "field": "fill",
@@ -12553,7 +12833,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 710
+    "$step": 726
    }
   }
  },
@@ -12562,7 +12842,7 @@
   "params": {
    "ids": [
     {
-     "$step": 714
+     "$step": 730
     }
    ],
    "field": "fill",
@@ -12574,7 +12854,7 @@
   "params": {
    "ids": [
     {
-     "$step": 714
+     "$step": 730
     }
    ],
    "field": "stroke",
@@ -12586,7 +12866,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 714
+    "$step": 730
    },
    "name": "Caret",
    "width": 2,
@@ -12603,7 +12883,7 @@
   "params": {
    "ids": [
     {
-     "$step": 717
+     "$step": 733
     }
    ],
    "field": "fill",
@@ -12623,7 +12903,7 @@
    "height": 1,
    "type": "frame",
    "parent": {
-    "$step": 714
+    "$step": 730
    }
   }
  },
@@ -12651,7 +12931,7 @@
    "height": 32,
    "type": "frame",
    "parent": {
-    "$step": 714
+    "$step": 730
    }
   }
  },
@@ -12671,7 +12951,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 720
+    "$step": 736
    }
   }
  },
@@ -12680,7 +12960,7 @@
   "params": {
    "ids": [
     {
-     "$step": 721
+     "$step": 737
     }
    ],
    "field": "fill",
@@ -12710,7 +12990,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 670
+    "$step": 682
    }
   }
  },
@@ -12745,7 +13025,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 723
+    "$step": 739
    }
   }
  },
@@ -12754,7 +13034,7 @@
   "params": {
    "ids": [
     {
-     "$step": 724
+     "$step": 740
     }
    ],
    "field": "fill",
@@ -12766,7 +13046,7 @@
   "params": {
    "ids": [
     {
-     "$step": 724
+     "$step": 740
     }
    ],
    "field": "stroke",
@@ -12789,7 +13069,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 724
+    "$step": 740
    }
   }
  },
@@ -12798,7 +13078,7 @@
   "params": {
    "ids": [
     {
-     "$step": 727
+     "$step": 743
     }
    ],
    "field": "fill",
@@ -12831,7 +13111,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 723
+    "$step": 739
    }
   }
  },
@@ -12840,7 +13120,7 @@
   "params": {
    "ids": [
     {
-     "$step": 729
+     "$step": 745
     }
    ],
    "field": "fill",
@@ -12863,7 +13143,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 729
+    "$step": 745
    }
   }
  },
@@ -12872,7 +13152,7 @@
   "params": {
    "ids": [
     {
-     "$step": 731
+     "$step": 747
     }
    ],
    "field": "fill",
@@ -12904,7 +13184,7 @@
   "params": {
    "ids": [
     {
-     "$step": 733
+     "$step": 749
     }
    ],
    "field": "fill",
@@ -12939,7 +13219,7 @@
   "params": {
    "ids": [
     {
-     "$step": 735
+     "$step": 751
     }
    ],
    "field": "fill",
@@ -12964,7 +13244,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 735
+    "$step": 751
    }
   }
  },
@@ -12993,7 +13273,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 737
+    "$step": 753
    }
   }
  },
@@ -13002,7 +13282,7 @@
   "params": {
    "ids": [
     {
-     "$step": 738
+     "$step": 754
     }
    ],
    "field": "fill",
@@ -13026,7 +13306,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 738
+    "$step": 754
    }
   }
  },
@@ -13035,7 +13315,7 @@
   "params": {
    "ids": [
     {
-     "$step": 740
+     "$step": 756
     }
    ],
    "field": "fill",
@@ -13066,7 +13346,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 738
+    "$step": 754
    }
   }
  },
@@ -13087,7 +13367,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 742
+    "$step": 758
    }
   }
  },
@@ -13096,7 +13376,7 @@
   "params": {
    "ids": [
     {
-     "$step": 743
+     "$step": 759
     }
    ],
    "field": "fill",
@@ -13129,7 +13409,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 738
+    "$step": 754
    }
   }
  },
@@ -13138,7 +13418,7 @@
   "params": {
    "ids": [
     {
-     "$step": 745
+     "$step": 761
     }
    ],
    "field": "fill",
@@ -13162,7 +13442,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 745
+    "$step": 761
    }
   }
  },
@@ -13171,7 +13451,7 @@
   "params": {
    "ids": [
     {
-     "$step": 747
+     "$step": 763
     }
    ],
    "field": "fill",
@@ -13202,7 +13482,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 738
+    "$step": 754
    }
   }
  },
@@ -13223,7 +13503,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 749
+    "$step": 765
    }
   }
  },
@@ -13232,7 +13512,7 @@
   "params": {
    "ids": [
     {
-     "$step": 750
+     "$step": 766
     }
    ],
    "field": "fill",
@@ -13263,7 +13543,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 738
+    "$step": 754
    }
   }
  },
@@ -13284,7 +13564,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 752
+    "$step": 768
    }
   }
  },
@@ -13293,7 +13573,7 @@
   "params": {
    "ids": [
     {
-     "$step": 753
+     "$step": 769
     }
    ],
    "field": "fill",
@@ -13323,7 +13603,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 737
+    "$step": 753
    }
   }
  },
@@ -13345,7 +13625,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 755
+    "$step": 771
    }
   }
  },
@@ -13367,7 +13647,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 756
+    "$step": 772
    }
   }
  },
@@ -13389,7 +13669,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 757
+    "$step": 773
    }
   }
  },
@@ -13411,7 +13691,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 758
+    "$step": 774
    }
   }
  },
@@ -13432,7 +13712,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 759
+    "$step": 775
    }
   }
  },
@@ -13441,7 +13721,7 @@
   "params": {
    "ids": [
     {
-     "$step": 760
+     "$step": 776
     }
    ],
    "field": "fill",
@@ -13465,7 +13745,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 759
+    "$step": 775
    }
   }
  },
@@ -13474,7 +13754,7 @@
   "params": {
    "ids": [
     {
-     "$step": 762
+     "$step": 778
     }
    ],
    "field": "fill",
@@ -13507,7 +13787,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 758
+    "$step": 774
    }
   }
  },
@@ -13516,7 +13796,7 @@
   "params": {
    "ids": [
     {
-     "$step": 764
+     "$step": 780
     }
    ],
    "field": "fill",
@@ -13539,7 +13819,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 764
+    "$step": 780
    }
   }
  },
@@ -13548,7 +13828,7 @@
   "params": {
    "ids": [
     {
-     "$step": 766
+     "$step": 782
     }
    ],
    "field": "fill",
@@ -13581,7 +13861,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 757
+    "$step": 773
    }
   }
  },
@@ -13590,7 +13870,7 @@
   "params": {
    "ids": [
     {
-     "$step": 768
+     "$step": 784
     }
    ],
    "field": "fill",
@@ -13602,7 +13882,7 @@
   "params": {
    "ids": [
     {
-     "$step": 768
+     "$step": 784
     }
    ],
    "field": "stroke",
@@ -13622,7 +13902,7 @@
    "height": 22,
    "type": "frame",
    "parent": {
-    "$step": 768
+    "$step": 784
    }
   }
  },
@@ -13631,7 +13911,7 @@
   "params": {
    "type": "ellipse",
    "parent": {
-    "$step": 771
+    "$step": 787
    },
    "name": "disc",
    "width": 22,
@@ -13650,7 +13930,7 @@
   "params": {
    "ids": [
     {
-     "$step": 772
+     "$step": 788
     }
    ],
    "field": "fill",
@@ -13662,7 +13942,7 @@
   "params": {
    "type": "ellipse",
    "parent": {
-    "$step": 771
+    "$step": 787
    },
    "name": "dot",
    "width": 2.5666666666666664,
@@ -13681,7 +13961,7 @@
   "params": {
    "ids": [
     {
-     "$step": 774
+     "$step": 790
     }
    ],
    "field": "fill",
@@ -13693,7 +13973,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 771
+    "$step": 787
    },
    "name": "stem",
    "width": 2.0166666666666666,
@@ -13714,7 +13994,7 @@
   "params": {
    "ids": [
     {
-     "$step": 776
+     "$step": 792
     }
    ],
    "field": "fill",
@@ -13739,7 +14019,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 768
+    "$step": 784
    }
   }
  },
@@ -13760,7 +14040,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 778
+    "$step": 794
    }
   }
  },
@@ -13769,7 +14049,7 @@
   "params": {
    "ids": [
     {
-     "$step": 779
+     "$step": 795
     }
    ],
    "field": "fill",
@@ -13793,7 +14073,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 778
+    "$step": 794
    }
   }
  },
@@ -13802,7 +14082,7 @@
   "params": {
    "ids": [
     {
-     "$step": 781
+     "$step": 797
     }
    ],
    "field": "fill",
@@ -13835,7 +14115,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 757
+    "$step": 773
    }
   }
  },
@@ -13844,7 +14124,7 @@
   "params": {
    "ids": [
     {
-     "$step": 783
+     "$step": 799
     }
    ],
    "field": "fill",
@@ -13856,7 +14136,7 @@
   "params": {
    "ids": [
     {
-     "$step": 783
+     "$step": 799
     }
    ],
    "field": "stroke",
@@ -13881,7 +14161,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 783
+    "$step": 799
    }
   }
  },
@@ -13904,7 +14184,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 786
+    "$step": 802
    }
   }
  },
@@ -13924,7 +14204,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 787
+    "$step": 803
    }
   }
  },
@@ -13933,7 +14213,7 @@
   "params": {
    "ids": [
     {
-     "$step": 788
+     "$step": 804
     }
    ],
    "field": "fill",
@@ -13971,7 +14251,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 787
+    "$step": 803
    }
   }
  },
@@ -13980,7 +14260,7 @@
   "params": {
    "ids": [
     {
-     "$step": 790
+     "$step": 806
     }
    ],
    "field": "fill",
@@ -13992,7 +14272,7 @@
   "params": {
    "ids": [
     {
-     "$step": 790
+     "$step": 806
     }
    ],
    "field": "stroke",
@@ -14015,7 +14295,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 790
+    "$step": 806
    }
   }
  },
@@ -14024,7 +14304,7 @@
   "params": {
    "ids": [
     {
-     "$step": 793
+     "$step": 809
     }
    ],
    "field": "fill",
@@ -14062,7 +14342,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 787
+    "$step": 803
    }
   }
  },
@@ -14071,7 +14351,7 @@
   "params": {
    "ids": [
     {
-     "$step": 795
+     "$step": 811
     }
    ],
    "field": "fill",
@@ -14083,7 +14363,7 @@
   "params": {
    "ids": [
     {
-     "$step": 795
+     "$step": 811
     }
    ],
    "field": "stroke",
@@ -14106,7 +14386,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 795
+    "$step": 811
    }
   }
  },
@@ -14115,7 +14395,7 @@
   "params": {
    "ids": [
     {
-     "$step": 798
+     "$step": 814
     }
    ],
    "field": "fill",
@@ -14139,7 +14419,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 783
+    "$step": 799
    }
   }
  },
@@ -14148,7 +14428,7 @@
   "params": {
    "ids": [
     {
-     "$step": 800
+     "$step": 816
     }
    ],
    "field": "fill",
@@ -14172,7 +14452,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 783
+    "$step": 799
    }
   }
  },
@@ -14181,7 +14461,7 @@
   "params": {
    "ids": [
     {
-     "$step": 802
+     "$step": 818
     }
    ],
    "field": "fill",
@@ -14214,7 +14494,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 757
+    "$step": 773
    }
   }
  },
@@ -14223,7 +14503,7 @@
   "params": {
    "ids": [
     {
-     "$step": 804
+     "$step": 820
     }
    ],
    "field": "fill",
@@ -14235,7 +14515,7 @@
   "params": {
    "ids": [
     {
-     "$step": 804
+     "$step": 820
     }
    ],
    "field": "stroke",
@@ -14260,7 +14540,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 804
+    "$step": 820
    }
   }
  },
@@ -14283,7 +14563,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 807
+    "$step": 823
    }
   }
  },
@@ -14303,7 +14583,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 808
+    "$step": 824
    }
   }
  },
@@ -14312,7 +14592,7 @@
   "params": {
    "ids": [
     {
-     "$step": 809
+     "$step": 825
     }
    ],
    "field": "fill",
@@ -14350,7 +14630,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 808
+    "$step": 824
    }
   }
  },
@@ -14359,7 +14639,7 @@
   "params": {
    "ids": [
     {
-     "$step": 811
+     "$step": 827
     }
    ],
    "field": "fill",
@@ -14371,7 +14651,7 @@
   "params": {
    "ids": [
     {
-     "$step": 811
+     "$step": 827
     }
    ],
    "field": "stroke",
@@ -14394,7 +14674,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 811
+    "$step": 827
    }
   }
  },
@@ -14403,7 +14683,7 @@
   "params": {
    "ids": [
     {
-     "$step": 814
+     "$step": 830
     }
    ],
    "field": "fill",
@@ -14434,7 +14714,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 807
+    "$step": 823
    }
   }
  },
@@ -14451,7 +14731,7 @@
    "height": 20,
    "type": "frame",
    "parent": {
-    "$step": 816
+    "$step": 832
    }
   }
  },
@@ -14460,7 +14740,7 @@
   "params": {
    "type": "vector",
    "parent": {
-    "$step": 817
+    "$step": 833
    },
    "name": "arc",
    "path": "M10.0 2.5 A7.5 7.5 0 1 1 2.5 10.0",
@@ -14484,7 +14764,7 @@
   "params": {
    "ids": [
     {
-     "$step": 818
+     "$step": 834
     }
    ],
    "field": "stroke",
@@ -14507,7 +14787,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 816
+    "$step": 832
    }
   }
  },
@@ -14516,7 +14796,7 @@
   "params": {
    "ids": [
     {
-     "$step": 820
+     "$step": 836
     }
    ],
    "field": "fill",
@@ -14527,7 +14807,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 816
+    "$step": 832
    },
    "name": "Remove Phone [accessible name]"
   }
@@ -14549,7 +14829,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 804
+    "$step": 820
    }
   }
  },
@@ -14558,7 +14838,7 @@
   "params": {
    "ids": [
     {
-     "$step": 823
+     "$step": 839
     }
    ],
    "field": "fill",
@@ -14591,7 +14871,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 757
+    "$step": 773
    }
   }
  },
@@ -14600,7 +14880,7 @@
   "params": {
    "ids": [
     {
-     "$step": 825
+     "$step": 841
     }
    ],
    "field": "fill",
@@ -14612,7 +14892,7 @@
   "params": {
    "ids": [
     {
-     "$step": 825
+     "$step": 841
     }
    ],
    "field": "stroke",
@@ -14637,7 +14917,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 825
+    "$step": 841
    }
   }
  },
@@ -14660,7 +14940,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 828
+    "$step": 844
    }
   }
  },
@@ -14680,7 +14960,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 829
+    "$step": 845
    }
   }
  },
@@ -14689,7 +14969,7 @@
   "params": {
    "ids": [
     {
-     "$step": 830
+     "$step": 846
     }
    ],
    "field": "fill",
@@ -14727,7 +15007,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 829
+    "$step": 845
    }
   }
  },
@@ -14736,7 +15016,7 @@
   "params": {
    "ids": [
     {
-     "$step": 832
+     "$step": 848
     }
    ],
    "field": "fill",
@@ -14748,7 +15028,7 @@
   "params": {
    "ids": [
     {
-     "$step": 832
+     "$step": 848
     }
    ],
    "field": "stroke",
@@ -14771,7 +15051,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 832
+    "$step": 848
    }
   }
  },
@@ -14780,7 +15060,7 @@
   "params": {
    "ids": [
     {
-     "$step": 835
+     "$step": 851
     }
    ],
    "field": "fill",
@@ -14811,7 +15091,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 828
+    "$step": 844
    }
   }
  },
@@ -14831,7 +15111,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 837
+    "$step": 853
    }
   }
  },
@@ -14840,7 +15120,7 @@
   "params": {
    "ids": [
     {
-     "$step": 838
+     "$step": 854
     }
    ],
    "field": "fill",
@@ -14851,7 +15131,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 837
+    "$step": 853
    },
    "name": "Remove Browser on a shared PC [accessible name]"
   }
@@ -14873,7 +15153,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 825
+    "$step": 841
    }
   }
  },
@@ -14882,7 +15162,7 @@
   "params": {
    "ids": [
     {
-     "$step": 841
+     "$step": 857
     }
    ],
    "field": "fill",
@@ -14914,7 +15194,7 @@
   "params": {
    "ids": [
     {
-     "$step": 843
+     "$step": 859
     }
    ],
    "field": "fill",
@@ -14949,7 +15229,7 @@
   "params": {
    "ids": [
     {
-     "$step": 845
+     "$step": 861
     }
    ],
    "field": "fill",
@@ -14974,7 +15254,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 845
+    "$step": 861
    }
   }
  },
@@ -15003,7 +15283,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 847
+    "$step": 863
    }
   }
  },
@@ -15012,7 +15292,7 @@
   "params": {
    "ids": [
     {
-     "$step": 848
+     "$step": 864
     }
    ],
    "field": "fill",
@@ -15036,7 +15316,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 848
+    "$step": 864
    }
   }
  },
@@ -15045,7 +15325,7 @@
   "params": {
    "ids": [
     {
-     "$step": 850
+     "$step": 866
     }
    ],
    "field": "fill",
@@ -15076,7 +15356,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 848
+    "$step": 864
    }
   }
  },
@@ -15097,7 +15377,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 852
+    "$step": 868
    }
   }
  },
@@ -15106,7 +15386,7 @@
   "params": {
    "ids": [
     {
-     "$step": 853
+     "$step": 869
     }
    ],
    "field": "fill",
@@ -15139,7 +15419,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 848
+    "$step": 864
    }
   }
  },
@@ -15148,7 +15428,7 @@
   "params": {
    "ids": [
     {
-     "$step": 855
+     "$step": 871
     }
    ],
    "field": "fill",
@@ -15172,7 +15452,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 855
+    "$step": 871
    }
   }
  },
@@ -15181,7 +15461,7 @@
   "params": {
    "ids": [
     {
-     "$step": 857
+     "$step": 873
     }
    ],
    "field": "fill",
@@ -15212,7 +15492,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 848
+    "$step": 864
    }
   }
  },
@@ -15233,7 +15513,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 859
+    "$step": 875
    }
   }
  },
@@ -15242,7 +15522,7 @@
   "params": {
    "ids": [
     {
-     "$step": 860
+     "$step": 876
     }
    ],
    "field": "fill",
@@ -15273,7 +15553,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 848
+    "$step": 864
    }
   }
  },
@@ -15294,7 +15574,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 862
+    "$step": 878
    }
   }
  },
@@ -15303,7 +15583,7 @@
   "params": {
    "ids": [
     {
-     "$step": 863
+     "$step": 879
     }
    ],
    "field": "fill",
@@ -15333,7 +15613,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 847
+    "$step": 863
    }
   }
  },
@@ -15355,7 +15635,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 865
+    "$step": 881
    }
   }
  },
@@ -15377,7 +15657,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 866
+    "$step": 882
    }
   }
  },
@@ -15399,7 +15679,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 867
+    "$step": 883
    }
   }
  },
@@ -15421,7 +15701,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 868
+    "$step": 884
    }
   }
  },
@@ -15442,7 +15722,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 869
+    "$step": 885
    }
   }
  },
@@ -15451,7 +15731,7 @@
   "params": {
    "ids": [
     {
-     "$step": 870
+     "$step": 886
     }
    ],
    "field": "fill",
@@ -15475,7 +15755,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 869
+    "$step": 885
    }
   }
  },
@@ -15484,7 +15764,7 @@
   "params": {
    "ids": [
     {
-     "$step": 872
+     "$step": 888
     }
    ],
    "field": "fill",
@@ -15517,7 +15797,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 868
+    "$step": 884
    }
   }
  },
@@ -15526,7 +15806,7 @@
   "params": {
    "ids": [
     {
-     "$step": 874
+     "$step": 890
     }
    ],
    "field": "fill",
@@ -15549,7 +15829,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 874
+    "$step": 890
    }
   }
  },
@@ -15558,7 +15838,7 @@
   "params": {
    "ids": [
     {
-     "$step": 876
+     "$step": 892
     }
    ],
    "field": "fill",
@@ -15591,7 +15871,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 867
+    "$step": 883
    }
   }
  },
@@ -15600,7 +15880,7 @@
   "params": {
    "ids": [
     {
-     "$step": 878
+     "$step": 894
     }
    ],
    "field": "fill",
@@ -15612,7 +15892,7 @@
   "params": {
    "ids": [
     {
-     "$step": 878
+     "$step": 894
     }
    ],
    "field": "stroke",
@@ -15632,7 +15912,7 @@
    "height": 22,
    "type": "frame",
    "parent": {
-    "$step": 878
+    "$step": 894
    }
   }
  },
@@ -15641,7 +15921,7 @@
   "params": {
    "type": "ellipse",
    "parent": {
-    "$step": 881
+    "$step": 897
    },
    "name": "disc",
    "width": 22,
@@ -15660,7 +15940,7 @@
   "params": {
    "ids": [
     {
-     "$step": 882
+     "$step": 898
     }
    ],
    "field": "fill",
@@ -15672,7 +15952,7 @@
   "params": {
    "type": "vector",
    "parent": {
-    "$step": 881
+    "$step": 897
    },
    "name": "glyph",
    "path": "M6.416666666666666 11.458333333333332 L9.625 14.666666666666666 L15.583333333333332 7.791666666666666",
@@ -15696,7 +15976,7 @@
   "params": {
    "ids": [
     {
-     "$step": 884
+     "$step": 900
     }
    ],
    "field": "stroke",
@@ -15721,7 +16001,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 878
+    "$step": 894
    }
   }
  },
@@ -15742,7 +16022,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 886
+    "$step": 902
    }
   }
  },
@@ -15751,7 +16031,7 @@
   "params": {
    "ids": [
     {
-     "$step": 887
+     "$step": 903
     }
    ],
    "field": "fill",
@@ -15775,7 +16055,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 886
+    "$step": 902
    }
   }
  },
@@ -15784,7 +16064,7 @@
   "params": {
    "ids": [
     {
-     "$step": 889
+     "$step": 905
     }
    ],
    "field": "fill",
@@ -15796,7 +16076,7 @@
   "params": {
    "type": "text",
    "name": "revoke.done_note",
-   "text": "Removing a device does not lock out someone who already unlocked it: they hold your recovery seed. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it: they hold your recovery seed. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -15808,7 +16088,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 867
+    "$step": 883
    }
   }
  },
@@ -15817,11 +16097,80 @@
   "params": {
    "ids": [
     {
-     "$step": 891
+     "$step": 907
     }
    ],
    "field": "fill",
    "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "seedx.link",
+   "props": {
+    "fills": [],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     8,
+     16,
+     8,
+     16
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 883
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "seedx.link",
+   "text": "What to do if your seed may be exposed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#a4abff",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 909
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 910
+    }
+   ],
+   "field": "fill",
+   "variable": "text/link"
+  }
+ },
+ {
+  "command": "node.set",
+  "params": {
+   "id": {
+    "$step": 909
+   },
+   "name": "What to do if your recovery seed may be exposed (opens guidance) [opens SE-01]"
   }
  },
  {
@@ -15850,7 +16199,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 867
+    "$step": 883
    }
   }
  },
@@ -15859,7 +16208,7 @@
   "params": {
    "ids": [
     {
-     "$step": 893
+     "$step": 913
     }
    ],
    "field": "fill",
@@ -15871,7 +16220,7 @@
   "params": {
    "ids": [
     {
-     "$step": 893
+     "$step": 913
     }
    ],
    "field": "stroke",
@@ -15896,7 +16245,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 893
+    "$step": 913
    }
   }
  },
@@ -15919,7 +16268,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 896
+    "$step": 916
    }
   }
  },
@@ -15939,7 +16288,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 897
+    "$step": 917
    }
   }
  },
@@ -15948,7 +16297,7 @@
   "params": {
    "ids": [
     {
-     "$step": 898
+     "$step": 918
     }
    ],
    "field": "fill",
@@ -15986,7 +16335,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 897
+    "$step": 917
    }
   }
  },
@@ -15995,7 +16344,7 @@
   "params": {
    "ids": [
     {
-     "$step": 900
+     "$step": 920
     }
    ],
    "field": "fill",
@@ -16007,7 +16356,7 @@
   "params": {
    "ids": [
     {
-     "$step": 900
+     "$step": 920
     }
    ],
    "field": "stroke",
@@ -16030,7 +16379,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 900
+    "$step": 920
    }
   }
  },
@@ -16039,7 +16388,7 @@
   "params": {
    "ids": [
     {
-     "$step": 903
+     "$step": 923
     }
    ],
    "field": "fill",
@@ -16077,7 +16426,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 897
+    "$step": 917
    }
   }
  },
@@ -16086,7 +16435,7 @@
   "params": {
    "ids": [
     {
-     "$step": 905
+     "$step": 925
     }
    ],
    "field": "fill",
@@ -16098,7 +16447,7 @@
   "params": {
    "ids": [
     {
-     "$step": 905
+     "$step": 925
     }
    ],
    "field": "stroke",
@@ -16121,7 +16470,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 905
+    "$step": 925
    }
   }
  },
@@ -16130,7 +16479,7 @@
   "params": {
    "ids": [
     {
-     "$step": 908
+     "$step": 928
     }
    ],
    "field": "fill",
@@ -16154,7 +16503,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 893
+    "$step": 913
    }
   }
  },
@@ -16163,7 +16512,7 @@
   "params": {
    "ids": [
     {
-     "$step": 910
+     "$step": 930
     }
    ],
    "field": "fill",
@@ -16187,7 +16536,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 893
+    "$step": 913
    }
   }
  },
@@ -16196,7 +16545,7 @@
   "params": {
    "ids": [
     {
-     "$step": 912
+     "$step": 932
     }
    ],
    "field": "fill",
@@ -16229,7 +16578,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 867
+    "$step": 883
    }
   }
  },
@@ -16238,7 +16587,7 @@
   "params": {
    "ids": [
     {
-     "$step": 914
+     "$step": 934
     }
    ],
    "field": "fill",
@@ -16250,7 +16599,7 @@
   "params": {
    "ids": [
     {
-     "$step": 914
+     "$step": 934
     }
    ],
    "field": "stroke",
@@ -16275,7 +16624,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 914
+    "$step": 934
    }
   }
  },
@@ -16298,7 +16647,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 917
+    "$step": 937
    }
   }
  },
@@ -16318,7 +16667,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 918
+    "$step": 938
    }
   }
  },
@@ -16327,7 +16676,7 @@
   "params": {
    "ids": [
     {
-     "$step": 919
+     "$step": 939
     }
    ],
    "field": "fill",
@@ -16365,7 +16714,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 918
+    "$step": 938
    }
   }
  },
@@ -16374,7 +16723,7 @@
   "params": {
    "ids": [
     {
-     "$step": 921
+     "$step": 941
     }
    ],
    "field": "fill",
@@ -16386,7 +16735,7 @@
   "params": {
    "ids": [
     {
-     "$step": 921
+     "$step": 941
     }
    ],
    "field": "stroke",
@@ -16409,7 +16758,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 921
+    "$step": 941
    }
   }
  },
@@ -16418,7 +16767,7 @@
   "params": {
    "ids": [
     {
-     "$step": 924
+     "$step": 944
     }
    ],
    "field": "fill",
@@ -16449,7 +16798,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 917
+    "$step": 937
    }
   }
  },
@@ -16469,7 +16818,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 926
+    "$step": 946
    }
   }
  },
@@ -16478,7 +16827,7 @@
   "params": {
    "ids": [
     {
-     "$step": 927
+     "$step": 947
     }
    ],
    "field": "fill",
@@ -16489,7 +16838,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 926
+    "$step": 946
    },
    "name": "Remove Browser on a shared PC [accessible name]"
   }
@@ -16511,7 +16860,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 914
+    "$step": 934
    }
   }
  },
@@ -16520,7 +16869,7 @@
   "params": {
    "ids": [
     {
-     "$step": 930
+     "$step": 950
     }
    ],
    "field": "fill",
@@ -16552,7 +16901,7 @@
   "params": {
    "ids": [
     {
-     "$step": 932
+     "$step": 952
     }
    ],
    "field": "fill",
@@ -16587,7 +16936,7 @@
   "params": {
    "ids": [
     {
-     "$step": 934
+     "$step": 954
     }
    ],
    "field": "fill",
@@ -16612,7 +16961,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 934
+    "$step": 954
    }
   }
  },
@@ -16641,7 +16990,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 936
+    "$step": 956
    }
   }
  },
@@ -16650,7 +16999,7 @@
   "params": {
    "ids": [
     {
-     "$step": 937
+     "$step": 957
     }
    ],
    "field": "fill",
@@ -16674,7 +17023,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 937
+    "$step": 957
    }
   }
  },
@@ -16683,7 +17032,7 @@
   "params": {
    "ids": [
     {
-     "$step": 939
+     "$step": 959
     }
    ],
    "field": "fill",
@@ -16714,7 +17063,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 937
+    "$step": 957
    }
   }
  },
@@ -16735,7 +17084,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 941
+    "$step": 961
    }
   }
  },
@@ -16744,7 +17093,7 @@
   "params": {
    "ids": [
     {
-     "$step": 942
+     "$step": 962
     }
    ],
    "field": "fill",
@@ -16777,7 +17126,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 937
+    "$step": 957
    }
   }
  },
@@ -16786,7 +17135,7 @@
   "params": {
    "ids": [
     {
-     "$step": 944
+     "$step": 964
     }
    ],
    "field": "fill",
@@ -16810,7 +17159,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 944
+    "$step": 964
    }
   }
  },
@@ -16819,7 +17168,7 @@
   "params": {
    "ids": [
     {
-     "$step": 946
+     "$step": 966
     }
    ],
    "field": "fill",
@@ -16850,7 +17199,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 937
+    "$step": 957
    }
   }
  },
@@ -16871,7 +17220,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 948
+    "$step": 968
    }
   }
  },
@@ -16880,7 +17229,7 @@
   "params": {
    "ids": [
     {
-     "$step": 949
+     "$step": 969
     }
    ],
    "field": "fill",
@@ -16911,7 +17260,7 @@
    "height": 40,
    "type": "frame",
    "parent": {
-    "$step": 937
+    "$step": 957
    }
   }
  },
@@ -16932,7 +17281,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 951
+    "$step": 971
    }
   }
  },
@@ -16941,7 +17290,7 @@
   "params": {
    "ids": [
     {
-     "$step": 952
+     "$step": 972
     }
    ],
    "field": "fill",
@@ -16971,7 +17320,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 936
+    "$step": 956
    }
   }
  },
@@ -16993,7 +17342,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 954
+    "$step": 974
    }
   }
  },
@@ -17015,7 +17364,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 955
+    "$step": 975
    }
   }
  },
@@ -17037,7 +17386,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 956
+    "$step": 976
    }
   }
  },
@@ -17059,7 +17408,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 957
+    "$step": 977
    }
   }
  },
@@ -17080,7 +17429,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 958
+    "$step": 978
    }
   }
  },
@@ -17089,7 +17438,7 @@
   "params": {
    "ids": [
     {
-     "$step": 959
+     "$step": 979
     }
    ],
    "field": "fill",
@@ -17113,7 +17462,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 958
+    "$step": 978
    }
   }
  },
@@ -17122,7 +17471,7 @@
   "params": {
    "ids": [
     {
-     "$step": 961
+     "$step": 981
     }
    ],
    "field": "fill",
@@ -17155,7 +17504,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 957
+    "$step": 977
    }
   }
  },
@@ -17164,7 +17513,7 @@
   "params": {
    "ids": [
     {
-     "$step": 963
+     "$step": 983
     }
    ],
    "field": "fill",
@@ -17187,7 +17536,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 963
+    "$step": 983
    }
   }
  },
@@ -17196,7 +17545,7 @@
   "params": {
    "ids": [
     {
-     "$step": 965
+     "$step": 985
     }
    ],
    "field": "fill",
@@ -17229,7 +17578,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 956
+    "$step": 976
    }
   }
  },
@@ -17238,7 +17587,7 @@
   "params": {
    "ids": [
     {
-     "$step": 967
+     "$step": 987
     }
    ],
    "field": "fill",
@@ -17250,7 +17599,7 @@
   "params": {
    "ids": [
     {
-     "$step": 967
+     "$step": 987
     }
    ],
    "field": "stroke",
@@ -17270,7 +17619,7 @@
    "height": 22,
    "type": "frame",
    "parent": {
-    "$step": 967
+    "$step": 987
    }
   }
  },
@@ -17279,7 +17628,7 @@
   "params": {
    "type": "polygon",
    "parent": {
-    "$step": 970
+    "$step": 990
    },
    "name": "disc",
    "x": 0,
@@ -17299,7 +17648,7 @@
   "params": {
    "ids": [
     {
-     "$step": 971
+     "$step": 991
     }
    ],
    "field": "fill",
@@ -17311,7 +17660,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 970
+    "$step": 990
    },
    "name": "stem",
    "width": 2.0166666666666666,
@@ -17332,7 +17681,7 @@
   "params": {
    "ids": [
     {
-     "$step": 973
+     "$step": 993
     }
    ],
    "field": "fill",
@@ -17344,7 +17693,7 @@
   "params": {
    "type": "ellipse",
    "parent": {
-    "$step": 970
+    "$step": 990
    },
    "name": "dot",
    "width": 2.3833333333333333,
@@ -17363,7 +17712,7 @@
   "params": {
    "ids": [
     {
-     "$step": 975
+     "$step": 995
     }
    ],
    "field": "fill",
@@ -17388,7 +17737,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 967
+    "$step": 987
    }
   }
  },
@@ -17409,7 +17758,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 977
+    "$step": 997
    }
   }
  },
@@ -17418,7 +17767,7 @@
   "params": {
    "ids": [
     {
-     "$step": 978
+     "$step": 998
     }
    ],
    "field": "fill",
@@ -17442,7 +17791,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 977
+    "$step": 997
    }
   }
  },
@@ -17451,7 +17800,7 @@
   "params": {
    "ids": [
     {
-     "$step": 980
+     "$step": 1000
     }
    ],
    "field": "fill",
@@ -17484,7 +17833,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 956
+    "$step": 976
    }
   }
  },
@@ -17493,7 +17842,7 @@
   "params": {
    "ids": [
     {
-     "$step": 982
+     "$step": 1002
     }
    ],
    "field": "fill",
@@ -17505,7 +17854,7 @@
   "params": {
    "ids": [
     {
-     "$step": 982
+     "$step": 1002
     }
    ],
    "field": "stroke",
@@ -17530,7 +17879,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 982
+    "$step": 1002
    }
   }
  },
@@ -17553,7 +17902,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 985
+    "$step": 1005
    }
   }
  },
@@ -17573,7 +17922,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 986
+    "$step": 1006
    }
   }
  },
@@ -17582,7 +17931,7 @@
   "params": {
    "ids": [
     {
-     "$step": 987
+     "$step": 1007
     }
    ],
    "field": "fill",
@@ -17620,7 +17969,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 986
+    "$step": 1006
    }
   }
  },
@@ -17629,7 +17978,7 @@
   "params": {
    "ids": [
     {
-     "$step": 989
+     "$step": 1009
     }
    ],
    "field": "fill",
@@ -17641,7 +17990,7 @@
   "params": {
    "ids": [
     {
-     "$step": 989
+     "$step": 1009
     }
    ],
    "field": "stroke",
@@ -17664,7 +18013,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 989
+    "$step": 1009
    }
   }
  },
@@ -17673,7 +18022,7 @@
   "params": {
    "ids": [
     {
-     "$step": 992
+     "$step": 1012
     }
    ],
    "field": "fill",
@@ -17711,7 +18060,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 986
+    "$step": 1006
    }
   }
  },
@@ -17720,7 +18069,7 @@
   "params": {
    "ids": [
     {
-     "$step": 994
+     "$step": 1014
     }
    ],
    "field": "fill",
@@ -17732,7 +18081,7 @@
   "params": {
    "ids": [
     {
-     "$step": 994
+     "$step": 1014
     }
    ],
    "field": "stroke",
@@ -17755,7 +18104,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 994
+    "$step": 1014
    }
   }
  },
@@ -17764,7 +18113,7 @@
   "params": {
    "ids": [
     {
-     "$step": 997
+     "$step": 1017
     }
    ],
    "field": "fill",
@@ -17788,7 +18137,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 982
+    "$step": 1002
    }
   }
  },
@@ -17797,7 +18146,7 @@
   "params": {
    "ids": [
     {
-     "$step": 999
+     "$step": 1019
     }
    ],
    "field": "fill",
@@ -17821,7 +18170,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 982
+    "$step": 1002
    }
   }
  },
@@ -17830,7 +18179,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1001
+     "$step": 1021
     }
    ],
    "field": "fill",
@@ -17863,7 +18212,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 956
+    "$step": 976
    }
   }
  },
@@ -17872,7 +18221,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1003
+     "$step": 1023
     }
    ],
    "field": "fill",
@@ -17884,7 +18233,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1003
+     "$step": 1023
     }
    ],
    "field": "stroke",
@@ -17909,7 +18258,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1003
+    "$step": 1023
    }
   }
  },
@@ -17932,7 +18281,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1006
+    "$step": 1026
    }
   }
  },
@@ -17952,7 +18301,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1007
+    "$step": 1027
    }
   }
  },
@@ -17961,7 +18310,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1008
+     "$step": 1028
     }
    ],
    "field": "fill",
@@ -17999,7 +18348,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1007
+    "$step": 1027
    }
   }
  },
@@ -18008,7 +18357,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1010
+     "$step": 1030
     }
    ],
    "field": "fill",
@@ -18020,7 +18369,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1010
+     "$step": 1030
     }
    ],
    "field": "stroke",
@@ -18043,7 +18392,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1010
+    "$step": 1030
    }
   }
  },
@@ -18052,7 +18401,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1013
+     "$step": 1033
     }
    ],
    "field": "fill",
@@ -18083,7 +18432,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1006
+    "$step": 1026
    }
   }
  },
@@ -18103,7 +18452,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1015
+    "$step": 1035
    }
   }
  },
@@ -18112,7 +18461,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1016
+     "$step": 1036
     }
    ],
    "field": "fill",
@@ -18123,7 +18472,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 1015
+    "$step": 1035
    },
    "name": "Remove Phone [accessible name]"
   }
@@ -18145,7 +18494,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1003
+    "$step": 1023
    }
   }
  },
@@ -18154,7 +18503,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1019
+     "$step": 1039
     }
    ],
    "field": "fill",
@@ -18187,7 +18536,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 956
+    "$step": 976
    }
   }
  },
@@ -18196,7 +18545,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1021
+     "$step": 1041
     }
    ],
    "field": "fill",
@@ -18208,7 +18557,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1021
+     "$step": 1041
     }
    ],
    "field": "stroke",
@@ -18233,7 +18582,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1021
+    "$step": 1041
    }
   }
  },
@@ -18256,7 +18605,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1024
+    "$step": 1044
    }
   }
  },
@@ -18276,7 +18625,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1025
+    "$step": 1045
    }
   }
  },
@@ -18285,7 +18634,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1026
+     "$step": 1046
     }
    ],
    "field": "fill",
@@ -18323,7 +18672,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1025
+    "$step": 1045
    }
   }
  },
@@ -18332,7 +18681,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1028
+     "$step": 1048
     }
    ],
    "field": "fill",
@@ -18344,7 +18693,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1028
+     "$step": 1048
     }
    ],
    "field": "stroke",
@@ -18367,7 +18716,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1028
+    "$step": 1048
    }
   }
  },
@@ -18376,7 +18725,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1031
+     "$step": 1051
     }
    ],
    "field": "fill",
@@ -18407,7 +18756,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1024
+    "$step": 1044
    }
   }
  },
@@ -18427,7 +18776,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1033
+    "$step": 1053
    }
   }
  },
@@ -18436,7 +18785,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1034
+     "$step": 1054
     }
    ],
    "field": "fill",
@@ -18447,7 +18796,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 1033
+    "$step": 1053
    },
    "name": "Remove Browser on a shared PC [accessible name]"
   }
@@ -18469,7 +18818,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1021
+    "$step": 1041
    }
   }
  },
@@ -18478,7 +18827,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1037
+     "$step": 1057
     }
    ],
    "field": "fill",
@@ -18510,7 +18859,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1039
+     "$step": 1059
     }
    ],
    "field": "fill",
@@ -18545,7 +18894,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1041
+     "$step": 1061
     }
    ],
    "field": "fill",
@@ -18570,7 +18919,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1041
+    "$step": 1061
    }
   }
  },
@@ -18600,7 +18949,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1043
+    "$step": 1063
    }
   }
  },
@@ -18609,7 +18958,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1044
+     "$step": 1064
     }
    ],
    "field": "fill",
@@ -18621,7 +18970,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1044
+     "$step": 1064
     }
    ],
    "field": "stroke",
@@ -18646,7 +18995,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1044
+    "$step": 1064
    }
   }
  },
@@ -18667,7 +19016,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1047
+    "$step": 1067
    }
   }
  },
@@ -18676,7 +19025,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1048
+     "$step": 1068
     }
    ],
    "field": "fill",
@@ -18700,7 +19049,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1047
+    "$step": 1067
    }
   }
  },
@@ -18709,7 +19058,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1050
+     "$step": 1070
     }
    ],
    "field": "fill",
@@ -18734,7 +19083,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1044
+    "$step": 1064
    }
   }
  },
@@ -18761,7 +19110,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1052
+    "$step": 1072
    }
   }
  },
@@ -18784,7 +19133,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1053
+    "$step": 1073
    }
   }
  },
@@ -18807,7 +19156,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1053
+    "$step": 1073
    }
   }
  },
@@ -18837,7 +19186,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1054
+    "$step": 1074
    }
   }
  },
@@ -18846,7 +19195,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1056
+     "$step": 1076
     }
    ],
    "field": "fill",
@@ -18869,7 +19218,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1056
+    "$step": 1076
    }
   }
  },
@@ -18878,7 +19227,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1058
+     "$step": 1078
     }
    ],
    "field": "fill",
@@ -18911,7 +19260,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1055
+    "$step": 1075
    }
   }
  },
@@ -18920,7 +19269,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1060
+     "$step": 1080
     }
    ],
    "field": "fill",
@@ -18943,7 +19292,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1060
+    "$step": 1080
    }
   }
  },
@@ -18952,7 +19301,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1062
+     "$step": 1082
     }
    ],
    "field": "fill",
@@ -18996,7 +19345,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1066
+     "$step": 1086
     }
    ],
    "field": "fill",
@@ -19031,7 +19380,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1068
+     "$step": 1088
     }
    ],
    "field": "fill",
@@ -19061,7 +19410,7 @@
    "height": 56,
    "type": "frame",
    "parent": {
-    "$step": 1068
+    "$step": 1088
    }
   }
  },
@@ -19078,7 +19427,7 @@
    "height": 44,
    "type": "frame",
    "parent": {
-    "$step": 1070
+    "$step": 1090
    }
   }
  },
@@ -19087,7 +19436,7 @@
   "params": {
    "type": "vector",
    "parent": {
-    "$step": 1071
+    "$step": 1091
    },
    "name": "chevron",
    "path": "M26 12 L16 22 L26 32",
@@ -19111,7 +19460,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1072
+     "$step": 1092
     }
    ],
    "field": "stroke",
@@ -19132,7 +19481,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1068
+    "$step": 1088
    }
   }
  },
@@ -19161,7 +19510,7 @@
    "y": 0,
    "type": "frame",
    "parent": {
-    "$step": 1074
+    "$step": 1094
    }
   }
  },
@@ -19183,7 +19532,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1075
+    "$step": 1095
    }
   }
  },
@@ -19204,7 +19553,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1076
+    "$step": 1096
    }
   }
  },
@@ -19213,7 +19562,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1077
+     "$step": 1097
     }
    ],
    "field": "fill",
@@ -19237,7 +19586,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1076
+    "$step": 1096
    }
   }
  },
@@ -19246,7 +19595,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1079
+     "$step": 1099
     }
    ],
    "field": "fill",
@@ -19279,7 +19628,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1076
+    "$step": 1096
    }
   }
  },
@@ -19288,7 +19637,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1081
+     "$step": 1101
     }
    ],
    "field": "fill",
@@ -19300,7 +19649,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1081
+     "$step": 1101
     }
    ],
    "field": "stroke",
@@ -19325,7 +19674,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1081
+    "$step": 1101
    }
   }
  },
@@ -19348,7 +19697,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1084
+    "$step": 1104
    }
   }
  },
@@ -19368,7 +19717,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1085
+    "$step": 1105
    }
   }
  },
@@ -19377,7 +19726,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1086
+     "$step": 1106
     }
    ],
    "field": "fill",
@@ -19415,7 +19764,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1085
+    "$step": 1105
    }
   }
  },
@@ -19424,7 +19773,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1088
+     "$step": 1108
     }
    ],
    "field": "fill",
@@ -19436,7 +19785,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1088
+     "$step": 1108
     }
    ],
    "field": "stroke",
@@ -19459,7 +19808,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1088
+    "$step": 1108
    }
   }
  },
@@ -19468,7 +19817,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1091
+     "$step": 1111
     }
    ],
    "field": "fill",
@@ -19506,7 +19855,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1085
+    "$step": 1105
    }
   }
  },
@@ -19515,7 +19864,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1093
+     "$step": 1113
     }
    ],
    "field": "fill",
@@ -19527,7 +19876,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1093
+     "$step": 1113
     }
    ],
    "field": "stroke",
@@ -19550,7 +19899,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1093
+    "$step": 1113
    }
   }
  },
@@ -19559,7 +19908,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1096
+     "$step": 1116
     }
    ],
    "field": "fill",
@@ -19583,7 +19932,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1081
+    "$step": 1101
    }
   }
  },
@@ -19592,7 +19941,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1098
+     "$step": 1118
     }
    ],
    "field": "fill",
@@ -19616,7 +19965,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1081
+    "$step": 1101
    }
   }
  },
@@ -19625,7 +19974,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1100
+     "$step": 1120
     }
    ],
    "field": "fill",
@@ -19658,7 +20007,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1076
+    "$step": 1096
    }
   }
  },
@@ -19667,7 +20016,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1102
+     "$step": 1122
     }
    ],
    "field": "fill",
@@ -19679,7 +20028,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1102
+     "$step": 1122
     }
    ],
    "field": "stroke",
@@ -19704,7 +20053,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1102
+    "$step": 1122
    }
   }
  },
@@ -19727,7 +20076,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1105
+    "$step": 1125
    }
   }
  },
@@ -19747,7 +20096,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1106
+    "$step": 1126
    }
   }
  },
@@ -19756,7 +20105,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1107
+     "$step": 1127
     }
    ],
    "field": "fill",
@@ -19794,7 +20143,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1106
+    "$step": 1126
    }
   }
  },
@@ -19803,7 +20152,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1109
+     "$step": 1129
     }
    ],
    "field": "fill",
@@ -19815,7 +20164,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1109
+     "$step": 1129
     }
    ],
    "field": "stroke",
@@ -19838,7 +20187,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1109
+    "$step": 1129
    }
   }
  },
@@ -19847,7 +20196,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1112
+     "$step": 1132
     }
    ],
    "field": "fill",
@@ -19878,7 +20227,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1105
+    "$step": 1125
    }
   }
  },
@@ -19898,7 +20247,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1114
+    "$step": 1134
    }
   }
  },
@@ -19907,7 +20256,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1115
+     "$step": 1135
     }
    ],
    "field": "fill",
@@ -19918,7 +20267,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 1114
+    "$step": 1134
    },
    "name": "Remove Phone [accessible name]"
   }
@@ -19940,7 +20289,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1102
+    "$step": 1122
    }
   }
  },
@@ -19949,7 +20298,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1118
+     "$step": 1138
     }
    ],
    "field": "fill",
@@ -19982,7 +20331,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1076
+    "$step": 1096
    }
   }
  },
@@ -19991,7 +20340,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1120
+     "$step": 1140
     }
    ],
    "field": "fill",
@@ -20003,7 +20352,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1120
+     "$step": 1140
     }
    ],
    "field": "stroke",
@@ -20028,7 +20377,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1120
+    "$step": 1140
    }
   }
  },
@@ -20051,7 +20400,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1123
+    "$step": 1143
    }
   }
  },
@@ -20071,7 +20420,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1124
+    "$step": 1144
    }
   }
  },
@@ -20080,7 +20429,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1125
+     "$step": 1145
     }
    ],
    "field": "fill",
@@ -20118,7 +20467,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1124
+    "$step": 1144
    }
   }
  },
@@ -20127,7 +20476,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1127
+     "$step": 1147
     }
    ],
    "field": "fill",
@@ -20139,7 +20488,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1127
+     "$step": 1147
     }
    ],
    "field": "stroke",
@@ -20162,7 +20511,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1127
+    "$step": 1147
    }
   }
  },
@@ -20171,7 +20520,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1130
+     "$step": 1150
     }
    ],
    "field": "fill",
@@ -20202,7 +20551,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1123
+    "$step": 1143
    }
   }
  },
@@ -20222,7 +20571,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1132
+    "$step": 1152
    }
   }
  },
@@ -20231,7 +20580,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1133
+     "$step": 1153
     }
    ],
    "field": "fill",
@@ -20242,7 +20591,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 1132
+    "$step": 1152
    },
    "name": "Remove Browser on a shared PC [accessible name]"
   }
@@ -20264,7 +20613,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1120
+    "$step": 1140
    }
   }
  },
@@ -20273,7 +20622,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1136
+     "$step": 1156
     }
    ],
    "field": "fill",
@@ -20294,7 +20643,7 @@
     "strokeWeight": 1,
     "strokeAlign": "inside",
     "layout": "vertical",
-    "gap": 8,
+    "gap": 16,
     "padding": [
      12,
      16,
@@ -20310,7 +20659,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1068
+    "$step": 1088
    }
   }
  },
@@ -20319,7 +20668,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1138
+     "$step": 1158
     }
    ],
    "field": "fill",
@@ -20331,7 +20680,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1138
+     "$step": 1158
     }
    ],
    "field": "stroke",
@@ -20364,7 +20713,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1138
+    "$step": 1158
    }
   }
  },
@@ -20373,7 +20722,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1141
+     "$step": 1161
     }
    ],
    "field": "fill",
@@ -20397,7 +20746,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1141
+    "$step": 1161
    }
   }
  },
@@ -20406,7 +20755,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1143
+     "$step": 1163
     }
    ],
    "field": "fill",
@@ -20438,7 +20787,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1145
+     "$step": 1165
     }
    ],
    "field": "fill",
@@ -20473,7 +20822,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1147
+     "$step": 1167
     }
    ],
    "field": "fill",
@@ -20503,7 +20852,7 @@
    "height": 56,
    "type": "frame",
    "parent": {
-    "$step": 1147
+    "$step": 1167
    }
   }
  },
@@ -20520,7 +20869,7 @@
    "height": 44,
    "type": "frame",
    "parent": {
-    "$step": 1149
+    "$step": 1169
    }
   }
  },
@@ -20529,7 +20878,7 @@
   "params": {
    "type": "vector",
    "parent": {
-    "$step": 1150
+    "$step": 1170
    },
    "name": "chevron",
    "path": "M26 12 L16 22 L26 32",
@@ -20553,7 +20902,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1151
+     "$step": 1171
     }
    ],
    "field": "stroke",
@@ -20574,7 +20923,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1147
+    "$step": 1167
    }
   }
  },
@@ -20603,7 +20952,7 @@
    "y": 0,
    "type": "frame",
    "parent": {
-    "$step": 1153
+    "$step": 1173
    }
   }
  },
@@ -20625,7 +20974,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1154
+    "$step": 1174
    }
   }
  },
@@ -20646,7 +20995,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1155
+    "$step": 1175
    }
   }
  },
@@ -20655,7 +21004,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1156
+     "$step": 1176
     }
    ],
    "field": "fill",
@@ -20679,7 +21028,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1155
+    "$step": 1175
    }
   }
  },
@@ -20688,7 +21037,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1158
+     "$step": 1178
     }
    ],
    "field": "fill",
@@ -20721,7 +21070,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1155
+    "$step": 1175
    }
   }
  },
@@ -20730,7 +21079,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1160
+     "$step": 1180
     }
    ],
    "field": "fill",
@@ -20742,7 +21091,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1160
+     "$step": 1180
     }
    ],
    "field": "stroke",
@@ -20767,7 +21116,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1160
+    "$step": 1180
    }
   }
  },
@@ -20790,7 +21139,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1163
+    "$step": 1183
    }
   }
  },
@@ -20810,7 +21159,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1164
+    "$step": 1184
    }
   }
  },
@@ -20819,7 +21168,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1165
+     "$step": 1185
     }
    ],
    "field": "fill",
@@ -20857,7 +21206,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1164
+    "$step": 1184
    }
   }
  },
@@ -20866,7 +21215,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1167
+     "$step": 1187
     }
    ],
    "field": "fill",
@@ -20878,7 +21227,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1167
+     "$step": 1187
     }
    ],
    "field": "stroke",
@@ -20901,7 +21250,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1167
+    "$step": 1187
    }
   }
  },
@@ -20910,7 +21259,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1170
+     "$step": 1190
     }
    ],
    "field": "fill",
@@ -20948,7 +21297,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1164
+    "$step": 1184
    }
   }
  },
@@ -20957,7 +21306,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1172
+     "$step": 1192
     }
    ],
    "field": "fill",
@@ -20969,7 +21318,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1172
+     "$step": 1192
     }
    ],
    "field": "stroke",
@@ -20992,7 +21341,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1172
+    "$step": 1192
    }
   }
  },
@@ -21001,7 +21350,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1175
+     "$step": 1195
     }
    ],
    "field": "fill",
@@ -21025,7 +21374,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1160
+    "$step": 1180
    }
   }
  },
@@ -21034,7 +21383,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1177
+     "$step": 1197
     }
    ],
    "field": "fill",
@@ -21058,7 +21407,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1160
+    "$step": 1180
    }
   }
  },
@@ -21067,7 +21416,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1179
+     "$step": 1199
     }
    ],
    "field": "fill",
@@ -21100,7 +21449,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1155
+    "$step": 1175
    }
   }
  },
@@ -21109,7 +21458,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1181
+     "$step": 1201
     }
    ],
    "field": "fill",
@@ -21121,7 +21470,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1181
+     "$step": 1201
     }
    ],
    "field": "stroke",
@@ -21146,7 +21495,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1181
+    "$step": 1201
    }
   }
  },
@@ -21169,7 +21518,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1184
+    "$step": 1204
    }
   }
  },
@@ -21189,7 +21538,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1185
+    "$step": 1205
    }
   }
  },
@@ -21198,7 +21547,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1186
+     "$step": 1206
     }
    ],
    "field": "fill",
@@ -21236,7 +21585,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1185
+    "$step": 1205
    }
   }
  },
@@ -21245,7 +21594,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1188
+     "$step": 1208
     }
    ],
    "field": "fill",
@@ -21257,7 +21606,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1188
+     "$step": 1208
     }
    ],
    "field": "stroke",
@@ -21280,7 +21629,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1188
+    "$step": 1208
    }
   }
  },
@@ -21289,7 +21638,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1191
+     "$step": 1211
     }
    ],
    "field": "fill",
@@ -21320,7 +21669,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1184
+    "$step": 1204
    }
   }
  },
@@ -21340,7 +21689,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1193
+    "$step": 1213
    }
   }
  },
@@ -21349,7 +21698,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1194
+     "$step": 1214
     }
    ],
    "field": "fill",
@@ -21360,7 +21709,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 1193
+    "$step": 1213
    },
    "name": "Remove Phone [accessible name]"
   }
@@ -21382,7 +21731,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1181
+    "$step": 1201
    }
   }
  },
@@ -21391,7 +21740,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1197
+     "$step": 1217
     }
    ],
    "field": "fill",
@@ -21424,7 +21773,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1155
+    "$step": 1175
    }
   }
  },
@@ -21433,7 +21782,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1199
+     "$step": 1219
     }
    ],
    "field": "fill",
@@ -21445,7 +21794,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1199
+     "$step": 1219
     }
    ],
    "field": "stroke",
@@ -21470,7 +21819,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1199
+    "$step": 1219
    }
   }
  },
@@ -21493,7 +21842,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1202
+    "$step": 1222
    }
   }
  },
@@ -21513,7 +21862,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1203
+    "$step": 1223
    }
   }
  },
@@ -21522,7 +21871,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1204
+     "$step": 1224
     }
    ],
    "field": "fill",
@@ -21560,7 +21909,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1203
+    "$step": 1223
    }
   }
  },
@@ -21569,7 +21918,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1206
+     "$step": 1226
     }
    ],
    "field": "fill",
@@ -21581,7 +21930,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1206
+     "$step": 1226
     }
    ],
    "field": "stroke",
@@ -21604,7 +21953,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1206
+    "$step": 1226
    }
   }
  },
@@ -21613,7 +21962,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1209
+     "$step": 1229
     }
    ],
    "field": "fill",
@@ -21644,7 +21993,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1202
+    "$step": 1222
    }
   }
  },
@@ -21664,7 +22013,7 @@
     "textAutoResize": "widthAndHeight"
    },
    "parent": {
-    "$step": 1211
+    "$step": 1231
    }
   }
  },
@@ -21673,7 +22022,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1212
+     "$step": 1232
     }
    ],
    "field": "fill",
@@ -21684,7 +22033,7 @@
   "command": "node.set",
   "params": {
    "id": {
-    "$step": 1211
+    "$step": 1231
    },
    "name": "Remove Browser on a shared PC [accessible name]"
   }
@@ -21706,7 +22055,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1199
+    "$step": 1219
    }
   }
  },
@@ -21715,7 +22064,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1215
+     "$step": 1235
     }
    ],
    "field": "fill",
@@ -21736,7 +22085,7 @@
     "strokeWeight": 1,
     "strokeAlign": "inside",
     "layout": "vertical",
-    "gap": 8,
+    "gap": 16,
     "padding": [
      12,
      16,
@@ -21752,7 +22101,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1147
+    "$step": 1167
    }
   }
  },
@@ -21761,7 +22110,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1217
+     "$step": 1237
     }
    ],
    "field": "fill",
@@ -21773,7 +22122,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1217
+     "$step": 1237
     }
    ],
    "field": "stroke",
@@ -21806,7 +22155,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1217
+    "$step": 1237
    }
   }
  },
@@ -21815,7 +22164,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1220
+     "$step": 1240
     }
    ],
    "field": "fill",
@@ -21839,7 +22188,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1220
+    "$step": 1240
    }
   }
  },
@@ -21848,7 +22197,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1222
+     "$step": 1242
     }
    ],
    "field": "fill",
@@ -21860,7 +22209,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 1147
+    "$step": 1167
    },
    "name": "Scrim",
    "width": 390,
@@ -21881,7 +22230,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1224
+     "$step": 1244
     }
    ],
    "field": "fill",
@@ -21909,7 +22258,7 @@
    "y": 0,
    "type": "frame",
    "parent": {
-    "$step": 1147
+    "$step": 1167
    }
   }
  },
@@ -21939,7 +22288,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1226
+    "$step": 1246
    }
   }
  },
@@ -21948,7 +22297,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1227
+     "$step": 1247
     }
    ],
    "field": "fill",
@@ -21960,7 +22309,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1227
+     "$step": 1247
     }
    ],
    "field": "stroke",
@@ -21972,7 +22321,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1227
+     "$step": 1247
     }
    ],
    "effect": {
@@ -22001,7 +22350,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1227
+    "$step": 1247
    }
   }
  },
@@ -22010,7 +22359,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1231
+     "$step": 1251
     }
    ],
    "field": "fill",
@@ -22034,7 +22383,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1227
+    "$step": 1247
    }
   }
  },
@@ -22043,7 +22392,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1233
+     "$step": 1253
     }
    ],
    "field": "fill",
@@ -22067,7 +22416,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1227
+    "$step": 1247
    }
   }
  },
@@ -22076,7 +22425,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1235
+     "$step": 1255
     }
    ],
    "field": "fill",
@@ -22109,7 +22458,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1227
+    "$step": 1247
    }
   }
  },
@@ -22118,7 +22467,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1237
+     "$step": 1257
     }
    ],
    "field": "fill",
@@ -22130,7 +22479,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1237
+     "$step": 1257
     }
    ],
    "field": "stroke",
@@ -22150,7 +22499,7 @@
    "height": 22,
    "type": "frame",
    "parent": {
-    "$step": 1237
+    "$step": 1257
    }
   }
  },
@@ -22159,7 +22508,7 @@
   "params": {
    "type": "polygon",
    "parent": {
-    "$step": 1240
+    "$step": 1260
    },
    "name": "disc",
    "x": 0,
@@ -22179,7 +22528,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1241
+     "$step": 1261
     }
    ],
    "field": "fill",
@@ -22191,7 +22540,7 @@
   "params": {
    "type": "rectangle",
    "parent": {
-    "$step": 1240
+    "$step": 1260
    },
    "name": "stem",
    "width": 2.0166666666666666,
@@ -22212,7 +22561,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1243
+     "$step": 1263
     }
    ],
    "field": "fill",
@@ -22224,7 +22573,7 @@
   "params": {
    "type": "ellipse",
    "parent": {
-    "$step": 1240
+    "$step": 1260
    },
    "name": "dot",
    "width": 2.3833333333333333,
@@ -22243,7 +22592,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1245
+     "$step": 1265
     }
    ],
    "field": "fill",
@@ -22268,7 +22617,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1237
+    "$step": 1257
    }
   }
  },
@@ -22289,7 +22638,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1247
+    "$step": 1267
    }
   }
  },
@@ -22298,7 +22647,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1248
+     "$step": 1268
     }
    ],
    "field": "fill",
@@ -22310,7 +22659,7 @@
   "params": {
    "type": "text",
    "name": "revoke.warning_body",
-   "text": "Every device holds your recovery seed, so someone who opened this device can still read your history and add a new device. Only a new account stops that.",
+   "text": "Every device holds your recovery seed, so someone who opened this device can still read your history and add a new device. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -22322,7 +22671,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1247
+    "$step": 1267
    }
   }
  },
@@ -22331,11 +22680,81 @@
   "params": {
    "ids": [
     {
-     "$step": 1250
+     "$step": 1270
     }
    ],
    "field": "fill",
    "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "seedx.link",
+   "props": {
+    "fills": [],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     12,
+     20,
+     12,
+     20
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 1247
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "seedx.link",
+   "text": "What to do if your seed may be exposed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#a4abff",
+    "textAlign": "center",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 1272
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 1273
+    }
+   ],
+   "field": "fill",
+   "variable": "text/link"
+  }
+ },
+ {
+  "command": "node.set",
+  "params": {
+   "id": {
+    "$step": 1272
+   },
+   "name": "What to do if your recovery seed may be exposed (opens guidance) [opens SE-01]"
   }
  },
  {
@@ -22355,7 +22774,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1227
+    "$step": 1247
    }
   }
  },
@@ -22364,7 +22783,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1252
+     "$step": 1276
     }
    ],
    "field": "fill",
@@ -22378,7 +22797,7 @@
    "props": {
     "fills": [],
     "layout": "vertical",
-    "gap": 8,
+    "gap": 24,
     "padding": [
      4,
      4,
@@ -22394,7 +22813,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1227
+    "$step": 1247
    }
   }
  },
@@ -22424,7 +22843,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1254
+    "$step": 1278
    }
   }
  },
@@ -22433,7 +22852,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1255
+     "$step": 1279
     }
    ],
    "field": "fill",
@@ -22457,7 +22876,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1255
+    "$step": 1279
    }
   }
  },
@@ -22466,7 +22885,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1257
+     "$step": 1281
     }
    ],
    "field": "fill",
@@ -22504,7 +22923,7 @@
    "height": 10,
    "type": "frame",
    "parent": {
-    "$step": 1254
+    "$step": 1278
    }
   }
  },
@@ -22513,7 +22932,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1259
+     "$step": 1283
     }
    ],
    "field": "fill",
@@ -22525,7 +22944,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1259
+     "$step": 1283
     }
    ],
    "field": "stroke",
@@ -22549,7 +22968,7 @@
     "textAutoResize": "height"
    },
    "parent": {
-    "$step": 1259
+    "$step": 1283
    }
   }
  },
@@ -22558,7 +22977,7 @@
   "params": {
    "ids": [
     {
-     "$step": 1262
+     "$step": 1286
     }
    ],
    "field": "fill",

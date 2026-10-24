@@ -20,6 +20,25 @@ FLOW = Flow(
 
 STATUS_FOCUS = "Status text (focus moves there programmatically, not tabbable)"
 
+# Visible link to the seed-exposure guidance screen (SE-01, card PS-230). The keys are declared here, with the same
+# text as design/client/flows/seed-exposure/strings_seed_exposure.py, because this flow is built by the shared pipeline
+# without that file; move them into strings.py when its owner next edits it.
+from strings import COPY  # noqa: E402
+
+COPY.update({
+    "seedx.link": "What to do if your seed may be exposed",
+    "a11y.seedx_link": "What to do if your recovery seed may be exposed (opens guidance)",
+})
+
+
+def seed_exposure_link(ctx, parent=None, width="hug"):
+    """Ghost button that opens SE-01. Not a destructive or default action: it only shows guidance."""
+    button = ui.button(ctx.d, parent or ctx.body, ctx.d.cp("seedx.link"), "ghost", "default",
+                       "lg" if ctx.mobile else "md", width)
+    ctx.d.add("node.set", {"id": button, "name": str(ctx.d.cp("a11y.seedx_link")) + " [opens SE-01]"})
+    return button
+
+
 THIS = ("Laptop", "hardware", "common.tier_hardware")
 PHONE = ("Phone", "system", "common.tier_system")
 WEB = ("Browser on a shared PC", "less-secure", "common.tier_browser")
@@ -93,6 +112,7 @@ def confirm_extra(ctx, variant):
     def extra(node):
         d.ctext(node, "revoke.note", "small", "text/secondary")
         ui.notice(d, node, "warning", d.cp("revoke.warning_title"), d.cp("revoke.warning_body"))
+        seed_exposure_link(ctx, node, "fill")
         if variant == "temp":
             ui.notice(d, node, "warning", d.cp("unlock.temp_title"), d.cp("unlock.temp_body"))
         if variant == "presence":
@@ -154,6 +174,7 @@ def rd04(ctx):
     def note(col):
         ui.notice(ctx.d, col, "success", ctx.d.cp("revoke.done_title", device="Phone"), ctx.d.cp("revoke.done_body"))
         ctx.d.ctext(col, "revoke.done_note", "small", "text/secondary")
+        seed_exposure_link(ctx, col)
     devices = three(ctx.d)
     list_screen(ctx, [devices[0], devices[2]], top_notice=note)
 

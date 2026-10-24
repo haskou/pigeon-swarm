@@ -129,7 +129,7 @@ CLAIMS = {
         "Activation (publishing prekeys, signing the DeviceList) waits for both confirmations."),
     "SEC-27": (
         "The remove dialog names the device, says contacts will stop accepting it, says it cannot be undone, says local data is not erased, and says plainly that removal does not lock out someone who already unlocked it, "
-        "because every device holds the seed and only a new account stops that. The same note is on the success screen (RD-04) and the link-done screen (LE-09). "
+        "because every device holds the seed. It adds that only a new account with a new seed protects the user, and that this does not stop the person who has the old seed from using the old account. The same note is on the success screen (RD-04) and the link-done screen (LE-09). "
         "Cancel has the focus, the destructive button is a danger button, and Esc or a click outside cancels.",
         "Spec 3.1 (a revocation always wins), 3.2, 3.5 (the seed is shared); F07; security review H2; design/README.md.",
         "Default focus on Cancel; Esc cancels; wording re-checked by the security lead."),
@@ -205,7 +205,7 @@ CLAIMS = {
         "The remove action is not rendered unless the lookup found a verified IdentityDoc; the empty profile needs the UL-17d confirmation."),
     "SEC-41": (
         "When linking is aborted the new device deletes everything it received (LN-06, LN-09). The existing device says what is true: if the safety numbers differ, the account was already sent, the new device was not activated, "
-        "but the seed cannot be taken back, and only a new account stops someone who has it (LE-08c); a failure after sending says the same, including \"If you do not know that device, treat your account as exposed\" (LE-10, N5).",
+        "but the seed cannot be taken back, and only a new account with a new seed protects the user; it does not stop them using the old one (LE-08c); a failure after sending says the same, including \"If you do not know that device, treat your account as exposed\" (LE-10, N5).",
         "Spec 3.2 (the seed is sent at step 2, before the safety number); security review H1.",
         "The provisioning buffer is wiped on every abort path; copy reviewed by the security lead."),
     "SEC-42": (
@@ -219,9 +219,9 @@ CLAIMS = {
         "The copy says plainly what rotation does (an old copy of the key file plus the old password no longer opens the data; everything stored on the device is encrypted again, seconds to minutes) "
         "and what it does not do: it does not undo what someone already read or copied, it does not change other devices, it does not change the recovery seed, "
         "it does not help while someone still controls this device (for example through a harmful app), and backups made before still open with the old password (F3). "
-        "If the seed may have been seen, the only way out is a new account, and a link leads to the guided flow (PS-230, not designed yet: a placeholder). The screens never promise that the account is safe again.",
+        "If the seed may have been seen, the only defence is a new account with a new seed, and a link leads to the guidance screen SE-01 (PS-230). The screens never promise that the account is safe again, and say that a new account does not stop the person who has the old seed from using the old one.",
         "User decision 2026-10-23 (card PS-252); security-lead F3; spec 3.3 (\"changing the password only re-wraps the root key\") and 3.5 (the seed is shared by every device); PS-251; PS-230.",
-        "The checkbox default is false and is not remembered; the rotation path is chosen only when it is ticked; the strings are the ones in section 9; the link target is the PS-230 flow once it exists."),
+        "The checkbox default is false and is not remembered; the rotation path is chosen only when it is ticked; the strings are the ones in section 9; the link target is the SE-01 guidance screen (PS-230)."),
     "SEC-44": (
         "While keys are replaced, the re-encryption stays in the foreground: one screen with no Back and no Cancel, a warning to keep the app open, and a confirmation before it starts that says it cannot be cancelled. "
         "`PRAGMA rekey` reports no progress, so the normal screen is indeterminate: words plus the elapsed time, no percentage, no amounts and no estimate of time (CP-04); a determinate variant (CP-04c) exists only for a store that reports totals. "
@@ -265,10 +265,10 @@ CLAIMS = {
         "ADR 0008 2.3 (tiers, rule 3: the tier never changes silently), 2.6; ADR 0002 2.6, 2.7; user decision U2.",
         "The label comes from the header; a test per tier checks the text shown; the no-password variant is not rendered on mobile or the web."),
     "SEC-50": (
-        "The way out is stated in plain words on every state: if someone may have seen the recovery seed, or the user does not know a device that has the account, changing the password does not help and only a new account stops them, "
-        "The link to the guided flow (PS-230) is hidden on this page until that flow exists; the text stays. The devices section says that removing a device does not lock out someone who already unlocked it (SEC-27).",
+        "The way out is stated in plain words on every state: if someone may have seen the recovery seed, or the user does not know a device that has the account, changing the password does not help, and only a new account with a new seed protects the user; it does not stop them using the old one. "
+        "The link to the guidance screen SE-01 (PS-230) is not drawn on this page yet (follow-up: it needs the page file, outside card PS-230 paths); the text stays. The devices section says that removing a device does not lock out someone who already unlocked it (SEC-27).",
         "Spec 3.5 (the seed is shared by every device); SEC-27, SEC-41; Q19.",
-        "The block is rendered in every tier; the link goes to the PS-230 flow once it exists."),
+        "The block is rendered in every tier; the link goes to SE-01 (PS-230)."),
     "SEC-51": (
         "Check my paper copy takes all 64 characters in one secret field (SEC-34 attributes, capture blocked, masked by default, cleared when the screen closes and after the result), never a single group, a partial seed or a per-character answer. "
         "The only answers are that the paper copy matches or does not match, and the comparison uses the account number derived from the typed seed against this account's number (SEC-10); "
@@ -299,8 +299,8 @@ QUESTIONS = [
     ("Q16", "The restore flow reuses Choose a node and Protect this device (CA-03 to CA-10); they are not drawn again. Order (client review b): seed, node, account number and lookup, protect, recovery. The lookup needs the node, so the node comes first.", "producer", "UL-13 to UL-20"),
     ("Q17", "Languages: English only for now. Strings are keys with placeholders; right-to-left layout is not drawn.", "later", "Copy text"),
     ("Q18", "Cards PS-051, PS-052 and PS-053 (and the client-engineer brief) mention Spanish copy and light plus dark themes; spec 6.1 says English only and the user decided dark only in v1 (U4). The acceptance criteria need fixing.", "producer", "Foundations"),
-    ("Q19", "After a link where the safety numbers differed, or a stolen device, the honest advice is a new account (spec 3.5). Is there a guided flow for that (create a new account and tell contacts)? None is designed.", "producer, security-lead", "LE-08c, RD-02"),
-    ("Q23", "The link to the guided new-account flow (card PS-230) is a placeholder: the label and accessible name are final, the destination is not designed.", "producer, security-lead", "CP-02, CP-03, CP-05"),
+    ("Q19 (closed)", "After a link where the safety numbers differed, or a stolen device, the honest advice is a new account with a new seed (spec 3.5). User decision 2026-10-24: no account move in v1; one guidance screen (SE-01, card PS-230) reached from LE-08c, LE-10, RD-02 and RD-04.", "LE-08c, RD-02"),
+    ("Q23 (closed)", "The link on the change-password screens reads If your seed may be exposed and opens the guidance screen SE-01 (card PS-230; there is no account move in v1). The node name of the button still carries the old placeholder annotation (follow-up, outside card PS-230 paths).", "CP-02, CP-03, CP-05"),
 ] 
 
 # user and producer decisions applied in this pass
@@ -322,7 +322,7 @@ DECISIONS = [
     ("Q29 (closed)", "Add a password stays as an entry on the no-password state; its flow is card PS-291 (M1). Turn off the password and the move from T1 to T0 are later cards (PS-292, PS-293), so the page shows no entry for them (producer decision).", "SR-02, SR-03"),
     ("Q30 (closed)", "The web state of the page waits for the web threat model (PS-072, M4); nothing is drawn for it now.", "SR-01"),
     ("Q31 (closed)", "A check of the paper copy of the seed is wanted: see U9.", "SR-05 to SR-09"),
-    ("PS-230 link", "The link Move to a new account is hidden on Security and recovery until the guided flow (PS-230) exists. The exposed-account text stays. The change-password screens keep their placeholder link (approved).", "SR-01 to SR-04"),
+    ("PS-230 link", "The link to the guidance screen SE-01 (PS-230) is not yet drawn on Security and recovery: the page file is outside card PS-230 paths. The exposed-account text stays and no longer claims that a new account stops the person who has the old seed.", "SR-01 to SR-04"),
     ("U11", "The user approved the profile design (PS-299) on 2026-10-23: the compact popover, the full profile with no tabs, the full-screen profile on a phone, the own profile with a small status chip, and the sizes: avatar thumbnail 192 x 192 at most 12 KiB, banner thumbnail 768 x 256 at most 24 KiB (WebP), originals avatar at most 1024 x 1024 and 1 MiB, banner at most 1800 x 600 and 2 MiB. After the client-engineer feasibility APPROVE (CL-R-PS299) and the security-lead input (SL-R-PS299). PS-020 takes the sizes.", "PF-01 to PF-05, PFM-01 to PFM-04, section 10"),
     ("U12", "There is no presence indicator in v1: no online dot on any avatar (user decision 2026-10-23; closes Q36).", "PF-02, PF-02b, PF-02c, PF-03, PFM-02"),
     ("U13", "Message times follow the Discord pattern (user decision 2026-10-23): messages are grouped by author; the first of a group shows the avatar, the name with the handle and the time next to the name; a continuation shows no avatar and no name, and on hover (desktop) its short time appears in the left gutter; on a phone only the first message shows the time. The chat list keeps the time on the second line, right-aligned (closes Q35).", "PF-04, PF-04b, PFM-03, PFM-04"),
@@ -382,7 +382,7 @@ ACCESSIBLE_NAMES = [
     ("Show control on the change-password fields", "`a11y.show_current`, `a11y.show_new`, `a11y.show_repeat`", "Same pattern as the other password fields: fixed accessible name, `aria-pressed` for the state, SEC-34 attributes.", "CP-01 to CP-09"),
     ("Option checkbox and its explanation", "`cp.option_label`", "One checkbox; the help text and, when ticked, the notice and the two sentences are tied to it with `aria-describedby`; the whole row is the hit area.", "CP-01 to CP-09"),
     ("Account number on the Security and recovery page", "`a11y.account_number`", "Read on focus only, character by character in groups of four, never a live region; marked as not secret but not announced unasked.", "SR-01 to SR-04, SRM-01, SRM-03, SRM-04"),
-    ("Link to a new account", "`a11y.new_account_link`", "A link-styled control named Move to a new account; the destination is the PS-230 flow (placeholder).", "CP-02, CP-03, CP-05"),
+    ("Link to a new account", "`a11y.new_account_link`", "A link-styled control named What to do if your recovery seed may be exposed; the destination is the SE-01 guidance screen (PS-230).", "CP-02, CP-03, CP-05"),
 ]
 # screens whose geometry changed in the width pass (user feedback on PS-252): (what was wrong, the fix, screens)
 GEOMETRY_CHANGES = [

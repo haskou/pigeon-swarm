@@ -29,6 +29,25 @@ FLOW = Flow(
 W = 560
 STATUS_FOCUS = "Status text (focus moves there programmatically, not tabbable)"
 
+# Visible link to the seed-exposure guidance screen (SE-01, card PS-230). The keys are declared here, with the same
+# text as design/client/flows/seed-exposure/strings_seed_exposure.py, because this flow is built by the shared pipeline
+# without that file; move them into strings.py when its owner next edits it.
+from strings import COPY  # noqa: E402
+
+COPY.update({
+    "seedx.link": "What to do if your seed may be exposed",
+    "a11y.seedx_link": "What to do if your recovery seed may be exposed (opens guidance)",
+})
+
+
+def seed_exposure_link(ctx, parent=None):
+    """Ghost button that opens SE-01. Not a destructive or default action: it only shows guidance."""
+    button = ui.button(ctx.d, parent or ctx.body, ctx.d.cp("seedx.link"), "ghost", "default",
+                       "lg" if ctx.mobile else "md", "hug")
+    ctx.d.add("node.set", {"id": button, "name": str(ctx.d.cp("a11y.seedx_link")) + " [opens SE-01]"})
+    return button
+
+
 
 def qr_block(ctx):
     holder = ctx.frame("QR holder", gap=12, cross="center")
@@ -335,11 +354,12 @@ def le08b(ctx):
                  {"key": "link.safety.match", "kind": "primary"}])
 
 
-@FLOW.screen("LE-08c", "Existing device: safety number", "numbers differ", summary="Says honestly that the account was already sent and the seed cannot be taken back; only a new account stops someone who has it.",
+@FLOW.screen("LE-08c", "Existing device: safety number", "numbers differ", summary="Says honestly that the account was already sent and the seed cannot be taken back; only a new account with a new seed protects the user, and it does not stop them using the old one.",
              focus="Close", claims=("SEC-24", "SEC-26", "SEC-41"), w=W)
 def le08c(ctx):
     ctx.title("link.scan.title")
     ctx.notice("danger", "link.differ_existing.title", "link.differ_existing.body")
+    seed_exposure_link(ctx)
     ctx.buttons([{"key": "common.close", "kind": "primary"}])
 
 
@@ -357,4 +377,5 @@ def le09(ctx):
 def le10(ctx):
     ctx.title("link.scan.title")
     ctx.notice("warning", "link.fail.title", "link.fail.body_existing")
+    seed_exposure_link(ctx)
     ctx.buttons([{"key": "common.close", "kind": "primary"}])

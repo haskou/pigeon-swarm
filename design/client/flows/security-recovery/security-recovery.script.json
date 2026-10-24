@@ -1775,7 +1775,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -2583,7 +2583,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -2654,7 +2654,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 461.1353711790393,
+   "height": 454.519368723099,
    "props": {
     "fills": [
      "#80848e"
@@ -3161,7 +3161,7 @@
    "width": 872,
    "height": 10,
    "x": 64,
-   "y": -574.0,
+   "y": -594.0,
    "type": "frame",
    "parent": {
     "$step": 200
@@ -3967,7 +3967,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -4775,7 +4775,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -4846,7 +4846,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 461.1353711790393,
+   "height": 454.519368723099,
    "props": {
     "fills": [
      "#80848e"
@@ -4854,7 +4854,7 @@
     "cornerRadius": 2,
     "absolute": true,
     "x": 992,
-    "y": 334.8646288209607
+    "y": 341.480631276901
    }
   }
  },
@@ -6414,7 +6414,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -7222,7 +7222,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -7293,7 +7293,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 430.4347826086956,
+   "height": 424.66487935656835,
    "props": {
     "fills": [
      "#80848e"
@@ -7800,7 +7800,7 @@
    "width": 872,
    "height": 10,
    "x": 64,
-   "y": -672.0,
+   "y": -692.0,
    "type": "frame",
    "parent": {
     "$step": 459
@@ -8861,7 +8861,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -9669,7 +9669,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -9740,7 +9740,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 430.4347826086956,
+   "height": 424.66487935656835,
    "props": {
     "fills": [
      "#80848e"
@@ -9748,7 +9748,7 @@
     "cornerRadius": 2,
     "absolute": true,
     "x": 992,
-    "y": 365.5652173913044
+    "y": 371.33512064343165
    }
   }
  },
@@ -11307,7 +11307,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -12115,7 +12115,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -12186,7 +12186,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 436.3636363636364,
+   "height": 430.4347826086956,
    "props": {
     "fills": [
      "#80848e"
@@ -12693,7 +12693,7 @@
    "width": 872,
    "height": 10,
    "x": 64,
-   "y": -652.0,
+   "y": -672.0,
    "type": "frame",
    "parent": {
     "$step": 733
@@ -13753,7 +13753,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -14561,7 +14561,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -14632,7 +14632,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 436.3636363636364,
+   "height": 430.4347826086956,
    "props": {
     "fills": [
      "#80848e"
@@ -14640,7 +14640,7 @@
     "cornerRadius": 2,
     "absolute": true,
     "x": 992,
-    "y": 359.6363636363636
+    "y": 365.5652173913044
    }
   }
  },
@@ -16199,7 +16199,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -17007,7 +17007,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -17078,7 +17078,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 376.4992614475628,
+   "height": 371.01892285298396,
    "props": {
     "fills": [
      "#80848e"
@@ -17839,7 +17839,7 @@
    "width": 872,
    "height": 10,
    "x": 64,
-   "y": -636.0,
+   "y": -656.0,
    "type": "frame",
    "parent": {
     "$step": 1022
@@ -18645,7 +18645,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -19453,7 +19453,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -19524,7 +19524,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 376.4992614475628,
+   "height": 371.01892285298396,
    "props": {
     "fills": [
      "#80848e"
@@ -19532,7 +19532,7 @@
     "cornerRadius": 2,
     "absolute": true,
     "x": 992,
-    "y": 337.5007385524372
+    "y": 342.98107714701604
    }
   }
  },
@@ -24166,7 +24166,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -24974,7 +24974,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -25045,7 +25045,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 355.69444444444446,
+   "height": 347.6470588235294,
    "props": {
     "fills": [
      "#80848e"
@@ -25256,7 +25256,7 @@
    "width": 390,
    "height": 10,
    "x": 0,
-   "y": -940.0,
+   "y": -980.0,
    "type": "frame",
    "parent": {
     "$step": 1433
@@ -26062,7 +26062,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -26870,7 +26870,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -26941,7 +26941,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 355.69444444444446,
+   "height": 347.6470588235294,
    "props": {
     "fills": [
      "#80848e"
@@ -26949,7 +26949,7 @@
     "cornerRadius": 2,
     "absolute": true,
     "x": 382,
-    "y": 428.30555555555554
+    "y": 436.3529411764706
    }
   }
  },
@@ -28212,7 +28212,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -29020,7 +29020,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -29091,7 +29091,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 328.6844919786096,
+   "height": 321.80104712041884,
    "props": {
     "fills": [
      "#80848e"
@@ -29302,7 +29302,7 @@
    "width": 390,
    "height": 10,
    "x": 0,
-   "y": -1082.0,
+   "y": -1122.0,
    "type": "frame",
    "parent": {
     "$step": 1662
@@ -30362,7 +30362,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -31170,7 +31170,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -31241,7 +31241,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 328.6844919786096,
+   "height": 321.80104712041884,
    "props": {
     "fills": [
      "#80848e"
@@ -31249,7 +31249,7 @@
     "cornerRadius": 2,
     "absolute": true,
     "x": 382,
-    "y": 455.3155080213904
+    "y": 462.19895287958116
    }
   }
  },
@@ -32512,7 +32512,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -33320,7 +33320,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -33391,7 +33391,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 332.9577464788732,
+   "height": 325.8960763520679,
    "props": {
     "fills": [
      "#80848e"
@@ -33602,7 +33602,7 @@
    "width": 390,
    "height": 10,
    "x": 0,
-   "y": -1058.0,
+   "y": -1098.0,
    "type": "frame",
    "parent": {
     "$step": 1906
@@ -34662,7 +34662,7 @@
   "params": {
    "type": "text",
    "name": "sr.devices_note",
-   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account stops that.",
+   "text": "Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -35470,7 +35470,7 @@
   "params": {
    "type": "text",
    "name": "sr.exposed_body",
-   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account stops them.",
+   "text": "If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.",
    "props": {
     "fontFamily": "Inter",
     "fontStyle": "Regular",
@@ -35541,7 +35541,7 @@
    },
    "name": "Scroll bar",
    "width": 4,
-   "height": 332.9577464788732,
+   "height": 325.8960763520679,
    "props": {
     "fills": [
      "#80848e"
@@ -35549,7 +35549,7 @@
     "cornerRadius": 2,
     "absolute": true,
     "x": 382,
-    "y": 451.0422535211268
+    "y": 458.1039236479321
    }
   }
  },
@@ -36096,7 +36096,7 @@
     "strokeWeight": 1,
     "strokeAlign": "inside",
     "layout": "vertical",
-    "gap": 8,
+    "gap": 16,
     "padding": [
      12,
      16,
@@ -36807,7 +36807,7 @@
     "strokeWeight": 1,
     "strokeAlign": "inside",
     "layout": "vertical",
-    "gap": 8,
+    "gap": 16,
     "padding": [
      12,
      16,
@@ -37685,7 +37685,7 @@
     "strokeWeight": 1,
     "strokeAlign": "inside",
     "layout": "vertical",
-    "gap": 8,
+    "gap": 16,
     "padding": [
      12,
      16,
@@ -38408,7 +38408,7 @@
     "strokeWeight": 1,
     "strokeAlign": "inside",
     "layout": "vertical",
-    "gap": 8,
+    "gap": 16,
     "padding": [
      12,
      16,
@@ -38861,7 +38861,7 @@
     "strokeWeight": 1,
     "strokeAlign": "inside",
     "layout": "vertical",
-    "gap": 8,
+    "gap": 16,
     "padding": [
      12,
      16,

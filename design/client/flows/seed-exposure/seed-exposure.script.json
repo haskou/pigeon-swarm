@@ -1,0 +1,10079 @@
+[
+ {
+  "command": "variable.createCollection",
+  "params": {
+   "name": "Color",
+   "modes": [
+    "Dark"
+   ]
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "bg/app",
+   "type": "color",
+   "value": "#1e1f22"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "bg/panel",
+   "type": "color",
+   "value": "#2b2d31"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "bg/surface",
+   "type": "color",
+   "value": "#313338"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "bg/raised",
+   "type": "color",
+   "value": "#383a40"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "bg/field",
+   "type": "color",
+   "value": "#1e1f22"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "bg/scrim",
+   "type": "color",
+   "value": "#000000"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "text/primary",
+   "type": "color",
+   "value": "#f2f3f5"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "text/secondary",
+   "type": "color",
+   "value": "#b5bac1"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "text/muted",
+   "type": "color",
+   "value": "#a0a5ad"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "text/on-brand",
+   "type": "color",
+   "value": "#ffffff"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "text/on-solid-dark",
+   "type": "color",
+   "value": "#111214"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "text/link",
+   "type": "color",
+   "value": "#a4abff"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "border/control",
+   "type": "color",
+   "value": "#80848e"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "border/subtle",
+   "type": "color",
+   "value": "#4e5058"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "border/focus",
+   "type": "color",
+   "value": "#ffffff"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "brand/primary",
+   "type": "color",
+   "value": "#4450fc"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "brand/hover",
+   "type": "color",
+   "value": "#3a45e6"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "brand/pressed",
+   "type": "color",
+   "value": "#2f39c9"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "neutral/button",
+   "type": "color",
+   "value": "#4e5058"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "neutral/button-hover",
+   "type": "color",
+   "value": "#5a5d66"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "neutral/button-pressed",
+   "type": "color",
+   "value": "#43454c"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "danger/solid",
+   "type": "color",
+   "value": "#da373c"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "danger/hover",
+   "type": "color",
+   "value": "#c4292e"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "danger/pressed",
+   "type": "color",
+   "value": "#a82327"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "danger/text",
+   "type": "color",
+   "value": "#ff8a8d"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "danger/bg",
+   "type": "color",
+   "value": "#3a2326"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "warning/solid",
+   "type": "color",
+   "value": "#f0b232"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "warning/text",
+   "type": "color",
+   "value": "#f5c451"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "warning/bg",
+   "type": "color",
+   "value": "#3a3120"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "success/solid",
+   "type": "color",
+   "value": "#23a559"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "success/text",
+   "type": "color",
+   "value": "#57d38c"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "success/bg",
+   "type": "color",
+   "value": "#1f3a2a"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "info/solid",
+   "type": "color",
+   "value": "#4ea1d3"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "info/text",
+   "type": "color",
+   "value": "#7cc0ea"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "info/bg",
+   "type": "color",
+   "value": "#1f2f3b"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "qr/paper",
+   "type": "color",
+   "value": "#ffffff"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "qr/ink",
+   "type": "color",
+   "value": "#111214"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "disabled/bg",
+   "type": "color",
+   "value": "#3a3c43"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Color",
+   "name": "disabled/text",
+   "type": "color",
+   "value": "#80848e"
+  }
+ },
+ {
+  "command": "variable.createCollection",
+  "params": {
+   "name": "Spacing"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Spacing",
+   "name": "space/1",
+   "type": "number",
+   "value": 4
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Spacing",
+   "name": "space/2",
+   "type": "number",
+   "value": 8
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Spacing",
+   "name": "space/3",
+   "type": "number",
+   "value": 12
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Spacing",
+   "name": "space/4",
+   "type": "number",
+   "value": 16
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Spacing",
+   "name": "space/5",
+   "type": "number",
+   "value": 24
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Spacing",
+   "name": "space/6",
+   "type": "number",
+   "value": 32
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Spacing",
+   "name": "space/7",
+   "type": "number",
+   "value": 48
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Spacing",
+   "name": "space/8",
+   "type": "number",
+   "value": 64
+  }
+ },
+ {
+  "command": "variable.createCollection",
+  "params": {
+   "name": "Radius"
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Radius",
+   "name": "radius/sm",
+   "type": "number",
+   "value": 4
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Radius",
+   "name": "radius/md",
+   "type": "number",
+   "value": 8
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Radius",
+   "name": "radius/lg",
+   "type": "number",
+   "value": 12
+  }
+ },
+ {
+  "command": "variable.create",
+  "params": {
+   "collection": "Radius",
+   "name": "radius/pill",
+   "type": "number",
+   "value": 999
+  }
+ },
+ {
+  "command": "page.rename",
+  "params": {
+   "index": 0,
+   "name": "Desktop"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "label SE-01",
+   "text": "SE-01 If your seed may be exposed / guidance",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#1e1f22",
+    "textAlign": "left",
+    "textAutoResize": "height"
+   },
+   "width": 1380,
+   "x": 0,
+   "y": -56
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 55
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/app"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "name": "SE-01 If your seed may be exposed / guidance",
+   "props": {
+    "fills": [
+     "#1e1f22"
+    ],
+    "layout": "vertical",
+    "gap": 0,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "clip": true,
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 1280,
+   "height": 800,
+   "x": 0,
+   "y": 0
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 57
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/app"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Body",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 24,
+    "padding": 32,
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "fill"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 57
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Card",
+   "props": {
+    "fills": [
+     "#313338"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 24,
+    "padding": 40,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 640,
+   "height": 736,
+   "type": "frame",
+   "parent": {
+    "$step": 59
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 60
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/surface"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 60
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Scroll frame",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 0,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "fill"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 60
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Scroll area",
+   "props": {
+    "fills": [],
+    "clip": true,
+    "sizingH": "fill",
+    "sizingV": "fill"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 63
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Content",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 24,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fixed",
+    "sizingV": "hug"
+   },
+   "width": 558,
+   "height": 10,
+   "x": 0,
+   "y": 0,
+   "type": "frame",
+   "parent": {
+    "$step": 64
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.title",
+   "text": "If your recovery seed may be exposed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 24,
+    "lineHeight": 32,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 65
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 66
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Notice / danger",
+   "props": {
+    "fills": [
+     "#3a2326"
+    ],
+    "strokes": [
+     "#ff8a8d"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 65
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 68
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/bg"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 68
+    }
+   ],
+   "field": "stroke",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Icon / danger (decorative, hidden from assistive technology)",
+   "props": {
+    "fills": [],
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 22,
+   "height": 22,
+   "type": "frame",
+   "parent": {
+    "$step": 68
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 71
+   },
+   "name": "disc",
+   "width": 22,
+   "height": 22,
+   "props": {
+    "fills": [
+     "#ff8a8d"
+    ]
+   },
+   "x": 0,
+   "y": 0
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 72
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 71
+   },
+   "name": "stem",
+   "width": 2.0166666666666666,
+   "height": 6.783333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ],
+    "cornerRadius": 1.0083333333333333,
+    "absolute": true,
+    "x": 9.991666666666667,
+    "y": 5.316666666666666
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 74
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 71
+   },
+   "name": "dot",
+   "width": 2.5666666666666664,
+   "height": 2.5666666666666664,
+   "props": {
+    "fills": [
+     "#111214"
+    ]
+   },
+   "x": 9.716666666666667,
+   "y": 14.116666666666667
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 76
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Text",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 4,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 68
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lead_title",
+   "text": "Only a new account with a new seed protects you",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#ff8a8d",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 78
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 79
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lead_body",
+   "text": "Anyone who has your recovery seed can use your account as you. Changing your password does not help: it protects only this device. Removing a device does not stop them either. Still remove any device you lost or do not know: that keeps it out if nobody has unlocked it yet.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 78
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 81
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Notice / warning",
+   "props": {
+    "fills": [
+     "#3a3120"
+    ],
+    "strokes": [
+     "#f5c451"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 65
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 83
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/bg"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 83
+    }
+   ],
+   "field": "stroke",
+   "variable": "warning/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Icon / warning (decorative, hidden from assistive technology)",
+   "props": {
+    "fills": [],
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 22,
+   "height": 22,
+   "type": "frame",
+   "parent": {
+    "$step": 83
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "polygon",
+   "parent": {
+    "$step": 86
+   },
+   "name": "disc",
+   "x": 0,
+   "y": 0.9166666666666666,
+   "width": 22,
+   "height": 19.8,
+   "props": {
+    "pointCount": 3,
+    "fills": [
+     "#f0b232"
+    ]
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 87
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/solid"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 86
+   },
+   "name": "stem",
+   "width": 2.0166666666666666,
+   "height": 4.583333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ],
+    "cornerRadius": 1.0083333333333333,
+    "absolute": true,
+    "x": 9.991666666666667,
+    "y": 8.433333333333332
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 89
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 86
+   },
+   "name": "dot",
+   "width": 2.3833333333333333,
+   "height": 2.3833333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ]
+   },
+   "x": 9.808333333333332,
+   "y": 15.216666666666667
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 91
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Text",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 4,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 83
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.limit_title",
+   "text": "Your old account is not stopped",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f5c451",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 93
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 94
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.limit_body",
+   "text": "Whoever has the seed keeps your old account and its history, and can still message your contacts as you. A new account does not change that. It gives you an identity they do not hold.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 93
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 96
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Start a new account",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 65
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Heading row",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "center",
+    "wrap": true,
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 98
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_heading",
+   "text": "Start a new account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 99
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 100
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Badge / neutral",
+   "props": {
+    "fills": [
+     "#383a40"
+    ],
+    "strokes": [
+     "#f2f3f5"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "horizontal",
+    "gap": 0,
+    "padding": [
+     3,
+     10,
+     3,
+     10
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 99
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 102
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/raised"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 102
+    }
+   ],
+   "field": "stroke",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_badge",
+   "text": "NEW recovery seed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 102
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 105
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_body",
+   "text": "Create a new account with a new recovery seed. Never restore or link your old account for this: that would use the exposed seed again. Setup starts at choosing a node.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 98
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 107
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "What you lose",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 65
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_heading",
+   "text": "What you lose",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 109
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 110
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your contacts",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 109
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 112
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 112
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_contacts_title",
+   "text": "Your contacts",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 112
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 115
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_contacts_body",
+   "text": "Each contact has to accept your new account and verify it again. To them it shows as unverified until they do.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 112
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 117
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your history",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 109
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 119
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 119
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_history_title",
+   "text": "Your history",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 119
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 122
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_history_body",
+   "text": "No messages carry over. Your new account starts empty.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 119
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 124
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your communities",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 109
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 126
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 126
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_communities_title",
+   "text": "Your communities",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 126
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 129
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_communities_body",
+   "text": "You join each one again from scratch, with a new invite.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 126
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 131
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Check each contact yourself",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 65
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.verify_heading",
+   "text": "Check each contact yourself",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 133
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 134
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.verify_body",
+   "text": "Meet each contact in person, or phone them on a number you already know. Give them your new account number, then compare the safety number on both screens. Tell them not to trust your old account any more: a message from it proves nothing, because anyone with the old seed can send it as you.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 133
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 136
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Nodes and networks you run",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 65
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_heading",
+   "text": "Nodes and networks you run",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 138
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 139
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_body",
+   "text": "A new account does not take these over by itself. Until you reclaim them, whoever has the seed can still use the old account in these roles.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 138
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 141
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Home node",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 138
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 143
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 143
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_name",
+   "text": "Home node",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 143
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 146
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_role",
+   "text": "A node you own",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 143
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 148
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_action",
+   "text": "Reclaim from the node's host",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 143
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 150
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_detail",
+   "text": "The host of the node gives your new account a single-use code, as on first start.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 143
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 152
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Design guild",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 138
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 154
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 154
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_name",
+   "text": "Design guild",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 154
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 157
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_role",
+   "text": "A private network you administer",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 154
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 159
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_action",
+   "text": "Ask the other administrators to replace your old account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 154
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 161
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_detail",
+   "text": "The other administrators can replace your old account: it needs more than half of all administrators, and your new account must first own a node in the network.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 154
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 163
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Reading room",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 138
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 165
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 165
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_name",
+   "text": "Reading room",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 165
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 168
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_role",
+   "text": "A private network with one or two administrators, including you",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 165
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 170
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_action",
+   "text": "The other administrators cannot replace your old account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 165
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 172
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_detail",
+   "text": "Without your old account they cannot reach more than half of the administrators. How you take this network back is part of the reclaim design and is not settled yet: do not count on it.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 165
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 174
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Footer (sticky)",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 16,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 60
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 176
+   },
+   "name": "Footer divider",
+   "width": 10,
+   "height": 1,
+   "props": {
+    "fills": [
+     "#4e5058"
+    ],
+    "sizingH": "fill"
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 177
+    }
+   ],
+   "field": "fill",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Actions",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": [
+     4,
+     4,
+     4,
+     4
+    ],
+    "mainAlign": "spaceBetween",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 176
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Left actions",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "center",
+    "clip": false,
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 179
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Right actions",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "center",
+    "clip": false,
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 179
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "se.close",
+   "props": {
+    "fills": [],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     8,
+     16,
+     8,
+     16
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 180
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.close",
+   "text": "Close",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#a4abff",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 182
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 183
+    }
+   ],
+   "field": "fill",
+   "variable": "text/link"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "se.cta",
+   "props": {
+    "fills": [
+     "#4450fc"
+    ],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     8,
+     16,
+     8,
+     16
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 181
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 185
+    }
+   ],
+   "field": "fill",
+   "variable": "brand/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.cta",
+   "text": "Create a new account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#ffffff",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 185
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 187
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-brand"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 64
+   },
+   "name": "Scroll fade (more below)",
+   "width": 558,
+   "height": 48,
+   "x": 0,
+   "y": 517.0,
+   "props": {
+    "fills": [
+     {
+      "type": "linearGradient",
+      "stops": [
+       "#31333800",
+       "#313338"
+      ],
+      "from": [
+       0.5,
+       0
+      ],
+      "to": [
+       0.5,
+       1
+      ]
+     }
+    ],
+    "absolute": true
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 60
+   },
+   "name": "Scroll bar",
+   "width": 4,
+   "height": 181.07307249712312,
+   "props": {
+    "fills": [
+     "#80848e"
+    ],
+    "cornerRadius": 2,
+    "absolute": true,
+    "x": 628,
+    "y": 45.0
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 190
+    }
+   ],
+   "field": "fill",
+   "variable": "border/control"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "label SE-01-scrolled",
+   "text": "SE-01-scrolled If your seed may be exposed / guidance (scrolled to the bottom)",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#1e1f22",
+    "textAlign": "left",
+    "textAutoResize": "height"
+   },
+   "width": 1380,
+   "x": 1400,
+   "y": -56
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 192
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/app"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "name": "SE-01-scrolled If your seed may be exposed / guidance (scrolled to the bottom)",
+   "props": {
+    "fills": [
+     "#1e1f22"
+    ],
+    "layout": "vertical",
+    "gap": 0,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "clip": true,
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 1280,
+   "height": 800,
+   "x": 1400,
+   "y": 0
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 194
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/app"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Body",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 24,
+    "padding": 32,
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "fill"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 194
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Card",
+   "props": {
+    "fills": [
+     "#313338"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 24,
+    "padding": 40,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 640,
+   "height": 736,
+   "type": "frame",
+   "parent": {
+    "$step": 196
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 197
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/surface"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 197
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Scroll frame",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 0,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "fill"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 197
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Scroll area",
+   "props": {
+    "fills": [],
+    "clip": true,
+    "sizingH": "fill",
+    "sizingV": "fill"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 200
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Content",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 24,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fixed",
+    "sizingV": "hug"
+   },
+   "width": 558,
+   "height": 10,
+   "x": 0,
+   "y": -1173.0,
+   "type": "frame",
+   "parent": {
+    "$step": 201
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.title",
+   "text": "If your recovery seed may be exposed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 24,
+    "lineHeight": 32,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 202
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 203
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Notice / danger",
+   "props": {
+    "fills": [
+     "#3a2326"
+    ],
+    "strokes": [
+     "#ff8a8d"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 202
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 205
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/bg"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 205
+    }
+   ],
+   "field": "stroke",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Icon / danger (decorative, hidden from assistive technology)",
+   "props": {
+    "fills": [],
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 22,
+   "height": 22,
+   "type": "frame",
+   "parent": {
+    "$step": 205
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 208
+   },
+   "name": "disc",
+   "width": 22,
+   "height": 22,
+   "props": {
+    "fills": [
+     "#ff8a8d"
+    ]
+   },
+   "x": 0,
+   "y": 0
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 209
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 208
+   },
+   "name": "stem",
+   "width": 2.0166666666666666,
+   "height": 6.783333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ],
+    "cornerRadius": 1.0083333333333333,
+    "absolute": true,
+    "x": 9.991666666666667,
+    "y": 5.316666666666666
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 211
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 208
+   },
+   "name": "dot",
+   "width": 2.5666666666666664,
+   "height": 2.5666666666666664,
+   "props": {
+    "fills": [
+     "#111214"
+    ]
+   },
+   "x": 9.716666666666667,
+   "y": 14.116666666666667
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 213
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Text",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 4,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 205
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lead_title",
+   "text": "Only a new account with a new seed protects you",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#ff8a8d",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 215
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 216
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lead_body",
+   "text": "Anyone who has your recovery seed can use your account as you. Changing your password does not help: it protects only this device. Removing a device does not stop them either. Still remove any device you lost or do not know: that keeps it out if nobody has unlocked it yet.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 215
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 218
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Notice / warning",
+   "props": {
+    "fills": [
+     "#3a3120"
+    ],
+    "strokes": [
+     "#f5c451"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 202
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 220
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/bg"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 220
+    }
+   ],
+   "field": "stroke",
+   "variable": "warning/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Icon / warning (decorative, hidden from assistive technology)",
+   "props": {
+    "fills": [],
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 22,
+   "height": 22,
+   "type": "frame",
+   "parent": {
+    "$step": 220
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "polygon",
+   "parent": {
+    "$step": 223
+   },
+   "name": "disc",
+   "x": 0,
+   "y": 0.9166666666666666,
+   "width": 22,
+   "height": 19.8,
+   "props": {
+    "pointCount": 3,
+    "fills": [
+     "#f0b232"
+    ]
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 224
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/solid"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 223
+   },
+   "name": "stem",
+   "width": 2.0166666666666666,
+   "height": 4.583333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ],
+    "cornerRadius": 1.0083333333333333,
+    "absolute": true,
+    "x": 9.991666666666667,
+    "y": 8.433333333333332
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 226
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 223
+   },
+   "name": "dot",
+   "width": 2.3833333333333333,
+   "height": 2.3833333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ]
+   },
+   "x": 9.808333333333332,
+   "y": 15.216666666666667
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 228
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Text",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 4,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 220
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.limit_title",
+   "text": "Your old account is not stopped",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f5c451",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 230
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 231
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.limit_body",
+   "text": "Whoever has the seed keeps your old account and its history, and can still message your contacts as you. A new account does not change that. It gives you an identity they do not hold.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 230
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 233
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Start a new account",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 202
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Heading row",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "center",
+    "wrap": true,
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 235
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_heading",
+   "text": "Start a new account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 236
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 237
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Badge / neutral",
+   "props": {
+    "fills": [
+     "#383a40"
+    ],
+    "strokes": [
+     "#f2f3f5"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "horizontal",
+    "gap": 0,
+    "padding": [
+     3,
+     10,
+     3,
+     10
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 236
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 239
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/raised"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 239
+    }
+   ],
+   "field": "stroke",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_badge",
+   "text": "NEW recovery seed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 239
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 242
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_body",
+   "text": "Create a new account with a new recovery seed. Never restore or link your old account for this: that would use the exposed seed again. Setup starts at choosing a node.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 235
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 244
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "What you lose",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 202
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_heading",
+   "text": "What you lose",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 246
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 247
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your contacts",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 246
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 249
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 249
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_contacts_title",
+   "text": "Your contacts",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 249
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 252
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_contacts_body",
+   "text": "Each contact has to accept your new account and verify it again. To them it shows as unverified until they do.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 249
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 254
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your history",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 246
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 256
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 256
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_history_title",
+   "text": "Your history",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 256
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 259
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_history_body",
+   "text": "No messages carry over. Your new account starts empty.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 256
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 261
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your communities",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 246
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 263
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 263
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_communities_title",
+   "text": "Your communities",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 263
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 266
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_communities_body",
+   "text": "You join each one again from scratch, with a new invite.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 263
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 268
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Check each contact yourself",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 202
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.verify_heading",
+   "text": "Check each contact yourself",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 270
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 271
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.verify_body",
+   "text": "Meet each contact in person, or phone them on a number you already know. Give them your new account number, then compare the safety number on both screens. Tell them not to trust your old account any more: a message from it proves nothing, because anyone with the old seed can send it as you.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 270
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 273
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Nodes and networks you run",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 202
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_heading",
+   "text": "Nodes and networks you run",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 275
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 276
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_body",
+   "text": "A new account does not take these over by itself. Until you reclaim them, whoever has the seed can still use the old account in these roles.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 275
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 278
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Home node",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 275
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 280
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 280
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_name",
+   "text": "Home node",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 280
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 283
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_role",
+   "text": "A node you own",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 280
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 285
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_action",
+   "text": "Reclaim from the node's host",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 280
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 287
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_detail",
+   "text": "The host of the node gives your new account a single-use code, as on first start.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 280
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 289
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Design guild",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 275
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 291
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 291
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_name",
+   "text": "Design guild",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 291
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 294
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_role",
+   "text": "A private network you administer",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 291
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 296
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_action",
+   "text": "Ask the other administrators to replace your old account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 291
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 298
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_detail",
+   "text": "The other administrators can replace your old account: it needs more than half of all administrators, and your new account must first own a node in the network.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 291
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 300
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Reading room",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 275
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 302
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 302
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_name",
+   "text": "Reading room",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 302
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 305
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_role",
+   "text": "A private network with one or two administrators, including you",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 302
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 307
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_action",
+   "text": "The other administrators cannot replace your old account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 302
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 309
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_detail",
+   "text": "Without your old account they cannot reach more than half of the administrators. How you take this network back is part of the reclaim design and is not settled yet: do not count on it.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 302
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 311
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Footer (sticky)",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 16,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 197
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 313
+   },
+   "name": "Footer divider",
+   "width": 10,
+   "height": 1,
+   "props": {
+    "fills": [
+     "#4e5058"
+    ],
+    "sizingH": "fill"
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 314
+    }
+   ],
+   "field": "fill",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Actions",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": [
+     4,
+     4,
+     4,
+     4
+    ],
+    "mainAlign": "spaceBetween",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 313
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Left actions",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "center",
+    "clip": false,
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 316
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Right actions",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "center",
+    "clip": false,
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 316
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "se.close",
+   "props": {
+    "fills": [],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     8,
+     16,
+     8,
+     16
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 317
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.close",
+   "text": "Close",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#a4abff",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 319
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 320
+    }
+   ],
+   "field": "fill",
+   "variable": "text/link"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "se.cta",
+   "props": {
+    "fills": [
+     "#4450fc"
+    ],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     8,
+     16,
+     8,
+     16
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 318
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 322
+    }
+   ],
+   "field": "fill",
+   "variable": "brand/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.cta",
+   "text": "Create a new account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#ffffff",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 322
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 324
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-brand"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 201
+   },
+   "name": "Scroll fade (more above)",
+   "width": 558,
+   "height": 32,
+   "x": 0,
+   "y": 0,
+   "props": {
+    "fills": [
+     {
+      "type": "linearGradient",
+      "stops": [
+       "#313338",
+       "#31333800"
+      ],
+      "from": [
+       0.5,
+       0
+      ],
+      "to": [
+       0.5,
+       1
+      ]
+     }
+    ],
+    "absolute": true
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 197
+   },
+   "name": "Scroll bar",
+   "width": 4,
+   "height": 181.07307249712312,
+   "props": {
+    "fills": [
+     "#80848e"
+    ],
+    "cornerRadius": 2,
+    "absolute": true,
+    "x": 628,
+    "y": 420.9269275028769
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 327
+    }
+   ],
+   "field": "fill",
+   "variable": "border/control"
+  }
+ },
+ {
+  "command": "page.add",
+  "params": {
+   "name": "Mobile"
+  }
+ },
+ {
+  "command": "page.select",
+  "params": {
+   "index": 1
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "label SEM-01",
+   "text": "SEM-01 If your seed may be exposed / guidance",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#1e1f22",
+    "textAlign": "left",
+    "textAutoResize": "height"
+   },
+   "width": 490,
+   "x": 0,
+   "y": -56
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 331
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/app"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "name": "SEM-01 If your seed may be exposed / guidance",
+   "props": {
+    "fills": [
+     "#313338"
+    ],
+    "layout": "vertical",
+    "gap": 0,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "clip": true,
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 390,
+   "height": 844,
+   "x": 0,
+   "y": 0
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 333
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/surface"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Header",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 4,
+    "padding": [
+     0,
+     8,
+     0,
+     8
+    ],
+    "mainAlign": "min",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "fixed"
+   },
+   "width": 10,
+   "height": 56,
+   "type": "frame",
+   "parent": {
+    "$step": 333
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Back [44 x 44 target]",
+   "props": {
+    "fills": [],
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 44,
+   "height": 44,
+   "type": "frame",
+   "parent": {
+    "$step": 335
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "vector",
+   "parent": {
+    "$step": 336
+   },
+   "name": "chevron",
+   "path": "M26 12 L16 22 L26 32",
+   "width": 44,
+   "height": 44,
+   "props": {
+    "fills": [],
+    "strokes": [
+     "#f2f3f5"
+    ],
+    "strokeWeight": 2.5,
+    "strokeCap": "round",
+    "strokeJoin": "round"
+   },
+   "x": 0,
+   "y": 0
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 337
+    }
+   ],
+   "field": "stroke",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Scroll area",
+   "props": {
+    "fills": [],
+    "clip": true,
+    "sizingH": "fill",
+    "sizingV": "fill"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 333
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Fold spacer (bottom: empty space above the action bar)",
+   "props": {
+    "fills": [],
+    "sizingH": "fill",
+    "sizingV": "fixed"
+   },
+   "width": 10,
+   "height": 16,
+   "type": "frame",
+   "parent": {
+    "$step": 333
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Content",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 16,
+    "padding": [
+     8,
+     20,
+     24,
+     20
+    ],
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fixed",
+    "sizingV": "hug"
+   },
+   "width": 390,
+   "height": 10,
+   "x": 0,
+   "y": 0,
+   "type": "frame",
+   "parent": {
+    "$step": 339
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.title",
+   "text": "If your recovery seed may be exposed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 22,
+    "lineHeight": 30,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 341
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 342
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Notice / danger",
+   "props": {
+    "fills": [
+     "#3a2326"
+    ],
+    "strokes": [
+     "#ff8a8d"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 341
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 344
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/bg"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 344
+    }
+   ],
+   "field": "stroke",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Icon / danger (decorative, hidden from assistive technology)",
+   "props": {
+    "fills": [],
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 22,
+   "height": 22,
+   "type": "frame",
+   "parent": {
+    "$step": 344
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 347
+   },
+   "name": "disc",
+   "width": 22,
+   "height": 22,
+   "props": {
+    "fills": [
+     "#ff8a8d"
+    ]
+   },
+   "x": 0,
+   "y": 0
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 348
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 347
+   },
+   "name": "stem",
+   "width": 2.0166666666666666,
+   "height": 6.783333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ],
+    "cornerRadius": 1.0083333333333333,
+    "absolute": true,
+    "x": 9.991666666666667,
+    "y": 5.316666666666666
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 350
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 347
+   },
+   "name": "dot",
+   "width": 2.5666666666666664,
+   "height": 2.5666666666666664,
+   "props": {
+    "fills": [
+     "#111214"
+    ]
+   },
+   "x": 9.716666666666667,
+   "y": 14.116666666666667
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 352
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Text",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 4,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 344
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lead_title",
+   "text": "Only a new account with a new seed protects you",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#ff8a8d",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 354
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 355
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lead_body",
+   "text": "Anyone who has your recovery seed can use your account as you. Changing your password does not help: it protects only this device. Removing a device does not stop them either. Still remove any device you lost or do not know: that keeps it out if nobody has unlocked it yet.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 354
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 357
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Notice / warning",
+   "props": {
+    "fills": [
+     "#3a3120"
+    ],
+    "strokes": [
+     "#f5c451"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 341
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 359
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/bg"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 359
+    }
+   ],
+   "field": "stroke",
+   "variable": "warning/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Icon / warning (decorative, hidden from assistive technology)",
+   "props": {
+    "fills": [],
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 22,
+   "height": 22,
+   "type": "frame",
+   "parent": {
+    "$step": 359
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "polygon",
+   "parent": {
+    "$step": 362
+   },
+   "name": "disc",
+   "x": 0,
+   "y": 0.9166666666666666,
+   "width": 22,
+   "height": 19.8,
+   "props": {
+    "pointCount": 3,
+    "fills": [
+     "#f0b232"
+    ]
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 363
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/solid"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 362
+   },
+   "name": "stem",
+   "width": 2.0166666666666666,
+   "height": 4.583333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ],
+    "cornerRadius": 1.0083333333333333,
+    "absolute": true,
+    "x": 9.991666666666667,
+    "y": 8.433333333333332
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 365
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 362
+   },
+   "name": "dot",
+   "width": 2.3833333333333333,
+   "height": 2.3833333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ]
+   },
+   "x": 9.808333333333332,
+   "y": 15.216666666666667
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 367
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Text",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 4,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 359
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.limit_title",
+   "text": "Your old account is not stopped",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f5c451",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 369
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 370
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.limit_body",
+   "text": "Whoever has the seed keeps your old account and its history, and can still message your contacts as you. A new account does not change that. It gives you an identity they do not hold.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 369
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 372
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Start a new account",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 341
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Heading row",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "center",
+    "wrap": true,
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 374
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_heading",
+   "text": "Start a new account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 375
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 376
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Badge / neutral",
+   "props": {
+    "fills": [
+     "#383a40"
+    ],
+    "strokes": [
+     "#f2f3f5"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "horizontal",
+    "gap": 0,
+    "padding": [
+     3,
+     10,
+     3,
+     10
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 375
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 378
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/raised"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 378
+    }
+   ],
+   "field": "stroke",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_badge",
+   "text": "NEW recovery seed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 378
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 381
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_body",
+   "text": "Create a new account with a new recovery seed. Never restore or link your old account for this: that would use the exposed seed again. Setup starts at choosing a node.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 374
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 383
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "What you lose",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 341
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_heading",
+   "text": "What you lose",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 385
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 386
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your contacts",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 385
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 388
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 388
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_contacts_title",
+   "text": "Your contacts",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 388
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 391
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_contacts_body",
+   "text": "Each contact has to accept your new account and verify it again. To them it shows as unverified until they do.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 388
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 393
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your history",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 385
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 395
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 395
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_history_title",
+   "text": "Your history",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 395
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 398
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_history_body",
+   "text": "No messages carry over. Your new account starts empty.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 395
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 400
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your communities",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 385
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 402
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 402
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_communities_title",
+   "text": "Your communities",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 402
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 405
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_communities_body",
+   "text": "You join each one again from scratch, with a new invite.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 402
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 407
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Check each contact yourself",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 341
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.verify_heading",
+   "text": "Check each contact yourself",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 409
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 410
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.verify_body",
+   "text": "Meet each contact in person, or phone them on a number you already know. Give them your new account number, then compare the safety number on both screens. Tell them not to trust your old account any more: a message from it proves nothing, because anyone with the old seed can send it as you.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 409
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 412
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Nodes and networks you run",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 341
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_heading",
+   "text": "Nodes and networks you run",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 414
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 415
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_body",
+   "text": "A new account does not take these over by itself. Until you reclaim them, whoever has the seed can still use the old account in these roles.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 414
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 417
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Home node",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 414
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 419
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 419
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_name",
+   "text": "Home node",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 419
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 422
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_role",
+   "text": "A node you own",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 419
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 424
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_action",
+   "text": "Reclaim from the node's host",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 419
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 426
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_detail",
+   "text": "The host of the node gives your new account a single-use code, as on first start.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 419
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 428
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Design guild",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 414
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 430
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 430
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_name",
+   "text": "Design guild",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 430
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 433
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_role",
+   "text": "A private network you administer",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 430
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 435
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_action",
+   "text": "Ask the other administrators to replace your old account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 430
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 437
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_detail",
+   "text": "The other administrators can replace your old account: it needs more than half of all administrators, and your new account must first own a node in the network.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 430
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 439
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Reading room",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 414
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 441
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 441
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_name",
+   "text": "Reading room",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 441
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 444
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_role",
+   "text": "A private network with one or two administrators, including you",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 441
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 446
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_action",
+   "text": "The other administrators cannot replace your old account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 441
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 448
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_detail",
+   "text": "Without your old account they cannot reach more than half of the administrators. How you take this network back is part of the reclaim design and is not settled yet: do not count on it.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 441
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 450
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Action bar (sticky)",
+   "props": {
+    "fills": [
+     "#313338"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "layout": "vertical",
+    "gap": 16,
+    "padding": [
+     12,
+     16,
+     24,
+     16
+    ],
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 333
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 452
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/surface"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 452
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "se.cta",
+   "props": {
+    "fills": [
+     "#4450fc"
+    ],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     12,
+     20,
+     12,
+     20
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 452
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 455
+    }
+   ],
+   "field": "fill",
+   "variable": "brand/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.cta",
+   "text": "Create a new account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#ffffff",
+    "textAlign": "center",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 455
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 457
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-brand"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "se.close",
+   "props": {
+    "fills": [],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     12,
+     20,
+     12,
+     20
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 452
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.close",
+   "text": "Close",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#a4abff",
+    "textAlign": "center",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 459
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 460
+    }
+   ],
+   "field": "fill",
+   "variable": "text/link"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 339
+   },
+   "name": "Scroll fade (more below)",
+   "width": 390,
+   "height": 48,
+   "x": 0,
+   "y": 574.0,
+   "props": {
+    "fills": [
+     {
+      "type": "linearGradient",
+      "stops": [
+       "#31333800",
+       "#313338"
+      ],
+      "from": [
+       0.5,
+       0
+      ],
+      "to": [
+       0.5,
+       1
+      ]
+     }
+    ],
+    "absolute": true
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 339
+   },
+   "name": "Scroll bar",
+   "width": 4,
+   "height": 177.46654275092936,
+   "props": {
+    "fills": [
+     "#80848e"
+    ],
+    "cornerRadius": 2,
+    "absolute": true,
+    "x": 382,
+    "y": 4.0
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 463
+    }
+   ],
+   "field": "fill",
+   "variable": "border/control"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "label SEM-01-scrolled",
+   "text": "SEM-01-scrolled If your seed may be exposed / guidance (scrolled to the bottom)",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#1e1f22",
+    "textAlign": "left",
+    "textAutoResize": "height"
+   },
+   "width": 490,
+   "x": 510,
+   "y": -56
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 465
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/app"
+  }
+ },
+ {
+  "command": "frame.create",
+  "params": {
+   "name": "SEM-01-scrolled If your seed may be exposed / guidance (scrolled to the bottom)",
+   "props": {
+    "fills": [
+     "#313338"
+    ],
+    "layout": "vertical",
+    "gap": 0,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "clip": true,
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 390,
+   "height": 844,
+   "x": 510,
+   "y": 0
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 467
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/surface"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Header",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 4,
+    "padding": [
+     0,
+     8,
+     0,
+     8
+    ],
+    "mainAlign": "min",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "fixed"
+   },
+   "width": 10,
+   "height": 56,
+   "type": "frame",
+   "parent": {
+    "$step": 467
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Back [44 x 44 target]",
+   "props": {
+    "fills": [],
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 44,
+   "height": 44,
+   "type": "frame",
+   "parent": {
+    "$step": 469
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "vector",
+   "parent": {
+    "$step": 470
+   },
+   "name": "chevron",
+   "path": "M26 12 L16 22 L26 32",
+   "width": 44,
+   "height": 44,
+   "props": {
+    "fills": [],
+    "strokes": [
+     "#f2f3f5"
+    ],
+    "strokeWeight": 2.5,
+    "strokeCap": "round",
+    "strokeJoin": "round"
+   },
+   "x": 0,
+   "y": 0
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 471
+    }
+   ],
+   "field": "stroke",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Scroll area",
+   "props": {
+    "fills": [],
+    "clip": true,
+    "sizingH": "fill",
+    "sizingV": "fill"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 467
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Fold spacer (bottom: empty space above the action bar)",
+   "props": {
+    "fills": [],
+    "sizingH": "fill",
+    "sizingV": "fixed"
+   },
+   "width": 10,
+   "height": 16,
+   "type": "frame",
+   "parent": {
+    "$step": 467
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Content",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 16,
+    "padding": [
+     8,
+     20,
+     24,
+     20
+    ],
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fixed",
+    "sizingV": "hug"
+   },
+   "width": 390,
+   "height": 10,
+   "x": 0,
+   "y": -1530.0,
+   "type": "frame",
+   "parent": {
+    "$step": 473
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.title",
+   "text": "If your recovery seed may be exposed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 22,
+    "lineHeight": 30,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 475
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 476
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Notice / danger",
+   "props": {
+    "fills": [
+     "#3a2326"
+    ],
+    "strokes": [
+     "#ff8a8d"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 475
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 478
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/bg"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 478
+    }
+   ],
+   "field": "stroke",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Icon / danger (decorative, hidden from assistive technology)",
+   "props": {
+    "fills": [],
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 22,
+   "height": 22,
+   "type": "frame",
+   "parent": {
+    "$step": 478
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 481
+   },
+   "name": "disc",
+   "width": 22,
+   "height": 22,
+   "props": {
+    "fills": [
+     "#ff8a8d"
+    ]
+   },
+   "x": 0,
+   "y": 0
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 482
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 481
+   },
+   "name": "stem",
+   "width": 2.0166666666666666,
+   "height": 6.783333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ],
+    "cornerRadius": 1.0083333333333333,
+    "absolute": true,
+    "x": 9.991666666666667,
+    "y": 5.316666666666666
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 484
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 481
+   },
+   "name": "dot",
+   "width": 2.5666666666666664,
+   "height": 2.5666666666666664,
+   "props": {
+    "fills": [
+     "#111214"
+    ]
+   },
+   "x": 9.716666666666667,
+   "y": 14.116666666666667
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 486
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Text",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 4,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 478
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lead_title",
+   "text": "Only a new account with a new seed protects you",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#ff8a8d",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 488
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 489
+    }
+   ],
+   "field": "fill",
+   "variable": "danger/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lead_body",
+   "text": "Anyone who has your recovery seed can use your account as you. Changing your password does not help: it protects only this device. Removing a device does not stop them either. Still remove any device you lost or do not know: that keeps it out if nobody has unlocked it yet.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 488
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 491
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Notice / warning",
+   "props": {
+    "fills": [
+     "#3a3120"
+    ],
+    "strokes": [
+     "#f5c451"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 475
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 493
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/bg"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 493
+    }
+   ],
+   "field": "stroke",
+   "variable": "warning/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Icon / warning (decorative, hidden from assistive technology)",
+   "props": {
+    "fills": [],
+    "sizingH": "fixed",
+    "sizingV": "fixed"
+   },
+   "width": 22,
+   "height": 22,
+   "type": "frame",
+   "parent": {
+    "$step": 493
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "polygon",
+   "parent": {
+    "$step": 496
+   },
+   "name": "disc",
+   "x": 0,
+   "y": 0.9166666666666666,
+   "width": 22,
+   "height": 19.8,
+   "props": {
+    "pointCount": 3,
+    "fills": [
+     "#f0b232"
+    ]
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 497
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/solid"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 496
+   },
+   "name": "stem",
+   "width": 2.0166666666666666,
+   "height": 4.583333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ],
+    "cornerRadius": 1.0083333333333333,
+    "absolute": true,
+    "x": 9.991666666666667,
+    "y": 8.433333333333332
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 499
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "ellipse",
+   "parent": {
+    "$step": 496
+   },
+   "name": "dot",
+   "width": 2.3833333333333333,
+   "height": 2.3833333333333333,
+   "props": {
+    "fills": [
+     "#111214"
+    ]
+   },
+   "x": 9.808333333333332,
+   "y": 15.216666666666667
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 501
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-solid-dark"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Text",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 4,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 493
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.limit_title",
+   "text": "Your old account is not stopped",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f5c451",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 503
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 504
+    }
+   ],
+   "field": "fill",
+   "variable": "warning/text"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.limit_body",
+   "text": "Whoever has the seed keeps your old account and its history, and can still message your contacts as you. A new account does not change that. It gives you an identity they do not hold.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 503
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 506
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Start a new account",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 475
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Heading row",
+   "props": {
+    "fills": [],
+    "layout": "horizontal",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "center",
+    "wrap": true,
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 508
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_heading",
+   "text": "Start a new account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 509
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 510
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Badge / neutral",
+   "props": {
+    "fills": [
+     "#383a40"
+    ],
+    "strokes": [
+     "#f2f3f5"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "horizontal",
+    "gap": 0,
+    "padding": [
+     3,
+     10,
+     3,
+     10
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "hug",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 509
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 512
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/raised"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 512
+    }
+   ],
+   "field": "stroke",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_badge",
+   "text": "NEW recovery seed",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "textAutoResize": "widthAndHeight"
+   },
+   "parent": {
+    "$step": 512
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 515
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.new_body",
+   "text": "Create a new account with a new recovery seed. Never restore or link your old account for this: that would use the exposed seed again. Setup starts at choosing a node.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 508
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 517
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "What you lose",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 475
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_heading",
+   "text": "What you lose",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 519
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 520
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your contacts",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 519
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 522
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 522
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_contacts_title",
+   "text": "Your contacts",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 522
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 525
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_contacts_body",
+   "text": "Each contact has to accept your new account and verify it again. To them it shows as unverified until they do.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 522
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 527
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your history",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 519
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 529
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 529
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_history_title",
+   "text": "Your history",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 529
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 532
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_history_body",
+   "text": "No messages carry over. Your new account starts empty.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 529
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 534
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Lost / Your communities",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 519
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 536
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 536
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_communities_title",
+   "text": "Your communities",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 536
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 539
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.lost_communities_body",
+   "text": "You join each one again from scratch, with a new invite.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 536
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 541
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Check each contact yourself",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 475
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.verify_heading",
+   "text": "Check each contact yourself",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 543
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 544
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.verify_body",
+   "text": "Meet each contact in person, or phone them on a number you already know. Give them your new account number, then compare the safety number on both screens. Tell them not to trust your old account any more: a message from it proves nothing, because anyone with the old seed can send it as you.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 543
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 546
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Nodes and networks you run",
+   "props": {
+    "fills": [],
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 0,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 475
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_heading",
+   "text": "Nodes and networks you run",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 18,
+    "lineHeight": 26,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 548
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 549
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_body",
+   "text": "A new account does not take these over by itself. Until you reclaim them, whoever has the seed can still use the old account in these roles.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 548
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 551
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Home node",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 548
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 553
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 553
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_name",
+   "text": "Home node",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 553
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 556
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_role",
+   "text": "A node you own",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 553
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 558
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_action",
+   "text": "Reclaim from the node's host",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 553
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 560
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_node_detail",
+   "text": "The host of the node gives your new account a single-use code, as on first start.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 553
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 562
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Design guild",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 548
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 564
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 564
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_name",
+   "text": "Design guild",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 564
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 567
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_role",
+   "text": "A private network you administer",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 564
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 569
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_action",
+   "text": "Ask the other administrators to replace your old account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 564
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 571
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_network_detail",
+   "text": "The other administrators can replace your old account: it needs more than half of all administrators, and your new account must first own a node in the network.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 564
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 573
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Owned / Reading room",
+   "props": {
+    "fills": [
+     "#2b2d31"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "cornerRadius": 12,
+    "layout": "vertical",
+    "gap": 12,
+    "padding": 16,
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 548
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 575
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/panel"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 575
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_name",
+   "text": "Reading room",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 575
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 578
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_role",
+   "text": "A private network with one or two administrators, including you",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 13,
+    "lineHeight": 18,
+    "fill": "#a0a5ad",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 575
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 580
+    }
+   ],
+   "field": "fill",
+   "variable": "text/muted"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_action",
+   "text": "The other administrators cannot replace your old account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#f2f3f5",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 575
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 582
+    }
+   ],
+   "field": "fill",
+   "variable": "text/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.owned_few_detail",
+   "text": "Without your old account they cannot reach more than half of the administrators. How you take this network back is part of the reclaim design and is not settled yet: do not count on it.",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "Regular",
+    "fontSize": 14,
+    "lineHeight": 20,
+    "fill": "#b5bac1",
+    "textAlign": "left",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 575
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 584
+    }
+   ],
+   "field": "fill",
+   "variable": "text/secondary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "Action bar (sticky)",
+   "props": {
+    "fills": [
+     "#313338"
+    ],
+    "strokes": [
+     "#4e5058"
+    ],
+    "strokeWeight": 1,
+    "strokeAlign": "inside",
+    "layout": "vertical",
+    "gap": 16,
+    "padding": [
+     12,
+     16,
+     24,
+     16
+    ],
+    "mainAlign": "min",
+    "crossAlign": "min",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 467
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 586
+    }
+   ],
+   "field": "fill",
+   "variable": "bg/surface"
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 586
+    }
+   ],
+   "field": "stroke",
+   "variable": "border/subtle"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "se.cta",
+   "props": {
+    "fills": [
+     "#4450fc"
+    ],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     12,
+     20,
+     12,
+     20
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 586
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 589
+    }
+   ],
+   "field": "fill",
+   "variable": "brand/primary"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.cta",
+   "text": "Create a new account",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#ffffff",
+    "textAlign": "center",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 589
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 591
+    }
+   ],
+   "field": "fill",
+   "variable": "text/on-brand"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "name": "se.close",
+   "props": {
+    "fills": [],
+    "cornerRadius": 8,
+    "layout": "horizontal",
+    "gap": 8,
+    "padding": [
+     12,
+     20,
+     12,
+     20
+    ],
+    "mainAlign": "center",
+    "crossAlign": "center",
+    "sizingH": "fill",
+    "sizingV": "hug"
+   },
+   "width": 10,
+   "height": 10,
+   "type": "frame",
+   "parent": {
+    "$step": 586
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "text",
+   "name": "se.close",
+   "text": "Close",
+   "props": {
+    "fontFamily": "Inter",
+    "fontStyle": "SemiBold",
+    "fontSize": 16,
+    "lineHeight": 24,
+    "fill": "#a4abff",
+    "textAlign": "center",
+    "sizingH": "fill",
+    "textAutoResize": "height"
+   },
+   "parent": {
+    "$step": 593
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 594
+    }
+   ],
+   "field": "fill",
+   "variable": "text/link"
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 473
+   },
+   "name": "Scroll fade (more above)",
+   "width": 390,
+   "height": 32,
+   "x": 0,
+   "y": 0,
+   "props": {
+    "fills": [
+     {
+      "type": "linearGradient",
+      "stops": [
+       "#313338",
+       "#31333800"
+      ],
+      "from": [
+       0.5,
+       0
+      ],
+      "to": [
+       0.5,
+       1
+      ]
+     }
+    ],
+    "absolute": true
+   }
+  }
+ },
+ {
+  "command": "node.create",
+  "params": {
+   "type": "rectangle",
+   "parent": {
+    "$step": 473
+   },
+   "name": "Scroll bar",
+   "width": 4,
+   "height": 177.46654275092936,
+   "props": {
+    "fills": [
+     "#80848e"
+    ],
+    "cornerRadius": 2,
+    "absolute": true,
+    "x": 382,
+    "y": 440.53345724907064
+   }
+  }
+ },
+ {
+  "command": "variable.bind",
+  "params": {
+   "ids": [
+    {
+     "$step": 597
+    }
+   ],
+   "field": "fill",
+   "variable": "border/control"
+  }
+ }
+]

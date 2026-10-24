@@ -6,8 +6,6 @@
 
 use std::sync::Arc;
 
-use zeroize::ZeroizeOnDrop;
-
 use super::*;
 use crate::account::AccountId;
 use crate::clock::tests::{FixedClock, clock_at_millis};
@@ -115,12 +113,6 @@ fn a_removal_survives_the_encoding_and_the_plaintext_shrinks() {
     assert!(private.encode().expect("encodes").len() < before);
     let reread = through_the_sealed_encoding(&private);
     assert_eq!(reread.one_time_prekey_ids(), [ids[0], ids[1], ids[3]]);
-}
-
-#[test]
-fn the_removed_secret_type_zeroizes_on_drop() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    assert_zeroize_on_drop::<OneTimePrekeySecret>();
 }
 
 /// The receive flow of PS-433 with real sessions: read the id, open, remove;

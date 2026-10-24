@@ -206,7 +206,11 @@ pub const CRYPTO_PATTERNS: &[&str] = &[
 /// Package names of image-codec libraries (ADR 0017 section 4): the decoders
 /// and encoders of the picture pipeline and the compression crates they bring.
 /// Only [`CODEC_CRATE`] may depend on one directly (`Rule::CodecDependency`).
-/// A trailing `*` matches any suffix.
+/// A trailing `*` matches any suffix (`libwebp*` is `libwebp`, `libwebp-sys` and
+/// `libwebp-sys2`; `turbojpeg*` and `mozjpeg*` take their `-sys` crates). Any
+/// other entry is the whole name, so `image` is the `image` crate and not
+/// `imagesize` or `image-meta`, `webp` is not `webpki`, and `png-*` (a PNG
+/// decoder such as `png-decoder`) does not reach `pngquant-ish`.
 ///
 /// Matched against the real package name of a *direct* dependency, so a
 /// renamed entry (`picture = { package = "png" }`) is matched by its package,
@@ -222,6 +226,28 @@ pub const CODEC_PATTERNS: &[&str] = &[
     "jpeg-*",
     "flate2",
     "miniz_oxide",
+    "image",
+    "webp",
+    "libwebp*",
+    "turbojpeg*",
+    "webp-animation",
+    "mozjpeg*",
+    "lodepng",
+    "png-*",
+    "webp-sys",
+    "gif",
+    "qoi",
+    "tiff",
+    "bmp",
+    "ravif",
+    "rav1e",
+    "avif-*",
+    "libavif*",
+    "dav1d*",
+    "libheif*",
+    "jpegxl*",
+    "oxipng",
+    "pngquant",
 ];
 
 /// Cryptographic toolkits that no crate but [`CRYPTO_CRATE`] may have
@@ -689,6 +715,40 @@ mod tests {
             "jpeg-decoder",
             "flate2",
             "miniz_oxide",
+            "image",
+            "webp",
+            "libwebp",
+            "libwebp-sys",
+            "libwebp-sys2",
+            "webp-animation",
+            "turbojpeg",
+            "turbojpeg-sys",
+            "mozjpeg",
+            "mozjpeg-sys",
+            "lodepng",
+            "png-decoder",
+            "png-encoder",
+            "webp-sys",
+            "gif",
+            "qoi",
+            "tiff",
+            "bmp",
+            "ravif",
+            "rav1e",
+            "avif-serialize",
+            "avif-parse",
+            "libavif",
+            "libavif-sys",
+            "dav1d",
+            "dav1d-sys",
+            "libheif",
+            "libheif-rs",
+            "libheif-sys",
+            "jpegxl",
+            "jpegxl-rs",
+            "jpegxl-sys",
+            "oxipng",
+            "pngquant",
         ] {
             assert!(is_codec_package(name), "{name} should be a codec");
         }
@@ -704,6 +764,28 @@ mod tests {
             "miniz",
             "image-ish",
             "rusqlite",
+            "imagesize",
+            "image-meta",
+            "webpki",
+            "webpki-roots",
+            "libweb",
+            "webp-anim",
+            "turbo",
+            "pngquant-cli",
+            "gifski",
+            "giphy",
+            "tiffany",
+            "bmpx",
+            "qoi-ish",
+            "ravif-cli",
+            "rav1",
+            "avif",
+            "dav1",
+            "libhei",
+            "jpegx",
+            "oxipng-ish",
+            "webp-syn",
+            "lodepng-rs",
         ] {
             assert!(!is_codec_package(name), "{name} should not be a codec");
         }

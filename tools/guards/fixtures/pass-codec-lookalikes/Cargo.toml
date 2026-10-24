@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture (PS-362): names that look like codec libraries but are not in ADR 0017
+# section 4 (a pattern with `*` is a prefix, any other is the whole name): the image
+# metadata and neighbour crates `imagesize`, `image-meta`, `webpki`, `webpki-roots`,
+# `lodepng-rs`, `pngquant-ish` and `jpeg` pass in every dependency form.
+[workspace]
+resolver = "3"
+members = [
+    "crates/image",
+    "crates/core",
+    "crates/node",
+]

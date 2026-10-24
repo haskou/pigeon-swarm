@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-platform"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[target.'cfg(unix)'.dependencies]
+turbojpeg = "1"
+
+[target.x86_64-unknown-linux-gnu.dependencies]
+webp = "0.3"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+zune-core = "0.5"

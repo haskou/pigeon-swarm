@@ -42,6 +42,9 @@ const FIXTURES: &[&str] = &[
     "lint-macro-fragment",
     "lint-negative-control-feature",
     "renamed-codec-package",
+    "optional-codec-dependency",
+    "target-codec-dependency",
+    "git-codec-dependency",
     "rng-impl-escapes",
 ];
 
@@ -668,6 +671,65 @@ fn a_codec_library_under_another_name_is_still_a_codec_library() {
             "pigeon-core: depends on image-codec library png (as `picture`) (normal)",
             "pigeon-net: depends on image-codec library image-webp (as `decoder`) (normal)",
             "pigeon-node: depends on image-codec library zune-jpeg (as `thumb`) (normal)",
+        ],
+    );
+}
+
+#[test]
+fn an_optional_codec_dependency_is_still_a_codec_dependency() {
+    // PS-362: `optional = true` does not hide a dependency from `cargo metadata`,
+    // and a feature can switch it on, so plain, renamed and prefix-pattern
+    // (`libwebp*`, `mozjpeg*`) names all count. pigeon-image holds its own.
+    assert_reports(
+        "optional-codec-dependency",
+        &[
+            (Rule::CodecDependency, "pigeon-core"),
+            (Rule::CodecDependency, "pigeon-core"),
+            (Rule::CodecDependency, "pigeon-node"),
+        ],
+        &[
+            "pigeon-core: depends on image-codec library libwebp-sys2 (normal)",
+            "pigeon-core: depends on image-codec library image (as `bitmap`) (normal)",
+            "pigeon-node: depends on image-codec library mozjpeg-sys (normal)",
+        ],
+    );
+}
+
+#[test]
+fn a_target_specific_codec_dependency_is_still_a_codec_dependency() {
+    // PS-362: the codec libraries sit in pigeon-platform, the one crate that may
+    // carry `cfg`, under a `cfg(...)` key, a plain triple and a dev table, so the
+    // codec rule is the only one that fires. pigeon-image holds its own.
+    assert_reports(
+        "target-codec-dependency",
+        &[
+            (Rule::CodecDependency, "pigeon-platform"),
+            (Rule::CodecDependency, "pigeon-platform"),
+            (Rule::CodecDependency, "pigeon-platform"),
+        ],
+        &[
+            "pigeon-platform: depends on image-codec library turbojpeg (normal)",
+            "pigeon-platform: depends on image-codec library webp (normal)",
+            "pigeon-platform: depends on image-codec library zune-core (dev)",
+        ],
+    );
+}
+
+#[test]
+fn a_git_codec_dependency_is_still_a_codec_dependency() {
+    // PS-362: the rule reads the package name, not the registry, so git sources
+    // (plain, renamed, pinned by revision) count; pigeon-image takes one too.
+    assert_reports(
+        "git-codec-dependency",
+        &[
+            (Rule::CodecDependency, "pigeon-core"),
+            (Rule::CodecDependency, "pigeon-net"),
+            (Rule::CodecDependency, "pigeon-node"),
+        ],
+        &[
+            "pigeon-core: depends on image-codec library lodepng (normal)",
+            "pigeon-net: depends on image-codec library png (normal)",
+            "pigeon-node: depends on image-codec library image-webp (as `decoder`) (normal)",
         ],
     );
 }

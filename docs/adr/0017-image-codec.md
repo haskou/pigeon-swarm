@@ -453,10 +453,13 @@ format, and it leaves these doors open:
   §2.1 tree, `core` may also depend on `image` to §2.2, and a decision-log row "Image codec (ADR 0017, card PS-302)"
   with the section 2.1 rules. The user's own decisions are untouched.
 - **Guard.** The crate card adds a rule (a new `Rule`, with the pattern list in one place) that refuses a direct
-  dependency on `image-webp`, `zenwebp`, `webpkit`, `png`, `zune-*`, `jpeg-*`, `flate2` and `miniz_oxide` in any crate
-  but `pigeon-image`, with a fixture that breaks it (ADR 0004 section 7 lists the other negative controls). Until it
-  lands, the sentence "only `pigeon-image` has codec dependencies" is a rule without a check; the follow-up F1 is not
-  optional.
+  dependency on `image-webp`, `zenwebp`, `webpkit`, `png`, `zune-*`, `jpeg-*`, `flate2`, `miniz_oxide`, `image`,
+  `webp`, `libwebp*`, `turbojpeg*`, `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`,
+  `tiff`, `bmp`, `ravif`, `rav1e`, `avif-*`, `libavif*`, `dav1d*`, `libheif*`, `jpegxl*`, `oxipng` and `pngquant` in
+  any crate but `pigeon-image` (a `*` is a prefix, any other entry is the whole package name, so `imagesize`,
+  `image-meta` and `webpki` are not codecs; PS-362), with a fixture that breaks it (ADR 0004 section 7 lists the other
+  negative controls). Until it lands, the sentence "only `pigeon-image` has codec dependencies" is a rule without a
+  check; the follow-up F1 is not optional.
 - **Fuzzing and corpus** (security-lead, F2 and F3): fuzz targets for the strict WebP container check, the PNG form
   checker, the EXIF orientation reader and each decoder entry point with IC2 in front; a corpus of hostile files
   (a PNG header of 60 000 x 60 000, a PNG of RGBA 16-bit at the pixel ceiling, a PNG with large `zTXt` and `iCCP`
@@ -558,3 +561,4 @@ commands and results are here). Nothing was added to the workspace.
 | 2026-10-24 | PS-302 | ADR written; status Proposed |
 | 2026-10-24 | PS-302 (rework, security-lead review) | M1: source WebP is parsed by our own RIFF walker and IC2 reads the inner `VP8 `/`VP8L` dimensions, equal to the `VP8X` canvas, before `image-webp` exists (IC2, section 2.5, corpus). M2: IC7 gets a webview policy as its real enforcement (CSP `img-src`, desktop request filter, renderer allow-list, client test; ADR 0005 G6 and ADR 0016 cross-referenced), the type and the scan become the second line (section 2.6). L1: caps count the native decoder buffer plus the RGB8 copy, allowed peak 7 B/px, PNG read with `STRIP_16` (IC2, section 2.5). L2: `DisplayPng::from_checked_bytes` as a second constructor. L3: zero pad byte in IC4. L4: PNG text and `iCCP` chunks ignored. L5: Phase 3 attachments as a role (section 2.9). L6: new IC11, bounded decoding per view (section 2.4). INFO: ADR 0016 §2.5 is met header-first. New values marked proposed; Q2 and Q3 reworded; follow-ups F4 and F6 |
 | 2026-10-24 | PS-302 (fix before QA, security-lead approval) | 1: source WebP native size is 4 B/px if any alpha indicator is present (`VP8X` flag, `ALPH`, `VP8L` alpha bit), refused when they disagree, `VP8L` without alpha counts 4 + 3 B/px (section 2.5). 2: `DisplayPng::from_checked_bytes` decodes once through `png` and checks the `IHDR` size, so the `IDAT` stream is validated (section 2.6). 3: refused cache entries cost a nominal 1 KiB and are capped at 1024 entries, both proposed (section 2.4, IC11). 4: CSP baseline `default-src 'none'` with `connect-src` and `form-action` explicit (section 2.6) |
+| 2026-10-24 | PS-362 | Guard pattern list of section 4 widened with `image`, `webp`, `libwebp*`, `turbojpeg*`, `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`, `tiff`, `bmp`, `ravif`, `rav1e`, `avif-*`, `libavif*`, `dav1d*`, `libheif*`, `jpegxl*`, `oxipng` and `pngquant` (the guard's pattern test is amended with it); optional, target-specific and git dependencies are pinned by fixtures |

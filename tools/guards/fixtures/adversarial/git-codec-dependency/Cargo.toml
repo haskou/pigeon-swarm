@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-362): a codec library from a git source is still a codec library.
+# The rule reads the package name, not the registry, so a git checkout of `lodepng`, a
+# renamed git `image-webp` and a git `png` pinned by revision are all reported.
+# pigeon-image takes one from git too (positive control).
+[workspace]
+resolver = "3"
+members = [
+    "crates/image",
+    "crates/core",
+    "crates/node",
+    "crates/net",
+]

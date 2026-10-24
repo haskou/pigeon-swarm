@@ -569,6 +569,15 @@ fn the_allowed_sqlcipher_path_passes_and_is_walked() {
 }
 
 #[test]
+fn names_next_to_the_codec_patterns_are_not_codec_libraries() {
+    // PS-362: a pattern with `*` is a prefix, any other is the whole name
+    // (ADR 0017 section 4), in every dependency form.
+    let report = run("pass-codec-lookalikes", false);
+    let (_, text) = summary(&report);
+    assert!(report.violations.is_empty(), "{text}");
+}
+
+#[test]
 fn two_members_with_their_own_entries_on_one_gateway_both_pass() {
     let report = run("pass-two-members-one-gateway", false);
     let (_, text) = summary(&report);
@@ -726,6 +735,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-platform-test-support", "platform-test-support"),
     fails_with("bad-lint-suppression", "lint-suppression"),
     passes("pass-store-sqlcipher"),
+    passes("pass-codec-lookalikes"),
     passes("pass-two-members-one-gateway"),
     fails_with("bad-transitive-feature-table", "transitive-crypto"),
     fails_with("bad-transitive-feature-table-weak", "transitive-crypto"),

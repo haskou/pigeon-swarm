@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-362): an optional dependency is still a dependency. A feature can
+# switch it on in any build, so a codec library behind `optional = true` is reported like
+# a plain one, whether it is a plain name, a renamed package or a prefix pattern
+# (libwebp-sys2, mozjpeg-sys). pigeon-image holds its own optional codec (positive control).
+[workspace]
+resolver = "3"
+members = [
+    "crates/image",
+    "crates/core",
+    "crates/node",
+]

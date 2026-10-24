@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-362): a target-specific dependency is still a dependency. Only
+# pigeon-platform may carry `cfg` (spec §2.2), so the codec libraries sit in its target
+# tables, under a `cfg(...)` key, a plain target triple and a dev table, and only the codec
+# rule fires. pigeon-image holds its own (positive control, without a `cfg` key).
+[workspace]
+resolver = "3"
+members = [
+    "crates/image",
+    "crates/platform",
+]

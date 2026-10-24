@@ -1080,6 +1080,8 @@ the decision, which stays with the user.
 | Q6 | Sealing the only administrator of a network freezes its governance for good | Accept it; offer the handover first | Accept, with an acknowledgement on the sealing screen that names the freeze (2.8, S9) |
 | Q7 | Check a stranger's first message against the nodes for a seal before showing it (a fetch at receive time, the privacy cost the user rejected for first messages) | No; check at accept or reply, as CB1 already fetches | No; check at accept or reply through the CB1 `DeviceList` fetch |
 
+**User decision (2026-10-24).** The user accepted all seven recommendations: the seal ships in v1, whole (Q1); option 1, a closing state then deletion (Q2); a read-only archive kept by default with a delete choice and no key of the old account (Q3); each network's bridge policy is kept (Q4); the seal flow is F29 and joins the v1 success criterion, later-phase flows start at F30 (Q5); sealing the only administrator freezes the network, with the handover offered first and an acknowledgement that names the freeze (Q6); no check at receive time, the seal is checked at accept or reply (Q7). The status stays Proposed until the independent review (card PS-528); the implementation cards are PS-529 to PS-548.
+
 ## 11. Compliance with the card
 
 1. Record, absorbing rule, difference from the move, §1 wording: 2.1, 2.2, 2.3.

@@ -9,11 +9,20 @@
 //! - [`sign_prekey_batch`] signs a batch with the device key for one node
 //!   (its peer id is in the signed bytes, not in the request) and one
 //!   sequence number (rule 3).
-//! - [`VerifiedPrekeyBatch::verify`] is the node's check: structure, key
-//!   forms, the account and the writer (the active holder of the device id
-//!   in the node's `DeviceListJoin`), then the signature over the bytes
-//!   rebuilt with the node's own peer id. The sequence floor, the pool cap and
-//!   the duplicate ids are the node's (sections 2.6, 2.9) and come after.
+//! - The node's check is two calls with its own floor test between them (ADR
+//!   0014 section 2.5, "Order for a prekey batch", PS-330), so an unsigned
+//!   batch cannot make it decompress 100 curve points:
+//!   1. [`VerifiedPrekeyBatch::verify_signature`]: the structural rules the
+//!      signed bytes depend on, the account, the writer (the active holder of
+//!      the device id in the node's `DeviceListJoin`), then the signature over
+//!      the bytes rebuilt with the node's own peer id. It returns a
+//!      [`SignedPrekeyBatch`] with the sequence and the body digest, and
+//!      without the keys.
+//!   2. The node's sequence floor and byte-identical retry test (sections
+//!      2.6, 2.9; not in this crate).
+//!   3. [`SignedPrekeyBatch::check_key_forms`], only for a batch that will be
+//!      stored: it returns the [`VerifiedPrekeyBatch`], the only holder of
+//!      the keys. The pool cap and the duplicate ids come after.
 
 use libsignal_protocol::{KeyPair, PreKeyId, PreKeyRecord};
 use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
@@ -134,8 +143,23 @@ pub fn sign_prekey_batch(
     Ok(batch)
 }
 
-/// A batch whose structure, keys, account, writer and node-bound signature
-/// were checked. Public data.
+/// A batch whose structure, account, writer and node-bound signature were
+/// checked (step one of the node's check) but whose key forms were not. It
+/// holds the keys back: the only way to get them out is
+/// [`SignedPrekeyBatch::check_key_forms`], which the node calls last, for a
+/// batch that is going to be stored (ADR 0014 section 2.5, "Order for a
+/// prekey batch"). Public data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedPrekeyBatch {
+    device: RemoteDevice,
+    sequence: u64,
+    one_time_prekeys: Vec<OneTimePrekey>,
+    body_digest: [u8; 32],
+}
+
+/// A batch whose structure, account, writer, node-bound signature and key
+/// forms were all checked: the only form in which the keys of a received
+/// batch leave this module. Public data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedPrekeyBatch {
     device: RemoteDevice,
@@ -145,25 +169,32 @@ pub struct VerifiedPrekeyBatch {
 }
 
 impl VerifiedPrekeyBatch {
-    /// Verifies `batch` at the node whose peer id is `node_peer_id`, for the
-    /// active device `device` (from the node's `DeviceListJoin`), in the
-    /// order of the module documentation.
+    /// Step one of the node's check at the node whose peer id is
+    /// `node_peer_id`, for the active device `device` (from the node's
+    /// `DeviceListJoin`): the structural rules the signed bytes depend on,
+    /// the account, the writer, then the one `XEdDSA` signature over the
+    /// bytes rebuilt with the node's own peer id. No key form is checked
+    /// here: 100 point decompressions cost far more than the signature, and
+    /// anyone can send a batch (ADR 0014 section 2.5, PS-330).
+    ///
+    /// The node then compares the sequence and the body digest of the result
+    /// with its floor (a stale batch and a byte-identical retry end there)
+    /// and, for a batch to be stored, calls
+    /// [`SignedPrekeyBatch::check_key_forms`].
     ///
     /// # Errors
     ///
     /// [`DirectoryError::Encoding`] for a structural rule (including the node
-    /// peer id); [`DirectoryError::InvalidKey`] for a key that is not
-    /// canonical; [`DirectoryError::WrongAccount`] for another account;
+    /// peer id); [`DirectoryError::WrongAccount`] for another account;
     /// [`DirectoryError::DeviceNotActive`] for another device id;
     /// [`DirectoryError::InvalidSignature`] when the signature does not verify
     /// under `device`'s key over the bytes bound to this node.
-    pub fn verify(
+    pub fn verify_signature(
         batch: &PrekeyBatch,
         node_peer_id: &[u8],
         device: &RemoteDevice,
-    ) -> Result<Self, DirectoryError> {
+    ) -> Result<SignedPrekeyBatch, DirectoryError> {
         let message = batch.signed_message(node_peer_id)?;
-        check_key_forms(&batch.one_time_prekeys)?;
         if batch.account_id != *device.account_id().as_bytes() {
             return Err(DirectoryError::WrongAccount);
         }
@@ -176,7 +207,7 @@ impl VerifiedPrekeyBatch {
             .key()
             .verify(&message, &signature)
             .map_err(|_| DirectoryError::InvalidSignature)?;
-        Ok(Self {
+        Ok(SignedPrekeyBatch {
             device: *device,
             sequence: batch.sequence,
             one_time_prekeys: batch.one_time_prekeys.clone(),
@@ -212,6 +243,45 @@ impl VerifiedPrekeyBatch {
     #[must_use]
     pub const fn body_digest(&self) -> &[u8; 32] {
         &self.body_digest
+    }
+}
+
+impl SignedPrekeyBatch {
+    /// The device that published the batch.
+    #[must_use]
+    pub const fn device(&self) -> &RemoteDevice {
+        &self.device
+    }
+
+    /// The batch's sequence number, to compare with the node's floor.
+    #[must_use]
+    pub const fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
+    /// The digest of the received body, for the byte-identical retry test
+    /// (see [`VerifiedPrekeyBatch::body_digest`]).
+    #[must_use]
+    pub const fn body_digest(&self) -> &[u8; 32] {
+        &self.body_digest
+    }
+
+    /// Step two, last: every key in canonical form (type byte and curve
+    /// point, ADR 0001 section 2.9). The node calls it only for a batch that
+    /// passed the floor and retry test and is going to be stored.
+    ///
+    /// # Errors
+    ///
+    /// [`DirectoryError::InvalidKey`] for the first key that is not
+    /// canonical; the whole batch is refused.
+    pub fn check_key_forms(self) -> Result<VerifiedPrekeyBatch, DirectoryError> {
+        check_key_forms(&self.one_time_prekeys)?;
+        Ok(VerifiedPrekeyBatch {
+            device: self.device,
+            sequence: self.sequence,
+            one_time_prekeys: self.one_time_prekeys,
+            body_digest: self.body_digest,
+        })
     }
 }
 

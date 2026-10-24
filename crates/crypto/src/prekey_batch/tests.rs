@@ -56,6 +56,15 @@ impl Fixture {
     }
 }
 
+/// Both steps in the node's order, with nothing between them.
+fn verify_all(
+    batch: &PrekeyBatch,
+    node: &[u8],
+    device: &RemoteDevice,
+) -> Result<VerifiedPrekeyBatch, DirectoryError> {
+    VerifiedPrekeyBatch::verify_signature(batch, node, device)?.check_key_forms()
+}
+
 // Generation (rule 4).
 
 #[test]
@@ -118,7 +127,7 @@ fn a_signed_batch_verifies_at_its_node_and_survives_its_encoding() {
     let fixture = Fixture::new();
     let batch = fixture.batch(5, 10);
     let decoded = PrekeyBatch::decode(&batch.encode().expect("encodes")).expect("decodes");
-    let verified = VerifiedPrekeyBatch::verify(&decoded, NODE, &fixture.active()).expect("ok");
+    let verified = verify_all(&decoded, NODE, &fixture.active()).expect("ok");
     assert_eq!(verified.sequence(), 5);
     assert_eq!(
         verified.one_time_prekeys(),
@@ -131,7 +140,7 @@ fn a_signed_batch_verifies_at_its_node_and_survives_its_encoding() {
 fn a_batch_of_zero_keys_is_a_valid_status_query() {
     let fixture = Fixture::new();
     let batch = fixture.batch(1, 0);
-    let verified = VerifiedPrekeyBatch::verify(&batch, NODE, &fixture.active()).expect("ok");
+    let verified = verify_all(&batch, NODE, &fixture.active()).expect("ok");
     assert_eq!(verified.one_time_prekeys(), []);
 }
 
@@ -139,7 +148,7 @@ fn a_batch_of_zero_keys_is_a_valid_status_query() {
 fn a_batch_replayed_to_another_node_is_refused() {
     let fixture = Fixture::new();
     assert_eq!(
-        VerifiedPrekeyBatch::verify(&fixture.batch(1, 2), OTHER_NODE, &fixture.active()).err(),
+        verify_all(&fixture.batch(1, 2), OTHER_NODE, &fixture.active()).err(),
         Some(DirectoryError::InvalidSignature)
     );
 }
@@ -157,7 +166,7 @@ fn a_batch_signed_by_a_key_that_is_not_the_active_holder_is_refused() {
         .expect("id reused");
     let active = fixture.alice.active_device(&devices, 1);
     assert_eq!(
-        VerifiedPrekeyBatch::verify(&fixture.batch(1, 2), NODE, &active).err(),
+        verify_all(&fixture.batch(1, 2), NODE, &active).err(),
         Some(DirectoryError::InvalidSignature)
     );
 }
@@ -168,13 +177,12 @@ fn a_batch_for_another_device_or_account_is_refused() {
     let mut other_device = fixture.batch(1, 1);
     other_device.device_id = 2;
     assert_eq!(
-        VerifiedPrekeyBatch::verify(&fixture.re_signed(other_device), NODE, &fixture.active())
-            .err(),
+        verify_all(&fixture.re_signed(other_device), NODE, &fixture.active()).err(),
         Some(DirectoryError::DeviceNotActive)
     );
     let bobs_device = TestAccount::of(SEED_V2).active_device(&fixture.devices, 1);
     assert_eq!(
-        VerifiedPrekeyBatch::verify(&fixture.batch(1, 1), NODE, &bobs_device).err(),
+        verify_all(&fixture.batch(1, 1), NODE, &bobs_device).err(),
         Some(DirectoryError::WrongAccount)
     );
 }
@@ -198,7 +206,7 @@ fn every_signed_field_is_covered_by_the_signature() {
         let mut batch = fixture.batch(1, 2);
         change(&mut batch);
         assert_eq!(
-            VerifiedPrekeyBatch::verify(&batch, NODE, &fixture.active()).err(),
+            verify_all(&batch, NODE, &fixture.active()).err(),
             Some(DirectoryError::InvalidSignature),
             "{name}"
         );
@@ -213,7 +221,7 @@ fn a_swapped_key_is_refused() {
     let (other, _) = generate_one_time_prekeys(1, &|_| false).expect("generated");
     batch.one_time_prekeys[1].public_key = other[0].public_key;
     assert_eq!(
-        VerifiedPrekeyBatch::verify(&batch, NODE, &fixture.active()).err(),
+        verify_all(&batch, NODE, &fixture.active()).err(),
         Some(DirectoryError::InvalidSignature)
     );
 }
@@ -224,7 +232,7 @@ fn a_signature_with_the_group_order_added_is_refused() {
     let mut batch = fixture.batch(1, 1);
     batch.signature = with_group_order_added(&batch.signature);
     assert_eq!(
-        VerifiedPrekeyBatch::verify(&batch, NODE, &fixture.active()).err(),
+        verify_all(&batch, NODE, &fixture.active()).err(),
         Some(DirectoryError::InvalidSignature)
     );
 }
@@ -236,7 +244,7 @@ fn a_one_time_key_that_is_not_canonical_is_refused_by_the_signer_and_the_verifie
     batch.one_time_prekeys[0].public_key[32] |= 0x80;
     let batch = fixture.re_signed(batch);
     assert_eq!(
-        VerifiedPrekeyBatch::verify(&batch, NODE, &fixture.active()).err(),
+        verify_all(&batch, NODE, &fixture.active()).err(),
         Some(DirectoryError::InvalidKey)
     );
     let account_id = *fixture.alice.keys().account_id();
@@ -273,7 +281,7 @@ fn an_empty_node_peer_id_is_refused_on_both_sides() {
         ))
     ));
     assert!(matches!(
-        VerifiedPrekeyBatch::verify(&fixture.batch(1, 1), b"", &fixture.active()),
+        verify_all(&fixture.batch(1, 1), b"", &fixture.active()),
         Err(DirectoryError::Encoding(
             DirectoryEncodingError::FieldLength { .. }
         ))
@@ -286,11 +294,99 @@ fn the_body_digest_is_the_sha256_of_the_received_bytes() {
     let batch = fixture.batch(1, 3);
     let body = batch.encode().expect("encodes");
     let decoded = PrekeyBatch::decode(&body).expect("decodes");
-    let verified = VerifiedPrekeyBatch::verify(&decoded, NODE, &fixture.active()).expect("ok");
+    let verified = verify_all(&decoded, NODE, &fixture.active()).expect("ok");
     let expected: [u8; 32] = Sha256::digest(&body).into();
     assert_eq!(verified.body_digest(), &expected);
     // A signature is randomized: the same keys signed again are another body.
     let again = fixture.re_signed(batch);
-    let other = VerifiedPrekeyBatch::verify(&again, NODE, &fixture.active()).expect("ok");
+    let other = verify_all(&again, NODE, &fixture.active()).expect("ok");
     assert_ne!(other.body_digest(), verified.body_digest());
+}
+
+// The order of the checks (ADR 0014 section 2.5, "Order for a prekey batch").
+
+/// A batch with a key whose curve point is not canonical, signed over those
+/// bytes, so the signature is good and only the key form is wrong.
+fn batch_with_a_bad_key(fixture: &Fixture) -> PrekeyBatch {
+    let mut batch = fixture.batch(1, 2);
+    batch.one_time_prekeys[1].public_key[32] |= 0x80;
+    fixture.re_signed(batch)
+}
+
+#[test]
+fn a_bad_key_and_a_bad_signature_give_the_signature_error() {
+    let fixture = Fixture::new();
+    let mut batch = batch_with_a_bad_key(&fixture);
+    batch.signature[0] ^= 1;
+    assert_eq!(
+        verify_all(&batch, NODE, &fixture.active()).err(),
+        Some(DirectoryError::InvalidSignature)
+    );
+}
+
+#[test]
+fn a_bad_key_and_a_good_signature_give_the_key_error() {
+    let fixture = Fixture::new();
+    let batch = batch_with_a_bad_key(&fixture);
+    assert_eq!(
+        verify_all(&batch, NODE, &fixture.active()).err(),
+        Some(DirectoryError::InvalidKey)
+    );
+}
+
+#[test]
+fn a_bad_key_and_another_device_give_device_not_active() {
+    let fixture = Fixture::new();
+    let mut batch = batch_with_a_bad_key(&fixture);
+    batch.device_id = 2;
+    assert_eq!(
+        verify_all(&fixture.re_signed(batch), NODE, &fixture.active()).err(),
+        Some(DirectoryError::DeviceNotActive)
+    );
+}
+
+#[test]
+fn a_bad_key_and_another_account_give_wrong_account() {
+    let fixture = Fixture::new();
+    let batch = batch_with_a_bad_key(&fixture);
+    let bobs_device = TestAccount::of(SEED_V2).active_device(&fixture.devices, 1);
+    assert_eq!(
+        verify_all(&batch, NODE, &bobs_device).err(),
+        Some(DirectoryError::WrongAccount)
+    );
+}
+
+#[test]
+fn the_signature_step_alone_answers_for_a_bad_key_without_checking_it() {
+    // A node that stops here (a stale batch or a byte-identical retry) gets
+    // the sequence and the digest and never pays for a key form: step one
+    // succeeds on a batch that step two refuses.
+    let fixture = Fixture::new();
+    let batch = batch_with_a_bad_key(&fixture);
+    let signed = VerifiedPrekeyBatch::verify_signature(&batch, NODE, &fixture.active())
+        .expect("the signature is good and no key form is checked");
+    assert_eq!(signed.sequence(), 1);
+    let expected: [u8; 32] = Sha256::digest(batch.encode().expect("encodes")).into();
+    assert_eq!(signed.body_digest(), &expected);
+    assert_eq!(signed.device(), &fixture.active());
+    assert_eq!(
+        signed.check_key_forms().err(),
+        Some(DirectoryError::InvalidKey)
+    );
+}
+
+#[test]
+fn the_key_step_returns_the_batch_unchanged_for_good_keys() {
+    let fixture = Fixture::new();
+    let batch = fixture.batch(7, 3);
+    let signed =
+        VerifiedPrekeyBatch::verify_signature(&batch, NODE, &fixture.active()).expect("signature");
+    let digest = *signed.body_digest();
+    let verified = signed.check_key_forms().expect("keys");
+    assert_eq!(verified.sequence(), 7);
+    assert_eq!(verified.body_digest(), &digest);
+    assert_eq!(
+        verified.one_time_prekeys(),
+        batch.one_time_prekeys.as_slice()
+    );
 }

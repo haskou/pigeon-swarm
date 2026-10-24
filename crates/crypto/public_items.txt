@@ -44,6 +44,9 @@ const fn kdf::UnlockBudget::get(self)->Duration
 const fn local_protection::UpgradeGate::new()->Self
 const fn local_protection::WrappedRootKey::factor_kind_id(&self)->u8
 const fn local_protection::database_key::WrappedDatabaseKey::to_bytes(&self)->[u8;Self::LEN]
+const fn prekey_batch::SignedPrekeyBatch::body_digest(&self)->&[u8;32]
+const fn prekey_batch::SignedPrekeyBatch::device(&self)->&RemoteDevice
+const fn prekey_batch::SignedPrekeyBatch::sequence(&self)->u64
 const fn prekey_batch::VerifiedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::VerifiedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::VerifiedPrekeyBatch::sequence(&self)->u64
@@ -92,6 +95,7 @@ derive Clone for kdf::UnlockBudget
 derive Clone for local_protection::PasswordRule
 derive Clone for local_protection::WrappedRootKey
 derive Clone for local_protection::database_key::WrappedDatabaseKey
+derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
 derive Copy for account::AccountId
@@ -145,6 +149,7 @@ derive Debug for kdf::RamPolicy
 derive Debug for kdf::UnlockBudget
 derive Debug for local_protection::PasswordRule
 derive Debug for local_protection::UpgradeGate
+derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Default for identity_records::device_list::DeviceSet
 derive Default for identity_records::profile::ProfileContent
@@ -183,6 +188,7 @@ derive Eq for kdf::UnlockBudget
 derive Eq for local_protection::PasswordRule
 derive Eq for local_protection::WrappedRootKey
 derive Eq for local_protection::database_key::WrappedDatabaseKey
+derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Error for error::AlreadyDisplayed
 derive Error for error::ConfirmError
@@ -233,6 +239,7 @@ derive PartialEq for kdf::UnlockBudget
 derive PartialEq for local_protection::PasswordRule
 derive PartialEq for local_protection::WrappedRootKey
 derive PartialEq for local_protection::database_key::WrappedDatabaseKey
+derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialOrd for device::DeviceId
 enum error::ConfirmError
@@ -332,8 +339,9 @@ fn local_protection::strengthen_now(current:&WrappedRootKey,password:&Password,e
 fn local_protection::unlock_password_only(wrapped:&WrappedRootKey,password:&Password,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
 fn password::Password::for_set(typed:&str)->Result<Self,PasswordError>
 fn password::Password::for_unlock(typed:&str)->Result<Self,PasswordError>
+fn prekey_batch::SignedPrekeyBatch::check_key_forms(self)->Result<VerifiedPrekeyBatch,DirectoryError>
 fn prekey_batch::VerifiedPrekeyBatch::one_time_prekeys(&self)->&[OneTimePrekey]
-fn prekey_batch::VerifiedPrekeyBatch::verify(batch:&PrekeyBatch,node_peer_id:&[u8],device:&RemoteDevice)->Result<Self,DirectoryError>
+fn prekey_batch::VerifiedPrekeyBatch::verify_signature(batch:&PrekeyBatch,node_peer_id:&[u8],device:&RemoteDevice)->Result<SignedPrekeyBatch,DirectoryError>
 fn prekey_batch::generate_one_time_prekeys(count:usize,is_used:&dyn Fn(u32)->bool)->Result<(Vec<OneTimePrekey>,PrivateOneTimePrekeys),DirectoryError>
 fn prekey_batch::sign_prekey_batch(device_key:&DeviceAuthKey,node_peer_id:&[u8],content:PrekeyBatchContent<'_>)->Result<PrekeyBatch,DirectoryError>
 fn prekeys::PrivatePrekeys::add_one_time_prekeys(&mut self,one_time:PrivateOneTimePrekeys)
@@ -425,6 +433,7 @@ struct local_protection::database_key::WrappedDatabaseKey
 struct local_protection::hedge_key::HedgeKey
 struct password::Password
 struct prekey_batch::PrekeyBatchContent
+struct prekey_batch::SignedPrekeyBatch
 struct prekey_batch::VerifiedPrekeyBatch
 struct prekeys::PrivateOneTimePrekeys
 struct prekeys::PrivatePrekeys

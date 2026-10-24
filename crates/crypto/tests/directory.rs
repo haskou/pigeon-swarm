@@ -129,7 +129,10 @@ fn node_accepts(bob: &Account, published: &Published) -> Vec<OneTimePrekey> {
     let bundle = DeviceBundle::decode(&published.bundle.encode().expect("encodes")).expect("ok");
     VerifiedDeviceBundle::verify(&bundle, &bob.keys(), &writer).expect("bundle verifies");
     let batch = PrekeyBatch::decode(&published.batch.encode().expect("encodes")).expect("ok");
-    let verified = VerifiedPrekeyBatch::verify(&batch, NODE_PEER_ID, &writer).expect("batch");
+    let verified = VerifiedPrekeyBatch::verify_signature(&batch, NODE_PEER_ID, &writer)
+        .expect("batch signature")
+        .check_key_forms()
+        .expect("batch keys");
     verified.one_time_prekeys().to_vec()
 }
 

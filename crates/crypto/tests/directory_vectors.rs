@@ -101,13 +101,15 @@ fn the_frozen_batch_verifies_at_its_node_only() {
     let device = frozen_device(&keys);
     let batch = PrekeyBatch::decode(&value("prekey_batch.encoded")).expect("decodes");
     let node = value("node_peer_id");
-    let verified = VerifiedPrekeyBatch::verify(&batch, &node, &device).expect("verifies");
+    let signed = VerifiedPrekeyBatch::verify_signature(&batch, &node, &device).expect("verifies");
+    assert_eq!(signed.sequence(), 1);
+    let verified = signed.check_key_forms().expect("key forms");
     assert_eq!(verified.sequence(), 1);
     assert_eq!(verified.one_time_prekeys().len(), 3);
     let mut other_node = node.clone();
     other_node[node.len() - 1] ^= 1;
     assert_eq!(
-        VerifiedPrekeyBatch::verify(&batch, &other_node, &device).err(),
+        VerifiedPrekeyBatch::verify_signature(&batch, &other_node, &device).err(),
         Some(DirectoryError::InvalidSignature)
     );
 }

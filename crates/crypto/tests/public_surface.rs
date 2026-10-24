@@ -54,7 +54,8 @@ use pigeon_crypto::local_protection::{
 };
 use pigeon_crypto::password::Password;
 use pigeon_crypto::prekey_batch::{
-    PrekeyBatchContent, VerifiedPrekeyBatch, generate_one_time_prekeys, sign_prekey_batch,
+    PrekeyBatchContent, SignedPrekeyBatch, VerifiedPrekeyBatch, generate_one_time_prekeys,
+    sign_prekey_batch,
 };
 use pigeon_crypto::prekeys::{
     PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle, generate_prekeys, generate_static_prekeys,
@@ -371,8 +372,13 @@ fn every_directory_function_has_the_documented_signature() {
         &[u8],
         PrekeyBatchContent<'_>,
     ) -> Result<PrekeyBatch, DirectoryError> = sign_prekey_batch;
-    let _: fn(&PrekeyBatch, &[u8], &RemoteDevice) -> Result<VerifiedPrekeyBatch, DirectoryError> =
-        VerifiedPrekeyBatch::verify;
+    let _: fn(&PrekeyBatch, &[u8], &RemoteDevice) -> Result<SignedPrekeyBatch, DirectoryError> =
+        VerifiedPrekeyBatch::verify_signature;
+    let _: for<'a> fn(&'a SignedPrekeyBatch) -> &'a RemoteDevice = SignedPrekeyBatch::device;
+    let _: fn(&SignedPrekeyBatch) -> u64 = SignedPrekeyBatch::sequence;
+    let _: for<'a> fn(&'a SignedPrekeyBatch) -> &'a [u8; 32] = SignedPrekeyBatch::body_digest;
+    let _: fn(SignedPrekeyBatch) -> Result<VerifiedPrekeyBatch, DirectoryError> =
+        SignedPrekeyBatch::check_key_forms;
     let _: for<'a> fn(&'a VerifiedPrekeyBatch) -> &'a RemoteDevice = VerifiedPrekeyBatch::device;
     let _: fn(&VerifiedPrekeyBatch) -> u64 = VerifiedPrekeyBatch::sequence;
     let _: for<'a> fn(&'a VerifiedPrekeyBatch) -> &'a [OneTimePrekey] =

@@ -328,7 +328,10 @@ id) limited an account to 127 device ids for its whole life. Now:
    6. **What the user sees.** The safety number does not change (the identity key is the same), so sending is not
       blocked and no verification warning appears. In the conversations with that contact, one system notice says that
       one of their devices was removed and that its messages are no longer accepted. The notice is the same whether
-      the revocation came in a newer list or was learned from a stale one. The wording belongs to the UX card.
+      the revocation came in a newer list or was learned from a stale one. The wording belongs to the UX card. The
+      refusal of a revoked key (points 5 and 8) applies to sessions and messages **labelled with that key**; it does not
+      apply to a stale first message under an id that a new device now holds, which is labelled with the new holder's key
+      (decision PS-441 below).
    7. **Cost.** No signature work when nothing is new. A list with a new tombstone costs at most one dual
       verification, once; after it is learned, every replay is nothing new. A forged tombstone costs one `XEdDSA`
       verification, as a forged newer list does. Residual (LOW, as on the node): a node or relay that holds a genuine
@@ -405,6 +408,60 @@ follow-up card outside PS-020's paths. Tests (`crates/crypto/src/session/tests.r
 
 Rejected: S1 (bind each session to the device key and archive it when the list changes), which works only if every
 client remembers to check before every send; and no reuse, which brings back the 127-id lifetime limit.
+
+**A first message is attributed to the current holder of its device id (decision, PS-441, technical director; for review by
+security-lead).** The question: after a revocation, a first message that the account identity key authenticates and that
+names a device id (the `Envelope` carries the sender identity and the device id, never the device key) may come from the
+revoked holder of an id that a new device now holds. What the code does (`Inbox::open_from_device` in
+`crates/core/src/inbox.rs`, `Session::accept_from_device` in `crates/crypto/src/session/`): the receiver is given the
+`RemoteDevice` of the **current** holder of the claimed id; the device key only labels the receiver's session slot and is
+not on the wire, so a first blob sealed by the old holder opens, returns `Ok` (not `SenderMismatch`) and is attributed to
+the new holder. Test `a_first_blob_under_the_old_device_key_is_attributed_to_the_current_holder_of_the_device_id`
+(`crates/core/tests/device_bound.rs`, PS-440) pins it.
+
+**Decision: acceptable in v1; no envelope change, no fix card.** Reasons:
+
+1. **The authentication is by account, and it is the same in both cases.** Every device of an account shares the identity
+   key (spec section 3.1), and no message is signed by a device key (point 5 of the device-list rules above). The blob is
+   cryptographically from the account whichever device sent it; the device id in the envelope is a claim that selects a
+   session slot, never proof of which device wrote.
+2. **Binding the device key would stop only the case that is already out of scope.** A device that holds the identity key
+   can write any device key into an envelope, so the binding stops no attacker. A revoked device that holds the seed can
+   also re-authorize itself (ADR 0014 section 2.4, "What authorization does not give": revocation protects against
+   lost devices that stay locked, not against a thief who has the seed). A locked device sends nothing. What remains is the honest revoked
+   device that has not yet learned its revocation (for example, revoked from another device while it was offline): its
+   message is the account's own and is shown as the contact's.
+3. **The id was reused, so the old holder is not refused by the rule of point 5.** With an id that nobody holds,
+   `accept_from_device` has no `RemoteDevice` to be given and the first message is refused. Only after the id is reused
+   does a stale device pass, and then it is indistinguishable from the new holder by design (that is what S2 trades for
+   reusable ids: the address, not the id, names the holder). A modified revoked device that holds the identity key can
+   claim **any** active id of the account, not only a reused one; this widens the exposure of the reply path below (so
+   the provenance rule matters for every id), but it is not a new attacker: it is the seed holder of reason 2.
+4. **What a client attributes.** The safety number, the conversation, the author line and read state are per account
+   (point 6, spec section 3.6); no screen of v1 shows the sending device of a message. The sending device id is used
+   only for the session slot and the refusal of point 5. Delivery receipts and read state are per account and are not
+   proof of which device sent them: the device id on a receipt is the same unauthenticated claim. A client must therefore
+   never use the device id of a received message as an authorization (a permission, a membership, a handle claim): those
+   rest on the account or on signed records.
+
+**Consequence the later cards must keep (the reply path; provenance rule, security-lead finding on PS-441).** The session
+that a stale first message creates sits in the slot of the new holder, but it was started by the stale device. A client
+that sent on it would reach the stale device, not the new holder. A check of the session's key label cannot tell the two
+apart: the label is supplied by the caller and always equals the active holder. So the rule is about where the session
+came from, not what it is labelled:
+
+- A session is used to **send** to a device only if this client started it, from that device's verified `RemoteDevice`
+  bundle (`Session::initiate_to_device_with_registration_id`).
+- A session created by an inbound first message (`Session::accept_from_device`) may decrypt and never sends. The first
+  send to that device after an inbound first message starts a new session from the bundle.
+- The provenance (started here from a verified bundle, or created by an inbound message) is stored with the session,
+  in the same SQLCipher record, so it survives a restart; a session without the flag counts as inbound-created.
+
+The rule is a requirement on the sending and fan-out cards (F07; PS-438 carries it in its criteria), not on the envelope.
+If the review prefers a wire-level binding instead, the fix is: the sender puts its 33-byte device key in the envelope and
+the receiver refuses a mismatch with the active holder (the test above then flips to `SenderMismatch`); it would stop
+only the honest stale device of reason 2, and a device that holds the identity key could still write any key, so it is
+not taken now.
 
 **The device bundle record is not signed by the identity key** (PS-020 criterion 5). The bundle a device publishes in
 the swarms (spec §3.2: `device_id`, `registration_id`, signed prekey, Kyber prekey, one-time prekeys) gets no Pigeon
@@ -483,3 +540,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-23 | PS-020 (decision B, user) | Final image values: banner thumbnail 768x256 and 24 KiB (changed from 600x200 and 20 KiB), the others as proposed; no value pending |
 | 2026-10-23 | PS-020 (rework SL-R-PS020) | Contacts join device lists and never replace them (2.6 point 4); `MAX_DEVICE_ENTRIES` enforced, with revocations still publishable at the cap (point 5); non-canonical `XEdDSA` scalars `s >= L` refused; S2 confirmed by security-lead |
 | 2026-10-24 | PS-323 (decision, security-lead) | **Contacts learn the tombstones of a stale `DeviceList`** (2.6 point 6; the client side of ADR 0014 §2.4, amendments PS-318 and PS-343). `verify` refused a list at or below the held version before any signature, so a contact that held v6 lost the revocation of a verified v4 and kept K active. Every received list at or below the held version now goes through the node's stale step (same code, no signature when nothing is new, tombstones only); a reviving list is still joined, not refused; the cap fallback keeps unknown-key tombstones it has room for (finding LOW); sessions of a newly revoked key are deleted and its messages refused; the version rule of 2.6 names the exception. Code and tests: crypto-engineer follow-up card; core tests in the F07 card |
+| 2026-10-24 | PS-441 (decision, technical director; reworked after security-lead) | **Responder attribution by device id** (2.6, S2): a first message authenticated by the account identity key and addressed by device id is attributed to the current holder of that id, also when sealed by a revoked earlier holder. Acceptable in v1: authentication is by account, all devices share the identity key, binding the device key would stop only the honest stale device, and no v1 screen attributes a message or a receipt to a device. The refusal of a revoked key covers sessions labelled with that key, not this case (point 6). Requirement for the sending and fan-out cards: a **provenance rule**, not a key check: a session sends to a device only if this client started it from that device's verified bundle; an inbound-created session may decrypt and never sends; the provenance is persisted with the session. No fix card. |

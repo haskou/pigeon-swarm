@@ -101,6 +101,29 @@ Options (environment variables):
   `bash tools/dev/scratch-mount-selftest.sh` (docker-free; add
   `SCRATCH_SELFTEST_DOCKER=1` for one real run proving write is refused).
 
+- **Free-disk guard.** The Docker VM has one disk (about 80 GiB) shared by the
+  target volumes, the cargo volumes, images and the build cache. When it fills
+  up, a build dies in the middle with `No space left on device` or
+  `tar: No space left on device`. Before any command that has `cargo` or `just`
+  in it (`./dev cargo test`, `./dev just ci`, `./dev env X=1 cargo ...`,
+  `./dev sh -c "cargo ..."`), `./dev` runs `df -Pk` on the filesystem that holds
+  the target volume (one throwaway container from the dev image, no pull, the
+  volume mounted read-only, about 0.3 s) and stops with exit 1 when less than
+  **`DEV_MIN_FREE_GB` GiB** (default **10**) are free. Other commands are not
+  checked. 10 GiB is one cold workspace build (3 to 6 GiB in the target volume,
+  plus linker temporaries) with room for a second build that is already
+  running. The message shows the free figure and what to do: list the target
+  volumes (`docker volume ls -q --filter name=pigeon-target`), list the Done
+  cards (`./kw list --status done`), and remove only the volumes of your own
+  finished cards (`docker volume rm pigeon-target-<card>`). Never use
+  `./dev @clean --all` or `docker system prune` on the shared daemon.
+  `DEV_MIN_FREE_GB=<n>` changes the threshold for one run; `0` switches the
+  check off. A value that is not a whole number, or `df` output that cannot be
+  parsed, or a Docker that cannot run the probe, also stops the command with a
+  message (a broken check never passes silently). Code: `tools/dev/disk-guard.sh`.
+  Self-test with a planted-bug control (fake `df` output, docker-free):
+  `bash tools/dev/disk-guard-selftest.sh`.
+
 ## CI recipes
 
 `./dev just ci` runs every stage and prints one PASS/FAIL line each. Run a

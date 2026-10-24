@@ -68,6 +68,7 @@ env:   CARGO_BUILD_JOBS=4         parallel rustc jobs (default 4; Docker VM RAM 
                                   debuginfo level (default line-tables-only; saves RAM)
        DEV_PLATFORM=linux/amd64   force a platform (default: host native)
        DEV_WASM=1|0               force or forbid the Node+Chromium image (default: used for 'just ci' and 'just wasm')
+       DEV_MIN_FREE_GB=10         refuse cargo/just below this much free Docker disk (0 = off)
        DEV_SCRATCH=<host dir>     mount that dir read-only at /scratch (outside the repo)
        DEV_DOCKER_ARGS="..."      extra 'docker run' args (e.g. -p 8080:8080)
        DEV_VOL_TARGET / DEV_VOL_REGISTRY / DEV_VOL_GIT   volume names (see docs/dev.md)
@@ -111,6 +112,14 @@ if [ -n "${DEV_SCRATCH+set}" ]; then
 fi
 
 ensure_image
+
+# --- refuse cargo/just when the Docker VM disk is nearly full (PS-395) ------
+# shellcheck source=tools/dev/disk-guard.sh
+. "$CTX/disk-guard.sh"
+if disk_guard_wanted "$@"; then
+  # shellcheck disable=SC2086 # PLATFORM flag is intentionally two words
+  disk_guard_run "$IMAGE" "$VOL_TARGET" ${PLATFORM:+--platform "$PLATFORM"} || exit 1
+fi
 
 # --- Node and Chromium for `just ci` / `just wasm` (PS-068) -----------------
 # The wasm test stage needs them; the main image does not carry them. Those two

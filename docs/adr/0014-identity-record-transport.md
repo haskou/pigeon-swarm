@@ -408,6 +408,32 @@ binding of ADR 0011 §2.1 is in the bytes: `account_id`, `device_id`, `version`,
 The node also deletes the bundle and the pool of a key as soon as an accepted `DeviceList` makes that key no longer
 the active holder of its id, and never serves a bundle whose `device_auth_public_key` is not the active one.
 
+**The purge deletes the bytes and the keys, never the floors (amendment PS-369).** A key can stop being the active
+holder and become it again without a revocation: it is standby while a concurrent key with a larger byte order holds
+the id, and active again when that key is revoked (ADR 0011 §2.6 point 4). If the purge also deleted the floors, one
+older public bundle of that key, signed by it and still valid, could be replayed to the node after the purge and be
+accepted, because nothing is left to refuse it; so could an old batch, if its bytes were ever seen by anyone but the
+node. What the replay gives: the node serves a signed prekey and a Kyber prekey that the device has rotated out, so a
+first message to it is **undeliverable** if the device already wiped the private keys, and has **less forward secrecy
+than the current bundle** if the device still holds them (the exposure window the rotation of PS-163 bounds, chosen
+by whoever replays, not by the device); a replayed batch hands out a one-time prekey that was already served, so two
+senders share one and the second first message fails (2.6 rule 1). It is not a confidentiality break (the keys are the
+device's own and signed by it), it cannot be repeated once the device publishes above the replayed version, and it
+needs a standby period of that key, which only a signed `DeviceList` of the owner creates. Why it is still closed:
+spec §4.5 says "a floor lives as long as the account on the node", 2.10 says that a floor dropped with its record is a
+rollback hole, and the price is one small row. So the purge deletes the bundle bytes and the pool keys and **keeps one
+floor row per (account, device authentication key)**: the highest accepted bundle `version` and the highest accepted
+batch `sequence`, nothing else (no bytes, no digest). Rules: (a) the floor belongs to the **key**, not to the id, so a
+new holder of a reused id starts at its own floor and the old holder's floor refuses only the old holder; (b) after a
+purge a write at or **below** the kept floor is `STALE`, an equal one included, because there are no stored bytes to
+compare with (the "byte-identical" idempotence of 2.9 needs a stored body); a device that comes back learns `current`
+after its signature verified (2.5 step 5) and continues above it; (c) the rows are bounded by the entries of the
+account's join, so by 1 024, and only a signed `DeviceList` adds an entry; at about 80 bytes per row the worst case is
+under 100 KiB per account, inside the 1 MiB of spec §4.5; (d) they go with the account (removal, 2.10) and with
+nothing else; a revoked key's row is kept too (simpler than a rule on the reason, and bounded the same). Open
+mismatch: the landed node (`crates/node/src/records/bundle/purge.rs`, `prekeys/pool.rs`) deletes the floors, so this
+amendment needs a node card (5, F7).
+
 **One-time prekeys** are unsigned (ADR 0011 §2.6 point 3) and have a different job: each must be handed out **at most
 once, to one sender**. Five rules follow.
 
@@ -540,8 +566,14 @@ subject that only goes up.**
 | Subject | Floor | A new write is accepted when |
 |---|---|---|
 | `IdentityDoc`, `DeviceList`, `Profile` of an account | the highest accepted `version` of that kind | `version` is above the floor, or equal to it with byte-identical content (idempotent: success, nothing changes). `u64::MAX` has no successor. An equal version with different bytes is `STALE`. |
-| Device bundle | the highest accepted `DeviceBundle.version` of that (account, device id) | as above |
-| One-time prekey batches | the highest accepted `sequence` of that (account, device id) **on this node** | strictly above, or equal with a byte-identical body (2.6 rule 3) |
+| Device bundle | the highest accepted `DeviceBundle.version` of that (account, device id, device authentication key) | as above |
+| One-time prekey batches | the highest accepted `sequence` of that (account, device id, device authentication key) **on this node** | strictly above, or equal with a byte-identical body (2.6 rule 3) |
+
+**A key carries one device id in the join** (ADR 0011 §2.6 point 3: the entries of one key join to one device id), so a floor
+for (account, device id, key) and a floor for (account, key) are the same row; 2.6 and 2.10 write it (account, key).
+
+**The floors of a key survive its purge (amendment PS-369, 2.6).** After the bundle and the pool of a key were deleted,
+the floor row is all that is left: a bundle version or a batch sequence at or below it is `STALE`, an equal one too.
 
 - **A stale `DeviceList` still teaches its revocations** (2.4, "Revocations that arrive below the floor", amendment
   PS-318): it is refused as a record and the floor does not move, but its verified tombstones join the node's view.
@@ -573,8 +605,9 @@ subject that only goes up.**
 |---|---|---|
 | The latest accepted `IdentityDoc`, `DeviceList`, `Profile` of an account | the received bytes, unchanged | the node's owner removes the account or the network ends it; **no time-based expiry** (spec §4.5 states it for mailboxes; these records have no lifetime in §3.1). Nothing is deleted to make room: a new account that enters through this node is refused at `max_identities` (replicated and bridged accounts: O6) |
 | The floors of each kind, and the join of the accepted `DeviceList`s (2.4) | numbers and a set of up to 1 024 entries, derived (tombstones learned from stale lists included, 2.4) | as long as the account is kept (a floor that is dropped with the record is a rollback hole) |
-| The latest `DeviceBundle` of each device id | the received bytes and the writer key | until an accepted `DeviceList` makes the writer key not the active one for that id (immediate purge), or the account is removed |
-| The one-time prekey pool of each device id | id and key of each unserved key, in arrival order; the sequence floor; **the SHA-256 digest of the last accepted batch request body** (a local comparison value, never sent, so it needs no domain), which is what makes the byte-identical retry of 2.6 rule 3 answerable after the keys were served | until the key is handed out (deleted in the same transaction), or the writer key stops being active (purge) |
+| The latest `DeviceBundle` of each device id | the received bytes and the writer key | until an accepted `DeviceList` makes the writer key not the active one for that id (immediate purge; the floor stays, next row), or the account is removed |
+| The one-time prekey pool of each device id | id and key of each unserved key, in arrival order; the sequence floor; **the SHA-256 digest of the last accepted batch request body** (a local comparison value, never sent, so it needs no domain), which is what makes the byte-identical retry of 2.6 rule 3 answerable after the keys were served | until the key is handed out (deleted in the same transaction), or the writer key stops being active (purge; the sequence floor stays, next row) |
+| The floor row of each device authentication key that ever wrote a bundle or a batch here (amendment PS-369) | the highest bundle `version` and the highest batch `sequence`, nothing else; at most one row per entry of the account's join (1 024) | as long as the account is kept; a purge does not delete it |
 | Rate-limit buckets and windows | memory only | until full again or an hour old (2.7) |
 
 The node never stores a private key, a password or a seed (spec §4.1), nor a log of who fetched which account. The
@@ -790,6 +823,18 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   fallback, `crates/crypto/tests/contact_stale_lists.rs`). F6,
   sdk-engineer, inside PS-024: an owner device that gets `STALE` or `CONFLICT` for a `DeviceList`, or whose join holds
   a tombstone the latest list lacks, publishes the merge v+1.
+- **F7 (node-engineer, 2 points; added by PS-369).** Keep the floor row of a purged key (2.6, "The purge deletes the bytes
+  and the keys, never the floors"). **It also re-keys the live floors:** the landed `bundle/schema.rs` and
+  `prekeys/pool.rs` use `PRIMARY KEY (account_id, device_id)`, so a new holder of a reused id would meet the old
+  holder's floor. The floor moves to one row per (account, key) holding the bundle `version` and the batch `sequence`,
+  **updated on every accepted write** (the same row, not a second kept copy for purged keys); `BundlePurge` then only
+  deletes the bundle bytes and the pool keys, in the lent transaction. The floor row is read by the bundle and batch floor tests (strictly above after a purge),
+  deleted with the account and covered by `guard_table`. Tests: `the_purge_keeps_the_floor_and_deletes_the_bundle_and_the_pool`,
+  `a_key_that_is_active_again_refuses_a_bundle_at_or_below_its_old_floor` (K1 v7, a larger key K2 on the same id makes
+  K1 standby, K2 revoked, replay of v5 and of v7 is `STALE`, v8 is stored; control without the kept row accepts v5),
+  `a_key_that_is_active_again_refuses_a_batch_at_or_below_its_old_sequence`,
+  `a_new_holder_of_a_reused_id_starts_at_its_own_floor` (the old holder's floor must not refuse it),
+  `removing_an_account_deletes_its_floor_rows`, `floor_rows_are_bounded_by_the_join`.
 - **Followups for the producer** (cards): F1, crypto-engineer, 3 points: `DeviceBundle` and batch message builders and
   verifiers, assembly of a `PublicBundle` with an optional one-time prekey, persistent join of `DeviceList`s for the
   node's view. F2, sdk-engineer: device-side counters, refill logic and random one-time prekey ids (2.6 rule 4) in the PS-022 flow (inside PS-022). F3,
@@ -824,3 +869,4 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 | 2026-10-24 | PS-330 | **Cheaper rejection order for a prekey batch (decision, security-lead; no wire or stored value changes).** SL-R-PS310 found that the verifier ran the form check of up to 100 keys (type byte and curve-point decompression each) before the account and device comparisons and before the single signature, so an unauthenticated peer could make a node do 100 point decompressions per request for nothing. 2.5 step 2 now leaves the key forms of a batch out of the structural checks, and a new paragraph "Order for a prekey batch" fixes the order: size, decode and canonical re-encode with the cheap structural rules (device id range, peer id length, count, 33-byte keys), account and device, the one `XEdDSA` signature, then the floor and the byte-identical-retry test, then the key forms (only for a batch to be stored), then the pool cap and the store. The paragraph explains why it is safe: the signed message and the digest of 2.10 contain the received 33 bytes verbatim, so the type byte and the point check change no signed byte; the layout-fixing checks stay before the signature; no key is stored or served unless both the signature and the key forms passed; a replayed old valid batch is answered `STALE` before any key form is checked. Tests that PS-309 and the crypto follow-up must ship: a batch with a bad key form and a bad signature answers the signature error; a batch with a bad key form and a good signature answers the key error; a batch with a bad key form and another device id answers `DEVICE_NOT_ACTIVE`; a stale batch (below the floor, or equal with a different body) with a bad key answers `STALE` and checks no key form; a byte-identical retry with a bad key is answered as applied; a counting seam or a timing-free probe shows that no key form is checked when the account, the device or the signature fails. `pigeon_crypto::prekey_batch::VerifiedPrekeyBatch::verify` today calls `check_key_forms` before the account, device and signature checks and must move it after the signature and after the floor test, which belongs to the node: the verifier is split in two calls, signature first and key forms last, with the node's floor and retry test between them (crypto-engineer follow-up; `sign_prekey_batch` may keep checking before it signs). The spec states no order for the keys of a batch (§4.5, "Who may write", says "canonical form and caps" in general), so it is not contradicted; a clarification sentence for §4.5 is listed for the producer in the card's hand-back |
 | 2026-10-24 | PS-318 | **Revocations learned out of order (decision, security-lead).** The version floor of 2.9 refused a `DeviceList` below it before any signature, so a revocation that arrived after a higher list that never saw it was lost until a merged list arrived, which contradicted the revival rule of 2.4 and its test in 2.13 ("in both orders of arrival", "throughout"). The node now learns the tombstones, and only the tombstones, of a verified stale list: new 2.4 paragraph "Revocations that arrive below the floor" (which lists, the cheap test before any signature, what changes and what does not, the cap, both orders, cost and readers), 2.5 step 4, 2.9 (first bullet), 2.10 (join row), 2.13 (revival tests), 5 (O7, F4 to F6). The record is still refused (`STALE`), the floor and the served bytes do not move, nothing new is stored beyond join entries under the existing cap. `DeviceListJoin` (PS-310) needs a new operation for it: follow-up F4 |
 | 2026-10-24 | PS-343 | **Lists refused as `CONFLICT` teach their tombstones (decision, security-lead).** SL-R-PS322 found the same gap PS-318 closed for stale lists one step higher: a list above the floor that revives a revoked key (v6 lists K, which v4 revoked) and revokes another (J) was answered `CONFLICT` and its revocation of J dropped, so J stayed an active writer until a merged list arrived, possibly never for a list that came by relay, replication or bridge. That contradicted "refused from the commit of the first signed list that revokes K to reach the node, whatever its version" (2.4). The list's signatures are already verified before `CONFLICT` is answered (PS-310 (e)), so its new tombstones are now applied in the transaction of 2.5 step 6 by the stale rule's code (same cap, same handling of unknown keys and held ids), with no extra signature work: new 2.4 paragraph "Revocations carried by a list refused as `CONFLICT`", the revival paragraph of 2.4, 2.13 (new group of tests, split between PS-342 and PS-309), 5 F4 (stated over every received list whose signatures verify). Unchanged: the answer (`CONFLICT`, no `current`), the floor, the stored and served bytes, the wire, the stored layout; the list's additions, ids and version are not taken, and an equal-version fork still goes to the stale path. Implemented by PS-342 |
+| 2026-10-24 | PS-369 | **A key that goes standby and active again keeps its floors (decision, security-lead; behaviour change in the node).** SL-R-PS351 F2: the purge of 2.6 deleted the floors with the bundle and the pool, so after active, standby and active again one older public bundle of the key (signed by it, so still valid) was accepted once. Decision: the purge deletes the bundle bytes and the pool keys and keeps one floor row per (account, key), strictly-above after a purge; floors are per key, not per id. Reasoning, cost (about 80 bytes per join entry, at most 1 024 per account) and the rejected alternative (accept the replay: it gives the replayer a choice of rotated-out prekeys, which undermines the rotation bound of PS-163, and the spec says a floor lives as long as the account) are in the new 2.6 paragraph; 2.9 (key in the floor subject, new paragraph), 2.10 (floor row), 5 (F7, the node card and its tests). The landed node deletes the floors, so F7 is needed before the property holds; no wire or signed byte changes |

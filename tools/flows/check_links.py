@@ -6,11 +6,20 @@ Scope (`internal/` is skipped when absent, see OPTIONAL_SCOPE; `site/` is requir
 HTML (PS-153): every `href`/`src`/`poster`/`data` of every element; a local target must exist and a `#fragment` must match an
 `id` (or `<a name>`) of the target HTML file (`#` and `#top` always resolve, per the HTML standard); a root-relative
 `/path` or a `//host` reference fails (not checkable / external load). External `<a href="https://...">` links are
-allowed and never fetched; that external resources are not *loaded* is `site/check_site.py`'s job. Markdown: inline links `[text](target)`, images `![alt](target)` and reference-style links (the target of
+allowed and never fetched; that external resources are not *loaded* is `site/check_site.py`'s job.
+
+Markdown anchors (PS-329): the `#fragment` of a relative link (and of a same-file `#fragment` link) must match a heading
+slug of the target Markdown file, by the GitHub rules, or an explicit `<a id="...">` / `<a name="...">` anchor of that
+file (both in `markdown_anchors.py`, which also lists the limits: raw HTML headings and blockquote or list headings are
+not recognised, and a heading-looking line inside an HTML comment is counted). Matching is exact and case-sensitive on
+the percent-decoded fragment. `#` and `#top` always resolve (HTML standard). Skipped by rule: a fragment into a target
+that is not a `.md` file (HTML, source, a directory) is not validated here. An unreadable or non-UTF-8 target is a usage
+error (exit 2).
+
+Markdown links: inline links `[text](target)`, images `![alt](target)` and reference-style links (the target of
 every definition `[label]: target`, and every use `[text][label]` / `[label][]` must have a definition),
 outside code spans and fenced code blocks. Unreadable directories or files are a usage error (exit 2), so
-a link cannot hide behind a permission problem. Skipped: absolute URLs (`scheme:`), pure anchors (`#...`) and autolinks. The `#fragment` of a
-relative link is dropped and only the path is checked (anchors are not validated). A target is resolved
+a link cannot hide behind a permission problem. Skipped: absolute URLs (`scheme:`) and autolinks. A target is resolved
 against the directory of the file that contains it and must stay inside the repository.
 
 Python 3.9+, standard library only. Exit codes: 0 = pass, 1 = broken links, 2 = usage or read error.
@@ -25,6 +34,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote
 
+from markdown_anchors import explicit_anchors, heading_slugs, prose_lines
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SCOPE = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs", "site", "internal")
 # Default-scope entries that exist only in the studio checkout (`internal/` is not in git, PS-150). When the
@@ -32,8 +43,6 @@ DEFAULT_SCOPE = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs", "site", 
 # present is scanned in full, and an explicit scope is never relaxed. `site/` is versioned and required (PS-153).
 OPTIONAL_SCOPE = ("internal",)
 
-FENCE = re.compile(r"^[ \t]*(```|~~~)")
-CODE_SPAN = re.compile(r"`+[^`]*`+")
 LINK = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 REF_DEFINITION = re.compile(r"^[ ]{0,3}\[([^\]]+)\]:[ \t]*<?([^\s>]+)>?")
 REF_USE = re.compile(r"(?<!\\)\[([^\]]*)\]\[([^\]]*)\]")
@@ -43,21 +52,12 @@ HTML_URL_ATTRIBUTES = ("href", "src", "poster", "data", "xlink:href")
 # A tag that is still open at the end of the file: HTMLParser drops it silently, so it is a scan error instead.
 UNTERMINATED_TAG = re.compile(r"<[A-Za-z/!?][^>]*\Z")
 HTML_EXTENSIONS = (".html", ".htm")
+MARKDOWN_EXTENSION = ".md"
+TOP_FRAGMENT = "top"  # HTML standard: always resolves, whatever the page offers
 
 
 class ScanError(Exception):
-    pass
-
-
-def _prose_lines(text):
-    """Yield (line number, line without code spans) for every line outside fenced code blocks."""
-    in_fence = False
-    for number, line in enumerate(text.splitlines(), 1):
-        if FENCE.match(line):
-            in_fence = not in_fence
-            continue
-        if not in_fence:
-            yield number, CODE_SPAN.sub("", line)
+    """Input that cannot be scanned (missing scope entry, unreadable or non-UTF-8 file): exit code 2, never a silent pass."""
 
 
 def _label(raw):
@@ -66,7 +66,7 @@ def _label(raw):
 
 def links(text):
     """Yield (line number, target) for every inline link and every reference definition outside code."""
-    for number, line in _prose_lines(text):
+    for number, line in prose_lines(text):
         definition = REF_DEFINITION.match(line)
         if definition:
             yield number, definition.group(2)
@@ -79,7 +79,7 @@ def undefined_references(text):
     """Return (line number, label) for every `[text][label]` or `[label][]` whose label has no definition."""
     defined = set()
     uses = []
-    for number, line in _prose_lines(text):
+    for number, line in prose_lines(text):
         definition = REF_DEFINITION.match(line)
         if definition:
             defined.add(_label(definition.group(1)))
@@ -182,8 +182,39 @@ def broken_html_links(path, root):
     return [problem for problem in problems if problem]
 
 
-def broken_links(path, root):
+class AnchorIndex:
+    """The fragments each Markdown file offers, read once per file; an unreadable or non-UTF-8 file raises ScanError."""
+
+    def __init__(self, root):
+        self._root = root
+        self._by_file = {}
+
+    def missing_fragment(self, target_file, fragment):
+        """Return the target's repository path when `fragment` matches nothing in it, else None.
+
+        Fragments into anything but a `.md` file are not validated, and `#` and `#top` always resolve.
+        """
+        if not fragment or fragment.lower() == TOP_FRAGMENT:
+            return None
+        if target_file.suffix.lower() != MARKDOWN_EXTENSION or not target_file.is_file():
+            return None
+        if target_file not in self._by_file:
+            self._by_file[target_file] = self._read(target_file)
+        if fragment in self._by_file[target_file]:
+            return None
+        return target_file.relative_to(self._root).as_posix()
+
+    def _read(self, target_file):
+        try:
+            text = target_file.read_text(encoding="utf-8-sig")  # a byte order mark must not hide the first heading
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ScanError("cannot read %s: %s" % (target_file.relative_to(self._root).as_posix(), exc))
+        return heading_slugs(text) | explicit_anchors(text)
+
+
+def broken_links(path, root, anchors=None):
     """Return 'file:line: target' strings for the relative links of one file that do not resolve."""
+    anchors = AnchorIndex(root) if anchors is None else anchors
     if path.suffix.lower() in HTML_EXTENSIONS:
         return broken_html_links(path, root)
     problems = []
@@ -195,16 +226,19 @@ def broken_links(path, root):
     for number, label in undefined_references(text):
         problems.append("%s:%d: [%s] (reference without a definition)" % (rel_file, number, label))
     for number, target in links(text):
-        if SCHEME.match(target) or target.startswith("#"):
+        if SCHEME.match(target):
             continue
-        target_path = target.split("#", 1)[0]
-        if not target_path:
-            continue
-        resolved = (path.parent / target_path).resolve()
+        target_path, _, fragment = target.partition("#")
+        resolved = (path.parent / target_path).resolve() if target_path else path
         if resolved != root and root not in resolved.parents:
             problems.append("%s:%d: %s (outside the repository)" % (rel_file, number, target))
         elif not resolved.exists():
             problems.append("%s:%d: %s" % (rel_file, number, target))
+        else:
+            fragment = unquote(fragment)
+            unmatched_in = anchors.missing_fragment(resolved, fragment)
+            if unmatched_in:
+                problems.append("%s:%d: %s (no heading or anchor %r in %s)" % (rel_file, number, target, fragment, unmatched_in))
     return problems
 
 
@@ -247,8 +281,9 @@ def main(argv=None):
             return 2
         problems = []
         count = 0
+        anchors = AnchorIndex(root)
         for path in files:
-            problems.extend(broken_links(path, root))
+            problems.extend(broken_links(path, root, anchors))
             text = path.read_text(encoding="utf-8")
             count += sum(1 for _ in (html_links(text) if path.suffix.lower() in HTML_EXTENSIONS else links(text)))
     except ScanError as exc:

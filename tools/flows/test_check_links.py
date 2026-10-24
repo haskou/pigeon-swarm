@@ -10,8 +10,10 @@ import unittest
 from pathlib import Path
 
 import check_links
+import markdown_anchors
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "root_scope"
+ANCHORS = Path(__file__).resolve().parent / "fixtures" / "anchors"
 
 
 def run(root, *scope):
@@ -45,7 +47,7 @@ class LinkCase(unittest.TestCase):
 
 class PassingCase(LinkCase):
     def test_resolving_links_pass(self):
-        self.write("internal/README.md", "[spec](../docs/adr/0001.md#context) [dir](../docs/adr/) ![img](../README.md)\n")
+        self.write("internal/README.md", "[spec](../docs/adr/0001.md#adr) [dir](../docs/adr/) ![img](../README.md)\n")
         code, out = run(self.root)
         self.assertEqual(code, 0, out)
         self.assertIn("7 links: PASS", out)
@@ -241,6 +243,225 @@ class HtmlCase(LinkCase):
     def test_site_is_not_an_optional_scope_entry(self):
         self.assertIn("site", check_links.DEFAULT_SCOPE)
         self.assertNotIn("site", check_links.OPTIONAL_SCOPE)
+
+
+class SlugCase(unittest.TestCase):
+    """GitHub heading anchors: one behaviour per row; the expected values are what github.com generates."""
+
+    ROWS = (
+        ("# Plain title", "plain-title"),
+        ("## 2.12 Strings registered by this ADR (ADR 0001 addendum [A14])", "212-strings-registered-by-this-adr-adr-0001-addendum-a14"),
+        ("### 3.6.4 Binding to the `AccountId` and publication per network", "364-binding-to-the-accountid-and-publication-per-network"),
+        ("# ADR 0014 \u2014 Transport", "adr-0014--transport"),
+        ("## Spec \u00a74.5, a/b: c?", "spec-45-ab-c"),
+        ("## Snake_case_name", "snake_case_name"),
+        ("## _Slanted_ and **bold** and __bold__", "slanted-and-bold-and-bold"),
+        ("## Caf\u00e9 \u00fcn\u00efcode", "caf\u00e9-\u00fcn\u00efcode"),
+        ("## [Link](x.md) and ![alt](y.png) and [ref][r]", "link-and-alt-and-ref"),
+        ("## Tom &amp; Jerry <kbd>Ctrl</kbd>", "tom--jerry-ctrl"),
+        ("## Closed ##", "closed"),
+        ("## Hash # inside", "hash--inside"),
+        ("   ### Indented three spaces", "indented-three-spaces"),
+        ("Setext\n======", "setext"),
+        ("Two line\nsetext\n------", "two-line-setext"),
+        ("## Escaped \\_underscore\\_ and \\*star\\*", "escaped-_underscore_-and-star"),
+        ("## 2fa", "2fa"),
+    )
+
+    def test_slug_of_each_heading(self):
+        for markdown, expected in self.ROWS:
+            with self.subTest(markdown=markdown):
+                self.assertEqual(markdown_anchors.heading_slugs(markdown), {expected})
+
+    def test_duplicate_headings_get_numeric_suffixes(self):
+        self.assertEqual(markdown_anchors.heading_slugs("# A\n# A\n# A\n"), {"a", "a-1", "a-2"})
+
+    def test_a_suffix_that_is_already_a_heading_is_skipped(self):
+        self.assertEqual(markdown_anchors.heading_slugs("# A\n# A-1\n# A\n"), {"a", "a-1", "a-2"})
+
+    def test_lookalikes_that_are_not_headings_yield_nothing(self):
+        for markdown in ("    # indented code\n", "#nospace\n", "```\n# fenced\n```\n", "~~~\n# tilde\n~~~\n",
+                         "- item\n---\n", "| a |\n|---|\n", "####### seven\n", "---\ntitle: x\n---\n# Real\n"):
+            with self.subTest(markdown=markdown):
+                self.assertLessEqual(markdown_anchors.heading_slugs(markdown), {"real"})
+
+    def test_text_after_a_closed_fence_is_scanned_again(self):
+        self.assertEqual(markdown_anchors.heading_slugs("```\n# in\n```\n# out\n"), {"out"})
+
+    def test_a_shorter_fence_does_not_close_a_longer_one(self):
+        self.assertEqual(markdown_anchors.heading_slugs("````\n```\n# still in\n````\n# out\n"), {"out"})
+
+    def test_anchor_values_come_from_real_attributes_only(self):
+        for tag in ('<a href="https://x.org/?id=five">', '<a data-id="six">', '<a title="name=seven">', '<a href="#id=eight">',
+                    '<span id="nine">', "<a>id=ten"):
+            with self.subTest(tag=tag):
+                self.assertEqual(markdown_anchors.explicit_anchors(tag + "x</a>\n"), set())
+
+    def test_first_duplicate_attribute_wins_for_anchors(self):
+        self.assertEqual(markdown_anchors.explicit_anchors('<a id="one" id="two" name="three"></a>'), {"one", "three"})
+
+    def test_a_shorter_fence_line_does_not_close_a_longer_fence_for_anchors_and_links(self):
+        text = '````\n```\n<a id="inside"></a>\n````\n<a id="after"></a>\n'
+        self.assertEqual(markdown_anchors.explicit_anchors(text), {"after"})
+        self.assertEqual(list(check_links.links("````\n```\n[x](in.md)\n````\n[y](out.md)\n")), [(5, "out.md")])
+
+    def test_a_fence_closes_only_on_its_own_character(self):
+        self.assertEqual(markdown_anchors.heading_slugs("```\n~~~\n# in\n```\n# out\n"), {"out"})
+
+    def test_explicit_anchors_count_but_not_in_code(self):
+        text = '<a id="one"></a> <a name=two></a> <a class="c" id=\'three\'></a>\n`<a id="four"></a>`\n```\n<a id="five"></a>\n```\n<div id="six"></div>\n'
+        self.assertEqual(markdown_anchors.explicit_anchors(text), {"one", "two", "three"})
+
+
+class AnchorCase(LinkCase):
+    """PS-329: the `#fragment` of a relative Markdown link must match a heading slug or an explicit anchor."""
+
+    def test_same_file_fragment_resolves(self):
+        self.write("docs/a.md", "# Title\n\n[x](#title)\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 0, out)
+
+    def test_same_file_fragment_that_matches_nothing_fails(self):
+        self.write("docs/a.md", "# Title\n\n[x](#other)\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL broken link: docs/a.md:3: #other (no heading or anchor 'other' in docs/a.md)", out)
+
+    def test_fragment_in_another_file_that_matches_nothing_fails(self):
+        code, out = run(self.root)
+        self.assertEqual(code, 0, out)
+        self.write("docs/a.md", "[x](adr/0001.md#adr) [y](adr/0001.md#nope)\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("docs/a.md:1: adr/0001.md#nope (no heading or anchor 'nope' in docs/adr/0001.md)", out)
+        self.assertEqual(out.count("FAIL"), 2, out)  # one FAIL line for `nope` plus the summary line; `#adr` resolves
+
+    def test_missing_file_is_reported_without_an_anchor_message(self):
+        self.write("docs/a.md", "[x](missing.md#nope)\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("no heading", out)
+
+    def test_top_and_empty_fragments_always_resolve(self):
+        self.write("docs/a.md", "[x](#top) [y](adr/0001.md#TOP) [z](#) [w](adr/0001.md#)\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 0, out)
+
+    def test_fragment_is_case_sensitive_and_percent_decoded(self):
+        self.write("docs/a.md", "# Caf\u00e9\n\n[ok](#caf%C3%A9)\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 0, out)
+        self.write("docs/a.md", "# Caf\u00e9\n\n[bad](#Caf%C3%A9)\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+
+    def test_fragment_into_a_non_markdown_target_is_skipped(self):
+        self.write("docs/page.html", "<p>x</p>\n")
+        self.write("docs/code.rs", "fn main() {}\n")
+        self.write("docs/a.md", "[h](page.html#nowhere) [s](code.rs#L10) [d](adr/#nowhere) [d](adr#nowhere)\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 0, out)
+
+    def test_extension_match_is_case_insensitive(self):
+        self.write("docs/Upper.MD", "# Title\n")
+        self.write("docs/a.md", "[x](Upper.MD#nope)\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+
+    def test_explicit_anchor_tag_resolves(self):
+        self.write("docs/b.md", '# B\n<a id="legacy"></a>\n')
+        self.write("docs/a.md", "[x](b.md#legacy)\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 0, out)
+
+    def test_unreadable_target_is_a_usage_error(self):
+        self.write("docs/locked.md", "# Title\n")
+        self.write("docs/a.md", "[x](locked.md#title)\n")
+        os.chmod(self.root / "docs" / "locked.md", 0)
+        try:
+            if os.access(self.root / "docs" / "locked.md", os.R_OK):
+                self.skipTest("running as a user that ignores file permissions (root)")
+            code, out = run(self.root, "docs/a.md")
+        finally:
+            os.chmod(self.root / "docs" / "locked.md", 0o644)
+        self.assertEqual(code, 2, out)
+        self.assertIn("cannot read docs/locked.md", out)
+
+    def test_target_that_is_not_utf8_is_a_usage_error(self):
+        (self.root / "docs" / "binary.md").write_bytes(b"# T\n\xff\xfe\n")
+        self.write("docs/a.md", "[x](binary.md#t)\n")
+        code, out = run(self.root, "docs/a.md")
+        self.assertEqual(code, 2, out)
+        self.assertIn("cannot read docs/binary.md", out)
+
+    def test_byte_order_mark_does_not_hide_the_first_heading(self):
+        (self.root / "docs" / "bom.md").write_bytes("\ufeff# First\n\n## Second\n".encode("utf-8"))
+        self.write("docs/a.md", "[x](bom.md#first) [y](bom.md#second)\n")
+        code, out = run(self.root, "docs/a.md")
+        self.assertEqual(code, 0, out)
+
+    def test_link_without_a_fragment_never_reads_the_target(self):
+        (self.root / "docs" / "binary.md").write_bytes(b"\xff\xfe")
+        self.write("docs/a.md", "[x](binary.md)\n")
+        code, out = run(self.root, "docs/a.md")
+        self.assertEqual(code, 0, out)
+
+    def test_fragment_link_outside_the_repository_is_still_outside(self):
+        self.write("docs/a.md", "[x](../../x.md#t)\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("outside the repository", out)
+
+
+class AnchorCorpusCase(unittest.TestCase):
+    """Fixture corpus fixtures/anchors/: `valid/` must pass as a whole, each file of `broken/` must fail with its own message."""
+
+    EXPECTED_BROKEN = {
+        "anchor_inside_long_fence.md": "no heading or anchor 'inside-long-fence' in docs/headings.md",
+        "anchor_inside_code_span.md": "no heading or anchor 'in-code' in docs/anchor_inside_code_span.md",
+        "attribute_text_is_not_an_anchor.md": "no heading or anchor 'seven' in docs/attribute_text_is_not_an_anchor.md",
+        "cross_file_missing.md": "headings.md#no-such-heading (no heading or anchor 'no-such-heading' in docs/headings.md)",
+        "data_attribute_is_not_an_anchor.md": "no heading or anchor 'six' in docs/data_attribute_is_not_an_anchor.md",
+        "dotted_number_slug.md": "no heading or anchor '2.12-strings-registered-by-this-adr' in docs/headings.md",
+        "duplicate_suffix_too_high.md": "no heading or anchor 'notes-3' in docs/headings.md",
+        "heading_inside_fence.md": "no heading or anchor 'not-a-heading-inside-a-fence' in docs/headings.md",
+        "href_query_is_not_an_anchor.md": "no heading or anchor 'five' in docs/href_query_is_not_an_anchor.md",
+        "percent_encoded_space.md": "no heading or anchor 'setext title' in docs/headings.md",
+        "reference_definition.md": "docs/reference_definition.md:4: headings.md#no-such-heading",
+        "same_file_missing.md": "no heading or anchor 'no-such-heading' in docs/same_file_missing.md",
+        "wrong_case.md": "no heading or anchor 'Notes' in docs/headings.md",
+    }
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        shutil.copytree(ANCHORS / "valid", self.root / "docs")
+        (self.root / "README.md").write_text("[docs](docs/headings.md)\n", encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_valid_corpus_passes(self):
+        code, out = run(self.root, "README.md", "docs")
+        self.assertEqual(code, 0, out)
+
+    def test_every_valid_heading_is_linked_somewhere(self):
+        text = (ANCHORS / "valid" / "headings.md").read_text(encoding="utf-8")
+        self.assertGreaterEqual(len(markdown_anchors.heading_slugs(text)), 18)
+        self.assertGreaterEqual(len(markdown_anchors.explicit_anchors(text)), 3)
+
+    def test_broken_fixture_list_matches_the_directory(self):
+        self.assertEqual(sorted(path.name for path in (ANCHORS / "broken").iterdir()), sorted(self.EXPECTED_BROKEN))
+
+    def test_each_broken_fixture_fails_with_its_message(self):
+        for name, message in sorted(self.EXPECTED_BROKEN.items()):
+            with self.subTest(fixture=name):
+                shutil.copy(ANCHORS / "broken" / name, self.root / "docs" / name)
+                code, out = run(self.root, "docs/" + name)
+                (self.root / "docs" / name).unlink()
+                self.assertEqual(code, 1, out)
+                self.assertIn(message, out)
+                self.assertIn("FAIL (1)", out)
 
 
 class UnreadableCase(LinkCase):

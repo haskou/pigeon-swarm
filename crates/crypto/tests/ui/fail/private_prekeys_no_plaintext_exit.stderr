@@ -1,0 +1,49 @@
+error[E0624]: method `encode` is private
+  --> tests/ui/fail/private_prekeys_no_plaintext_exit.rs:25:25
+   |
+25 |         let _ = prekeys.encode();
+   |                         ^^^^^^ private method
+   |
+  ::: src/prekeys/plaintext.rs
+   |
+   |     pub(crate) fn encode(&self) -> Result<Zeroizing<Vec<u8>>, NotEncodable> {
+   |     ----------------------------------------------------------------------- private method defined here
+
+error[E0624]: associated function `decode` is private
+  --> tests/ui/fail/private_prekeys_no_plaintext_exit.rs:26:33
+   |
+26 |           let _ = PrivatePrekeys::decode(&[], 1, DeviceId::new(1).unwrap());
+   |                                   ^^^^^^ private associated function
+   |
+  ::: src/prekeys/plaintext.rs
+   |
+   | /     pub(crate) fn decode(
+   | |         plaintext: &[u8],
+   | |         registration_id: u32,
+   | |         device_id: DeviceId,
+   | |     ) -> Result<Self, NotCanonical> {
+   | |___________________________________- private associated function defined here
+
+error[E0616]: field `signed` of struct `PrivatePrekeys` is private
+  --> tests/ui/fail/private_prekeys_no_plaintext_exit.rs:27:26
+   |
+27 |         let _ = &prekeys.signed;
+   |                          ^^^^^^ private field
+
+error[E0616]: field `kyber` of struct `PrivatePrekeys` is private
+  --> tests/ui/fail/private_prekeys_no_plaintext_exit.rs:28:26
+   |
+28 |         let _ = &prekeys.kyber;
+   |                          ^^^^^ private field
+
+error[E0616]: field `one_time` of struct `PrivatePrekeys` is private
+  --> tests/ui/fail/private_prekeys_no_plaintext_exit.rs:29:26
+   |
+29 |         let _ = &prekeys.one_time;
+   |                          ^^^^^^^^ private field
+
+error[E0616]: field `registration_id` of struct `PrivatePrekeys` is private
+  --> tests/ui/fail/private_prekeys_no_plaintext_exit.rs:30:25
+   |
+30 |         let _ = prekeys.registration_id;
+   |                         ^^^^^^^^^^^^^^^ private field

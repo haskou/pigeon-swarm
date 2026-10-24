@@ -14,6 +14,8 @@ use zeroize::{ZeroizeOnDrop, Zeroizing};
 use crate::error::{CryptoError, internal};
 use crate::secret::Secret;
 
+pub(super) mod codec;
+
 /// One one-time prekey's private key and id, wiped on drop.
 ///
 /// libsignal's `PreKeyRecord` keeps the private key in a plain `Vec<u8>` that

@@ -123,6 +123,8 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.store.sqlcipher.v1", Kind::AeadAssociatedData),
     // [A17] The AAD label of the wrapped device auth key (PS-117).
     (b"pigeon.store.device-auth-key.v1", Kind::AeadAssociatedData),
+    // [A18] The AAD label of the sealed private prekeys (PS-420).
+    (b"pigeon.store.private-prekeys.v1", Kind::AeadAssociatedData),
     // [A10] The hedged-randomness infos of ADR 0013 section 3.3 (card PS-234).
     (b"pigeon.random.root-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.hedge-key.v1", Kind::HkdfInfo),
@@ -139,6 +141,8 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.history-object-id.v1", Kind::HkdfInfo),
     // [A17] ADR 0013 row 23: the hedged wrap nonce of the device auth key (PS-238).
     (b"pigeon.random.device-auth-key-nonce.v1", Kind::HkdfInfo),
+    // [A18] ADR 0013 row 24: the hedged seal nonce of the private prekeys (PS-238).
+    (b"pigeon.random.private-prekeys-nonce.v1", Kind::HkdfInfo),
 ];
 
 /// Registered strings that the design fixes (spec §3.6.4, ADR 0001 §2.3 [A5],
@@ -160,6 +164,8 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.random.challenge-nonce.v1",
     // [A17] ADR 0013 row 23: PS-238 hedges the wrap nonce of the device auth key.
     "pigeon.random.device-auth-key-nonce.v1",
+    // [A18] ADR 0013 row 24: PS-238 hedges the seal nonce of the private prekeys.
+    "pigeon.random.private-prekeys-nonce.v1",
     // [A14] ADR 0014: PS-309 defines the four swarm-key prefixes in
     // `pigeon-proto`; PS-310 defined the two signing domains.
     "pigeon.identity-doc-key.v1",

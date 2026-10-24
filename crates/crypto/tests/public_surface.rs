@@ -67,7 +67,7 @@ use pigeon_crypto::prekey_batch::{
     sign_prekey_batch,
 };
 use pigeon_crypto::prekeys::{
-    MAX_PREKEY_ID, PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle,
+    MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID, PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle,
     generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
 };
 use pigeon_crypto::registration_id::RegistrationId;
@@ -111,6 +111,8 @@ fn every_public_function_has_the_documented_signature() {
         PublicBundle::device_key;
     let _: fn(&PublicBundle) -> bool = PublicBundle::has_one_time_prekey;
     let _: fn(&mut PrivatePrekeys, PrivateOneTimePrekeys) = PrivatePrekeys::add_one_time_prekeys;
+    // PS-420: the held one-time ids are public and can be listed.
+    let _: fn(&PrivatePrekeys) -> Vec<u32> = PrivatePrekeys::one_time_prekey_ids;
     // session.rs
     let _: fn(
         &IdentityPrivateKey,
@@ -262,6 +264,17 @@ fn every_local_protection_function_has_the_documented_signature() {
         WrappedDeviceAuthKey::from_bytes;
     let _: fn(&WrappedDeviceAuthKey) -> [u8; WrappedDeviceAuthKey::LEN] =
         WrappedDeviceAuthKey::to_bytes;
+    // local_protection/prekey_wrap.rs (spec 3.2, PS-420): the only exit of the
+    // private prekeys, and it is encrypted; `open` takes the pair the tag is
+    // bound to.
+    let _: fn(&PrivatePrekeys, &RootKey) -> Result<Vec<u8>, LocalProtectionError> =
+        PrivatePrekeys::seal;
+    let _: fn(
+        &RootKey,
+        &[u8],
+        RegistrationId,
+        DeviceId,
+    ) -> Result<PrivatePrekeys, LocalProtectionError> = PrivatePrekeys::open;
     // history.rs (ADR 0019 sections 2.5 and 2.7, PS-386): the header is built
     // only through these three entries, each of which checks the floors.
     let _: fn([u8; OBJECT_ID_LEN]) -> HistoryHeader = HistoryHeader::current;
@@ -506,6 +519,8 @@ fn the_public_limits_have_the_documented_values() {
     assert_eq!(ACCOUNT_ID_LEN, 32);
     // ADR 0014 section 2.6 rule 4: one-time prekey ids are 1..=0xFFFFFF.
     assert_eq!(MAX_PREKEY_ID, 0x00FF_FFFF);
+    // ADR 0014 section 2.8 / spec section 4.5: 100 one-time prekeys per device.
+    assert_eq!(MAX_HELD_ONE_TIME_PREKEYS, 100);
     // Spec section 1 "Seed confirmation": 16 display groups of 4 characters.
     assert_eq!(GROUP_COUNT, 16);
     assert_eq!(GROUP_LEN, 4);

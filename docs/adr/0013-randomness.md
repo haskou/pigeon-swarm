@@ -186,6 +186,7 @@ designs it.
 | 21 | ML-DSA signing randomness `rnd` (ADR 0012 §2.8 condition 7) | 32 | `crypto/src/identity_pq.rs` `IdentityPqKey::sign` | `random::nonzero_block` | OS: drawn by `pigeon-crypto` through the aborting path (an all-zero block aborts, §3.7) and handed to `sign_randomized` in a one-shot generator; **hedged by FIPS 204 itself** (ρ″ = H(K ‖ rnd ‖ μ)), as row 15 is by libsignal | — | — | — | PS-265 |
 | 22 | History object id (ADR 0019 §2.4) | 32 | `crypto/src/history/object_id.rs` `fresh` (PS-387) | `random::nonzero_block` for `R` | Hedged, bound to the plaintext | `HK` / u32 BE len(plaintext) ‖ plaintext | `pigeon.random.history-object-id.v1` | format version ‖ cipher id ‖ key version ‖ u64 BE process start time (ms) ‖ u64 BE process counter | F1 (PS-387) |
 | 23 | AES-GCM nonce of the wrapped device auth key (PS-117) | 12 | `crypto/src/local_protection/device_key_wrap.rs` `DeviceAuthKey::wrap` | `random::fill` (the aborting draw path, section 3.6) | OS only until PS-238; then hedged, bound to plaintext and AAD | `HK` / device auth key (32) | `pigeon.random.device-auth-key-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.store.device-auth-key.v1` ‖ version ‖ u32 BE registration_id) | PS-238 |
+| 24 | AES-GCM nonce of the sealed private prekeys (PS-420) | 12 | `crypto/src/local_protection/prekey_wrap.rs` `PrivatePrekeys::seal` | `random::fill` (the aborting draw path, section 3.6) | OS only until PS-238; then hedged, bound to plaintext and AAD | `HK` / the plaintext of the private prekeys (at most 11 856 bytes) | `pigeon.random.private-prekeys-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.store.private-prekeys.v1` ‖ version ‖ u32 BE registration_id ‖ u8 device_id) | PS-238 |
 
 Rows 5 and 6 cover both wrap modes (password modes and the no-password mode); the mode byte in `context` and the AAD
 keeps their outputs independent.
@@ -526,7 +527,7 @@ Residual risks (G4):
 
 Follow-ups (carded by the producer on 2026-10-23):
 
-- **F1 = PS-238** Hedge the device auth key with `HK` (row 9) and the nonce of its wrap (row 23) — crypto-engineer, 1 point.
+- **F1 = PS-238** Hedge the device auth key with `HK` (row 9), the nonce of its wrap (row 23) and the nonce of the sealed private prekeys (row 24) — crypto-engineer, 1 point.
 - **F2 = PS-239** Draw mailbox ids through the `pigeon-crypto` hedged API (row 10) — sdk-engineer, 1 point.
 - **F3 = PS-240** Node hedge key from the persistent node secret, hedged challenge nonces, fatal exit on generator failure
   (rows 11, 12) — node-engineer, 2 points, after PS-103 (which must provide a persistent node secret of ≥ 256 bits).

@@ -15,7 +15,6 @@ const creation::GROUP_COUNT:usize
 const creation::GROUP_LEN:usize
 const device_auth::SIGNATURE_LEN:usize
 const dual_signature::CLASSICAL_SIGNATURE_LEN:usize
-const prekeys::MAX_PREKEY_ID:u32
 const fn device::DeviceId::get(self)->u8
 const fn device::DeviceId::new(id:u8)->Result<Self,CryptoError>
 const fn device_bundle::VerifiedDeviceBundle::device(&self)->&RemoteDevice
@@ -74,6 +73,8 @@ const kdf::UnlockBudget::MIN:Duration
 const local_protection::WrappedRootKey::MAX_LEN:usize
 const local_protection::database_key::WrappedDatabaseKey::LEN:usize
 const local_protection::device_key_wrap::WrappedDeviceAuthKey::LEN:usize
+const prekeys::MAX_HELD_ONE_TIME_PREKEYS:usize
+const prekeys::MAX_PREKEY_ID:u32
 const session::CIPHERTEXT_OVERHEAD_BYTES:usize
 const session::MAX_CIPHERTEXT_BYTES:usize
 const session::MAX_PLAINTEXT_BYTES:usize
@@ -391,6 +392,8 @@ fn local_protection::database_key::open_database_key(root_key:&RootKey,wrapped:&
 fn local_protection::device_key_wrap::DeviceAuthKey::open(root_key:&RootKey,wrapped:&WrappedDeviceAuthKey,registration_id:RegistrationId)->Result<Self,LocalProtectionError>
 fn local_protection::device_key_wrap::DeviceAuthKey::wrap(&self,root_key:&RootKey,registration_id:RegistrationId)->Result<WrappedDeviceAuthKey,LocalProtectionError>
 fn local_protection::device_key_wrap::WrappedDeviceAuthKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
+fn local_protection::prekey_wrap::PrivatePrekeys::open(root_key:&RootKey,sealed:&[u8],registration_id:RegistrationId,device_id:DeviceId)->Result<Self,LocalProtectionError>
+fn local_protection::prekey_wrap::PrivatePrekeys::seal(&self,root_key:&RootKey)->Result<Vec<u8>,LocalProtectionError>
 fn local_protection::reduce_memory_use(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::strengthen_now(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::unlock_password_only(wrapped:&WrappedRootKey,password:&Password,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
@@ -402,6 +405,7 @@ fn prekey_batch::VerifiedPrekeyBatch::verify_signature(batch:&PrekeyBatch,node_p
 fn prekey_batch::generate_one_time_prekeys(count:usize,is_used:&dyn Fn(u32)->bool)->Result<(Vec<OneTimePrekey>,PrivateOneTimePrekeys),DirectoryError>
 fn prekey_batch::sign_prekey_batch(device_key:&DeviceAuthKey,node_peer_id:&[u8],content:PrekeyBatchContent<'_>)->Result<PrekeyBatch,DirectoryError>
 fn prekeys::PrivatePrekeys::add_one_time_prekeys(&mut self,one_time:PrivateOneTimePrekeys)
+fn prekeys::PrivatePrekeys::one_time_prekey_ids(&self)->Vec<u32>
 fn prekeys::PublicBundle::device_id(&self)->DeviceId
 fn prekeys::PublicBundle::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn prekeys::PublicBundle::has_one_time_prekey(&self)->bool
@@ -458,6 +462,7 @@ mod local_protection
 mod local_protection::database_key
 mod local_protection::device_key_wrap
 mod local_protection::hedge_key
+mod local_protection::prekey_wrap
 mod password
 mod prekey_batch
 mod prekeys
@@ -552,6 +557,7 @@ variant error::KdfError::BudgetOutOfRange
 variant error::KdfError::Header(HeaderError)
 variant error::KdfError::Internal
 variant error::KdfError::NotEnoughMemory{needed:u64,available:u64}
+variant error::LocalProtectionError::DuplicateOneTimePrekeyId
 variant error::LocalProtectionError::FormatVersionBelowFloor
 variant error::LocalProtectionError::FormatVersionUnknown
 variant error::LocalProtectionError::InputsDoNotMatchMode
@@ -560,6 +566,7 @@ variant error::LocalProtectionError::Kdf(KdfError)
 variant error::LocalProtectionError::Malformed
 variant error::LocalProtectionError::ModeNotAllowed
 variant error::LocalProtectionError::PasswordNotForSet
+variant error::LocalProtectionError::TooManyOneTimePrekeys
 variant error::LocalProtectionError::WrongPasswordOrFactor
 variant error::PasswordError::Empty
 variant error::PasswordError::TooLong

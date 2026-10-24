@@ -42,6 +42,7 @@ pub mod hedge_key;
 mod mode;
 #[cfg(test)]
 mod no_password_gate_tests;
+pub mod prekey_wrap;
 mod seal;
 #[cfg(test)]
 mod wrap_versioning_tests;

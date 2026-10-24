@@ -226,8 +226,10 @@ impl KdfError {
 /// No variant carries key material, a password character or a wrap byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum LocalProtectionError {
-    /// The wrapped root key is malformed: wrong length, mode, kind or flag
-    /// bits. Final; nothing was derived.
+    /// The wrapped root key, device key or private prekeys are malformed:
+    /// wrong length, mode, kind or flag bits, or (for the private prekeys,
+    /// after the tag verified) a plaintext that is not the one canonical
+    /// encoding. Final; nothing was derived.
     #[error("the wrapped root key is malformed")]
     Malformed,
     /// The format version of a stored wrap is below the reader's floor (ADR
@@ -265,6 +267,15 @@ pub enum LocalProtectionError {
     /// edited wrap. The three are not told apart on purpose.
     #[error("the password or the device key is wrong")]
     WrongPasswordOrFactor,
+    /// The private prekeys to seal hold more one-time prekeys than the
+    /// spec allows a device (spec section 4.5: at most 100 per device,
+    /// `MAX_HELD_ONE_TIME_PREKEYS`). Nothing was sealed.
+    #[error("the private prekeys hold more one-time prekeys than allowed")]
+    TooManyOneTimePrekeys,
+    /// Two of the one-time prekeys to seal have the same id, so the set has no
+    /// canonical encoding. Nothing was sealed.
+    #[error("two held one-time prekeys have the same id")]
+    DuplicateOneTimePrekeyId,
     /// An internal step failed (unreachable in practice).
     #[error("an internal cryptographic operation failed")]
     Internal,

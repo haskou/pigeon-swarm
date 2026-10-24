@@ -36,8 +36,12 @@ use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::random::AbortingRng;
 use crate::registration_id::RegistrationId;
 
+mod plaintext;
 mod secrets;
 
+pub(crate) use plaintext::{
+    FIXED_PLAINTEXT_LEN, MAX_PLAINTEXT_LEN, NotEncodable, one_time_count_for_len,
+};
 pub(crate) use secrets::{KyberPrekeySecret, OneTimePrekeySecret, SignedPrekeySecret};
 
 /// Largest prekey id: `0xFF_FFFF`, the 24-bit range of ADR 0014 section 2.6
@@ -48,6 +52,13 @@ pub(crate) use secrets::{KyberPrekeySecret, OneTimePrekeySecret, SignedPrekeySec
 /// refuse a one-time prekey id outside it, and the node uses this same value
 /// as its second guard.
 pub const MAX_PREKEY_ID: u32 = 0x00FF_FFFF;
+
+/// Most one-time prekeys one device holds the private halves of: 100, the
+/// per-device cap of spec section 4.5 and ADR 0014 section 2.8
+/// (`max_one_time_prekeys_per_device`, default and maximum 100), the same value
+/// as one published batch. [`PrivatePrekeys::seal`] refuses more.
+pub const MAX_HELD_ONE_TIME_PREKEYS: usize =
+    pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 
 /// Generates the static prekeys of one device (a signed prekey and a Kyber
 /// prekey, both signed with `identity`) and no one-time prekey, for the
@@ -277,7 +288,10 @@ impl PublicBundle {
 /// them. The records libsignal holds from then on are not wiped on drop
 /// (residual risks in ADR 0001 section 3; process hardening is the backstop).
 /// No `Debug`, `Clone` or `Serialize`. Consumed by
-/// [`crate::session::Session::accept`]; persisting them is the store card.
+/// [`crate::session::Session::accept`]. The store keeps them only sealed under
+/// the root key: `PrivatePrekeys::seal` and `PrivatePrekeys::open` in
+/// `crate::local_protection::prekey_wrap` (card PS-420), which hold at most
+/// [`MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys.
 pub struct PrivatePrekeys {
     pub(crate) registration_id: u32,
     pub(crate) device_id: DeviceId,
@@ -292,6 +306,17 @@ impl PrivatePrekeys {
     /// that names one of them can be accepted.
     pub fn add_one_time_prekeys(&mut self, one_time: PrivateOneTimePrekeys) {
         self.one_time.extend(one_time.0);
+    }
+
+    /// The ids of the one-time prekeys whose private halves are held, in the
+    /// order they were added. Ids are public (each is in a published batch),
+    /// so a caller can use them to avoid drawing an id twice.
+    #[must_use]
+    pub fn one_time_prekey_ids(&self) -> Vec<u32> {
+        self.one_time
+            .iter()
+            .map(|secret| u32::from(secret.id()))
+            .collect()
     }
 }
 

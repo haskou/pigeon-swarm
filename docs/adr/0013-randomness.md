@@ -342,6 +342,27 @@ is used.
 7. D2 rule 3 (no fork without exec) is enforced by the workspace lint `unsafe_code = "forbid"` (every `fork` in
    `libc` and `nix` is `unsafe`) together with the PS-236 guard; a dependency that wraps `fork` in a safe API
    (a daemonizing crate) is refused in review and by PS-236.
+8. No hand-written generator in product code (PS-243). `tools/guards` (rule `RngImpl`, `src/rngimpl.rs`) refuses, in
+   every non-test file of every workspace member, an `impl` of any generator trait by name: `RngCore`, `TryRngCore`,
+   `CryptoRng`, `TryCryptoRng`, `SeedableRng`, `BlockRngCore`, the `rand_core` 0.10 names `TryRng`, `Rng`, `Generator`
+   and `CryptoBlockRng`, and `CryptoRngCore`. The spelling does not matter (qualified path, re-export, generics,
+   `unsafe impl`, a `macro_rules!` body in the same file). A `use … Trait as Alias` is refused too, and so is an
+   `impl` header the guard cannot read (a macro fragment `$trait`, a bracket group, a header that never ends); the
+   guard matches names and does not resolve imports. Test code (exactly `#[cfg(test)]`, a `#![cfg(test)]` file
+   and the crate's `tests/` files) is exempt entirely; at the three approved sites, aliases, macro fragments and
+   unreadable headers are still refused. Only three files may
+   implement a generator, each for the listed traits, and `tools/guards/tests/rng_impls.rs` fails if a site or its
+   `impl` vanishes:
+   - `pigeon-crypto` `src/random.rs`, `AbortingRng`: `RngCore` and `CryptoRng`. It is the one draw path handed to
+     libsignal, and it aborts on failure (sections 3.5 and 3.6).
+   - `pigeon-crypto` `src/identity_pq.rs`, `OneShotBlock`: `TryRng` and `TryCryptoRng`. It gives ML-DSA signing its
+     one 32-byte block of randomness, drawn through the aborting path (ADR 0012 §2.8 condition 4; ADR 0013 §3.3 row 21).
+   - `pigeon-crypto` `examples/forbidden_ml_dsa_calls.rs`, the `Zeros` stand-in: `TryRng` and `TryCryptoRng`. It is a
+     lint negative control behind the `lint-negative-controls` feature, and it is never run (ADR 0012 §2.8
+     condition 6).
+
+   Known limit: the scan is lexical, so an `impl` that a macro defined in another file or crate writes, or that a
+   procedural macro of a dependency emits, is not seen; closing that needs macro expansion and is a planned follow-up.
 
 ## 4. Review checklist of the custom constructions
 

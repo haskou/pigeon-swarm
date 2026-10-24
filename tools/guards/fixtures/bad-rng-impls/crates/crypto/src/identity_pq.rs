@@ -6,3 +6,5 @@ pub struct OneShotBlock;
 impl TryRng for OneShotBlock {}
 impl TryCryptoRng for OneShotBlock {}
 impl RngCore for OneShotBlock {}
+impl TryRng for OneShotBlock {}
+macro_rules! more { ($t:ty) => { impl TryCryptoRng for $t {} }; }

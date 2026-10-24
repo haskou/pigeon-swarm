@@ -361,8 +361,25 @@ is used.
      lint negative control behind the `lint-negative-controls` feature, and it is never run (ADR 0012 §2.8
      condition 6).
 
-   Known limit: the scan is lexical, so an `impl` that a macro defined in another file or crate writes, or that a
-   procedural macro of a dependency emits, is not seen; closing that needs macro expansion and is a planned follow-up.
+   Each site pins the exact implementations as (trait, self type) pairs, each once (PS-367): a second `impl` of a
+   pinned pair, a pinned trait for another type, or a macro fragment as the self type is refused.
+
+   Macros (PS-367): the scan is lexical and does not expand macros, a decision: `cargo expand` is not in the dev image,
+   `rustc -Zunpretty=expanded` needs a full build, and the guards are a per-file scan that runs before any build.
+   Instead it refuses what it can see: a macro defined in a workspace member is read at its definition (its body is
+   not an approved site, and a `quote!` body whose trait is an interpolation, `impl #tr for #name`, is refused as an
+   unreadable header); a generator trait name passed to any macro call, as an identifier or as a word of a string
+   literal (split on every character that is not a letter, digit or `_`, so `"rand_core::RngCore"` and
+   `"RngCore + Send"` are caught), is refused at the call; a derive or attribute that names one
+   (`#[derive(RngCore)]`) is refused. Accepted false positives: a string in a macro call or attribute that merely
+   mentions a listed name as a word (`"uses RngCore inside"`, `#[doc = "RngCore is a trait"]`) is refused too; reword
+   it. A string with an escape the lexer does not decode (`"\x52ngCore"`) and a byte string (`b"RngCore"`,
+   `br#"RngCore"#`) are not read at all. What stays open is a macro, derive or attribute from a dependency outside the workspace that spells the trait
+   in its own body, or a dependency's re-export under another name. It needs `rand_core` in that crate's manifest,
+   so it enters through a new package in `Cargo.lock`, which is reviewed; a lockfile rule for it is a follow-up. The
+   second open case is generated code: a `build.rs` (or any file) that writes `impl rand_core::RngCore for W {}`
+   into a string and a source file that `include!`s it from `OUT_DIR` is invisible to a per-file scan (follow-up
+   PS-376).
 
 ## 4. Review checklist of the custom constructions
 

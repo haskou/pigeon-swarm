@@ -58,20 +58,28 @@ fn every_trait_and_spelling_is_refused_and_the_approved_sites_stay_clean() {
     // an example (demo.rs:6) and a benchmark (throughput.rs:6), which are
     // product code here.
     // Planted in `crypto`: a trait the site's row does not list (random.rs:8,
-    // identity_pq.rs:8, the example :8) and a file that is no site (other.rs).
+    // identity_pq.rs:8, the example :8), a second impl of a listed pair
+    // (random.rs:9, identity_pq.rs:9), a listed trait for another type
+    // (random.rs:10, the example :13), a macro fragment as the self type
+    // (identity_pq.rs:10) and a file that is no site (other.rs).
     // Clean: `crypto` random.rs 6 and 7, identity_pq.rs 6 and 7, the example
     // 6 and 7; in `net` the `#[cfg(test)]` module of lib.rs, `only_tests.rs`
     // (`#![cfg(test)]`), `tests.rs` (`#[cfg(test)] mod tests;`),
     // `tests/integration.rs`, and every form in `spellings.rs` that
     // implements nothing.
     let mut expected: Vec<String> = [
+        "pigeon-crypto: examples/forbidden_ml_dsa_calls.rs:13",
         "pigeon-crypto: examples/forbidden_ml_dsa_calls.rs:8",
+        "pigeon-crypto: src/identity_pq.rs:10",
         "pigeon-crypto: src/identity_pq.rs:8",
+        "pigeon-crypto: src/identity_pq.rs:9",
         "pigeon-crypto: src/other.rs:6",
         "pigeon-crypto: src/other.rs:7",
         "pigeon-crypto: src/other.rs:8",
         "pigeon-crypto: src/other.rs:9",
+        "pigeon-crypto: src/random.rs:10",
         "pigeon-crypto: src/random.rs:8",
+        "pigeon-crypto: src/random.rs:9",
         "pigeon-net: benches/throughput.rs:6",
         "pigeon-net: examples/demo.rs:6",
         "pigeon-net: src/random.rs:5",
@@ -132,8 +140,24 @@ fn the_pass_fixture_has_no_generator_implementation() {
     assert_eq!(places("pass"), Vec::<String>::new());
 }
 
+/// The refused `impl` findings of `text` as `(trait, self type)` pairs, with
+/// nothing allowed: every implementation of a generator trait the file holds.
+fn implemented_pairs(text: &str) -> Vec<(String, String)> {
+    let mut pairs: Vec<(String, String)> = findings(text, &[])
+        .into_iter()
+        .filter_map(|found| {
+            let rest = found.detail.strip_prefix("`impl ")?;
+            let (trait_name, rest) = rest.split_once(" for ")?;
+            let (self_type, _) = rest.split_once("` is ")?;
+            Some((trait_name.to_owned(), self_type.to_owned()))
+        })
+        .collect();
+    pairs.sort();
+    pairs
+}
+
 #[test]
-fn every_approved_site_exists_and_implements_exactly_the_traits_its_row_lists() {
+fn every_approved_site_exists_and_implements_exactly_the_pairs_its_row_pins() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for site in RNG_IMPL_SITES {
         let path = root
@@ -143,28 +167,53 @@ fn every_approved_site_exists_and_implements_exactly_the_traits_its_row_lists() 
         let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
             panic!("{}: {error} (stale RNG_IMPL_SITES entry)", path.display())
         });
-        // With no exception, the rule fires on exactly the listed traits: the
-        // table is neither stale (a row for an impl that is gone) nor short.
-        let implemented: Vec<&str> = RNG_TRAIT_NAMES
+        // With nothing allowed, the rule fires on exactly the pinned pairs,
+        // each as many times as the row lists it: the table is neither stale
+        // (a row for an impl that is gone, or for another type) nor short (an
+        // impl, or a second one, the row does not pin).
+        let mut pinned: Vec<(String, String)> = site
+            .impls
             .iter()
-            .copied()
-            .filter(|name| {
-                findings(&text, &[])
-                    .iter()
-                    .any(|found| found.detail.starts_with(&format!("`impl {name} for")))
-            })
+            .map(|entry| (entry.trait_name.to_owned(), entry.self_type.to_owned()))
             .collect();
-        let mut listed = site.traits.to_vec();
-        listed.sort_unstable();
-        let mut actual = implemented.clone();
-        actual.sort_unstable();
-        assert_eq!(actual, listed, "{}", path.display());
-        // No other kind of finding hides in an approved site.
-        let others: Vec<String> = findings(&text, site.traits)
+        pinned.sort();
+        assert_eq!(implemented_pairs(&text), pinned, "{}", path.display());
+        // With the row allowed, nothing else hides in an approved site.
+        let others: Vec<String> = findings(&text, site.impls)
             .into_iter()
             .map(|found| format!("{}: {}", found.line, found.detail))
             .collect();
         assert_eq!(others, Vec::<String>::new(), "{}", path.display());
+    }
+}
+
+#[test]
+fn a_second_impl_added_to_an_approved_site_is_refused_while_the_site_still_matches_its_row() {
+    // Both ways for the count: the real file passes with its row, and the
+    // same file with one more impl of a pinned pair, or of a pinned trait for
+    // another type, does not.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for site in RNG_IMPL_SITES {
+        let path = root
+            .join("crates")
+            .join(site.crate_name.trim_start_matches("pigeon-"))
+            .join(site.file);
+        let text = std::fs::read_to_string(&path).expect("the site file exists");
+        assert_eq!(
+            findings(&text, site.impls),
+            Vec::new(),
+            "{}",
+            path.display()
+        );
+        let first = site.impls[0];
+        for extra in [
+            format!("\nimpl {} for {} {{}}\n", first.trait_name, first.self_type),
+            format!("\nimpl {} for Intruder {{}}\n", first.trait_name),
+        ] {
+            let planted = format!("{text}{extra}");
+            let found = findings(&planted, site.impls);
+            assert_eq!(found.len(), 1, "{}: {found:?}", path.display());
+        }
     }
 }
 

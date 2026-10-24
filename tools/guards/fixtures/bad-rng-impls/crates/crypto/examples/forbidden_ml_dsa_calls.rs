@@ -8,3 +8,6 @@ impl TryCryptoRng for Zeros {}
 impl CryptoRng for Zeros {}
 
 fn main() {}
+
+struct Elsewhere;
+impl TryCryptoRng for Elsewhere {}

@@ -323,7 +323,7 @@ impl CrateScan<'_> {
 
     /// The generator-trait scan of one non-test file (PS-243).
     fn rng_impls(&mut self, shown: &str, src: &str) {
-        let allowed = rngimpl::allowed_rng_traits(self.member.name, &portable(shown));
+        let allowed = rngimpl::allowed_rng_impls(self.member.name, &portable(shown));
         for finding in rngimpl::findings(src, allowed) {
             self.report.push(
                 Rule::RngImpl,

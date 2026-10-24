@@ -423,16 +423,35 @@ fn a_hand_written_generator_cannot_hide_in_a_header_a_macro_a_rename_or_a_widene
     // const argument with `>` after the trait (19), and text in strings and
     // comments (22 to 24). fragments.rs: the trait comes from a fragment (7),
     // from `$crate::$fragment` (13) or from a `paste!` group (19); the
-    // bodies of `plain_traits!` (25 to 28) are fine. alias_source.rs:4 is the
+    // bodies of `plain_traits!` (25 to 28) are fine; the call that passes
+    // `rand_core::RngCore` to `by_path_fragment!` (32) is refused (PS-367). alias_source.rs:4 is the
     // rename; `alias_user.rs` uses it and is not reported, because the rename
     // is. cut_off.rs:5 is a header that never ends. exemption.rs: only the
     // exact `#[cfg(test)]` exempts, so `all(test, …)` (6), `any(test, …)`
     // (9), `not(test)` (12), `cfg_attr` (15), a `#[test]` function (20) and
     // an attribute hidden in a macro call (24) are all reported, and so is
     // the item after the exempt ones (38); the exempt module (28, 29), item
-    // (33) and unsafe item (36) are not. `limits.rs` is the known limit,
-    // pinned as a pass: a macro or derive defined elsewhere writes the
-    // `impl`.
+    // (33) and unsafe item (36) are not.
+    // PS-367. `macro_defs.rs`: a `#[macro_export]` macro written in one file
+    // is refused where its body holds the `impl` (8) or takes the trait as a
+    // fragment (17); `macro_users.rs` calls them without a trait name and is
+    // clean. `derive_source.rs`: a `quote!` body of a procedural macro (8,
+    // once for the `impl`, once for the trait name in the call; 9, the trait
+    // is a `quote!` interpolation `#tr`).
+    // `macro_arguments.rs`: a trait passed to a macro defined elsewhere, as
+    // an identifier (5), a path (6), in a `{}` call (7), as a string (8), a
+    // raw string (9), nested (10), as a path in a string (11), in a string
+    // with other words (12, 13, an accepted false positive), in a function
+    // body (16) and in a `macro_rules!` body (21); the lookalikes and the
+    // negated group (25 to 31) are clean. `derives.rs`: `derive` and
+    // attribute macros that name a trait (5, 8, 13 over lines, 17 under
+    // `cfg_attr`, 20, 23 as a string, 26 as a path in a string, 30 doc text,
+    // an accepted false positive); a derive of another name and doc text with
+    // no trait (33 to 39) are clean. `limits.rs` is the documented limit,
+    // pinned as a pass: a dependency macro or derive that spells the trait in
+    // its own body, a `build.rs`-style writer with an `include!` of its
+    // output (PS-376), and byte or undecoded-escape strings in a macro call,
+    // name nothing here.
     let report = run("rng-impl-escapes");
     let mut found: Vec<String> = report
         .violations
@@ -452,9 +471,13 @@ fn a_hand_written_generator_cannot_hide_in_a_header_a_macro_a_rename_or_a_widene
     let mut expected: Vec<String> = [
         ("alias_source", &[4][..]),
         ("cut_off", &[5]),
+        ("derive_source", &[8, 8, 9]),
+        ("derives", &[5, 8, 13, 17, 20, 23, 26, 30]),
         ("exemption", &[6, 9, 12, 15, 20, 24, 38]),
-        ("fragments", &[7, 13, 19]),
+        ("fragments", &[7, 13, 19, 32]),
         ("headers", &[5, 8, 10, 11, 12, 13, 14, 15, 16, 17, 25]),
+        ("macro_arguments", &[5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 21]),
+        ("macro_defs", &[8, 17]),
     ]
     .iter()
     .flat_map(|(file, lines)| {

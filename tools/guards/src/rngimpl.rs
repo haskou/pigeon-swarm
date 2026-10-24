@@ -24,8 +24,9 @@
 //! - an `impl` header whose trait is not a plain path, so the guard cannot
 //!   see which trait it implements: a macro fragment (`impl $trait for $ty`;
 //!   `$crate` is fine), a bracket or parenthesis group (a `paste!`-built
-//!   name), or a header that never ends (unbalanced or cut-off source). The
-//!   guard fails closed on these rather than pass them.
+//!   name), a `quote!` interpolation (`impl #tr for #name`, in the body of a
+//!   procedural macro), or a header that never ends (unbalanced or cut-off
+//!   source). The guard fails closed on these rather than pass them.
 //!
 //! Matching is by name, not by resolution: a local trait that happens to be
 //! called `Rng` is refused too; rename it. An inherent `impl`, an `impl` of
@@ -47,17 +48,77 @@
 //! `examples/` and `benches/` are product code here, and so is anything behind
 //! a Cargo feature such as `test-support`.
 //!
-//! # Known limitations
+//! # Pinned impls
 //!
-//! The scan is lexical and does not expand macros. It cannot see an `impl`
-//! that a macro defined in another file or crate writes (`other::make_rng!(W);`
-//! where the macro body holds `impl RngCore for $ty`), a `#[derive]` of a
-//! dependency's procedural macro that emits one, or a trait reached only
-//! through a re-export under another name made by a dependency. Every macro
-//! body in the crate's own files is read, since its tokens are in the file.
-//! These are pinned as passes in `fixtures/adversarial/rng-impl-escapes`;
-//! closing them needs macro expansion or a compiler oracle (follow-up
-//! fixture card).
+//! A row of [`RNG_IMPL_SITES`] lists the exact implementations its file may
+//! hold, each as a trait name and a self type ([`AllowedImpl`]). One row entry
+//! allows one `impl`: a second `impl RngCore for AbortingRng` in the same
+//! file, an impl of a listed trait for another type, a self type written as a
+//! macro fragment (`impl RngCore for $ty`) and a trait the row does not list
+//! are all refused. The self type is the tokens after `for`, up to the body or
+//! `where`, with the whitespace taken out (`AbortingRng`, `Wrapper<T>`).
+//!
+//! # Macros, derives and attributes (PS-367)
+//!
+//! The scan does not expand macros, and decides not to: `cargo expand` is not
+//! in the dev image (and installing it needs a Dockerfile change, which forces
+//! every agent to rebuild), `rustc -Zunpretty=expanded` needs the nightly
+//! switch and a full build of the member with its dependencies, and the guards
+//! are a docker-free, per-file, deterministic source scan that runs before any
+//! build. Instead the lexical scan closes what it can see, and the rest is
+//! closed by who can write it:
+//! - a macro defined in a workspace member (a `macro_rules!` with
+//!   `#[macro_export]`, in another file or crate, or a `quote!` body of a
+//!   procedural macro) is read where it is defined: its tokens hold the
+//!   `impl RngCore for $ty`, and that file is not an approved site, so it is
+//!   refused there, wherever it is invoked from (fixtures `macro_defs.rs`,
+//!   `macro_users.rs`, `derive_source.rs`);
+//! - a trait passed as a macro argument to a macro defined elsewhere
+//!   (`crate::macros::implement!(RngCore, W)`, `make!(rand_core::CryptoRng)`,
+//!   `make!("RngCore")`, `make!("rand_core::RngCore", W)`,
+//!   `make!("RngCore + Send", W)`) is refused at the call: any macro
+//!   invocation whose arguments hold a name of [`RNG_TRAIT_NAMES`], as an
+//!   identifier or as a word of a string literal (the literal is split on
+//!   every character that is not a letter, digit or `_`), because the guard
+//!   cannot see what the macro writes with it. A bound inside a macro call is
+//!   refused as well; write the bound outside the call
+//!   (`fixtures/adversarial/rng-impl-escapes`, `macro_arguments.rs`).
+//!   Accepted false positives: any string in a macro call or an attribute that
+//!   merely mentions a name of the list as a word (`"uses RngCore inside"`,
+//!   `#[doc = "RngCore is a trait"]`, a `panic!` message that says
+//!   `Generator`) is refused too; reword it or move the text out of the call.
+//!   A string with an escape the lexer does not decode (`"\x52ngCore"`) and a
+//!   byte string (`b"RngCore"`, `br#"RngCore"#`) are not read at all
+//!   (`limits.rs` pins a byte string as a pass);
+//! - a derive or attribute macro that names a generator trait
+//!   (`#[derive(RngCore)]`, `#[derive(Clone, rand_core::CryptoRng)]`,
+//!   `#[cfg_attr(unix, derive(SeedableRng))]`, `#[implement(TryRng)]`) is
+//!   refused: any attribute holding such a name or a word of a string
+//!   (`derives.rs`);
+//! - the `impl` a procedural macro writes with `quote!` is read where it is
+//!   written; when the trait is an interpolation (`impl #tr for #name {}`) the
+//!   header is refused as unreadable (`derive_source.rs`);
+//! - one case that stays open is a macro, derive or attribute from a
+//!   dependency outside the workspace that writes the `impl` with the trait
+//!   spelled in its own body (`other_crate::make_generators!(Wrapper)`,
+//!   `#[derive(DeriveGenerator)]`; `limits.rs` pins it as a pass), and a trait
+//!   reached only through a re-export under another name made by a
+//!   dependency. The decision is to leave it to dependency review: such a
+//!   macro crate needs `rand_core` (or a re-exporter) in its own manifest, so
+//!   it shows up as a new package in `Cargo.lock`, which is a shared file
+//!   changed only by cards that list it and reviewed by the technical director.
+//!   A mechanical closure (refuse a macro or proc-macro package that depends
+//!   on `rand_core` in the resolved closure of a product member) needs the
+//!   lockfile walk of `transitive.rs`, not a per-file scan: filed as a
+//!   follow-up;
+//! - the other case that stays open is code generated at build time: a
+//!   `build.rs` (or any file) that writes `impl rand_core::RngCore for W {}`
+//!   into a string (a plain `fs::write` call, not a macro) and a source file
+//!   that `include!`s it from `OUT_DIR`. The text is in no file the scan
+//!   reads, and the `include!` names no trait (`limits.rs` pins both as a
+//!   pass). It is filed as the follow-up card PS-376.
+
+pub use sites::{AllowedImpl, RNG_IMPL_SITES, RngImplSite, allowed_rng_impls};
 
 use crate::lexer::{Token, TokenKind, tokens};
 use crate::testcode::test_code;
@@ -87,55 +148,6 @@ pub const RNG_TRAIT_NAMES: &[&str] = &[
     "CryptoRngCore",
 ];
 
-/// A file that may hold a hand-written generator trait implementation, and
-/// which traits it may implement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RngImplSite {
-    /// The workspace crate.
-    pub crate_name: &'static str,
-    /// The file, relative to the crate directory, with `/` separators.
-    pub file: &'static str,
-    /// The names of [`RNG_TRAIT_NAMES`] the file may implement.
-    pub traits: &'static [&'static str],
-    /// Why the file is excused, with the ADR or card that says so.
-    pub reason: &'static str,
-}
-
-/// The files that may implement a generator trait. Every entry is backed by
-/// an ADR; `tests/rng_impls.rs` fails when a file or an implementation
-/// vanishes, so the table cannot go stale. Aliases, macro fragments and
-/// unparseable headers are refused even here.
-pub const RNG_IMPL_SITES: &[RngImplSite] = &[
-    RngImplSite {
-        crate_name: "pigeon-crypto",
-        file: "src/random.rs",
-        traits: &["RngCore", "CryptoRng"],
-        reason: "AbortingRng, the one crate-private draw path handed to libsignal (ADR 0013 sections 3.5 and 3.6)",
-    },
-    RngImplSite {
-        crate_name: "pigeon-crypto",
-        file: "src/identity_pq.rs",
-        traits: &["TryRng", "TryCryptoRng"],
-        reason: "OneShotBlock, the one-shot randomness of ML-DSA signing, one 32-byte block drawn through the aborting path (ADR 0012 section 2.8 condition 4, ADR 0013 row 21)",
-    },
-    RngImplSite {
-        crate_name: "pigeon-crypto",
-        file: "examples/forbidden_ml_dsa_calls.rs",
-        traits: &["TryRng", "TryCryptoRng"],
-        reason: "a stand-in generator in a lint negative control that needs the `lint-negative-controls` feature and is never run (ADR 0012 section 2.8 condition 6, PS-265)",
-    },
-];
-
-/// The traits `file` of `crate_name` may implement, or an empty list when it
-/// is not an approved site. `file` is relative to the crate directory.
-#[must_use]
-pub fn allowed_rng_traits(crate_name: &str, file: &str) -> &'static [&'static str] {
-    RNG_IMPL_SITES
-        .iter()
-        .find(|site| site.crate_name == crate_name && site.file == file)
-        .map_or(&[], |site| site.traits)
-}
-
 /// One refused `impl` or alias.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RngImplFinding {
@@ -150,35 +162,55 @@ enum Header<'a> {
     /// Not a trait implementation: an inherent `impl`, or an `impl Trait`
     /// type in some other position.
     NotATraitImpl,
-    /// The tokens between `impl` and `for`: generics, then the trait path.
-    Trait(&'a [Token]),
+    /// A trait implementation: the tokens between `impl` and `for` (generics,
+    /// then the trait path) and the self type after `for`.
+    Trait {
+        /// Generics, then the trait path.
+        header: &'a [Token],
+        /// The type up to the body, a `where` clause or the end of the item.
+        self_type: &'a [Token],
+    },
     /// The source ended before the header did.
     Unterminated,
 }
 
 /// Every refused generator trait implementation of non-test code in `src`,
-/// in line order. `allowed` are the names of [`RNG_TRAIT_NAMES`] the file may
-/// implement ([`allowed_rng_traits`]).
+/// in line order. `allowed` are the implementations the file may hold
+/// ([`allowed_rng_impls`]); each entry allows one `impl`.
 #[must_use]
-pub fn findings(src: &str, allowed: &[&str]) -> Vec<RngImplFinding> {
+pub fn findings(src: &str, allowed: &[AllowedImpl]) -> Vec<RngImplFinding> {
     let tokens = tokens(src);
     let test = test_code(&tokens);
     if test.whole_file {
         return Vec::new();
     }
+    let chars: Vec<char> = src.chars().collect();
+    let mut claimed = vec![false; allowed.len()];
     let mut out = Vec::new();
     for index in 0..tokens.len() {
         if test.contains(index) {
             continue;
         }
         alias_finding(&tokens, index, &mut out);
+        invocations::findings(&tokens, index, &mut out);
         if tokens[index].is_keyword("impl") {
-            impl_findings(&tokens, index, allowed, &mut out);
+            let site = Site {
+                chars: &chars,
+                allowed,
+            };
+            impl_findings(&tokens, index, &site, &mut claimed, &mut out);
         }
     }
     out.sort_by(|a, b| (a.line, &a.detail).cmp(&(b.line, &b.detail)));
     out.dedup();
     out
+}
+
+/// The file being scanned: its characters (token positions index into them)
+/// and the implementations it may hold.
+struct Site<'a> {
+    chars: &'a [char],
+    allowed: &'a [AllowedImpl],
 }
 
 /// Reports `Trait as Alias` when `Trait` is in [`RNG_TRAIT_NAMES`].
@@ -209,7 +241,8 @@ fn alias_finding(tokens: &[Token], index: usize, out: &mut Vec<RngImplFinding>) 
 fn impl_findings(
     tokens: &[Token],
     impl_index: usize,
-    allowed: &[&str],
+    site: &Site<'_>,
+    claimed: &mut [bool],
     out: &mut Vec<RngImplFinding>,
 ) {
     let line = tokens[impl_index].line;
@@ -219,13 +252,31 @@ fn impl_findings(
             line,
             detail: "`impl` header that never ends (cut-off or unbalanced source): the guard cannot see which trait it implements".into(),
         }),
-        Header::Trait(header) => trait_findings(header, allowed, out),
+        Header::Trait { header, self_type } => {
+            let self_type = self_type_text(site.chars, self_type);
+            trait_findings(header, &self_type, site, claimed, out);
+        }
     }
+}
+
+/// The self type as pinned in [`AllowedImpl::self_type`]: the source text of
+/// its tokens, without whitespace or comments.
+fn self_type_text(chars: &[char], self_type: &[Token]) -> String {
+    self_type
+        .iter()
+        .flat_map(|token| chars[token.start..token.end].iter())
+        .collect()
 }
 
 /// The names and unreadable parts at bracket depth zero of `header`, the
 /// tokens between `impl` and `for`.
-fn trait_findings(header: &[Token], allowed: &[&str], out: &mut Vec<RngImplFinding>) {
+fn trait_findings(
+    header: &[Token],
+    self_type: &str,
+    site: &Site<'_>,
+    claimed: &mut [bool],
+    out: &mut Vec<RngImplFinding>,
+) {
     let mut angle = 0usize;
     for (offset, token) in header.iter().enumerate() {
         match &token.kind {
@@ -234,13 +285,8 @@ fn trait_findings(header: &[Token], allowed: &[&str], out: &mut Vec<RngImplFindi
                 angle = angle.saturating_sub(1);
             }
             TokenKind::Ident { name, .. } if angle == 0 => {
-                if RNG_TRAIT_NAMES.contains(&name.as_str()) && !allowed.contains(&name.as_str()) {
-                    out.push(RngImplFinding {
-                        line: token.line,
-                        detail: format!(
-                            "`impl {name} for …` is a hand-written random generator: draw through the aborting path of `pigeon-crypto` instead (ADR 0013 sections 3.1 and 3.6); only the sites of `RNG_IMPL_SITES` may implement one"
-                        ),
-                    });
+                if RNG_TRAIT_NAMES.contains(&name.as_str()) {
+                    refuse_unless_pinned(name, self_type, token.line, site, claimed, out);
                 }
             }
             TokenKind::Punct('$') if angle == 0 => {
@@ -250,6 +296,9 @@ fn trait_findings(header: &[Token], allowed: &[&str], out: &mut Vec<RngImplFindi
                 if !is_crate {
                     out.push(unreadable(token.line, "a macro fragment"));
                 }
+            }
+            TokenKind::Punct('#') if angle == 0 => {
+                out.push(unreadable(token.line, "a quote interpolation"));
             }
             TokenKind::Punct('(' | '[') if angle == 0 => {
                 out.push(unreadable(token.line, "a bracket group"));
@@ -264,6 +313,54 @@ fn trait_findings(header: &[Token], allowed: &[&str], out: &mut Vec<RngImplFindi
             | TokenKind::Punct(_) => {}
         }
     }
+}
+
+/// Lets an `impl trait_name for self_type` pass when a pinned entry of the
+/// site matches and has not been used yet; otherwise reports why not.
+fn refuse_unless_pinned(
+    trait_name: &str,
+    self_type: &str,
+    line: usize,
+    site: &Site<'_>,
+    claimed: &mut [bool],
+    out: &mut Vec<RngImplFinding>,
+) {
+    let matching =
+        |entry: &AllowedImpl| entry.trait_name == trait_name && entry.self_type == self_type;
+    if let Some(free) = site
+        .allowed
+        .iter()
+        .enumerate()
+        .position(|(position, entry)| matching(entry) && !claimed[position])
+    {
+        claimed[free] = true;
+        return;
+    }
+    let reason = if site.allowed.iter().any(matching) {
+        "a second implementation: the approved site pins exactly one of this trait for this type"
+            .to_owned()
+    } else if site
+        .allowed
+        .iter()
+        .any(|entry| entry.trait_name == trait_name)
+    {
+        let pinned: Vec<&str> = site
+            .allowed
+            .iter()
+            .filter(|entry| entry.trait_name == trait_name)
+            .map(|entry| entry.self_type)
+            .collect();
+        format!(
+            "not for the type the approved site pins ({})",
+            pinned.join(", ")
+        )
+    } else {
+        "a hand-written random generator: draw through the aborting path of `pigeon-crypto` instead (ADR 0013 sections 3.1 and 3.6); only the sites of `RNG_IMPL_SITES` may implement one, and only the traits and types they pin".to_owned()
+    };
+    out.push(RngImplFinding {
+        line,
+        detail: format!("`impl {trait_name} for {self_type}` is {reason}"),
+    });
 }
 
 /// The finding for a trait position the guard cannot read.
@@ -287,7 +384,10 @@ fn impl_header(tokens: &[Token], impl_index: usize) -> Header<'_> {
         let top_level = angle == 0 && nesting == 0;
         match &token.kind {
             TokenKind::Ident { .. } if top_level && token.is_keyword("for") => {
-                return Header::Trait(&tokens[impl_index + 1..index]);
+                return Header::Trait {
+                    header: &tokens[impl_index + 1..index],
+                    self_type: &tokens[index + 1..self_type_end(tokens, index + 1)],
+                };
             }
             TokenKind::Ident { .. } if top_level && token.is_keyword("where") => {
                 return Header::NotATraitImpl;
@@ -328,6 +428,41 @@ fn impl_header(tokens: &[Token], impl_index: usize) -> Header<'_> {
     Header::Unterminated
 }
 
+/// The index where the self type that starts at `from` ends: at the body, a
+/// `where` clause or a `;`, outside any bracket; the end of the source when
+/// none follows.
+fn self_type_end(tokens: &[Token], from: usize) -> usize {
+    let mut angle = 0usize;
+    let mut nesting = 0usize;
+    let mut index = from;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        let top_level = angle == 0 && nesting == 0;
+        match &token.kind {
+            TokenKind::Ident { .. } if top_level && token.is_keyword("where") => return index,
+            TokenKind::Punct('<') => angle += 1,
+            TokenKind::Punct('>') if !is_arrow_head(tokens, index) => {
+                angle = angle.saturating_sub(1);
+            }
+            TokenKind::Punct('(' | '[') => nesting += 1,
+            TokenKind::Punct(')' | ']') => nesting = nesting.saturating_sub(1),
+            TokenKind::Punct('{' | ';') if top_level => return index,
+            TokenKind::Punct('{') => {
+                index = group_end(tokens, index);
+                continue;
+            }
+            // Anything else is part of the type.
+            TokenKind::Ident { .. }
+            | TokenKind::Str(_)
+            | TokenKind::OtherLiteral
+            | TokenKind::Lifetime
+            | TokenKind::Punct(_) => {}
+        }
+        index += 1;
+    }
+    tokens.len()
+}
+
 /// Whether the `>` at `index` is the head of `->` (or `=>`).
 fn is_arrow_head(tokens: &[Token], index: usize) -> bool {
     index > 0
@@ -352,6 +487,9 @@ fn group_end(tokens: &[Token], open: usize) -> usize {
     }
     tokens.len()
 }
+
+mod invocations;
+mod sites;
 
 #[cfg(test)]
 mod tests;

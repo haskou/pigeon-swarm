@@ -60,7 +60,7 @@ fn unlisted_scripts_and_an_unlisted_file_of_a_listed_script_are_refused() {
     let expect = [
         "pigeon-net: build script build.rs: the member has no row",
         "pigeon-net: src/lib.rs:3: include! of \"/generated_rng.rs\" from OUT_DIR pulls in Rust written by a build script, which no source scan reads; its build script is not an approved one",
-        "pigeon-proto: src/lib.rs:13: include! of \"/gen.rs\" from OUT_DIR pulls in Rust written by a build script, which no source scan reads; `gen.rs` is not among the files the row approves (pigeon.mailbox.v0.rs, pigeon.identity.v1.rs, pigeon.directory.v0.rs)",
+        "pigeon-proto: src/lib.rs:13: include! of \"/gen.rs\" from OUT_DIR pulls in Rust written by a build script, which no source scan reads; `gen.rs` is not among the files the row approves (pigeon.mailbox.v0.rs, pigeon.identity.v1.rs, pigeon.directory.v0.rs, pigeon.mailbox.v1.rs)",
         "pigeon-store: build script build.rs: the member has no row",
     ];
     for (text, needle) in found.iter().zip(expect) {

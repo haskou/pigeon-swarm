@@ -7,7 +7,8 @@
   no-downgrade checks (2.9), the locator file (2.10) and the known-answer vectors (2.11). **Two decisions are
   open and are not taken here** (2.5): the macOS route (Swift shim or signed app) and whether the host may run Rust
   on macOS hardware. **Amended by card PS-226** (marked `[PS-226]`): the third, whether the T0 no-password mode
-  needs user presence (2.5 D3), was decided by the user on 2026-10-23: it does. The factor
+  needs user presence (2.5 D3), was decided by the user on 2026-10-23: it does. **Amended by card PS-189**
+  (marked `[PS-189]`): what same-user malware can do with the chip (2.12). The factor
   derivations are own constructions and need the security-lead's review (spec §9).
 - Date: 2026-10-23
 - Author: TD-PS018 (technical-director), from the S6 report of CE-PS006; amendment PS-093 by CE-PS093
@@ -483,6 +484,42 @@ DSTs in `factor_vectors.rs`, and adds the tests named in 2.8 rules 2 and 3. Ever
 PS-096) shows that its adapter plus `crypto` reproduces its kind's `raw` and `factor` rows (with the software key
 of `device_scalar` where the hardware key cannot be imported).
 
+### 2.12 [PS-189] Same-user malware and the chip (threat note)
+
+Decision: the T0 no-password mode requires user presence (2.5 D3, user decision 2026-10-23). Card PS-307 shipped
+the gate: `check_mode` in `crates/crypto/src/local_protection/mode.rs` runs on write and on read, before any factor
+call, HKDF or AEAD. It allows the mode only when the build's capability is `PresenceEnforcedOnly` (desktop, never
+web or mobile), the kind is `0x01`, `0x02` or `0x03` (never `0x04`) and the adapter reports `Presence::Enforced`.
+This card changes no UX and no code. It records what the presence rule does and does not protect.
+
+| Case | What malware running as the same user can do with the chip |
+|---|---|
+| T0, no-password mode | It can ask the chip, but the hardware key's access policy makes the OS show a Touch ID or Windows Hello prompt. It cannot get the factor silently. It can still try to time its request to a moment when the user expects a prompt. |
+| T0, with a password | **The factor carries no presence requirement.** The malware asks the chip silently and gets the factor (K3). The password is the only barrier left: the malware needs it as well (a keylogger gives it). |
+| T1 | Any process of the same user reads the item (2.3 rule 7 (b)). Presence does not apply. |
+| T2 | There is no factor. The password is the only protection. |
+
+Rules:
+1. **Presence protects only the no-password mode.** With a password, T0 protects against a stolen or copied disk or
+   database (the chip is not there), not against code running as the user on the same machine. Documents and the UI
+   must not say "hardware-protected" in a way that promises more.
+2. Requiring presence for the password mode too would be a UX change (a prompt at every unlock). It is not decided.
+   It needs a user decision and an amendment here.
+3. Presence is enforced by the hardware key's policy, never by a prompt in the app (2.5 D3). "Presence enforced" is
+   the adapter's report: cards PS-094 to PS-096 must test on real hardware that a key without the policy reports
+   `NotEnforced`.
+4. Presence does not help once the app is unlocked. Malware that reads the memory of the running process, or
+   replaces the application binary, is outside this protection (same class as ADR 0002 §2.10).
+5. The no-password wrap is protected by the factor alone. A user who picks it accepts that anyone who can pass the
+   presence check on that device opens the data. The screen states this before the user picks the mode (2.5 D3).
+
+Threat-model text (proposed verbatim for the spec §9 list; this card does not edit the spec): "The hardware second
+factor is bound to the device, not to the application. With a password, the factor needs no user presence, so
+malware running as the same user can ask the chip for it and is stopped only by the password. In the no-password
+mode (desktop, Touch ID or Windows Hello enforced by the hardware key) the chip answers only after the user
+approves. An unencrypted Secret Service collection reduces T1 to T2, and any process of the same user can read the
+T1 item (ADR 0008 §2.3 rule 7, §2.12)."
+
 ## 3. Consequences
 
 Positive:
@@ -496,7 +533,7 @@ Negative / accepted:
 - Same-user malware on the same machine can ask the chip for the factor: the S6 probe disabled authValue and user
   presence on purpose (no UI in the probe). **[PS-226]** Since the user decision on D3 (2026-10-23), the no-password
   mode requires user presence, so there the factor cannot be asked for silently; with a password at T0 the
-  factor has no presence requirement (T1 is a software value, T2 has no factor). The threat model must say both (PS-189, 2.5 D3).
+  factor has no presence requirement (T1 is a software value, T2 has no factor). The threat model must say both (PS-189, 2.5 D3); **[PS-189]** 2.12 says it.
 - Intel Macs without T2 are T1 or T2 (K5).
 - macOS needs a Swift toolchain on the build and CI hosts (route A) or a signed distribution (route B).
 - Windows and Linux T0 are untested designs until PS-095 and PS-096.
@@ -613,3 +650,4 @@ the node image (one-time pull).
 | 2026-10-23 | PS-093 | Chosen: amend this ADR rather than add a companion, because it already holds the contract and the tier policy and named PS-093 as its completion, so one document stays the source. New 2.7 (port, Rust buffer across FFI, error classes), 2.8 (kind ids, one construction per kind, all-zero refusal, inputs recomputed), 2.9 (mode and kind pairs, `pigeon.unlock.pwonly.v1`), 2.10 (locator file, 0600, never wiped), 2.11 (vectors and oracles); `peer_pub` no longer stored (2.1, 2.2); RSA fallback is its own kind and Windows ECDH is big-endian (2.4); T2 rationale reworded after the PS-018 security re-review (2.3 rule 6); restore from seed stays reachable and nothing is wiped (rule 1); no mock keyring store in release builds (rule 5); D3 user presence open (2.5); `p256` pinned (2.6); ADR 0001 [A7] registers the strings |
 | 2026-10-23 | PS-093 (rework, security review SL-PS093) | T1 exception conditions, threat-model sentence and deletion of the superseded item (2.3 rule 7, M1); T1 item stays on the device, Windows local persistence and macOS `ThisDeviceOnly` (rule 5 (e), M2); one locator file per kind, reader picks the header's kind, re-wrap write order, 4096-byte cap (2.10, M3, INFO c); only `Absent` selects a lower tier (2.3 rule 3, 2.7 `Availability`, L1); "per-install" wording narrowed explicitly (2.1, L3); double derivation at creation (2.8 rule 2, L4); non-exportable keys and sealed secret types (2.4, 2.7 rules 5-6, L5); pair check before Argon2 (2.9 rule 1, INFO a); `AdapterFault` reason, creation writes nothing (2.8 rule 2, INFO b); OpenSSL self-test writes only into the output directory (section 8, INFO d) |
 | 2026-10-23 | PS-226 | D3 decided by the user: the T0 no-password mode requires user presence and is not offered where presence is unavailable (Linux, the web); the password is mandatory on mobile in v1 (header, 2.3 rule 2, 2.5 D3, section 3). Spec §3.3 and the decision log carry the same text; no change to the constructions of 2.8; the pairs of 2.9 change: the no-password row loses `0x04`, `0x03` needs the Windows Hello presence policy, and the adapter reports "presence enforced" (2.9 rule 1). The code gate is a separate crypto card |
+| 2026-10-24 | PS-189 | New 2.12: the no-password presence rule as shipped by PS-307 (`check_mode`), a table of what same-user malware can do per tier, the statement that with a password the T0 factor has no presence requirement and presence protects only the no-password mode, and the threat-model sentence proposed for spec §9 |

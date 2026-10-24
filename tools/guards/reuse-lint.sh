@@ -3,24 +3,26 @@
 # `reuse lint` over the repository minus an explicit exclusion list (spec §7.4
 # step 4), with negative controls. Run: `./dev just reuse`.
 #
-# Why a copy: the project has no VCS yet, so reuse cannot apply ignore rules
-# and lints every file on disk, including untracked artifacts and the studio's
-# own tooling, whose licence this project does not decide. This script copies
-# everything except the exclusions below into a temporary directory and runs
-# the unmodified `reuse lint` there, with the real REUSE.toml and LICENSES/.
+# Why a copy: the lint runs on a copy of the tree that has no .git, so it sees
+# only the product scope and the explicit exclusion lists below, never the
+# untracked artifacts or the maintainer-only tool folders that are not shipped
+# in this repository (their licence is not decided here). This script copies
+# everything except the exclusions into a temporary directory and runs the
+# unmodified `reuse lint` there, with the real REUSE.toml and LICENSES/.
 #
 # Scope is "everything not excluded": a new file anywhere in the product tree
 # is linted by default. A new top-level entry (or a new directory in tools/)
 # that is in neither list fails the run, so it is decided on purpose: product
-# (licensed, linted) or excluded (studio tooling, build output).
+# (licensed, linted) or excluded (maintainer-only tools, build output).
 #
 # Negative controls (always run after the real lint, on the same copy):
 # 1. a header-less Rust file in crates/ must make `reuse lint` fail;
 # 2. an unknown top-level entry must make the scope check fail.
 # If either control passes, the lint is not checking anything: exit 1.
 #
-# The exclusions mirror .gitignore (studio material is not versioned, PS-150):
-# the lint sees what a clean clone sees, with or without the studio folders.
+# The exclusions mirror .gitignore (the maintainer-only folders are not
+# versioned, PS-150): the lint sees what a clean clone sees, with or without
+# those folders.
 set -euo pipefail
 shopt -s nullglob dotglob
 
@@ -31,14 +33,14 @@ product_top=(
     Dockerfile .dockerignore .gitignore
     crates apps docs e2e site tools
 )
-# Top-level entries that are studio tooling or local state (not linted).
-# internal/ and spikes/ are studio material that .gitignore keeps out of git
-# (PS-150), so a clean clone has neither; they stay on disk and are not linted.
+# Top-level entries that are maintainer-only tools or local state (not linted).
+# internal/ and spikes/ are kept out of git by .gitignore (PS-150), so a clean
+# clone has neither; they stay on disk and are not linted.
 excluded_top=(
     .studio .claude planning kw kw.cmd studio studio.cmd AGENTS.md CLAUDE.md
     internal spikes .kw-review .kw-work target .DS_Store .git
 )
-# Directories of tools/: product, and studio tooling.
+# Directories of tools/: product, and maintainer-only tools.
 product_tools=(dev guards flows refactor)
 excluded_tools=(kanban studio)
 # Excluded paths below the top level (relative to the root).

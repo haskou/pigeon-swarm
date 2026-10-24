@@ -3,7 +3,7 @@
 # Builds a clean clone of the working tree and runs `just ci` there (card PS-153).
 #
 # Why: `just ci` on the working tree can pass because of files git does not
-# carry (studio folders, ignored build output, a stray local file). The clean
+# carry (maintainer-only tool folders, ignored build output, a stray local file). The clean
 # clone holds exactly what `git ls-files --cached --others --exclude-standard`
 # lists: tracked files plus untracked files that are not ignored. That is the
 # tree a first commit would contain, and it still works before any commit

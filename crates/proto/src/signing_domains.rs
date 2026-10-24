@@ -77,6 +77,32 @@ const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
     b"pigeon.mls-binding.v1",
 ];
 
+/// [A19] Every domain prefix signed with a node's per-network libp2p identity
+/// key (Ed25519, the key behind its `PeerId` in that network, ADR 0003 §3.1).
+/// That key also signs the libp2p handshakes and envelopes listed in
+/// [`LIBP2P_SIGNING_CONTEXTS`], so a domain here must not be prefix-related to
+/// any of them. The sealed rendezvous record's envelope (ADR 0010 §2.3.5) is
+/// written out until PS-030 defines it in `pigeon-proto`.
+const NODE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[b"pigeon.rendezvous-envelope.v1"];
+
+/// [A19] The fixed prefix of every message libp2p signs with a node identity
+/// key, at the pinned versions: the Noise static-key payload
+/// (`libp2p-noise` 0.47.0 `protocol.rs`, `STATIC_KEY_DOMAIN`), the TLS
+/// certificate extension (`libp2p-tls` 0.7.0 `certificate.rs`,
+/// `P2P_SIGNING_PREFIX`), and the signed envelopes, whose signed bytes start
+/// with the varint length of the domain and the domain (`libp2p-core` 0.44.0
+/// `signed_envelope.rs`, `signature_payload`): the peer record and its legacy
+/// domain (`peer_record.rs`) and the circuit relay v2 reservation voucher
+/// (`libp2p-relay-rsvp`, relay specification; not yet in `Cargo.lock`, listed
+/// because spec §4.3 runs circuit relay v2).
+const LIBP2P_SIGNING_CONTEXTS: &[&[u8]] = &[
+    b"noise-libp2p-static-key:",
+    b"libp2p-tls-handshake:",
+    b"\x12libp2p-peer-record",
+    b"\x14libp2p-routing-state",
+    b"\x11libp2p-relay-rsvp",
+];
+
 /// The `pigeon.` strings that are not signing domains: HKDF infos (ADR 0001
 /// §2.3), the `AccountId` hash prefix (§2.9) and the username index-key hash
 /// prefixes (spec §3.6.4, [A5]). The first three are defined in `pigeon-crypto`,
@@ -143,6 +169,13 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.device-auth-key-nonce.v1", Kind::HkdfInfo),
     // [A18] ADR 0013 row 24: the hedged seal nonce of the private prekeys (PS-238).
     (b"pigeon.random.private-prekeys-nonce.v1", Kind::HkdfInfo),
+    // [A19] ADR 0010 section 2.3.3 and 2.3.4 (PS-188): the per-epoch name,
+    // seal and nonce keys of the sealed rendezvous record, and its hedged
+    // nonce (ADR 0013 row 25).
+    (b"pigeon.rendezvous.name-key.v1", Kind::HkdfInfo),
+    (b"pigeon.rendezvous.seal-key.v1", Kind::HkdfInfo),
+    (b"pigeon.rendezvous.nonce-key.v1", Kind::HkdfInfo),
+    (b"pigeon.random.rendezvous-nonce.v1", Kind::HkdfInfo),
 ];
 
 /// Registered strings that the design fixes (spec §3.6.4, ADR 0001 §2.3 [A5],
@@ -172,6 +205,12 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.device-list-key.v1",
     "pigeon.profile-key.v1",
     "pigeon.device-bundle-key.v1",
+    // [A19] ADR 0010 section 2.3 (PS-188): PS-030 defines all five.
+    "pigeon.rendezvous.name-key.v1",
+    "pigeon.rendezvous.seal-key.v1",
+    "pigeon.rendezvous.nonce-key.v1",
+    "pigeon.random.rendezvous-nonce.v1",
+    "pigeon.rendezvous-envelope.v1",
 ];
 
 /// The first byte of every serialized libsignal public key the identity key
@@ -209,6 +248,8 @@ enum Kind {
     HashPrefix,
     SigningDomain,
     IdentitySigningDomain,
+    /// [A19] Domain signed with a node's per-network libp2p identity key.
+    NodeKeySigningDomain,
     /// [A7] RFC 9380 `hash_to_curve` domain separation tag (ADR 0008 §2.8).
     HashToCurveDst,
     /// [A7] Fixed message a hardware key MACs or signs (ADR 0008 §2.8).
@@ -225,6 +266,7 @@ impl Kind {
             "hash prefix" => Some(Self::HashPrefix),
             "signing domain (device auth key)" => Some(Self::SigningDomain),
             "signing domain (identity key)" => Some(Self::IdentitySigningDomain),
+            "signing domain (node network key)" => Some(Self::NodeKeySigningDomain),
             "hash-to-curve DST" => Some(Self::HashToCurveDst),
             "hardware input" => Some(Self::HardwareInput),
             "AEAD associated data" => Some(Self::AeadAssociatedData),
@@ -241,22 +283,45 @@ fn registered_strings() -> Vec<(String, Kind)> {
     let identity = IDENTITY_KEY_SIGNING_DOMAINS
         .iter()
         .map(|domain| (*domain, Kind::IdentitySigningDomain));
+    let node = NODE_KEY_SIGNING_DOMAINS
+        .iter()
+        .map(|domain| (*domain, Kind::NodeKeySigningDomain));
     OTHER_PIGEON_STRINGS
         .iter()
         .copied()
         .chain(device_auth)
         .chain(identity)
+        .chain(node)
         .map(|(bytes, kind)| (String::from_utf8_lossy(bytes).into_owned(), kind))
         .collect()
 }
 
-/// The signing domains of both keys, device auth first.
+/// The signing domains of every key, device auth first, then identity, then
+/// node network key ([A19]).
 fn all_signing_domains() -> Vec<&'static [u8]> {
     DEVICE_AUTH_SIGNING_DOMAINS
         .iter()
         .chain(IDENTITY_KEY_SIGNING_DOMAINS)
+        .chain(NODE_KEY_SIGNING_DOMAINS)
         .copied()
         .collect()
+}
+
+/// [A19] `(domain, context)` for every domain in `domains` that is
+/// prefix-related to a libp2p signing context of [`LIBP2P_SIGNING_CONTEXTS`].
+fn libp2p_collisions(domains: &[&[u8]]) -> Vec<(String, String)> {
+    let mut collisions = Vec::new();
+    for domain in domains {
+        for context in LIBP2P_SIGNING_CONTEXTS {
+            if domain.starts_with(context) || context.starts_with(domain) {
+                collisions.push((
+                    domain.escape_ascii().to_string(),
+                    context.escape_ascii().to_string(),
+                ));
+            }
+        }
+    }
+    collisions
 }
 
 /// Whether `domain` starts with a libsignal key type byte (or is empty, which
@@ -348,9 +413,10 @@ fn follows_the_segmented_label_form(label: &[u8]) -> bool {
 /// hardware inputs may add segments.
 fn follows_the_form_of_its_kind(string: &[u8], kind: Kind) -> bool {
     match kind {
-        Kind::SigningDomain | Kind::IdentitySigningDomain | Kind::HashPrefix => {
-            follows_the_label_form(string)
-        }
+        Kind::SigningDomain
+        | Kind::IdentitySigningDomain
+        | Kind::NodeKeySigningDomain
+        | Kind::HashPrefix => follows_the_label_form(string),
         Kind::HkdfInfo | Kind::HashToCurveDst | Kind::HardwareInput | Kind::AeadAssociatedData => {
             follows_the_segmented_label_form(string)
         }
@@ -561,6 +627,25 @@ mod tests {
     }
 
     #[test]
+    fn no_node_key_domain_is_prefix_related_to_a_libp2p_signing_context() {
+        let collisions = libp2p_collisions(NODE_KEY_SIGNING_DOMAINS);
+        assert!(
+            collisions.is_empty(),
+            "node-key domains that collide with libp2p: {collisions:?}"
+        );
+    }
+
+    #[test]
+    fn the_node_key_list_registers_the_rendezvous_envelope_domain() {
+        // [A19] ADR 0010 §2.3.5: the only message Pigeon signs with the
+        // per-network node key.
+        assert_eq!(
+            NODE_KEY_SIGNING_DOMAINS,
+            [b"pigeon.rendezvous-envelope.v1".as_slice()]
+        );
+    }
+
+    #[test]
     fn the_identity_list_registers_one_domain_per_signed_record() {
         // ADR 0011 §2.2: `HandleEntry`, `IdentityDoc`, `DeviceList`,
         // `Profile`, the governance-log operation, the MLS binding certificate.
@@ -692,6 +777,20 @@ mod tests {
         ] {
             assert!(!starts_with_a_key_type_byte(good), "{good:?}");
         }
+    }
+
+    #[test]
+    fn a_domain_prefix_related_to_a_libp2p_context_is_reported() {
+        // Planted bugs: a domain that starts with the Noise prefix, one that
+        // is a prefix of the TLS prefix, and the exact signed-envelope start
+        // of the peer record.
+        let noise: &[u8] = b"noise-libp2p-static-key:pigeon";
+        let tls: &[u8] = b"libp2p-tls";
+        let envelope: &[u8] = b"\x12libp2p-peer-record";
+        let reported = libp2p_collisions(&[noise, tls, envelope]);
+        assert_eq!(reported.len(), 3, "{reported:?}");
+        let fine: &[u8] = b"pigeon.rendezvous-envelope.v1";
+        assert_eq!(libp2p_collisions(&[fine]), []);
     }
 
     #[test]

@@ -167,7 +167,10 @@ the code (rules below). **[A6]** It also lists the domains of the other records 
 (`IdentityDoc`, `DeviceList`, `Profile`, the governance-log operation, the MLS binding certificate); ADR 0011 maps
 each record to its domain. **[A7]** It also lists the local-protection strings (ADR 0002 §2.6, ADR 0008
 §2.8 and §2.9): the unlock and factor HKDF infos, the RFC 9380 `hash_to_curve` DSTs of the factor peer points
-(kind "hash-to-curve DST") and the fixed messages a TPM key MACs or signs (kind "hardware input"). Strings of
+(kind "hash-to-curve DST") and the fixed messages a TPM key MACs or signs (kind "hardware input"). **[A19]** It also
+lists the strings of the sealed rendezvous record of a private network (ADR 0010 §2.3): three HKDF infos under the
+network key, the hedged nonce domain, and the envelope domain signed with a node's per-network libp2p key (kind
+"signing domain (node network key)", rules below). Strings of
 these kinds and HKDF infos may have more than one dot-separated segment before the version,
 `pigeon.<segment>(.<segment>)*.v<N>` (ADR 0002 §2.6 already writes `pigeon.<purpose>[.<mode>].v<N>`); a signing
 domain of either key and a hash prefix keep the one-purpose form `pigeon.<purpose>.v<N>` (both are prefixes of
@@ -227,6 +230,11 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.random.history-object-id.v1` | 34 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| u32 BE len(plaintext) \|\| plaintext | `crates/crypto/src/history/object_id.rs`, `OBJECT_ID_DOMAIN` (PS-387) | **[A16]** Object id of an encrypted history object (ADR 0019 §2.4; ADR 0013 row 22) |
 | `pigeon.random.device-auth-key-nonce.v1` | 38 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| device auth key (32) | not yet in code (PS-238, ADR 0013) | **[A17]** AES-GCM nonce of the wrapped device auth key (ADR 0013 row 23); context = `u16 BE len(AAD) \|\| AAD` |
 | `pigeon.random.private-prekeys-nonce.v1` | 38 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| plaintext of the private prekeys (at most 11 856 bytes) | not yet in code (PS-238, ADR 0013) | **[A18]** AES-GCM nonce of the sealed private prekeys (ADR 0013 row 24); context = `u16 BE len(AAD) \|\| AAD` |
+| `pigeon.rendezvous.name-key.v1` | 29 | HKDF info | HKDF-Expand of the rendezvous PRK (`HKDF-Extract(salt = none, IKM = pnet key (32))`), `info = label \|\| 0x00 \|\| u64 BE epoch \|\| u16 BE slot` | not yet in code (PS-030, ADR 0010) | **[A19]** Ed25519 seed of the IPNS name key of one slot in one epoch of a private network (ADR 0010 §2.3.3) |
+| `pigeon.rendezvous.seal-key.v1` | 29 | HKDF info | HKDF-Expand of the rendezvous PRK, `info = label \|\| 0x00 \|\| u64 BE epoch` | not yet in code (PS-030, ADR 0010) | **[A19]** AES-256-GCM key of the sealed rendezvous records of one epoch (ADR 0010 §2.3.4) |
+| `pigeon.rendezvous.nonce-key.v1` | 30 | HKDF info | HKDF-Expand of the rendezvous PRK, `info = label \|\| 0x00 \|\| u64 BE epoch` | not yet in code (PS-030, ADR 0010) | **[A19]** Hedge secret `S` of the seal nonces of one epoch (ADR 0010 §2.3.4; ADR 0013 row 25) |
+| `pigeon.random.rendezvous-nonce.v1` | 33 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = nonce key (32) \|\| padded plaintext (4 096) | not yet in code (PS-030, ADR 0013) | **[A19]** AES-GCM nonce of a sealed rendezvous record (ADR 0013 row 25); context = `u16 BE len(AAD) \|\| AAD` (41 bytes) |
+| `pigeon.rendezvous-envelope.v1` | 29 | signing domain (node network key) | Ed25519 signature by a node's per-network libp2p identity key | not yet in code (PS-030, `pigeon-proto`) | **[A19]** Envelope of the sealed rendezvous record: `"pigeon.rendezvous-envelope.v1" \|\| u8 blob version \|\| name public key (32) \|\| u64 BE seq \|\| body` (ADR 0010 §2.3.5) |
 <!-- pigeon-string-registry:end -->
 
 Rules for signing domains of the device auth key:
@@ -286,6 +294,18 @@ Rules for signing domains of the device auth key:
   that list, name its constant in the right list, and write the real "Defined in" cell. Registering a
   string before it is coded keeps any other card from taking a prefix-related or equal name meanwhile.
 - **[A6]** See also ADR 0011 (`docs/adr/0011-identity-signing-domains.md`): which record each identity-key domain signs, and the proof that no signing domain collides with a libsignal signing context or a protobuf message.
+
+**[A19] Rules for signing domains of the node network key** (ADR 0010 §2.3.5): a node's per-network libp2p
+identity key (Ed25519, ADR 0003 §3.1) signs the envelope of the sealed rendezvous record as `domain || fields`,
+with the rules of the two keys above (form `pigeon.<purpose>.v<N>`, prefix-free against every other signing domain
+of every key, never `.v10`, retired domains stay, defined in `pigeon-proto`). The list is `NODE_KEY_SIGNING_DOMAINS`
+in `crates/proto/src/signing_domains.rs`. The same key also signs libp2p's own messages: the Noise static-key payload
+(`noise-libp2p-static-key:`), the TLS certificate extension (`libp2p-tls-handshake:`) and signed envelopes, whose
+signed bytes start with the varint length of their domain and the domain (`libp2p-peer-record`,
+`libp2p-routing-state`, `libp2p-relay-rsvp`). A node-key domain is never prefix-related to any of those prefixes
+(`no_node_key_domain_is_prefix_related_to_a_libp2p_signing_context`, planted-bug control
+`a_domain_prefix_related_to_a_libp2p_context_is_reported`); every `pigeon.` domain starts with `p` (`0x70`), which
+would be the length byte of a 112-byte envelope domain, and libp2p defines none.
 
 Why these choices:
 
@@ -1307,3 +1327,17 @@ in the code (`prekey_wrap.rs`); the second is designed but not yet in code: PS-2
 |---|---|---|
 | PS-420 seals the private prekeys of a device (signed, Kyber and up to 100 one-time) under the root key, so the store can keep them across restarts | One row of kind "AEAD associated data": `pigeon.store.private-prekeys.v1` (31 bytes), AAD = label \|\| u8 format version \|\| u32 BE `registration_id` \|\| u8 `device_id`, in the style of [A9] and [A17]. The record is `version \|\| nonce (12) \|\| ciphertext \|\| tag (16)` with a plaintext of `4956 + 69 × count` bytes, `count` at most 100 (the per-device cap of ADR 0014 §2.8) | 2.3 [A4]; `crates/crypto/src/local_protection/prekey_wrap.rs` |
 | The seal nonce is OS-only today and is hedged by PS-238 | One row of kind "HKDF info": `pigeon.random.private-prekeys-nonce.v1` (38 bytes), IKM = `HK` \|\| plaintext; inventory row 24 of ADR 0013 | 2.3 [A4]; ADR 0013 row 24 |
+
+### 2026-10-24 — A19 (card PS-188, SL-PS188 of security-lead)
+
+Changes are marked `[A19]` in the text (2.3 [A4]: the intro sentence, five rows, one rules paragraph). No existing label,
+vector or format changes. All five strings are designed, not yet in code (`DESIGNED_NOT_YET_IN_CODE`); PS-030 defines
+them. A new kind, "signing domain (node network key)", with its list `NODE_KEY_SIGNING_DOMAINS`, joins the prefix-free
+check across every key.
+
+| Point | Resolution | Where |
+|---|---|---|
+| ADR 0010 §2.3 named the spike labels `pigeon.rendezvous.v1/name/` + slot and `pigeon.rendezvous.v1.enc`; neither fits the label form (a `/` in the purpose, the version not last), and R5, R6 and R3 of ADR 0010 change the inputs (fixed-width slot, defined salt, epoch) | Three rows of kind "HKDF info" under one PRK of the network key: `pigeon.rendezvous.name-key.v1` (29 bytes, `info = label \|\| 0x00 \|\| u64 BE epoch \|\| u16 BE slot`), `pigeon.rendezvous.seal-key.v1` (29) and `pigeon.rendezvous.nonce-key.v1` (30), each `info = label \|\| 0x00 \|\| u64 BE epoch`. The spike labels are not registered (spike only; the bare `pigeon.rendezvous.v1` already had no role) | 2.3 [A4], [A19]; ADR 0010 §2.3.3, §2.3.4 |
+| ADR 0010 R1 hedges the seal nonce per ADR 0013 §3.2 | One row of kind "HKDF info": `pigeon.random.rendezvous-nonce.v1` (33 bytes), IKM = nonce key \|\| padded plaintext; inventory row 25 of ADR 0013 | 2.3 [A4]; ADR 0013 row 25 |
+| The envelope inside the sealed value is signed by the node's per-network libp2p key (PS-356 review, item 6), which also signs libp2p handshakes | One row of the new kind "signing domain (node network key)": `pigeon.rendezvous-envelope.v1` (29 bytes); rules paragraph [A19] and the tests that keep it apart from the libp2p contexts | 2.3 [A4], [A19]; ADR 0010 §2.3.5 |
+| The public-network string `pigeon.rendezvous.public.v1` (ADR 0010 §2.2, spec §4.3.1) is hashed whole into the well-known provider key; it is not in code yet and does not fit the one-purpose form of a hash prefix | Not registered here: PS-030 registers it when it writes it, with a kind for a whole hashed string or a renamed string, and amends the spec sentence if renamed (follow-up in ADR 0010 §5) | ADR 0010 §5 |

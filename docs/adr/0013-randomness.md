@@ -187,9 +187,16 @@ designs it.
 | 22 | History object id (ADR 0019 §2.4) | 32 | `crypto/src/history/object_id.rs` `fresh` (PS-387) | `random::nonzero_block` for `R` | Hedged, bound to the plaintext | `HK` / u32 BE len(plaintext) ‖ plaintext | `pigeon.random.history-object-id.v1` | format version ‖ cipher id ‖ key version ‖ u64 BE process start time (ms) ‖ u64 BE process counter | F1 (PS-387) |
 | 23 | AES-GCM nonce of the wrapped device auth key (PS-117) | 12 | `crypto/src/local_protection/device_key_wrap.rs` `DeviceAuthKey::wrap` | `random::fill` (the aborting draw path, section 3.6) | OS only until PS-238; then hedged, bound to plaintext and AAD | `HK` / device auth key (32) | `pigeon.random.device-auth-key-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.store.device-auth-key.v1` ‖ version ‖ u32 BE registration_id) | PS-238 |
 | 24 | AES-GCM nonce of the sealed private prekeys (PS-420) | 12 | `crypto/src/local_protection/prekey_wrap.rs` `PrivatePrekeys::seal` | `random::fill` (the aborting draw path, section 3.6) | OS only until PS-238; then hedged, bound to plaintext and AAD | `HK` / the plaintext of the private prekeys (at most 11 856 bytes) | `pigeon.random.private-prekeys-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.store.private-prekeys.v1` ‖ version ‖ u32 BE registration_id ‖ u8 device_id) | PS-238 |
+| 25 | AES-GCM nonce of a sealed rendezvous record of a private network (ADR 0010 §2.3.4, PS-188) | 12 | not in code | — | Hedged from the first version, bound to plaintext and AAD; `R` from the aborting draw path. `S` is the per-epoch **nonce key**, derived from the network key and shared by every member: it is not a device secret, so it gives G2 (no nonce reuse with different inputs, even across members with the same broken generator) and not G1, which a nonce does not need | nonce key of the epoch (32) / the padded plaintext (4 096, fixed) | `pigeon.random.rendezvous-nonce.v1` | u16 BE len(AAD) ‖ AAD (41 bytes: blob version ‖ name public key (32) ‖ u64 BE seq) | PS-030 |
 
 Rows 5 and 6 cover both wrap modes (password modes and the no-password mode); the mode byte in `context` and the AAD
 keeps their outputs independent.
+
+Row 25 (added by PS-188, ADR 0010 §2.3.4; domain registered by ADR 0001 [A19]) is the first row whose `S` is a
+**shared** secret. That is enough for what a nonce needs: under a constant `R` the nonce is a function of (nonce key,
+plaintext, AAD), so two seals under one epoch key that get the same nonce have the same plaintext and AAD (up to a
+2^-96 collision), whoever made them. The hedge secrets listed in 3.2 stay the only ones for values that must be
+unpredictable (G1).
 
 Why row 20 is hedged rather than OS only: the T1 value is the only software factor, read back from a store the user's
 login protects, and it guards the root-key wrap of every T1 desktop; a predictable T1 value would reduce that wrap to

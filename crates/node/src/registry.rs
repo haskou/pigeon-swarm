@@ -11,8 +11,8 @@
 //!
 //! The rules of a record (keys canonical, version above the floor, equal
 //! version only with identical bytes, signature) are `pigeon-crypto`'s
-//! [`MailboxRegistration::verify`]; [`decide`] adds the node owner's admission
-//! policy and the mailbox quota. Every adapter calls [`decide`] inside its
+//! [`MailboxRegistration::verify`]; `decide` adds the node owner's admission
+//! policy and the mailbox quota. Every adapter calls `decide` inside its
 //! atomic step, so the rules exist once and the check, the quota count and the
 //! write cannot be split by a concurrent caller.
 //!

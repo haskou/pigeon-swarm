@@ -130,16 +130,14 @@ impl IntroService {
     /// stored (the source prefixes are not stored, so every share starts at zero).
     ///
     /// Every linking row is deleted first: a linking queue is bound to a
-    /// temporary device key kept only in [`State::linking`] (memory, not the
-    /// store), and that binding does not survive a restart. Restoring such a
-    /// row into the ledger without its binding would orphan it: [`queue_owner`]
+    /// temporary device key kept only in the service state's `linking` map
+    /// (memory, not the store), and that binding does not survive a restart. Restoring such a
+    /// row into the ledger without its binding would orphan it: `queue_owner`
     /// would fall through to the join's custodian key, which is `None` for the
     /// temporary account, so nobody could read, confirm or close it, and it
     /// would hold the linking reserve for the full 30-day expiry at no further
     /// cost to its writers (ADR 0021 section 2.7 "deleted with" the bundle;
     /// security-lead review, finding 1).
-    ///
-    /// [`queue_owner`]: Self::queue_owner
     ///
     /// # Errors
     /// [`IntroStoreError`] when the stored blobs cannot be read or deleted.

@@ -3,7 +3,7 @@
 //! [`DirectoryRequest`] (ADR 0014 section 2.2), by calling the record stores.
 //!
 //! **Every record that arrives here is a client submission.** An `IdentityDoc`
-//! goes to [`ClientIdentityDocs::submit`], which is `publish_from_client`: a
+//! goes to `ClientIdentityDocs::submit`, which is `publish_from_client`: a
 //! first document of an unknown account is subject to the node's admission
 //! policy (`REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, the network this node
 //! serves). The service holds the `IdentityDoc` store only through that

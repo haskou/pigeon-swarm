@@ -301,6 +301,153 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   under load are understood ([ADR 0009 §2.5, rows b, c and f](../adr/0009-data-plane.md#25-required-work-in-order-the-conditions-of-the-s7-verdict);
   [ADR 0009 §2.4](../adr/0009-data-plane.md#24-adr-0003s-fail-path-applied-to-private-networks)).
 
+### 2.10 Phishing during device linking: QR and text code
+
+**In scope:** an attacker who does not hold the seed and wants the user's existing device to send it to a device the
+attacker controls, by tricking the user inside the linking flow ([spec §3.2, linking](../architecture/v1-design.md#32-devices)).
+**Out of scope here:** an attacker who already holds the seed (section 2.6), and a new device whose operating system or
+code is already hostile to its own user (sections 2.3, 2.4 and 2.7).
+
+**Why this matters.** The seed is sent at step 2, before any comparison, and "only a new account stops someone who has
+it" ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery)).
+So a successful phish ends in the situation of section 2.6: a full-authority seed holder that revocation does not
+stop. Everything that can prevent this happens before "Send".
+
+**What the existing device does today, in order** ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices);
+[spec §1, "Linking asks before it sends" and "Text invitation code and check code" rows](../architecture/v1-design.md#1-decisions)).
+These are the mitigations that the rows below cite by name.
+
+- **M-fingerprint:** it downloads the bundle and checks it against the bundle fingerprint in the QR or text code. A
+  node that serves a different bundle fails the check.
+- **M-hash:** it refuses to continue if the `AccountId` in the code is not the hash of the identity key of the fetched
+  bundle ([ADR 0001 §2.9](../adr/0001-seed-and-identity-derivation.md#29-a1-accountid-a2-computed-only-from-a-canonical-key)).
+  There is no continue-anyway action.
+- **M-check-code:** it computes the 16-character check code (80 bits) from that fetched key, never from the pasted text,
+  and shows it. The user confirms that the new device shows the same code. The confirmation is **required on the paste
+  path and only shown on the QR path**.
+- **M-ask:** it asks "Send your account to this device?".
+- **M-gate:** it requires the password, or user presence where the hardware key enforces it, before anything is sent.
+  The password is checked locally, cleared after use and not remembered. The gate sits in the core/SDK operation, so
+  the CLI and the bindings cannot skip it.
+- **M-code-shape:** a QR or text code holds no secret, works once and for 2 minutes, and is withdrawn together with the
+  QR. One parser handles both forms: fixed maximum size first, one canonical encoding, the Crockford look-alikes `I`,
+  `L` and `O` refused, and a refusal never echoes the input.
+- **M-paste-warning:** the existing device warns that a code someone sent must never be pasted.
+
+What none of these can do: the existing device cannot tell whose hands the new device is in. Every check above proves
+that the code, the bundle and the key are consistent with each other, and none proves that the new device belongs to
+the user. The comparison at step 3 does not help either, because a device that received the seed shows the right
+safety number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices)).
+
+**Attack 1: an attacker-supplied QR or text code.**
+
+- *Attacker:* the attacker runs the new-device side on a device of its own and gets the user to scan its QR or paste its
+  text code on the user's existing device: a QR shown over a video call, a screenshot or a photo sent in a chat, or a
+  printed or on-screen "log in here" QR. Because the new device is the attacker's, every consistency check passes:
+  the fingerprint, the hash and the check code are all computed from the attacker's genuine key.
+- *Mitigation today:* M-code-shape (a code that is not fresh or was used is refused; the 2-minute window means the
+  attacker must be live), M-ask and M-gate. The user must unlock their own device, and the attacker never sees the
+  password. On the paste path M-check-code is required, but see attack 3 for why it does not protect here.
+- *Residual risk (security-lead assessment: high):* on the QR path the user can press Send without comparing the check
+  code, because the spec only requires the comparison on the paste path. A user who scans a QR that is not on a device
+  in their hands passes every automatic check. What remains is the user reading "Send your account to this device?" and
+  declining.
+- *Proposed follow-up (not in the spec today):* require the check-code confirmation on the QR path as well, so that
+  the user must look at a second device they hold; and show on the confirmation screen the origin of the code (scanned
+  or pasted) and what the answer gives away. Needs a user decision, because it changes a decided row (spec §1,
+  "Text invitation code and check code").
+
+**Attack 2: lookalike check codes and partial checks.**
+
+- *Attacker:* between a user's genuine new device and the user's existing device, the attacker swaps the QR or text
+  code for its own (a chat or mail relay, a shoulder-surfed or retaken photo, a swapped clipboard). The existing device
+  then shows the attacker's check code, and the user is meant to notice that it differs from the one on the genuine new
+  device. The attacker's only way through is to make the two codes look equal: grind temporary keys until the first
+  bytes of the `AccountId` match the target, or rely on a user who compares only part of the code. The attacker has the
+  target as soon as it sees the genuine code, and has 2 minutes.
+- *Mitigation today:* the code is 80 bits, computed from the fetched key (M-check-code, M-hash), so a swapped payload
+  cannot carry a forged code. Matching all 16 characters costs about 2^80 trials, which no attacker can pay in 2
+  minutes. The Crockford alphabet has no `I`, `L`, `O` or `U`, and the parser refuses `I`, `L` and `O` in input, so
+  those characters cannot be confused with `1` and `0` ([spec §3.2, text-code parser](../architecture/v1-design.md#32-devices)).
+- *Residual risk (medium):* the cost falls with every group the user skips: 4 characters are 2^20 trials, 8
+  characters 2^40, 12 characters 2^60. One group (2^20) is trivial for any machine. Two groups (2^40 key generations)
+  cannot be finished in 2 minutes on one machine, but they are within reach of a funded attacker with many machines
+  (security-lead estimate, not a spec value). The spec says nothing about how much of the code the user must compare.
+  Pairs of similar glyphs that Crockford keeps (`5` and `S`, `8` and `B`, `2` and `Z`) can still be misread. The prompt,
+  as the spec words it, is a yes-or-no question ("does the new device show the same code?"), which invites a quick
+  "yes".
+- *Proposed follow-up (not in the spec today):* make the user type or pick the code instead of answering yes or no, so
+  that all 16 characters are compared by construction; and fix the grouping and the glyph set in the UI copy card.
+  Neither is a spec requirement now.
+
+**Attack 3: a code pasted from a chat or an email (no proximity).**
+
+- *Attacker:* the attacker sends the victim a text code ("paste this to restore your access", "support needs you to
+  link this device") and stays on the line. A QR can be relayed the same way, but the text code was added exactly for
+  the case where nothing is in front of the user, so it is the easier carrier. The attacker sees the same check code on
+  its own device that the victim's existing device shows.
+- *Mitigation today:* M-paste-warning, M-check-code (required on this path), M-gate and M-code-shape (no secret in the
+  code, one use, 2 minutes). The spec recognises that the text code "is not the same protection as the QR"
+  ([spec §3.2, linking step 1](../architecture/v1-design.md#32-devices)).
+- *Residual risk (high):* the check code answers "is this the device whose code I pasted?", and the attacker's device
+  is exactly that, so the comparison succeeds whenever the attacker reads out its code, which the attacker will do on
+  request. The check code helps against a swap (attack 2) and against nothing else. The only mitigation that is left on
+  this path is the warning text and the user's judgement; the warning is not a gate, it can be dismissed, and nothing in
+  the spec says it is shown at the moment of pasting rather than earlier.
+- *Proposed follow-up (not in the spec today):* show the paste warning on the confirmation screen itself, next to the
+  check code, in plain words ("Someone sent you this code. Never continue.") whenever the code came from the paste path;
+  consider an extra explicit step that is not a yes/no; consider that the paste path is offered only where the camera
+  path is unavailable, as the spec intends. The copy belongs to the UX card.
+
+**Attack 4: social engineering under time pressure.**
+
+- *Attacker:* the attacker uses the 2-minute expiry as the pressure ("it expires in a minute, hurry"), poses as support
+  or as a contact in trouble, and walks the victim through the screens. The expiry that bounds replay (M-code-shape)
+  is also the attacker's lever.
+- *Mitigation today:* the password or presence gate, which nobody can do on the victim's behalf; the order "scan,
+  check, confirm, send" with no continue-anyway, and the gate in the core/SDK operation, so no front end offers a faster
+  path that skips it ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices)). The spec does not claim
+  that the 2-minute expiry reduces pressure; it exists to bound replay.
+- *Residual risk (high):* nothing in the spec limits what a user does when told to act fast. The password gate proves
+  that the owner is present, not that the owner understands what is sent. The spec fixes the question "Send your
+  account to this device?" and not what the screen says about the consequence (full control of the account, no
+  take-back). No cooldown, no second device notified, and no later alert exist in the spec: after a successful phish
+  the other devices and the contacts are not told that a seed holder exists, and section 2.6 shows revocation does not
+  stop that holder.
+- *Proposed follow-up (not in the spec today):* the confirmation text states the consequence and that it cannot be
+  undone; the UI never shows a countdown on the existing device; a notice on every other linked device when a link
+  completes. Each needs a spec decision and a UX card.
+
+**Attack 5: the new device spoofs the UI.**
+
+- *Attacker:* the new device is the attacker's and shows what it likes: a branded "Pigeon Swarm" look-alike screen
+  (or a web page, section 2.7), a check code that matches whatever the victim's device shows, and, after the seed has
+  been sent, the right safety number at step 3. A variant is a fake screen that asks the user to type the seed
+  ("recover your account") instead of linking.
+- *Mitigation today:* the screens that decide are on the existing device, which the attacker does not draw: M-ask,
+  M-check-code, M-gate. The check code is computed from the key the existing device fetched, not from anything the new
+  device sends. The seed is not typed in linking: the flow of
+  [spec §3.2, step 2](../architecture/v1-design.md#32-devices) sends it as a libsignal message, so this follows from
+  the flow and is not an explicit spec sentence. The user types the seed only in recovery and in "Check my paper copy"
+  (all 64 characters; [spec §3.5](../architecture/v1-design.md#35-recovery)).
+- *Residual risk (high for the seed-typing variant, otherwise as attack 1):* nothing the new device shows can be
+  trusted, and the spec places no weight on it. The check code the attacker's screen shows is correct by
+  construction, so it is not evidence of anything. A user who types the seed into a look-alike receives no protection
+  from the linking design at all: the spec does not state anywhere that Pigeon Swarm never asks for the seed outside
+  recovery on the user's own app, and web look-alikes are a risk of the origin (section 2.7).
+- *Proposed follow-up (not in the spec today):* a line on the recovery and linking screens that says the seed is typed
+  only into the app the user installed from the official source, and never on request of another person; for the web,
+  the reproducible bundle and trusted origin already recommended in section 2.7. No attestation of the new device
+  exists, and none is proposed: it would need a trusted hardware root the spec does not have.
+
+**Summary of proposals.** None of these is a rule today; each needs a user decision on the spec and a card.
+
+1. Require the check-code confirmation on the QR path (attack 1).
+2. Make the user type or pick the whole code instead of a yes/no (attack 2).
+3. Show the paste warning and an origin note on the confirmation screen (attack 3).
+4. State the consequence on the confirmation screen; notify the other linked devices when a link completes (attack 4).
+5. Say on the screens that the seed is never requested by another person (attack 5).
+
 ## 3. Custom constructions that need external review
 
 The spec lists the constructions that are ours although built from standard primitives: identity derivation from the

@@ -31,6 +31,7 @@
 //! replay window and the replica treatment. The signing bytes are built by
 //! `pigeon-crypto`.
 
+mod domains;
 mod error;
 mod identifiers;
 pub mod limits;
@@ -41,6 +42,7 @@ mod response;
 #[cfg(test)]
 mod tests;
 
+pub use domains::MAILBOX_KEYS_DOMAIN;
 pub use error::{MailboxField, MailboxV1Error};
 pub use identifiers::{ChallengePurpose, IntroQueueKey, IntroTicket};
 pub use messages::{

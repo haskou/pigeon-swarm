@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The validated application types of `/pigeon/mailbox/1` and their `Debug`
+//! forms, which never show blob, signature or key bytes.
+//!
+//! Every length is fixed by the type (arrays), so a value of these types has
+//! one encoding. The limits that depend on content (blob size, blob count) are
+//! checked in [`super::request`] and [`super::response`]; the protobuf
+//! mapping is there too.
+
+use std::fmt;
+
+use super::{
+    ChallengePurpose, IntroQueueKey, IntroTicket, RegistrationRecord,
+    limits::{ACCOUNT_ID_BYTES, SIGNATURE_BYTES},
+    wire::ErrorCode,
+};
+use crate::{challenge::ChallengeNonce, mailbox_id::MailboxId};
+
+/// The proof of a `Put`: the sender's clock and the write key's signature over
+/// the `pigeon.mailbox-put.v1` message (ADR 0021 §2.5). Stored with the blob,
+/// 72 bytes, so a replica can verify it later.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct WriteProof {
+    /// Milliseconds since the Unix epoch on the sender's clock.
+    pub timestamp_ms: u64,
+    /// `XEdDSA` signature by the write key.
+    pub signature: [u8; SIGNATURE_BYTES],
+}
+
+impl fmt::Debug for WriteProof {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WriteProof")
+            .field("timestamp_ms", &self.timestamp_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Store one blob in a mailbox.
+///
+/// `Debug` shows the truncated mailbox id and the blob length, never its bytes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Put {
+    /// Target mailbox.
+    pub mailbox_id: MailboxId,
+    /// Opaque ciphertext, `1..=MAX_BLOB_BYTES` bytes.
+    pub blob: Vec<u8>,
+    /// A peer with replica treatment is replicating a blob it already
+    /// accepted. The node refuses it from a client (ADR 0021 §2.5 step 1).
+    pub replica: bool,
+    /// The write permission.
+    pub proof: WriteProof,
+}
+
+impl fmt::Debug for Put {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Put")
+            .field("mailbox_id", &self.mailbox_id)
+            .field("blob_len", &self.blob.len())
+            .field("replica", &self.replica)
+            .field("proof", &self.proof)
+            .finish()
+    }
+}
+
+/// Read a mailbox.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Get {
+    /// Source mailbox.
+    pub mailbox_id: MailboxId,
+    /// `XEdDSA` signature by the mailbox key over the read message.
+    pub auth_proof: [u8; SIGNATURE_BYTES],
+    /// The nonce of a mailbox read challenge that `auth_proof` signs.
+    pub challenge_nonce: ChallengeNonce,
+}
+
+impl fmt::Debug for Get {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Get")
+            .field("mailbox_id", &self.mailbox_id)
+            .field("challenge_nonce", &self.challenge_nonce)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Ask a node for a one-time challenge. Only the two requestable purposes
+/// exist here: a request for [`ChallengePurpose::IntroTicket`] cannot be built
+/// or decoded (ADR 0021 §2.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChallengeRequest {
+    /// Purpose mailbox read; the subject is the mailbox id.
+    MailboxRead(MailboxId),
+    /// Purpose intro read; the subject is the intro queue key.
+    IntroRead(IntroQueueKey),
+}
+
+impl ChallengeRequest {
+    /// The purpose the challenge is for.
+    #[must_use]
+    pub const fn purpose(&self) -> ChallengePurpose {
+        match self {
+            Self::MailboxRead(_) => ChallengePurpose::MailboxRead,
+            Self::IntroRead(_) => ChallengePurpose::IntroRead,
+        }
+    }
+
+    /// The 32 bytes the challenge is bound to: the mailbox id or the intro
+    /// queue key.
+    #[must_use]
+    pub const fn subject(&self) -> &[u8; 32] {
+        match self {
+            Self::MailboxRead(mailbox_id) => mailbox_id.as_bytes(),
+            Self::IntroRead(queue_key) => queue_key.as_bytes(),
+        }
+    }
+}
+
+/// Ask the custodian node for an intro ticket for one device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReserveIntro {
+    /// The target account.
+    pub account_id: [u8; ACCOUNT_ID_BYTES],
+    /// The target device, `1..=127`.
+    pub device_id: u8,
+}
+
+/// Write one stranger's blob into an intro queue, spending a ticket. There is
+/// no replica flag: an intro write never has replica treatment.
+///
+/// `Debug` shows the truncated ticket and the blob length, never its bytes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PutIntro {
+    /// The target account.
+    pub account_id: [u8; ACCOUNT_ID_BYTES],
+    /// The target device, `1..=127`.
+    pub device_id: u8,
+    /// The ticket `ReserveIntro` issued.
+    pub ticket: IntroTicket,
+    /// Opaque ciphertext, `1..=MAX_BLOB_BYTES` bytes; the node enforces the
+    /// bucket minimum of ADR 0021 §2.7.
+    pub blob: Vec<u8>,
+}
+
+impl fmt::Debug for PutIntro {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PutIntro")
+            .field("device_id", &self.device_id)
+            .field("ticket", &self.ticket)
+            .field("blob_len", &self.blob.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Read an intro queue.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ReadIntro {
+    /// The queue's account.
+    pub account_id: [u8; ACCOUNT_ID_BYTES],
+    /// The queue's device, `1..=127`.
+    pub device_id: u8,
+    /// `XEdDSA` signature by the device authentication key over the intro
+    /// read message.
+    pub auth_proof: [u8; SIGNATURE_BYTES],
+    /// The nonce of an intro read challenge that `auth_proof` signs.
+    pub challenge_nonce: ChallengeNonce,
+}
+
+impl fmt::Debug for ReadIntro {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReadIntro")
+            .field("device_id", &self.device_id)
+            .field("challenge_nonce", &self.challenge_nonce)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A validated request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    /// `PutRequest`.
+    Put(Put),
+    /// `GetRequest`.
+    Get(Get),
+    /// `ChallengeRequest`.
+    Challenge(ChallengeRequest),
+    /// `RegisterRequest`: the registration record (ADR 0021 §2.3).
+    Register(RegistrationRecord),
+    /// `ReserveIntroRequest`.
+    ReserveIntro(ReserveIntro),
+    /// `PutIntroRequest`.
+    PutIntro(PutIntro),
+    /// `ReadIntroRequest`.
+    ReadIntro(ReadIntro),
+}
+
+/// A validated response.
+///
+/// `Debug` shows only the number and total size of the blobs, never their bytes.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Response {
+    /// `PutResponse`: the blob is stored (or was already, a retry).
+    Put,
+    /// `GetResponse`: the blobs, oldest first.
+    Get {
+        /// The mailbox contents returned.
+        blobs: Vec<Vec<u8>>,
+    },
+    /// `RegisterResponse`: the record is registered (or already was).
+    Register,
+    /// `ChallengeResponse`: a one-time nonce to sign.
+    Challenge {
+        /// The nonce the node issued.
+        nonce: ChallengeNonce,
+    },
+    /// `ReserveIntroResponse`: the single-use ticket.
+    ReserveIntro {
+        /// The ticket for one `PutIntro`.
+        ticket: IntroTicket,
+    },
+    /// `PutIntroResponse`: the blob is stored in the intro queue.
+    PutIntro,
+    /// `ReadIntroResponse`: the intro blobs, oldest first.
+    ReadIntro {
+        /// The queue contents returned.
+        blobs: Vec<Vec<u8>>,
+    },
+    /// `TimestampRefusedResponse`: the `Put` timestamp is outside the replay
+    /// window. Carries the node's clock so the client can correct its offset
+    /// (ADR 0021 §2.5 step 4).
+    TimestampRefused {
+        /// The node's time, milliseconds since the Unix epoch.
+        node_time_ms: u64,
+    },
+    /// `ErrorResponse`.
+    Error(ErrorCode),
+}
+
+impl fmt::Debug for Response {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let blobs = |f: &mut fmt::Formatter<'_>, name: &str, blobs: &[Vec<u8>]| {
+            f.debug_struct(name)
+                .field("blobs", &blobs.len())
+                .field("blob_bytes", &blobs.iter().map(Vec::len).sum::<usize>())
+                .finish()
+        };
+        match self {
+            Self::Put => f.write_str("Put"),
+            Self::Register => f.write_str("Register"),
+            Self::PutIntro => f.write_str("PutIntro"),
+            Self::Get { blobs: list } => blobs(f, "Get", list),
+            Self::ReadIntro { blobs: list } => blobs(f, "ReadIntro", list),
+            Self::Challenge { nonce } => f.debug_struct("Challenge").field("nonce", nonce).finish(),
+            Self::ReserveIntro { ticket } => f
+                .debug_struct("ReserveIntro")
+                .field("ticket", ticket)
+                .finish(),
+            Self::TimestampRefused { node_time_ms } => f
+                .debug_struct("TimestampRefused")
+                .field("node_time_ms", node_time_ms)
+                .finish(),
+            Self::Error(code) => f.debug_tuple("Error").field(code).finish(),
+        }
+    }
+}

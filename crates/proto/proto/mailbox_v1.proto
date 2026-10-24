@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Protocol `/pigeon/mailbox/1` (ADR 0021 section 2.12): one request, one
+// response per stream. Size limits are NOT expressed here; `pigeon-proto`
+// enforces them, and the one canonical encoding, on decode (see
+// `mailbox_v1`). Field numbers below are final for this package: a change of
+// meaning needs a new package (ADR 0012 V10). A reader accepts only the
+// canonical encoding, so an old reader refuses a field it does not know
+// (`NotCanonical`); an additive field ships with a reader update.
+syntax = "proto3";
+
+package pigeon.mailbox.v1;
+
+// What a challenge may be redeemed for (ADR 0021 section 2.4). A redemption
+// must match purpose, subject, nonce and the authenticated peer id.
+enum ChallengePurpose {
+  CHALLENGE_PURPOSE_UNSPECIFIED = 0;
+  // Subject: the mailbox id. Issued by `ChallengeRequest`, redeemed by `Get`.
+  CHALLENGE_PURPOSE_MAILBOX_READ = 1;
+  // Subject: the intro queue key. Issued by `ChallengeRequest`, redeemed by
+  // `ReadIntro`.
+  CHALLENGE_PURPOSE_INTRO_READ = 2;
+  // Subject: the intro queue key. Issued only by `ReserveIntro`, redeemed only
+  // by `PutIntro`. A `ChallengeRequest` that names it is refused.
+  CHALLENGE_PURPOSE_INTRO_TICKET = 3;
+}
+
+// Stores one opaque (already encrypted and padded) blob in a mailbox, with
+// the proof that the sender holds the current write key (section 2.5).
+message PutRequest {
+  // Mailbox identifier, exactly 32 bytes.
+  bytes mailbox_id = 1;
+  // The blob; 1 to `MAX_BLOB_BYTES` bytes.
+  bytes blob = 2;
+  // True when a peer with replica treatment is replicating a blob it already
+  // accepted. The node refuses it from a client before anything else.
+  bool replica = 3;
+  // Milliseconds since the Unix epoch on the sender's clock, inside the
+  // signed message.
+  uint64 timestamp_ms = 4;
+  // `XEdDSA` signature by the write key over the `pigeon.mailbox-put.v1`
+  // message, exactly 64 bytes. It does not name a node.
+  bytes signature = 5;
+}
+
+message PutResponse {}
+
+// The registration record (section 2.3): self-certifying, so any node
+// verifies it and replicas carry it. 138 bytes of content.
+message RegistrationRecord {
+  // The mailbox public key, exactly 33 bytes (type byte 0x05, then 32).
+  bytes mailbox_public_key = 1;
+  // Registration version; a higher one replaces a lower one.
+  uint64 version = 2;
+  // The current write public key, exactly 33 bytes (type byte 0x05, then 32).
+  bytes write_public_key = 3;
+  // `XEdDSA` signature by the mailbox key over the `pigeon.mailbox-keys.v1`
+  // message, exactly 64 bytes.
+  bytes signature = 4;
+}
+
+// Registers (or replaces by a higher version) a mailbox. No mailbox id and no
+// challenge: the node computes the id from the key (section 2.3).
+message RegisterRequest {
+  RegistrationRecord record = 1;
+}
+
+message RegisterResponse {}
+
+// Asks the node for a one-time challenge. The purpose is `MAILBOX_READ` or
+// `INTRO_READ`; `INTRO_TICKET` is refused (section 2.4).
+message ChallengeRequest {
+  ChallengePurpose purpose = 1;
+  // The mailbox id (`MAILBOX_READ`) or the intro queue key (`INTRO_READ`),
+  // exactly 32 bytes.
+  bytes subject = 2;
+}
+
+message ChallengeResponse {
+  // Random one-time nonce issued by this node, exactly 32 bytes.
+  bytes nonce = 1;
+}
+
+// Reads the blobs of a mailbox, proven by the mailbox key (section 2.4).
+message GetRequest {
+  bytes mailbox_id = 1;
+  // `XEdDSA` signature by the mailbox key over the `pigeon.mailbox-read.v1`
+  // message, exactly 64 bytes.
+  bytes auth_proof = 2;
+  // The nonce of a `MAILBOX_READ` challenge, exactly 32 bytes.
+  bytes challenge_nonce = 3;
+}
+
+message GetResponse {
+  // Oldest first, at most `MAX_GET_BLOBS` blobs.
+  repeated bytes blobs = 1;
+}
+
+// Asks the custodian node for an intro ticket (section 2.7 step 1).
+message ReserveIntroRequest {
+  // The target account, exactly 32 bytes.
+  bytes account_id = 1;
+  // The target device, 1 to 127, checked as received before it is narrowed.
+  uint32 device_id = 2;
+}
+
+message ReserveIntroResponse {
+  // The single-use ticket, exactly 32 bytes.
+  bytes ticket = 1;
+}
+
+// Writes one stranger's blob into an intro queue, spending a ticket (section
+// 2.7 step 2). There is no replica flag: an intro write never has replica
+// treatment, and a message that carries one fails the canonical check.
+message PutIntroRequest {
+  bytes account_id = 1;
+  uint32 device_id = 2;
+  // The ticket from `ReserveIntroResponse`, exactly 32 bytes.
+  bytes ticket = 3;
+  // 1 to `MAX_BLOB_BYTES` bytes; the node enforces the bucket minimum.
+  bytes blob = 4;
+}
+
+message PutIntroResponse {}
+
+// Reads an intro queue, proven by the device authentication key (section 2.7
+// step 3).
+message ReadIntroRequest {
+  bytes account_id = 1;
+  uint32 device_id = 2;
+  // `XEdDSA` signature over the `pigeon.intro-read.v1` message, exactly 64
+  // bytes.
+  bytes auth_proof = 3;
+  // The nonce of an `INTRO_READ` challenge, exactly 32 bytes.
+  bytes challenge_nonce = 4;
+}
+
+message ReadIntroResponse {
+  // Oldest first, at most `MAX_GET_BLOBS` blobs.
+  repeated bytes blobs = 1;
+}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  // Not authorized, no challenge or ticket could be issued, unknown mailbox
+  // or bad proof. One answer for all of them.
+  ERROR_CODE_DENIED = 1;
+  // No quota or intro budget: the write or the new mailbox is rejected,
+  // nothing is deleted (spec section 4.5).
+  ERROR_CODE_QUOTA_EXCEEDED = 2;
+  // Well-formed protobuf that violated a limit or rule (also the replica flag
+  // from a client and a challenge purpose that cannot be requested).
+  ERROR_CODE_INVALID = 3;
+  ERROR_CODE_INTERNAL = 4;
+  // `KEY_CONFLICT` (5) is gone: one mailbox id cannot have two keys.
+  reserved 5;
+  reserved "ERROR_CODE_KEY_CONFLICT";
+  // The node owner does not allow new mailboxes (spec section 4.5).
+  ERROR_CODE_REGISTRATION_CLOSED = 6;
+}
+
+message ErrorResponse {
+  ErrorCode code = 1;
+}
+
+// A `Put` timestamp outside the replay window (section 2.5 step 4). It names
+// the node's clock so the client can correct its offset, and nothing about
+// any mailbox.
+message TimestampRefusedResponse {
+  // The node's time, milliseconds since the Unix epoch.
+  uint64 node_time_ms = 1;
+}
+
+message MailboxRequest {
+  oneof body {
+    PutRequest put = 1;
+    GetRequest get = 2;
+    ChallengeRequest challenge = 3;
+    RegisterRequest register = 4;
+    ReserveIntroRequest reserve_intro = 5;
+    PutIntroRequest put_intro = 6;
+    ReadIntroRequest read_intro = 7;
+  }
+}
+
+message MailboxResponse {
+  oneof body {
+    PutResponse put = 1;
+    GetResponse get = 2;
+    ErrorResponse error = 3;
+    ChallengeResponse challenge = 4;
+    RegisterResponse register = 5;
+    ReserveIntroResponse reserve_intro = 6;
+    PutIntroResponse put_intro = 7;
+    ReadIntroResponse read_intro = 8;
+    TimestampRefusedResponse timestamp_refused = 9;
+  }
+}

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Validation and protobuf mapping of the `/pigeon/mailbox/1` responses.
+//!
+//! Same order as the requests: overall size cap, protobuf and fields, the cap
+//! of the variant, then the canonical re-encode check.
+
+use prost::Message as _;
+
+use super::{
+    IntroTicket, MailboxField, MailboxV1Error, Response, check_blobs, check_len, decode_canonical,
+    exact,
+    limits::{MAX_RESPONSE_BYTES, MAX_SMALL_RESPONSE_BYTES},
+    wire::{self, ErrorCode},
+};
+use crate::challenge::ChallengeNonce;
+
+impl Response {
+    /// Checks the content limits the types do not carry: blob count and size,
+    /// and that an error code is a real one.
+    ///
+    /// # Errors
+    /// The first violated limit.
+    pub fn validate(&self) -> Result<(), MailboxV1Error> {
+        match self {
+            Self::Get { blobs } | Self::ReadIntro { blobs } => check_blobs(blobs),
+            Self::Error(ErrorCode::Unspecified) => Err(MailboxV1Error::UnknownErrorCode(
+                ErrorCode::Unspecified as i32,
+            )),
+            Self::Put
+            | Self::Register
+            | Self::PutIntro
+            | Self::Challenge { .. }
+            | Self::ReserveIntro { .. }
+            | Self::TimestampRefused { .. }
+            | Self::Error(_) => Ok(()),
+        }
+    }
+
+    /// The largest encoding this variant can have. Only the two blob-carrying
+    /// variants may approach [`MAX_RESPONSE_BYTES`].
+    const fn max_encoded_bytes(&self) -> usize {
+        match self {
+            Self::Get { .. } | Self::ReadIntro { .. } => MAX_RESPONSE_BYTES,
+            _ => MAX_SMALL_RESPONSE_BYTES,
+        }
+    }
+
+    /// Encodes after validating.
+    ///
+    /// # Errors
+    /// The first violated limit.
+    pub fn encode(&self) -> Result<Vec<u8>, MailboxV1Error> {
+        use wire::mailbox_response::Body;
+        self.validate()?;
+        let body = match self {
+            Self::Put => Body::Put(wire::PutResponse {}),
+            Self::Register => Body::Register(wire::RegisterResponse {}),
+            Self::PutIntro => Body::PutIntro(wire::PutIntroResponse {}),
+            Self::Get { blobs } => Body::Get(wire::GetResponse {
+                blobs: blobs.clone(),
+            }),
+            Self::ReadIntro { blobs } => Body::ReadIntro(wire::ReadIntroResponse {
+                blobs: blobs.clone(),
+            }),
+            Self::Challenge { nonce } => Body::Challenge(wire::ChallengeResponse {
+                nonce: nonce.as_bytes().to_vec(),
+            }),
+            Self::ReserveIntro { ticket } => Body::ReserveIntro(wire::ReserveIntroResponse {
+                ticket: ticket.as_bytes().to_vec(),
+            }),
+            Self::TimestampRefused { node_time_ms } => {
+                Body::TimestampRefused(wire::TimestampRefusedResponse {
+                    node_time_ms: *node_time_ms,
+                })
+            }
+            Self::Error(code) => Body::Error(wire::ErrorResponse { code: *code as i32 }),
+        };
+        Ok(wire::MailboxResponse { body: Some(body) }.encode_to_vec())
+    }
+
+    /// Decodes untrusted bytes: size first, then protobuf and fields, then the
+    /// variant's cap, then the canonical re-encode check.
+    ///
+    /// # Errors
+    /// The first violated limit or rule.
+    pub fn decode(bytes: &[u8]) -> Result<Self, MailboxV1Error> {
+        decode_canonical(bytes, MAX_RESPONSE_BYTES, Self::parse, Self::encode)
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self, MailboxV1Error> {
+        use wire::mailbox_response::Body;
+        let envelope =
+            wire::MailboxResponse::decode(bytes).map_err(|_| MailboxV1Error::Malformed)?;
+        let response = match envelope.body.ok_or(MailboxV1Error::MissingBody)? {
+            Body::Put(_) => Self::Put,
+            Body::Register(_) => Self::Register,
+            Body::PutIntro(_) => Self::PutIntro,
+            Body::Get(get) => Self::Get { blobs: get.blobs },
+            Body::ReadIntro(read) => Self::ReadIntro { blobs: read.blobs },
+            Body::Challenge(challenge) => Self::Challenge {
+                nonce: ChallengeNonce::new(exact(&challenge.nonce, MailboxField::ChallengeNonce)?),
+            },
+            Body::ReserveIntro(reserve) => Self::ReserveIntro {
+                ticket: IntroTicket::from_wire(&reserve.ticket)?,
+            },
+            Body::TimestampRefused(refused) => Self::TimestampRefused {
+                node_time_ms: refused.node_time_ms,
+            },
+            Body::Error(error) => Self::Error(
+                ErrorCode::try_from(error.code)
+                    .map_err(|_| MailboxV1Error::UnknownErrorCode(error.code))?,
+            ),
+        };
+        check_len(bytes, response.max_encoded_bytes())?;
+        response.validate()?;
+        Ok(response)
+    }
+}

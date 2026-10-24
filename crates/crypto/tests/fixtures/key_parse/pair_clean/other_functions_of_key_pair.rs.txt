@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other() {
+    let _ = KeyPair::generate(&mut rng);
+    let _ = kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut rng);
+    let _ = KeyPair::public_key(&pair);
+}

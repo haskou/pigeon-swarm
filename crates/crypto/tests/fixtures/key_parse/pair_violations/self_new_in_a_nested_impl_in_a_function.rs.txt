@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn outer() {
+    impl Ext for kem::KeyPair {
+        fn other(public: kem::PublicKey, secret: kem::SecretKey) -> Self {
+            Self::new(public, secret)
+        }
+    }
+}

@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// `IdentityKeyPair` is another type: the crate builds it from a private scalar.
+fn other(scalar: &[u8]) {
+    let _ = IdentityKeyPair::try_from(scalar);
+}

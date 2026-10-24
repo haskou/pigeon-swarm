@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// `Self` is the impl type: a pair type of the crate may build itself.
+impl Ext for StoredPair {
+    fn other(public_key: u8, private_key: u8) -> Self {
+        let _ = Self::new(public_key, private_key);
+        Self { public_key, private_key }
+    }
+}
+
+trait Build {
+    fn other(a: u8) -> Self {
+        Self::new(a, a)
+    }
+}
+
+impl<T> Build for T {
+    fn other(a: u8) -> Self {
+        Self::new(a, a)
+    }
+}

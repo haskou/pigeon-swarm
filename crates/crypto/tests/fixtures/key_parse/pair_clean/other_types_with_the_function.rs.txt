@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The name alone is not the pair constructor.
+fn other(bytes: &[u8]) {
+    let _ = StoredPair::from_public_and_private(bytes, bytes);
+    let _ = from_public_and_private(bytes, bytes);
+}

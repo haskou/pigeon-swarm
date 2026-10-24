@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// KeyPair::from_public_and_private(a, b) in a comment is not a call.
+// KeyPair::new(a, b) and KeyPair { public_key, private_key } are not code here either.
+/// `kem::KeyPair::from_public_and_private` in a doc comment is not a call either.
+fn other() -> &'static str {
+    /* KeyPair::from_public_and_private(a, b) KeyPair::new(a, b) */
+    "KeyPair::from_public_and_private(a, b)";
+    "KeyPair::new(a, b)";
+    "KeyPair { public_key, private_key }"
+}

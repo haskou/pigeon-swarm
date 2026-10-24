@@ -13,12 +13,16 @@
 //!   value (`let open = message_decrypt;`), because both would hide a call from
 //!   the first rule;
 //! - the system clock and `KyberPreKeyRecord::generate` are never named;
-//! - `Seed::generate` is named only inside `creation::begin` ([`seed_generate`]).
+//! - `Seed::generate` is named only inside `creation::begin` ([`seed_generate`]);
+//! - public key bytes are parsed only in `curve_key` and `bundle_wire`, a key pair
+//!   is assembled from bytes only in `prekeys/secrets.rs`, and libsignal's
+//!   `IdentityKey::decode` is named nowhere ([`key_parse`]).
 //!
 //! Every way past a rule that a reviewer or this file found is a permanent
 //! fixture under `tests/fixtures/source_rules/` (handbook: guards need
 //! adversarial fixtures).
 
+pub mod key_parse;
 pub mod seed_generate;
 
 /// Name prefix of libsignal's plaintext-returning decrypt functions.

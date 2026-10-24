@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The post-quantum pair constructor has the same name.
+fn other(bytes: &[u8]) {
+    let _ = kem::KeyPair::from_public_and_private(bytes, bytes);
+}

@@ -480,22 +480,42 @@ fn a_kyber_public_key_that_the_secret_key_does_not_embed_is_refused() {
     }
 }
 
-/// Documented limit (`secrets::codec` module doc): only the embedded public key
-/// is compared, so a changed `dk_PKE` byte or `z` opens. If a later card adds a
-/// decapsulation check, this test flips and says so.
+/// PS-426: a changed `dk_PKE` or `H(ek)` byte leaves the embedded public key
+/// intact but breaks the decapsulation round-trip, so it is refused after the
+/// tag.
 #[test]
-fn a_changed_kyber_decapsulation_half_is_not_detected_a_documented_limit() {
+fn a_changed_kyber_decapsulation_key_byte_is_refused() {
     let root_key = RootKey::generate(None);
     let (_, prekeys) = prekeys_holding(1);
     let canonical = plaintext_of(&prekeys);
-    for at in [KYBER_SECRET_BODY_AT + 10, KYBER_SECRET_AT + 3168] {
+    let hash_at = KYBER_EMBEDDED_PUBLIC_AT + 1568;
+    for (name, at) in [
+        ("first dk_PKE byte", KYBER_SECRET_BODY_AT),
+        ("a dk_PKE byte", KYBER_SECRET_BODY_AT + 10),
+        ("last dk_PKE byte", KYBER_SECRET_BODY_AT + 1535),
+        ("first H(ek) byte", hash_at),
+        ("last H(ek) byte", hash_at + 31),
+    ] {
         let mut edited = canonical.clone();
         edited[at] ^= 1;
         assert!(
-            open_it(&root_key, &sealed_around(&root_key, &edited)).is_ok(),
-            "offset {at}"
+            malformed(open_it(&root_key, &sealed_around(&root_key, &edited))),
+            "{name}"
         );
     }
+}
+
+/// Documented limit (`secrets::codec` module doc): `z`, the implicit-rejection
+/// seed, is read only for a ciphertext that fails the re-encryption check, so
+/// the round-trip cannot see it and a changed `z` opens.
+#[test]
+fn a_changed_kyber_rejection_seed_is_not_detected_a_documented_limit() {
+    let root_key = RootKey::generate(None);
+    let (_, prekeys) = prekeys_holding(1);
+    let canonical = plaintext_of(&prekeys);
+    let mut edited = canonical.clone();
+    edited[KYBER_SECRET_AT + 3168] ^= 1;
+    assert!(open_it(&root_key, &sealed_around(&root_key, &edited)).is_ok());
 }
 
 #[test]

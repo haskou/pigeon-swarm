@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use libsignal_protocol::KeyPair as Pair;
+type Other = Pair;
+
+fn other(public_key: PublicKey, private_key: PrivateKey) {
+    let _ = Pair { public_key, private_key };
+    let _ = Other { public_key, private_key };
+}

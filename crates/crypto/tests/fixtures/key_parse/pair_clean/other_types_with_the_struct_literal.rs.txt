@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The field names alone do not make a libsignal pair.
+fn other(public_key: u8, private_key: u8) {
+    let _ = StoredPair { public_key, private_key };
+    let _ = Other::new(public_key, private_key);
+    let _ = new(public_key, private_key);
+}

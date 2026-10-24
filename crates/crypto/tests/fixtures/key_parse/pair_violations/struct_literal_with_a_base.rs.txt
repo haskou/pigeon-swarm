@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other(public_key: PublicKey, base: KeyPair) {
+    let _ = KeyPair { public_key, ..base };
+}

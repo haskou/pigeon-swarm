@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+impl Ext for KeyPair {
+    fn other(bytes: &[u8]) -> Self {
+        Self::from_public_and_private(bytes, bytes).expect("pair")
+    }
+}

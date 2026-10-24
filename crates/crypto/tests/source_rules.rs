@@ -13,15 +13,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod source_scan;
-// Not declared in `source_scan/mod.rs` (outside this card's paths, PS-425).
-#[path = "source_scan/key_parse.rs"]
-mod key_parse;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use syn::ext::IdentExt as _;
 
+use source_scan::key_parse::{self, IDENTITY_KEY_PARSER, KEY_PAIR_ASSEMBLY, Rule};
 use source_scan::seed_generate::{
     compact_paths, enclosing_function, seed_generate_uses, strip_raw_identifiers,
 };
@@ -1424,6 +1422,8 @@ const KEY_PARSE_VIOLATIONS: &[&str] = &[
     "qualified_trait_call",
     "qualified_type_call",
     "raw_identifier_call",
+    "self_deserialize_in_a_trait_impl",
+    "self_try_from_in_a_macro_in_a_trait_impl",
     "spaced_path_call",
     "try_from_call",
     "try_from_in_a_macro_argument",
@@ -1439,12 +1439,13 @@ const KEY_PARSE_VIOLATIONS: &[&str] = &[
 const KEY_PARSE_CLEAN: &[&str] = &[
     "a_function_named_deserialize",
     "an_alias_of_another_type",
-    "known_escape_from_public_and_private",
+    "known_escape_inferred_try_into",
     "known_escape_macro_built_path",
     "known_escape_turbofish_in_a_macro",
     "mentions_in_comments_and_strings",
     "other_types_named_deserialize",
     "other_types_named_try_from",
+    "self_deserialize_in_an_impl_of_another_type",
     "string_inside_a_macro_argument",
     "test_function_with_the_parser",
     "test_impl_item_with_the_parser",
@@ -1465,6 +1466,82 @@ const KEY_PARSE_REFUSED: &[&str] = &[
     "unclosed_macro_block",
 ];
 
+/// Ways to assemble a `KeyPair` (`from_public_and_private`, `new`, the struct
+/// literal; PS-426) that the pair rule must report. Checked against the directory.
+const KEY_PAIR_VIOLATIONS: &[&str] = &[
+    "alias_of_an_alias",
+    "call_after_a_cfg_test_module",
+    "call_in_a_macro_argument",
+    "call_in_a_method",
+    "call_under_cfg_not_test",
+    "full_path_call",
+    "function_pointer_binding",
+    "impl_for_an_alias",
+    "kem_new_call",
+    "kem_path_call",
+    "kem_struct_literal",
+    "new_call",
+    "new_call_full_path",
+    "new_call_through_an_alias",
+    "new_passed_as_a_value",
+    "passed_to_map",
+    "plain_call",
+    "qualified_trait_call",
+    "raw_identifier_call",
+    "self_from_public_and_private_in_a_trait_impl",
+    "self_literal_in_a_trait_impl",
+    "self_new_in_a_macro_in_a_trait_impl",
+    "self_new_in_a_nested_impl_in_a_function",
+    "self_new_in_a_trait_impl",
+    "self_new_in_an_impl_for_a_reference",
+    "spaced_path_call",
+    "struct_literal",
+    "struct_literal_as_an_argument",
+    "struct_literal_full_path",
+    "struct_literal_through_an_alias",
+    "struct_literal_with_a_base",
+    "turbofish_call",
+    "type_alias_call",
+    "use_rename_call",
+    "use_rename_in_a_group",
+];
+
+/// Shapes the pair rule accepts.
+const KEY_PAIR_CLEAN: &[&str] = &[
+    "mentions_in_comments_and_strings",
+    "other_functions_of_key_pair",
+    "other_types_with_the_function",
+    "other_types_with_the_struct_literal",
+    "self_generate_in_an_impl_of_key_pair",
+    "self_in_a_trait_definition_after_an_impl_of_key_pair",
+    "self_in_a_trait_nested_in_an_impl_of_key_pair",
+    "self_in_an_impl_of_another_type",
+    "struct_pattern_takes_a_pair_apart",
+    "test_function_with_the_pair_assembly",
+    "test_function_with_the_struct_literal",
+    "test_module_with_the_pair_assembly",
+    "the_public_key_parser_is_another_rule",
+];
+
+/// Ways to name `IdentityKey::decode` or `try_from` (PS-426) that the identity
+/// rule must report.
+const IDENTITY_KEY_VIOLATIONS: &[&str] = &[
+    "call_in_a_macro_argument",
+    "decode_call",
+    "full_path_call",
+    "function_pointer_binding",
+    "qualified_trait_call",
+    "try_from_call",
+    "use_rename_call",
+];
+
+/// Shapes the identity rule accepts.
+const IDENTITY_KEY_CLEAN: &[&str] = &[
+    "identity_key_pair_try_from",
+    "other_functions_of_identity_key",
+    "test_function_with_the_identity_parser",
+];
+
 fn key_parse_uses_of(path: &str, text: &str) -> Result<Vec<key_parse::Use>, String> {
     key_parse::public_key_parse_uses(&[(path.to_owned(), text.to_owned())])
 }
@@ -1480,10 +1557,7 @@ fn files(sources: &[(&str, &str)]) -> Vec<(String, String)> {
 /// `bundle_wire`; a third caller of libsignal's parser would skip them.
 #[test]
 fn public_key_bytes_are_parsed_only_by_curve_key_and_bundle_wire() {
-    let sources: Vec<(String, String)> = rust_sources(Path::new(SRC))
-        .into_iter()
-        .map(|(path, text)| (relative_to_src(&path), text))
-        .collect();
+    let sources = product_sources();
     let uses = key_parse::public_key_parse_uses(&sources).expect("the product source is judged");
     let mut parsers: Vec<&str> = uses.iter().map(|(file, _)| file.as_str()).collect();
     parsers.sort_unstable();
@@ -1564,6 +1638,168 @@ fn each_refusal_of_the_public_key_parser_rule_says_why() {
     ] {
         assert!(refusal(name).contains("include!"), "{name}");
     }
+}
+
+fn product_sources() -> Vec<(String, String)> {
+    rust_sources(Path::new(SRC))
+        .into_iter()
+        .map(|(path, text)| (relative_to_src(&path), text))
+        .collect()
+}
+
+/// PS-426: `KeyPair::from_public_and_private` pairs two keys without checking
+/// that they belong together; only `to_record` in `prekeys/secrets.rs` (after
+/// the codec or generation made the pair) may name it.
+#[test]
+fn a_key_pair_is_assembled_from_bytes_only_by_prekeys_secrets() {
+    let uses = key_parse::uses_of(&product_sources(), &KEY_PAIR_ASSEMBLY)
+        .expect("the product source is judged");
+    let mut files: Vec<&str> = uses.iter().map(|(file, _)| file.as_str()).collect();
+    files.sort_unstable();
+    files.dedup();
+    assert_eq!(
+        files,
+        ["prekeys/secrets.rs"],
+        "the rule sees the allowed file, so it is not vacuous"
+    );
+    assert_eq!(key_parse::outside(uses, &KEY_PAIR_ASSEMBLY), []);
+}
+
+/// PS-426: the crate parses identity keys through `curve_key`'s validated type;
+/// libsignal's `IdentityKey::decode` is named nowhere.
+#[test]
+fn libsignals_identity_key_parser_is_named_nowhere_in_the_product_source() {
+    let uses = key_parse::uses_of(&product_sources(), &IDENTITY_KEY_PARSER)
+        .expect("the product source is judged");
+    assert_eq!(uses, []);
+}
+
+#[test]
+fn the_allowed_files_of_each_key_parse_rule_are_exact() {
+    let in_codec = ("prekeys/secrets/codec.rs".to_owned(), String::new());
+    let in_secrets = ("prekeys/secrets.rs".to_owned(), String::new());
+    let elsewhere = ("prekeys.rs".to_owned(), String::new());
+    let outside = |rule: &Rule| {
+        key_parse::outside(
+            vec![in_codec.clone(), in_secrets.clone(), elsewhere.clone()],
+            rule,
+        )
+    };
+    // The pair rule allows the one file, not the directory below it.
+    assert_eq!(
+        outside(&KEY_PAIR_ASSEMBLY),
+        [in_codec.clone(), elsewhere.clone()]
+    );
+    // The identity rule allows nothing.
+    assert_eq!(outside(&IDENTITY_KEY_PARSER).len(), 3);
+    let parser = vec![
+        ("curve_key.rs".to_owned(), String::new()),
+        ("bundle_wire/x.rs".to_owned(), String::new()),
+        ("curve_key_other.rs".to_owned(), String::new()),
+    ];
+    assert_eq!(
+        key_parse::outside_the_parser_modules(parser),
+        [("curve_key_other.rs".to_owned(), String::new())]
+    );
+}
+
+#[test]
+fn the_pair_and_identity_fixture_manifests_equal_their_directories() {
+    assert_manifest_equals(KEY_PARSE_FIXTURES, "pair_violations", KEY_PAIR_VIOLATIONS);
+    assert_manifest_equals(KEY_PARSE_FIXTURES, "pair_clean", KEY_PAIR_CLEAN);
+    assert_manifest_equals(
+        KEY_PARSE_FIXTURES,
+        "identity_violations",
+        IDENTITY_KEY_VIOLATIONS,
+    );
+    assert_manifest_equals(KEY_PARSE_FIXTURES, "identity_clean", IDENTITY_KEY_CLEAN);
+}
+
+fn assert_rule_reports_and_accepts(rule: &Rule, violations: &str, clean: &str) {
+    for (name, text) in fixtures_in(KEY_PARSE_FIXTURES, violations) {
+        let uses = key_parse::uses_of(&[(format!("{name}.rs"), text)], rule)
+            .unwrap_or_else(|error| panic!("{violations}/{name}: {error}"));
+        assert!(!uses.is_empty(), "{violations}/{name}: not reported");
+        assert!(
+            uses.iter().all(|(_, function)| function == "other"),
+            "{violations}/{name}: reported {uses:?}, expected the function `other`"
+        );
+    }
+    for (name, text) in fixtures_in(KEY_PARSE_FIXTURES, clean) {
+        let uses = key_parse::uses_of(&[(format!("{name}.rs"), text)], rule)
+            .unwrap_or_else(|error| panic!("{clean}/{name}: {error}"));
+        assert_eq!(uses, [], "{clean}/{name}");
+    }
+}
+
+#[test]
+fn every_planted_way_to_assemble_a_key_pair_is_reported_and_the_accepted_shapes_are_not() {
+    assert_rule_reports_and_accepts(&KEY_PAIR_ASSEMBLY, "pair_violations", "pair_clean");
+}
+
+#[test]
+fn every_planted_way_to_name_the_identity_key_parser_is_reported_and_the_accepted_shapes_are_not() {
+    assert_rule_reports_and_accepts(
+        &IDENTITY_KEY_PARSER,
+        "identity_violations",
+        "identity_clean",
+    );
+}
+
+/// The three rules guard different functions: a fixture of one is not found by
+/// the others, so a copy-paste of a rule's constants shows up.
+#[test]
+fn each_key_parse_rule_ignores_the_functions_of_the_others() {
+    let text = "fn other(b: &[u8]) { let _ = PublicKey::deserialize(b); let _ = KeyPair::from_public_and_private(b, b); let _ = IdentityKey::decode(b); }";
+    for (rule, expected) in [
+        (&key_parse::PUBLIC_KEY_PARSER, 1),
+        (&KEY_PAIR_ASSEMBLY, 1),
+        (&IDENTITY_KEY_PARSER, 1),
+    ] {
+        let uses =
+            key_parse::uses_of(&[("x.rs".to_owned(), text.to_owned())], rule).expect("judged");
+        assert_eq!(uses.len(), expected);
+    }
+}
+
+/// PS-426: `new` and the struct literal belong to the pair rule alone; the
+/// parser rules keep their own types' `new` and struct literals unreported (a
+/// product type may be called `PublicKey`).
+#[test]
+fn the_pair_constructor_new_and_the_struct_literal_are_refused_for_key_pairs_only() {
+    let text = "fn other(a: u8, b: u8) { \
+        let _ = PublicKey::new(a); let _ = PublicKey { a, b }; \
+        let _ = IdentityKey::new(a); let _ = IdentityKey { a, b }; }";
+    for rule in [&key_parse::PUBLIC_KEY_PARSER, &IDENTITY_KEY_PARSER] {
+        let uses =
+            key_parse::uses_of(&[("x.rs".to_owned(), text.to_owned())], rule).expect("judged");
+        assert_eq!(uses, []);
+    }
+    let pair = "fn other(a: u8, b: u8) { let _ = KeyPair::new(a, b); let _ = KeyPair { a, b }; }";
+    let uses = key_parse::uses_of(&[("x.rs".to_owned(), pair.to_owned())], &KEY_PAIR_ASSEMBLY)
+        .expect("judged");
+    assert_eq!(uses.len(), 2, "the call and the literal are two uses");
+}
+
+/// PS-426: the token scan of macro arguments finds `KeyPair::new` (it reads
+/// `<name> :: <function>`) even in a nested group, and a struct literal in a
+/// macro argument is the documented review item (module docs of `key_parse`).
+#[test]
+fn key_pair_new_in_a_macro_argument_is_reported_and_a_struct_literal_there_is_a_review_item() {
+    let reported = "fn other(a: u8) { assert!(wrap(KeyPair::new(a, a)).is_ok()); }";
+    let uses = key_parse::uses_of(
+        &[("x.rs".to_owned(), reported.to_owned())],
+        &KEY_PAIR_ASSEMBLY,
+    )
+    .expect("judged");
+    assert_eq!(uses.len(), 1);
+    let review_item = "fn other(a: u8) { assert!(KeyPair { a, a }.is_ok()); }";
+    let uses = key_parse::uses_of(
+        &[("x.rs".to_owned(), review_item.to_owned())],
+        &KEY_PAIR_ASSEMBLY,
+    )
+    .expect("judged");
+    assert_eq!(uses, [], "pinned: not decidable from tokens");
 }
 
 const CALL: &str = "pub fn other() { let _ = PublicKey::deserialize(bytes); }";

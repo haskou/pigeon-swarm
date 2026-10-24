@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other(bytes: &[u8]) {
+    let _ = Some(bytes).map(|b| KeyPair::from_public_and_private(b, b));
+    let _ = Some(bytes).map(KeyPair::from_public_and_private);
+}

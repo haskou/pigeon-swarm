@@ -32,12 +32,48 @@
 //! does not parse, no files at all, an item kind it does not know, an unparsed
 //! `Verbatim` item or expression.
 //!
-//! Known escapes (follow-ups for a compiler-based check, handbook review
-//! stopping rule; permanent `clean/known_escape_*` fixtures): a path assembled
-//! by `macro_rules!` from separate fragments (`$t::deserialize`), a turbofish
-//! between the tokens of a macro argument, and
-//! `KeyPair::from_public_and_private`, which parses through the same libsignal
-//! code but is another function name.
+//! A second rule of the same scan covers `KeyPair::from_public_and_private`
+//! (`KeyPair` and `kem::KeyPair`, with aliases), which parses both halves through
+//! the same libsignal code and checks that they belong together not at all. It is
+//! named only in `prekeys/secrets.rs`, whose `to_record` methods run on values
+//! that `prekeys/secrets/codec.rs` (or key generation) already made, and nowhere
+//! else (PS-426). The two rules share every other mechanism ([`Rule`]).
+//!
+//! The pair rule also refuses `KeyPair::new(public, private)` and the struct
+//! literal `KeyPair { public_key, private_key }` (`secret_key` for `kem`): the
+//! fields are public, so both pair two keys with no check, exactly like
+//! `from_public_and_private`. A struct *pattern* (`let KeyPair { .. } = pair`)
+//! takes a pair apart and is not refused.
+//!
+//! `Self` is followed too: inside `impl Trait for KeyPair` (or for an alias of it,
+//! or for a reference to it) `Self::new(..)`, `Self { .. }` and `<Self>::..` name
+//! the watched type. A trait definition and an impl of another type do not turn
+//! it on (a stack of impl self types).
+//!
+//! A third rule covers `IdentityKey::decode` and `IdentityKey::try_from`
+//! ([`IDENTITY_KEY_PARSER`]): they reach the same libsignal parser, and no file
+//! of the crate may name them.
+//!
+//! # Review items (not decidable by a syntax scan)
+//!
+//! A compiler oracle (macro expansion and type inference) is out of scope for
+//! this scan, so these shapes are not found by it. Each has a permanent
+//! `clean/known_escape_*` fixture that passes on purpose, and each is an item
+//! for the security review of any change that touches key bytes (PS-426):
+//!
+//! - a path assembled by `macro_rules!` from separate fragments
+//!   (`$type::deserialize`), and a turbofish between the tokens of a macro
+//!   argument (`PublicKey::<>::deserialize` inside `assert!(..)`);
+//! - `try_into` whose target type is inferred (`let key: PublicKey =
+//!   bytes.try_into()?`), which has no key type name in the source;
+//! - a trait method called on a value of the protected type
+//!   (`key.try_into()`), for the same reason;
+//! - a struct literal of the pair type between the tokens of a macro argument
+//!   (`assert!(KeyPair { public_key, private_key }.is_ok())`): the scan sees
+//!   `KeyPair::new` and the like in macro tokens, but a brace group after a
+//!   type name is not told from a block there.
+//!
+//! A libsignal bump is reviewed against this list (ADR 0001 section 2.9).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -46,19 +82,60 @@ use syn::buffer::{Cursor, TokenBuffer};
 use syn::ext::IdentExt as _;
 use syn::visit::Visit;
 
-/// The type name whose parser the rule protects.
-const KEY_TYPE: &str = "PublicKey";
+/// One rule of the scan: a type, the functions of it that are refused, and the
+/// only files that may name them.
+pub struct Rule {
+    /// The type name whose functions the rule protects; aliases are followed.
+    type_name: &'static str,
+    /// The function names the rule protects.
+    functions: &'static [&'static str],
+    /// The files that may use them (paths relative to `src`): a file named
+    /// with its `.rs`, or a module name for the file of that name and anything
+    /// below a directory of that name.
+    allowed: &'static [&'static str],
+    /// Whether a struct literal of the type (`KeyPair { public_key, .. }`) is
+    /// refused like the functions: for a type whose fields are public, it
+    /// builds a value with no check at all.
+    struct_literal: bool,
+}
 
-/// The function names the rule protects: libsignal's parser and the
-/// `TryFrom` entry to the same parser.
-const PARSERS: &[&str] = &["deserialize", "try_from"];
+/// Libsignal's public key parser and the `TryFrom` entry to the same parser
+/// (ADR 0001 section 2.9): only the two modules that check the canonical form
+/// first may name them.
+pub const PUBLIC_KEY_PARSER: Rule = Rule {
+    type_name: "PublicKey",
+    functions: &["deserialize", "try_from"],
+    allowed: &["curve_key", "bundle_wire"],
+    struct_literal: false,
+};
+
+/// The libsignal identity key parsers (`IdentityKey::decode`, and `try_from`
+/// which calls it): the crate parses identity keys through `curve_key`'s
+/// validated type only, so no file may name them (PS-426).
+pub const IDENTITY_KEY_PARSER: Rule = Rule {
+    type_name: "IdentityKey",
+    functions: &["decode", "try_from"],
+    allowed: &[],
+    struct_literal: false,
+};
+
+/// The pair constructors that check nothing (PS-425, PS-426): `to_record` in
+/// `prekeys/secrets.rs` builds libsignal records from pairs that the codec
+/// already checked. `from_public_and_private` parses both halves and `new`
+/// takes two parsed keys; both pair them without asking that they belong
+/// together, and so does the struct literal (the fields are public).
+pub const KEY_PAIR_ASSEMBLY: Rule = Rule {
+    type_name: "KeyPair",
+    functions: &["from_public_and_private", "new"],
+    allowed: &["prekeys/secrets.rs"],
+    struct_literal: true,
+};
+
+/// The name of the type an impl is for, inside the impl.
+const SELF_TYPE: &str = "Self";
 
 /// The macro the rule refuses: it loads a file the module layout does not show.
 const INCLUDE_MACRO: &str = "include";
-
-/// The modules that may call the parser (paths relative to `src`): the file of
-/// that name and anything below a directory of that name.
-const PARSER_MODULES: &[&str] = &["curve_key", "bundle_wire"];
 
 /// One place that names the parser: (file, enclosing function).
 pub type Use = (String, String);
@@ -70,6 +147,16 @@ pub type Use = (String, String);
 ///
 /// A description of what the scan cannot judge (see the module documentation).
 pub fn public_key_parse_uses(files: &[(String, String)]) -> Result<Vec<Use>, String> {
+    uses_of(files, &PUBLIC_KEY_PARSER)
+}
+
+/// Every use of the functions that `rule` refuses in `files`, found as
+/// [`public_key_parse_uses`] finds the parser's.
+///
+/// # Errors
+///
+/// A description of what the scan cannot judge (see the module documentation).
+pub fn uses_of(files: &[(String, String)], rule: &Rule) -> Result<Vec<Use>, String> {
     if files.is_empty() {
         return Err("no source files to scan".to_owned());
     }
@@ -85,10 +172,10 @@ pub fn public_key_parse_uses(files: &[(String, String)]) -> Result<Vec<Use>, Str
         .filter(|(file, _)| !test_files.iter().any(|test| is_in_test_file(file, test)))
         .map(|(file, syntax)| (*file, syntax))
         .collect();
-    let names = key_type_names(&product);
+    let names = key_type_names(&product, rule.type_name);
     let mut uses = Vec::new();
     for (file, syntax) in product {
-        let mut finder = UseFinder::new(&names);
+        let mut finder = UseFinder::new(&names, rule);
         finder.visit_file(syntax);
         if let Some(error) = finder.error {
             return Err(format!("{file}: {error}"));
@@ -103,15 +190,20 @@ pub fn public_key_parse_uses(files: &[(String, String)]) -> Result<Vec<Use>, Str
     Ok(uses)
 }
 
-/// The uses that are not in a [`PARSER_MODULES`] module: the violations.
+/// The uses that are not in a [`PUBLIC_KEY_PARSER`] module: the violations.
 pub fn outside_the_parser_modules(uses: Vec<Use>) -> Vec<Use> {
+    outside(uses, &PUBLIC_KEY_PARSER)
+}
+
+/// The uses that are not in a file `rule` allows: the violations.
+pub fn outside(uses: Vec<Use>, rule: &Rule) -> Vec<Use> {
     uses.into_iter()
-        .filter(|(file, _)| !PARSER_MODULES.iter().any(|module| in_module(file, module)))
+        .filter(|(file, _)| !rule.allowed.iter().any(|module| in_module(file, module)))
         .collect()
 }
 
 fn in_module(file: &str, module: &str) -> bool {
-    file == format!("{module}.rs") || file.starts_with(&format!("{module}/"))
+    file == module || file == format!("{module}.rs") || file.starts_with(&format!("{module}/"))
 }
 
 // ---------------------------------------------------------------- test code
@@ -302,9 +394,9 @@ fn trait_item_attributes(item: &syn::TraitItem) -> Result<&[syn::Attribute], Str
 
 // ------------------------------------------------------------------ aliases
 
-/// `PublicKey` and every alias of it (or of an alias) declared in `files`.
-fn key_type_names(files: &[(&str, &syn::File)]) -> BTreeSet<String> {
-    let mut names = BTreeSet::from([KEY_TYPE.to_owned()]);
+/// `type_name` and every alias of it (or of an alias) declared in `files`.
+fn key_type_names(files: &[(&str, &syn::File)], type_name: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::from([type_name.to_owned()]);
     loop {
         let before = names.len();
         for (_, syntax) in files {
@@ -392,19 +484,35 @@ fn type_name(ty: &syn::Type) -> Option<String> {
     }
 }
 
+/// The type an impl is for, looking through references (`impl Ext for &KeyPair`).
+fn impl_self_name(ty: &syn::Type) -> Option<String> {
+    match ty {
+        syn::Type::Reference(reference) => impl_self_name(&reference.elem),
+        _ => type_name(ty),
+    }
+}
+
 // --------------------------------------------------------------------- uses
 
-struct UseFinder<'names> {
-    names: &'names BTreeSet<String>,
+struct UseFinder<'rule> {
+    names: &'rule BTreeSet<String>,
+    functions_refused: &'static [&'static str],
+    struct_literal_refused: bool,
+    /// The self type of each impl around the current item, innermost last; a
+    /// trait definition pushes `None` (its `Self` is no concrete type).
+    self_types: Vec<Option<String>>,
     functions: Vec<String>,
     found: Vec<String>,
     error: Option<String>,
 }
 
-impl<'names> UseFinder<'names> {
-    const fn new(names: &'names BTreeSet<String>) -> Self {
+impl<'rule> UseFinder<'rule> {
+    const fn new(names: &'rule BTreeSet<String>, rule: &Rule) -> Self {
         Self {
             names,
+            functions_refused: rule.functions,
+            struct_literal_refused: rule.struct_literal,
+            self_types: Vec::new(),
             functions: Vec::new(),
             found: Vec::new(),
             error: None,
@@ -428,12 +536,32 @@ impl<'names> UseFinder<'names> {
         }
     }
 
+    /// Whether the innermost impl is for a watched type or an alias of it, so
+    /// that `Self` there names the watched type (`impl Ext for KeyPair`).
+    fn self_is_watched(&self) -> bool {
+        matches!(self.self_types.last(), Some(Some(name)) if self.names.contains(name))
+    }
+
+    /// Whether `name` is a watched type name, or `Self` inside an impl of one.
+    fn is_watched_name(&self, name: &str) -> bool {
+        self.names.contains(name) || (name == SELF_TYPE && self.self_is_watched())
+    }
+
+    fn with_self_type(&mut self, name: Option<String>, visit: impl FnOnce(&mut Self)) {
+        self.self_types.push(name);
+        visit(self);
+        self.self_types.pop();
+    }
+
     fn is_parser_path(&self, qself: Option<&syn::QSelf>, path: &syn::Path) -> bool {
         let mut segments = path.segments.iter().rev();
         let Some(last) = segments.next() else {
             return false;
         };
-        if !PARSERS.contains(&last.ident.unraw().to_string().as_str()) {
+        if !self
+            .functions_refused
+            .contains(&last.ident.unraw().to_string().as_str())
+        {
             return false;
         }
         let before = segments
@@ -443,7 +571,17 @@ impl<'names> UseFinder<'names> {
         before
             .into_iter()
             .chain(qualified)
-            .any(|name| self.names.contains(&name))
+            .any(|name| self.is_watched_name(&name))
+    }
+
+    /// Whether `path` names a watched type (or an alias of it) as the type of
+    /// a struct literal.
+    fn is_watched_struct(&self, path: &syn::Path) -> bool {
+        self.struct_literal_refused
+            && path
+                .segments
+                .last()
+                .is_some_and(|last| self.is_watched_name(&last.ident.unraw().to_string()))
     }
 
     fn function(&mut self, name: &syn::Ident, visit: impl FnOnce(&mut Self)) {
@@ -458,6 +596,18 @@ impl<'ast> Visit<'ast> for UseFinder<'_> {
         if !self.skipped(item_attributes(item)) {
             syn::visit::visit_item(self, item);
         }
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        self.with_self_type(impl_self_name(&item.self_ty), |finder| {
+            syn::visit::visit_item_impl(finder, item);
+        });
+    }
+
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        self.with_self_type(None, |finder| {
+            syn::visit::visit_item_trait(finder, item);
+        });
     }
 
     fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
@@ -505,6 +655,13 @@ impl<'ast> Visit<'ast> for UseFinder<'_> {
         syn::visit::visit_expr_path(self, expr);
     }
 
+    fn visit_expr_struct(&mut self, expr: &'ast syn::ExprStruct) {
+        if self.is_watched_struct(&expr.path) {
+            self.report();
+        }
+        syn::visit::visit_expr_struct(self, expr);
+    }
+
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         let buffer = TokenBuffer::new2(mac.tokens.clone());
         let includes = mac
@@ -518,7 +675,11 @@ impl<'ast> Visit<'ast> for UseFinder<'_> {
                 "an include! macro loads a file the scan cannot see".to_owned()
             });
         }
-        if names_the_parser(buffer.begin(), self.names) {
+        let mut names = self.names.clone();
+        if self.self_is_watched() {
+            names.insert(SELF_TYPE.to_owned());
+        }
+        if names_the_parser(buffer.begin(), &names, self.functions_refused) {
             self.report();
         }
         syn::visit::visit_macro(self, mac);
@@ -547,9 +708,9 @@ impl Recent {
     }
 
     /// Whether the last four tokens are `<watched name> :: <protected function>`.
-    fn names_the_parser(&self, names: &BTreeSet<String>) -> bool {
+    fn names_the_parser(&self, names: &BTreeSet<String>, functions: &[&str]) -> bool {
         matches!(&self.0, [Token::Name(owner), Token::Colon, Token::Colon, Token::Name(function)]
-            if PARSERS.contains(&function.as_str()) && names.contains(owner))
+            if functions.contains(&function.as_str()) && names.contains(owner))
     }
 }
 
@@ -585,7 +746,7 @@ fn names_the_include_macro(mut cursor: Cursor<'_>) -> bool {
 
 /// Whether the tokens hold `<name> :: <protected function>` for a watched `name`, in the
 /// stream or inside any group nested in it.
-fn names_the_parser(mut cursor: Cursor<'_>, names: &BTreeSet<String>) -> bool {
+fn names_the_parser(mut cursor: Cursor<'_>, names: &BTreeSet<String>, functions: &[&str]) -> bool {
     let mut recent = Recent::new();
     while !cursor.eof() {
         if let Some((ident, next)) = cursor.ident() {
@@ -599,7 +760,7 @@ fn names_the_parser(mut cursor: Cursor<'_>, names: &BTreeSet<String>) -> bool {
             });
             cursor = next;
         } else if let Some((inside, _, _, next)) = cursor.any_group() {
-            if names_the_parser(inside, names) {
+            if names_the_parser(inside, names, functions) {
                 return true;
             }
             recent.push(Token::Other);
@@ -613,7 +774,7 @@ fn names_the_parser(mut cursor: Cursor<'_>, names: &BTreeSet<String>) -> bool {
         } else {
             return true; // A token kind this scan does not know: fail closed.
         }
-        if recent.names_the_parser(names) {
+        if recent.names_the_parser(names, functions) {
             return true;
         }
     }

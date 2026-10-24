@@ -25,12 +25,27 @@
 //! the Kyber public key stored beside the secret key must equal the one the
 //! secret key embeds (the ML-KEM-1024 decapsulation key of FIPS 203 algorithm
 //! 16 is `dk_PKE (1536) ‖ ek (1568) ‖ H(ek) (32) ‖ z (32)`; libsignal at
-//! `b2a5c30` stores it after its one type byte). The Kyber check covers `ek`
-//! only: the rest of the secret key cannot be tied to the public key without
-//! running a decapsulation, so a corrupted `dk_PKE` or `z` is a documented
-//! limit. The decoder runs on bytes that already passed the AES-GCM tag, so
-//! these checks are the canonical-form rule of the handbook, not a defence
-//! against a forger.
+//! `b2a5c30` stores it after its one type byte). The Kyber secret key is
+//! checked twice (PS-426): its embedded `ek` must equal the stored public key,
+//! and a decapsulation round-trip must work: the decoder encapsulates to the
+//! stored public key with the crate's own generator (`AbortingRng`, ADR 0013)
+//! and decapsulates with the secret key, and the two shared secrets must be
+//! equal (compared in constant time). That ties `dk_PKE` and `H(ek)` to `ek`:
+//! a wrong `dk_PKE` decrypts to another message, and a wrong `H(ek)` gives the
+//! decapsulation another `(K, r)` pair, so the re-encryption check fails and
+//! ML-KEM returns its implicit-rejection secret instead of the shared one. The
+//! one part left unchecked is `z`, the implicit-rejection seed, which
+//! decapsulation reads only for a ciphertext that fails the re-encryption
+//! check: no valid ciphertext reaches it, and its value cannot be derived from
+//! the rest of the key, so a corrupted `z` is a documented limit (pinned by
+//! `a_changed_kyber_rejection_seed_is_not_detected_a_documented_limit`). An
+//! independent `H(ek)` check would need SHA3-256, and no ADR fixes a `sha3`
+//! crate for this crate (ADR 0012 names `libcrux-sha3` for another purpose
+//! only), so none is made. The `SecretKey` that libsignal builds for the
+//! round-trip is a plain copy the crate cannot wipe, as the `PrivateKey` at
+//! `derives_public_key` and the records at accept (ADR 0001 section 3). The
+//! decoder runs on bytes that already passed the AES-GCM tag, so these checks
+//! are the canonical-form rule of the handbook, not a defence against a forger.
 //!
 //! The encoders append to a [`Zeroizing`] buffer the caller reserved at full
 //! size, so nothing is copied by a reallocation; the decoders copy each private
@@ -47,7 +62,7 @@ use super::{
     OneTimePrekeySecret, SIGNATURE_LEN, SIGNED_PRIVATE_KEY_LEN, Secret, SignedPrekeySecret,
     wiped_copy,
 };
-use crate::{bundle_wire, prekeys::MAX_PREKEY_ID};
+use crate::{bundle_wire, prekeys::MAX_PREKEY_ID, random::AbortingRng};
 
 /// Length of a prekey id.
 const ID_LEN: usize = 4;
@@ -196,6 +211,26 @@ fn kyber_secret_embeds_public_key(
     }
 }
 
+/// Whether the Kyber secret key decapsulates what is encapsulated to
+/// `public_key`, which ties `dk_PKE` and `H(ek)` to `ek` (see the module
+/// documentation; `z` is not covered). The encapsulation draws its randomness
+/// from the crate's generator (ADR 0013), and the two shared secrets are
+/// wiped and compared in constant time.
+fn kyber_secret_decapsulates(secret_key: &[u8], public_key: &kem::PublicKey) -> bool {
+    let Ok(secret_key) = kem::SecretKey::deserialize(secret_key) else {
+        return false;
+    };
+    let Ok((encapsulated, ciphertext)) = public_key.encapsulate(&mut AbortingRng) else {
+        return false;
+    };
+    let encapsulated = Zeroizing::new(encapsulated.into_vec());
+    let Ok(decapsulated) = secret_key.decapsulate(&ciphertext) else {
+        return false;
+    };
+    let decapsulated = Zeroizing::new(decapsulated.into_vec());
+    encapsulated.ct_eq(&decapsulated).into()
+}
+
 impl OneTimePrekeySecret {
     /// Appends the encoding to `out`.
     pub(crate) fn encode_into(&self, out: &mut Zeroizing<Vec<u8>>) {
@@ -261,6 +296,7 @@ impl KyberPrekeySecret {
         let secret = reader.array::<KYBER_SERIALIZED_SECRET_KEY_LEN>()?;
         if secret[0] != KYBER_1024_KEY_TYPE
             || !kyber_secret_embeds_public_key(secret, &public_key.serialize())
+            || !kyber_secret_decapsulates(secret, &public_key)
         {
             return Err(NotCanonical);
         }
@@ -352,5 +388,84 @@ mod tests {
         assert!(!kyber_secret_embeds_public_key(&secret, &public[..1568]));
         assert!(!kyber_secret_embeds_public_key(&secret, &[]));
         assert!(!kyber_secret_embeds_public_key(&secret, &public[1..]));
+    }
+
+    fn kyber_secret_bytes(pair: &kem::KeyPair) -> Vec<u8> {
+        pair.secret_key.serialize().into_vec()
+    }
+
+    #[test]
+    fn a_kyber_secret_key_decapsulates_what_is_encapsulated_to_its_public_key() {
+        let pair = kyber_pair();
+        assert!(kyber_secret_decapsulates(
+            &kyber_secret_bytes(&pair),
+            &pair.public_key
+        ));
+    }
+
+    #[test]
+    fn a_kyber_secret_key_of_another_pair_does_not_decapsulate() {
+        let pair = kyber_pair();
+        let other = kyber_pair();
+        assert!(!kyber_secret_decapsulates(
+            &kyber_secret_bytes(&other),
+            &pair.public_key
+        ));
+    }
+
+    /// The decapsulation key is `dk_PKE (1536) ‖ ek (1568) ‖ H(ek) (32) ‖ z (32)`
+    /// after one type byte. A changed byte of `dk_PKE` (first, middle, last) or
+    /// of `H(ek)` makes the round-trip fail, though `ek` is untouched.
+    #[test]
+    fn a_changed_dk_pke_or_ek_hash_byte_breaks_the_decapsulation() {
+        let pair = kyber_pair();
+        let canonical = kyber_secret_bytes(&pair);
+        let hash_at = KYBER_EMBEDDED_PUBLIC_KEY_AT + KYBER_PUBLIC_KEY_BODY_LEN;
+        for (name, at) in [
+            ("first dk_PKE byte", 1),
+            ("middle dk_PKE byte", 1 + KYBER_DK_PKE_LEN / 2),
+            ("last dk_PKE byte", KYBER_DK_PKE_LEN),
+            ("first H(ek) byte", hash_at),
+            ("last H(ek) byte", hash_at + 31),
+        ] {
+            assert!(
+                kyber_secret_decapsulates(&canonical, &pair.public_key),
+                "control for {name}"
+            );
+            let mut edited = canonical.clone();
+            edited[at] ^= 1;
+            assert!(
+                kem::SecretKey::deserialize(&edited).is_ok(),
+                "{name}: still a well-formed key"
+            );
+            assert!(
+                !kyber_secret_decapsulates(&edited, &pair.public_key),
+                "{name}"
+            );
+        }
+    }
+
+    /// Documented limit (module documentation): `z` is read only for a
+    /// ciphertext that fails the re-encryption check, so the round-trip with a
+    /// valid ciphertext cannot see a change in it. If this starts to fail, the
+    /// limit is gone: update the module documentation.
+    #[test]
+    fn a_changed_kyber_rejection_seed_is_not_detected_a_documented_limit() {
+        let pair = kyber_pair();
+        let mut edited = kyber_secret_bytes(&pair);
+        let z_at = KYBER_SERIALIZED_SECRET_KEY_LEN - 1;
+        edited[z_at] ^= 1;
+        assert!(kyber_secret_decapsulates(&edited, &pair.public_key));
+    }
+
+    #[test]
+    fn a_kyber_secret_key_of_the_wrong_length_does_not_decapsulate() {
+        let pair = kyber_pair();
+        let canonical = kyber_secret_bytes(&pair);
+        assert!(!kyber_secret_decapsulates(
+            &canonical[..canonical.len() - 1],
+            &pair.public_key
+        ));
+        assert!(!kyber_secret_decapsulates(&[], &pair.public_key));
     }
 }

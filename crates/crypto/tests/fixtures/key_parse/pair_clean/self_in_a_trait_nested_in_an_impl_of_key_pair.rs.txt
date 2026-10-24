@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The `Self` of a trait defined inside the impl is the trait's, not the pair's.
+impl Ext for KeyPair {
+    fn other() {
+        trait Build {
+            fn make(a: u8) -> Self {
+                Self::new(a, a)
+            }
+        }
+    }
+}

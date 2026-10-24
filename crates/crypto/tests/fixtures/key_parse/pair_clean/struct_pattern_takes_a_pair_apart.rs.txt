@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A pattern destructures a pair that already exists; it builds nothing.
+fn other(pair: KeyPair) {
+    let KeyPair { public_key, private_key } = pair;
+    if let kem::KeyPair { public_key, .. } = pair2 {}
+}

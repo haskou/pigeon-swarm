@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other() {
+    let assemble = KeyPair::from_public_and_private;
+    drop(assemble);
+}

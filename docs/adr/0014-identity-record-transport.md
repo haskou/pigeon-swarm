@@ -346,6 +346,73 @@ answers do not depend on the implementation:
 6. Store in one transaction that **re-reads the floor** it just compared against (a concurrent writer cannot slip
    an equal or lower version in between).
 
+**The node write path (amendment PS-370; code `crates/node/src/records/write_path.rs`, `database.rs`).** Step 6 is
+kept as written ("the transaction re-reads the floor it just compared against"); this paragraph records how the node
+does it, and why. It changes no check, no order and no answer of the steps above. There are two paths, because two
+kinds of record differ in where the floor lives.
+
+**Path 1: `DeviceList`, `IdentityDoc` and `Profile` (the three stores that call `write_path::publish`).**
+
+1. **Decide outside the locks.** The node reads the account's row on a read connection, without the write lock, and
+   runs steps 4 and 5 (floor checks, then signatures) on that snapshot. An answer that needs no write (`STALE`, a
+   byte-identical retry, `INVALID`, a refusal) is given there and never takes the write lock. Why: the signature
+   checks are the expensive step (2.5 step 5), and the node used to run them inside `BEGIN IMMEDIATE` with the
+   store's mutex held, so one publisher of records that are expensive to check kept every other account's writes and
+   fetches waiting. With the decision outside the locks, a signature check holds neither the store's mutex nor the
+   database write lock.
+2. **Guard inside an `IMMEDIATE` transaction.** A change to store takes the write lock (`BEGIN IMMEDIATE`) and first
+   runs the store's guard, on the transaction's own connection. For the `DeviceList` and the `Profile` the guard is
+   the race A key re-check (path 2, item 2). The `IdentityDoc` guard does **not** re-check keys (its row is the
+   keys' source, and the snapshot comparison of item 3 covers it); it counts the admitted first documents against
+   `max_identities`, under the write lock, so two first documents cannot both take the last place (PS-371).
+3. **Re-decide when the row changed.** Still inside the transaction, the node reads the row again and compares it by
+   value with the snapshot. Equal: the decision stands and the change is stored. Different (another write of the
+   same account committed between the snapshot and the lock): the node decides again on the row it just read, floor
+   checks and signatures included, and stores that answer. Why: the floor, the byte-identical retry test and the
+   digest of 2.10 were compared against the snapshot; storing the old decision over a newer row would lower the
+   floor (a rollback, 2.9) or replace a newer record with an older one. The stored floor is then the highest, as step
+   6 requires. A refused write rolls back when its transaction is dropped.
+
+**Path 2: the device bundle and the prekey batch (`bundle/store.rs`, `publish_bundle` and `publish_prekeys`).** These
+have no snapshot and no re-decide. The node looks up the account's keys and the active holder before the lock, checks
+the **signature before the lock** (the single `XEdDSA` check of 2.5 step 5, which also comes before the floor check
+for these two records), then takes the write lock (`BEGIN IMMEDIATE`) and does the rest inside it: the re-check below,
+the floor read, and the `STALE` / byte-identical-retry decision. So a stale bundle or batch, and an identical retry,
+are answered inside the `IMMEDIATE` transaction, after the signature check, and do take the write lock; they cost one
+`XEdDSA` verification, not an ML-DSA one. Nothing needs deciding again: the signature does not depend on the stored
+row, and the floor is read in the same transaction that raises it, so a concurrent writer cannot lower it.
+
+1. **The re-check of the keys and the holder (`bundle/authority.rs`).** The keys of the account and the holder are
+   looked up before the lock (a store that held its lock while asking another store would wait for it), so inside the
+   transaction the node asks again from the same file, with no signature work (a stored document is decoded, never
+   re-verified). (a) **Race A**, the keys the record was verified under are still the stored `IdentityDoc`'s
+   (account, identity key and ML-DSA key); an account removed since is `UNKNOWN_ACCOUNT`, one created again with other
+   keys is refused as `INVALID`, and nothing is stored. This re-check is made for the `DeviceList` and the `Profile`
+   (their guard, path 1) and for the bundle and the batch (here); the `IdentityDoc` has none. (b) **Race B**, for a
+   bundle or a batch only, the writer is still the active holder of the device id in the join stored in the same
+   file. Why: a removal and re-creation of the account, or a revocation followed by a write of the new holder of the
+   same device id, that commits in the window between the lookup and the lock would otherwise let the old, authorized
+   write reach the lock last and be stored under keys, or over a row and a floor, that are no longer its own (TOCTOU
+   races A and B of the PS-352 and PS-351 reviews). The guard triggers of the tables ("no row for an account without
+   an `IdentityDoc`") remain the last line on both paths, and their abort is answered `UNKNOWN_ACCOUNT`.
+
+**Reads, on both paths.** Every store opens its file through one helper that creates every table and guard trigger in
+one fixed order and gives the store a write connection and a **read-only** connection (`PRAGMA query_only`), each
+behind its own mutex. Snapshots, fetches, the join and the key lookup use the read connection and, with WAL, never
+wait for a writer. The write connection is taken last, released first, and on path 1 never held while a signature is
+checked. `FetchBundle` serves the bundle from the read connection; only the consumption of a one-time prekey (2.6
+rule 2) takes the write lock, and it checks the pool again inside that transaction.
+
+Residuals of the PS-370 review, accepted for v1 and stated so that nobody reads them as closed: (i) **the re-decide
+verifies under the write lock** (path 1 only; path 2 has no re-decide). It runs only for a write whose first decision
+already passed the signature checks and that was overtaken by another write of the same account, so it needs a valid
+signer of that account, and it costs one more verification per overtaken write. (ii) **The busy wait holds the store's
+writer mutex.** A write that does need the write lock waits for it up to 5 seconds (`BUSY_TIMEOUT`, behind a slow
+publisher on another handle or process) with its store's writer mutex held; writes are serialized by SQLite anyway,
+and reads do not use that mutex. (iii) **The number of concurrent verifications is not yet bounded.** Since the
+signatures hold no lock, many requests can verify at once; the per-peer and global limit is card PS-381
+(node-engineer), and until it lands this point is open.
+
 **Order for a prekey batch (PS-330).** A batch carries up to 100 one-time keys, and the form check of a key (type
 byte `0x05` and the decompression of the curve point, `curve_public_key`) is the expensive part of its structure: 100
 of them cost far more than the one `XEdDSA` verification, and anyone can send a batch. So the node pays for them last:
@@ -430,9 +497,10 @@ compare with (the "byte-identical" idempotence of 2.9 needs a stored body); a de
 after its signature verified (2.5 step 5) and continues above it; (c) the rows are bounded by the entries of the
 account's join, so by 1 024, and only a signed `DeviceList` adds an entry; at about 80 bytes per row the worst case is
 under 100 KiB per account, inside the 1 MiB of spec §4.5; (d) they go with the account (removal, 2.10) and with
-nothing else; a revoked key's row is kept too (simpler than a rule on the reason, and bounded the same). Open
-mismatch: the landed node (`crates/node/src/records/bundle/purge.rs`, `prekeys/pool.rs`) deletes the floors, so this
-amendment needs a node card (5, F7).
+nothing else; a revoked key's row is kept too (simpler than a rule on the reason, and bounded the same). Mismatch
+closed by PS-372: the node had deleted the floors in `crates/node/src/records/bundle/purge.rs` and
+`prekeys/pool.rs`; it now keeps one row per (account, key) in `crates/node/src/records/device_floors.rs`, and the
+purge deletes only the bundle bytes and the pool keys (5, F7).
 
 **One-time prekeys** are unsigned (ADR 0011 §2.6 point 3) and have a different job: each must be handed out **at most
 once, to one sender**. Five rules follow.
@@ -823,13 +891,14 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   fallback, `crates/crypto/tests/contact_stale_lists.rs`). F6,
   sdk-engineer, inside PS-024: an owner device that gets `STALE` or `CONFLICT` for a `DeviceList`, or whose join holds
   a tombstone the latest list lacks, publishes the merge v+1.
-- **F7 (node-engineer, 2 points; added by PS-369).** Keep the floor row of a purged key (2.6, "The purge deletes the bytes
-  and the keys, never the floors"). **It also re-keys the live floors:** the landed `bundle/schema.rs` and
-  `prekeys/pool.rs` use `PRIMARY KEY (account_id, device_id)`, so a new holder of a reused id would meet the old
+- **F7 (node-engineer, 2 points; added by PS-369; closed by PS-372).** Keep the floor row of a purged key (2.6, "The purge deletes the bytes
+  and the keys, never the floors"). **It also re-keys the live floors:** the node had stored the floors in `bundle/schema.rs` and
+  `prekeys/pool.rs` under `PRIMARY KEY (account_id, device_id)`, so a new holder of a reused id would meet the old
   holder's floor. The floor moves to one row per (account, key) holding the bundle `version` and the batch `sequence`,
   **updated on every accepted write** (the same row, not a second kept copy for purged keys); `BundlePurge` then only
   deletes the bundle bytes and the pool keys, in the lent transaction. The floor row is read by the bundle and batch floor tests (strictly above after a purge),
-  deleted with the account and covered by `guard_table`. Tests: `the_purge_keeps_the_floor_and_deletes_the_bundle_and_the_pool`,
+  deleted with the account and covered by `guard_table`. **Mismatch closed by PS-372** (`crates/node/src/records/device_floors.rs`, table
+  `device_floors`; the tests below are in `crates/node/src/records/bundle/floor_tests.rs`). Tests: `the_purge_keeps_the_floor_and_deletes_the_bundle_and_the_pool`,
   `a_key_that_is_active_again_refuses_a_bundle_at_or_below_its_old_floor` (K1 v7, a larger key K2 on the same id makes
   K1 standby, K2 revoked, replay of v5 and of v7 is `STALE`, v8 is stored; control without the kept row accepts v5),
   `a_key_that_is_active_again_refuses_a_batch_at_or_below_its_old_sequence`,
@@ -870,3 +939,4 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 | 2026-10-24 | PS-318 | **Revocations learned out of order (decision, security-lead).** The version floor of 2.9 refused a `DeviceList` below it before any signature, so a revocation that arrived after a higher list that never saw it was lost until a merged list arrived, which contradicted the revival rule of 2.4 and its test in 2.13 ("in both orders of arrival", "throughout"). The node now learns the tombstones, and only the tombstones, of a verified stale list: new 2.4 paragraph "Revocations that arrive below the floor" (which lists, the cheap test before any signature, what changes and what does not, the cap, both orders, cost and readers), 2.5 step 4, 2.9 (first bullet), 2.10 (join row), 2.13 (revival tests), 5 (O7, F4 to F6). The record is still refused (`STALE`), the floor and the served bytes do not move, nothing new is stored beyond join entries under the existing cap. `DeviceListJoin` (PS-310) needs a new operation for it: follow-up F4 |
 | 2026-10-24 | PS-343 | **Lists refused as `CONFLICT` teach their tombstones (decision, security-lead).** SL-R-PS322 found the same gap PS-318 closed for stale lists one step higher: a list above the floor that revives a revoked key (v6 lists K, which v4 revoked) and revokes another (J) was answered `CONFLICT` and its revocation of J dropped, so J stayed an active writer until a merged list arrived, possibly never for a list that came by relay, replication or bridge. That contradicted "refused from the commit of the first signed list that revokes K to reach the node, whatever its version" (2.4). The list's signatures are already verified before `CONFLICT` is answered (PS-310 (e)), so its new tombstones are now applied in the transaction of 2.5 step 6 by the stale rule's code (same cap, same handling of unknown keys and held ids), with no extra signature work: new 2.4 paragraph "Revocations carried by a list refused as `CONFLICT`", the revival paragraph of 2.4, 2.13 (new group of tests, split between PS-342 and PS-309), 5 F4 (stated over every received list whose signatures verify). Unchanged: the answer (`CONFLICT`, no `current`), the floor, the stored and served bytes, the wire, the stored layout; the list's additions, ids and version are not taken, and an equal-version fork still goes to the stale path. Implemented by PS-342 |
 | 2026-10-24 | PS-369 | **A key that goes standby and active again keeps its floors (decision, security-lead; behaviour change in the node).** SL-R-PS351 F2: the purge of 2.6 deleted the floors with the bundle and the pool, so after active, standby and active again one older public bundle of the key (signed by it, so still valid) was accepted once. Decision: the purge deletes the bundle bytes and the pool keys and keeps one floor row per (account, key), strictly-above after a purge; floors are per key, not per id. Reasoning, cost (about 80 bytes per join entry, at most 1 024 per account) and the rejected alternative (accept the replay: it gives the replayer a choice of rotated-out prekeys, which undermines the rotation bound of PS-163, and the spec says a floor lives as long as the account) are in the new 2.6 paragraph; 2.9 (key in the floor subject, new paragraph), 2.10 (floor row), 5 (F7, the node card and its tests). The landed node deletes the floors, so F7 is needed before the property holds; no wire or signed byte changes |
+| 2026-10-24 | PS-380 | **Node write path recorded; F7 mismatch closed (documentation of landed code, no decision changed; security-lead).** PS-370 landed the write path of the record stores and PS-372 the kept floors. 2.5 gets the paragraph "The node write path", with two paths. Path 1 (`DeviceList`, `IdentityDoc`, `Profile`, through `write_path::publish`): the decision (floors, signatures) on a snapshot outside the locks so that fetches and other accounts are never starved; an `IMMEDIATE` transaction with the store's guard (the key re-check, race A, for `DeviceList` and `Profile`; the admitted-count check for `IdentityDoc`); and, if the row changed, a new decision so the floor cannot roll back. Path 2 (bundle and prekey batch, `bundle/store.rs`): the signature is checked before the lock, then one `IMMEDIATE` transaction re-checks the keys (race A) and the active holder (race B), reads the floor and decides `STALE` or the retry, with no snapshot and no re-decide. Reads of both go through a separate read-only connection. It also records the residuals the PS-370 review left: the re-decide (path 1) verifies under the write lock, the 5 s busy wait holds the store's writer mutex, and concurrent verifications are bounded by PS-381 (open). 2.6 ("Open mismatch") and 5 (F7) are marked closed by PS-372. No wire, stored or signed byte, no order of checks and no answer changes |

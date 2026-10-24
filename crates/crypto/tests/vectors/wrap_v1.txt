@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Frozen v1 wrap vectors (ADR 0012 section 4, card PQ-5 / PS-263; layout in
+# crates/crypto/src/local_protection/format.rs). Each wrap is 94 bytes, written
+# by this crate at format version 1 and then frozen: a later release must still
+# unlock it (AG9) until the floor is raised by a decision-log row.
+# Inputs, in the tests: password "pigeon frozen wrap v1"; for the factor row the
+# factor is 32 bytes of 0x5a with kind 0x01 (macos-se). Rows ending in
+# "-root-key" are the 256-bit root key each wrap seals.
+password-and-factor = 010101000113000004000300000004000000e2bae0457bcbc81cc4663ff79a8746690647c40434d3c9487282e22d8a57412cc97c2f86298775fc10dd6812dfb439cd5d7e6f7aa67cd087a622a3c88e5abdd0ba228b1f3621f57725fcced9
+paf-root-key = 32dab168556265bb51d437e591401f0cf846b90901bf8901fdd6cd7d6ba9ab17
+password-only = 010320000113000004000300000004000000983883c5c2ed7fd4799a8fb1b839c9bff2db1d9d8523dc16a0b7cd1f541b6017bade9a988eb83ee87ae6810c201208dddcb04a72eda36c6ac4a617c046cd5cbae2cd9f43de802ed2f39bfedc
+po-root-key = 28137c641ae36f275a3e84e090ef46b64ffee51aa1b357ff6f77556c81a52c17

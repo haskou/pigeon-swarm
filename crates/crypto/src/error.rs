@@ -223,10 +223,19 @@ impl KdfError {
 /// No variant carries key material, a password character or a wrap byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum LocalProtectionError {
-    /// The wrapped root key is malformed: wrong length, unknown format
-    /// version, mode, kind or flag bits. Final; nothing was derived.
+    /// The wrapped root key is malformed: wrong length, mode, kind or flag
+    /// bits. Final; nothing was derived.
     #[error("the wrapped root key is malformed")]
     Malformed,
+    /// The wrap's format version is below the reader's floor (ADR 0012 AG3,
+    /// row V4): this build no longer reads it. Final; nothing was derived.
+    #[error("the wrapped root key has a format version this build no longer reads")]
+    FormatVersionBelowFloor,
+    /// The wrap's format version is newer than this build knows (ADR 0012 AG4,
+    /// row V4): the data was written by a newer release. Final; nothing was
+    /// derived.
+    #[error("the wrapped root key has a format version this build does not know")]
+    FormatVersionUnknown,
     /// The (mode, kind) pair is not allowed here (ADR 0008 section 2.9 rule 1),
     /// for example a no-password wrap read or written where the password is
     /// mandatory (web, mobile), with `linux-tpm`, or for a key whose factor

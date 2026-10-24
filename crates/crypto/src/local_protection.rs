@@ -42,6 +42,8 @@ mod mode;
 #[cfg(test)]
 mod no_password_gate_tests;
 mod seal;
+#[cfg(test)]
+mod wrap_versioning_tests;
 mod wrap_writer;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -184,6 +186,9 @@ impl WrappedRootKey {
     ///
     /// # Errors
     ///
+    /// [`LocalProtectionError::FormatVersionBelowFloor`] or
+    /// [`LocalProtectionError::FormatVersionUnknown`] for a format version
+    /// outside the reader's window (ADR 0012 row V4),
     /// [`LocalProtectionError::Malformed`], or [`LocalProtectionError::Kdf`]
     /// for a KDF header outside the window.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, LocalProtectionError> {

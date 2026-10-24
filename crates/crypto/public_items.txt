@@ -493,6 +493,8 @@ variant error::KdfError::BudgetOutOfRange
 variant error::KdfError::Header(HeaderError)
 variant error::KdfError::Internal
 variant error::KdfError::NotEnoughMemory{needed:u64,available:u64}
+variant error::LocalProtectionError::FormatVersionBelowFloor
+variant error::LocalProtectionError::FormatVersionUnknown
 variant error::LocalProtectionError::InputsDoNotMatchMode
 variant error::LocalProtectionError::Internal
 variant error::LocalProtectionError::Kdf(KdfError)

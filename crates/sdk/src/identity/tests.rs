@@ -8,14 +8,18 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use pigeon_core::registration::FIRST_VERSION;
+use pigeon_core::registration::{FIRST_VERSION, first_records, network_ids, one_time_prekey_batch};
 use pigeon_crypto::{
     creation::GROUP_LEN,
     device_bundle::VerifiedDeviceBundle,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
     prekey_batch::VerifiedPrekeyBatch,
+    prekey_batch::generate_one_time_prekeys,
+    prekeys::generate_static_prekeys_with_registration_id,
+    registration_id::RegistrationId,
 };
 use pigeon_net::directory::DirectoryRequest;
+use pigeon_store::error::StoreError;
 
 use super::*;
 use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
@@ -361,26 +365,249 @@ async fn the_ids_are_used_even_when_the_node_refuses_the_batch() {
     assert!(sent.iter().all(|id| used.contains(*id)));
 }
 
+/// The profile of `created`, opened again from disk the way the next run does.
+fn reopened_profile(created: &Created) -> Result<Profile, ProfileError> {
+    let _lock = exclusive_memory_lock();
+    Profile::open_or_create(
+        &created.database_path(),
+        PASSWORD.as_bytes(),
+        created.seed.as_bytes(),
+    )
+}
+
+async fn publish_once(identity: &DeviceIdentity, prekeys: usize) -> Published {
+    let mut directory = DirectoryClient::new(MemoryDirectory::default());
+    identity
+        .publish_through(&mut directory, &request(prekeys), &TestClock)
+        .await
+        .unwrap()
+}
+
+/// Real private prekeys for the device `device_id` with `registration_id` of
+/// the account of `identity`, with `one_time` one-time prekeys and no id marked
+/// used: what a profile would hold if it were handed another device's set.
+fn private_prekeys_for(
+    identity: &DeviceIdentity,
+    device_id: u8,
+    registration_id: u32,
+    one_time: usize,
+) -> PrivatePrekeys {
+    let account = &identity.account;
+    let (_, mut private) = generate_static_prekeys_with_registration_id(
+        &account.identity().unwrap(),
+        pigeon_crypto::device::DeviceId::new(device_id).unwrap(),
+        RegistrationId::new(registration_id).unwrap(),
+        &TestClock,
+    )
+    .unwrap();
+    let (_, secrets) = generate_one_time_prekeys(one_time, &|_| false).unwrap();
+    private.add_one_time_prekeys(secrets);
+    private
+}
+
 #[tokio::test]
-async fn a_second_publication_keeps_the_ids_of_the_first_as_used() {
+async fn the_private_prekeys_that_were_published_are_kept_by_the_profile() {
     let created = created_identity();
-    let mut first = DirectoryClient::new(MemoryDirectory::default());
-    created
+    let published = publish_once(&created.identity, 25).await;
+
+    let mut returned = published.private_prekeys.one_time_prekey_ids();
+    returned.sort_unstable();
+    let reopened = reopened_profile(&created).unwrap();
+    let mut held = reopened.held_one_time_prekey_ids().unwrap();
+    held.sort_unstable();
+    assert_eq!(held.len(), 25);
+    assert_eq!(held, returned);
+}
+
+#[tokio::test]
+async fn the_held_prekeys_stay_on_disk_when_the_node_refuses_the_batch() {
+    let created = created_identity();
+    let refusing = ScriptedNode::answering(vec![
+        DirectoryResponse::PublishRecord { version: 1 },
+        DirectoryResponse::PublishRecord { version: 1 },
+        DirectoryResponse::PublishBundle { version: 1 },
+        DirectoryResponse::error(DirectoryErrorCode::Stale),
+    ]);
+    let mut directory = DirectoryClient::new(refusing);
+    let result = created
         .identity
-        .publish_through(&mut first, &request(10), &TestClock)
-        .await
+        .publish_through(&mut directory, &request(10), &TestClock)
+        .await;
+    assert!(matches!(result, Err(SdkError::Transport(_))));
+
+    let held = reopened_profile(&created)
+        .unwrap()
+        .held_one_time_prekey_ids()
         .unwrap();
-    let mut second = DirectoryClient::new(MemoryDirectory::default());
+    assert_eq!(held.len(), 10);
+}
+
+#[tokio::test]
+async fn a_held_set_that_does_not_open_stops_the_publication_before_anything_is_sent() {
+    let created = created_identity();
+    let registration_id = created.identity.profile.device().registration_id().get();
+    let other = if registration_id == 1 { 2 } else { 1 };
+    let kept = private_prekeys_for(&created.identity, 1, other, 3);
     created
         .identity
-        .publish_through(&mut second, &request(10), &TestClock)
-        .await
+        .profile
+        .keep_private_prekeys(&kept)
         .unwrap();
 
-    assert_eq!(published_prekey_ids(&first.into_node().requests).len(), 10);
-    assert_eq!(published_prekey_ids(&second.into_node().requests).len(), 10);
+    let mut directory = DirectoryClient::new(MemoryDirectory::default());
+    let result = created
+        .identity
+        .publish_through(&mut directory, &request(5), &TestClock)
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(SdkError::Store(StoreError::PrivatePrekeysDoNotOpen))
+    ));
+    assert_eq!(
+        directory.into_node().requests,
+        Vec::<DirectoryRequest>::new()
+    );
+}
+
+#[tokio::test]
+async fn a_second_publication_is_refused_and_the_first_set_stays_intact() {
+    let created = created_identity();
+    let first = publish_once(&created.identity, 10).await;
+    let mut second = DirectoryClient::new(MemoryDirectory::default());
+
+    let result = created
+        .identity
+        .publish_through(&mut second, &request(10), &TestClock)
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(SdkError::Store(StoreError::PrivatePrekeysAlreadyHeld))
+    ));
+    assert_eq!(second.into_node().requests, Vec::<DirectoryRequest>::new());
+    let mut expected = first.private_prekeys.one_time_prekey_ids();
+    expected.sort_unstable();
+    let mut held = created.identity.profile.held_one_time_prekey_ids().unwrap();
+    held.sort_unstable();
+    assert_eq!(held, expected);
+    // The refusal came before any id was drawn: no id was burnt.
     assert_eq!(
         created.identity.profile.used_prekey_ids().unwrap().len(),
-        20
+        10
+    );
+}
+
+#[tokio::test]
+async fn a_publication_above_the_cap_of_held_prekeys_is_refused_with_the_cap_error() {
+    let created = created_identity();
+    publish_once(&created.identity, 10).await;
+    let mut directory = DirectoryClient::new(MemoryDirectory::default());
+
+    let result = created
+        .identity
+        .publish_through(&mut directory, &request(91), &TestClock)
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(SdkError::Store(StoreError::HeldPrekeysOverCap))
+    ));
+    assert_eq!(
+        directory.into_node().requests,
+        Vec::<DirectoryRequest>::new()
+    );
+    assert_eq!(
+        created.identity.profile.used_prekey_ids().unwrap().len(),
+        10
+    );
+}
+
+#[test]
+fn the_held_ids_are_used_ids_even_when_no_used_record_names_them() {
+    let created = created_identity();
+    let account = &created.identity.account;
+    let device_key = created.identity.profile.device().auth_key();
+    let mut records = first_records(
+        account,
+        device_key,
+        network_ids(&[b"public".to_vec()]).unwrap(),
+        &TestClock,
+    )
+    .unwrap();
+    one_time_prekey_batch(
+        account,
+        device_key,
+        &mut records.private_prekeys,
+        b"test node",
+        FIRST_VERSION,
+        12,
+        &|_| false,
+    )
+    .unwrap();
+    created
+        .identity
+        .profile
+        .keep_private_prekeys(&records.private_prekeys)
+        .unwrap();
+    assert!(
+        created
+            .identity
+            .profile
+            .used_prekey_ids()
+            .unwrap()
+            .is_empty()
+    );
+
+    let reopened = reopened_profile(&created).unwrap();
+
+    let used = reopened.used_prekey_ids().unwrap();
+    let held = records.private_prekeys.one_time_prekey_ids();
+    assert_eq!(used.len(), 12);
+    assert!(held.iter().all(|id| used.contains(*id)));
+}
+
+#[test]
+fn a_set_sealed_for_another_registration_id_is_a_store_error_not_a_wrong_password() {
+    let created = created_identity();
+    let registration_id = created.identity.profile.device().registration_id().get();
+    let other = if registration_id == 1 { 2 } else { 1 };
+    let foreign = private_prekeys_for(&created.identity, 1, other, 2);
+    created
+        .identity
+        .profile
+        .keep_private_prekeys(&foreign)
+        .unwrap();
+
+    let error = reopened_profile(&created).err().unwrap();
+
+    assert!(
+        matches!(
+            error,
+            ProfileError::Store(StoreError::PrivatePrekeysDoNotOpen)
+        ),
+        "got {error:?}"
+    );
+}
+
+#[test]
+fn a_set_sealed_for_another_device_id_is_a_store_error_not_a_wrong_password() {
+    let created = created_identity();
+    let registration_id = created.identity.profile.device().registration_id().get();
+    let foreign = private_prekeys_for(&created.identity, 2, registration_id, 2);
+    created
+        .identity
+        .profile
+        .keep_private_prekeys(&foreign)
+        .unwrap();
+
+    let error = reopened_profile(&created).err().unwrap();
+
+    assert!(
+        matches!(
+            error,
+            ProfileError::Store(StoreError::PrivatePrekeysDoNotOpen)
+        ),
+        "got {error:?}"
     );
 }

@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The private prekeys the profile keeps for the device (PS-421), kept apart
+//! from the open chain: what `create-identity` hands the profile to hold, the
+//! check that a publication still fits under the cap, and the step that makes
+//! every held id a used id.
+
+use pigeon_core::account::FIRST_DEVICE_ID;
+use pigeon_crypto::{
+    device::DeviceId, local_protection::RootKey, prekeys::PrivatePrekeys,
+    registration_id::RegistrationId,
+};
+use pigeon_store::{
+    database::Database, error::StoreError, prekey_ids::UsedPrekeyIds, private_prekeys,
+};
+
+use super::Profile;
+
+/// The id of this device. A profile holds the first device of an account; the
+/// other devices come with linking (spec section 3.2).
+fn device_id() -> Result<DeviceId, StoreError> {
+    Ok(DeviceId::new(FIRST_DEVICE_ID)?)
+}
+
+impl Profile {
+    /// Checks, before any id is drawn, that this device can publish
+    /// `requested` more one-time prekeys.
+    ///
+    /// A profile that holds no private prekeys yet can: the batch size is
+    /// checked where the batch is made. A profile that holds some cannot take a
+    /// second set (see `pigeon_store::private_prekeys`), and says so with the
+    /// cap error first when `requested` would also go above the cap.
+    ///
+    /// # Errors
+    /// [`StoreError::HeldPrekeysOverCap`], [`StoreError::PrivatePrekeysAlreadyHeld`],
+    /// and the errors of opening the held set.
+    pub(crate) fn check_room_for_publication(&self, requested: usize) -> Result<(), StoreError> {
+        let held = private_prekeys::load(
+            &self.database,
+            &self.root_key,
+            self.device.registration_id(),
+            device_id()?,
+        )?;
+        match held {
+            None => Ok(()),
+            Some(held) => {
+                private_prekeys::ensure_room(held.one_time_prekey_ids().len(), requested)?;
+                Err(StoreError::PrivatePrekeysAlreadyHeld)
+            }
+        }
+    }
+
+    /// Seals `prekeys` under the root key and keeps them in the profile. Call
+    /// it before the public halves are sent: if this fails nothing is sent, and
+    /// if the send fails afterwards the keys are kept, which is safe.
+    ///
+    /// # Errors
+    /// [`StoreError::PrivatePrekeysAlreadyHeld`] when the profile holds a set,
+    /// [`StoreError::Protection`] when the set cannot be sealed,
+    /// [`StoreError::Sqlite`].
+    pub(crate) fn keep_private_prekeys(&self, prekeys: &PrivatePrekeys) -> Result<(), StoreError> {
+        private_prekeys::keep(&self.database, &self.root_key, prekeys)
+    }
+}
+
+#[cfg(test)]
+impl Profile {
+    /// The ids of the one-time prekeys whose private halves the profile holds.
+    pub(crate) fn held_one_time_prekey_ids(&self) -> Result<Vec<u32>, StoreError> {
+        Ok(private_prekeys::load(
+            &self.database,
+            &self.root_key,
+            self.device.registration_id(),
+            device_id()?,
+        )?
+        .map(|held| held.one_time_prekey_ids())
+        .unwrap_or_default())
+    }
+}
+
+/// Makes every one-time prekey id the profile holds a used id, so an id whose
+/// private key is held is never drawn again even if its used record is gone.
+///
+/// Called when the profile opens, after the device state proved the root key.
+///
+/// # Errors
+/// [`StoreError::PrivatePrekeysDoNotOpen`] when the held set does not open for
+/// this device, and the other errors of opening it and of recording ids.
+pub(super) fn mark_held_ids_used(
+    database: &Database,
+    root_key: &RootKey,
+    registration_id: RegistrationId,
+) -> Result<(), StoreError> {
+    let Some(held) = private_prekeys::load(database, root_key, registration_id, device_id()?)?
+    else {
+        return Ok(());
+    };
+    // Ids already recorded are left as they are.
+    UsedPrekeyIds::default().record(database, held.one_time_prekey_ids())?;
+    Ok(())
+}

@@ -63,6 +63,25 @@ pub enum StoreError {
     /// 4) was offered to be recorded.
     #[error("a prekey id is outside the valid range")]
     PrekeyIdOutOfRange,
+    /// The sealed private prekeys of the profile do not open for this device:
+    /// the record was sealed for another registration id or device id, or it
+    /// was edited (PS-421). This is not a wrong password: the root key already
+    /// opened the database key and the device key, so the password is right.
+    /// Nothing is rewritten over the record.
+    #[error("the sealed private prekeys do not open for this device")]
+    PrivatePrekeysDoNotOpen,
+    /// The profile already holds private prekeys, and the set it holds cannot
+    /// be extended or replaced yet: a second publication would need the new
+    /// one-time prekeys merged into the held set, and replacing the set would
+    /// lose private keys that senders may already use (PS-421).
+    #[error("the profile already holds private prekeys and cannot take a second set")]
+    PrivatePrekeysAlreadyHeld,
+    /// Holding the one-time prekeys of another publication would put the
+    /// device above the cap of 100 held private one-time prekeys (spec section
+    /// 4.5, ADR 0014 section 2.8). What to evict is not decided; nothing is
+    /// evicted and nothing is published.
+    #[error("the device would hold more one-time prekeys than the cap allows")]
+    HeldPrekeysOverCap,
     /// A wrap or key failed in the crypto facade.
     #[error(transparent)]
     Protection(#[from] LocalProtectionError),

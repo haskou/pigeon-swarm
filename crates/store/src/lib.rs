@@ -18,6 +18,8 @@
 //!   account is refused (PS-411).
 //! - [`prekey_ids`]: the one-time prekey ids the device has used, so none is
 //!   drawn twice (ADR 0014 section 2.6 rule 4, PS-411).
+//! - [`private_prekeys`]: the private halves of the published prekeys, sealed
+//!   under the root key in one record next to the device state (PS-421).
 //!
 //! This crate names no cryptographic library: keys and wraps come from
 //! `pigeon-crypto`, file durability from `pigeon-platform`.
@@ -28,3 +30,4 @@ pub mod device_state;
 pub mod error;
 pub mod key_files;
 pub mod prekey_ids;
+pub mod private_prekeys;

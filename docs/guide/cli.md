@@ -63,8 +63,9 @@ profile, so that it is the same device on every run (spec section 3.2).
 
 - the database, at the path you give to `--profile`: an encrypted `SQLCipher`
   file that holds the device's registration id and device authentication key,
-  the id of the account it belongs to, and the ids of the one-time prekeys the
-  device has published (it never draws one of them again);
+  the id of the account it belongs to, the ids of the one-time prekeys the
+  device has published (it never draws one of them again), and the private
+  halves of the prekeys it published, sealed under the root key;
 - the key file, next to it, named `<profile>.rootkey` (for `--profile
   alice.db` that is `alice.db.rootkey`): the database key, locked by the
   password. It holds no secret in the clear.
@@ -170,8 +171,10 @@ What happens, in this order:
    device list (this device), the device bundle (signed prekey, post-quantum
    prekey) and the batch of one-time prekeys. It then reads the identity record
    and the device list back and checks that the node serves exactly what it was
-   given. The ids of the one-time prekeys are written to the profile before they
-   are sent.
+   given. The ids of the one-time prekeys and the private halves of all the
+   prekeys are written to the profile before anything is sent: if the profile
+   cannot keep them, nothing is published, and if the node refuses afterwards
+   the keys stay in the profile.
 6. It prints one line on standard output, `account-id <64 hexadecimal digits>`,
    and exits 0.
 
@@ -263,12 +266,14 @@ printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-c
 
 ## What is not implemented yet
 
-- `create-identity` does not keep the private halves of the prekeys it
-  publishes: they are gone when the command exits, so nobody can open a session
-  with the published one-time prekeys yet. The profile keeps the device key
-  (the one in the published `DeviceList`), the registration id, the account it
-  belongs to and the ids of the published prekeys, but not those private keys
-  yet.
+- A profile keeps one set of private prekeys, the one `create-identity`
+  publishes, and it cannot take a second set yet: a second publication from the
+  same profile stops with an error, and the held set is not touched. Nothing
+  opens a session with those keys yet either (`send` and `receive` still use
+  their own mailbox keys). A device may hold at most 100 private one-time
+  prekeys. What to evict when a refill would go above that is not decided, so
+  nothing is evicted and a publication that would go above the cap stops with
+  an error before anything is sent.
 - If the node refuses the records after the profile was created, the profile
   stays and belongs to the new account. Run `create-identity` again with a new
   profile path; there is no command yet to publish an existing profile.
@@ -282,9 +287,10 @@ printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-c
   not look for the message on any node other than the one in the card.
 - One message per run: `receive` waits for a single message and exits. There is
   no history, no conversation, no group and no delivery receipt.
-- `send` and `receive` keep a profile, but it holds only the registration id and
-  the device authentication key. The seed is the only identity, and it has to be
-  supplied on every run.
+- `send` and `receive` keep a profile, but it holds only the registration id,
+  the device authentication key and, once `create-identity` ran on it, the
+  private prekeys. The seed is the only identity, and it has to be supplied on
+  every run.
 - Only `create-identity` has a prompt. `send` and `receive` take the password
   from a pipe or a file, never from a terminal.
 - The node must accept new mailboxes (`--allow-new-mailboxes` with

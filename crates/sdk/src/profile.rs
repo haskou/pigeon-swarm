@@ -62,7 +62,7 @@ use pigeon_store::{
     prekey_ids::UsedPrekeyIds,
 };
 
-use self::claims::PrekeyIdClaims;
+use self::{claims::PrekeyIdClaims, held_prekeys::mark_held_ids_used};
 
 /// Why a profile could not be opened or created. No variant carries the
 /// password, the seed or a key.
@@ -106,6 +106,8 @@ pub enum ProfileError {
 pub struct Profile {
     device: Arc<DeviceState>,
     database: Database,
+    /// Seals the private prekeys the profile keeps (PS-421). Zeroizes on drop.
+    root_key: RootKey,
 }
 
 impl Profile {
@@ -177,9 +179,13 @@ impl Profile {
         // is refused with nothing written for it (PS-417).
         bind_account(&database, seed)?;
         let device = DeviceState::load_or_create(&database, &root_key)?;
+        // After the device state: it proves the root key, so a held set that
+        // does not open is a mismatch of ids, not a wrong password (PS-421).
+        mark_held_ids_used(&database, &root_key, device.registration_id())?;
         Ok(Self {
             device: Arc::new(device),
             database,
+            root_key,
         })
     }
 
@@ -352,5 +358,6 @@ impl MonotonicClock for ProcessClock {
 }
 
 mod claims;
+mod held_prekeys;
 #[cfg(test)]
 mod tests;

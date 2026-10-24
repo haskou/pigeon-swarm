@@ -24,9 +24,11 @@
 //! for `send` and `receive`, and the profile is bound to the account. The ids of
 //! the published one-time prekeys are written to the profile before they are
 //! sent and are never drawn again (ADR 0014 section 2.6 rule 4). The private
-//! halves of the published prekeys are still returned in [`Published`] for the
-//! caller to keep or drop: the profile does not store them yet (follow-up of
-//! PS-411, it needs a sealing API in `pigeon-crypto`).
+//! halves are sealed under the profile's root key and written to the profile
+//! before anything is sent (PS-421): if that fails nothing is published, and if
+//! the publication fails afterwards the keys stay, which is safe. A profile
+//! that already holds private prekeys refuses a second publication, because the
+//! held set cannot be extended yet (`pigeon_store::private_prekeys`).
 
 use std::path::Path;
 
@@ -165,7 +167,9 @@ pub struct Published {
     pub one_time_prekeys_stored: u32,
     /// One-time prekeys of the batch that the node did not add.
     pub one_time_prekeys_rejected: u32,
-    /// The private halves of the published prekeys.
+    /// The private halves of the published prekeys. The profile keeps its own
+    /// sealed copy (PS-421); this one is for a caller that needs the keys now,
+    /// and it is wiped when dropped.
     pub private_prekeys: PrivatePrekeys,
 }
 
@@ -200,7 +204,9 @@ impl DeviceIdentity {
     ///
     /// # Errors
     /// [`SdkError::Core`] if a record cannot be built, [`SdkError::Store`] if
-    /// the profile cannot give or take the used prekey ids,
+    /// the profile cannot give or take the used prekey ids, cannot keep the
+    /// private prekeys, already holds a set (`PrivatePrekeysAlreadyHeld`) or
+    /// would go above the cap of held one-time prekeys (`HeldPrekeysOverCap`),
     /// [`SdkError::Transport`] if the node refuses or fails,
     /// [`SdkError::NotServedBack`] if a record read back differs from the one
     /// published.
@@ -211,6 +217,9 @@ impl DeviceIdentity {
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
         let networks = network_ids(&request.networks)?;
+        // Before an id is drawn, so a refused publication burns none.
+        self.profile
+            .check_room_for_publication(request.one_time_prekeys)?;
         let device_key = self.profile.device().auth_key();
         let FirstRecords {
             identity_doc,
@@ -238,6 +247,9 @@ impl DeviceIdentity {
         claims.finish()?;
         let batch = batch?;
         let account_id = self.account_id()?;
+        // Sealed and stored before the first byte leaves: a publication whose
+        // private keys are not kept would publish keys nobody can use.
+        self.profile.keep_private_prekeys(&private_prekeys)?;
 
         // The order of ADR 0014 section 2.4: the bundle and the prekeys are
         // accepted only after a `DeviceList` that lists the device.

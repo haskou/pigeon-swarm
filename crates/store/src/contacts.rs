@@ -9,18 +9,30 @@
 //! reads back, so an edited record is caught where the keys are known.
 //!
 //! One record per account, `contact.v1.<account id, 64 hex digits>`, so the
-//! two records and the pin are written together or not at all. Layout, all
-//! integers big endian:
+//! two records, the pin and the stale lists are written together or not at
+//! all. Layout, all integers big endian:
 //!
 //! ```text
-//! format (1)                        = 1
+//! format (1)                        = 1, or 2 with stale device lists
 //! identity_doc_version (8)
 //! device_list_version (8)
 //! pinned ML-DSA-65 identity key (1952)
 //! identity_doc_len (4)              1..=MAX_SIGNED_RECORD_BYTES
 //! device_list_len (4)               1..=MAX_SIGNED_RECORD_BYTES
+//! stale_count (1)                   format 2 only: 1..=MAX_STALE_DEVICE_LISTS
 //! identity_doc bytes, device_list bytes
+//! per stale list (format 2 only): len (4) 1..=MAX_SIGNED_RECORD_BYTES, bytes
 //! ```
+//!
+//! **Stale device lists** (PS-449) are older `DeviceList` records that taught
+//! the profile a revocation (ADR 0011 section 2.6 points 4 and 6) the newest
+//! list does not carry. The joined revocation exists only in memory, so the
+//! signed bytes that taught it are kept and the caller learns them again, with
+//! their signatures verified, each time it loads the contact. The store holds
+//! the bytes in the order the caller learned them and checks only their
+//! number and size; an encoder writes format 1 when there are none and
+//! format 2 otherwise, so one contact has exactly one encoding and a format 2
+//! record with no list is refused.
 //!
 //! **Replacing is a compare-and-swap.** [`replace`] takes the contact the
 //! caller read (`expected`) and writes the new one only if the stored value is
@@ -37,30 +49,33 @@
 //! trailing bytes), and the compare-and-swap compares the re-encoded
 //! `expected` against the stored bytes.
 
+mod codec;
+
 use std::fmt::Write as _;
 
 use pigeon_crypto::account::AccountId;
-use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
+use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 
 use crate::database::Database;
 use crate::error::StoreError;
 
-/// The format byte of the record this module writes.
-const FORMAT: u8 = 1;
 /// The prefix of a record name; the account id in hex follows.
 const NAME_PREFIX: &str = "contact.v1.";
-/// Width of a stored version.
-const VERSION_LEN: usize = 8;
-/// Width of a stored length.
-const LENGTH_LEN: usize = 4;
-/// Bytes before the two records: format, both versions, the pin, both lengths.
-const HEADER_LEN: usize = 1 + 2 * VERSION_LEN + PQ_PUBLIC_KEY_LEN + 2 * LENGTH_LEN;
 
 /// Largest signed record the store holds: the control-plane message cap of
 /// spec section 4.3 (64 KiB), the same value as
 /// `pigeon_proto::identity_records::MAX_RECORD_BYTES` (this crate does
 /// not name `pigeon-proto`; a test in `pigeon-sdk` pins the two together).
 pub const MAX_SIGNED_RECORD_BYTES: usize = 64 * 1024;
+
+/// The most stale device lists one contact keeps. Every list kept teaches at
+/// least one revocation the lists before it do not, so the number is the
+/// number of times the account published a revocation that a newer list
+/// published later did not carry (ADR 0011 section 2.6 points 4 and 6); a
+/// handful in practice. Eight bounds a record to ten signed records (about
+/// 640 KiB). The spec names no value: a studio default pending a decision
+/// (PS-449).
+pub const MAX_STALE_DEVICE_LISTS: usize = 8;
 
 /// A signed record and the version the caller verified in it. Public data.
 #[derive(Clone, PartialEq, Eq)]
@@ -108,6 +123,7 @@ pub struct ContactRecord {
     identity_pq: IdentityPqPublicKey,
     identity_doc: SignedRecord,
     device_list: SignedRecord,
+    stale_device_lists: Vec<Vec<u8>>,
 }
 
 impl ContactRecord {
@@ -123,7 +139,31 @@ impl ContactRecord {
             identity_pq,
             identity_doc,
             device_list,
+            stale_device_lists: Vec::new(),
         }
+    }
+
+    /// This contact with the older `DeviceList` bytes that taught it a
+    /// revocation (see the module documentation), in the order they must be
+    /// learned again.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::ContactStaleListsFull`] for more than
+    /// [`MAX_STALE_DEVICE_LISTS`] lists; [`StoreError::ContactMalformed`] for
+    /// a list that is empty or longer than [`MAX_SIGNED_RECORD_BYTES`].
+    pub fn with_stale_device_lists(mut self, lists: Vec<Vec<u8>>) -> Result<Self, StoreError> {
+        if lists.len() > MAX_STALE_DEVICE_LISTS {
+            return Err(StoreError::ContactStaleListsFull);
+        }
+        if lists
+            .iter()
+            .any(|list| list.is_empty() || list.len() > MAX_SIGNED_RECORD_BYTES)
+        {
+            return Err(StoreError::ContactMalformed);
+        }
+        self.stale_device_lists = lists;
+        Ok(self)
     }
 
     /// The ML-DSA-65 identity key the contact is pinned to.
@@ -144,37 +184,11 @@ impl ContactRecord {
         &self.device_list
     }
 
-    fn encode(&self) -> Vec<u8> {
-        let (doc, list) = (&self.identity_doc, &self.device_list);
-        let mut out = Vec::with_capacity(HEADER_LEN + doc.bytes.len() + list.bytes.len());
-        out.push(FORMAT);
-        out.extend_from_slice(&doc.version.to_be_bytes());
-        out.extend_from_slice(&list.version.to_be_bytes());
-        out.extend_from_slice(self.identity_pq.as_bytes());
-        // Both lengths are at most `MAX_SIGNED_RECORD_BYTES` (checked by
-        // `SignedRecord::new`), which fits a `u32`.
-        out.extend_from_slice(&u32_length(&doc.bytes).to_be_bytes());
-        out.extend_from_slice(&u32_length(&list.bytes).to_be_bytes());
-        out.extend_from_slice(&doc.bytes);
-        out.extend_from_slice(&list.bytes);
-        out
-    }
-
-    fn decode(record: &[u8]) -> Result<Self, StoreError> {
-        let mut reader = Reader(record);
-        if reader.take(1)? != [FORMAT] {
-            return Err(StoreError::ContactMalformed);
-        }
-        let doc_version = reader.take_u64()?;
-        let list_version = reader.take_u64()?;
-        let identity_pq = IdentityPqPublicKey::from_bytes(reader.take(PQ_PUBLIC_KEY_LEN)?)
-            .map_err(|_| StoreError::ContactMalformed)?;
-        let doc_len = reader.take_length()?;
-        let list_len = reader.take_length()?;
-        let doc = SignedRecord::new(doc_version, reader.take(doc_len)?.to_vec())?;
-        let list = SignedRecord::new(list_version, reader.take(list_len)?.to_vec())?;
-        reader.finish()?;
-        Ok(Self::new(identity_pq, doc, list))
+    /// The older `DeviceList` bytes that taught this contact a revocation,
+    /// oldest learned first; empty for most contacts.
+    #[must_use]
+    pub fn stale_device_lists(&self) -> &[Vec<u8>] {
+        &self.stale_device_lists
     }
 
     /// Whether replacing `self` by `newer` keeps the pin and goes forward on
@@ -189,54 +203,6 @@ impl ContactRecord {
             Ok(())
         } else {
             Err(StoreError::ContactNotNewer)
-        }
-    }
-}
-
-/// A length that is at most [`MAX_SIGNED_RECORD_BYTES`].
-fn u32_length(bytes: &[u8]) -> u32 {
-    u32::try_from(bytes.len()).unwrap_or(u32::MAX)
-}
-
-/// Reads the fields of a record front to back; every shortfall is the same
-/// error.
-struct Reader<'record>(&'record [u8]);
-
-impl<'record> Reader<'record> {
-    fn take(&mut self, len: usize) -> Result<&'record [u8], StoreError> {
-        let (taken, rest) = self
-            .0
-            .split_at_checked(len)
-            .ok_or(StoreError::ContactMalformed)?;
-        self.0 = rest;
-        Ok(taken)
-    }
-
-    fn take_u64(&mut self) -> Result<u64, StoreError> {
-        let bytes = <[u8; VERSION_LEN]>::try_from(self.take(VERSION_LEN)?)
-            .map_err(|_| StoreError::ContactMalformed)?;
-        Ok(u64::from_be_bytes(bytes))
-    }
-
-    /// A stored length, checked against the cap before anything is read with
-    /// it.
-    fn take_length(&mut self) -> Result<usize, StoreError> {
-        let bytes = <[u8; LENGTH_LEN]>::try_from(self.take(LENGTH_LEN)?)
-            .map_err(|_| StoreError::ContactMalformed)?;
-        let len =
-            usize::try_from(u32::from_be_bytes(bytes)).map_err(|_| StoreError::ContactMalformed)?;
-        if len > MAX_SIGNED_RECORD_BYTES {
-            return Err(StoreError::ContactMalformed);
-        }
-        Ok(len)
-    }
-
-    /// Nothing may follow the last field.
-    fn finish(self) -> Result<(), StoreError> {
-        if self.0.is_empty() {
-            Ok(())
-        } else {
-            Err(StoreError::ContactMalformed)
         }
     }
 }
@@ -305,46 +271,6 @@ mod tests {
     use pigeon_crypto::seed::Seed;
 
     use super::*;
-
-    fn pin(fill: u8) -> IdentityPqPublicKey {
-        IdentityPqPublicKey::from_bytes(&[fill; PQ_PUBLIC_KEY_LEN]).expect("1952 bytes")
-    }
-
-    fn record(doc_version: u64, list_version: u64) -> ContactRecord {
-        ContactRecord::new(
-            pin(7),
-            SignedRecord::new(doc_version, vec![1; 40]).expect("record"),
-            SignedRecord::new(list_version, vec![2; 30]).expect("record"),
-        )
-    }
-
-    #[test]
-    fn a_record_decodes_to_what_was_encoded() {
-        let original = record(3, 5);
-        assert!(ContactRecord::decode(&original.encode()).expect("decodes") == original);
-    }
-
-    #[test]
-    fn a_trailing_byte_makes_the_record_malformed() {
-        let mut bytes = record(1, 1).encode();
-        bytes.push(0);
-        assert_eq!(
-            ContactRecord::decode(&bytes).err(),
-            Some(StoreError::ContactMalformed)
-        );
-    }
-
-    #[test]
-    fn a_length_above_the_cap_is_refused_before_it_is_read() {
-        let mut bytes = record(1, 1).encode();
-        let doc_len_at = 1 + 2 * VERSION_LEN + PQ_PUBLIC_KEY_LEN;
-        let too_long = u32::try_from(MAX_SIGNED_RECORD_BYTES + 1).expect("fits");
-        bytes[doc_len_at..doc_len_at + LENGTH_LEN].copy_from_slice(&too_long.to_be_bytes());
-        assert_eq!(
-            ContactRecord::decode(&bytes).err(),
-            Some(StoreError::ContactMalformed)
-        );
-    }
 
     #[test]
     fn a_record_name_is_the_account_id_in_lower_case_hex() {

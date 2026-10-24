@@ -29,7 +29,8 @@ use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_store::contacts::{
-    self, ContactRecord, MAX_SIGNED_RECORD_BYTES, SignedRecord, load, replace,
+    self, ContactRecord, MAX_SIGNED_RECORD_BYTES, MAX_STALE_DEVICE_LISTS, SignedRecord, load,
+    replace,
 };
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
@@ -444,8 +445,9 @@ fn edited(profile: &Profile, account_id: &AccountId, edit: impl FnOnce(&mut Vec<
 #[test]
 fn a_record_that_is_not_what_the_store_writes_is_malformed() {
     let (alice, pin) = account_of(ALICE_SEED);
-    let edits: [(&str, Edit); 5] = [
-        ("unknown format", |record| record[0] = 2),
+    let edits: [(&str, Edit); 6] = [
+        ("unknown format", |record| record[0] = 3),
+        ("format 2 on a format 1 body", |record| record[0] = 2),
         ("truncated", |record| {
             record.pop();
         }),
@@ -516,6 +518,121 @@ fn a_malformed_stored_record_is_not_replaced() {
 fn an_empty_signed_record_cannot_be_built() {
     assert_eq!(
         contacts::SignedRecord::new(1, Vec::new()).err(),
+        Some(StoreError::ContactMalformed)
+    );
+}
+
+// Stale device lists (PS-449)
+
+fn with_stale(record: ContactRecord, lists: &[&[u8]]) -> ContactRecord {
+    record
+        .with_stale_device_lists(lists.iter().map(|list| list.to_vec()).collect())
+        .unwrap()
+}
+
+#[test]
+fn stale_device_lists_load_back_in_order_after_a_restart() {
+    let mut profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let held = with_stale(
+        contact(&pin, (2, b"doc v2"), (6, b"list v6")),
+        &[b"stale v4", b"stale v5"],
+    );
+    replace(&profile.database, &alice, None, &held).unwrap();
+
+    profile.restart();
+
+    let loaded = stored(&profile.database, &alice);
+    assert!(loaded == held);
+    assert_eq!(
+        loaded.stale_device_lists(),
+        [b"stale v4".to_vec(), b"stale v5".to_vec()]
+    );
+}
+
+#[test]
+fn a_contact_written_before_stale_lists_existed_is_replaced_by_one_that_has_them() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let plain = contact(&pin, (1, b"doc"), (6, b"list v6"));
+    replace(&profile.database, &alice, None, &plain).unwrap();
+    assert_eq!(
+        profile.database.get(&record_name(&alice)).unwrap().unwrap()[0],
+        1
+    );
+    let learned = with_stale(plain.clone(), &[b"stale v4"]);
+
+    // Same records, a stale list added: the compare-and-swap still matches the
+    // format 1 bytes, and the store accepts a record that only grew a list.
+    replace(&profile.database, &alice, Some(&plain), &learned).unwrap();
+
+    assert!(stored(&profile.database, &alice) == learned);
+    assert_eq!(
+        profile.database.get(&record_name(&alice)).unwrap().unwrap()[0],
+        2
+    );
+}
+
+#[test]
+fn a_newer_list_replaces_the_stale_lists_with_the_ones_the_caller_keeps() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let first = with_stale(contact(&pin, (1, b"doc"), (6, b"list v6")), &[b"stale v4"]);
+    replace(&profile.database, &alice, None, &first).unwrap();
+    let second = with_stale(
+        contact(&pin, (1, b"doc"), (7, b"list v7")),
+        &[b"list v6", b"stale v4"],
+    );
+
+    replace(&profile.database, &alice, Some(&first), &second).unwrap();
+
+    assert!(stored(&profile.database, &alice) == second);
+}
+
+#[test]
+fn a_stale_read_cannot_overwrite_a_contact_that_learned_a_stale_list_meanwhile() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let read = contact(&pin, (1, b"doc"), (6, b"list v6"));
+    replace(&profile.database, &alice, None, &read).unwrap();
+    let learned = with_stale(read.clone(), &[b"stale v4"]);
+    replace(&profile.database, &alice, Some(&read), &learned).unwrap();
+
+    let outcome = replace(
+        &profile.database,
+        &alice,
+        Some(&read),
+        &contact(&pin, (1, b"doc"), (7, b"list v7")),
+    );
+
+    assert_eq!(outcome, Err(StoreError::ContactChanged));
+    assert!(stored(&profile.database, &alice) == learned);
+}
+
+#[test]
+fn more_stale_lists_than_the_cap_cannot_be_stored() {
+    let (_, pin) = account_of(ALICE_SEED);
+    let lists = vec![b"stale".to_vec(); MAX_STALE_DEVICE_LISTS + 1];
+
+    let outcome = contact(&pin, (1, b"doc"), (1, b"list")).with_stale_device_lists(lists);
+
+    assert_eq!(outcome.err(), Some(StoreError::ContactStaleListsFull));
+}
+
+#[test]
+fn a_stored_record_with_a_stale_list_count_above_the_cap_is_malformed() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let held = with_stale(contact(&pin, (1, b"doc"), (2, b"list")), &[b"stale"]);
+    replace(&profile.database, &alice, None, &held).unwrap();
+    // Format, two versions, the pin, two lengths, then the count.
+    let count_at = 1 + 8 + 8 + 1952 + 4 + 4;
+    edited(&profile, &alice, |record| {
+        record[count_at] = u8::try_from(MAX_STALE_DEVICE_LISTS + 1).unwrap();
+    });
+
+    assert_eq!(
+        load(&profile.database, &alice).err(),
         Some(StoreError::ContactMalformed)
     );
 }

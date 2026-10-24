@@ -111,6 +111,15 @@ impl ResolvedPeer {
 
     /// The verified `DeviceList`, for the version and the revocations a caller
     /// keeps.
+    ///
+    /// It holds the revocations of the list the node served **and** of the one
+    /// in `pins`. A caller that has a stored contact must therefore pass
+    /// `StoredContact::pins` (not [`PeerPins::default`]) to [`resolve_peer`]:
+    /// without them a node can serve a newest list that omits a revocation the
+    /// contact learned from an older one (ADR 0011 section 2.6 points 4 and 6),
+    /// and the device would resolve as active. With them the held revocations
+    /// are joined in and [`Self::device`] is never a device the contact holds
+    /// as revoked.
     #[must_use]
     pub const fn device_list(&self) -> &VerifiedDeviceList {
         &self.device_list

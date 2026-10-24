@@ -40,18 +40,26 @@ impl Profile {
     /// The bytes are verified here, by the rules of `resolve_peer`: an older
     /// record is refused, the same bytes again are accepted, other bytes at
     /// the stored version are an equivocation. A contact seen for the first
-    /// time is pinned to the ML-DSA-65 key of its `IdentityDoc`. Nothing is
-    /// written when either record is refused, so the two never go out of step.
+    /// time is pinned to the ML-DSA-65 key of its `IdentityDoc`. A
+    /// `DeviceList` older than the stored one is not stored as the contact's
+    /// list, but when it is signed by the account and revokes something the
+    /// contact does not have revoked, the contact learns the revocation and
+    /// keeps the list as a stale list, so the revocation survives a restart
+    /// and a newer list that omits it (PS-449); the contact returned keeps its
+    /// newest list. Nothing is written when either record is refused, so the
+    /// two never go out of step.
     /// If another handle of the profile wrote the contact in between, the
     /// contact is read again and the decision made again (three rounds at
     /// most).
     ///
     /// # Errors
     /// [`SdkError::PeerRecord`] when a record does not verify or is older than
-    /// the stored one; [`SdkError::PeerEquivocation`] when a record other than
-    /// the stored one is signed for the stored version; [`SdkError::Store`] for
-    /// a stored record the store cannot read, and `ContactChanged` when the
-    /// contact kept changing under every attempt.
+    /// the stored one (a `DeviceList` only when it revokes nothing new);
+    /// [`SdkError::PeerEquivocation`] when a record other than the stored one is
+    /// signed for the stored version; [`SdkError::Store`] for a stored record
+    /// the store cannot read, `ContactStaleListsFull` when the contact would
+    /// keep more stale lists than the cap allows (nothing is written), and
+    /// `ContactChanged` when the contact kept changing under every attempt.
     pub fn accept_contact(
         &self,
         account_id: &AccountId,

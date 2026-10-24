@@ -4,6 +4,7 @@
 //! signed. A restart is the profile dropped and opened again from its file.
 
 mod fixture;
+mod stale_lists;
 
 use std::{
     fs::{File, OpenOptions},

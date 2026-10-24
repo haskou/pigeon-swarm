@@ -8,6 +8,8 @@
 
 mod args;
 mod commands;
+#[cfg(test)]
+mod guide_tests;
 mod input;
 mod logging;
 mod startup;

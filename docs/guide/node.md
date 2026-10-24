@@ -1,0 +1,134 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# Running a node
+
+`pigeon-node` is the node of the public network. Today it keeps mailboxes:
+clients register a mailbox, other clients store end-to-end encrypted blobs in
+it, and the owner reads them back. The node never sees plaintext. Swarm storage,
+private networks and governance are not part of it yet.
+
+Build and tooling details are in [the developer guide](../dev.md); the
+companion client is described in [the command line client](cli.md).
+
+## What a node needs
+
+- A binary (`pigeon-node`), or the container image built from the `Dockerfile`
+  at the repository root.
+- A writable data directory. The node keeps its mailbox database
+  (`mailboxes.db`) and its health status file (`node-status.txt`) there.
+- Inbound reachability on the addresses it listens on.
+
+There is **no configuration file**. Every setting is a command-line flag with an
+environment variable fallback (`PIGEON_...`); a flag wins over its variable.
+Values are validated at startup, and the node exits with code 1 and a message
+naming the flag when a value cannot work.
+
+## Starting it
+
+From a checkout, through `./dev` (there is no Rust on the host):
+
+```sh
+./dev cargo run -q -p pigeon-node -- --data-dir /tmp/pigeon-data --allow-new-mailboxes --max-mailboxes 16
+```
+
+As a container (the image runs as user 65532 with a read-only root; only `/data`
+is writable, and the data directory defaults to `/data` there):
+
+```sh
+docker build -t pigeon-node:dev .
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v pigeon-node-data:/data -p 4001:4001/tcp -p 4001:4001/udp \
+  -e PIGEON_LISTEN=/ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1 \
+  -e PIGEON_ALLOW_NEW_MAILBOXES=true -e PIGEON_MAX_MAILBOXES=16 \
+  pigeon-node:dev
+```
+
+A `./dev` container publishes no ports unless you ask for them with
+`DEV_DOCKER_ARGS="-p 4001:4001/tcp -p 4001:4001/udp"` (and then the node has to
+listen on that port with `--listen`). `./dev` does not forward `PIGEON_*`
+variables from the host either: pass flags, or use `./dev env PIGEON_...=... cargo ...`. The multi-node setup
+used by the project tests (four nodes on one Docker network) is in `e2e/`; see
+[the developer guide](../dev.md) for how to run it.
+
+## Ports and addresses
+
+- By default the node listens on every interface with an operating-system
+  chosen port, on TCP and on QUIC (`/ip4/0.0.0.0/tcp/0` and
+  `/ip4/0.0.0.0/udp/0/quic-v1`). There is no fixed default port. Choose one
+  with `--listen` and publish it yourself.
+- On each active listen address the node prints one line on **standard output**:
+  `LISTEN <multiaddr>`, where the address ends in `/p2p/<peer-id>`. Clients use
+  that address as their `--node`.
+- The peer id is generated again at every start; the node does not store its
+  identity yet. Clients must be given the new address after a restart.
+- No address of the project is built in: peers come only from `--peer`.
+
+## Settings
+
+Every row is a flag with its environment variable. The last column gives the
+meaning and what validation refuses.
+
+| Flag | Variable | Default | Meaning and check |
+| --- | --- | --- | --- |
+| `--listen <multiaddr>` | `PIGEON_LISTEN` | TCP and QUIC on any interface, port 0 | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. |
+| `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. |
+| `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created when missing. |
+| `--replicate` | `PIGEON_REPLICATE` | off | Forward every accepted `Put` to all `--peer`s. |
+| `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | Let identities register new mailboxes here. Needs `--max-mailboxes`. A node without it only serves mailboxes it already has. |
+| `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. |
+| `--max-total-bytes <n>` | `PIGEON_MAX_TOTAL_BYTES` | 1073741824 (1 GiB) | Most blob bytes stored in total. Greater than zero. |
+| `--max-blobs-per-mailbox <n>` | `PIGEON_MAX_BLOBS_PER_MAILBOX` | 10000 | Most blobs in one mailbox. Greater than zero. |
+| `--redial-secs <n>` | `PIGEON_REDIAL_SECS` | 5 | Seconds between attempts to reconnect to peers that are down. Greater than zero. |
+| `--request-timeout-secs <n>` | `PIGEON_REQUEST_TIMEOUT_SECS` | 30 | Seconds one mailbox request (up to a 256 KiB blob) may take. Greater than zero. |
+| `--idle-timeout-secs <n>` | `PIGEON_IDLE_TIMEOUT_SECS` | 60 | Seconds an idle connection is kept. Greater than zero. |
+| `--challenge-ttl-secs <n>` | `PIGEON_CHALLENGE_TTL_SECS` | 30 | Seconds a read challenge stays valid. 1 to 300. |
+| `--max-challenges <n>` | `PIGEON_MAX_CHALLENGES` | 65536 | Most read challenges open at once over all peers. 1 to 262144. |
+| `--max-challenges-per-peer <n>` | `PIGEON_MAX_CHALLENGES_PER_PEER` | 16 | Most read challenges open for one peer. At least 1, at most `--max-challenges`. |
+| `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 512 | Most established incoming connections over all sources. Greater than zero. |
+| `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming connections still in their handshake. Greater than zero. |
+| `--max-connections-per-peer <n>` | `PIGEON_MAX_CONNECTIONS_PER_PEER` | 4 | Most established connections to one peer, both directions. At least 1, at most `--max-incoming-connections`. |
+| `--max-incoming-per-prefix <n>` | `PIGEON_MAX_INCOMING_PER_PREFIX` | 16 | Most incoming connections from one source prefix. At least 1, at most `--max-incoming-connections`. |
+| `--ipv4-prefix-bits <n>` | `PIGEON_IPV4_PREFIX_BITS` | 32 | Bits of an IPv4 address that form its source prefix. 1 to 32. |
+| `--ipv6-prefix-bits <n>` | `PIGEON_IPV6_PREFIX_BITS` | 56 | Bits of an IPv6 address that form its source prefix. 1 to 128. |
+| `--requests-per-second <n>` | `PIGEON_REQUESTS_PER_SECOND` | 10 | Mailbox requests per second one connection may sustain; over it, a request is dropped unanswered. Greater than zero. |
+| `--request-burst <n>` | `PIGEON_REQUEST_BURST` | 20 | Requests one connection may send at once after being idle. Greater than zero. |
+| `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
+| `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
+
+`--help` prints the same list from the program itself, and `--version` prints
+the version.
+
+## Logs
+
+- Logs go to **standard error**. Standard output carries only the `LISTEN`
+  lines.
+- `RUST_LOG` picks the levels (default `info`). A few dependencies are capped
+  below what `RUST_LOG` asks for because their detailed events can carry
+  tokens; see [the logging audit](../security-logging.md).
+- Logs never contain blobs, proofs, tokens or keys.
+
+## Health
+
+`pigeon-node health` does not start a node. It reads the status file in
+`--data-dir` and exits 0 only when the node on that directory has refreshed it
+recently, listens on at least one address and can write to its store. On
+success it prints one line, for example `healthy admission=open mailboxes=3/16`;
+otherwise it prints the reason on standard error and exits 1. The container
+image uses it as its healthcheck. It honours the same `--data-dir`,
+`--status-interval-secs` and `--status-max-age-secs` flags and variables.
+
+## Stopping and exit codes
+
+`Ctrl-C` or `SIGTERM` stops the node cleanly and removes its status file.
+Exit code 0 means a clean stop; 1 means the node could not start (a rejected
+setting, a refused guard, an unusable data directory) or `health` found the node
+unhealthy. Exit code 2 means the command line itself was refused before anything
+ran: an unknown flag, a value that is not a number, or `0` for
+`--requests-per-second` or `--request-burst`. Like `pigeon-cli`, the node disables core dumps and refuses to start
+when `SSLKEYLOGFILE` is set.
+
+## Not implemented yet
+
+- No configuration file, and no persistent node identity.
+- Replication is a plain forward of accepted writes to the configured peers.
+  There is no discovery, no bootstrap and no swarm storage.
+- No private networks, governance or administration commands.

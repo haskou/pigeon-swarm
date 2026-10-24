@@ -42,6 +42,10 @@ Pigeon Swarm is not built yet; its column shows the design.
 
 Based on each project's public documentation; details vary by version and settings. Not affiliated with Discord Inc., the Matrix.org Foundation or Signal.
 
+## Using it
+
+The user guide explains what works today: the [command-line client](docs/guide/cli.md) and [running a node](docs/guide/node.md).
+
 ## For developers
 
 Rust is not needed on the host: everything is built inside Docker with `./dev`, for example `./dev cargo test`. See [`docs/dev.md`](docs/dev.md). The crates are in [`crates/`](crates/), the client is in [`apps/client/`](apps/client/), and decisions are recorded in [`docs/adr/`](docs/adr/). Before you contribute, read [`CONTRIBUTING.md`](CONTRIBUTING.md).

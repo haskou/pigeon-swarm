@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other() {
+    let _ = <Local as Convert<IdentityKeyPair>>::new(1);
+    assert!(<Local as Convert<IdentityKeyPair>>::new(1).is_ok());
+}

@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other(key_pair: KeyPair) {
+    let _ = <&IdentityKeyPair as Convert>::from(key_pair);
+}

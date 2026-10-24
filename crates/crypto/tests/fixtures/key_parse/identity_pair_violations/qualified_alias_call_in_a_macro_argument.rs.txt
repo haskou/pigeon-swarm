@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+type Pair = IdentityKeyPair;
+fn other(private_key: PrivateKey) {
+    assert!(<Pair as TryFrom<PrivateKey>>::try_from(private_key).is_ok());
+}

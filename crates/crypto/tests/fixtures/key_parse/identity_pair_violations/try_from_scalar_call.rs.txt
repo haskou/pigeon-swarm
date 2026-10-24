@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other(private_key: PrivateKey) {
+    let _ = IdentityKeyPair::try_from(private_key);
+}

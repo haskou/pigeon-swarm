@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// `TryFrom::try_from` with no type name. A review item (module docs of `key_parse`).
+fn other(bytes: &[u8]) -> Result<IdentityKeyPair, Error> {
+    TryFrom::try_from(bytes)
+}

@@ -54,6 +54,24 @@
 //! ([`IDENTITY_KEY_PARSER`]): they reach the same libsignal parser, and no file
 //! of the crate may name them.
 //!
+//! A fourth rule covers the ways to assemble an `IdentityKeyPair`
+//! ([`IDENTITY_KEY_PAIR_ASSEMBLY`], PS-434): `new` pairs two parsed keys with no
+//! check, `try_from(&[u8])` parses a serialized pair through the same libsignal
+//! parser, `try_from(PrivateKey)` derives the public half, and `from(KeyPair)`
+//! converts a pair. A syntax scan cannot tell a 32-byte scalar from the bytes of
+//! a serialized pair (both are an argument to `try_from`), so the rule does not
+//! try: it allows exactly `identity.rs`, the one file that derives the pair from
+//! the stored scalar, and a test pins that the rule sees that file.
+//!
+//! A path that names a watched type is found however it is written: with any
+//! prefix in front (`libsignal_protocol::`, `crate::`, `super::`, `self::`, a
+//! leading `::`); through `use ... as Alias` (also in a group, inside a function
+//! body, an alias of an alias, and an alias declared in another file, which a
+//! glob import reaches); through `type Alias = ...;`; as `<T>::f`,
+//! `<&T>::f` and `<T as Trait>::f`, in code and in the tokens of a macro
+//! argument; as `Self::f` and `<Self>::f` inside an impl for the type, an alias
+//! or a reference to it; and as a value (`.map(T::f)`).
+//!
 //! # Review items (not decidable by a syntax scan)
 //!
 //! A compiler oracle (macro expansion and type inference) is out of scope for
@@ -71,7 +89,10 @@
 //! - a struct literal of the pair type between the tokens of a macro argument
 //!   (`assert!(KeyPair { public_key, private_key }.is_ok())`): the scan sees
 //!   `KeyPair::new` and the like in macro tokens, but a brace group after a
-//!   type name is not told from a block there.
+//!   type name is not told from a block there;
+//! - the conversion traits called without the type name: `.into()` on a
+//!   `KeyPair` and `TryFrom::try_from(bytes)` or `.try_into()` with an inferred
+//!   `IdentityKeyPair` target (PS-434).
 //!
 //! A libsignal bump is reviewed against this list (ADR 0001 section 2.9).
 
@@ -128,6 +149,20 @@ pub const KEY_PAIR_ASSEMBLY: Rule = Rule {
     type_name: "KeyPair",
     functions: &["from_public_and_private", "new"],
     allowed: &["prekeys/secrets.rs"],
+    struct_literal: true,
+};
+
+/// The ways to assemble libsignal's `IdentityKeyPair` (PS-434): `new` pairs two
+/// parsed keys, `try_from` parses a serialized pair (`&[u8]`) or derives the
+/// public half of a `PrivateKey`, and `from` converts a `KeyPair`. Only
+/// `identity.rs` may: it derives the pair from the stored scalar for the length
+/// of one store callback. `generate` takes no bytes and is not refused. The
+/// fields of the type are private in libsignal; the struct literal is refused
+/// anyway, so a future public field cannot open a way around the rule.
+pub const IDENTITY_KEY_PAIR_ASSEMBLY: Rule = Rule {
+    type_name: "IdentityKeyPair",
+    functions: &["new", "try_from", "from"],
+    allowed: &["identity.rs"],
     struct_literal: true,
 };
 
@@ -484,7 +519,8 @@ fn type_name(ty: &syn::Type) -> Option<String> {
     }
 }
 
-/// The type an impl is for, looking through references (`impl Ext for &KeyPair`).
+/// The type an impl or a qualified path is for, looking through references
+/// (`impl Ext for &KeyPair`, `<&KeyPair>::f`).
 fn impl_self_name(ty: &syn::Type) -> Option<String> {
     match ty {
         syn::Type::Reference(reference) => impl_self_name(&reference.elem),
@@ -567,7 +603,7 @@ impl<'rule> UseFinder<'rule> {
         let before = segments
             .next()
             .map(|segment| segment.ident.unraw().to_string());
-        let qualified = qself.and_then(|qself| type_name(&qself.ty));
+        let qualified = qself.and_then(|qself| impl_self_name(&qself.ty));
         before
             .into_iter()
             .chain(qualified)
@@ -691,6 +727,9 @@ impl<'ast> Visit<'ast> for UseFinder<'_> {
 enum Token {
     Name(String),
     Colon,
+    /// A `>` that closed an angle bracket; true when the type named first inside
+    /// that bracket is a watched one (`<KeyPair>`, `<KeyPair as Trait<X>>`).
+    Close(bool),
     Other,
 }
 
@@ -707,10 +746,103 @@ impl Recent {
         self.0[3] = token;
     }
 
-    /// Whether the last four tokens are `<watched name> :: <protected function>`.
+    /// Whether the last four tokens are `<watched name> :: <protected function>`
+    /// or `<..watched name..> :: <protected function>` (a qualified path).
     fn names_the_parser(&self, names: &BTreeSet<String>, functions: &[&str]) -> bool {
-        matches!(&self.0, [Token::Name(owner), Token::Colon, Token::Colon, Token::Name(function)]
-            if functions.contains(&function.as_str()) && names.contains(owner))
+        match &self.0 {
+            [
+                Token::Name(owner),
+                Token::Colon,
+                Token::Colon,
+                Token::Name(function),
+            ] => functions.contains(&function.as_str()) && names.contains(owner),
+            [
+                Token::Close(true),
+                Token::Colon,
+                Token::Colon,
+                Token::Name(function),
+            ] => functions.contains(&function.as_str()),
+            _ => false,
+        }
+    }
+}
+
+/// The scan of one token stream for `<name> :: <protected function>`, with the
+/// angle brackets of a qualified path followed (`<KeyPair as Trait>::new`).
+struct MacroScan<'rule> {
+    names: &'rule BTreeSet<String>,
+    functions: &'rule [&'rule str],
+    recent: Recent,
+    /// One entry per open `<`, innermost last.
+    angles: Vec<Angle>,
+}
+
+/// An open `<` of the macro scan.
+struct Angle {
+    /// Whether it follows `::` (`Vec::<KeyPair>::new`): generic arguments, not
+    /// the type of a qualified path. A single `:` (`key: <KeyPair>::new(..)`, a
+    /// field or a type ascription) is no `::`.
+    generic_arguments: bool,
+    /// Whether a watched name was seen directly inside it (not inside a nested
+    /// `<..>`, which is another type).
+    watched: bool,
+}
+
+impl<'rule> MacroScan<'rule> {
+    const fn new(names: &'rule BTreeSet<String>, functions: &'rule [&'rule str]) -> Self {
+        Self {
+            names,
+            functions,
+            recent: Recent::new(),
+            angles: Vec::new(),
+        }
+    }
+
+    fn name(&mut self, name: String) {
+        let watched = self.names.contains(&name);
+        if let Some(angle) = self.angles.last_mut() {
+            angle.watched |= watched;
+        }
+        self.recent.push(Token::Name(name));
+    }
+
+    fn punct(&mut self, character: char) {
+        let token = match character {
+            ':' => Token::Colon,
+            '<' => {
+                let generic_arguments =
+                    self.recent.0[2] == Token::Colon && self.recent.0[3] == Token::Colon;
+                self.angles.push(Angle {
+                    generic_arguments,
+                    watched: false,
+                });
+                Token::Other
+            }
+            '>' => Token::Close(
+                self.angles
+                    .pop()
+                    .is_some_and(|angle| angle.watched && !angle.generic_arguments),
+            ),
+            _ => Token::Other,
+        };
+        self.recent.push(token);
+    }
+
+    fn other(&mut self) {
+        self.recent.push(Token::Other);
+    }
+
+    /// A nested group went by. When it is a parenthesised watched type
+    /// (`<(KeyPair)>::new`), the open `<` has a watched name directly inside.
+    fn group(&mut self, parenthesised_watched_type: bool) {
+        if let Some(angle) = self.angles.last_mut() {
+            angle.watched |= parenthesised_watched_type;
+        }
+        self.recent.push(Token::Other);
+    }
+
+    fn names_the_parser(&self) -> bool {
+        self.recent.names_the_parser(self.names, self.functions)
     }
 }
 
@@ -744,39 +876,86 @@ fn names_the_include_macro(mut cursor: Cursor<'_>) -> bool {
     false
 }
 
-/// Whether the tokens hold `<name> :: <protected function>` for a watched `name`, in the
-/// stream or inside any group nested in it.
+/// Whether the tokens hold `<name> :: <protected function>` for a watched `name`
+/// (also `<name as Trait>::<protected function>`), in the stream or inside any
+/// group nested in it.
 fn names_the_parser(mut cursor: Cursor<'_>, names: &BTreeSet<String>, functions: &[&str]) -> bool {
-    let mut recent = Recent::new();
+    let mut scan = MacroScan::new(names, functions);
     while !cursor.eof() {
         if let Some((ident, next)) = cursor.ident() {
-            recent.push(Token::Name(ident.unraw().to_string()));
+            scan.name(ident.unraw().to_string());
             cursor = next;
         } else if let Some((punct, next)) = cursor.punct() {
-            recent.push(if punct.as_char() == ':' {
-                Token::Colon
-            } else {
-                Token::Other
-            });
+            let character = punct.as_char();
             cursor = next;
-        } else if let Some((inside, _, _, next)) = cursor.any_group() {
+            // `->` and `=>` close no angle bracket: take both chars as one token.
+            let arrow_head = cursor
+                .punct()
+                .filter(|(head, _)| matches!(character, '-' | '=') && head.as_char() == '>');
+            if let Some((_, after)) = arrow_head {
+                scan.other();
+                cursor = after;
+                continue;
+            }
+            scan.punct(character);
+        } else if let Some((inside, delimiter, _, next)) = cursor.any_group() {
             if names_the_parser(inside, names, functions) {
                 return true;
             }
-            recent.push(Token::Other);
+            scan.group(is_parenthesised_watched_type(
+                inside,
+                &format!("{delimiter:?}"),
+                names,
+            ));
             cursor = next;
         } else if let Some((_, next)) = cursor.literal() {
-            recent.push(Token::Other);
+            scan.other();
             cursor = next;
         } else if let Some((_, next)) = cursor.lifetime() {
-            recent.push(Token::Other);
+            scan.other();
             cursor = next;
         } else {
             return true; // A token kind this scan does not know: fail closed.
         }
-        if recent.names_the_parser(names, functions) {
+        if scan.names_the_parser() {
             return true;
         }
     }
     false
+}
+
+/// Whether a group is a parenthesised type that is a watched name, as in
+/// `<(KeyPair)>::new`: round brackets, no comma (a tuple is another type), and a
+/// watched name directly inside or in a parenthesised group inside. The
+/// delimiter is told by its `Debug` name (`proc_macro2` is not a dependency of
+/// the crate); the fixture `qualified_type_in_parentheses_in_a_macro_argument`
+/// fails if that name ever changes.
+fn is_parenthesised_watched_type(
+    mut cursor: Cursor<'_>,
+    delimiter: &str,
+    names: &BTreeSet<String>,
+) -> bool {
+    if delimiter != "Parenthesis" {
+        return false;
+    }
+    let mut watched = false;
+    while !cursor.eof() {
+        if let Some((ident, next)) = cursor.ident() {
+            watched |= names.contains(&ident.unraw().to_string());
+            cursor = next;
+        } else if let Some((punct, next)) = cursor.punct() {
+            if punct.as_char() == ',' {
+                return false;
+            }
+            cursor = next;
+        } else if let Some((inside, inner, _, next)) = cursor.any_group() {
+            watched |= is_parenthesised_watched_type(inside, &format!("{inner:?}"), names);
+            cursor = next;
+        } else if let Some((_, next)) = cursor.token_tree() {
+            cursor = next;
+        } else {
+            return false;
+        }
+    }
+    watched
 }

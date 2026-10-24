@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other(b: &[u8]) {
+    assert!(<(IdentityKeyPair, u8)>::try_from(b).is_ok());
+    assert!(<(IdentityKeyPair,)>::try_from(b).is_ok());
+    assert!(<[IdentityKeyPair]>::from(b).is_empty());
+}

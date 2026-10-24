@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The target type comes from inference: no pair type name in the source. A review item (module docs of `key_parse`).
+fn other(bytes: &[u8]) -> Result<IdentityKeyPair, Error> {
+    let pair: IdentityKeyPair = bytes.try_into()?;
+    Ok(pair)
+}

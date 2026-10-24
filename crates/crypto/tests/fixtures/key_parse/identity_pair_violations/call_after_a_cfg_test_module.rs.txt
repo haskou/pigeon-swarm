@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#[cfg(test)]
+mod tests {
+    fn helper() {}
+}
+
+fn other(bytes: &[u8]) {
+    let _ = IdentityKeyPair::try_from(bytes);
+}

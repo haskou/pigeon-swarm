@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+impl Ext for IdentityKeyPair {}
+
+trait Other {
+    fn other(bytes: &[u8]) -> Self {
+        Self::try_from(bytes).unwrap()
+    }
+}

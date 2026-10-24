@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// `Into` of a `KeyPair`, target inferred. A review item (module docs of `key_parse`).
+fn other(key_pair: KeyPair) -> IdentityKeyPair {
+    key_pair.into()
+}

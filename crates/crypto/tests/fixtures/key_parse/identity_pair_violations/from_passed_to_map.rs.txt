@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other(key_pair: KeyPair) {
+    let _ = Some(key_pair).map(IdentityKeyPair::from);
+}

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other(pair: &IdentityKeyPair, other: &IdentityKey, rng: &mut Rng) {
+    let _ = pair.serialize();
+    let _ = pair.identity_key();
+    let _ = pair.public_key();
+    let _ = pair.private_key();
+    let _ = pair.sign_alternate_identity(&other, &mut rng);
+}

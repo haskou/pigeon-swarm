@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// IdentityKeyPair::new(a, b) and IdentityKeyPair::try_from(bytes) in a comment.
+/// IdentityKeyPair { identity_key, private_key } in a doc comment.
+fn other() {
+    "IdentityKeyPair::try_from(bytes) and Self::new(a, b) in a string";
+    let _ = r#"IdentityKeyPair::from(pair)"#;
+    let _ = 1;
+}

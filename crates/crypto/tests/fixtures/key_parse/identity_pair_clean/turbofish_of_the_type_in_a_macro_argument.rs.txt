@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other() {
+    assert!(Vec::<IdentityKeyPair>::new().is_empty());
+    assert!(Vec::<Vec<IdentityKeyPair>>::new().is_empty());
+    assert!(take::<IdentityKeyPair>(1).is_ok());
+}

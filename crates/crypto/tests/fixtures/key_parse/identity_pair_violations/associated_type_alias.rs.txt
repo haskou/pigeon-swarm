@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+impl Holder for Thing {
+    type Pair = IdentityKeyPair;
+
+    fn other(bytes: &[u8]) {
+        let _ = Pair::try_from(bytes);
+    }
+}

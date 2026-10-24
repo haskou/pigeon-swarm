@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+impl Ext for KeyPair {
+    fn other(a: u8, b: u8) -> Self {
+        let _ = Self::new(a, b);
+        let _ = <Self as TryFrom<u8>>::try_from(a);
+        Self::from(a)
+    }
+}

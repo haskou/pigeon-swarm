@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+impl IdentityPrivateKey {
+    /// The libsignal pair, for the length of one store callback or call.
+    pub(crate) fn libsignal_pair(&self) -> Result<IdentityKeyPair, CryptoError> {
+        IdentityKeyPair::try_from(self.scalar()?).map_err(|_| CryptoError::Internal)
+    }
+
+    /// libsignal's view of the scalar (clamped on read).
+    fn scalar(&self) -> Result<PrivateKey, CryptoError> {
+        PrivateKey::deserialize(self.0.expose()).map_err(|_| CryptoError::Internal)
+    }
+}

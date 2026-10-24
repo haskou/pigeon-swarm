@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+impl Ext for IdentityKeyPair {
+    fn other(rng: &mut Rng) -> Self {
+        let _ = Self::generate(rng);
+        let Self { .. } = Self::generate(rng);
+        "Self::new(a, b) and Self::try_from(bytes) in a string";
+        Self::generate(rng)
+    }
+}

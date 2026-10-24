@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other(public_key: u8, private_key: u8) {
+    let _ = KeyPair { public_key, private_key };
+    let _ = IdentityKeyPairStructure { public_key, private_key };
+}

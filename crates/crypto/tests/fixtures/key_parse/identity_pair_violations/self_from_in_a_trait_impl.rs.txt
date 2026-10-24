@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+impl Ext for IdentityKeyPair {
+    fn other(key_pair: KeyPair) -> Self {
+        Self::from(key_pair)
+    }
+}

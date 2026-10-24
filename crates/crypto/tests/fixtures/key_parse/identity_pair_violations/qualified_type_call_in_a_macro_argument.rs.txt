@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other(bytes: &[u8]) {
+    assert!(<IdentityKeyPair>::try_from(bytes).is_ok());
+}

@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 
 use syn::ext::IdentExt as _;
 
-use source_scan::key_parse::{self, IDENTITY_KEY_PARSER, KEY_PAIR_ASSEMBLY, Rule};
+use source_scan::key_parse::{
+    self, IDENTITY_KEY_PAIR_ASSEMBLY, IDENTITY_KEY_PARSER, KEY_PAIR_ASSEMBLY, Rule,
+};
 use source_scan::seed_generate::{
     compact_paths, enclosing_function, seed_generate_uses, strip_raw_identifiers,
 };
@@ -1542,6 +1544,114 @@ const IDENTITY_KEY_CLEAN: &[&str] = &[
     "test_function_with_the_identity_parser",
 ];
 
+/// Ways to name `IdentityKeyPair::new`, `try_from`, `from` or its struct literal
+/// (PS-434) that the identity pair rule must report. Checked against the directory.
+const IDENTITY_KEY_PAIR_VIOLATIONS: &[&str] = &[
+    "alias_of_an_alias",
+    "alias_passed_to_map",
+    "alias_used_in_a_macro",
+    "associated_type_alias",
+    "call_after_a_cfg_test_module",
+    "call_in_a_closure",
+    "call_in_a_macro_argument",
+    "call_in_a_macro_with_a_lifetime_and_literal",
+    "call_in_a_method",
+    "call_in_a_nested_function",
+    "call_in_a_nested_macro_group",
+    "call_in_a_trait_default",
+    "call_in_an_inline_module",
+    "call_under_cfg_all_test_and_another_flag",
+    "call_under_cfg_not_test",
+    "crate_path_call",
+    "from_key_pair_call",
+    "from_passed_to_map",
+    "full_path_call",
+    "function_pointer_cast",
+    "glob_import_then_plain_call",
+    "impl_for_an_alias",
+    "leading_colon_path_call",
+    "new_call",
+    "new_passed_as_a_value",
+    "qualified_alias_call_in_a_macro_argument",
+    "qualified_alias_trait_call_after_a_named_argument_in_a_macro_argument",
+    "qualified_call_after_a_comparison_in_a_macro_argument",
+    "qualified_call_after_a_field_name_in_a_macro_argument",
+    "qualified_call_after_a_type_ascription_in_a_macro_argument",
+    "qualified_from_call",
+    "qualified_full_path_in_angle_brackets",
+    "qualified_passed_to_map",
+    "qualified_trait_call",
+    "qualified_trait_call_after_a_named_argument_in_a_macro_argument",
+    "qualified_trait_call_for_a_reference",
+    "qualified_trait_call_in_a_macro_argument",
+    "qualified_trait_call_through_an_alias",
+    "qualified_trait_call_with_an_arrow_in_a_macro_argument",
+    "qualified_type_call",
+    "qualified_type_call_in_a_macro_argument",
+    "qualified_type_in_parentheses_in_a_macro_argument",
+    "raw_identifier_call",
+    "self_as_a_value_in_a_trait_impl",
+    "self_from_in_a_trait_impl",
+    "self_in_a_macro_in_a_trait_impl",
+    "self_literal_in_a_trait_impl",
+    "self_new_in_a_nested_impl_in_a_function",
+    "self_new_in_a_trait_impl",
+    "self_new_in_an_impl_for_a_reference",
+    "self_path_call",
+    "self_qualified_in_a_macro_in_a_trait_impl",
+    "self_qualified_in_a_trait_impl",
+    "self_qualified_trait_call_in_a_trait_impl",
+    "self_try_from_in_a_trait_impl",
+    "spaced_path_call",
+    "struct_literal",
+    "struct_literal_full_path",
+    "struct_literal_through_an_alias",
+    "struct_literal_with_a_base",
+    "super_path_call",
+    "try_from_bytes_call",
+    "try_from_passed_to_map",
+    "try_from_scalar_call",
+    "type_alias_call",
+    "type_alias_in_parentheses",
+    "use_rename_call",
+    "use_rename_in_a_function_body",
+    "use_rename_in_a_group",
+    "use_rename_in_an_inline_module",
+    "use_rename_of_self_in_a_group",
+    "use_rename_to_a_raw_identifier",
+];
+
+/// Shapes the identity pair rule accepts; `known_escape_*` are documented escapes.
+const IDENTITY_KEY_PAIR_CLEAN: &[&str] = &[
+    "generate_takes_no_bytes",
+    "known_escape_inferred_try_into",
+    "known_escape_into_from_a_key_pair",
+    "known_escape_macro_built_path",
+    "known_escape_trait_function_with_an_inferred_type",
+    "mentions_in_comments_and_strings",
+    "methods_of_a_pair_take_it_apart",
+    "other_types_in_a_macro_argument",
+    "other_types_with_the_same_functions",
+    "other_types_with_the_struct_literal",
+    "self_generate_in_an_impl_of_identity_key_pair",
+    "self_in_a_trait_definition_after_an_impl_of_identity_key_pair",
+    "self_in_a_trait_nested_in_an_impl_of_identity_key_pair",
+    "self_new_in_an_impl_of_another_type",
+    "test_function_with_the_identity_pair_assembly",
+    "test_impl_item_with_the_identity_pair_assembly",
+    "test_module_with_the_identity_pair_assembly",
+    "the_key_pair_rules_are_other_rules",
+    "the_type_in_a_trait_bound_of_a_qualified_path",
+    "the_type_in_signatures_and_patterns",
+    "tuple_type_in_a_qualified_path_in_a_macro_argument",
+    "turbofish_of_the_type_in_a_macro_argument",
+    "type_as_a_generic_argument_in_a_macro_argument",
+];
+
+/// Shapes that the identity pair rule reports and `identity.rs` may contain: the
+/// derivation of the pair from the stored scalar (PS-434).
+const IDENTITY_KEY_PAIR_ALLOWED: &[&str] = &["derivation_from_a_scalar"];
+
 fn key_parse_uses_of(path: &str, text: &str) -> Result<Vec<key_parse::Use>, String> {
     key_parse::public_key_parse_uses(&[(path.to_owned(), text.to_owned())])
 }
@@ -1674,6 +1784,100 @@ fn libsignals_identity_key_parser_is_named_nowhere_in_the_product_source() {
     assert_eq!(uses, []);
 }
 
+/// PS-434: `IdentityKeyPair` is assembled in `identity.rs` alone, from the
+/// stored scalar. A syntax scan cannot tell that scalar from the bytes of a
+/// serialized pair (both go to `try_from`), so the rule allows the file, and
+/// this test pins that it sees the file and the one derivation in it.
+#[test]
+fn an_identity_key_pair_is_assembled_only_by_identity_rs_in_one_place() {
+    let uses = key_parse::uses_of(&product_sources(), &IDENTITY_KEY_PAIR_ASSEMBLY)
+        .expect("the product source is judged");
+    assert_eq!(
+        uses,
+        [("identity.rs".to_owned(), "libsignal_pair".to_owned())],
+        "the rule sees the one derivation from the scalar, so it is not vacuous"
+    );
+    assert_eq!(key_parse::outside(uses, &IDENTITY_KEY_PAIR_ASSEMBLY), []);
+}
+
+#[test]
+fn every_planted_way_to_assemble_an_identity_key_pair_is_reported_and_the_accepted_shapes_are_not()
+{
+    assert_rule_reports_and_accepts(
+        &IDENTITY_KEY_PAIR_ASSEMBLY,
+        "identity_pair_violations",
+        "identity_pair_clean",
+    );
+}
+
+/// The criterion of PS-434: outside `identity.rs` every planted shape is a
+/// violation, and the derivation of the pair from a scalar is one too, while in
+/// `identity.rs` it is allowed.
+#[test]
+fn an_identity_key_pair_assembly_is_a_violation_outside_identity_rs_and_allowed_in_it() {
+    let rule = &IDENTITY_KEY_PAIR_ASSEMBLY;
+    let planted = fixtures_in(KEY_PARSE_FIXTURES, "identity_pair_violations")
+        .into_iter()
+        .chain(fixtures_in(KEY_PARSE_FIXTURES, "identity_pair_allowed"));
+    for (name, text) in planted {
+        for file in ["identity_store.rs", "identity_records.rs", "lib.rs"] {
+            let uses = key_parse::uses_of(&[(file.to_owned(), text.clone())], rule)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert!(!uses.is_empty(), "{name}: not reported");
+            assert_eq!(key_parse::outside(uses.clone(), rule), uses, "{name}");
+        }
+        let uses = key_parse::uses_of(&[("identity.rs".to_owned(), text)], rule)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(key_parse::outside(uses, rule), [], "{name} in identity.rs");
+    }
+}
+
+#[test]
+fn the_derivation_of_an_identity_key_pair_from_a_scalar_is_reported_in_its_function() {
+    let (_, text) = fixtures_in(KEY_PARSE_FIXTURES, "identity_pair_allowed")
+        .into_iter()
+        .find(|(name, _)| name == "derivation_from_a_scalar")
+        .expect("fixture exists");
+    let uses = key_parse::uses_of(
+        &[("identity.rs".to_owned(), text)],
+        &IDENTITY_KEY_PAIR_ASSEMBLY,
+    )
+    .expect("judged");
+    assert_eq!(
+        uses,
+        [("identity.rs".to_owned(), "libsignal_pair".to_owned())]
+    );
+}
+
+/// An alias declared in one file reaches a use in another, also through a glob
+/// import of the module that declares it.
+#[test]
+fn an_alias_of_the_identity_key_pair_in_another_file_is_followed() {
+    let declares = "pub type Pair = libsignal_protocol::IdentityKeyPair;";
+    let uses_by_glob = "use crate::aliases::*;\nfn other(b: &[u8]) { let _ = Pair::try_from(b); }";
+    let uses = key_parse::uses_of(
+        &files(&[("aliases.rs", declares), ("session.rs", uses_by_glob)]),
+        &IDENTITY_KEY_PAIR_ASSEMBLY,
+    )
+    .expect("judged");
+    assert_eq!(uses, [("session.rs".to_owned(), "other".to_owned())]);
+}
+
+/// `Vec::<IdentityKeyPair>::new()` in a macro argument is `Vec::new`, and a
+/// qualified path closes at its own `>` only: nothing is reported for the
+/// first, and the second is found after a closure with a return arrow.
+#[test]
+fn the_macro_scan_tells_generic_arguments_from_a_qualified_path() {
+    let rule = &IDENTITY_KEY_PAIR_ASSEMBLY;
+    let generic = "fn other() { assert!(Vec::<IdentityKeyPair>::new().is_empty()); }";
+    let qualified = "fn other(b: &[u8]) { assert!(f(|x| -> u8 { x }) == 1 || <IdentityKeyPair>::try_from(b).is_ok()); }";
+    let judge = |text: &str| {
+        key_parse::uses_of(&[("x.rs".to_owned(), text.to_owned())], rule).expect("judged")
+    };
+    assert_eq!(judge(generic), []);
+    assert_eq!(judge(qualified).len(), 1);
+}
+
 #[test]
 fn the_allowed_files_of_each_key_parse_rule_are_exact() {
     let in_codec = ("prekeys/secrets/codec.rs".to_owned(), String::new());
@@ -1692,6 +1896,34 @@ fn the_allowed_files_of_each_key_parse_rule_are_exact() {
     );
     // The identity rule allows nothing.
     assert_eq!(outside(&IDENTITY_KEY_PARSER).len(), 3);
+    // The identity pair rule allows `identity.rs` and nothing near its name.
+    let near_identity: Vec<key_parse::Use> = [
+        "identity.rs",
+        "identity_store.rs",
+        "identity_records.rs",
+        "identity/x.rs",
+        "identity.rs.bak",
+        "x/identity.rs",
+        "Identity.rs",
+    ]
+    .iter()
+    .map(|file| ((*file).to_owned(), String::new()))
+    .collect();
+    let refused: Vec<String> = key_parse::outside(near_identity, &IDENTITY_KEY_PAIR_ASSEMBLY)
+        .into_iter()
+        .map(|(file, _)| file)
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            "identity_store.rs",
+            "identity_records.rs",
+            "identity/x.rs",
+            "identity.rs.bak",
+            "x/identity.rs",
+            "Identity.rs",
+        ]
+    );
     let parser = vec![
         ("curve_key.rs".to_owned(), String::new()),
         ("bundle_wire/x.rs".to_owned(), String::new()),
@@ -1713,6 +1945,21 @@ fn the_pair_and_identity_fixture_manifests_equal_their_directories() {
         IDENTITY_KEY_VIOLATIONS,
     );
     assert_manifest_equals(KEY_PARSE_FIXTURES, "identity_clean", IDENTITY_KEY_CLEAN);
+    assert_manifest_equals(
+        KEY_PARSE_FIXTURES,
+        "identity_pair_violations",
+        IDENTITY_KEY_PAIR_VIOLATIONS,
+    );
+    assert_manifest_equals(
+        KEY_PARSE_FIXTURES,
+        "identity_pair_clean",
+        IDENTITY_KEY_PAIR_CLEAN,
+    );
+    assert_manifest_equals(
+        KEY_PARSE_FIXTURES,
+        "identity_pair_allowed",
+        IDENTITY_KEY_PAIR_ALLOWED,
+    );
 }
 
 fn assert_rule_reports_and_accepts(rule: &Rule, violations: &str, clean: &str) {
@@ -1750,11 +1997,12 @@ fn every_planted_way_to_name_the_identity_key_parser_is_reported_and_the_accepte
 /// the others, so a copy-paste of a rule's constants shows up.
 #[test]
 fn each_key_parse_rule_ignores_the_functions_of_the_others() {
-    let text = "fn other(b: &[u8]) { let _ = PublicKey::deserialize(b); let _ = KeyPair::from_public_and_private(b, b); let _ = IdentityKey::decode(b); }";
+    let text = "fn other(b: &[u8]) { let _ = PublicKey::deserialize(b); let _ = KeyPair::from_public_and_private(b, b); let _ = IdentityKey::decode(b); let _ = IdentityKeyPair::try_from(b); }";
     for (rule, expected) in [
         (&key_parse::PUBLIC_KEY_PARSER, 1),
         (&KEY_PAIR_ASSEMBLY, 1),
         (&IDENTITY_KEY_PARSER, 1),
+        (&IDENTITY_KEY_PAIR_ASSEMBLY, 1),
     ] {
         let uses =
             key_parse::uses_of(&[("x.rs".to_owned(), text.to_owned())], rule).expect("judged");

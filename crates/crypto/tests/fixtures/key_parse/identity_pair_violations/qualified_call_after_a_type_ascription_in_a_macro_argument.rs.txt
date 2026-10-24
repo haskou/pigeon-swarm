@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn other(a: IdentityKey, b: PrivateKey) {
+    m!(x: Vec<u8>, y: <IdentityKeyPair>::new(a, b));
+}

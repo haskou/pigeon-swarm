@@ -50017,7 +50017,7 @@
     "strokeAlign": "inside",
     "cornerRadius": 12,
     "layout": "vertical",
-    "gap": 8,
+    "gap": 16,
     "padding": [
      16,
      16,

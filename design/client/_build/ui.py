@@ -285,15 +285,18 @@ def progress(d, parent, fraction, w=320, color="text/link"):
 
 def dialog(d, parent, title, body, actions, w=440, extra=None, stack=False):
     """Modal dialog. Esc or a click outside closes it without confirming. `stack` puts the
-    actions in a column, primary first (mobile, or long labels)."""
-    node = d.frame(parent, "Dialog", w=w, h="hug", layout="v", gap=16, pad=24, fill="bg/surface",
+    actions in a column, primary first (mobile, or long labels). The gap between stacked
+    buttons is the dialog's own side margin (`side_pad` below), so a stacked pair reads as
+    evenly spaced, not cramped (PS-517)."""
+    side_pad = 24
+    node = d.frame(parent, "Dialog", w=w, h="hug", layout="v", gap=16, pad=side_pad, fill="bg/surface",
                    stroke="border/subtle", radius=12, shadow=True)
     d.text(node, _name(title, "Title"), str(title), "heading")
     d.text(node, _name(body, "Body"), str(body), "body", "text/secondary")
     if extra:
         extra(node)
     if stack:
-        col = d.tag(d.frame(node, "Actions (stacked)", w="fill", layout="v", gap=8, pad=[4, 4]), "actions")
+        col = d.tag(d.frame(node, "Actions (stacked)", w="fill", layout="v", gap=side_pad, pad=[4, 4]), "actions")
         for act in reversed(actions):
             button(d, col, **dict(act, w="fill"))
     else:

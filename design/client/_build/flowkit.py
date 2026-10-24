@@ -83,7 +83,9 @@ class Ctx:
         if self._footer is None:
             d = self.d
             if self._footer_kind == "bar":
-                self._footer = d.tag(d.frame(self._footer_host, "Action bar (sticky)", w="fill", h="hug", layout="v", gap=8,
+                # gap=16 matches this frame's own left/right pad (16, below), so two buttons stacked
+                # straight into the bar (mobile `Ctx.buttons`) read as evenly spaced, not cramped (PS-517).
+                self._footer = d.tag(d.frame(self._footer_host, "Action bar (sticky)", w="fill", h="hug", layout="v", gap=16,
                                              pad=[12, 16, 24, 16], fill="bg/surface", stroke="border/subtle", sw=1), "footer")
             else:
                 cut = self.screen.scrollable and not getattr(self.screen, "no_divider", False)

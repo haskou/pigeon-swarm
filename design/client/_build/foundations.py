@@ -328,7 +328,10 @@ def growth_board(d, x, y):
     ui.button(d, right, "Retry", "primary")
     d.add("node.set", {"id": row, "x": 32, "y": 466})
     label(d, b, "The same row with longer text (about 40 percent more): stack, primary first, labels may wrap", 32, 560, 1300, "heading", "text/primary")
-    stack = d.frame(b, "Row stacked", w=560, h="hug", layout="v", gap=8, pad=[16, 16], fill="bg/surface",
+    # gap=16 matches this frame's own side pad (16, below): a stacked pair reads as evenly
+    # spaced, not cramped (PS-517, the gap between stacked buttons equals the component's
+    # horizontal side margin).
+    stack = d.frame(b, "Row stacked", w=560, h="hug", layout="v", gap=16, pad=[16, 16], fill="bg/surface",
                     stroke="border/subtle", radius=12)
     ui.button(d, stack, "Retry now and ask for my password again", "primary", "default", "md", "fill")
     ui.button(d, stack, "Use a different way to unlock this computer", "secondary", "default", "md", "fill")

@@ -24,6 +24,7 @@ ci-selftest:
     bash tools/dev/disk-guard-selftest.sh
     bash tools/dev/mutate-selftest.sh
     bash tools/dev/wasm/selftest.sh
+    bash tools/dev/sccache-selftest.sh
 
 # Rustdoc for the whole workspace, warnings are errors (broken or private intra-doc links).
 doc:

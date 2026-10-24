@@ -32,9 +32,10 @@ What `./dev <cmd...>` does:
   | `pigeon-cargo-registry` | `/usr/local/cargo/registry` | downloaded crates and index |
   | `pigeon-cargo-git` | `/usr/local/cargo/git` | git dependencies (libsignal) |
   | `pigeon-target` | `/target` (`CARGO_TARGET_DIR`) | build artifacts |
+  | `pigeon-sccache` | `/sccache` (`SCCACHE_DIR`) | compiler cache shared by every card, see "Compiler cache" |
 
 - Runs as your uid/gid, so files created in the repo are not root-owned. (The
-  container starts as root only to re-own the three volumes, then drops
+  container starts as root only to re-own the four volumes, then drops
   privileges with `setpriv`.)
 - Starts the container with `--security-opt no-new-privileges`: setuid/setgid
   binaries inside cannot regain privileges (`NoNewPrivs: 1` in
@@ -73,6 +74,7 @@ Volume names (override per call, for parallel work or throwaway tests):
 | `DEV_VOL_TARGET` | `pigeon-target` | `/target` (build artifacts) |
 | `DEV_VOL_REGISTRY` | `pigeon-cargo-registry` | `/usr/local/cargo/registry` |
 | `DEV_VOL_GIT` | `pigeon-cargo-git` | `/usr/local/cargo/git` |
+| `DEV_VOL_SCCACHE` | `pigeon-sccache` | `/sccache` (compiler cache; throwaway tests only, never per card) |
 | `DEV_IMAGE_REPO` | `pigeon-dev` | image repository name (not a volume) |
 
 Convention: one target volume per task or branch, so parallel builds do not fight over
@@ -85,6 +87,9 @@ Options (environment variables):
 
 - `DEV_PLATFORM=linux/amd64 ./dev ...` forces a platform (default: host native;
   uses emulation on arm64, slow). It gets its own image tag.
+- `DEV_SCCACHE=0 ./dev ...` runs without the compiler cache (no wrapper, no
+  `/sccache` mount, incremental builds as before). Mutation and negative
+  controls use it, see "Compiler cache".
 - `DEV_DOCKER_ARGS="-p 8080:8080"` appends extra `docker run` arguments. For
   tasks that need Docker itself (node image, e2e), add
   `-v /var/run/docker.sock:/var/run/docker.sock`; this is not on by default.
@@ -206,12 +211,107 @@ pkg-config (for libsignal's native builds), and:
 | cargo-llvm-cov | 0.9.1 |
 | reuse | 6.2.0 (Python venv at `/opt/reuse`, packages pinned by hash, see "Python modules") |
 | shellcheck | 0.11.0 (upstream release binary, sha256 checked while the image builds) |
+| sccache | 0.18.0 (upstream release binary, sha256 checked while the image builds; wired by `./dev`, see "Compiler cache") |
 
 The toolchain in the image is the only one installed, and
 `RUSTUP_AUTO_INSTALL=0` is set. If a `rust-toolchain.toml` names a different
 version, cargo fails fast with "toolchain ... is not installed" instead of
 silently downloading it on every run. Fix it by bumping the image (below) and
 keeping `rust-toolchain.toml` equal to the Dockerfile version.
+
+## Compiler cache (sccache)
+
+Every `./dev` run compiles through `sccache` 0.18.0, so a new target volume
+(a new card, a reviewer's or QA's own volume) reuses the compiled dependencies
+(libsignal, libp2p, ...) that any earlier run already built instead of
+compiling them again. The cache is on the local disk of the Docker VM only:
+no remote or cloud backend is configured and nothing is sent anywhere.
+
+- **Wiring.** The image only carries the binary (`/usr/local/bin/sccache`,
+  installed from the upstream release archive with its `sha256` checked, both
+  architectures, in `tools/dev/Dockerfile`). `./dev` turns it on per run
+  (`tools/dev/sccache.sh`): `RUSTC_WRAPPER=sccache`, `SCCACHE_DIR=/sccache`,
+  `SCCACHE_CACHE_SIZE`, `CARGO_INCREMENTAL=0` and the volume
+  `pigeon-sccache` at `/sccache`. Cargo, clippy, nextest, llvm-cov, trybuild
+  (it starts cargo with the same environment) and the `wasm32-unknown-unknown`
+  builds all inherit them. A container that does not come from `./dev`, such as
+  `tools/dev/mutate.sh` or an image derived from this one, has no wrapper and
+  no cache.
+- **Incremental builds are off while the cache is on.** `sccache` never caches
+  an incremental compilation, and the image default (`CARGO_INCREMENTAL=1`)
+  would make it skip every workspace crate. The price is that an edit to one
+  workspace crate recompiles that whole crate (a cache hit when the same
+  source was built before, a full compile otherwise) instead of an incremental
+  step. Dependencies, the expensive part of a cold target volume, come from the
+  cache. `DEV_SCCACHE=0` brings the old behaviour back for a run.
+- **What is not cached.** Crates that call the linker are compiled every time:
+  binaries, test executables, `proc-macro` and `cdylib` crates. Their
+  dependencies are cached. Every rustc call the cache cannot serve is counted
+  as non-cacheable in the statistics and compiled normally.
+- **Shared by every card, the one exemption from the per-card Docker rule.**
+  The studio rule is to name every volume with your card prefix and remove only
+  your own. `pigeon-sccache` is the exception: owner, reviewer and QA of every
+  card mount the same volume (a hit needs the same compiler, flags and source,
+  never the same card), it is created by the first run, and no card removes it.
+  `@clean`, `@clean --volumes` and `@clean --all` do not touch it, and a card's
+  cleanup of `pigeon-*-<card>` volumes does not match it. The cache is keyed by
+  content (compiler version, flags, every source file and dependency), so a
+  hit can only return what the same inputs produced; a different source, such
+  as a mutant, is a different key.
+- **Size cap.** `SCCACHE_CACHE_SIZE` (default `6G`; a whole number with an
+  optional `K`, `M`, `G` or `T`; `./dev` refuses anything else) is the least
+  recently used eviction limit of the volume. It is the most this volume takes
+  from the Docker disk, which the free-disk guard (`DEV_MIN_FREE_GB`) shares. Each
+  container runs its own `sccache` server on the same directory, so with several
+  builds at once the volume can overshoot the cap a little until the next
+  eviction. Check the size with
+  `docker run --rm --entrypoint du -v pigeon-sccache:/c:ro pigeon-dev:$(./dev @image | cut -d: -f2) -sh /c`
+  (or `docker system df -v | grep pigeon-sccache`).
+- **C code is cached too.** The `cc` crate hands C and assembler compilations
+  (SQLCipher, libsignal's native parts) to `sccache` when it is the
+  `RUSTC_WRAPPER`; the statistics count them with the Rust units.
+- **Trust.** The cache is local to the machine and shared by everyone who can
+  run `./dev` on it, like the cargo registry volume; a process in a `./dev`
+  container can write any entry. Entries are checked by their key only, so this
+  is a convenience cache for a developer machine, not a build-provenance
+  store: a release or an audit build uses `DEV_SCCACHE=0`.
+- **Statistics are per container.** The server dies with the container, so read
+  the hit rate in the same run:
+  `./dev sh -c 'cargo test -p pigeon-crypto; sccache --show-stats'`. A second
+  `./dev sccache --show-stats` starts a new server and shows zeros.
+- **Clear it** (it is only a cache; the next builds are slower once). While no
+  `./dev` container is running (`docker ps --filter volume=pigeon-sccache` is
+  empty; docker refuses the removal while one uses it):
+  `docker volume rm pigeon-sccache`. The next `./dev` creates it again. A
+  smaller cap, `SCCACHE_CACHE_SIZE=3G ./dev ...`, applies from the next run; the
+  surplus is evicted on the next write.
+- **Mutation and negative controls never use the cache.** `tools/dev/mutate.sh`
+  builds without it (its container has no wrapper and no `/sccache` mount;
+  `tools/dev/sccache-selftest.sh` fails when it gains either). A control that
+  runs through `./dev` with a throwaway `DEV_VOL_TARGET` sets `DEV_SCCACHE=0`:
+  `DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-<card>-mut ./dev cargo test ...`.
+- **Measured (PS-513, Docker VM with 6 CPUs, `cargo test --locked -p
+  pigeon-crypto` into an empty target volume each time).** Empty cache, other
+  builds running: 531 s. Empty cache, quiet: 187 s and 242 s; without the cache
+  (`DEV_SCCACHE=0`): 260 s. Warm cache: 116 s and 182 s, with 840 of 840 Rust
+  compile requests served from the cache (hit rate 100 %). What remains is
+  linking the test executables and running the tests, including the nested
+  `trybuild` and clippy builds, none of which the cache can skip. The compile-bound
+  part alone, `cargo build --locked -p pigeon-crypto` with all dependencies: 23 s
+  cold, 6 s warm (161 of 161). The cache held 479 MiB after the `pigeon-crypto`
+  test run.
+- **Self-test.** `bash tools/dev/sccache-selftest.sh` (docker-free, a stub
+  `docker` records the calls) checks the flags of a default run, a custom
+  volume and cap, `DEV_SCCACHE=0`, the refused values, that no `@clean` option
+  removes the volume and that `mutate.sh --dry-run` has no cache, then runs
+  the same assertions on six planted-bug copies (flags dropped, `@clean`
+  removing the volume, `DEV_SCCACHE=0` ignored, incremental left on, an
+  unchecked cap, a mutation helper with the wrapper) and requires each to be
+  caught.
+- **Bump.** Change `SCCACHE_VERSION` and both checksums in the Dockerfile
+  together (checksums: the release's `.sha256` files, recomputed from the
+  downloaded archives), run `./dev @build`, and update the table above. A
+  compiler bump needs nothing: the cache key includes the rustc version.
 
 ## Python modules
 
@@ -308,7 +408,7 @@ later builds reuse BuildKit cache mounts and unchanged layers.
 
 `@clean --volumes` removes exactly the three volumes named by `DEV_VOL_TARGET`,
 `DEV_VOL_REGISTRY` and `DEV_VOL_GIT` (defaults or overrides) and never an
-image. It is the safe form for throwaway names. An unknown option is an error.
+image. It never removes the compiler cache `pigeon-sccache` either. It is the safe form for throwaway names. An unknown option is an error.
 
 `@clean --all` never removes the active image (`./dev @image`): the next
 `./dev ...` does not rebuild. It removes only other `pigeon-dev:*` tags (older
@@ -459,7 +559,8 @@ is missing, a name is taken, not enough free Docker disk, the copy failed), 72
 cleanup left something, 73 a mutant survived (two or more patches).
 `--dry-run` prints the docker commands and runs nothing (no disk check
 either). `MUTATE_IMAGE` and `MUTATE_DOCKER` replace the image tag and the
-docker binary (the self-test uses them). The helper always uses the plain
+docker binary (the self-test uses them). The helper never uses the compiler cache (see
+"Compiler cache"). The helper always uses the plain
 `./dev` image; the derived wasm image of `just ci` and `just wasm` is not
 selected. Runs with different `--prefix` values are independent of each other,
 but each clone takes real disk: check `docker volume ls` for other

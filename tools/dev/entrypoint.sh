@@ -13,7 +13,7 @@ fi
 
 # Volumes may have been created (or written) by root containers.
 # Re-own only when something is not already ours.
-for d in /usr/local/cargo/registry /usr/local/cargo/git /target; do
+for d in /usr/local/cargo/registry /usr/local/cargo/git /target /sccache; do
   [ -d "$d" ] || continue
   if [ -n "$(find "$d" ! -uid "$uid" -print -quit 2>/dev/null)" ]; then
     chown -R "$uid:$gid" "$d"

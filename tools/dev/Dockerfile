@@ -94,13 +94,44 @@ RUN set -eu; \
     rm -rf "/tmp/$archive" "/tmp/shellcheck-v${SHELLCHECK_VERSION}"; \
     shellcheck --version | grep -qx "version: ${SHELLCHECK_VERSION}"
 
+# sccache (compiler cache), from the upstream release archive (static musl
+# binary) for the build machine's architecture, with the archive's sha256
+# checked before it is unpacked (PS-513). The checksums are the ones GitHub shows
+# for the release assets of https://github.com/mozilla/sccache/releases/tag/v0.18.0,
+# equal to the published `.sha256` files and recomputed from the downloaded
+# files (2026-10-24); upstream signs nothing else. Bump: change the version and
+# both checksums together. The image only carries the binary: `./dev` turns it
+# on per run (RUSTC_WRAPPER, the pigeon-sccache volume at /sccache, incremental
+# builds off; tools/dev/sccache.sh), so every other user of this image (the
+# mutation helper, derived images) compiles without a cache.
+ARG SCCACHE_VERSION=0.18.0
+ARG SCCACHE_SHA256_X86_64=45f1447fbe231e3037bde351ef70677dd212216c8d62ae7ca409fecc4d6acc89
+ARG SCCACHE_SHA256_AARCH64=2b3284d5da3b46a47dc4229e75bb7b88ac4aa99c8d754fb7d2f84997e5a4354a
+RUN set -eu; \
+    machine="$(uname -m)"; \
+    case "$machine" in \
+      x86_64)  expected="$SCCACHE_SHA256_X86_64" ;; \
+      aarch64) expected="$SCCACHE_SHA256_AARCH64" ;; \
+      *) echo "sccache: no pinned checksum for architecture $machine" >&2; exit 1 ;; \
+    esac; \
+    name="sccache-v${SCCACHE_VERSION}-${machine}-unknown-linux-musl"; \
+    curl -fsSL -o "/tmp/${name}.tar.gz" \
+      "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/${name}.tar.gz"; \
+    echo "${expected}  /tmp/${name}.tar.gz" | sha256sum -c -; \
+    tar -xzf "/tmp/${name}.tar.gz" -C /tmp; \
+    install -m 0755 "/tmp/${name}/sccache" /usr/local/bin/sccache; \
+    rm -rf "/tmp/${name}.tar.gz" "/tmp/${name}"; \
+    sccache --version | grep -qx "sccache ${SCCACHE_VERSION}"
+
 # ./dev starts the container as root only to fix volume ownership, then drops
 # to the caller's uid/gid (files created in the project are not root-owned).
+# /sccache is the mount point of the shared compiler cache volume; it is
+# world-writable in the image so a fresh volume copies that mode.
 COPY entrypoint.sh /usr/local/bin/dev-entrypoint
 RUN chmod 0755 /usr/local/bin/dev-entrypoint \
  && chmod 0777 /usr/local/cargo \
- && mkdir -p /w /target \
- && chmod 0777 /w /target
+ && mkdir -p /w /target /sccache \
+ && chmod 0777 /w /target /sccache
 
 # `bash -lc` re-reads /etc/profile, which resets PATH on Debian and drops the
 # cargo bin dir. Bake it into profile.d as well as ENV so login shells keep it.

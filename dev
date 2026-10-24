@@ -22,6 +22,7 @@ IMAGE_REPO="${DEV_IMAGE_REPO:-pigeon-dev}"
 VOL_REGISTRY="${DEV_VOL_REGISTRY:-pigeon-cargo-registry}"
 VOL_GIT="${DEV_VOL_GIT:-pigeon-cargo-git}"
 VOL_TARGET="${DEV_VOL_TARGET:-pigeon-target}"
+VOL_SCCACHE="${DEV_VOL_SCCACHE:-pigeon-sccache}"   # shared compiler cache; no @clean option touches it
 PLATFORM="${DEV_PLATFORM:-}"   # e.g. linux/amd64 to force amd64 under emulation
 
 die() { echo "dev: $*" >&2; exit 1; }
@@ -69,9 +70,11 @@ env:   CARGO_BUILD_JOBS=4         parallel rustc jobs (default 4; Docker VM RAM 
        DEV_PLATFORM=linux/amd64   force a platform (default: host native)
        DEV_WASM=1|0               force or forbid the Node+Chromium image (default: used for 'just ci' and 'just wasm')
        DEV_MIN_FREE_GB=10         refuse cargo/just below this much free Docker disk (0 = off)
+       DEV_SCCACHE=1|0            compiler cache (sccache, volume $VOL_SCCACHE) on or off (default on; use 0 for mutation controls)
+       SCCACHE_CACHE_SIZE=6G      cap of the compiler cache (see docs/dev.md, "Compiler cache")
        DEV_SCRATCH=<host dir>     mount that dir read-only at /scratch (outside the repo)
        DEV_DOCKER_ARGS="..."      extra 'docker run' args (e.g. -p 8080:8080)
-       DEV_VOL_TARGET / DEV_VOL_REGISTRY / DEV_VOL_GIT   volume names (see docs/dev.md)
+       DEV_VOL_TARGET / DEV_VOL_REGISTRY / DEV_VOL_GIT / DEV_VOL_SCCACHE   volume names (see docs/dev.md)
 USAGE
     exit 0 ;;
   @image) echo "$IMAGE"; exit 0 ;;
@@ -110,6 +113,13 @@ if [ -n "${DEV_SCRATCH+set}" ]; then
   SCRATCH_DIR=$(scratch_resolve "$DEV_SCRATCH" "$ROOT") || exit 1
   SCRATCH_MOUNT="$SCRATCH_DIR:/scratch:ro"
 fi
+
+# --- compiler cache: sccache on a shared volume (PS-513) -------------------------
+# The flags are empty when DEV_SCCACHE=0. Only this script adds them: containers
+# that do not come from ./dev (tools/dev/mutate.sh) never see the cache.
+# shellcheck source=tools/dev/sccache.sh
+. "$CTX/sccache.sh"
+SCCACHE_FLAGS=$(sccache_run_flags "$VOL_SCCACHE") || exit 1
 
 ensure_image
 
@@ -157,7 +167,7 @@ PLAT_FLAGS=""
 [ -n "$PLATFORM" ] && PLAT_FLAGS="--platform $PLATFORM"
 
 # shellcheck disable=SC2086
-exec docker run --rm --security-opt no-new-privileges $TTY_FLAGS $PLAT_FLAGS $ENV_FLAGS \
+exec docker run --rm --security-opt no-new-privileges $TTY_FLAGS $PLAT_FLAGS $ENV_FLAGS $SCCACHE_FLAGS \
   -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
   -e CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}" \
   -e CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-line-tables-only}" \

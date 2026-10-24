@@ -3191,6 +3191,7 @@ dependencies = [
  "libp2p",
  "pigeon-core",
  "pigeon-crypto",
+ "pigeon-net",
  "pigeon-platform",
  "pigeon-proto",
  "pigeon-store",

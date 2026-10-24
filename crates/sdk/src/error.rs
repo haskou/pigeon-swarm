@@ -3,7 +3,8 @@
 //! blob.
 
 use pigeon_core::{contact::ContactError, error::CoreError};
-use pigeon_crypto::error::CryptoError;
+use pigeon_crypto::error::{AlreadyDisplayed, ConfirmError, CryptoError};
+use pigeon_net::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox::ErrorCode;
 
 /// Why a node connection or request failed.
@@ -34,6 +35,14 @@ pub enum TransportError {
     /// The node answered with a message of the wrong kind.
     #[error("the node answered with an unexpected message")]
     UnexpectedResponse,
+    /// The directory protocol refused the request (ADR 0014 section 2.2).
+    #[error("the node refused the directory request: {code:?}")]
+    DirectoryRefused {
+        /// Why.
+        code: DirectoryErrorCode,
+        /// The floor the node holds; present only with `Stale`.
+        current: Option<u64>,
+    },
 }
 
 /// Everything the messenger can fail with.
@@ -51,6 +60,15 @@ pub enum SdkError {
     /// The node connection failed.
     #[error(transparent)]
     Transport(#[from] TransportError),
+    /// The seed was already shown once (spec section 3.5).
+    #[error(transparent)]
+    SeedAlreadyDisplayed(#[from] AlreadyDisplayed),
+    /// The seed cannot be confirmed before it was displayed.
+    #[error(transparent)]
+    SeedConfirmation(#[from] ConfirmError),
+    /// The node accepted the first records but does not serve them back.
+    #[error("the node does not serve back the records that were published")]
+    NotServedBack,
     /// The operating-system random source failed.
     #[error("the operating-system random source failed")]
     RandomSource,

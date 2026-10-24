@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# shellcheck shell=sh
+# Flow F01 (docs/flows.yaml, PS-022): create an identity on a node that allows
+# it. A real `pigeon-node` container that takes new identities, and the real
+# `pigeon-cli create-identity` in another container on the same network.
+#
+# Sourced by run.sh of this directory (and usable from e2e/harness/run.sh); it
+# needs `log`, `pass`, `fail`, `die`, `ART` and the functions of
+# e2e/harness/canary.sh. The pure parsers are in parse.sh (docker-free
+# selftest.sh). The flow owns its own network, volume and containers, all named
+# with the prefix pigeon-f01, and removes only those.
+#
+# What happens:
+#   1. A node starts that allows new identities for the network "public" and
+#      no other.
+#   2. The CLI runs create-identity for "public". The flow plays the user: it
+#      reads the seed grid and the question, types the asked group back, and
+#      the CLI publishes the IdentityDoc, the DeviceList, the device bundle and
+#      100 one-time prekeys, then reads the two records back from the node.
+#      Pass: exit 0, one grid on standard output, an account id, 100 prekeys
+#      stored, the same account id in the log.
+#   3. A second run asks for a network the node does not serve. Pass: exit
+#      non-zero and the refusal names NetworkNotListed.
+#   4. The canary scan: the seeds of both runs are in none of the node's disk,
+#      the node's logs and the CLI's standard error (the seed is on the CLI's
+#      standard output by design), after a control that finds planted copies.
+
+F01_PREFIX=pigeon-f01
+F01_NETWORK="$F01_PREFIX-net"
+F01_VOLUME="$F01_PREFIX-data"
+F01_NODE="$F01_PREFIX-node"
+F01_CLI="$F01_PREFIX-cli"
+F01_NODE_IMAGE="${E2E_IMAGE:-pigeon-node:e2e}"
+F01_CLI_IMAGE="${E2E_CLI_IMAGE:-pigeon-cli:e2e}"
+F01_PORT=4001
+# The network ids as text: the node serves "public"; the second run asks for
+# "elsewhere", which it does not.
+F01_SERVED_HEX=7075626c6963
+F01_OTHER_HEX=656c73657768657265
+F01_TMP=""
+
+# f01_listed <names text> <name>: the exact name is one line of the listing.
+f01_listed() {
+  printf '%s\n' "$1" | grep -x -q -F -- "$2"
+}
+
+# f01_enabled: the flow needs the real node.
+f01_enabled() {
+  if [ "${MODE:-real}" != real ]; then
+    log "flow F01 skipped: it needs the real node (E2E_NODE_MODE=real)"
+    return 1
+  fi
+  return 0
+}
+
+# f01_wait_for <what> <seconds> <command>...: runs the command once a second
+# until it succeeds. Exit 1 on timeout.
+f01_wait_for() {
+  fw_what=$1; fw_limit=$2; shift 2
+  fw_n=0
+  until "$@"; do
+    if [ "$fw_n" -ge "$fw_limit" ]; then
+      log "F01: timed out after ${fw_limit}s waiting for $fw_what"
+      return 1
+    fi
+    sleep 1
+    fw_n=$((fw_n + 1))
+  done
+}
+
+f01_node_healthy() {
+  [ "$(docker inspect -f '{{.State.Health.Status}}' "$F01_NODE")" = healthy ]
+}
+
+f01_asked() {
+  f01_asked_group "$(cat "$1/stderr")" >/dev/null
+}
+
+# f01_create <directory> <network hex>: one run of create-identity, driven like
+# a user would. Leaves stdout, stderr and the `docker logs` split in the
+# directory; sets F01_RC to the exit code of the CLI (255 when it never asked).
+f01_create() {
+  fc_dir=$1; fc_network=$2
+  mkdir -p "$fc_dir"
+  : >"$fc_dir/stderr"
+  mkfifo "$fc_dir/stdin" || die "F01: cannot make a fifo in $fc_dir (reason above)"
+  docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
+    --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --pids-limit 128 --memory 256m "$F01_CLI_IMAGE" \
+    create-identity --node "$F01_ADDR" --network "$fc_network" \
+    <"$fc_dir/stdin" >"$fc_dir/stdout" 2>"$fc_dir/stderr" &
+  fc_pid=$!
+  # Opening the write end lets the container's standard input open.
+  exec 3>"$fc_dir/stdin"
+  F01_RC=255
+  if f01_wait_for "the seed question of the CLI" 180 f01_asked "$fc_dir"; then
+    fc_answer=$(f01_answer "$(cat "$fc_dir/stdout")" "$(cat "$fc_dir/stderr")") \
+      || { exec 3>&-; kill "$fc_pid" || true; fail "F01: no seed group to answer with in $fc_dir"; wait "$fc_pid" || true; return 0; }
+    printf '%s\n' "$fc_answer" >&3
+  else
+    kill "$fc_pid" || true
+  fi
+  exec 3>&-
+  F01_RC=0
+  wait "$fc_pid" || F01_RC=$?
+  rm -f "$fc_dir/stdin"
+  docker logs "$F01_CLI" >"$fc_dir/docker.stdout" 2>"$fc_dir/docker.stderr" \
+    || { cat "$fc_dir/docker.stderr" >&2; fail "F01: docker logs of the CLI failed"; }
+  docker rm -f "$F01_CLI" >/dev/null || log "F01: could not remove $F01_CLI"
+}
+
+# f01_start_node: the network, the volume and the node; sets F01_ADDR.
+f01_start_node() {
+  docker network create --internal "$F01_NETWORK" >"$F01_DIR/network-create.log" 2>&1 \
+    || { cat "$F01_DIR/network-create.log" >&2; die "F01: cannot create the network"; }
+  docker volume create "$F01_VOLUME" >"$F01_DIR/volume-create.log" 2>&1 \
+    || { cat "$F01_DIR/volume-create.log" >&2; die "F01: cannot create the volume"; }
+  docker run -d --name "$F01_NODE" --network "$F01_NETWORK" -v "$F01_VOLUME:/data" \
+    --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --pids-limit 256 --memory 256m \
+    -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$F01_PORT" \
+    -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 \
+    -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX" \
+    "$F01_NODE_IMAGE" >"$F01_DIR/node-run.log" 2>&1 \
+    || { cat "$F01_DIR/node-run.log" >&2; die "F01: cannot start the node"; }
+  f01_wait_for "the node to be healthy" 90 f01_node_healthy || die "F01: the node never became healthy"
+  docker logs "$F01_NODE" >"$F01_DIR/node-start.stdout" 2>"$F01_DIR/node-start.stderr" \
+    || { cat "$F01_DIR/node-start.stderr" >&2; die "F01: docker logs of the node failed"; }
+  F01_ADDR=$(node_listen_addr "$(cat "$F01_DIR/node-start.stdout")" "$F01_PORT") \
+    || die "F01: the node printed no dialable LISTEN line"
+  log "F01: node on $F01_ADDR"
+}
+
+# f01_check_created <directory>: the assertions of the successful run; sets
+# F01_SEED.
+f01_check_created() {
+  cc_dir=$1
+  cc_out=$(cat "$cc_dir/stdout")
+  cc_err=$(cat "$cc_dir/stderr")
+  if [ "$F01_RC" -eq 0 ]; then pass "F01: create-identity exited 0"
+  else fail "F01: create-identity exited $F01_RC (stderr: $cc_dir/stderr)"; return 0; fi
+  if F01_SEED=$(f01_seed "$cc_out"); then pass "F01: the seed was shown once, as 16 numbered groups"
+  else fail "F01: standard output holds no single grid of 16 seed groups"; F01_SEED=""; fi
+  if cc_id=$(f01_account_id "$cc_out"); then pass "F01: the CLI printed the account id"
+  else fail "F01: standard output has no valid account-id line"; cc_id=""; fi
+  if cc_count=$(f01_published_prekeys "$cc_err"); then
+    if [ "$cc_count" -eq 100 ]; then pass "F01: the node stored 100 one-time prekeys"
+    else fail "F01: the node stored $cc_count one-time prekeys, expected 100"; fi
+  else fail "F01: the CLI log has no 'identity published and read back' line"; fi
+  if [ -n "$cc_id" ]; then
+    if [ "$(f01_logged_account "$cc_err")" = "$cc_id" ]; then pass "F01: the logged account id is the printed one"
+    else fail "F01: the account id in the log differs from the printed one"; fi
+  fi
+}
+
+# f01_check_refused <directory>: the second run is refused for its network.
+f01_check_refused() {
+  cr_dir=$1
+  if [ "$F01_RC" -ne 0 ] && [ "$F01_RC" -ne 255 ]; then pass "F01: a network the node does not serve is refused (exit $F01_RC)"
+  else fail "F01: the run for an unserved network exited $F01_RC, expected a refusal"; fi
+  if grep -q 'NetworkNotListed' "$cr_dir/stderr"; then pass "F01: the refusal names NetworkNotListed"
+  else fail "F01: the refusal does not name NetworkNotListed ($cr_dir/stderr)"; fi
+  if f01_account_id "$(cat "$cr_dir/stdout")" >/dev/null; then fail "F01: a refused run still printed an account id"
+  else pass "F01: a refused run prints no account id"; fi
+}
+
+# f01_run: steps 1-3, then collects what the scan reads.
+f01_run() {
+  f01_enabled || return 0
+  F01_DIR="$ART/f01"
+  mkdir -p "$F01_DIR"
+  F01_TMP=$(mktemp -d "${TMPDIR:-/tmp}/e2e-f01.XXXXXX") || die "F01: mktemp failed (reason above)"
+  f01_start_node
+
+  f01_create "$F01_DIR/run-public" "$F01_SERVED_HEX"
+  f01_check_created "$F01_DIR/run-public"
+  F01_SEED_ONE=$F01_SEED
+
+  f01_create "$F01_DIR/run-other" "$F01_OTHER_HEX"
+  f01_check_refused "$F01_DIR/run-other"
+  F01_SEED_TWO=$(f01_seed "$(cat "$F01_DIR/run-other/stdout")") || F01_SEED_TWO=""
+
+  docker logs "$F01_NODE" >"$F01_DIR/node.stdout" 2>"$F01_DIR/node.stderr" \
+    || { cat "$F01_DIR/node.stderr" >&2; fail "F01: docker logs of the node failed"; }
+  mkdir -p "$F01_DIR/disk"
+  docker cp "$F01_NODE:/data" "$F01_DIR/disk/node" >"$F01_DIR/cp-node.log" 2>&1 \
+    || { cat "$F01_DIR/cp-node.log" >&2; fail "F01: cannot copy /data of the node"; }
+}
+
+# f01_scan: the canary. The seeds must be in none of the node's disk and logs
+# nor the CLI's standard error, after a control that finds planted copies.
+f01_scan() {
+  f01_enabled || return 0
+  [ -n "$F01_TMP" ] || return 0
+  if [ -z "$F01_SEED_ONE" ] || [ -z "$F01_SEED_TWO" ]; then
+    fail "F01 canary: a seed could not be read from standard output, nothing to scan for"
+    return 0
+  fi
+  canary_patterns_file "$F01_TMP/patterns" "$F01_SEED_ONE" "$F01_SEED_TWO" \
+    "$(f01_spaced_seed "$F01_SEED_ONE")" "$(f01_spaced_seed "$F01_SEED_TWO")" \
+    || die "F01: cannot build the canary patterns (reason above)"
+
+  # The CLI's standard error: the files of both runs, without standard output.
+  mkdir -p "$F01_TMP/cli-stderr" "$F01_TMP/node-logs"
+  for run in run-public run-other; do
+    cp "$F01_DIR/$run/stderr" "$F01_TMP/cli-stderr/$run.stderr"
+    cp "$F01_DIR/$run/docker.stderr" "$F01_TMP/cli-stderr/$run.docker.stderr"
+  done
+  cp "$F01_DIR/node.stdout" "$F01_DIR/node.stderr" "$F01_TMP/node-logs/"
+
+  # Control first: a planted copy in each place must be found.
+  mkdir -p "$F01_TMP/control/logs" "$F01_TMP/control/disk"
+  printf 'log line %s\n' "$F01_SEED_ONE" >"$F01_TMP/control/logs/leaky.log"
+  printf '%s' "$F01_SEED_TWO" | od -An -v -tx1 | tr -d ' \n' >"$F01_TMP/control/disk/leaky.db"
+  for place in logs disk; do
+    rc=0; canary_scan "$F01_TMP/patterns" "$F01_TMP/control/$place" >"$F01_DIR/control-$place.txt" 2>&1 || rc=$?
+    if [ "$rc" -eq 1 ]; then pass "F01 canary control: the scan finds a planted seed in $place"
+    else fail "F01 canary control: the scan returned $rc for a planted seed in $place (expected 1): it cannot be trusted"; fi
+  done
+
+  for place in "cli-stderr:$F01_TMP/cli-stderr" "node-logs:$F01_TMP/node-logs" "node-disk:$F01_DIR/disk"; do
+    name=${place%%:*}; path=${place#*:}
+    rc=0; canary_scan "$F01_TMP/patterns" "$path" >"$F01_DIR/scan-$name.txt" 2>"$F01_DIR/scan-$name.err" || rc=$?
+    if [ "$rc" -eq 0 ]; then pass "F01 canary: the seeds are not in $name ($(find "$path" -type f | wc -l | tr -d ' ') files scanned)"
+    else cat "$F01_DIR/scan-$name.txt" "$F01_DIR/scan-$name.err" >&2; fail "F01 canary: scan of $name returned $rc (1 = a seed was found in the files above)"; fi
+  done
+}
+
+# f01_cleanup: removes only what this flow created. Safe to call twice and
+# before f01_run (called from the exit trap).
+f01_cleanup() {
+  names=$(docker ps -a --format '{{.Names}}') || { log "F01 cleanup: cannot list containers (reason above)"; return 0; }
+  for c in "$F01_CLI" "$F01_NODE"; do
+    if f01_listed "$names" "$c"; then docker rm -f "$c" >/dev/null || log "F01 cleanup: could not remove $c"; fi
+  done
+  volumes=$(docker volume ls -q) || { log "F01 cleanup: cannot list volumes (reason above)"; return 0; }
+  if f01_listed "$volumes" "$F01_VOLUME"; then docker volume rm "$F01_VOLUME" >/dev/null || log "F01 cleanup: could not remove volume $F01_VOLUME"; fi
+  networks=$(docker network ls --format '{{.Name}}') || { log "F01 cleanup: cannot list networks (reason above)"; return 0; }
+  if f01_listed "$networks" "$F01_NETWORK"; then docker network rm "$F01_NETWORK" >/dev/null || log "F01 cleanup: could not remove network $F01_NETWORK"; fi
+  if [ -n "$F01_TMP" ]; then rm -rf "$F01_TMP"; F01_TMP=""; fi
+}

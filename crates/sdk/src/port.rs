@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the messenger needs from a node: a connection that can register a
-//! mailbox, store a blob in it and read it back, and a way to open one.
+//! What the sdk needs from a node: a mailbox connection that can register a
+//! mailbox, store a blob in it and read it back, a directory connection that
+//! carries `/pigeon/directory/0` requests, and a way to open each.
 //!
 //! The traits return `impl Future + Send` so the futures can run on a
 //! multi-threaded runtime. [`crate::libp2p_node`] is the real adapter; tests
@@ -9,6 +10,7 @@
 use std::future::Future;
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
+use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::mailbox::MailboxId;
 
 use crate::error::TransportError;
@@ -47,6 +49,33 @@ pub trait NodeConnector: Send + Sync {
     /// Connects to the node at `address` (the form is the connector's own; for
     /// the libp2p adapter it is a multiaddr ending in `/p2p/<peer-id>`).
     fn connect(
+        &self,
+        address: &str,
+    ) -> impl Future<Output = Result<Self::Node, TransportError>> + Send;
+}
+
+/// One authenticated connection to a node's directory (`/pigeon/directory/0`,
+/// ADR 0014): it carries one typed request and returns one typed response.
+pub trait DirectoryNode: Send {
+    /// The bytes of the node's peer id, as the handshake of this connection
+    /// proved it. A prekey batch is signed for this node and no other.
+    fn node_peer_id(&self) -> Vec<u8>;
+
+    /// Sends one request and waits for its response.
+    fn request(
+        &mut self,
+        request: DirectoryRequest,
+    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send;
+}
+
+/// Opens connections to the directory of nodes by address.
+pub trait DirectoryConnector: Send + Sync {
+    /// The connection type this connector opens.
+    type Node: DirectoryNode;
+
+    /// Connects to the directory of the node at `address` (for the libp2p
+    /// adapter a multiaddr ending in `/p2p/<peer-id>`).
+    fn connect_directory(
         &self,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + Send;

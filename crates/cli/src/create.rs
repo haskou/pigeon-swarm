@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The terminal side of `create-identity`: show the seed once, ask for one
+//! group of it back, and start again with a new seed after a wrong answer
+//! (spec section 3.5, ADR 0001 section 2.5).
+//!
+//! The seed is written to the output stream (standard output in production)
+//! straight from the borrowed text, in groups, and never to the log. This
+//! program makes no second copy of it, but the standard library does: the
+//! standard output `LineWriter` and the standard input `BufReader` keep copies
+//! of the bytes that pass through them, and nothing wipes those. Follow-up card
+//! PS-409 removes them. What is said to the user (the instructions, the
+//! question) goes to the other stream (standard error), so the output of a run
+//! that is piped holds the seed and nothing else.
+
+use std::io::{BufRead, Write};
+
+use pigeon_sdk::{
+    Confirmation, DeviceIdentity, PendingIdentity, SEED_GROUP_COUNT, SEED_GROUP_LEN, begin_identity,
+};
+use zeroize::Zeroizing;
+
+use crate::commands::CommandError;
+
+/// Seed groups shown on one line.
+const GROUPS_PER_LINE: usize = 4;
+
+/// Most bytes of one answer. The group is four characters; the rest is room
+/// for the separators and case that the typed-seed rules accept (ADR 0001
+/// section 2.2). A longer line is a wrong answer.
+const MAX_ANSWER_BYTES: usize = 64;
+
+/// What is said before the seed.
+const BEFORE_THE_SEED: &str = "Your recovery seed follows. It is shown once and is not kept anywhere.\n\
+Write it on paper now. Anyone who has it controls the account, and nobody can recover it for you.\n";
+
+/// Shows `pending`'s seed once on `out`, as numbered groups.
+fn show_seed(
+    pending: &mut PendingIdentity,
+    out: &mut impl Write,
+    notes: &mut impl Write,
+) -> Result<(), CommandError> {
+    notes.write_all(BEFORE_THE_SEED.as_bytes())?;
+    pending.expose_for_display(|seed| write_groups(out, seed))??;
+    out.flush()?;
+    Ok(())
+}
+
+/// Writes the 64 characters as numbered groups of four, four groups a line.
+fn write_groups(out: &mut impl Write, seed: &str) -> std::io::Result<()> {
+    let line_len = SEED_GROUP_LEN * GROUPS_PER_LINE;
+    for (line, chunk) in seed.as_bytes().chunks(line_len).enumerate() {
+        for (column, group) in chunk.chunks(SEED_GROUP_LEN).enumerate() {
+            let number = line * GROUPS_PER_LINE + column + 1;
+            if column > 0 {
+                out.write_all(b"  ")?;
+            }
+            write!(out, "{number:>2} ")?;
+            out.write_all(group)?;
+        }
+        out.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
+/// Reads one answer line, without its line end. `None` at the end of input.
+/// A line over [`MAX_ANSWER_BYTES`] is read to its end and returned empty, so
+/// it counts as a wrong answer and the rest of it is not left for the next read.
+fn read_answer(input: &mut impl BufRead) -> std::io::Result<Option<Zeroizing<Vec<u8>>>> {
+    let mut line = Zeroizing::new(Vec::with_capacity(MAX_ANSWER_BYTES + 2));
+    loop {
+        let buffer = input.fill_buf()?;
+        if buffer.is_empty() {
+            return Ok((!line.is_empty()).then_some(line));
+        }
+        let (used, ended) = match buffer.iter().position(|byte| *byte == b'\n') {
+            Some(newline) => (newline + 1, true),
+            None => (buffer.len(), false),
+        };
+        if line.len() <= MAX_ANSWER_BYTES {
+            let room = MAX_ANSWER_BYTES + 1 - line.len();
+            line.extend_from_slice(&buffer[..used.min(room)]);
+        }
+        input.consume(used);
+        if ended {
+            break;
+        }
+    }
+    while matches!(line.last(), Some(b'\n' | b'\r')) {
+        line.pop();
+    }
+    if line.len() > MAX_ANSWER_BYTES {
+        line.clear();
+    }
+    Ok(Some(line))
+}
+
+/// Makes seeds until the user retypes the asked group of one, then returns the
+/// identity of that seed.
+///
+/// # Errors
+/// [`CommandError::NoAnswer`] when the input ends before an answer,
+/// [`CommandError::Terminal`] when a stream fails, [`CommandError::Sdk`] when
+/// the seed or the device keys cannot be made.
+pub fn confirm_identity(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    notes: &mut impl Write,
+) -> Result<DeviceIdentity, CommandError> {
+    loop {
+        let mut pending = begin_identity()?;
+        show_seed(&mut pending, out, notes)?;
+        let group = pending.confirmation_group();
+        write!(
+            notes,
+            "Type group {} of the seed (the block numbered {} above) and press Enter: ",
+            group + 1,
+            group + 1
+        )?;
+        notes.flush()?;
+        let answer = read_answer(input)?.ok_or(CommandError::NoAnswer)?;
+        // Not UTF-8 is not an answer: the empty text is a wrong one.
+        let answer = std::str::from_utf8(&answer).unwrap_or_default();
+        match pending.confirm(answer)? {
+            Confirmation::Confirmed(identity) => {
+                writeln!(notes, "Confirmed.")?;
+                return Ok(*identity);
+            }
+            Confirmation::WrongAnswer => {
+                writeln!(
+                    notes,
+                    "That is not the group asked for. That seed is discarded; a new one follows.\n"
+                )?;
+            }
+        }
+    }
+}
+
+const _: () = assert!(SEED_GROUP_COUNT == 16 && SEED_GROUP_COUNT.is_multiple_of(GROUPS_PER_LINE));
+
+#[cfg(test)]
+mod tests;

@@ -57,7 +57,7 @@ flows:
     title: "Create an identity on a node that allows it"
     milestone: M1
     card: PS-022
-    test: pending
+    test: f01_create_identity
   - id: F02
     title: "A node refuses to create the identity; it is created on another node and then enters the first one"
     milestone: M2

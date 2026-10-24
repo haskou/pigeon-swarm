@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The two commands, over the `sdk`.
+//! The commands, over the `sdk`.
 
 use std::{fs, io::Write as _, path::Path, sync::Arc, time::Duration};
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Account, ContactCard, Libp2pConnector, Messenger, RegistrationId, error::SdkError,
+    Account, ContactCard, DeviceIdentity, Libp2pConnector, Messenger, PublishRequest,
+    RegistrationId, error::SdkError,
 };
 
 use crate::{
-    args::{ReceiveArgs, SendArgs},
+    args::{CreateIdentityArgs, ReceiveArgs, SendArgs},
+    hex,
     input::SeedAndMessage,
 };
 
@@ -36,6 +38,12 @@ pub enum CommandError {
     /// Standard output could not be written.
     #[error("cannot write the message to standard output: {0}")]
     Output(std::io::Error),
+    /// The terminal could not be read or written during `create-identity`.
+    #[error("cannot use the terminal: {0}")]
+    Terminal(#[from] std::io::Error),
+    /// Standard input ended before the user answered the seed question.
+    #[error("standard input ended before the seed group was typed")]
+    NoAnswer,
 }
 
 /// The messenger of this run.
@@ -115,4 +123,43 @@ pub async fn receive(args: &ReceiveArgs, input: &SeedAndMessage) -> Result<(), C
     std::io::stdout()
         .write_all(&plaintext)
         .map_err(CommandError::Output)
+}
+
+/// `create-identity`, second half: publish the records and the one-time
+/// prekeys of a confirmed identity on the node.
+///
+/// The private halves of the prekeys are dropped when the command ends: this
+/// CLI keeps no profile yet (PS-392), so the published one-time prekeys cannot
+/// be used to open a session. The account id is public and goes to standard
+/// output as one line.
+///
+/// # Errors
+/// [`CommandError`] for a node that cannot be reached, refuses a record or does
+/// not serve the records back.
+pub async fn publish_identity(
+    args: &CreateIdentityArgs,
+    identity: &DeviceIdentity,
+) -> Result<(), CommandError> {
+    let request = PublishRequest {
+        node_address: args.node.clone(),
+        networks: args.networks.clone(),
+        one_time_prekeys: args.one_time_prekeys,
+    };
+    let published = identity
+        .publish(&Libp2pConnector, &request, &SystemClock)
+        .await?;
+    let account_id = hex::encode(&published.account_id);
+    tracing::info!(
+        account_id = %account_id,
+        one_time_prekeys = published.one_time_prekeys_stored,
+        "identity published and read back"
+    );
+    if published.one_time_prekeys_rejected > 0 {
+        tracing::warn!(
+            rejected = published.one_time_prekeys_rejected,
+            "the node did not add some one-time prekeys"
+        );
+    }
+    println!("account-id {account_id}");
+    Ok(())
 }

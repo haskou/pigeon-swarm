@@ -8,8 +8,10 @@
 
 mod args;
 mod commands;
+mod create;
 #[cfg(test)]
 mod guide_tests;
+mod hex;
 mod input;
 mod logging;
 mod startup;
@@ -20,7 +22,7 @@ use clap::Parser as _;
 use pigeon_platform::Hardening;
 
 use crate::{
-    args::{Cli, Command},
+    args::{Cli, Command, CreateIdentityArgs},
     input::SeedAndMessage,
 };
 
@@ -58,15 +60,41 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
-    let input: SeedAndMessage = input::read_seed_and_message(std::io::stdin().lock())?;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(async {
-        match &cli.command {
-            Command::Send(args) => commands::send(args, &input).await,
-            Command::Receive(args) => commands::receive(args, &input).await,
+    match &cli.command {
+        Command::CreateIdentity(args) => create_identity(args),
+        Command::Send(args) => {
+            let input = read_input()?;
+            runtime()?.block_on(commands::send(args, &input))?;
+            Ok(())
         }
-    })?;
+        Command::Receive(args) => {
+            let input = read_input()?;
+            runtime()?.block_on(commands::receive(args, &input))?;
+            Ok(())
+        }
+    }
+}
+
+/// Standard input, split into the seed line and the rest.
+fn read_input() -> Result<SeedAndMessage, input::InputError> {
+    input::read_seed_and_message(std::io::stdin().lock())
+}
+
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+}
+
+/// `create-identity`: the user part runs on the terminal before any network
+/// exists; the seed is gone from this process once the identity is confirmed
+/// and published.
+fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let identity = create::confirm_identity(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout().lock(),
+        &mut std::io::stderr().lock(),
+    )?;
+    runtime()?.block_on(commands::publish_identity(args, &identity))?;
     Ok(())
 }

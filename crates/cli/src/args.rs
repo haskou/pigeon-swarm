@@ -4,6 +4,9 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
+use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
+
+use crate::hex;
 
 /// `pigeon-cli`: headless Pigeon Swarm client (skeleton).
 ///
@@ -32,6 +35,12 @@ pub enum Command {
     /// Register an inbox on `--node`, write the contact card, wait for one
     /// message and print it (or check it with `--expect-stdin`).
     Receive(ReceiveArgs),
+    /// Create a new identity: make a seed, show it once, ask for one group of it
+    /// back, then publish the identity records and one-time prekeys on `--node`.
+    ///
+    /// Takes nothing on standard input but the retyped group. The seed goes to
+    /// standard output once and is not kept: write it down.
+    CreateIdentity(CreateIdentityArgs),
 }
 
 /// Arguments of `send`.
@@ -66,4 +75,25 @@ pub struct ReceiveArgs {
     /// print the message itself.
     #[arg(long)]
     pub expect_stdin: bool,
+}
+
+/// Arguments of `create-identity`.
+#[derive(Debug, Args)]
+pub struct CreateIdentityArgs {
+    /// Node that takes the identity: a multiaddr ending in `/p2p/<peer-id>`.
+    #[arg(long)]
+    pub node: String,
+    /// A network the identity enters, as the hexadecimal of its id (1 to 255
+    /// bytes). Repeat the flag for several. The node takes a new identity only
+    /// if it lists a network that the node serves.
+    #[arg(long = "network", required = true, value_parser = network_id)]
+    pub networks: Vec<Vec<u8>>,
+    /// How many one-time prekeys to publish (one batch holds at most 100).
+    #[arg(long, default_value_t = MAX_ONE_TIME_PREKEYS_PER_PUBLISH)]
+    pub one_time_prekeys: usize,
+}
+
+/// Reads a network id given as hexadecimal.
+fn network_id(text: &str) -> Result<Vec<u8>, String> {
+    hex::decode(text).map_err(|error| error.to_string())
 }

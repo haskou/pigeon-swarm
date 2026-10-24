@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Tests of the terminal side of `create-identity`. A scripted user reads what
+//! the program wrote and answers like a person with the paper copy would.
+
+use std::{cell::RefCell, io::Read, rc::Rc};
+
+use super::*;
+
+/// A stream the test can read back while the program holds it.
+#[derive(Clone, Default)]
+struct Shared(Rc<RefCell<Vec<u8>>>);
+
+impl Write for Shared {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Shared {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.borrow().clone()).unwrap()
+    }
+}
+
+/// Answers each question with `answer(seed so far, group asked)`, `rounds`
+/// times, then reaches the end of input.
+struct ScriptedUser {
+    out: Shared,
+    notes: Shared,
+    answers_left: usize,
+    wrong_first: bool,
+    pending: Vec<u8>,
+    asked: usize,
+}
+
+impl ScriptedUser {
+    fn new(out: &Shared, notes: &Shared, answers: usize, wrong_first: bool) -> Self {
+        Self {
+            out: out.clone(),
+            notes: notes.clone(),
+            answers_left: answers,
+            wrong_first,
+            pending: Vec::new(),
+            asked: 0,
+        }
+    }
+
+    /// The group the program asked for last, read from the question it wrote,
+    /// and the seed block with that number from the last grid it wrote.
+    fn correct_answer(&self) -> String {
+        let notes = self.notes.text();
+        let question = notes.rsplit("Type group ").next().unwrap();
+        let number: usize = question.split_whitespace().next().unwrap().parse().unwrap();
+        let grid = self.out.text();
+        let words: Vec<&str> = grid.split_whitespace().collect();
+        let last_seed = &words[words.len() - 2 * SEED_GROUP_COUNT..];
+        let position = last_seed
+            .chunks(2)
+            .position(|pair| pair[0] == number.to_string())
+            .unwrap();
+        last_seed[position * 2 + 1].to_owned()
+    }
+}
+
+impl Read for ScriptedUser {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        unreachable!("the program reads through BufRead only")
+    }
+}
+
+impl BufRead for ScriptedUser {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        if self.pending.is_empty() && self.answers_left > 0 {
+            self.answers_left -= 1;
+            let answer = if self.wrong_first && self.asked == 0 {
+                "!!!!".to_owned()
+            } else {
+                self.correct_answer()
+            };
+            self.asked += 1;
+            self.pending = format!("{answer}\n").into_bytes();
+        }
+        Ok(&self.pending)
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.pending.drain(..amount);
+    }
+}
+
+fn seed_words(out: &Shared) -> Vec<String> {
+    out.text().split_whitespace().map(str::to_owned).collect()
+}
+
+#[test]
+fn the_seed_is_shown_as_sixteen_numbered_groups_of_four() {
+    let out = Shared::default();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 1, false);
+    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+
+    let words = seed_words(&out);
+    assert_eq!(words.len(), 2 * SEED_GROUP_COUNT);
+    for (index, pair) in words.chunks(2).enumerate() {
+        assert_eq!(pair[0], (index + 1).to_string());
+        assert_eq!(pair[1].len(), SEED_GROUP_LEN);
+        assert!(
+            pair[1]
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase())
+        );
+    }
+    assert_eq!(
+        out.text().lines().count(),
+        SEED_GROUP_COUNT / GROUPS_PER_LINE
+    );
+}
+
+#[test]
+fn nothing_but_the_seed_goes_to_the_output_stream() {
+    let out = Shared::default();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 1, false);
+    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+
+    assert!(!notes.text().contains(&seed_words(&out)[1..].concat()));
+    for line in out.text().lines() {
+        assert_eq!(line.split_whitespace().count(), 2 * GROUPS_PER_LINE);
+    }
+}
+
+#[test]
+fn a_wrong_answer_discards_the_seed_and_shows_a_new_one() {
+    let out = Shared::default();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 2, true);
+    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+
+    // Two grids were written, and they are two different seeds.
+    let words = seed_words(&out);
+    assert_eq!(words.len(), 2 * 2 * SEED_GROUP_COUNT);
+    let (first, second) = words.split_at(words.len() / 2);
+    assert_ne!(first, second);
+    assert!(notes.text().contains("a new one follows"));
+}
+
+#[test]
+fn the_end_of_input_before_an_answer_is_an_error() {
+    let out = Shared::default();
+    let notes = Shared::default();
+    let result = confirm_identity(&mut &b""[..], &mut out.clone(), &mut notes.clone());
+    assert!(matches!(result, Err(CommandError::NoAnswer)));
+}
+
+#[test]
+fn an_answer_line_loses_its_line_end() {
+    let answer = read_answer(&mut &b"abcd\r\n"[..]).unwrap().unwrap();
+    assert_eq!(answer.as_slice(), b"abcd");
+}
+
+#[test]
+fn a_last_line_without_a_newline_is_an_answer() {
+    let answer = read_answer(&mut &b"abcd"[..]).unwrap().unwrap();
+    assert_eq!(answer.as_slice(), b"abcd");
+}
+
+#[test]
+fn an_empty_input_has_no_answer() {
+    assert!(read_answer(&mut &b""[..]).unwrap().is_none());
+}
+
+#[test]
+fn a_line_over_the_limit_is_a_wrong_answer_and_is_read_to_its_end() {
+    let mut text = vec![b'a'; MAX_ANSWER_BYTES * 3];
+    text.extend_from_slice(b"\nnext\n");
+    let mut input = &text[..];
+    let first = read_answer(&mut input).unwrap().unwrap();
+    assert!(first.is_empty());
+    let second = read_answer(&mut input).unwrap().unwrap();
+    assert_eq!(second.as_slice(), b"next");
+}
+
+#[test]
+fn a_line_of_exactly_the_limit_is_kept() {
+    let mut text = vec![b'a'; MAX_ANSWER_BYTES];
+    text.push(b'\n');
+    let answer = read_answer(&mut &text[..]).unwrap().unwrap();
+    assert_eq!(answer.len(), MAX_ANSWER_BYTES);
+}

@@ -153,9 +153,14 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
     // Guards the derivation itself: an empty list would make every check pass.
     let sections = expected_sections();
     let headings: Vec<&str> = sections.iter().map(|s| s.heading.as_str()).collect();
-    assert_eq!(headings, [GLOBAL_HEADING, "send", "receive"]);
+    assert_eq!(
+        headings,
+        [GLOBAL_HEADING, "send", "receive", "create-identity"]
+    );
     let receive = &sections[2].flags;
     assert!(receive.contains("--expect-stdin"), "{receive:?}");
+    let create = &sections[3].flags;
+    assert!(create.contains("--network"), "{create:?}");
     assert!(sections[0].flags.contains("--version"));
 }
 

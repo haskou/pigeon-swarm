@@ -5,8 +5,8 @@
 //! The seed stays in its zeroizing box; the identity private key is derived
 //! again for each use and dropped right after (ADR 0001 section 2.7 rule 3), so
 //! no key outlives the call that needs it. The seed creation flow belongs to
-//! `pigeon-crypto` and is not here yet: an account is opened from a seed the
-//! caller already holds.
+//! `pigeon-crypto` (`creation`); an account is opened from a seed the caller
+//! already holds, or from the one that flow just confirmed.
 //!
 //! The `registration_id` is created once per device and kept with the device
 //! state (spec §3.2, `pigeon_store::device_state::DeviceState`). `core` has no
@@ -15,7 +15,7 @@
 
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, error::CryptoError, identity::IdentityPrivateKey,
-    registration_id::RegistrationId, seed::Seed,
+    identity_pq::IdentityPqKey, registration_id::RegistrationId, seed::Seed,
 };
 
 use crate::error::CoreError;
@@ -43,6 +43,19 @@ impl Account {
         registration_id: RegistrationId,
     ) -> Result<Self, CoreError> {
         let seed = Seed::from_provisioning(seed_bytes).map_err(CoreError::InvalidSeed)?;
+        Self::from_confirmed_seed(seed, registration_id)
+    }
+
+    /// Opens the account of a seed the creation flow just confirmed
+    /// (`pigeon_crypto::creation::PendingSeed::confirm`) as its first device.
+    /// The seed moves in; it is not copied.
+    ///
+    /// # Errors
+    /// [`CoreError::Crypto`] if the first device id is refused, which it is not.
+    pub fn from_confirmed_seed(
+        seed: Seed,
+        registration_id: RegistrationId,
+    ) -> Result<Self, CoreError> {
         let device_id = DeviceId::new(FIRST_DEVICE_ID)?;
         Ok(Self {
             seed,
@@ -70,6 +83,15 @@ impl Account {
     /// [`CryptoError::Internal`] if the derivation fails.
     pub fn identity(&self) -> Result<IdentityPrivateKey, CryptoError> {
         self.seed.identity()
+    }
+
+    /// Derives the post-quantum identity key, which co-signs every identity
+    /// record (ADR 0012 section 2.8); the caller drops it after use.
+    ///
+    /// # Errors
+    /// [`CryptoError::Internal`] if the derivation fails.
+    pub fn identity_pq(&self) -> Result<IdentityPqKey, CryptoError> {
+        self.seed.identity_pq()
     }
 
     /// The public id of the account.

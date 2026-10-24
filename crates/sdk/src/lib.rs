@@ -10,25 +10,46 @@
 //!   its `DeviceState` keeps (spec §3.2);
 //! - `mailbox_auth`: the one device authentication key that registers and reads
 //!   every mailbox (spec §3.2);
-//! - [`port`]: the two traits the messenger needs from a node connection;
+//! - [`port`]: the traits the use cases need from a node connection (mailbox
+//!   and directory);
+//! - `transport`: one authenticated `libp2p` connection, shared by the adapters;
 //! - [`libp2p_node`]: the adapter that speaks `/pigeon/mailbox/0` over libp2p;
-//! - [`mailbox_codec`]: the request-response framing used by that adapter.
+//! - [`mailbox_codec`]: the request-response framing used by that adapter;
+//! - [`directory_node`] and [`directory_codec`]: the same for
+//!   `/pigeon/directory/0` (ADR 0014), on the wire types of `pigeon-net`;
+//! - [`directory`]: typed calls of that protocol;
+//! - [`identity`]: create an identity, show its seed once, publish its records
+//!   and prekeys (flow F01).
 //!
 //! Module graph, without cycles: [`error`] ← [`port`] ← [`messenger`];
-//! [`mailbox_codec`] ← [`libp2p_node`] (which implements [`port`]).
+//! [`mailbox_codec`] ← [`libp2p_node`] and [`directory_codec`] ←
+//! [`directory_node`] (which implement [`port`]) ← `transport`;
+//! [`port`] ← [`directory`] ← [`identity`].
 
 #![deny(missing_docs)]
 
 pub mod device;
+pub mod directory;
+pub mod directory_codec;
+pub mod directory_node;
 pub mod error;
+pub mod identity;
 pub mod libp2p_node;
 pub(crate) mod mailbox_auth;
 pub mod mailbox_codec;
 pub mod messenger;
 pub mod port;
+#[cfg(test)]
+mod scripted;
+pub(crate) mod transport;
 
+pub use identity::{
+    Confirmation, DeviceIdentity, PendingIdentity, PublishRequest, Published, begin_identity,
+};
 pub use libp2p_node::Libp2pConnector;
 pub use messenger::{Messenger, Receiver};
 pub use pigeon_core::{account::Account, contact::ContactCard};
+pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
 pub use pigeon_crypto::registration_id::RegistrationId;
+pub use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 pub use pigeon_store::device_state::DeviceState;

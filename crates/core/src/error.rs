@@ -2,7 +2,7 @@
 //! The error of the domain layer. No variant carries a key, a seed or a
 //! plaintext (handbook security rules).
 
-use pigeon_crypto::error::{CryptoError, SeedError};
+use pigeon_crypto::error::{CryptoError, DirectoryError, RecordError, SeedError};
 
 use crate::{contact::ContactError, envelope::EnvelopeError, padding::PaddingError};
 
@@ -24,6 +24,12 @@ pub enum CoreError {
     /// The contact card is not valid.
     #[error(transparent)]
     Contact(#[from] ContactError),
+    /// An identity record (`IdentityDoc`, `DeviceList`) could not be built.
+    #[error(transparent)]
+    Record(#[from] RecordError),
+    /// A device bundle or a prekey batch could not be built.
+    #[error(transparent)]
+    Directory(#[from] DirectoryError),
     /// A first message arrived but the prekeys were already used by a session.
     #[error("no unused prekeys are left to accept a new session")]
     NoPrekeysLeft,

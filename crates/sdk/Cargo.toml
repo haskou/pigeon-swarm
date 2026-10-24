@@ -23,6 +23,7 @@ workspace = true
 libp2p = { workspace = true }
 pigeon-core = { workspace = true }
 pigeon-crypto = { workspace = true }
+pigeon-net = { workspace = true }
 pigeon-proto = { workspace = true }
 pigeon-store = { workspace = true }
 rand = { workspace = true }

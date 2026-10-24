@@ -9,6 +9,7 @@
 //! - [`account`]: the identity of a device, derived from the recovery seed;
 //! - [`contact`]: the public card a device hands out so others can write to it;
 //! - [`envelope`]: what travels inside a mailbox blob next to the ciphertext;
+//! - [`registration`]: the records and prekeys a new device publishes (F01);
 //! - [`padding`]: the padded plaintext sizes behind the blob buckets of spec section 4.5;
 //! - [`outbound`] and [`inbox`]: the sending and the receiving state machines.
 //!
@@ -24,3 +25,4 @@ pub mod error;
 pub mod inbox;
 pub mod outbound;
 pub mod padding;
+pub mod registration;

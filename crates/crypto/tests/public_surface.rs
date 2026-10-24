@@ -74,6 +74,7 @@ use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
+    first_message_one_time_prekey_id,
 };
 use zeroize::Zeroizing;
 
@@ -113,6 +114,8 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn(&mut PrivatePrekeys, PrivateOneTimePrekeys) = PrivatePrekeys::add_one_time_prekeys;
     // PS-420: the held one-time ids are public and can be listed.
     let _: fn(&PrivatePrekeys) -> Vec<u32> = PrivatePrekeys::one_time_prekey_ids;
+    // PS-444: a spent one-time prekey is dropped from the held set.
+    let _: fn(&mut PrivatePrekeys, u32) -> bool = PrivatePrekeys::remove_one_time_prekey;
     // session.rs
     let _: fn(
         &IdentityPrivateKey,
@@ -131,6 +134,8 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn(&mut Session, &[u8]) -> Result<Vec<u8>, CryptoError> = Session::encrypt;
     // The plaintext comes back in a zeroizing buffer (ADR 0001 rule 5).
     let _: fn(&mut Session, &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> = Session::decrypt;
+    // PS-444: the one-time prekey id a first message names, read without decrypting.
+    let _: fn(&[u8]) -> Result<Option<u32>, CryptoError> = first_message_one_time_prekey_id;
     // device_auth.rs
     let _: fn() -> Result<DeviceAuthKey, CryptoError> = DeviceAuthKey::generate;
     let _: fn(&DeviceAuthKey) -> Result<DeviceAuthPublicKey, CryptoError> =

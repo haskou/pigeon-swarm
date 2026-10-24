@@ -296,6 +296,37 @@ impl Session {
     }
 }
 
+/// The one-time prekey id a first message names, read without decrypting.
+///
+/// A first message is the framed ciphertext [`Session::encrypt`] hands out
+/// while the key agreement is still pending. The receive flow reads the id
+/// before opening it, then drops the spent prekey with
+/// [`PrivatePrekeys::remove_one_time_prekey`]: libsignal does not report which
+/// one it used. `None` means the sender used no one-time prekey (ADR 0014
+/// section 2.6, "Without a one-time prekey").
+///
+/// Nothing is decrypted and no key is touched: the bytes go through the same
+/// `framing::unframe` as [`Session::decrypt`], which hands them to libsignal's
+/// own `PreKeySignalMessage` parser, and only the id field is read. The id is
+/// whatever the sender wrote; it is not known to name a prekey this device
+/// holds until it is looked up.
+///
+/// # Errors
+///
+/// [`CryptoError::MessageTooLarge`] past [`MAX_CIPHERTEXT_BYTES`], checked
+/// before anything is parsed; [`CryptoError::MalformedMessage`] if the bytes do
+/// not parse, or parse as a ratchet message, which starts no session and so
+/// names no prekey.
+pub fn first_message_one_time_prekey_id(ciphertext: &[u8]) -> Result<Option<u32>, CryptoError> {
+    if ciphertext.len() > MAX_CIPHERTEXT_BYTES {
+        return Err(CryptoError::MessageTooLarge);
+    }
+    match framing::unframe(ciphertext)? {
+        CiphertextMessage::PreKeySignalMessage(message) => Ok(message.pre_key_id().map(u32::from)),
+        _ => Err(CryptoError::MalformedMessage),
+    }
+}
+
 /// Runs libsignal's decrypt and wraps the plaintext in `Zeroizing` in the same
 /// expression (ADR 0001 section 2.7 rule 5).
 ///

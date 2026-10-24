@@ -406,6 +406,7 @@ fn prekey_batch::generate_one_time_prekeys(count:usize,is_used:&dyn Fn(u32)->boo
 fn prekey_batch::sign_prekey_batch(device_key:&DeviceAuthKey,node_peer_id:&[u8],content:PrekeyBatchContent<'_>)->Result<PrekeyBatch,DirectoryError>
 fn prekeys::PrivatePrekeys::add_one_time_prekeys(&mut self,one_time:PrivateOneTimePrekeys)
 fn prekeys::PrivatePrekeys::one_time_prekey_ids(&self)->Vec<u32>
+fn prekeys::PrivatePrekeys::remove_one_time_prekey(&mut self,id:u32)->bool
 fn prekeys::PublicBundle::device_id(&self)->DeviceId
 fn prekeys::PublicBundle::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn prekeys::PublicBundle::has_one_time_prekey(&self)->bool
@@ -425,6 +426,7 @@ fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
 fn session::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::initiate_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote_account:&AccountId,remote:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+fn session::first_message_one_time_prekey_id(ciphertext:&[u8])->Result<Option<u32>,CryptoError>
 impl Default for kdf::UnlockBudget
 impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey

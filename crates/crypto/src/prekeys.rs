@@ -318,6 +318,22 @@ impl PrivatePrekeys {
         self.one_time.extend(one_time.0);
     }
 
+    /// Drops the private half of the one-time prekey `id` and returns whether
+    /// one was held.
+    ///
+    /// A one-time prekey starts one session, so the receive flow calls this
+    /// once a first message that named `id` was opened (read the id first with
+    /// [`crate::session::first_message_one_time_prekey_id`]), then seals the
+    /// set again with `PrivatePrekeys::seal` and stores the new record. The
+    /// removed secret is dropped here and wiped (`OneTimePrekeySecret` zeroizes
+    /// on drop); the other prekeys keep their order. `false` means `id` was not
+    /// held, which a caller can tell from a replayed first message.
+    pub fn remove_one_time_prekey(&mut self, id: u32) -> bool {
+        let held = self.one_time.len();
+        self.one_time.retain(|secret| u32::from(secret.id()) != id);
+        self.one_time.len() != held
+    }
+
     /// The ids of the one-time prekeys whose private halves are held, in the
     /// order they were added. Ids are public (each is in a published batch),
     /// so a caller can use them to avoid drawing an id twice.
@@ -336,6 +352,8 @@ impl PrivatePrekeys {
 /// [`PrivatePrekeys`] and accepted; no `Debug`, `Clone` or `Serialize`.
 pub struct PrivateOneTimePrekeys(pub(crate) Vec<OneTimePrekeySecret>);
 
+#[cfg(test)]
+mod removal_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

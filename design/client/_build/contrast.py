@@ -17,10 +17,10 @@ def luminance(hex_color: str) -> float:
 
 
 def ratio(a: str, b: str) -> float:
-    la, lb = luminance(a), luminance(b)
-    if la < lb:
-        la, lb = lb, la
-    return (la + 0.05) / (lb + 0.05)
+    luminance_a, luminance_b = luminance(a), luminance(b)
+    if luminance_a < luminance_b:
+        luminance_a, luminance_b = luminance_b, luminance_a
+    return (luminance_a + 0.05) / (luminance_b + 0.05)
 
 
 def check_all():

@@ -65,7 +65,6 @@ BINARY_NAMES = (".DS_Store",)
 # Relative path -> why it may contain Spanish.
 ALLOWED_FILES = {
     "internal/translation-check-v1-design.md": "side-by-side check of the PS-089 translation; quotes the Spanish original",
-    "design/client/_build/contrast.py": "the luminance variables `la` and `lb` spell the Spanish article `la`; renaming them is outside PS-204's paths",
 }
 
 

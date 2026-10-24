@@ -359,9 +359,6 @@ class RootDocumentsAndDesignCase(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("scope entry not found: design", out)
 
-    def test_contrast_helper_allow_entry_is_listed_with_a_reason(self):
-        self.assertIn("design/client/_build/contrast.py", check_language.ALLOWED_FILES)
-
 
 if __name__ == "__main__":
     unittest.main()

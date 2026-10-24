@@ -66,6 +66,8 @@ case "$1" in
       prev=$arg
     done
     : >"$state/containers/$name"
+    # FAKE_RUN_HOOK: a command run while the run container "executes" (edits the helper).
+    case "$name" in *-run) if [ -n "${FAKE_RUN_HOOK:-}" ]; then eval "$FAKE_RUN_HOOK"; fi ;; esac
     code=0
     # nth_exit <list> <default> <counter>: the next entry of a space-separated list.
     nth_exit() {
@@ -108,6 +110,8 @@ echo 'diff' >"$work/mutant.diff"
 # mutate.sh sources disk-guard.sh from its own directory; planted copies live in $work.
 cp "$here/disk-guard.sh" "$work/disk-guard.sh"
 cp "$here/mutate-reset.sh" "$work/mutate-reset.sh"
+cp "$here/mutate-compare.sh" "$work/mutate-compare.sh"
+mkdir "$work/tmp" # TMPDIR of the helper runs: the self-copy directory must not outlive a run
 
 readonly GIB=1048576 # KiB per GiB
 
@@ -128,7 +132,7 @@ run_helper() {
   while [ "$1" != "--" ]; do envs+=("$1"); shift; done
   shift
   code=0
-  env FAKE_STATE="$st" MUTATE_DOCKER="$work/fake-docker" MUTATE_IMAGE=pigeon-dev:test \
+  env FAKE_STATE="$st" MUTATE_DOCKER="$work/fake-docker" MUTATE_IMAGE=pigeon-dev:test TMPDIR="$work/tmp" \
     ${envs[@]+"${envs[@]}"} bash "$script" "$@" >"$work/out" 2>"$work/err" || code=$?
   err_text=$(cat "$work/err")
 }
@@ -144,6 +148,7 @@ expect_clean() { # no volume of the helper and no container is left
     [ "$(basename "$f")" = pigeon-target-src ] || left="$left $(basename "$f")"
   done
   [ -z "$left" ] || fail "volumes left behind: $left"
+  [ -z "$(ls "$work/tmp")" ] || fail "self-copy directory left behind: $(ls "$work/tmp")"
   [ -z "$(ls "$state/containers")" ] || fail "containers left behind: $(ls "$state/containers")"
 }
 expect_err() { grep -qF -- "$1" <<<"$err_text" || fail "stderr lacks '$1'"; }
@@ -160,6 +165,8 @@ assert_helper() {
   expect_code 0 && expect_clean || return 1
   expect_log ":/orig:ro" && expect_log "pigeon-target-src:/a:ro" || return 1
   expect_log "pigeon-t-src:/w" && expect_log "pigeon-t-target:/target" || return 1
+  # The patch container sees the comparison script; the check never reads the live repo.
+  expect_log "mutate-compare.sh:/mutate/compare.sh:ro" || return 1
   expect_log "CARGO_TARGET_DIR=/target" && expect_log "pigeon-dev:test cargo test" || return 1
   expect_err "command exit=0" || return 1
   expect_log "--entrypoint df" && expect_log "--entrypoint du" || return 1
@@ -299,6 +306,51 @@ assert_helper() {
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
   [ "$sequence" = "df du copy patch run reset patch " ] || fail "container order was '$sequence'" || return 1
 
+  label=editing-the-helper-during-a-run-is-safe
+  # The original script and its siblings are rewritten while the command runs;
+  # the run keeps going from its private copy.
+  mkdir -p "$work/live"
+  cp "$script" "$work/live/mutate.sh"
+  cp "$work/disk-guard.sh" "$work/mutate-reset.sh" "$work/mutate-compare.sh" "$work/live/"
+  st=$(new_state selfcopy); state=$st
+  run_helper "$work/live/mutate.sh" "$st" FAKE_RUN_EXIT=7 \
+    "FAKE_RUN_HOOK=: >$work/live/mutate.sh; echo broken >$work/live/mutate-reset.sh; echo broken >$work/live/disk-guard.sh" \
+    -- --prefix t --volume pigeon-target-src --patch "$work/mutant.py" --patch "$work/mutant.diff" -- cargo test || return 1
+  expect_code 0 && expect_clean && expect_err "command exit=7" && expect_err "all 2 mutants killed" || return 1
+  expect_no_log "$work/live/mutate-reset.sh" && expect_no_log "$work/live/mutate-compare.sh" || return 1
+
+  label=foreign-self-copy-directory-is-refused-and-kept
+  # A stale MUTATE_SELF_DIR that merely has the right name must not be trusted or removed.
+  st=$(new_state selfforeign); state=$st
+  mkdir -p "$work/tmp/mutate-self.foreign"; echo precious >"$work/tmp/mutate-self.foreign/keep"
+  run_helper "$script" "$st" MUTATE_SELF_DIR="$work/tmp/mutate-self.foreign" MUTATE_REPO_ROOT="$work" -- --prefix t -- true || return 1
+  expect_code 2 && expect_err "was not made by this run" || return 1
+  [ -e "$work/tmp/mutate-self.foreign/keep" ] || fail "a directory that was not ours was removed" || return 1
+  echo "$$" >"$work/tmp/mutate-self.foreign/owner"
+  run_helper "$script" "$st" MUTATE_SELF_DIR="$work/tmp/mutate-self.foreign" MUTATE_REPO_ROOT="$work" -- --prefix t -- true || return 1
+  expect_code 2 && [ -e "$work/tmp/mutate-self.foreign/keep" ] || fail "a directory with another process id was trusted" || return 1
+  rm -rf "$work/tmp/mutate-self.foreign"
+
+  label=failing-exec-removes-the-self-copy-directory
+  # Only mktemp, cp, dirname and rm are on PATH, so the first stage cannot start bash.
+  rm -rf "$work/nobash"; mkdir "$work/nobash"
+  for tool in mktemp cp dirname rm; do ln -s "$(command -v "$tool")" "$work/nobash/$tool"; done
+  st=$(new_state noexec); state=$st
+  code=0
+  env PATH="$work/nobash" TMPDIR="$work/tmp" "$(command -v bash)" "$script" --prefix t -- true >"$work/out" 2>"$work/err" || code=$?
+  err_text=$(cat "$work/err")
+  expect_code 71 && expect_err "could not start the copy" || return 1
+  [ -z "$(ls "$work/tmp")" ] || fail "a failed exec left the self-copy directory: $(ls "$work/tmp")" || return 1
+
+  label=self-copy-directory-removed-on-every-exit
+  st=$(new_state selfcopy2); state=$st
+  run_helper "$script" "$st" -- --prefix t --dry-run -- true || return 1
+  expect_code 0 && expect_clean || return 1
+  run_helper "$script" "$st" -- --volume pigeon-target-src -- true || return 1
+  expect_code 2 && [ -z "$(ls "$work/tmp")" ] || fail "usage error left the self-copy directory" || return 1
+  run_helper "$script" "$st" -- --help || return 1
+  expect_code 0 && [ -z "$(ls "$work/tmp")" ] || fail "--help left the self-copy directory" || return 1
+
   label=dry-run-with-several-patches
   st=$(new_state drymany); state=$st
   run_helper "$script" "$st" -- --prefix t --dry-run --patch "$work/mutant.py" --patch "$work/mutant.diff" -- cargo test || return 1
@@ -394,6 +446,148 @@ plant_reset restored-files-not-touched '<"$scratch/touch"' '</dev/null'
 # shellcheck disable=SC2016 # the needles are literal source text of mutate-reset.sh
 plant_reset stray-directories-kept '<"$scratch/dst-dirs"' '</dev/null'
 
+# --- the patch check (mutate-compare.sh), on temporary directories -----------------
+# assert_compare <script>: sources a copy of mutate-compare.sh in sh, takes the
+# snapshot of a small tree, runs a mutant on it and then mutate_report_changes.
+# Every file carries an OLD modification time, as after cp -a, so a time-based
+# check sees nothing: only a comparison with the tree as it was can pass. A
+# sibling tree "orig" stands for the live repo, which may move at any moment.
+compare_case() { # compare_case <script> <expected exit> <expected text in stderr> <live before snapshot> <live after snapshot> <mutant>
+  local script=$1 want=$2 text=$3 live_before=$4 live_after=$5 mutant=$6
+  rm -rf "$cmp_root/orig" "$cmp_root/copy" "$cmp_root/snapshot"
+  cp -a "$cmp_root/base" "$cmp_root/orig"
+  cp -a "$cmp_root/base" "$cmp_root/copy"
+  (cd "$cmp_root/orig" && eval "$live_before") || { fail "the live-repo setup failed: $live_before" || return 1; }
+  code=0
+  # The caller's variables (the patch script has kind and file) survive both calls.
+  sh -c 'kind=py file=x; . "$1"; mutate_snapshot "$2" "$3" && [ "$kind$file" = pyx ]' sh "$script" "$cmp_root/copy" "$cmp_root/snapshot" \
+    >"$work/out" 2>"$work/err" || code=$?
+  err_text=$(cat "$work/err")
+  expect_code 0 || return 1
+  (cd "$cmp_root/orig" && eval "$live_after") || { fail "the live-repo move failed: $live_after" || return 1; }
+  (cd "$cmp_root/copy" && eval "$mutant") || { fail "the mutant setup failed: $mutant" || return 1; }
+  code=0
+  sh -c 'kind=py file=x; . "$1"; mutate_report_changes "$2" "$3" || { rc=$?; [ "$kind$file" = pyx ] && exit "$rc"; exit 9; }; [ "$kind$file" = pyx ]' sh "$script" "$cmp_root/copy" "$cmp_root/snapshot" \
+    >"$work/out" 2>"$work/err" || code=$?
+  err_text=$(cat "$work/err")
+  expect_code "$want" || return 1
+  expect_err "$text" || return 1
+}
+
+assert_compare() {
+  local script=$1 base
+  cmp_root=$(mktemp -d "$work/compare.XXXXXX")
+  base=$cmp_root/base
+  mkdir -p "$base/src/deep" "$base/empty-dir" "$base/.git"
+  echo one >"$base/src/edit.rs"; echo two >"$base/src/delete.rs"
+  echo three >"$base/src/rename-me.rs"; echo four >"$base/src/deep/keep.rs"
+  echo same >"$base/src/same-content.rs"; echo head >"$base/.git/HEAD"
+  echo board >"$base/board.json"
+  ln -s edit.rs "$base/src/link"; ln -s edit.rs "$base/src/link-to-file"
+  find "$base" -exec touch -h -t 201001010000 {} +
+  local none=':' no_op="the patch changed no file"
+
+  # The live repo moves: the board file differs from the copy before the patch,
+  # or changes between the snapshot and the report. Neither is the patch's doing.
+  label=compare-live-repo-moved-before-is-a-no-op
+  compare_case "$script" 1 "$no_op" 'echo moved >board.json' "$none" ':' || return 1
+  label=compare-live-repo-moving-during-a-no-op-patch
+  compare_case "$script" 1 "$no_op" "$none" 'echo moved >board.json; rm src/delete.rs' ':' || return 1
+  label=compare-live-repo-moving-during-a-rename-only-patch
+  compare_case "$script" 0 "mutated ./src/renamed.rs" "$none" 'echo moved >board.json; echo new >new-live.json' 'mv src/rename-me.rs src/renamed.rs' || return 1
+  if grep -qF "board.json" <<<"$err_text" || grep -qF "new-live.json" <<<"$err_text"; then fail "the live repo's move was blamed on the patch" || return 1; fi
+  label=compare-patch-edits-a-file-the-live-repo-also-moved
+  compare_case "$script" 0 "mutated ./board.json" 'echo moved >board.json' "$none" 'echo patched >board.json' || return 1
+
+  label=compare-no-op
+  compare_case "$script" 1 "$no_op" "$none" "$none" ':' || return 1
+  label=compare-rename-only
+  compare_case "$script" 0 "mutated ./src/renamed.rs" "$none" "$none" 'mv src/rename-me.rs src/renamed.rs' || return 1
+  expect_err "mutated ./src/rename-me.rs" || return 1
+  label=compare-directory-rename-only
+  compare_case "$script" 0 "mutated ./src/deeper/keep.rs" "$none" "$none" 'mv src/deep src/deeper' || return 1
+  label=compare-delete-only
+  compare_case "$script" 0 "mutated ./src/delete.rs" "$none" "$none" 'rm src/delete.rs' || return 1
+  label=compare-delete-symlink-only
+  compare_case "$script" 0 "mutated ./src/link" "$none" "$none" 'rm src/link' || return 1
+  label=compare-symlink-replaced-by-identical-file
+  compare_case "$script" 0 "mutated ./src/link-to-file" "$none" "$none" 'rm src/link-to-file; cp ../orig/src/edit.rs src/link-to-file' || return 1
+  label=compare-file-replaced-by-symlink-to-identical-file
+  compare_case "$script" 0 "mutated ./src/same-content.rs" "$none" "$none" 'rm src/same-content.rs; echo same >src/target.tmp; touch -t 201001010000 src/target.tmp; ln -s target.tmp src/same-content.rs' || return 1
+  label=compare-symlink-target-changed
+  compare_case "$script" 0 "mutated ./src/link" "$none" "$none" 'rm src/link; ln -s elsewhere src/link' || return 1
+  label=compare-edit-with-the-old-modification-time
+  compare_case "$script" 0 "mutated ./src/edit.rs" "$none" "$none" 'echo ONE >src/edit.rs; touch -t 201001010000 src/edit.rs' || return 1
+  label=compare-created-file-with-an-old-modification-time
+  compare_case "$script" 0 "mutated ./src/created.rs" "$none" "$none" 'echo x >src/created.rs; touch -t 200501010000 src/created.rs' || return 1
+  label=compare-created-directory
+  compare_case "$script" 0 "mutated ./new-dir" "$none" "$none" 'mkdir new-dir' || return 1
+  label=compare-deleted-directory
+  compare_case "$script" 0 "mutated ./empty-dir" "$none" "$none" 'rmdir empty-dir' || return 1
+  label=compare-git-directory-is-ignored
+  compare_case "$script" 1 "$no_op" "$none" "$none" 'echo moved >.git/HEAD; touch .git/new-ref' || return 1
+  label=compare-touch-only-is-not-a-change
+  compare_case "$script" 1 "$no_op" "$none" "$none" 'touch src/edit.rs' || return 1
+
+  label=compare-missing-tree
+  code=0
+  sh -c '. "$1"; mutate_snapshot "$2" "$3"' sh "$script" "$cmp_root/nowhere" "$cmp_root/snapshot" \
+    >"$work/out" 2>"$work/err" || code=$?
+  err_text=$(cat "$work/err")
+  expect_code 2 && expect_err "not a directory" || return 1
+  label=compare-unreadable-file-stops-the-snapshot
+  if [ "$(id -u)" != 0 ]; then
+    mkdir -p "$cmp_root/locked"
+    echo secret >"$cmp_root/locked/hidden"; chmod 000 "$cmp_root/locked/hidden"
+    code=0
+    sh -c '. "$1"; mutate_snapshot "$2" "$3"' sh "$script" "$cmp_root/locked" "$cmp_root/snapshot" \
+      >"$work/out" 2>"$work/err" || code=$?
+    chmod 600 "$cmp_root/locked/hidden"
+    expect_code 2 || return 1
+  fi
+}
+
+# plant_compare <name> <exact text in mutate-compare.sh> <replacement>
+plant_compare() {
+  local name=$1 needle=$2 replacement=$3 text planted
+  text=$(cat "$here/mutate-compare.sh")
+  planted=${text/"$needle"/"$replacement"}
+  if [ "$planted" = "$text" ]; then
+    echo "selftest: planted compare bug '$name' did not change the script (marker moved?)"; exit 1
+  fi
+  printf '%s\n' "$planted" >"$work/planted-compare-$name.sh"
+  if out=$(assert_compare "$work/planted-compare-$name.sh" 2>&1); then
+    echo "selftest: planted compare bug '$name' NOT caught (assertions are vacuous)"; exit 1
+  fi
+  echo "ok: planted bug caught: compare-$name ($(head -1 <<<"$out" | cut -c1-70))"
+}
+
+if ! out=$(assert_compare "$here/mutate-compare.sh" 2>&1); then
+  echo "selftest: the real compare script FAILED"; echo "$out"; exit 1
+fi
+echo "ok: mutate-compare.sh accepts rename-only, delete-only, symlink-kind and old-mtime mutants and refuses a no-op"
+# The old check: files newer than a marker. The orig directory stands in for the marker.
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-compare.sh
+plant_compare falls-back-to-find-newer 'LC_ALL=C sort -u "$3/listed" >"$3/changed"' 'find "$1" -newer "$2" -type f -not -path "$1/.git/*" >"$3/changed"'
+# The earlier design: after the patch, snapshot the live repo (the sibling "orig" here).
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-compare.sh
+plant_compare compares-against-the-live-repo 'mutate_snapshot "$1" "$3/after"' 'mutate_snapshot "$(dirname "$1")/orig" "$3/after"'
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-compare.sh
+plant_compare content-not-compared 'f \\1 \\2/' 'f 0 0/'
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-compare.sh
+plant_compare directories-not-recorded "sed \"s/\\\$/\${snap_tab}d/\" \"\$snap_out.dirs\" >>\"\$snap_out.parts\"" ':'
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-compare.sh
+plant_compare link-target-not-compared "printf '%s\\tl %s\\n' \"\$snap_link\" \"\$snap_target\"" "printf '%s\\tl\\n' \"\$snap_link\""
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-compare.sh
+plant_compare git-directory-compared 'find . -path ./.git -prune -o -type f -exec' 'find . -type f -exec'
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-compare.sh
+plant_compare caller-variable-clobbered 'report_status=0' 'kind=x; report_status=0'
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-compare.sh
+plant_compare unreadable-file-ignored '>"$snap_out.files" || return 2' '>"$snap_out.files" || true'
+# shellcheck disable=SC2016 # the needles are literal source text of mutate-compare.sh
+plant_compare no-op-accepted 'echo "mutate: the patch changed no file" >&2
+    return 1' 'return 0'
+
 # plant <name> <exact text in mutate.sh> <replacement>
 plant() {
   local name=$1 needle=$2 replacement=$3 text planted
@@ -421,6 +615,14 @@ plant failed-patch-ignored 'die "$EX_PATCH" "a patch did not apply or changed no
 # shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
 plant source-not-read-only '-v "$root":/orig:ro' '-v "$root":/orig'
 # shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant patch-container-without-the-comparison '-v "$here/mutate-compare.sh":/mutate/compare.sh:ro' '-v "$here/mutate-compare.sh":/mutate/other.sh:ro'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant self-copy-runs-the-original 'exec bash "$self_dir/mutate.sh" "$@"' 'exec bash "$here/mutate.sh" "$@"'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant foreign-self-copy-trusted '[ "$owner_pid" != "$$" ]' 'false'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant failing-exec-leaks-the-self-copy "{ rm -rf \"\$self_dir\"; echo \"mutate: could not start" "{ echo \"mutate: could not start"
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
 plant clone-source-not-read-only '-v "$source_volume":/a:ro' '-v "$source_volume":/a'
 # shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
 plant disk-check-skipped 'check_free_disk
@@ -441,4 +643,4 @@ plant copy-not-restored-between-patches '    restore_workspace
 plant surviving-mutants-pass 'exit "$EX_SURVIVOR"' 'exit 0'
 # shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
 plant measuring-containers-not-registered 'started_containers+=("$container_prefix-df" "$container_prefix-du")' ':'
-echo "mutate selftest: PASS (fourteen planted bugs in mutate.sh and four in mutate-reset.sh caught)"
+echo "mutate selftest: PASS (eighteen planted bugs in mutate.sh, four in mutate-reset.sh and nine in mutate-compare.sh caught)"

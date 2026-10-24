@@ -13,7 +13,9 @@
 #      apps/, spikes/, e2e/, site/ and .git come along) into the first, and clones
 #      the named target volume (mounted read-only) into the second;
 #   3. applies one --patch to the copy (a .py file is run with python3 in the
-#      copy; any other file is a unified diff applied with patch -p1);
+#      copy; any other file is a unified diff applied with patch -p1) and refuses
+#      a patch after which the copy equals its snapshot from just before the patch
+#      (content, presence and type of every entry; tools/dev/mutate-compare.sh);
 #   4. runs the command with the copy at /w and the clone at /target
 #      (CARGO_TARGET_DIR=/target), like ./dev does;
 #   5. prints the command's exit code on stderr; with several --patch files it
@@ -32,6 +34,9 @@
 # (missing or taken volume, copy failed, not enough free Docker disk); 72
 # cleanup left a resource behind (named on stderr).
 #
+# The script runs from a private copy of itself and of its siblings (see
+# "Self-copy" below), so editing the files in tools/dev during a run is safe.
+#
 # Test hooks (used by tools/dev/mutate-selftest.sh): MUTATE_DOCKER replaces the
 # docker binary, MUTATE_IMAGE the dev image tag, --dry-run prints the plan.
 set -euo pipefail
@@ -42,8 +47,46 @@ readonly EX_SETUP=71
 readonly EX_LEFTOVER=72
 readonly EX_SURVIVOR=73
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-root=$(cd "$here/../.." && pwd -P)
+# Self-copy (PS-424): bash reads a script while it runs, so an edit of this file
+# (or of a sibling it sources or mounts) by another agent in the shared tree, in
+# the minutes a clone or a test run takes, would run half of the old script and
+# half of the new one. The first stage copies the four files into a private
+# directory and runs the copy, which is the one that sources disk-guard.sh and
+# mounts mutate-reset.sh and mutate-compare.sh. The copy's directory goes away
+# with the run. MUTATE_SELF_DIR and MUTATE_REPO_ROOT carry the hand-over. Because
+# the copy deletes that directory, it first checks that this run made it: a name
+# of ours, a real directory (not a link) owned by the caller, and an `owner` file
+# holding this process id (exec keeps the id, so only the first stage of this very
+# run can have written it). A stale or foreign MUTATE_SELF_DIR is refused and
+# never removed.
+shopt -s execfail
+if [ -z "${MUTATE_SELF_DIR:-}" ]; then
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+  self_dir=$(mktemp -d "${TMPDIR:-/tmp}/mutate-self.XXXXXX")
+  if ! cp "$here/mutate.sh" "$here/mutate-reset.sh" "$here/mutate-compare.sh" "$here/disk-guard.sh" "$self_dir/" ||
+    ! echo "$$" >"$self_dir/owner"; then
+    rm -rf "$self_dir"
+    echo "mutate: could not copy the helper scripts to $self_dir" >&2
+    exit 71
+  fi
+  MUTATE_REPO_ROOT=$(cd "$here/../.." && pwd -P) MUTATE_SELF_DIR=$self_dir exec bash "$self_dir/mutate.sh" "$@" ||
+    { rm -rf "$self_dir"; echo "mutate: could not start the copy of the helper in $self_dir" >&2; exit 71; }
+fi
+here=$MUTATE_SELF_DIR
+root=${MUTATE_REPO_ROOT:-}
+case "$here" in
+  */mutate-self.*) ;;
+  *) echo "mutate: MUTATE_SELF_DIR is not a directory made by this helper: $here" >&2; exit 2 ;;
+esac
+owner_pid=""
+if [ -f "$here/owner" ]; then read -r owner_pid <"$here/owner" || owner_pid=""; fi
+if [ -L "$here" ] || [ ! -d "$here" ] || [ ! -O "$here" ] || [ "$owner_pid" != "$$" ] || [ -z "$root" ]; then
+  echo "mutate: MUTATE_SELF_DIR was not made by this run: $here" >&2
+  exit 2
+fi
+# shellcheck disable=SC2329 # reached only from the EXIT trap
+remove_self_copy() { rm -rf "$here"; }
+trap remove_self_copy EXIT
 docker_bin=${MUTATE_DOCKER:-docker}
 
 # disk_guard_free_kib parses `df -Pk` and refuses anything else (PS-395); the
@@ -170,6 +213,7 @@ remove_volume() {
 cleanup() {
   local status=$? leftovers=0 name
   trap - EXIT
+  remove_self_copy
   if [ "$dry_run" = 1 ]; then
     exit "$status"
   fi
@@ -327,25 +371,24 @@ restore_workspace() {
 }
 
 # --- mutation -----------------------------------------------------------------
-# apply_patch <file>: one container applies the patch, then insists that some
-# file changed: a mutation that silently does nothing would make a "red" proof
-# meaningless.
+# apply_patch <file>: one container records a snapshot of the copy, applies the
+# patch, then insists that the copy differs from the snapshot: a mutation that
+# silently does nothing would make a "red" proof meaningless. The copy is the
+# original tree, so comparing it with itself before and after is the comparison
+# with the original, without the live repo, which keeps moving (the board files
+# change every few seconds). tools/dev/mutate-compare.sh compares content,
+# presence and type of every entry, not modification times: a rename keeps the old
+# mtime, so `find -newer` would refuse a rename-only or delete-only mutant.
 # shellcheck disable=SC2016 # script text for the container shell, the $ must stay literal
 patch_script='set -eu
-marker=/tmp/mutate-marker
-touch "$marker"
-sleep 1
+. /mutate/compare.sh
 kind=$1; file=$2
+(mutate_snapshot /w /tmp/mutate-before) || exit 1
 case "$kind" in
   py) python3 -I "$file" ;;
   diff) patch -p1 --forward --fuzz=0 --batch --no-backup-if-mismatch --reject-file=- -i "$file" ;;
 esac
-changed=$(find /w -newer "$marker" -type f -not -path "/w/.git/*")
-if [ -z "$changed" ]; then
-  echo "mutate: the patch changed no file" >&2
-  exit 1
-fi
-echo "$changed" | sed "s/^/mutate: mutated /" >&2'
+(mutate_report_changes /w /tmp/mutate-before) || exit 1'
 apply_patch() {
   local patch=$1 kind
   case "$patch" in
@@ -356,7 +399,8 @@ apply_patch() {
   if ! docker_cmd run --rm --name "$container_prefix-patch" \
     --security-opt no-new-privileges \
     -e DEV_UID="$uid" -e DEV_GID="$gid" \
-    -v "$src_volume":/w -v "$patch:/mutate/patch-1:ro" -w /w \
+    -v "$src_volume":/w -w /w \
+    -v "$patch:/mutate/patch-1:ro" -v "$here/mutate-compare.sh":/mutate/compare.sh:ro \
     "$image" sh -c "$patch_script" sh "$kind" /mutate/patch-1; then
     die "$EX_PATCH" "a patch did not apply or changed nothing; the command was not run"
   fi

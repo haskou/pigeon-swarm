@@ -379,8 +379,19 @@ tools/dev/mutate.sh --prefix ps123 --volume pigeon-target-ps123 \
 4. Applies one `--patch` to the copy: a `*.py` file runs with `python3 -I` in
    the copy (current directory = workspace root); any other file is a unified
    diff applied with `patch -p1 --fuzz=0`. A patch that does not apply, or
-   changes no file, stops the run with exit 70 before the command starts;
-   otherwise `mutate: mutated <file>` is printed for every changed file.
+   leaves the copy equal to the original tree, stops the run with exit 70 before
+   the command starts; otherwise `mutate: mutated <path>` is printed for every
+   changed entry. "Changed" is decided by `tools/dev/mutate-compare.sh`: the
+   patch container records a snapshot of the copy itself just before the patch
+   (every entry except `.git`: path, kind, symlink target, and `cksum` of each
+   file) and compares the copy with it afterwards. The copy is the original
+   tree, so this is the comparison with the original, and it does not depend on
+   the live repo, which moves while the clone is made and during the patch (the
+   board files change every few seconds). It does not look at modification
+   times, so a patch that only renames or deletes files, or swaps a file for a
+   symlink to an identical one, is accepted, and one that only touches mtimes is
+   refused. The checksum is a CRC32 with the size, enough to see an edit, not a
+   defence against a crafted collision.
 5. Runs the command in the dev image with the copy at `/w` and the clone at
    `/target` (`CARGO_TARGET_DIR=/target`), with the same cargo environment as
    `./dev`. The cargo registry and git volumes are the shared ones, as in
@@ -393,6 +404,19 @@ tools/dev/mutate.sh --prefix ps123 --volume pigeon-target-ps123 \
 7. On exit, including a failed patch, a failed command, Ctrl-C and `kill`, a
    trap removes its containers and both volumes. If something cannot be
    removed it says which and exits 72 (remove that name by hand).
+
+### Editing the helper during a run
+
+`mutate.sh` copies itself, `mutate-reset.sh`, `mutate-compare.sh` and
+`disk-guard.sh` into a private directory (`$TMPDIR/mutate-self.XXXXXX`) at the
+start and runs that copy, so rewriting the scripts in `tools/dev` while a run
+takes its minutes (another agent's card, a rebase) cannot make bash run half of
+the old file and half of the new. The container mounts come from the copy too.
+The directory is removed on every exit, `--help` and usage errors included, and
+when the copy cannot be started. The copy deletes that directory, so it first
+checks that this very run made it (a directory of ours, not a link, owned by the
+caller, with an `owner` file holding the process id, which `exec` keeps); a stale
+or foreign `MUTATE_SELF_DIR` exits 2 and is never removed.
 
 ### Several mutants, one clone
 
@@ -448,10 +472,26 @@ patch (the command must not run), a leaked container, a taken volume or
 container name (must survive), usage errors, `--dry-run`, the free-disk check
 (refusal, the exact boundary, `DEV_MIN_FREE_GB`, check off, unparseable
 readings), measuring containers left behind (the trap must remove them), the
+private copy of the helper (the original and its siblings are rewritten while
+the command runs; the run is unaffected; the copy directory is removed), the
 reset script on temporary directories (edit, delete, create, rename of a file
 and of a directory, symlinks) and several patches (container order, one clone, restore between
-mutants, survivors, a second patch that fails), then runs the same assertions
-on fourteen planted-bug copies of the helper (and four of the reset script:
+mutants, survivors, a second patch that fails), the patch check
+(`mutate-compare.sh`: rename-only, directory-rename-only, delete-only, symlink
+kind and target changes, an edit or creation with an old mtime, a created or
+deleted directory are accepted; a no-op, an mtime-only touch and a `.git`-only
+change give exit 1 with "the patch changed no file"; a live repo that moves
+before the snapshot or between the snapshot and the report does not make a no-op
+look like a change, nor hide a rename-only patch), a foreign `MUTATE_SELF_DIR`
+(refused and kept), a failing `exec` in the first stage (the copy directory is
+removed), then runs the same assertions on eighteen planted-bug copies of the
+helper (the patch container without the comparison script, a helper that runs
+the original instead of its private copy, a foreign copy directory trusted, a
+failed `exec` that leaks the directory, among them), nine
+of the compare script (falls back to `find -newer`, compares against the live
+repo again, content not compared, directories not recorded, link target not
+compared, `.git` compared, a variable of the caller clobbered, an unreadable
+file ignored, a no-op accepted) and four of the reset script:
 reverse scan dropped, reverse scan that tests the mtime, restored files not
 touched, stray directories kept) (cleanup trap skipped, volume
 removal skipped, container removal skipped, a foreign volume adopted, a failed

@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `UnboundFirstMessage<'static>: Clone` is not satisfied
+ --> tests/ui/fail/unbound_first_message_clone.rs:8:20
+  |
+8 |     assert_clone::<UnboundFirstMessage<'static>>();
+  |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `UnboundFirstMessage<'static>`
+  |
+note: required by a bound in `assert_clone`
+ --> tests/ui/fail/unbound_first_message_clone.rs:5:20
+  |
+5 | fn assert_clone<T: Clone>() {}
+  |                    ^^^^^ required by this bound in `assert_clone`
+
+error[E0599]: no method named `clone` found for struct `UnboundFirstMessage<'a>` in the current scope
+  --> tests/ui/fail/unbound_first_message_clone.rs:10:25
+   |
+10 |         let _ = message.clone();
+   |                         ^^^^^ method not found in `UnboundFirstMessage<'_>`

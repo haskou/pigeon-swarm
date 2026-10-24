@@ -1,0 +1,9 @@
+error[E0277]: `SessionBinding` doesn't implement `std::fmt::Display`
+ --> tests/ui/fail/session_binding_display.rs:7:18
+  |
+7 |         format!("{binding}")
+  |                  ^^^^^^^^^ `SessionBinding` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `SessionBinding`
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+  = note: required for `&SessionBinding` to implement `std::fmt::Display`

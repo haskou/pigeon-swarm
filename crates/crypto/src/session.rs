@@ -36,6 +36,7 @@ use crate::prekeys::{PrivatePrekeys, PublicBundle};
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
 use crate::registration_id::RegistrationId;
+use binding::Initiation;
 
 /// The largest stored mailbox blob of `docs/architecture/v1-design.md` §4.5
 /// ("Everything is padded to fixed sizes: 4, 16, 64 or 256 KiB"). The buckets
@@ -90,6 +91,9 @@ pub struct Session {
     pre_keys: InMemPreKeyStore,
     signed_pre_keys: InMemSignedPreKeyStore,
     kyber_pre_keys: InMemKyberPreKeyStore,
+    /// Set only by [`Session::initiate_to_device_with_registration_id`]: whom
+    /// this device started the session with (CB1 rule I1).
+    initiation: Option<Initiation>,
 }
 
 impl Session {
@@ -105,8 +109,14 @@ impl Session {
     /// forged) leaves the held set intact. A one-time prekey starts one
     /// session, and removing the spent one is the caller's step after a
     /// successful open (`PrivatePrekeys::remove_one_time_prekey`).
-    /// Account-only addressing, as [`Session::initiate_with_registration_id`]; the device-bound
-    /// form is [`Session::accept_from_device`].
+    /// Account-only addressing, as [`Session::initiate_with_registration_id`];
+    /// the device-bound form is [`Session::accept_from_device`].
+    ///
+    /// **No session binding.** A first message opened through this session
+    /// skips rules V1 to V5 of ADR 0011 section 2.6: nothing proves which device
+    /// started the state. First messages go through
+    /// `session::first_message::UnboundFirstMessage` until PS-482 moves the
+    /// callers over and closes this bypass.
     ///
     /// # Errors
     ///
@@ -126,6 +136,9 @@ impl Session {
     /// `remote` names, bound to that device's key (decision S2); otherwise as
     /// [`Session::accept`]. `remote` comes from the sender's verified
     /// `DeviceList`.
+    ///
+    /// **No session binding**, as [`Session::accept`]: first messages go through
+    /// `session::first_message::UnboundFirstMessage` (PS-482 closes the bypass).
     ///
     /// # Errors
     ///
@@ -236,7 +249,7 @@ impl Session {
                 _ => CryptoError::Internal,
             })?;
         let remote_address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
-        Self::initiate_at(
+        let mut session = Self::initiate_at(
             own,
             own_device_id,
             registration_id,
@@ -244,7 +257,13 @@ impl Session {
             remote_address,
             &public_bundle,
             clock,
-        )
+        )?;
+        session.initiation = Some(Initiation {
+            responder: *remote,
+            own_account: AccountId::of(&own.public_key()?),
+            own_device: own_device_id,
+        });
+        Ok(session)
     }
 
     /// Encrypts `plaintext` for the remote device.
@@ -252,6 +271,12 @@ impl Session {
     /// The output is the framed ciphertext. Until the first reply is decrypted
     /// the initiator's messages are session-starting messages that repeat the
     /// key agreement material.
+    ///
+    /// **No session binding (rules I1 to I4 of ADR 0011 section 2.6 are
+    /// skipped).** A session-starting message sealed here carries no proof of
+    /// the initiating device. First messages go through
+    /// [`Session::session_binding`] and `PendingBinding::seal`; PS-482 moves
+    /// the callers over and closes this bypass.
     ///
     /// # Errors
     ///
@@ -281,6 +306,12 @@ impl Session {
     /// The plaintext comes back in a [`Zeroizing`] buffer, wiped when dropped.
     /// A failed decryption leaves the session usable; a replayed message is
     /// refused.
+    ///
+    /// **No session binding (rule V5 of ADR 0011 section 2.6 is skipped).** A
+    /// `PreKeySignalMessage` opened here can start or replace a state without a
+    /// verified binding. First messages go through
+    /// `session::first_message::UnboundFirstMessage`; PS-482 moves the callers
+    /// over and closes this bypass.
     ///
     /// # Errors
     ///
@@ -356,8 +387,12 @@ async fn decrypt_wrapped(
     ).await?))
 }
 
+pub mod binding;
+pub mod first_message;
 mod handshake;
 
+#[cfg(test)]
+mod fixture;
 #[cfg(test)]
 mod registration_id_tests;
 #[cfg(test)]

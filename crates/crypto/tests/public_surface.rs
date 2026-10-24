@@ -80,6 +80,10 @@ use pigeon_crypto::prekeys::{
 };
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
+use pigeon_crypto::session::binding::{BindingError, PendingBinding, SessionBinding};
+use pigeon_crypto::session::first_message::{
+    BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
+};
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
     first_message_one_time_prekey_id,
@@ -207,6 +211,59 @@ fn every_registration_id_function_has_the_documented_signature() {
         Option<&pigeon_proto::directory::OneTimePrekey>,
         Arc<dyn Clock>,
     ) -> Result<Session, CryptoError> = Session::initiate_to_device_with_registration_id;
+}
+
+/// PS-481 (ADR 0011 section 2.6, CB1): the decrypt-then-bind types. No libsignal
+/// type appears in a signature, the owned plaintext is returned only by `bind`,
+/// and the unbound value lends it as `&[u8]`. The types that borrow are bound
+/// at `'static`, which names the same signatures.
+#[test]
+fn every_first_message_and_binding_function_has_the_documented_signature() {
+    // Initiator: step one and step two (I1 to I4).
+    let _: for<'a> fn(
+        &'a mut Session,
+        &DeviceAuthKey,
+        &VerifiedDeviceList,
+    ) -> Result<PendingBinding<'a>, BindingError> = Session::session_binding;
+    let _: for<'a> fn(&'a PendingBinding<'static>) -> &'a SessionBinding = PendingBinding::binding;
+    let _: fn(PendingBinding<'static>, &[u8]) -> Result<Vec<u8>, BindingError> =
+        PendingBinding::seal;
+    let _: fn(&[u8]) -> Result<SessionBinding, BindingError> = SessionBinding::from_bytes;
+    let _: fn(&SessionBinding) -> &[u8; 64] = SessionBinding::as_bytes;
+    // Responder: open on copies, lend, bind.
+    let _: fn(
+        &'static IdentityPrivateKey,
+        DeviceAuthPublicKey,
+        &'static PrivatePrekeys,
+    ) -> ReceiverDevice<'static> = ReceiverDevice::new;
+    let _: fn(&RemoteDevice) -> ProvisionalSender = ProvisionalSender::held;
+    let _: fn(&AccountId, DeviceId) -> ProvisionalSender = ProvisionalSender::unknown;
+    let _: fn(
+        ReceiverDevice<'static>,
+        &ProvisionalSender,
+        &'static dyn HeldSessions,
+        &[u8],
+        Arc<dyn Clock>,
+    ) -> Result<UnboundFirstMessage<'static>, CryptoError> = UnboundFirstMessage::open;
+    let _: for<'a> fn(&'a UnboundFirstMessage<'static>) -> &'a [u8] =
+        UnboundFirstMessage::untrusted_plaintext;
+    let _: for<'a> fn(&'a UnboundFirstMessage<'static>) -> &'a IdentityPublicKey =
+        UnboundFirstMessage::sender_identity_key;
+    let _: fn(
+        UnboundFirstMessage<'static>,
+        &RemoteDevice,
+        &SessionBinding,
+    ) -> Result<BoundFirstMessage, BindingError> = UnboundFirstMessage::bind;
+    // The result carries the plaintext in a zeroizing buffer (ADR 0001 rule 5).
+    let _: fn(BoundFirstMessage) -> (Zeroizing<Vec<u8>>, Session, Option<u32>) = |bound| {
+        (
+            bound.plaintext,
+            bound.session,
+            bound.spent_one_time_prekey_id,
+        )
+    };
+    let _: for<'a> fn(&'a Vec<Session>, &RemoteDevice) -> Result<Option<&'a Session>, CryptoError> =
+        <Vec<Session> as HeldSessions>::held_session;
 }
 
 #[test]

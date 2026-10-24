@@ -1,0 +1,23 @@
+error[E0616]: field `plaintext` of struct `UnboundFirstMessage` is private
+ --> tests/ui/fail/unbound_first_message_no_plaintext_exit.rs:9:26
+  |
+9 |         let _ = &message.plaintext;
+  |                          ^^^^^^^^^ private field
+
+error[E0616]: field `opened` of struct `UnboundFirstMessage` is private
+  --> tests/ui/fail/unbound_first_message_no_plaintext_exit.rs:10:26
+   |
+10 |         let _ = &message.opened;
+   |                          ^^^^^^ private field
+
+error[E0599]: no method named `encrypt` found for struct `UnboundFirstMessage<'a>` in the current scope
+  --> tests/ui/fail/unbound_first_message_no_plaintext_exit.rs:11:25
+   |
+11 |         let _ = message.encrypt(b"x");
+   |                         ^^^^^^^ method not found in `UnboundFirstMessage<'_>`
+
+error[E0599]: no method named `decrypt` found for struct `UnboundFirstMessage<'a>` in the current scope
+  --> tests/ui/fail/unbound_first_message_no_plaintext_exit.rs:12:25
+   |
+12 |         let _ = message.decrypt(b"x");
+   |                         ^^^^^^^ method not found in `UnboundFirstMessage<'_>`

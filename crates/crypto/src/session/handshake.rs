@@ -113,6 +113,7 @@ impl Session {
             pre_keys: InMemPreKeyStore::new(),
             signed_pre_keys: InMemSignedPreKeyStore::new(),
             kyber_pre_keys: InMemKyberPreKeyStore::new(),
+            initiation: None,
         }
     }
 }

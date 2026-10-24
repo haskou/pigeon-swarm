@@ -1,0 +1,8 @@
+error[E0277]: `UnboundFirstMessage<'_>` doesn't implement `Debug`
+ --> tests/ui/fail/unbound_first_message_debug.rs:7:18
+  |
+7 |         format!("{message:?}")
+  |                  ^^^^^^^^^^^ `UnboundFirstMessage<'_>` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `UnboundFirstMessage<'_>`
+  = note: required for `&UnboundFirstMessage<'_>` to implement `Debug`

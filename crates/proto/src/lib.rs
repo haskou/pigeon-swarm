@@ -24,6 +24,9 @@
 //! intro requests. It sits beside [`mailbox`] (`/0`) until the node and the SDK
 //! move over (PS-498, PS-501) and depends only on the shared modules.
 //!
+//! [`session_binding`] holds the CB1 session binding statement (ADR 0011 §2.6): the
+//! signing domain and the 190 bytes the initiating device signs (PS-481).
+//!
 //! `signing_domains` (tests only) is the registry of the domain prefixes signed
 //! with the device auth key and checks that no two are prefix-related (ADR 0001
 //! §2.3, addendum A4).
@@ -36,5 +39,6 @@ mod limits;
 pub mod mailbox;
 mod mailbox_id;
 pub mod mailbox_v1;
+pub mod session_binding;
 #[cfg(test)]
 mod signing_domains;

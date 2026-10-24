@@ -60,6 +60,12 @@ const fn prekey_batch::VerifiedPrekeyBatch::sequence(&self)->u64
 const fn prekeys::PublicBundle::device_key(&self)->Option<&DeviceAuthPublicKey>
 const fn registration_id::RegistrationId::get(self)->u32
 const fn registration_id::RegistrationId::new(value:u32)->Result<Self,CryptoError>
+const fn session::binding::PendingBinding<'_>::binding(&self)->&SessionBinding
+const fn session::binding::SessionBinding::as_bytes(&self)->&[u8;SIGNATURE_LEN]
+const fn session::first_message::ProvisionalSender::held(holder:&RemoteDevice)->Self
+const fn session::first_message::ProvisionalSender::unknown(account_id:&AccountId,device_id:DeviceId)->Self
+const fn session::first_message::ReceiverDevice<'a>::new(identity:&'a IdentityPrivateKey,device_key:DeviceAuthPublicKey,prekeys:&'a PrivatePrekeys)->Self in impl<'a>
+const fn session::first_message::UnboundFirstMessage<'a>::sender_identity_key(&self)->&IdentityPublicKey in impl<'a>
 const history::CIPHER_ID:u8
 const history::FORMAT_VERSION:u8
 const history::HEADER_LEN:usize
@@ -131,6 +137,10 @@ derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
 derive Clone for registration_id::RegistrationId
+derive Clone for session::binding::BindingError
+derive Clone for session::binding::SessionBinding
+derive Clone for session::first_message::ProvisionalSender
+derive Clone for session::first_message::ReceiverDevice
 derive Copy for account::AccountId
 derive Copy for device::DeviceId
 derive Copy for device_auth::DeviceAuthPublicKey
@@ -162,6 +172,9 @@ derive Copy for mailbox_registration::RegistrationOutcome
 derive Copy for mailbox_registration::VersionFloor
 derive Copy for mailbox_write_key::MailboxWritePublicKey
 derive Copy for registration_id::RegistrationId
+derive Copy for session::binding::BindingError
+derive Copy for session::first_message::ProvisionalSender
+derive Copy for session::first_message::ReceiverDevice
 derive Debug for account::AccountId
 derive Debug for device::DeviceId
 derive Debug for device_auth::DeviceAuthPublicKey
@@ -204,6 +217,7 @@ derive Debug for mailbox_registration::VersionFloor
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for registration_id::RegistrationId
+derive Debug for session::binding::BindingError
 derive Default for identity_records::device_list::DeviceSet
 derive Default for identity_records::profile::ProfileContent
 derive Default for kdf::RamPolicy
@@ -256,6 +270,7 @@ derive Eq for mailbox_write_key::MailboxWritePublicKey
 derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Eq for registration_id::RegistrationId
+derive Eq for session::binding::BindingError
 derive Error for error::AlreadyDisplayed
 derive Error for error::ConfirmError
 derive Error for error::CryptoError
@@ -269,6 +284,7 @@ derive Error for error::PasswordError
 derive Error for error::RecordError
 derive Error for error::SeedError
 derive Error for history::error::HistoryError
+derive Error for session::binding::BindingError
 derive Hash for account::AccountId
 derive Hash for device::DeviceId
 derive Hash for device_auth::DeviceAuthPublicKey
@@ -325,6 +341,7 @@ derive PartialEq for mailbox_write_key::MailboxWritePublicKey
 derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialEq for registration_id::RegistrationId
+derive PartialEq for session::binding::BindingError
 derive PartialOrd for device::DeviceId
 enum error::ConfirmError
 enum error::CryptoError
@@ -346,6 +363,7 @@ enum kdf::RamPolicy
 enum local_protection::PasswordRule
 enum mailbox_registration::RegistrationOutcome
 enum mailbox_registration::VersionFloor
+enum session::binding::BindingError
 field identity_records::profile::ProfileContent.avatar_original:Option<ImageReference>
 field identity_records::profile::ProfileContent.avatar_thumbnail:Option<Thumbnail>
 field identity_records::profile::ProfileContent.banner_original:Option<ImageReference>
@@ -360,6 +378,9 @@ field prekey_batch::PrekeyBatchContent.account_id:&'keys AccountId
 field prekey_batch::PrekeyBatchContent.device_id:DeviceId
 field prekey_batch::PrekeyBatchContent.one_time_prekeys:Vec<OneTimePrekey>
 field prekey_batch::PrekeyBatchContent.sequence:u64
+field session::first_message::BoundFirstMessage.plaintext:Zeroizing<Vec<u8>>
+field session::first_message::BoundFirstMessage.session:Session
+field session::first_message::BoundFirstMessage.spent_one_time_prekey_id:Option<u32>
 fn account::AccountId::as_bytes(&self)->&[u8;ACCOUNT_ID_LEN]
 fn account::AccountId::of(identity:&IdentityPublicKey)->Self
 fn creation::PendingSeed::confirm(self,answer:&str)->Result<Seed,ConfirmError>
@@ -491,8 +512,15 @@ fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
 fn session::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::initiate_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote_account:&AccountId,remote:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+fn session::binding::PendingBinding<'_>::seal(self,plaintext:&[u8])->Result<Vec<u8>,BindingError>
+fn session::binding::Session::session_binding(&mut self,device_key:&DeviceAuthKey,own_devices:&VerifiedDeviceList)->Result<PendingBinding<'_>,BindingError>
+fn session::binding::SessionBinding::from_bytes(bytes:&[u8])->Result<Self,BindingError>
+fn session::first_message::UnboundFirstMessage<'a>::bind(self,remote:&RemoteDevice,binding:&SessionBinding)->Result<BoundFirstMessage,BindingError> in impl<'a>
+fn session::first_message::UnboundFirstMessage<'a>::open(receiver:ReceiverDevice<'a>,sender:&ProvisionalSender,held:&'a dyn HeldSessions,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,CryptoError> in impl<'a>
+fn session::first_message::UnboundFirstMessage<'a>::untrusted_plaintext(&self)->&[u8] in impl<'a>
 fn session::first_message_one_time_prekey_id(ciphertext:&[u8])->Result<Option<u32>,CryptoError>
 impl Default for kdf::UnlockBudget
+impl HeldSessions for session::first_message::Vec<Session>
 impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
 impl ZeroizeOnDrop for identity::IdentityPrivateKey
@@ -508,6 +536,7 @@ impl fmt::Debug for dual_signature::DualSignature
 impl fmt::Debug for identity_pq::IdentityPqPublicKey
 impl fmt::Debug for mailbox_key::MailboxPublicKey
 impl fmt::Debug for mailbox_write_key::MailboxWritePublicKey
+impl fmt::Debug for session::binding::SessionBinding
 mod account
 mod clock
 mod creation
@@ -544,6 +573,8 @@ mod random
 mod registration_id
 mod seed
 mod session
+mod session::binding
+mod session::first_message
 struct account::AccountId
 struct creation::PendingSeed
 struct device::DeviceId
@@ -594,8 +625,16 @@ struct prekeys::PublicBundle
 struct registration_id::RegistrationId
 struct seed::Seed
 struct session::Session
+struct session::binding::PendingBinding
+struct session::binding::SessionBinding
+struct session::first_message::BoundFirstMessage
+struct session::first_message::ProvisionalSender
+struct session::first_message::ReceiverDevice
+struct session::first_message::UnboundFirstMessage
 trait local_protection::MonotonicClock
+trait session::first_message::HeldSessions
 trait-item local_protection::MonotonicClock::fn now(&self)->Duration
+trait-item session::first_message::HeldSessions::fn held_session(&self,device:&RemoteDevice)->Result<Option<&Session>,CryptoError>
 use clock::Clock=pigeon_platform::clock::Clock
 variant error::ConfirmError::Mismatch
 variant error::ConfirmError::NotDisplayed
@@ -709,3 +748,10 @@ variant mailbox_registration::RegistrationOutcome::Repeat
 variant mailbox_registration::VersionFloor::Held(&'a MailboxRegistration)
 variant mailbox_registration::VersionFloor::Tombstone{highest_version:u64}
 variant mailbox_registration::VersionFloor::Unset
+variant session::binding::BindingError::BaseKeyMismatch
+variant session::binding::BindingError::Crypto(CryptoError)
+variant session::binding::BindingError::DeviceMismatch
+variant session::binding::BindingError::Invalid
+variant session::binding::BindingError::NotSessionStarting
+variant session::binding::BindingError::OwnDeviceNotActive
+variant session::binding::BindingError::StaleStart

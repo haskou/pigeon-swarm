@@ -91,6 +91,9 @@ pub struct Peer {
     pub keys: AccountKeys,
     /// This device as a contact sees it: the active holder of `device_id`.
     pub contact: RemoteDevice,
+    /// The account's own held device list (version 1), as `session_binding`
+    /// checks the sending device against it.
+    pub list: VerifiedDeviceList,
 }
 
 /// What a peer's device publishes and keeps.
@@ -122,16 +125,15 @@ impl Peer {
         let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
         let list = signer.device_list(1, &devices).expect("signed list");
         let keys = signer.keys().clone();
-        let contact = VerifiedDeviceList::verify(&list, &keys, None)
-            .expect("verifies")
-            .active_device(device_id)
-            .expect("active");
+        let list = VerifiedDeviceList::verify(&list, &keys, None).expect("verifies");
+        let contact = list.active_device(device_id).expect("active");
         Self {
             identity,
             device_key,
             device_id,
             keys,
             contact,
+            list,
         }
     }
 

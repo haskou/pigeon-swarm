@@ -46,24 +46,25 @@ use std::path::{Path, PathBuf};
 use crate::challenge::{GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN};
 use crate::directory::{DEVICE_BUNDLE_DOMAIN, PREKEY_BATCH_DOMAIN};
 use crate::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
+use crate::session_binding::SESSION_BINDING_DOMAIN;
 
 /// Every domain prefix signed with the device auth key. Adding a signing
 /// domain is one line here, naming the `pigeon-proto` constant that the
 /// message builder uses, plus one row in the ADR 0001 §2.3 [A4] table.
 /// [A14] The third and fourth are the static part of a device bundle and a
 /// batch of one-time prekeys (ADR 0014 §2.6), defined in `crate::directory`
-/// (PS-310). [A20] The last is the CB1 session binding (ADR 0011 §2.6,
-/// PS-488), written out until its implementing card defines it in
-/// `pigeon-proto`. [A21] The first two are retired (ADR 0021 §2.10): they stay
-/// registered because old signatures exist and the code still uses them until
-/// PS-498 and PS-501, and are never signed again after that. The last is the
-/// intro-queue read proof (ADR 0021 §2.7, PS-494), not yet in code.
+/// (PS-310). [A20] The fifth is the CB1 session binding (ADR 0011 §2.6,
+/// PS-488), defined in `crate::session_binding` (PS-481). [A21] The first two
+/// are retired (ADR 0021 §2.10): they stay registered because old signatures
+/// exist and the code still uses them until PS-498 and PS-501, and are never
+/// signed again after that. The last is the intro-queue read proof (ADR 0021
+/// §2.7, PS-494), not yet in code.
 const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     GET_PROOF_DOMAIN,
     REGISTER_PROOF_DOMAIN,
     DEVICE_BUNDLE_DOMAIN,
     PREKEY_BATCH_DOMAIN,
-    b"pigeon.session-binding.v1",
+    SESSION_BINDING_DOMAIN,
     b"pigeon.intro-read.v1",
 ];
 
@@ -243,9 +244,6 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.rendezvous.nonce-key.v1",
     "pigeon.random.rendezvous-nonce.v1",
     "pigeon.rendezvous-envelope.v1",
-    // [A20] ADR 0011 section 2.6 (PS-488): the CB1 session binding; its
-    // implementing card defines it in `pigeon-proto`.
-    "pigeon.session-binding.v1",
     // [A21] ADR 0021 section 2.10 (PS-492): PS-493 defined the registration
     // domain in `pigeon-proto` and the mailbox id prefix and the two hedged
     // infos in `pigeon-crypto`; PS-494 defines the read, write and intro-read proofs and
@@ -807,8 +805,9 @@ mod tests {
     fn the_device_auth_list_registers_the_session_binding_domain() {
         // [A20] ADR 0011 §2.6, CB1: signed by the initiator's device auth
         // key, prefix-free against every other domain of every key.
-        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&b"pigeon.session-binding.v1".as_slice()));
-        assert!(DESIGNED_NOT_YET_IN_CODE.contains(&"pigeon.session-binding.v1"));
+        // Defined in code since PS-481 (`crate::session_binding`).
+        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&SESSION_BINDING_DOMAIN));
+        assert!(!DESIGNED_NOT_YET_IN_CODE.contains(&"pigeon.session-binding.v1"));
     }
 
     #[test]

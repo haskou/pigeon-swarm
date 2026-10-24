@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The `Register` rule of `/pigeon/mailbox/1` with real keys and signatures,
+//! over the in-memory and the `SQLite` registry.
+
+use pigeon_crypto::mailbox_registration::MailboxRegistration;
+use pigeon_proto::mailbox_v1::RegistrationRecord;
+
+use super::*;
+use crate::{
+    registry::{
+        MemoryMailboxRegistry,
+        tests::{Owner, closed, fresh_write_public_key, open},
+    },
+    store::{SqliteMailboxStore, StoreError, tests::LIMITS},
+};
+
+/// The record as a client sends it: encoded, then decoded by the wire layer.
+fn on_the_wire(record: &MailboxRegistration) -> RegistrationRecord {
+    let sent = RegistrationRecord {
+        mailbox_public_key: record.mailbox_public_key().serialize(),
+        version: record.version(),
+        write_public_key: record.write_public_key().serialize(),
+        signature: *record.signature().as_bytes(),
+    };
+    RegistrationRecord::decode(&sent.encode()).unwrap()
+}
+
+fn service(admission: AdmissionPolicy) -> (RegistrationService, Arc<MemoryMailboxRegistry>) {
+    let registry = Arc::new(MemoryMailboxRegistry::new());
+    (
+        RegistrationService::new(registry.clone(), admission),
+        registry,
+    )
+}
+
+#[test]
+fn a_record_signed_by_its_mailbox_key_is_registered_and_repeating_it_is_harmless() {
+    let (service, registry) = service(open(5));
+    let owner = Owner::new();
+    let record = owner.record(1);
+
+    assert_eq!(
+        service.register(&on_the_wire(&record)),
+        RegisterDecision::Registered
+    );
+    assert_eq!(
+        service.register(&on_the_wire(&record)),
+        RegisterDecision::AlreadyRegistered
+    );
+    assert_eq!(registry.registration(&owner.id()).unwrap(), Some(record));
+    assert_eq!(registry.mailbox_count().unwrap(), 1);
+}
+
+#[test]
+fn a_registered_and_a_repeated_record_look_the_same_to_the_requester() {
+    assert_eq!(RegisterDecision::Registered.error_code(), None);
+    assert_eq!(RegisterDecision::AlreadyRegistered.error_code(), None);
+}
+
+#[test]
+fn every_failure_has_its_wire_code() {
+    let failures = [
+        (RegisterDecision::QuotaExceeded, ErrorCode::QuotaExceeded),
+        (RegisterDecision::Closed, ErrorCode::RegistrationClosed),
+        (RegisterDecision::Invalid, ErrorCode::Invalid),
+        (RegisterDecision::Denied, ErrorCode::Denied),
+        (RegisterDecision::Internal, ErrorCode::Internal),
+    ];
+    for (decision, code) in failures {
+        assert_eq!(decision.error_code(), Some(code), "{decision:?}");
+    }
+}
+
+#[test]
+fn a_node_is_closed_unless_the_owner_opts_in() {
+    assert_eq!(AdmissionPolicy::default(), AdmissionPolicy::Closed);
+    let (service, registry) = service(AdmissionPolicy::default());
+    assert_eq!(
+        service.register(&on_the_wire(&Owner::new().record(1))),
+        RegisterDecision::Closed
+    );
+    assert_eq!(registry.mailbox_count().unwrap(), 0);
+}
+
+#[test]
+fn a_closed_node_still_takes_a_new_version_of_a_mailbox_it_holds() {
+    let registry = Arc::new(MemoryMailboxRegistry::new());
+    let owner = Owner::new();
+    let first = RegistrationService::new(registry.clone(), open(5))
+        .register(&on_the_wire(&owner.record(1)));
+    assert_eq!(first, RegisterDecision::Registered);
+    let update = owner.record(2);
+
+    let decision =
+        RegistrationService::new(registry.clone(), closed()).register(&on_the_wire(&update));
+
+    assert_eq!(decision, RegisterDecision::Registered);
+    assert_eq!(registry.registration(&owner.id()).unwrap(), Some(update));
+}
+
+#[test]
+fn a_new_mailbox_over_the_quota_is_refused_and_nothing_is_removed() {
+    let (service, registry) = service(open(1));
+    let first = Owner::new();
+    assert_eq!(
+        service.register(&on_the_wire(&first.record(1))),
+        RegisterDecision::Registered
+    );
+    let second = Owner::new();
+    assert_eq!(
+        service.register(&on_the_wire(&second.record(1))),
+        RegisterDecision::QuotaExceeded
+    );
+    assert_eq!(registry.registration(&second.id()).unwrap(), None);
+    assert!(registry.registration(&first.id()).unwrap().is_some());
+}
+
+#[test]
+fn a_key_that_is_not_canonical_is_invalid_before_the_registry_is_asked() {
+    let (service, registry) = service(open(5));
+    let mut record = on_the_wire(&Owner::new().record(1));
+    // The type byte is right (the wire layer lets it through); the point is not.
+    record.mailbox_public_key = [0xFF; 33];
+    record.mailbox_public_key[0] = 0x05;
+    assert_eq!(service.register(&record), RegisterDecision::Invalid);
+
+    let mut record = on_the_wire(&Owner::new().record(1));
+    record.write_public_key = [0xFF; 33];
+    record.write_public_key[0] = 0x05;
+    assert_eq!(service.register(&record), RegisterDecision::Invalid);
+    assert_eq!(registry.mailbox_count().unwrap(), 0);
+}
+
+#[test]
+fn a_signature_by_another_key_registers_nothing() {
+    // A squatter knows the victim's mailbox key (a node that holds the
+    // registration does) and signs a record for it with its own key.
+    let (service, registry) = service(open(5));
+    let (victim, squatter) = (Owner::new(), Owner::new());
+    let victims = victim.record(1);
+    let squatters = squatter.record_for(1, &fresh_write_public_key());
+    let mut forged = on_the_wire(&victims);
+    forged.write_public_key = squatters.write_public_key().serialize();
+    forged.signature = *squatters.signature().as_bytes();
+
+    assert_eq!(service.register(&forged), RegisterDecision::Denied);
+    assert_eq!(registry.registration(&victim.id()).unwrap(), None);
+    assert_eq!(registry.mailbox_count().unwrap(), 0);
+}
+
+#[test]
+fn a_flipped_bit_in_the_signature_or_a_field_is_denied() {
+    let (service, registry) = service(open(5));
+    let owner = Owner::new();
+    let good = on_the_wire(&owner.record(1));
+    for bit in (0..64 * 8).step_by(41) {
+        let mut record = good;
+        record.signature[bit / 8] ^= 1 << (bit % 8);
+        assert_eq!(
+            service.register(&record),
+            RegisterDecision::Denied,
+            "signature bit {bit}"
+        );
+    }
+    let mut record = good;
+    record.version += 1;
+    assert_eq!(service.register(&record), RegisterDecision::Denied);
+    assert_eq!(registry.mailbox_count().unwrap(), 0);
+}
+
+#[test]
+fn a_version_at_or_below_the_floor_is_denied_like_a_bad_signature() {
+    let (service, registry) = service(open(5));
+    let owner = Owner::new();
+    let held = owner.record(4);
+    assert_eq!(
+        service.register(&on_the_wire(&held)),
+        RegisterDecision::Registered
+    );
+
+    // Lower, and equal with other bytes: refused, and the answer is the one a
+    // forged record gets, so a prober learns nothing about the floor.
+    for refused in [owner.record(3), owner.record(4)] {
+        assert_eq!(
+            service.register(&on_the_wire(&refused)),
+            RegisterDecision::Denied
+        );
+    }
+    assert_eq!(registry.registration(&owner.id()).unwrap(), Some(held));
+}
+
+#[test]
+fn after_a_removal_even_the_original_bytes_are_denied_and_the_next_version_registers() {
+    let (service, registry) = service(open(5));
+    let owner = Owner::new();
+    let original = owner.record(2);
+    assert_eq!(
+        service.register(&on_the_wire(&original)),
+        RegisterDecision::Registered
+    );
+    assert!(registry.remove(&owner.id()).unwrap());
+
+    assert_eq!(
+        service.register(&on_the_wire(&original)),
+        RegisterDecision::Denied
+    );
+    assert_eq!(registry.registration(&owner.id()).unwrap(), None);
+    let rotated = owner.record(3);
+    assert_eq!(
+        service.register(&on_the_wire(&rotated)),
+        RegisterDecision::Registered
+    );
+    assert_eq!(registry.registration(&owner.id()).unwrap(), Some(rotated));
+}
+
+#[test]
+fn a_registry_failure_is_internal() {
+    struct Failing;
+    impl MailboxRegistry for Failing {
+        fn register(
+            &self,
+            _: &MailboxRegistration,
+            _: AdmissionPolicy,
+        ) -> Result<RegisterOutcome, StoreError> {
+            Err(StoreError::from(rusqlite::Error::InvalidQuery))
+        }
+
+        fn registration(
+            &self,
+            _: &pigeon_proto::mailbox::MailboxId,
+        ) -> Result<Option<MailboxRegistration>, StoreError> {
+            Err(StoreError::from(rusqlite::Error::InvalidQuery))
+        }
+
+        fn remove(&self, _: &pigeon_proto::mailbox::MailboxId) -> Result<bool, StoreError> {
+            Err(StoreError::from(rusqlite::Error::InvalidQuery))
+        }
+
+        fn floor(
+            &self,
+            _: &pigeon_proto::mailbox::MailboxId,
+        ) -> Result<crate::registry::StoredFloor, StoreError> {
+            Err(StoreError::from(rusqlite::Error::InvalidQuery))
+        }
+
+        fn mailbox_count(&self) -> Result<u64, StoreError> {
+            Err(StoreError::from(rusqlite::Error::InvalidQuery))
+        }
+    }
+    let service = RegistrationService::new(Arc::new(Failing), open(5));
+    assert_eq!(
+        service.register(&on_the_wire(&Owner::new().record(1))),
+        RegisterDecision::Internal
+    );
+}
+
+#[test]
+fn the_service_works_over_the_sqlite_registry_across_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mailboxes.db");
+    let owner = Owner::new();
+    let original = owner.record(1);
+    {
+        let store = Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap());
+        let service = RegistrationService::new(store.clone(), open(5));
+        assert_eq!(
+            service.register(&on_the_wire(&original)),
+            RegisterDecision::Registered
+        );
+        assert!(store.remove(&owner.id()).unwrap());
+    }
+    let store = Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap());
+    let service = RegistrationService::new(store.clone(), open(5));
+    // The tombstone survived the restart: the removed record's own bytes are refused.
+    assert_eq!(
+        service.register(&on_the_wire(&original)),
+        RegisterDecision::Denied
+    );
+    assert_eq!(
+        service.register(&on_the_wire(&owner.record(2))),
+        RegisterDecision::Registered
+    );
+}
+
+#[test]
+fn debug_of_the_service_shows_the_policy_and_no_registry_content() {
+    let (service, registry) = service(open(5));
+    let owner = Owner::new();
+    assert_eq!(
+        service.register(&on_the_wire(&owner.record(1))),
+        RegisterDecision::Registered
+    );
+    let shown = format!("{service:?}");
+    assert!(shown.contains("Open"), "{shown}");
+    assert!(!shown.contains("MailboxId"), "{shown}");
+    assert_eq!(registry.mailbox_count().unwrap(), 1);
+}

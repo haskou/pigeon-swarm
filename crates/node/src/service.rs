@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mailbox rules, independent of the network: what to answer to a
-//! [`Request`], and which accepted `Put`s must be replicated.
+//! The mailbox rules of `/pigeon/mailbox/0`, independent of the network: what
+//! to answer to a [`Request`], and which accepted `Put`s must be replicated.
+//!
+//! This protocol no longer registers anything. The `Register` of ADR 0021
+//! section 2.3 (a record signed by the mailbox key) is a request of
+//! `/pigeon/mailbox/1`, answered by
+//! [`RegistrationService`](crate::registration::RegistrationService); a `/0`
+//! `Register` (a device-key proof) is refused without touching the store or the
+//! auth port (ADR 0021 section 2.12: `/0` is removed, not run side by side).
 
 use std::sync::Arc;
 
 use libp2p::PeerId;
 use pigeon_proto::mailbox::{
-    ErrorCode, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES, MailboxId, Put, Register, Request,
-    Response,
+    ErrorCode, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES, MailboxId, Put, Request, Response,
 };
 
 use crate::{
     auth::{AuthDecision, GetAuthRequest, MailboxAuth},
-    registration::RegisterAuthRequest,
     store::{MailboxStore, PutOutcome},
 };
 
@@ -59,7 +64,7 @@ impl MailboxService {
         match request {
             Request::Put(put) => self.put(put),
             Request::Challenge(challenge) => self.challenge(remote, &challenge.mailbox_id),
-            Request::Register(register) => self.register(remote, &register),
+            Request::Register(_) => Handled::answer(Response::Error(ErrorCode::Denied)),
             Request::Get(get) => {
                 let auth = GetAuthRequest::new(
                     &get.mailbox_id,
@@ -94,26 +99,6 @@ impl MailboxService {
         }
     }
 
-    /// Hands a `Register` to the `MailboxAuth` port, which checks the proof of
-    /// possession and applies the admission policy, and maps its decision to a
-    /// response. A registration is never replicated: it is local to this node.
-    fn register(&self, remote: &PeerId, register: &Register) -> Handled {
-        let auth = RegisterAuthRequest::new(
-            &register.mailbox_id,
-            &register.public_key,
-            &register.proof,
-            &register.challenge_nonce,
-            &self.local_peer,
-            remote,
-        );
-        Handled::answer(
-            self.auth
-                .register_mailbox(&auth)
-                .error_code()
-                .map_or(Response::Register, Response::Error),
-        )
-    }
-
     fn put(&self, put: Put) -> Handled {
         match self.store.put(&put.mailbox_id, &put.blob) {
             Ok(PutOutcome::Stored) => Handled {
@@ -144,13 +129,12 @@ impl Handled {
 mod tests {
     use pigeon_proto::{
         challenge::{ChallengeNonce, ChallengeRequest},
-        mailbox::Get,
+        mailbox::{Get, Register},
     };
 
     use super::*;
     use crate::{
         auth::DenyAll,
-        registration::RegisterDecision,
         store::{MemoryMailboxStore, StoreLimits},
     };
 
@@ -260,84 +244,26 @@ mod tests {
     }
 
     #[test]
-    fn register_is_refused_without_an_auth_implementation_that_admits() {
-        let svc = service(Arc::new(DenyAll), 10);
+    fn a_v0_register_is_denied_whatever_the_auth_port_would_allow() {
+        // `/pigeon/mailbox/0` registers nobody (ADR 0021 section 2.12): the
+        // answer does not depend on what the auth port would allow for a `Get`.
+        let svc = service(Arc::new(AllowProof(b"good")), 10);
         let handled = svc.handle(&PeerId::random(), register_request());
         assert_eq!(handled.response, Response::Error(ErrorCode::Denied));
         assert_eq!(handled.replicate, None);
     }
 
     #[test]
-    fn every_register_decision_maps_to_its_response() {
-        struct Decides(RegisterDecision);
-        impl MailboxAuth for Decides {
-            fn issue_challenge(&self, _: &MailboxId, _: &PeerId) -> Option<ChallengeNonce> {
-                None
-            }
-
-            fn authorize_get(&self, _: &GetAuthRequest<'_>) -> AuthDecision {
-                AuthDecision::Deny
-            }
-
-            fn register_mailbox(&self, _: &RegisterAuthRequest<'_>) -> RegisterDecision {
-                self.0
-            }
-        }
-        let cases = [
-            (RegisterDecision::Registered, Response::Register),
-            (RegisterDecision::AlreadyRegistered, Response::Register),
-            (
-                RegisterDecision::KeyConflict,
-                Response::Error(ErrorCode::KeyConflict),
-            ),
-            (
-                RegisterDecision::QuotaExceeded,
-                Response::Error(ErrorCode::QuotaExceeded),
-            ),
-            (
-                RegisterDecision::Closed,
-                Response::Error(ErrorCode::RegistrationClosed),
-            ),
-            (RegisterDecision::Denied, Response::Error(ErrorCode::Denied)),
-            (
-                RegisterDecision::Internal,
-                Response::Error(ErrorCode::Internal),
-            ),
-        ];
-        for (decision, expected) in cases {
-            let svc = service(Arc::new(Decides(decision)), 10);
-            let handled = svc.handle(&PeerId::random(), register_request());
-            assert_eq!(handled.response, expected, "{decision:?}");
-            assert_eq!(handled.replicate, None);
-        }
-    }
-
-    #[test]
-    fn register_hands_the_port_this_node_as_the_local_peer() {
-        struct Recorder(std::sync::Mutex<Vec<(PeerId, PeerId)>>);
-        impl MailboxAuth for Recorder {
-            fn issue_challenge(&self, _: &MailboxId, _: &PeerId) -> Option<ChallengeNonce> {
-                None
-            }
-
-            fn authorize_get(&self, _: &GetAuthRequest<'_>) -> AuthDecision {
-                AuthDecision::Deny
-            }
-
-            fn register_mailbox(&self, request: &RegisterAuthRequest<'_>) -> RegisterDecision {
-                self.0
-                    .lock()
-                    .unwrap()
-                    .push((*request.local_peer, *request.remote_peer));
-                RegisterDecision::Denied
-            }
-        }
-        let recorder = Arc::new(Recorder(std::sync::Mutex::new(Vec::new())));
-        let svc = service(recorder.clone(), 10);
-        let remote = PeerId::random();
-        let _ = svc.handle(&remote, register_request());
-        let seen = recorder.0.lock().unwrap();
-        assert_eq!(seen.as_slice(), [(svc.local_peer, remote)]);
+    fn a_v0_register_does_not_touch_the_store() {
+        let svc = service(Arc::new(DenyAll), 10);
+        let peer = PeerId::random();
+        let _ = svc.handle(&peer, register_request());
+        assert_eq!(svc.store.blob_count(&id()).unwrap(), 0);
+        // The mailbox did not become writable or readable by the attempt.
+        assert_eq!(
+            svc.handle(&peer, get(b"good")).response,
+            Response::Error(ErrorCode::Denied)
+        );
     }
 
     #[test]

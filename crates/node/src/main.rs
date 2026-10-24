@@ -16,7 +16,7 @@ use std::{process::ExitCode, sync::Arc};
 use clap::Parser as _;
 use libp2p::{PeerId, identity::Keypair};
 use pigeon_node::{
-    challenge_auth::SignedChallengeAuth,
+    auth::DenyAll,
     config::{Command, Config},
     directory::DirectoryStores,
     health, logging,
@@ -121,23 +121,16 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         config.status_interval(),
         Arc::new(SystemClock),
     );
-    // A `Get` needs a one-time challenge signed by the key the mailbox was
-    // registered with (in this database; `mailbox_keys`). A `Register` needs
-    // the same kind of proof for the key it registers, and the owner's
-    // `--allow-new-mailboxes` and `--max-mailboxes`.
-    let auth = SignedChallengeAuth::new(
-        store.clone(),
-        Arc::new(SystemClock),
-        config.challenge_limits(),
-    )?
-    .with_admission(config.admission_policy());
+    // `/pigeon/mailbox/0` has no reader left: its device-key registry was
+    // dropped with schema 2 (PS-498, ADR 0021 section 2.12), so every `Get` is
+    // denied until the read under the mailbox key is wired.
     // The identity is made first: the directory stores bind the one-time
     // prekey batches they accept to this node's peer id (ADR 0014 section 2.6).
     // Opening them is part of the start: a bad admission setting or an
     // unusable database file stops the node here.
     let keypair = Keypair::generate_ed25519();
     let directory = DirectoryStores::open_for(&config, &PeerId::from(keypair.public()))?;
-    let node = Node::with_identity(&config, store, Arc::new(auth), keypair)?
+    let node = Node::with_identity(&config, store, Arc::new(DenyAll), keypair)?
         .serving_directory(directory.service());
 
     let (events, report) = mpsc::unbounded_channel();

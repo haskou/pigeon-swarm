@@ -19,15 +19,14 @@ use libp2p::{
     request_response::{self, OutboundFailure},
     swarm::SwarmEvent,
 };
-use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_node::{
     config::Config,
     node::{Behaviour, BehaviourEvent, build_swarm_with_identity},
 };
 use pigeon_proto::{
-    challenge::{ChallengeNonce, ChallengeRequest, get_proof_message, register_proof_message},
-    mailbox::{Get, MailboxId, Register, Request, Response},
+    challenge::{ChallengeNonce, ChallengeRequest},
+    mailbox::{MailboxId, Request, Response},
 };
 
 pub mod records;
@@ -45,44 +44,6 @@ pub fn peer_of(addr: &Multiaddr) -> PeerId {
         Some(libp2p::multiaddr::Protocol::P2p(id)) => id,
         other => panic!("address without /p2p: {other:?}"),
     }
-}
-
-/// The `Get` that answers `nonce` (issued by `node` for `mailbox`) with `key`.
-pub fn signed_get(
-    node: PeerId,
-    mailbox: MailboxId,
-    nonce: &ChallengeNonce,
-    key: &DeviceAuthKey,
-) -> Request {
-    let message = get_proof_message(&node.to_bytes(), &mailbox, nonce).unwrap();
-    Request::Get(Get {
-        mailbox_id: mailbox,
-        auth_proof: key.sign(&message).unwrap().as_bytes().to_vec(),
-        challenge_nonce: *nonce,
-    })
-}
-
-/// The `Register` that answers `nonce` (issued by `node` for `mailbox`): the
-/// proof of possession is made with `key` over the register message for `node`,
-/// and the request carries the public key of `key`.
-///
-/// `node` must be a peer id the client's connection authenticated, never one
-/// read from a message: use [`TestClient::register_mailbox`] unless a test
-/// needs to forge a wrong value on purpose.
-pub fn signed_register(
-    node: PeerId,
-    mailbox: MailboxId,
-    nonce: &ChallengeNonce,
-    key: &DeviceAuthKey,
-) -> Request {
-    let public_key = key.public_key().unwrap().serialize();
-    let message = register_proof_message(&node.to_bytes(), &mailbox, &public_key, nonce).unwrap();
-    Request::Register(Register {
-        mailbox_id: mailbox,
-        public_key,
-        proof: key.sign(&message).unwrap().as_bytes().to_vec(),
-        challenge_nonce: *nonce,
-    })
 }
 
 /// A minimal client: same swarm as the node, no store.
@@ -179,37 +140,6 @@ impl TestClient {
             Response::Challenge { nonce } => nonce,
             other => panic!("expected a challenge, got {other:?}"),
         }
-    }
-
-    /// An honest reader: asks `node` for a challenge, signs it with `key` and
-    /// sends the `Get`. Returns the node's answer.
-    pub async fn read_mailbox(
-        &mut self,
-        node: PeerId,
-        mailbox: MailboxId,
-        key: &DeviceAuthKey,
-    ) -> Response {
-        let nonce = self.challenge(node, mailbox).await;
-        self.request(node, signed_get(node, mailbox, &nonce, key))
-            .await
-            .unwrap()
-    }
-
-    /// An honest registrant: asks `node` for a challenge, proves possession of
-    /// `key` for it and sends the `Register`. The node peer id in the signed
-    /// message is the one the connection authenticated. Returns the node's
-    /// answer.
-    pub async fn register_mailbox(
-        &mut self,
-        node: PeerId,
-        mailbox: MailboxId,
-        key: &DeviceAuthKey,
-    ) -> Response {
-        let node = self.authenticated_peer(node);
-        let nonce = self.challenge(node, mailbox).await;
-        self.request(node, signed_register(node, mailbox, &nonce, key))
-            .await
-            .unwrap()
     }
 
     /// Sends one request and waits for its response.

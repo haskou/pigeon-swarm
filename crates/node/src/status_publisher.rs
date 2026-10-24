@@ -169,14 +169,17 @@ mod tests {
 
     use std::num::NonZeroU64;
 
-    use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+    use pigeon_crypto::mailbox_registration::MailboxRegistration;
     use pigeon_platform::clock::SystemClock;
     use pigeon_proto::mailbox::MailboxId;
 
     use super::*;
     use crate::{
         health::{self, Unhealthy},
-        registry::{MemoryMailboxRegistry, RegisterOutcome},
+        registry::{
+            MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
+            tests::{Owner, open},
+        },
         status::STATUS_FILE,
         store::{MemoryMailboxStore, PutOutcome, StoreError, StoreLimits},
     };
@@ -234,6 +237,15 @@ mod tests {
         }
     }
 
+    /// Registers a new mailbox with a real record, as a client would.
+    fn register_new_mailbox(registry: &dyn MailboxRegistry) {
+        let record = Owner::new().record(1);
+        assert_eq!(
+            registry.register(&record, open(100)).unwrap(),
+            RegisterOutcome::Registered
+        );
+    }
+
     fn address(text: &str) -> Multiaddr {
         text.parse().unwrap()
     }
@@ -267,16 +279,15 @@ mod tests {
     fn the_snapshot_reports_admission_and_registered_over_max() {
         let dir = tempfile::tempdir().unwrap();
         let registry = Arc::new(MemoryMailboxRegistry::new());
-        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
-        let open = AdmissionPolicy::Open {
+        let policy = AdmissionPolicy::Open {
             max_mailboxes: NonZeroU64::new(5).unwrap(),
         };
-        let mut publisher = publisher_with(&dir, SwitchableStore::new(), registry.clone(), open);
+        let mut publisher = publisher_with(&dir, SwitchableStore::new(), registry.clone(), policy);
         let status = publisher.snapshot(1);
         assert!(status.admission_open);
         assert_eq!((status.registered_mailboxes, status.max_mailboxes), (0, 5));
-        registry.register(&MailboxId::new([1; 32]), &key).unwrap();
-        registry.register(&MailboxId::new([2; 32]), &key).unwrap();
+        register_new_mailbox(&*registry);
+        register_new_mailbox(&*registry);
         publisher.publish();
         let text = std::fs::read_to_string(dir.path().join(STATUS_FILE)).unwrap();
         let from_file = NodeStatus::parse(&text).unwrap();
@@ -290,8 +301,7 @@ mod tests {
     fn a_closed_node_reports_closed_with_no_quota_but_still_counts_mailboxes() {
         let dir = tempfile::tempdir().unwrap();
         let registry = Arc::new(MemoryMailboxRegistry::new());
-        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
-        registry.register(&MailboxId::new([1; 32]), &key).unwrap();
+        register_new_mailbox(&*registry);
         let mut publisher = publisher_with(
             &dir,
             SwitchableStore::new(),
@@ -313,21 +323,22 @@ mod tests {
         impl MailboxRegistry for Flaky {
             fn register(
                 &self,
-                id: &MailboxId,
-                key: &DeviceAuthPublicKey,
+                record: &MailboxRegistration,
+                admission: AdmissionPolicy,
             ) -> Result<RegisterOutcome, StoreError> {
-                self.inner.register(id, key)
+                self.inner.register(record, admission)
             }
-            fn register_within_quota(
+            fn registration(
                 &self,
                 id: &MailboxId,
-                key: &DeviceAuthPublicKey,
-                max: u64,
-            ) -> Result<RegisterOutcome, StoreError> {
-                self.inner.register_within_quota(id, key, max)
+            ) -> Result<Option<MailboxRegistration>, StoreError> {
+                self.inner.registration(id)
             }
-            fn read_key(&self, id: &MailboxId) -> Result<Option<DeviceAuthPublicKey>, StoreError> {
-                self.inner.read_key(id)
+            fn remove(&self, id: &MailboxId) -> Result<bool, StoreError> {
+                self.inner.remove(id)
+            }
+            fn floor(&self, id: &MailboxId) -> Result<StoredFloor, StoreError> {
+                self.inner.floor(id)
             }
             fn mailbox_count(&self) -> Result<u64, StoreError> {
                 if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
@@ -338,12 +349,11 @@ mod tests {
             }
         }
         let dir = tempfile::tempdir().unwrap();
-        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
         let registry = Arc::new(Flaky {
             inner: MemoryMailboxRegistry::new(),
             failing: false.into(),
         });
-        registry.register(&MailboxId::new([1; 32]), &key).unwrap();
+        register_new_mailbox(&*registry);
         let mut publisher = publisher_with(
             &dir,
             SwitchableStore::new(),
@@ -358,7 +368,7 @@ mod tests {
         registry
             .failing
             .store(false, std::sync::atomic::Ordering::SeqCst);
-        registry.register(&MailboxId::new([2; 32]), &key).unwrap();
+        register_new_mailbox(&*registry);
         assert_eq!(publisher.snapshot(3).registered_mailboxes, 2);
     }
 

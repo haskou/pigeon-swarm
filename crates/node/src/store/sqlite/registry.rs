@@ -1,244 +1,191 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Mailbox key registry of the `SQLite` adapter: the [`MailboxRegistry`]
-//! implementation over the `mailbox_keys` table.
+//! Mailbox registry of the `SQLite` adapter: the [`MailboxRegistry`]
+//! implementation over the `mailbox_registrations` and `mailbox_tombstones`
+//! tables (schema v2, see [`registry_schema`](super::registry_schema)).
 //!
-//! Every key is re-validated in canonical form when it is read, and an
-//! existing key is never replaced (see [`crate::registry`]).
+//! The accept rule is [`decide`], the same function the in-memory adapter
+//! uses. Here it runs inside a `BEGIN IMMEDIATE` transaction, so the floor
+//! lookup, the signature check, the quota count and the write are one step even
+//! when a second handle (another process) registers at the same time. The
+//! count is a table scan, so [`decide`] asks for it only on the admission path
+//! (ADR 0021 section 2.14). Every
+//! record is re-parsed with `pigeon-crypto` when it is read, and its mailbox id
+//! must be the hash of its key: a corrupt row is an error, never "no
+//! registration".
 
-use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_proto::mailbox::MailboxId;
-use rusqlite::{Connection, OptionalExtension as _, params};
+use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 
-use super::SqliteMailboxStore;
+use super::{SqliteInner, SqliteMailboxStore};
 use crate::{
-    registry::{MailboxRegistry, RegisterOutcome, outcome_for},
+    registration::AdmissionPolicy,
+    registry::{Decision, MailboxRegistry, RegisterOutcome, StoredFloor, decide, outcome_of},
     store::{StoreError, lock},
 };
-
-/// Tables owned by the registry.
-pub(super) const SCHEMA: &str = "
--- The read key of each registered mailbox: the 33-byte canonical serialization
--- of a device authentication public key (see `registry`).
-CREATE TABLE IF NOT EXISTS mailbox_keys (
-    mailbox_id BLOB PRIMARY KEY,
-    public_key BLOB NOT NULL
-) WITHOUT ROWID;
-";
 
 impl MailboxRegistry for SqliteMailboxStore {
     fn register(
         &self,
-        mailbox_id: &MailboxId,
-        key: &DeviceAuthPublicKey,
+        record: &MailboxRegistration,
+        admission: AdmissionPolicy,
     ) -> Result<RegisterOutcome, StoreError> {
-        let inner = lock(&self.inner);
-        // One atomic statement: a key that is already there is never replaced,
-        // even when another process registers the same mailbox at the same time.
-        let inserted = inner.conn.execute(
-            "INSERT OR IGNORE INTO mailbox_keys (mailbox_id, public_key) VALUES (?1, ?2)",
-            params![mailbox_id.as_bytes().as_slice(), key.serialize().as_slice()],
-        )?;
-        if inserted == 1 {
-            return Ok(RegisterOutcome::Registered);
+        let mut guard = lock(&self.inner);
+        let SqliteInner { conn, .. } = &mut *guard;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mailbox_id = record.mailbox_id();
+        let floor = load_floor(&tx, &mailbox_id)?;
+        let decision = decide(record, &floor, || count_registrations(&tx), admission)?;
+        if matches!(decision, Decision::Insert | Decision::Replace) {
+            store_record(&tx, &mailbox_id, record)?;
         }
-        let existing = read_registered_key(&inner.conn, mailbox_id)?;
-        Ok(outcome_for(existing.as_ref(), key))
+        // A refusal changes nothing; committing an unchanged transaction is
+        // cheap and ends the write lock.
+        tx.commit()?;
+        Ok(outcome_of(decision))
     }
 
-    fn register_within_quota(
+    fn registration(
         &self,
         mailbox_id: &MailboxId,
-        key: &DeviceAuthPublicKey,
-        max_mailboxes: u64,
-    ) -> Result<RegisterOutcome, StoreError> {
-        let inner = lock(&self.inner);
-        // The count and the insert are one statement, so another process that
-        // registers at the same time cannot push the table past the quota. The
-        // quota is bound as a signed 64-bit integer, the only integer SQLite has;
-        // a value beyond it is clamped, which cannot be reached by any real count.
-        let quota = i64::try_from(max_mailboxes).unwrap_or(i64::MAX);
-        let inserted = inner.conn.execute(
-            "INSERT OR IGNORE INTO mailbox_keys (mailbox_id, public_key)
-             SELECT ?1, ?2 WHERE (SELECT COUNT(*) FROM mailbox_keys) < ?3",
-            params![
-                mailbox_id.as_bytes().as_slice(),
-                key.serialize().as_slice(),
-                quota
-            ],
-        )?;
-        if inserted == 1 {
-            return Ok(RegisterOutcome::Registered);
-        }
-        // Nothing was inserted: the mailbox is already there, or the table is full.
-        // Rows are never removed, so a mailbox absent now was absent when the
-        // statement ran and the quota is the reason.
-        match read_registered_key(&inner.conn, mailbox_id)? {
-            Some(existing) => Ok(outcome_for(Some(&existing), key)),
-            None => Ok(RegisterOutcome::QuotaExceeded),
-        }
+    ) -> Result<Option<MailboxRegistration>, StoreError> {
+        read_registration(&lock(&self.inner).conn, mailbox_id)
     }
 
-    fn read_key(&self, mailbox_id: &MailboxId) -> Result<Option<DeviceAuthPublicKey>, StoreError> {
-        read_registered_key(&lock(&self.inner).conn, mailbox_id)
+    fn remove(&self, mailbox_id: &MailboxId) -> Result<bool, StoreError> {
+        let mut guard = lock(&self.inner);
+        let SqliteInner { conn, .. } = &mut *guard;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(held) = read_registration(&tx, mailbox_id)? else {
+            return Ok(false);
+        };
+        tx.execute(
+            "DELETE FROM mailbox_registrations WHERE mailbox_id = ?1",
+            [mailbox_id.as_bytes().as_slice()],
+        )?;
+        write_tombstone(&tx, mailbox_id, held.version())?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    fn floor(&self, mailbox_id: &MailboxId) -> Result<StoredFloor, StoreError> {
+        load_floor(&lock(&self.inner).conn, mailbox_id)
     }
 
     fn mailbox_count(&self) -> Result<u64, StoreError> {
-        let count: i64 =
-            lock(&self.inner)
-                .conn
-                .query_row("SELECT COUNT(*) FROM mailbox_keys", [], |row| row.get(0))?;
-        u64::try_from(count)
-            .map_err(|_| StoreError("corrupt database: a negative mailbox count".to_owned()))
+        count_registrations(&lock(&self.inner).conn)
     }
 }
 
-/// The stored key, checked for canonical form on the way out: a corrupt row
-/// is an error, never "no key" and never a key that verifies by accident.
-fn read_registered_key(
-    conn: &Connection,
+fn count_registrations(conn: &Connection) -> Result<u64, StoreError> {
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM mailbox_registrations", [], |row| {
+        row.get(0)
+    })?;
+    u64::try_from(count)
+        .map_err(|_| StoreError("corrupt database: a negative mailbox count".to_owned()))
+}
+
+/// Stores `record` and clears the tombstone of its id (the record's version is
+/// above it), in the caller's transaction.
+fn store_record(
+    tx: &Transaction<'_>,
     mailbox_id: &MailboxId,
-) -> Result<Option<DeviceAuthPublicKey>, StoreError> {
+    record: &MailboxRegistration,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT OR REPLACE INTO mailbox_registrations
+             (mailbox_id, mailbox_public_key, version, write_public_key, signature)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            mailbox_id.as_bytes().as_slice(),
+            record.mailbox_public_key().serialize().as_slice(),
+            record.version().to_be_bytes().as_slice(),
+            record.write_public_key().serialize().as_slice(),
+            record.signature().as_bytes().as_slice(),
+        ],
+    )?;
+    tx.execute(
+        "DELETE FROM mailbox_tombstones WHERE mailbox_id = ?1",
+        [mailbox_id.as_bytes().as_slice()],
+    )?;
+    Ok(())
+}
+
+fn write_tombstone(
+    tx: &Transaction<'_>,
+    mailbox_id: &MailboxId,
+    highest_version: u64,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT OR REPLACE INTO mailbox_tombstones (mailbox_id, highest_version)
+         VALUES (?1, ?2)",
+        params![
+            mailbox_id.as_bytes().as_slice(),
+            highest_version.to_be_bytes().as_slice()
+        ],
+    )?;
+    Ok(())
+}
+
+/// What the tables hold for `mailbox_id`: the record, else the tombstone.
+fn load_floor(conn: &Connection, mailbox_id: &MailboxId) -> Result<StoredFloor, StoreError> {
+    if let Some(held) = read_registration(conn, mailbox_id)? {
+        return Ok(StoredFloor::Held(held));
+    }
     let stored: Option<Vec<u8>> = conn
         .query_row(
-            "SELECT public_key FROM mailbox_keys WHERE mailbox_id = ?1",
+            "SELECT highest_version FROM mailbox_tombstones WHERE mailbox_id = ?1",
             [mailbox_id.as_bytes().as_slice()],
             |row| row.get(0),
         )
         .optional()?;
-    stored
-        .map(|bytes| {
-            DeviceAuthPublicKey::from_serialized(&bytes).map_err(|_| {
-                StoreError("corrupt database: a registered mailbox key is not canonical".to_owned())
-            })
+    stored.map_or(Ok(StoredFloor::Unset), |bytes| {
+        Ok(StoredFloor::Tombstone {
+            highest_version: version_from(&bytes)?,
         })
-        .transpose()
+    })
+}
+
+fn version_from(bytes: &[u8]) -> Result<u64, StoreError> {
+    let bytes: [u8; 8] = bytes
+        .try_into()
+        .map_err(|_| StoreError("corrupt database: a stored version is not 8 bytes".to_owned()))?;
+    Ok(u64::from_be_bytes(bytes))
+}
+
+/// The stored record, re-parsed on the way out: both keys canonical, the
+/// signature 64 bytes, and the id the hash of the mailbox key.
+fn read_registration(
+    conn: &Connection,
+    mailbox_id: &MailboxId,
+) -> Result<Option<MailboxRegistration>, StoreError> {
+    type Columns = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
+    let stored: Option<Columns> = conn
+        .query_row(
+            "SELECT mailbox_public_key, version, write_public_key, signature
+             FROM mailbox_registrations WHERE mailbox_id = ?1",
+            [mailbox_id.as_bytes().as_slice()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let corrupt = |what: &str| StoreError(format!("corrupt database: {what}"));
+    let Some((mailbox_key, version, write_key, signature)) = stored else {
+        return Ok(None);
+    };
+    let record = MailboxRegistration::from_parts(
+        &mailbox_key,
+        version_from(&version)?,
+        &write_key,
+        &signature,
+    )
+    .map_err(|_| corrupt("a stored registration is not in canonical form"))?;
+    if record.mailbox_id() != *mailbox_id {
+        return Err(corrupt(
+            "a stored registration is filed under another mailbox id",
+        ));
+    }
+    Ok(Some(record))
 }
 
 #[cfg(test)]
-mod tests {
-    use pigeon_crypto::device_auth::DeviceAuthKey;
-
-    use super::{super::tests::sqlite, *};
-    use crate::store::tests::{LIMITS, id};
-
-    #[test]
-    fn sqlite_registry_contract() {
-        crate::registry::tests::contract(&sqlite().1);
-    }
-
-    #[test]
-    fn sqlite_registry_quota_contract() {
-        crate::registry::tests::quota_contract(&sqlite().1);
-    }
-
-    #[test]
-    fn sqlite_registry_quota_counts_mailboxes_registered_by_another_handle() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("mailboxes.db");
-        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
-        let first = SqliteMailboxStore::open(&path, LIMITS).unwrap();
-        let second = SqliteMailboxStore::open(&path, LIMITS).unwrap();
-        assert_eq!(
-            first.register_within_quota(&id(1), &key, 1).unwrap(),
-            RegisterOutcome::Registered
-        );
-        // The other handle sees the mailbox in the count, not only in its own writes.
-        assert_eq!(
-            second.register_within_quota(&id(2), &key, 1).unwrap(),
-            RegisterOutcome::QuotaExceeded
-        );
-    }
-
-    /// Threads on two separate connections to one database file, all racing
-    /// for a quota smaller than the number of attempts: exactly the quota
-    /// succeeds (spec §4.5; the count and the insert are one statement).
-    #[test]
-    fn concurrent_registrations_on_two_handles_never_exceed_the_quota() {
-        use std::sync::{Arc, Barrier};
-
-        const THREADS: u8 = 8;
-        const ATTEMPTS_PER_THREAD: u8 = 6;
-        const QUOTA: u64 = 10;
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("mailboxes.db");
-        let handles = [
-            Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap()),
-            Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap()),
-        ];
-        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
-        let start = Arc::new(Barrier::new(usize::from(THREADS)));
-        let workers: Vec<_> = (0..THREADS)
-            .map(|thread| {
-                let handle = Arc::clone(&handles[usize::from(thread) % handles.len()]);
-                let start = Arc::clone(&start);
-                std::thread::spawn(move || {
-                    start.wait();
-                    (0..ATTEMPTS_PER_THREAD)
-                        .map(|attempt| {
-                            // Every attempt is a distinct new mailbox.
-                            let mailbox = id(thread * ATTEMPTS_PER_THREAD + attempt);
-                            handle.register_within_quota(&mailbox, &key, QUOTA).unwrap()
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        let outcomes: Vec<RegisterOutcome> = workers
-            .into_iter()
-            .flat_map(|worker| worker.join().unwrap())
-            .collect();
-
-        let count = |wanted: RegisterOutcome| {
-            outcomes
-                .iter()
-                .filter(|outcome| **outcome == wanted)
-                .count() as u64
-        };
-        assert_eq!(outcomes.len(), usize::from(THREADS * ATTEMPTS_PER_THREAD));
-        assert_eq!(count(RegisterOutcome::Registered), QUOTA);
-        assert_eq!(
-            count(RegisterOutcome::QuotaExceeded),
-            u64::from(THREADS * ATTEMPTS_PER_THREAD) - QUOTA
-        );
-        for handle in &handles {
-            assert_eq!(handle.mailbox_count().unwrap(), QUOTA);
-        }
-    }
-
-    #[test]
-    fn sqlite_registry_keeps_keys_across_a_restart_and_between_handles() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("mailboxes.db");
-        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
-        let first = SqliteMailboxStore::open(&path, LIMITS).unwrap();
-        assert_eq!(
-            first.register(&id(1), &key).unwrap(),
-            RegisterOutcome::Registered
-        );
-        // A second handle (the node process while a tool registers) sees it at once.
-        let second = SqliteMailboxStore::open(&path, LIMITS).unwrap();
-        assert_eq!(first.read_key(&id(1)).unwrap(), Some(key));
-        assert_eq!(second.read_key(&id(1)).unwrap(), Some(key));
-        drop((first, second));
-        let reopened = SqliteMailboxStore::open(&path, LIMITS).unwrap();
-        assert_eq!(reopened.read_key(&id(1)).unwrap(), Some(key));
-    }
-
-    #[test]
-    fn sqlite_registry_refuses_a_stored_key_that_is_not_canonical() {
-        let (_dir, store) = sqlite();
-        // Wrong type byte, too short, too long, empty.
-        for bytes in [vec![6_u8; 33], vec![5_u8; 32], vec![5_u8; 34], vec![]] {
-            lock(&store.inner)
-                .conn
-                .execute(
-                    "INSERT OR REPLACE INTO mailbox_keys (mailbox_id, public_key) VALUES (?1, ?2)",
-                    params![id(1).as_bytes().as_slice(), bytes],
-                )
-                .unwrap();
-            let err = store.read_key(&id(1)).unwrap_err();
-            assert!(err.to_string().contains("not canonical"), "{err}");
-        }
-    }
-}
+mod tests;

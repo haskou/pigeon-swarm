@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Acceptance criteria 2 and 3 of PS-015 and criterion 3 of PS-082, with real
-//! processes.
+//! Acceptance criteria 2 and 3 of PS-015, with real processes.
 //!
 //! Two `pigeon-node` processes with separate data directories (no shared
 //! volume) run on different ports. A client writes to node A; A replicates the
 //! blob to node B over `/pigeon/mailbox/0`. The test then reads the blob from
 //! B's own `SQLite` file with the `MailboxStore` API.
 //!
-//! Reading goes through the real `MailboxAuth` of the binary
-//! (`SignedChallengeAuth`): the test registers a device authentication key for
-//! the mailbox in B's database, asks B for a challenge, signs it with that key
-//! and gets the blob from B over the network. Every other way to read is
-//! denied: a reused challenge, another key, an unregistered mailbox (node A),
-//! no signature at all.
+//! Over the network the binary serves no `Get` on `/pigeon/mailbox/0` any more
+//! (PS-498): its device-key registry was dropped, and the read under the
+//! mailbox key comes with `/pigeon/mailbox/1`. The test shows that a `Get`
+//! for a blob that is on B's disk is denied by both processes.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -23,14 +20,10 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{NodeProcess, TestClient, WAIT, peer_of, random_mailbox, signed_get};
-use pigeon_crypto::device_auth::DeviceAuthKey;
-use pigeon_node::{
-    registry::{MailboxRegistry as _, RegisterOutcome},
-    store::{MailboxStore, SqliteMailboxStore, StoreLimits},
-};
+use common::{NodeProcess, TestClient, WAIT, peer_of, random_mailbox};
+use pigeon_node::store::{MailboxStore, SqliteMailboxStore, StoreLimits};
 use pigeon_proto::{
-    challenge::ChallengeNonce,
+    challenge::{ChallengeNonce, ChallengeRequest},
     mailbox::{ErrorCode, Get, Put, Request, Response},
 };
 
@@ -51,7 +44,7 @@ async fn eventually<T>(mut probe: impl FnMut() -> Option<T>) -> T {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn blob_written_to_node_a_arrives_at_node_b_and_is_read_there_with_a_signed_get() {
+async fn blob_written_to_node_a_arrives_at_node_b_and_no_get_is_served_by_either_node() {
     let dir_a = tempfile::tempdir().unwrap();
     let dir_b = tempfile::tempdir().unwrap();
 
@@ -105,69 +98,25 @@ async fn blob_written_to_node_a_arrives_at_node_b_and_is_read_there_with_a_signe
     assert_eq!(store_a.blob_count(&mailbox).unwrap(), 1);
     assert_eq!(store_b.blob_count(&mailbox).unwrap(), 1);
 
-    // The mailbox owner's device authentication key is registered with node B
-    // only: B's database is the registry its `MailboxAuth` reads at every Get.
-    let owner_key = DeviceAuthKey::generate().unwrap();
-    assert_eq!(
-        store_b
-            .register(&mailbox, &owner_key.public_key().unwrap())
-            .unwrap(),
-        RegisterOutcome::Registered
-    );
-
-    // PS-082 criterion 3: a real, authorized Get over the network.
-    let peer_b = client.connect(&addr_b).await;
-    assert_eq!(
-        client.read_mailbox(peer_b, mailbox, &owner_key).await,
-        Response::Get {
-            blobs: vec![vec![0xC3; 4096]]
-        }
-    );
-    // Reading is non-destructive, and every read needs its own challenge.
-    assert_eq!(
-        client.read_mailbox(peer_b, mailbox, &owner_key).await,
-        Response::Get {
-            blobs: vec![vec![0xC3; 4096]]
-        }
-    );
-
+    // The blob is on B's disk, yet no `Get` is served: not with a proof of any
+    // kind, and not for the node that took the write either.
     let denied = Response::Error(ErrorCode::Denied);
-    // A challenge that was already used is denied, signature and all.
-    let nonce = client.challenge(peer_b, mailbox).await;
-    let get = signed_get(peer_b, mailbox, &nonce, &owner_key);
-    assert!(matches!(
-        client.request(peer_b, get.clone()).await.unwrap(),
-        Response::Get { .. }
-    ));
-    assert_eq!(client.request(peer_b, get).await.unwrap(), denied);
-
-    // Another key, or no signature, is denied.
-    let stranger = DeviceAuthKey::generate().unwrap();
-    assert_eq!(
-        client.read_mailbox(peer_b, mailbox, &stranger).await,
-        denied
-    );
-    let nonce = client.challenge(peer_b, mailbox).await;
-    let unsigned = Request::Get(Get {
+    let peer_b = client.connect(&addr_b).await;
+    for (node, proof) in [
+        (peer_b, vec![]),
+        (peer_b, vec![0x5A; 64]),
+        (peer_a, vec![0x5A; 64]),
+    ] {
+        let get = Request::Get(Get {
+            mailbox_id: mailbox,
+            auth_proof: proof,
+            challenge_nonce: ChallengeNonce::new([0x42; 32]),
+        });
+        assert_eq!(client.request(node, get).await.unwrap(), denied);
+    }
+    // A challenge is not issued either: there is nothing left to answer it.
+    let challenge = Request::Challenge(ChallengeRequest {
         mailbox_id: mailbox,
-        auth_proof: vec![],
-        challenge_nonce: nonce,
     });
-    assert_eq!(client.request(peer_b, unsigned).await.unwrap(), denied);
-    // A challenge nobody issued is denied.
-    let invented = ChallengeNonce::new([0x42; 32]);
-    let get = signed_get(peer_b, mailbox, &invented, &owner_key);
-    assert_eq!(client.request(peer_b, get).await.unwrap(), denied);
-
-    // An unregistered mailbox is denied exactly like a bad proof, on B...
-    let unregistered = random_mailbox();
-    assert_eq!(
-        client.read_mailbox(peer_b, unregistered, &owner_key).await,
-        denied
-    );
-    // ...and node A, where the key was never registered, denies the owner too.
-    assert_eq!(
-        client.read_mailbox(peer_a, mailbox, &owner_key).await,
-        denied
-    );
+    assert_eq!(client.request(peer_b, challenge).await.unwrap(), denied);
 }

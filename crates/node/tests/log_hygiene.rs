@@ -4,10 +4,13 @@
 //! dependencies the audit found risky (`docs/security-logging.md`) stay
 //! quiet.
 //!
-//! The node runs with `RUST_LOG=trace` and serves a real register, put and
-//! signed get over TCP (noise + yamux) and over QUIC (quinn). The
-//! test plants known values in that traffic and searches the node's whole
-//! output for them in every rendering a `Debug` or `Display` could use.
+//! The node runs with `RUST_LOG=trace` and serves a put, a challenge request,
+//! a register and a get that carry planted proofs over TCP (noise + yamux) and
+//! over QUIC (quinn). The `/pigeon/mailbox/0` register and get are denied
+//! since PS-498, which is the point: a refused request must not print what it
+//! carried either. The test plants known values in that traffic and searches
+//! the node's whole output for them in every rendering a `Debug` or `Display`
+//! could use.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -18,12 +21,11 @@ mod common;
 
 use std::fmt::Write as _;
 
-use common::{NodeProcess, TestClient, random_mailbox, signed_get, signed_register};
+use common::{NodeProcess, TestClient, random_mailbox};
 use libp2p::Multiaddr;
-use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    mailbox::{MailboxId, Put, Request, Response},
+    mailbox::{ErrorCode, Get, MailboxId, Put, Register, Request, Response},
 };
 
 /// Printable on purpose: a blob that is logged as text is found as text.
@@ -112,31 +114,31 @@ fn mailbox_bytes(mailbox: MailboxId) -> Vec<u8> {
     mailbox.as_bytes().to_vec()
 }
 
-/// The proof fields of a `Register` or `Get` request.
-fn proof_of(request: &Request) -> Vec<u8> {
-    match request {
-        Request::Register(register) => register.proof.clone(),
-        Request::Get(get) => get.auth_proof.clone(),
-        other => panic!("a request without a proof: {other:?}"),
-    }
+/// A proof that is recognisable in a log in any rendering: no two bytes alike.
+fn planted_proof(first: u8) -> Vec<u8> {
+    (0..64)
+        .map(|offset| first.wrapping_add(offset * 3))
+        .collect()
 }
 
-/// Registers a mailbox, writes [`BLOB_MARKER`] to it and reads it back with a
-/// signed `Get`, over `addr`; returns what was planted on the wire.
+/// Sends a put, a register and a get that carry planted values over `addr`,
+/// and returns what was planted on the wire. The register and the get are
+/// denied; the put is stored.
 async fn serve_one_mailbox(addr: &Multiaddr) -> Vec<Planted> {
     let mut client = TestClient::new();
     let node = client.connect(addr).await;
     let mailbox = random_mailbox();
-    let key = DeviceAuthKey::generate().unwrap();
+    let denied = Response::Error(ErrorCode::Denied);
 
-    let register_nonce = client.challenge(node, mailbox).await;
-    let node = client.authenticated_peer(node);
-    let register = signed_register(node, mailbox, &register_nonce, &key);
-    let register_proof = proof_of(&register);
-    assert_eq!(
-        client.request(node, register).await.unwrap(),
-        Response::Register
-    );
+    let register_nonce = ChallengeNonce::new([0x6B; 32]);
+    let register_proof = planted_proof(0x81);
+    let register = Request::Register(Register {
+        mailbox_id: mailbox,
+        public_key: [0x05; 33],
+        proof: register_proof.clone(),
+        challenge_nonce: register_nonce,
+    });
+    assert_eq!(client.request(node, register).await.unwrap(), denied);
 
     let put = Request::Put(Put {
         mailbox_id: mailbox,
@@ -145,15 +147,14 @@ async fn serve_one_mailbox(addr: &Multiaddr) -> Vec<Planted> {
     });
     assert_eq!(client.request(node, put).await.unwrap(), Response::Put);
 
-    let get_nonce = client.challenge(node, mailbox).await;
-    let get = signed_get(node, mailbox, &get_nonce, &key);
-    let get_proof = proof_of(&get);
-    assert_eq!(
-        client.request(node, get).await.unwrap(),
-        Response::Get {
-            blobs: vec![BLOB_MARKER.to_vec()]
-        }
-    );
+    let get_nonce = ChallengeNonce::new([0xA7; 32]);
+    let get_proof = planted_proof(0x13);
+    let get = Request::Get(Get {
+        mailbox_id: mailbox,
+        auth_proof: get_proof.clone(),
+        challenge_nonce: get_nonce,
+    });
+    assert_eq!(client.request(node, get).await.unwrap(), denied);
 
     let nonce_bytes = |nonce: &ChallengeNonce| nonce.as_bytes().to_vec();
     vec![

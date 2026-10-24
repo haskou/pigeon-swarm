@@ -3,12 +3,14 @@
 //!
 //! [`SqliteMailboxStore`] implements the [`MailboxStore`](super::MailboxStore)
 //! port in `blobs` and the
-//! [`MailboxRegistry`](crate::registry::MailboxRegistry) port in `registry`.
-//! Both share the connection opened here, so a blob write and a key
-//! registration are serialized by the same lock and the same `SQLite` file.
+//! [`MailboxRegistry`](crate::registry::MailboxRegistry) port in `registry`
+//! (its tables and the step from the v0 schema are in `registry_schema`).
+//! Both share the connection opened here, so a blob write and a registration
+//! are serialized by the same lock and the same `SQLite` file.
 
 mod blobs;
 mod registry;
+mod registry_schema;
 
 use std::{path::Path, sync::Mutex};
 
@@ -44,13 +46,18 @@ impl SqliteMailboxStore {
         Self::init(conn, limits)
     }
 
-    fn init(conn: Connection, limits: StoreLimits) -> Result<Self, StoreError> {
+    fn init(mut conn: Connection, limits: StoreLimits) -> Result<Self, StoreError> {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Before the first write (journal mode, tables): a database this node
+        // does not know is refused as it is, not changed first.
+        registry_schema::refuse_unknown_schema(&conn)?;
         // `journal_mode` returns a row, so it cannot go through `execute_batch`.
         conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
         conn.execute_batch("PRAGMA synchronous = NORMAL;")?;
         conn.execute_batch(blobs::SCHEMA)?;
-        conn.execute_batch(registry::SCHEMA)?;
+        // After the blob tables exist (the step from schema 0 deletes blobs)
+        // and before the byte total is read (it must not count them).
+        registry_schema::prepare(&mut conn)?;
         let total_bytes = blobs::stored_total_bytes(&conn)?;
         Ok(Self {
             limits,

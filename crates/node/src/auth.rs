@@ -4,16 +4,16 @@
 //! The node never interprets `auth_proof`; it calls the port on every `Get`
 //! (spec §4.5: reading needs a signature over a challenge, by the mailbox's
 //! registered key). The port also issues the challenge, because only the
-//! implementation knows how it will check the answer.
-//! [`crate::challenge_auth::SignedChallengeAuth`] is the implementation over
-//! `pigeon-crypto` (PS-082); [`DenyAll`] rejects every `Get`.
+//! implementation knows how it will check the answer. [`DenyAll`] rejects every
+//! `Get` and is the only implementation: the device-key reader of PS-082 had no
+//! key left to check once the v0 registry was dropped (PS-498, ADR 0021 section
+//! 2.12), and the reader under the mailbox key (`pigeon.mailbox-read.v1`,
+//! ADR 0021 section 2.4) needs the read proof of `pigeon-crypto` first.
 
 use std::fmt;
 
 use libp2p::PeerId;
 use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId};
-
-use crate::registration::{RegisterAuthRequest, RegisterDecision};
 
 /// What the port is told about one `Get`.
 ///
@@ -89,15 +89,6 @@ pub trait MailboxAuth: Send + Sync {
 
     /// Decides whether the `Get` may proceed.
     fn authorize_get(&self, request: &GetAuthRequest<'_>) -> AuthDecision;
-
-    /// Registers a mailbox if the proof of possession holds and the node's
-    /// admission policy allows it (see [`crate::registration`]).
-    ///
-    /// The default refuses every registration, so an implementation that does
-    /// not mention registration cannot admit anyone by accident.
-    fn register_mailbox(&self, _request: &RegisterAuthRequest<'_>) -> RegisterDecision {
-        RegisterDecision::Denied
-    }
 }
 
 /// Default implementation: rejects every `Get`.
@@ -132,16 +123,6 @@ mod tests {
             let request = GetAuthRequest::new(&id, proof, &nonce, &local, &remote);
             assert_eq!(DenyAll.authorize_get(&request), AuthDecision::Deny);
         }
-    }
-
-    #[test]
-    fn deny_all_registers_nobody() {
-        let id = MailboxId::new([1; 32]);
-        let nonce = ChallengeNonce::new([2; 32]);
-        let (local, remote) = (PeerId::random(), PeerId::random());
-        let key = [5; 33];
-        let request = RegisterAuthRequest::new(&id, &key, &[0; 64], &nonce, &local, &remote);
-        assert_eq!(DenyAll.register_mailbox(&request), RegisterDecision::Denied);
     }
 
     #[test]

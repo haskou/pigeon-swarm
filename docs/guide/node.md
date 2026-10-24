@@ -2,8 +2,10 @@
 # Running a node
 
 `pigeon-node` is the node of the public network. Today it keeps mailboxes:
-clients register a mailbox, other clients store end-to-end encrypted blobs in
-it, and the owner reads them back. The node never sees plaintext. Swarm storage,
+clients store end-to-end encrypted blobs in them for their owners. Registering
+and reading a mailbox are moving to a new protocol, `/pigeon/mailbox/1` (see
+[Mailbox registrations and upgrading](#mailbox-registrations-and-upgrading)).
+The node never sees plaintext. Swarm storage,
 private networks and governance are not part of it yet.
 
 Build and tooling details are in [the developer guide](../dev.md); the
@@ -115,6 +117,26 @@ meaning and what validation refuses.
 
 `--help` prints the same list from the program itself, and `--version` prints
 the version.
+
+## Mailbox registrations and upgrading
+
+A mailbox is registered with a record signed by the mailbox's own key
+(ADR 0021 section 2.3). The node keeps the record with its version; a new
+version replaces the old one, an older or equal one with different bytes is
+refused, and when a registration is removed the node keeps the highest version
+it had, so an old record cannot bring the mailbox back.
+`--allow-new-mailboxes` and `--max-mailboxes` limit only mailboxes the node
+does not hold yet; a valid new version of a mailbox it holds is not
+counted against them.
+
+The mailbox database has a schema number. A node that opens a database written
+by `/pigeon/mailbox/0` (schema 0, mailboxes registered with a device key) drops
+those registrations and the blobs of those mailboxes, and logs one warning with
+the counts. This happens once: the next start finds schema 2 and logs nothing.
+A database with any other schema number is refused at start and left as it is.
+
+Until the `/pigeon/mailbox/1` protocol is served, `Register` and `Get` on
+`/pigeon/mailbox/0` are always denied; `Put` and replication work as before.
 
 ## Logs
 

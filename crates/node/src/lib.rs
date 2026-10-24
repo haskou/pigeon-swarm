@@ -3,11 +3,13 @@
 //!
 //! Skeleton (PS-015): public network only, the mailbox protocol
 //! `/pigeon/mailbox/0`, an `SQLite` store and the `MailboxAuth` port.
-//! PS-082 implements the port: a `Get` must answer a one-time [`challenge`]
-//! with a signature by the mailbox key ([`challenge_auth`]), and the keys live
-//! in the [`registry`].
-//! PS-123 adds `Register`: a mailbox is registered over the wire with a proof
-//! of possession of its key, subject to the owner's [`registration`] policy.
+//! PS-082 and PS-123 added a device-key `Get` and `Register` on that protocol;
+//! PS-498 removed both with the v0 registry (ADR 0021 section 2.12): the
+//! [`registry`] now holds the mailbox-key-signed registration record of ADR 0021
+//! section 2.3 with its version floor and tombstone, and [`registration`] is the
+//! `Register` rule of `/pigeon/mailbox/1` under the owner's admission policy.
+//! The one-time [`challenge`] book stays; a `/0` `Get` is denied until the read
+//! under the mailbox key lands.
 //! PS-143 adds [`logging`]: the node's log filter, with the audited dependency
 //! caps that `RUST_LOG` cannot raise.
 //! PS-309 adds the directory [`records`] stores, starting with the `DeviceList`.
@@ -17,7 +19,6 @@
 
 pub mod auth;
 pub mod challenge;
-pub mod challenge_auth;
 pub mod codec;
 pub mod config;
 pub mod connection_gate;

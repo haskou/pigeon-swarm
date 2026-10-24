@@ -79,12 +79,15 @@ fn signed_under_another_domain(bytes: &[u8]) -> Vec<u8> {
         seed.identity().expect("identity"),
         seed.identity_pq().expect("pq identity"),
     );
-    let other_domain = b"pigeon.device-list.v2";
+    // The next version of the real domain, built at run time: the registered
+    // `.v2` string is designed but not yet in the code (ADR 0001 [A4]).
+    let mut other_domain = DeviceList::DOMAIN.to_vec();
+    *other_domain.last_mut().expect("domain has a version") = b'2';
     let message = signed.fields.signed_message().expect("message");
     let layout = message
         .strip_prefix(DeviceList::DOMAIN)
         .expect("domain prefix");
-    let signature = dual_sign(&identity, &identity_pq, other_domain, layout).expect("signed");
+    let signature = dual_sign(&identity, &identity_pq, &other_domain, layout).expect("signed");
     encode(&Signed {
         fields: signed.fields,
         signature: RecordSignature::new(

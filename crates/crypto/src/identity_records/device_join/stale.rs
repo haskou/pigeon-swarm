@@ -3,7 +3,9 @@
 //! (ADR 0014 section 2.4, "Revocations that arrive below the floor", amendment
 //! PS-318): which of them are new, and the join with them applied. Pure
 //! functions over the join's entries; no signature is checked here, and the
-//! caller decides when to compute and when to apply.
+//! caller decides when to compute and when to apply. The node's join and a
+//! contact's `VerifiedDeviceList` (ADR 0011 section 2.6 point 6, PS-347) both
+//! call them, so nodes and clients run one rule.
 
 use std::collections::BTreeMap;
 
@@ -23,7 +25,10 @@ type KeyBytes = [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES];
 /// rest are dropped, and a join at the cap never adds a key anyway, ADR 0011
 /// section 2.6 point 5). Listed entries are never new: a stale list adds
 /// nothing.
-pub(super) fn new_tombstones(held: &[DeviceEntry], received: &[DeviceEntry]) -> Vec<DeviceEntry> {
+pub(in crate::identity_records) fn new_tombstones(
+    held: &[DeviceEntry],
+    received: &[DeviceEntry],
+) -> Vec<DeviceEntry> {
     let states: BTreeMap<KeyBytes, DeviceState> = held
         .iter()
         .map(|entry| (entry.auth_public_key, entry.state))
@@ -55,7 +60,7 @@ pub(super) fn new_tombstones(held: &[DeviceEntry], received: &[DeviceEntry]) -> 
 ///
 /// [`RecordError::DeviceListFull`] if the result would pass
 /// [`MAX_DEVICE_ENTRIES`] (the tombstones were computed against another join).
-pub(super) fn with_tombstones(
+pub(in crate::identity_records) fn with_tombstones(
     held: &[DeviceEntry],
     tombstones: &[DeviceEntry],
 ) -> Result<Vec<DeviceEntry>, RecordError> {

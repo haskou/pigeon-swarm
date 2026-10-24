@@ -81,12 +81,13 @@ derive Clone for error::SeedError
 derive Clone for identity::IdentityPublicKey
 derive Clone for identity_pq::IdentityPqPublicKey
 derive Clone for identity_records::AccountKeys
-derive Clone for identity_records::device_join::DeviceListJoin
 derive Clone for identity_records::device_join::AcceptOutcome
+derive Clone for identity_records::device_join::DeviceListJoin
 derive Clone for identity_records::device_join::StaleOutcome
 derive Clone for identity_records::device_list::DeviceSet
 derive Clone for identity_records::device_list::DeviceStatus
 derive Clone for identity_records::device_list::RemoteDevice
+derive Clone for identity_records::device_list::StaleListOutcome
 derive Clone for identity_records::device_list::VerifiedDeviceList
 derive Clone for identity_records::identity_doc::VerifiedIdentityDoc
 derive Clone for identity_records::profile::ProfileContent
@@ -137,12 +138,13 @@ derive Debug for error::RecordError
 derive Debug for error::SeedError
 derive Debug for identity::IdentityPublicKey
 derive Debug for identity_records::AccountKeys
-derive Debug for identity_records::device_join::DeviceListJoin
 derive Debug for identity_records::device_join::AcceptOutcome
+derive Debug for identity_records::device_join::DeviceListJoin
 derive Debug for identity_records::device_join::StaleOutcome
 derive Debug for identity_records::device_list::DeviceSet
 derive Debug for identity_records::device_list::DeviceStatus
 derive Debug for identity_records::device_list::RemoteDevice
+derive Debug for identity_records::device_list::StaleListOutcome
 derive Debug for identity_records::device_list::VerifiedDeviceList
 derive Debug for identity_records::identity_doc::VerifiedIdentityDoc
 derive Debug for identity_records::profile::ProfileContent
@@ -176,12 +178,13 @@ derive Eq for error::SeedError
 derive Eq for identity::IdentityPublicKey
 derive Eq for identity_pq::IdentityPqPublicKey
 derive Eq for identity_records::AccountKeys
-derive Eq for identity_records::device_join::DeviceListJoin
 derive Eq for identity_records::device_join::AcceptOutcome
+derive Eq for identity_records::device_join::DeviceListJoin
 derive Eq for identity_records::device_join::StaleOutcome
 derive Eq for identity_records::device_list::DeviceSet
 derive Eq for identity_records::device_list::DeviceStatus
 derive Eq for identity_records::device_list::RemoteDevice
+derive Eq for identity_records::device_list::StaleListOutcome
 derive Eq for identity_records::device_list::VerifiedDeviceList
 derive Eq for identity_records::identity_doc::VerifiedIdentityDoc
 derive Eq for identity_records::profile::ProfileContent
@@ -228,12 +231,13 @@ derive PartialEq for error::SeedError
 derive PartialEq for identity::IdentityPublicKey
 derive PartialEq for identity_pq::IdentityPqPublicKey
 derive PartialEq for identity_records::AccountKeys
-derive PartialEq for identity_records::device_join::DeviceListJoin
 derive PartialEq for identity_records::device_join::AcceptOutcome
+derive PartialEq for identity_records::device_join::DeviceListJoin
 derive PartialEq for identity_records::device_join::StaleOutcome
 derive PartialEq for identity_records::device_list::DeviceSet
 derive PartialEq for identity_records::device_list::DeviceStatus
 derive PartialEq for identity_records::device_list::RemoteDevice
+derive PartialEq for identity_records::device_list::StaleListOutcome
 derive PartialEq for identity_records::device_list::VerifiedDeviceList
 derive PartialEq for identity_records::identity_doc::VerifiedIdentityDoc
 derive PartialEq for identity_records::profile::ProfileContent
@@ -259,6 +263,7 @@ enum error::SeedError
 enum identity_records::device_join::AcceptOutcome
 enum identity_records::device_join::StaleOutcome
 enum identity_records::device_list::DeviceStatus
+enum identity_records::device_list::StaleListOutcome
 enum kdf::RamPolicy
 enum local_protection::PasswordRule
 field identity_records::profile::ProfileContent.avatar_original:Option<ImageReference>
@@ -319,6 +324,7 @@ fn identity_records::device_list::DeviceSet::revoked(&self)->Vec<DeviceAuthPubli
 fn identity_records::device_list::DeviceSet::status(&self,key:&DeviceAuthPublicKey)->Option<DeviceStatus>
 fn identity_records::device_list::RecordSigner<'_>::device_list(&self,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
 fn identity_records::device_list::VerifiedDeviceList::active_device(&self,device_id:DeviceId)->Option<RemoteDevice>
+fn identity_records::device_list::VerifiedDeviceList::learn_from_stale(bytes:&[u8],keys:&AccountKeys,held:&Self)->Result<StaleListOutcome,RecordError>
 fn identity_records::device_list::VerifiedDeviceList::merge(&self,other:&Self)->Result<(DeviceSet,u64),RecordError>
 fn identity_records::device_list::VerifiedDeviceList::verify(bytes:&[u8],keys:&AccountKeys,known:Option<&Self>)->Result<Self,RecordError>
 fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
@@ -525,6 +531,9 @@ variant identity_records::device_join::StaleOutcome::NothingNew
 variant identity_records::device_list::DeviceStatus::Active(DeviceId)
 variant identity_records::device_list::DeviceStatus::Revoked(DeviceId)
 variant identity_records::device_list::DeviceStatus::Standby(DeviceId)
+variant identity_records::device_list::StaleListOutcome::Learned(VerifiedDeviceList)
+variant identity_records::device_list::StaleListOutcome::NotStale
+variant identity_records::device_list::StaleListOutcome::NothingNew
 variant kdf::RamPolicy::Checked
 variant kdf::RamPolicy::Proceed
 variant local_protection::PasswordRule::Mandatory

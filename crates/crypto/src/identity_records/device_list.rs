@@ -30,6 +30,8 @@
 //! returns the join, so an owner's newer but unmerged list cannot bring a
 //! revoked key back. **At the cap** ([`MAX_DEVICE_ENTRIES`]) nothing can be
 //! added, but a revocation still can: it changes an entry, it adds none.
+//! **A list at or below the held version** still teaches its tombstones
+//! ([`VerifiedDeviceList::learn_from_stale`], ADR 0011 section 2.6 point 6).
 //!
 //! **Why reusing an id is safe** (decision S2, ADR 0011 section 2.6):
 //! libsignal finds a session by (name, device id) and, on send, checks only
@@ -41,9 +43,10 @@
 
 use std::collections::BTreeMap;
 
-use pigeon_proto::identity_records::{DeviceEntry, DeviceList, MAX_DEVICE_ENTRIES, Signed};
+use pigeon_proto::identity_records::{DeviceList, MAX_DEVICE_ENTRIES, Signed};
 
 mod entry;
+mod learn;
 mod merge;
 
 use self::entry::{Entry, KeyBytes};
@@ -189,22 +192,6 @@ impl DeviceSet {
             .map(|entry| entry.key)
             .collect()
     }
-
-    /// The record entries, in ascending key order (the order the layout needs).
-    pub(super) fn entries(&self) -> Vec<DeviceEntry> {
-        self.0.values().copied().map(Entry::to_record).collect()
-    }
-
-    /// The set of decoded entries, with every key validated (ADR 0001 section
-    /// 2.9 point 4: device keys get the identity key's canonical-form check).
-    pub(super) fn from_entries(entries: &[DeviceEntry]) -> Result<Self, RecordError> {
-        let mut set = BTreeMap::new();
-        for record in entries {
-            let entry = Entry::from_record(record)?;
-            set.insert(entry.key.serialize(), entry);
-        }
-        Ok(Self(set))
-    }
 }
 
 /// A device that a verified `DeviceList` lists as the active holder of its
@@ -241,6 +228,21 @@ impl RemoteDevice {
     }
 }
 
+/// What a verifier learns from a `DeviceList` that is not newer than the one
+/// it holds ([`VerifiedDeviceList::learn_from_stale`]). Public data.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum StaleListOutcome {
+    /// The list revokes nothing the held list does not already have (or has
+    /// no room for). No signature was verified.
+    NothingNew,
+    /// The list is signed by the account and revokes something new: the held
+    /// list with only those tombstones applied, at the held version.
+    Learned(VerifiedDeviceList),
+    /// The list is newer than the held one: not for this step. The caller
+    /// calls [`VerifiedDeviceList::verify`]. No signature was verified.
+    NotStale,
+}
+
 /// A `DeviceList` whose canonical form, keys, account, version and both
 /// signatures were checked. Public data.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -264,7 +266,8 @@ impl VerifiedDeviceList {
     /// did not see a revocation yet, and replacing would bring the revoked key
     /// back. The result carries the received version. If the join would pass
     /// [`MAX_DEVICE_ENTRIES`], the result is `known` with the received
-    /// revocations applied and no key added (a revocation is never lost).
+    /// tombstones applied by the rule of [`Self::learn_from_stale`] and no
+    /// listed key added (a revocation the contact has room for is never lost).
     ///
     /// # Errors
     ///
@@ -283,9 +286,12 @@ impl VerifiedDeviceList {
         verify_decoded(&signed, keys, None, known.map(|known| known.version))?;
         let devices = match known {
             None => received,
-            Some(known) => known.devices.merge(&received).unwrap_or_else(|_| {
-                DeviceSet(merge::with_revocations_of(&known.devices.0, &received.0))
-            }),
+            Some(known) => match known.devices.merge(&received) {
+                Ok(joined) => joined,
+                Err(_over_the_cap) => {
+                    DeviceSet(merge::with_revocations_of(&known.devices.0, &received.0)?)
+                }
+            },
         };
         Ok(Self {
             account_id: keys.account_id,
@@ -301,6 +307,35 @@ impl VerifiedDeviceList {
             version,
             devices,
         }
+    }
+
+    /// Learns the tombstones of a received `DeviceList` whose version is at or
+    /// below the held list's (ADR 0011 section 2.6 point 6; the client side
+    /// of ADR 0014 section 2.4, and the same code as
+    /// `DeviceListJoin::learn_from_stale`): `held` is the list this verifier
+    /// holds for the account, `keys` the account's keys.
+    ///
+    /// The caller applies the format ratchet of ADR 0014 section 2.9 first.
+    /// A version above `held`'s is [`StaleListOutcome::NotStale`] (call
+    /// [`Self::verify`]). With no new tombstone the answer is
+    /// [`StaleListOutcome::NothingNew`] and **no signature is verified**.
+    /// Otherwise both signatures are checked, `XEdDSA` first.
+    /// [`StaleListOutcome::Learned`] is `held` with only those tombstones
+    /// applied, at the held version: no listed key, addition, id or version
+    /// of the stale list is taken.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::WrongAccount`] if `held` or the list is not the
+    /// account of `keys`; the decoding errors of a received list;
+    /// [`RecordError::InvalidSignature`] if the list has a new tombstone and
+    /// a signature does not verify. Nothing is learned on error.
+    pub fn learn_from_stale(
+        bytes: &[u8],
+        keys: &AccountKeys,
+        held: &Self,
+    ) -> Result<StaleListOutcome, RecordError> {
+        learn::learn_from_stale(bytes, keys, held)
     }
 
     /// The account.

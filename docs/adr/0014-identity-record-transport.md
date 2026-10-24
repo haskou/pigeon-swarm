@@ -269,8 +269,9 @@ never given; the rule guarantees that after it, no list of any version makes K a
   signed (2.6), so no new session with K starts through this node, but a contact's existing session with K lasts until
   the contact holds a list that revokes K. The merged v7 closes it: the revoker's device gets `STALE` and merges, and
   revocations propagate with priority (spec §4.7 step 3). Two follow-ups close what remains: the same learning rule on
-  the client side (the client version rule of ADR 0011 §2.6 also refuses v4 after v6), and reconciliation that offers
-  a lower `DeviceList` to a peer that holds a higher one (O7).
+  the client side (the client version rule of ADR 0011 §2.6 also refuses v4 after v6), **closed by ADR 0011 §2.6
+  point 6 (PS-323; code `VerifiedDeviceList::learn_from_stale`, PS-347)**, and reconciliation that offers a lower
+  `DeviceList` to a peer that holds a higher one (O7).
 
 **Revocations carried by a list refused as `CONFLICT` (amendment PS-343).** A list above the floor can revive one key
 and revoke another. The node holds v4, which revokes K and lists J; an owner device that never saw v4 publishes v6,
@@ -784,7 +785,9 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   verify, whatever the node answers: accepted, `STALE` or `CONFLICT`** (amendment PS-343; a list refused as
   `CONFLICT` teaches its tombstones, 2.4); a list whose signature fails is not counted, and teaches nothing. Done for
   stale lists by PS-322; widened to `CONFLICT` lists by PS-342. F5, security-lead with crypto-engineer, 2 points: the
-  same rule for contacts (an ADR 0011 §2.6 amendment: the client version rule also refuses v4 after v6). F6,
+  same rule for contacts (an ADR 0011 §2.6 amendment: the client version rule also refuses v4 after v6). **Closed by
+  ADR 0011 §2.6 point 6** (amendment PS-323; code and tests PS-347: `VerifiedDeviceList::learn_from_stale`, the cap
+  fallback, `crates/crypto/tests/contact_stale_lists.rs`). F6,
   sdk-engineer, inside PS-024: an owner device that gets `STALE` or `CONFLICT` for a `DeviceList`, or whose join holds
   a tombstone the latest list lacks, publishes the merge v+1.
 - **Followups for the producer** (cards): F1, crypto-engineer, 3 points: `DeviceBundle` and batch message builders and

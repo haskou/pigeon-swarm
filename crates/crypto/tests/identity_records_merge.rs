@@ -4,7 +4,9 @@
 //! always wins, revocations are per device key, a device id is reused once its
 //! holder is revoked, and no sequence of merges brings a revoked key back,
 //! under any id. The keys are real canonical device keys; the merge itself
-//! does no cryptography.
+//! does no cryptography. The last property (ADR 0011 section 2.6 point 6,
+//! card PS-347) signs its lists with real `XEdDSA` and ML-DSA-65 keys, because
+//! it runs the contact's and the node's steps, which verify them.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -17,9 +19,15 @@ use std::sync::OnceLock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::error::RecordError;
-use pigeon_crypto::identity_records::device_list::{DeviceSet, DeviceStatus};
+use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
+use pigeon_crypto::identity_records::device_list::{
+    DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
+};
+use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
+use pigeon_crypto::seed::Seed;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use proptest::prelude::*;
+use proptest::test_runner::Config;
 
 /// Few ids, so the generated sets reuse and collide on ids often.
 const MAX_TEST_DEVICE_ID: u8 = 4;
@@ -204,6 +212,88 @@ proptest! {
         let merged = other.merge(&set).expect("under the cap");
         prop_assert!(matches!(merged.status(&revoked), Some(DeviceStatus::Revoked(_))));
         prop_assert!(merged.active().iter().all(|(_, active)| *active != revoked));
+    }
+}
+
+/// The contact's step for one received list (ADR 0011 section 2.6 point 6.1):
+/// above the held version `verify` joins it, otherwise the stale step teaches
+/// its tombstones.
+fn contact_receives(
+    bytes: &[u8],
+    version: u64,
+    keys: &AccountKeys,
+    held: Option<VerifiedDeviceList>,
+) -> VerifiedDeviceList {
+    let Some(held) = held else {
+        return VerifiedDeviceList::verify(bytes, keys, None).expect("first list verifies");
+    };
+    if version > held.version() {
+        return VerifiedDeviceList::verify(bytes, keys, Some(&held)).expect("newer list verifies");
+    }
+    match VerifiedDeviceList::learn_from_stale(bytes, keys, &held).expect("genuine list") {
+        StaleListOutcome::Learned(learned) => learned,
+        StaleListOutcome::NothingNew => held,
+        StaleListOutcome::NotStale => panic!("a list at or below the held version is not newer"),
+    }
+}
+
+/// The node's step for the same list (ADR 0014 section 2.4): the join after
+/// it, a list refused as `CONFLICT` included.
+fn node_receives(
+    bytes: &[u8],
+    version: u64,
+    keys: &AccountKeys,
+    current: Option<DeviceListJoin>,
+) -> DeviceListJoin {
+    let Some(current) = current else {
+        return match DeviceListJoin::accept(bytes, keys, None).expect("first list accepted") {
+            AcceptOutcome::Accepted(first) => first,
+            other => panic!("the first list is accepted, got {other:?}"),
+        };
+    };
+    if version > current.version() {
+        return match DeviceListJoin::accept(bytes, keys, Some(&current)).expect("genuine list") {
+            AcceptOutcome::Accepted(joined) | AcceptOutcome::ConflictLearned(joined) => joined,
+            AcceptOutcome::Conflict => current,
+        };
+    }
+    match DeviceListJoin::learn_from_stale(bytes, keys, &current).expect("genuine list") {
+        StaleOutcome::Learned(learned) => learned,
+        StaleOutcome::NothingNew => current,
+        StaleOutcome::NotStale => panic!("a list at or below the floor is not newer"),
+    }
+}
+
+proptest! {
+    #![proptest_config(Config::with_cases(64))]
+
+    /// ADR 0011 section 2.6 point 6, the client form of the order proptest of
+    /// ADR 0014 section 5 F4: for any arrival order of genuinely signed lists
+    /// of one account (forks, equal versions, revocations), after each step
+    /// no key a received list revokes is active for the contact, and the
+    /// contact's revoked set is the node's `DeviceListJoin` over the same
+    /// lists (below the cap): both are the union of what the lists revoke.
+    #[test]
+    fn no_key_a_received_list_revokes_is_active_for_a_contact_in_any_arrival_order(
+        lists in prop::collection::vec((1u64..=5, device_set()), 2..=4).prop_shuffle(),
+    ) {
+        let seed = Seed::from_provisioning(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01")
+            .expect("canonical test seed");
+        let (identity, identity_pq) = (seed.identity().expect("identity"), seed.identity_pq().expect("pq identity"));
+        let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
+        let keys = signer.keys();
+        let (mut contact, mut node) = (None, None);
+        let mut revoked_by_received = BTreeSet::new();
+        for (version, devices) in &lists {
+            let bytes = signer.device_list(*version, devices).expect("signed");
+            contact = Some(contact_receives(&bytes, *version, keys, contact.take()));
+            node = Some(node_receives(&bytes, *version, keys, node.take()));
+            revoked_by_received.extend(revoked_keys(devices));
+            let (contact, node) = (contact.as_ref().expect("set"), node.as_ref().expect("set"));
+            prop_assert!(active_keys(contact.devices()).is_disjoint(&revoked_by_received));
+            prop_assert_eq!(revoked_keys(contact.devices()), revoked_by_received.clone());
+            prop_assert_eq!(revoked_keys(node.devices()), revoked_by_received.clone());
+        }
     }
 }
 

@@ -36,7 +36,7 @@ use pigeon_crypto::identity_pq::{
 };
 use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
 use pigeon_crypto::identity_records::device_list::{
-    DeviceSet, DeviceStatus, RemoteDevice, VerifiedDeviceList,
+    DeviceSet, DeviceStatus, RemoteDevice, StaleListOutcome, VerifiedDeviceList,
 };
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
 use pigeon_crypto::identity_records::profile::{
@@ -298,6 +298,8 @@ fn every_identity_record_function_has_the_documented_signature() {
         &AccountKeys,
         Option<&VerifiedDeviceList>,
     ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::verify;
+    let _: fn(&[u8], &AccountKeys, &VerifiedDeviceList) -> Result<StaleListOutcome, RecordError> =
+        VerifiedDeviceList::learn_from_stale;
     let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a AccountId = VerifiedDeviceList::account_id;
     let _: fn(&VerifiedDeviceList) -> u64 = VerifiedDeviceList::version;
     let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a DeviceSet = VerifiedDeviceList::devices;

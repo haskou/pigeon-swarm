@@ -397,7 +397,7 @@ fn entry_from_state(chunk: &[u8; ENTRY_BYTES]) -> Result<DeviceEntry, RecordErro
     })
 }
 
-mod stale;
+pub(in crate::identity_records) mod stale;
 
 #[cfg(test)]
 mod conflict_tests;

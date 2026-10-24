@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The stored form of one device key: its entry, and the conversion to and
-//! from the `DeviceList` record's entries.
+//! from the `DeviceList` record's entries (for one key, and for a whole set).
+
+use std::collections::BTreeMap;
 
 use pigeon_proto::identity_records::{DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry, DeviceState};
 
+use super::DeviceSet;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
@@ -43,5 +46,25 @@ impl Entry {
             device_id,
             revoked: record.state == DeviceState::Revoked,
         })
+    }
+}
+
+impl DeviceSet {
+    /// The record entries, in ascending key order (the order the layout needs).
+    pub(in crate::identity_records) fn entries(&self) -> Vec<DeviceEntry> {
+        self.0.values().copied().map(Entry::to_record).collect()
+    }
+
+    /// The set of decoded entries, with every key validated (ADR 0001 section
+    /// 2.9 point 4: device keys get the identity key's canonical-form check).
+    pub(in crate::identity_records) fn from_entries(
+        entries: &[DeviceEntry],
+    ) -> Result<Self, RecordError> {
+        let mut set = BTreeMap::new();
+        for record in entries {
+            let entry = Entry::from_record(record)?;
+            set.insert(entry.key.serialize(), entry);
+        }
+        Ok(Self(set))
     }
 }

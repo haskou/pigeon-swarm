@@ -4,7 +4,11 @@
 
 use std::collections::BTreeMap;
 
+use pigeon_proto::identity_records::DeviceEntry;
+
 use super::entry::{Entry, KeyBytes};
+use crate::error::RecordError;
+use crate::identity_records::device_join::stale::{new_tombstones, with_tombstones};
 
 impl Entry {
     /// The join of two entries of one key (module documentation).
@@ -32,19 +36,35 @@ pub(super) fn join(
     merged
 }
 
-/// `ours` with every key that `theirs` revokes revoked too, and nothing
-/// added: the fallback of a contact whose join would pass the cap
-/// (`VerifiedDeviceList::verify`). A revocation is never lost; an addition
-/// the contact cannot hold is not trusted.
+/// `ours` with the tombstones of `theirs` applied by the rule of the stale
+/// step (`new_tombstones`, `with_tombstones`: the same code as the node's), and
+/// nothing else added: the fallback of a contact whose join would pass the cap
+/// (`VerifiedDeviceList::verify`). A key `ours` holds is revoked; a key it
+/// lacks is added as revoked while there is room under the cap (ADR 0011
+/// section 2.6 point 6.3: a revocation the contact has room for is never
+/// dropped, or a later list that lists the key would make it active). An
+/// addition the contact cannot hold is not trusted.
+///
+/// # Errors
+///
+/// [`RecordError::DeviceListFull`] never for maps that came from
+/// `DeviceSet`; the stale step's functions are fallible.
 pub(super) fn with_revocations_of(
     ours: &BTreeMap<KeyBytes, Entry>,
     theirs: &BTreeMap<KeyBytes, Entry>,
-) -> BTreeMap<KeyBytes, Entry> {
-    let mut updated = ours.clone();
-    for (key_bytes, entry) in &mut updated {
-        if theirs.get(key_bytes).is_some_and(|other| other.revoked) {
-            entry.revoked = true;
-        }
-    }
-    updated
+) -> Result<BTreeMap<KeyBytes, Entry>, RecordError> {
+    let held = records_of(ours);
+    let tombstones = new_tombstones(&held, &records_of(theirs));
+    with_tombstones(&held, &tombstones)?
+        .iter()
+        .map(|record| {
+            let entry = Entry::from_record(record)?;
+            Ok((entry.key.serialize(), entry))
+        })
+        .collect()
+}
+
+/// The record entries of a map, in ascending key order.
+fn records_of(entries: &BTreeMap<KeyBytes, Entry>) -> Vec<DeviceEntry> {
+    entries.values().copied().map(Entry::to_record).collect()
 }

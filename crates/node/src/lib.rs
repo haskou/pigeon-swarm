@@ -31,3 +31,6 @@ pub mod status;
 pub mod status_file;
 pub mod status_publisher;
 pub mod store;
+
+#[cfg(test)]
+mod guide_tests;

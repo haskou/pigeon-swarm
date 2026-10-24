@@ -21,22 +21,52 @@ in [`docs/adr/`](../adr/).
 
 These are the 14 rows of [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn), in its order. The last row (squatter) is shortened here; the others keep the spec's content.
 
-| Attacker | Can learn or do | Cannot |
-|---|---|---|
-| Gateway node | Your IP, which mailboxes you request, when, padded sizes | Content, keys, password, the identity behind each mailbox |
-| Swarm node | That a mailbox exists and its padded volume | Content, who it belongs to |
-| Node serving or forwarding a record or bundle fetch | The raw `account_id` (and device id) asked for, the time and the requester's IP, so who looks up whom; a bundle fetch also says that this address is about to open a session with that device. For a publisher, its IP and when it published | Who the requester is as an account (a fetch carries no identity, key or signature), whether the pool of one-time prekeys is empty or the limit was hit (the answer is the same), any key it can use ([ADR 0014 §2.11](../adr/0014-identity-record-transport.md#211-what-a-node-learns-from-fetches-privacy)) |
-| Bridge node | Your public identity records in both networks | Nothing private |
-| Malicious node | Refuse to serve or to store | Read or forge; losses are detected with encrypted acknowledgements |
-| Network scanner without key or certificate | That the node listens and on how many ports; that it is a node of a Pigeon private network if the same port answers over TCP (24 bytes and silence) and over QUIC. In networks with QUIC turned on: the node's PeerId in each network, stable even if it changes IP, and that it is libp2p | Which network each port belongs to, its members, the content |
-| Whoever controls an announced address of a member | In networks with QUIC turned on: the PeerId in that network of the node that connects to it | The same as the scanner |
-| Global traffic observer | Timing patterns | Content |
-| Anyone who can read the swarm of a network where the user published the handle | The `HandleEntry`: `name`, `AccountId`, identity key, and (through `IdentityDoc`) which networks list the identity. A handle is a stable pseudonym, so it links the identity across the networks where it is published, and to the real person if the user uses a real name | The real name, email or phone number (none is ever collected) |
-| Anyone who can read the swarm of a network where the handle is not published (the default for a new network) | The `AccountId`, `IdentityDoc`, `DeviceList` and `Profile`; no username. A lookup or a search for the handle there finds nothing, but the lookup itself reaches them (see the lookup row below) | The username, even if it is public in another network (bridge nodes never copy `HandleEntry`, [spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network)) |
-| Anyone who can read the name key of a network | For each name, the list of accounts that chose "findable by name" for it in that network (`HandleEntry` of each: name, `AccountId`, identity key), i.e. a directory of the names in use; names can be tried one by one, there is no list-all of names | Accounts that did not publish in that network, or published for full-handle lookup only |
-| Node serving a search by name, in any network the client queries | The name key searched, and with it the name: the key is a hash, but a guessed name is confirmed by hashing it; and when; also in a network where nobody published it. The client queries only the network the search was opened from unless the user chooses others ([spec §3.6.6](../architecture/v1-design.md#366-how-clients-show-it-anti-impersonation)) | Who asked, if the client uses the same path as other reads |
-| Node serving a handle lookup, in any network the client queries | The index key, and with it the handle looked up: the key is a hash, but anyone who can guess the name and knows the suffix confirms the guess. This happens also in a network where the target did not publish: the lookup there finds nothing but still sends the key. The client therefore queries only the network the search was opened from, unless the user chooses others ([spec §3.6.6](../architecture/v1-design.md#366-how-clients-show-it-anti-impersonation)) | Who asked, if the client uses the same path as other reads; the content of any conversation |
-| Squatter or impersonator | Reuse a name; appear as plain `alice` where the client has not seen the real owner; fill the slots of a name key | Take over an `AccountId`, forge an entry, pass the safety-number check |
+- **Gateway node.** Can learn or do: Your IP, which mailboxes you request, when, padded sizes. Cannot: Content, keys,
+  password, the identity behind each mailbox.
+- **Swarm node.** Can learn or do: That a mailbox exists and its padded volume. Cannot: Content, who it belongs to.
+- **Node serving or forwarding a record or bundle fetch.** Can learn or do: The raw `account_id` (and device id) asked
+  for, the time and the requester's IP, so who looks up whom; a bundle fetch also says that this address is about to
+  open a session with that device. For a publisher, its IP and when it published. Cannot: Who the requester is as an
+  account (a fetch carries no identity, key or signature), whether the pool of one-time prekeys is empty or the limit
+  was hit (the answer is the same), any key it can use
+  ([ADR 0014 §2.11](../adr/0014-identity-record-transport.md#211-what-a-node-learns-from-fetches-privacy)).
+- **Bridge node.** Can learn or do: Your public identity records in both networks. Cannot: Nothing private.
+- **Malicious node.** Can learn or do: Refuse to serve or to store. Cannot: Read or forge; losses are detected with
+  encrypted acknowledgements.
+- **Network scanner without key or certificate.** Can learn or do: That the node listens and on how many ports; that it
+  is a node of a Pigeon private network if the same port answers over TCP (24 bytes and silence) and over QUIC. In
+  networks with QUIC turned on: the node's PeerId in each network, stable even if it changes IP, and that it is libp2p.
+  Cannot: Which network each port belongs to, its members, the content.
+- **Whoever controls an announced address of a member.** Can learn or do: In networks with QUIC turned on: the PeerId in
+  that network of the node that connects to it. Cannot: The same as the scanner.
+- **Global traffic observer.** Can learn or do: Timing patterns. Cannot: Content.
+- **Anyone who can read the swarm of a network where the user published the handle.** Can learn or do: The
+  `HandleEntry`: `name`, `AccountId`, identity key, and (through `IdentityDoc`) which networks list the identity. A
+  handle is a stable pseudonym, so it links the identity across the networks where it is published, and to the real
+  person if the user uses a real name. Cannot: The real name, email or phone number (none is ever collected).
+- **Anyone who can read the swarm of a network where the handle is not published (the default for a new network).** Can
+  learn or do: The `AccountId`, `IdentityDoc`, `DeviceList` and `Profile`; no username. A lookup or a search for the
+  handle there finds nothing, but the lookup itself reaches them (see the handle lookup entry below). Cannot: The
+  username, even if it is public in another network (bridge nodes never copy `HandleEntry`,
+  [spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network)).
+- **Anyone who can read the name key of a network.** Can learn or do: For each name, the list of accounts that chose
+  "findable by name" for it in that network (`HandleEntry` of each: name, `AccountId`, identity key), i.e. a directory
+  of the names in use; names can be tried one by one, there is no list-all of names. Cannot: Accounts that did not
+  publish in that network, or published for full-handle lookup only.
+- **Node serving a search by name, in any network the client queries.** Can learn or do: The name key searched, and with
+  it the name: the key is a hash, but a guessed name is confirmed by hashing it; and when; also in a network where
+  nobody published it. The client queries only the network the search was opened from unless the user chooses others
+  ([spec §3.6.6](../architecture/v1-design.md#366-how-clients-show-it-anti-impersonation)). Cannot: Who asked, if the
+  client uses the same path as other reads.
+- **Node serving a handle lookup, in any network the client queries.** Can learn or do: The index key, and with it the
+  handle looked up: the key is a hash, but anyone who can guess the name and knows the suffix confirms the guess. This
+  happens also in a network where the target did not publish: the lookup there finds nothing but still sends the key.
+  The client therefore queries only the network the search was opened from, unless the user chooses others
+  ([spec §3.6.6](../architecture/v1-design.md#366-how-clients-show-it-anti-impersonation)). Cannot: Who asked, if the
+  client uses the same path as other reads; the content of any conversation.
+- **Squatter or impersonator.** Can learn or do: Reuse a name; appear as plain `alice` where the client has not seen the
+  real owner; fill the slots of a name key. Cannot: Take over an `AccountId`, forge an entry, pass the safety-number
+  check.
 
 Not protected in v1: hiding who sends to whom, hiding the IP from the gateway, and resistance to a global observer
 ([spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn), closing paragraph). Anyone who shares two
@@ -52,14 +82,14 @@ The residuals that remain open on the node's connection gate are listed in secti
 
 ### 2.2 A thief with the disk or a copy of the database
 
-Cannot open the data without the password (or, in the T0 no-password mode, without the chip and the user's presence): the
-wrap key is derived with Argon2id (floor of 256 MiB and t=3 on desktop) and, where a chip exists, combined with the
-hardware factor, which is not on the copied disk
-([spec §3.3](../architecture/v1-design.md#33-local-key-protection); [ADR 0002 §2.1](../adr/0002-password-kdf.md#21-algorithm-parameters-crates);
+Cannot open the data without the password (or, in the T0 no-password mode, without the chip and the user's presence):
+the wrap key is derived with Argon2id (floor of 256 MiB and t=3 on desktop) and, where a chip exists, combined with the
+hardware factor, which is not on the copied disk ([spec §3.3](../architecture/v1-design.md#33-local-key-protection);
+[ADR 0002 §2.1](../adr/0002-password-kdf.md#21-algorithm-parameters-crates);
 [ADR 0008 §2.12, rule 1](../adr/0008-keystore-second-factor.md#212-ps-189-same-user-malware-and-the-chip-threat-note)).
-How much the disk alone is worth depends on the tier below. The attacker can roll the file back to an older valid
-copy ([ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
-User documentation should recommend a long password and OS disk encryption with encrypted swap
+How much the disk alone is worth depends on the tier below. The attacker can roll the file back to an older valid copy
+([ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)). User documentation
+should recommend a long password and OS disk encryption with encrypted swap
 ([ADR 0002 §2.10, R2](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
 ### 2.3 Malware running as the same user
@@ -76,12 +106,15 @@ control (the macOS Keychain asks only for items created by another signed app)".
 What same-user malware can do with the chip, per tier
 ([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#212-ps-189-same-user-malware-and-the-chip-threat-note)):
 
-| Case | What malware running as the same user can do |
-|---|---|
-| T0, no-password mode | It can ask the chip, but the hardware key's access policy makes the OS show a Touch ID or Windows Hello prompt. It cannot get the factor silently. It can still try to time its request to a moment when the user expects a prompt. |
-| T0, with a password | The factor carries no presence requirement. The malware asks the chip silently and gets the factor (K3). The password is the only barrier left: the malware needs it as well (a keylogger gives it). |
-| T1 | Any process of the same user reads the item ([ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)). Presence does not apply. |
-| T2 | There is no factor. The password is the only protection. |
+- **T0, no-password mode.** It can ask the chip, but the hardware key's access policy makes the OS show a Touch ID or
+  Windows Hello prompt. It cannot get the factor silently. It can still try to time its request to a moment when the
+  user expects a prompt.
+- **T0, with a password.** The factor carries no presence requirement. The malware asks the chip silently and gets the
+  factor (K3). The password is the only barrier left: the malware needs it as well (a keylogger gives it).
+- **T1.** Any process of the same user reads the item
+  ([ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)).
+  Presence does not apply.
+- **T2.** There is no factor. The password is the only protection.
 
 Tier definitions: T0 is a hardware factor, T1 a random value in the OS credential store, T2 no factor
 ([ADR 0008 §2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)).
@@ -156,12 +189,33 @@ device that still holds the seed can:
   protection that fires when the identity of a verified contact changes ([spec §3.2, "Verification"](../architecture/v1-design.md#32-devices))
   does not fire. A contact joins every newer signed `DeviceList` into the one it holds ([ADR 0011 §2.6, point 4](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
 
-- **Revoke the honest devices.** Revocation is also an operation of the identity key, and a revocation always wins in a merge
-  ([ADR 0011 §2.6, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a seed holder can
-  revoke the owner's devices and lock the owner out of the `DeviceList` (denial of service). The node accepts the list for
-  the same reason as above ([ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write)).
+- **Revoke the honest devices.** Revocation is also an operation of the identity key, and a revocation always wins in a
+  merge ([ADR 0011 §2.6, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a seed
+  holder can revoke the owner's devices and lock the owner out of the `DeviceList` (denial of service). The node accepts
+  the list for the same reason as above ([ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write)).
+- **Read the whole history.** The history key derives only from the seed, so every device that holds the seed can
+  decrypt every history object, and a revoked device that kept its copy of the seed is such a device
+  ([ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees);
+  [ADR 0019 §1, property 1](../adr/0019-encrypted-history-format.md#1-context)). Revocation does not cut this access,
+  and no key rotation can
+  ([ADR 0019 §2.3, rule 6](../adr/0019-encrypted-history-format.md#23-key-schedule-and-subkey-labels)). Only a new
+  account, with a new seed, changes it ([spec §3.5](../architecture/v1-design.md#35-recovery)).
 
 Nothing in the design stops this. Revoking the device again does not help: the next list is signed with the same seed.
+
+**History writes are not yet bound to the `DeviceList`.** The seed also lets its holder write valid history objects, and
+a node does not tell a holder from the owner
+([ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees)). The planned
+rule is that a node accepts a write or a delete of a history object only from an active `DeviceList` device
+authentication key, so that a revoked device that kept the seed cannot write or delete through honest nodes
+(planned in the history synchronisation ADR, which also decides the write authorisation named in
+[ADR 0019 §7, F4](../adr/0019-encrypted-history-format.md#7-open-points-and-follow-ups)). **That rule is not in the
+code yet and not in the spec.** Two limits follow from sections above, not from a rule of the ADR. It would hold only
+on an honest node that already holds the list that revokes the key (the window below). And a seed holder can sign a new
+`DeviceList` that lists a new key of its own (first bullet above), so the rule does not stop such a holder from
+becoming an active writer again; only a new account does. Until the rule exists, this page claims no protection of
+history writes against a revoked device. No history object is sent to a node before the padding scheme is decided
+([ADR 0019 §7, O2](../adr/0019-encrypted-history-format.md#7-open-points-and-follow-ups)).
 
 **What revocation does protect against.**
 
@@ -175,13 +229,14 @@ Nothing in the design stops this. Revoking the device again does not help: the n
   If the device was unlocked when it was lost, or its password is known, this protection does not apply, because the
   device holds the seed.
 - **Mailbox access on honest nodes.** A device authentication key registers and reads mailboxes by signing a challenge
-  ([spec §3.2](../architecture/v1-design.md#32-devices); [spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)).
-  The goal is that a revoked device can no longer read them, but **the spec does not yet define this**: no section says
-  that a node refuses a revoked key, or how. The flow that revokes a device says only that contacts stop accepting it
-  (F07). Whatever is defined later can hold only on a node that is honest, and only from the moment that node holds a
-  list that revokes the key (the window below). **Open point:** the spec does not say how a node ends the registration of a revoked key. A mailbox id is not
-  tied to the identity ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)), so a node cannot look up a
-  mailbox's owner in the `DeviceList` by itself. Until a section says how, this page states the goal and no guarantee.
+  ([spec §3.2](../architecture/v1-design.md#32-devices);
+  [spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)). The goal is that a revoked device can no longer
+  read them, but **the spec does not yet define this**: no section says that a node refuses a revoked key, or how. The
+  flow that revokes a device says only that contacts stop accepting it (F07). Whatever is defined later can hold only on
+  a node that is honest, and only from the moment that node holds a list that revokes the key (the window below). **Open
+  point:** the spec does not say how a node ends the registration of a revoked key. A mailbox id is not tied to the
+  identity ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)), so a node cannot look up a mailbox's
+  owner in the `DeviceList` by itself. Until a section says how, this page states the goal and no guarantee.
 
 **The remedy is a new account.** When the seed may be in the wrong hands, the only thing that stops the holder is a
 new identity ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery), "rotating the identity amounts to creating a new account"). The planned
@@ -193,14 +248,16 @@ must use a **new seed**. And there is no successor statement in v1
 ([ADR 0012 §5, question Q3](../adr/0012-crypto-agility-and-pq-roadmap.md#5-open-values-and-questions-not-invented-here)): contacts do not follow the old account by
 themselves, they must be told and must verify the new safety number.
 
-There is also a window. A node may hold a newer `DeviceList` that still lists a revoked key, until the list that
-revokes it reaches the node. Until then the node does not know about the revocation, and the revoked key can still
-write its bundle there. Once the node holds any signed list that revokes the key, no list of any version makes the key
-active again on that node. A contact's existing session with the revoked device lasts until the contact holds a list
-that revokes it ([ADR 0014 §2.4, "Revocations that arrive below the floor"](../adr/0014-identity-record-transport.md#24-who-may-write)).
-The node stops serving a bundle signed by that key, and stops accepting its writes, only from the moment it holds a
-list that revokes the key. Between the newer list and the revoking one, the key is still an active writer there and a new
-session could start through that node ([ADR 0014 §2.4, table of both orders of arrival](../adr/0014-identity-record-transport.md#24-who-may-write)).
+There is also a window. A node may hold a newer `DeviceList` that still lists a revoked key, until the list that revokes
+it reaches the node. Until then the node does not know about the revocation, and the revoked key can still write its
+bundle there. Once the node holds any signed list that revokes the key, no list of any version makes the key active
+again on that node. A contact's existing session with the revoked device lasts until the contact holds a list that
+revokes it
+([ADR 0014 §2.4, "Revocations that arrive below the floor"](../adr/0014-identity-record-transport.md#24-who-may-write)).
+The node stops serving a bundle signed by that key, and stops accepting its writes, only from the moment it holds a list
+that revokes the key. Between the newer list and the revoking one, the key is still an active writer there and a new
+session could start through that node
+([ADR 0014 §2.4, table of both orders of arrival](../adr/0014-identity-record-transport.md#24-who-may-write)).
 
 ### 2.7 The origin that serves the web client
 
@@ -228,13 +285,15 @@ identity's two signatures cover each `DeviceList`, so an edited list does not ve
 withhold a revocation but cannot forge a list.
 
 **What limits the damage.** The remedy is outside the node: a contact learns the tombstones of every verified list it
-receives, from any node, even one below the list it holds ([ADR 0011 §2.6, point 6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)),
-so a node that forgot a revocation does not make a contact accept the key again
-([ADR 0014 §5, F5](../adr/0014-identity-record-transport.md#5-open-points-and-follow-ups)); and a node learns the tombstones
-again from any verified list it is sent, also one below its floor ([ADR 0014 §2.4, "Revocations that arrive below the
-floor"](../adr/0014-identity-record-transport.md#24-who-may-write)), which the owner's devices and the reconciliation
-between nodes are meant to offer. Other nodes keep their own joins and are not affected by one node's disk. A user who suspects a node's disk was tampered
-with should stop using that node. Detecting the edit on the node itself is not a goal of v1.
+receives, from any node, even one below the list it holds
+([ADR 0011 §2.6, point 6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a node that
+forgot a revocation does not make a contact accept the key again
+([ADR 0014 §5, F5](../adr/0014-identity-record-transport.md#5-open-points-and-follow-ups)); and a node learns the
+tombstones again from any verified list it is sent, also one below its floor
+([ADR 0014 §2.4, "Revocations that arrive below the floor"](../adr/0014-identity-record-transport.md#24-who-may-write)),
+which the owner's devices and the reconciliation between nodes are meant to offer. Other nodes keep their own joins and
+are not affected by one node's disk. A user who suspects a node's disk was tampered with should stop using that node.
+Detecting the edit on the node itself is not a goal of v1.
 
 ### 2.9 Denial of service against a node: open residuals
 
@@ -264,8 +323,8 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   more distinct prefixes than the incoming total (512) can make the kept request bucket of a prefix fall out and get a
   fresh burst, paying one slot, one handshake and the prefix share each time
   ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Source prefix grouping" and "Reconnecting does not bring back the burst").
-- *Bound today:* prefixes are scarcer than keys, not unforgeable. The prefix limit raises the price of an attack and does
-  not forbid it. The same prefix is the requester of the one-time prekey limit, so the same residual applies there
+- *Bound today:* prefixes are scarcer than keys, not unforgeable. The prefix limit raises the price of an attack and
+  does not forbid it. The same prefix is the requester of the one-time prekey limit, so the same residual applies there
   ([ADR 0014 §2.7](../adr/0014-identity-record-transport.md#27-one-time-prekey-rate-limit-user-decision-2026-10-24)).
 - *Closes it:* nothing closes the class, because a prefix is cheap for whoever owns a large IPv6 allocation. The
   parked-bucket part is to be bounded by its own validated setting and an index instead of a full scan, so that a full
@@ -279,8 +338,8 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   limit bounds what is served, not what is read. The spec does not yet record either fact.
 - *Bound today:* 4 connections per peer, 16 per prefix, 64 KiB per message, and the library default per connection.
 - *Closes it:* a validated per-connection cap on inbound request streams, set below the library default, and the spec
-  text that says requests are decoded before the rate check. Planned; this page is updated when the fix lands. The debug line that logs each dropped
-  request can also be flooded, so it is to be aggregated.
+  text that says requests are decoded before the rate check. Planned; this page is updated when the fix lands. The debug
+  line that logs each dropped request can also be flooded, so it is to be aggregated.
 
 **QUIC Initial flood.**
 

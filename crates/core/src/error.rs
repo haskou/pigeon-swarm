@@ -30,6 +30,10 @@ pub enum CoreError {
     /// A device bundle or a prekey batch could not be built.
     #[error(transparent)]
     Directory(#[from] DirectoryError),
+    /// The envelope names another sender than the verified device the caller
+    /// opened it for.
+    #[error("the envelope does not come from the device it was opened for")]
+    SenderMismatch,
     /// A first message arrived but the prekeys were already used by a session.
     #[error("no unused prekeys are left to accept a new session")]
     NoPrekeysLeft,

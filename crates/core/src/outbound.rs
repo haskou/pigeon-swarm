@@ -5,8 +5,10 @@
 use std::sync::Arc;
 
 use pigeon_crypto::{
-    clock::Clock, device::DeviceId, identity::IdentityPublicKey, session::Session,
+    clock::Clock, device::DeviceId, device_bundle::VerifiedDeviceBundle,
+    identity::IdentityPublicKey, identity_records::device_list::RemoteDevice, session::Session,
 };
+use pigeon_proto::directory::OneTimePrekey;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -42,6 +44,44 @@ impl OutboundConversation {
             account.registration_id(),
             &card.account_id(),
             card.bundle(),
+            clock,
+        )?;
+        Ok(Self {
+            session,
+            sender_identity: identity.public_key()?,
+            sender_device: account.device_id(),
+        })
+    }
+
+    /// Starts a session with the device `remote` names, bound to that device's
+    /// key (decision S2, ADR 0011 section 2.6, ADR 0014 section 2.6).
+    ///
+    /// `remote` comes from the verified `DeviceList` of the recipient and
+    /// `bundle` from `VerifiedDeviceBundle::verify` for that same device, so
+    /// the keys that sign the prekeys are proven to belong to its current
+    /// holder. `one_time_prekey` is the one the node handed out, or `None`
+    /// when its pool was empty. If the device id is later reused by another
+    /// key, this conversation is never found for the new device.
+    ///
+    /// # Errors
+    /// [`CoreError::Crypto`] when `bundle` was verified for another device
+    /// than `remote`, the one-time prekey is not a canonical key, or the key
+    /// derivation fails.
+    pub fn start_to_device(
+        account: &Account,
+        remote: &RemoteDevice,
+        bundle: &VerifiedDeviceBundle,
+        one_time_prekey: Option<&OneTimePrekey>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, CoreError> {
+        let identity = account.identity()?;
+        let session = Session::initiate_to_device_with_registration_id(
+            &identity,
+            account.device_id(),
+            account.registration_id(),
+            remote,
+            bundle,
+            one_time_prekey,
             clock,
         )?;
         Ok(Self {

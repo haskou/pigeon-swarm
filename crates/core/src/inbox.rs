@@ -5,6 +5,11 @@
 //! One inbox serves one device. The first message from a sender completes the
 //! key agreement with the private prekeys; those are single use, so a second
 //! sender needs a fresh bundle (publishing many prekeys is a later card).
+//!
+//! Two ways to open, side by side until the callers move (PS-438): [`Inbox::open`]
+//! names the sender by account and device id only; [`Inbox::peek_sender`] plus
+//! [`Inbox::open_from_device`] bind the session to the device key of a
+//! verified `DeviceList` (decision S2).
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -12,12 +17,32 @@ use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
     device::DeviceId,
+    device_auth::DeviceAuthPublicKey,
+    identity_records::device_list::RemoteDevice,
     prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys_with_registration_id},
     session::Session,
 };
 use zeroize::Zeroizing;
 
 use crate::{account::Account, envelope::Envelope, error::CoreError, padding};
+
+/// What a mailbox blob claims about its sender, before anything is decrypted.
+///
+/// Both fields are claims: the caller looks the account up (the sender's
+/// verified `DeviceList`, `active_device`) and hands the resulting
+/// [`RemoteDevice`] to [`Inbox::open_from_device`], which refuses a blob that
+/// does not match it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaimedSender {
+    /// The account the envelope names (the hash of its identity key).
+    pub account_id: AccountId,
+    /// The device id the envelope names.
+    pub device_id: DeviceId,
+}
+
+/// Key of a device-bound session: the id and the key of the device, so a new
+/// holder of a reused device id never finds the session of the old one.
+type DeviceSessionKey = (AccountId, DeviceId, DeviceAuthPublicKey);
 
 /// Sessions with the senders that wrote to this device, plus the prekeys still
 /// waiting for a first message.
@@ -26,6 +51,7 @@ use crate::{account::Account, envelope::Envelope, error::CoreError, padding};
 pub struct Inbox {
     prekeys: Option<PrivatePrekeys>,
     sessions: HashMap<(AccountId, DeviceId), Session>,
+    device_sessions: HashMap<DeviceSessionKey, Session>,
     clock: Arc<dyn Clock>,
 }
 
@@ -50,9 +76,79 @@ impl Inbox {
         let inbox = Self {
             prekeys: Some(prekeys),
             sessions: HashMap::new(),
+            device_sessions: HashMap::new(),
             clock,
         };
         Ok((inbox, bundle))
+    }
+
+    /// An inbox that accepts first messages with `prekeys`, the private halves
+    /// of the bundle the device published in the directory (the profile keeps
+    /// them sealed). It is meant for [`Inbox::open_from_device`].
+    #[must_use]
+    pub fn with_prekeys(prekeys: PrivatePrekeys, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            prekeys: Some(prekeys),
+            sessions: HashMap::new(),
+            device_sessions: HashMap::new(),
+            clock,
+        }
+    }
+
+    /// Reads who the blob claims to come from, without decrypting it.
+    ///
+    /// The caller verifies the account's `DeviceList` and passes the active
+    /// device to [`Inbox::open_from_device`].
+    ///
+    /// # Errors
+    /// [`CoreError::Envelope`] when the blob is not a valid envelope.
+    pub fn peek_sender(blob: &[u8]) -> Result<ClaimedSender, CoreError> {
+        let envelope = Envelope::decode(blob)?;
+        Ok(ClaimedSender {
+            account_id: AccountId::of(&envelope.sender_identity),
+            device_id: envelope.sender_device,
+        })
+    }
+
+    /// Opens one mailbox blob from `sender`, a device taken from the sender's
+    /// verified `DeviceList` (decision S2). The session is bound to that
+    /// device's key; the first message completes the key agreement with the
+    /// private prekeys given to [`Inbox::with_prekeys`].
+    ///
+    /// A first message that does not decrypt still uses up the prekeys, as
+    /// with [`Inbox::open`] (card PS-163).
+    ///
+    /// # Errors
+    /// [`CoreError::SenderMismatch`] when the envelope names another account or
+    /// device id than `sender`; otherwise as [`Inbox::open`].
+    pub fn open_from_device(
+        &mut self,
+        account: &Account,
+        blob: &[u8],
+        sender: &RemoteDevice,
+    ) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+        let envelope = Envelope::decode(blob)?;
+        if AccountId::of(&envelope.sender_identity) != *sender.account_id()
+            || envelope.sender_device != sender.device_id()
+        {
+            return Err(CoreError::SenderMismatch);
+        }
+        let key = (*sender.account_id(), sender.device_id(), *sender.key());
+        if let Some(session) = self.device_sessions.get_mut(&key) {
+            let padded = session.decrypt(&envelope.ciphertext)?;
+            return remove_padding(&padded);
+        }
+        let prekeys = self.prekeys.take().ok_or(CoreError::NoPrekeysLeft)?;
+        let mut session = Session::accept_from_device(
+            &account.identity()?,
+            prekeys,
+            sender,
+            Arc::clone(&self.clock),
+        )?;
+        let padded = session.decrypt(&envelope.ciphertext)?;
+        let plaintext = remove_padding(&padded)?;
+        self.device_sessions.insert(key, session);
+        Ok(plaintext)
     }
 
     /// Opens one mailbox blob: reads the envelope, decrypts with the session

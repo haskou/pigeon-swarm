@@ -16,8 +16,8 @@ use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
 use crate::records::RecordStoreError;
+use crate::records::database::guard_table;
 use crate::records::prekeys::pool;
-use crate::records::versioned::guard_table;
 
 /// The table. `record` is the received `DeviceBundle`, canonical, unchanged;
 /// its version is read back by decoding it, the only copy of the number.

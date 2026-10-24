@@ -14,7 +14,7 @@ use super::ports::PublishOutcome;
 use crate::records::RecordStoreError;
 
 /// What the store holds for one account.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(super) struct StoredList {
     /// The bytes of the highest accepted list, served unchanged.
     pub(super) record: Vec<u8>,

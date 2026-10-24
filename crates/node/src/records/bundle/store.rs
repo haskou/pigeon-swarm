@@ -14,18 +14,17 @@ use pigeon_crypto::error::DirectoryError;
 use pigeon_crypto::prekey_batch::VerifiedPrekeyBatch;
 use pigeon_proto::directory::{DeviceBundle, DirectoryEncodingError, PrekeyBatch};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::TransactionBehavior;
 
-use super::{BundleFetchOutcome, BundlePublishOutcome, BundleStore, fetch, schema};
+use super::{BundleFetchOutcome, BundlePublishOutcome, BundleStore, authority, fetch, schema};
 use crate::connection_gate::SourcePrefix;
 use crate::records::RecordStoreError;
+use crate::records::database::RecordDatabase;
 use crate::records::device_list::{AccountKeyLookup, DeviceListStore};
 use crate::records::prekeys::{
     PrekeyLimits, PrekeyPublishOutcome, PrekeyRateLimiter, TargetDevice, batch,
 };
 use crate::records::refusal::Refusal;
-use crate::records::versioned::open_database;
-use crate::store::lock;
 
 /// The node's bundle and prekey store on a `SQLite` file.
 pub struct SqliteBundleStore {
@@ -33,8 +32,8 @@ pub struct SqliteBundleStore {
     keys: Arc<dyn AccountKeyLookup>,
     node_peer_id: Vec<u8>,
     pub(super) limits: PrekeyLimits,
-    /// Always taken before `rate` when both are needed.
-    pub(super) connection: Mutex<Connection>,
+    /// Its writer is always taken before `rate` when both are needed.
+    pub(super) database: RecordDatabase,
     pub(super) rate: Mutex<PrekeyRateLimiter>,
 }
 
@@ -71,7 +70,7 @@ impl SqliteBundleStore {
             keys,
             node_peer_id: node_peer_id.to_bytes(),
             limits,
-            connection: Mutex::new(open_database(path)?),
+            database: RecordDatabase::open(path)?,
             rate: Mutex::new(PrekeyRateLimiter::new(limits)),
         })
     }
@@ -95,13 +94,17 @@ impl BundleStore for SqliteBundleStore {
         let Some(device) = self.device_lists.active_device(&account_id, device_id)? else {
             return Ok(BundlePublishOutcome::Refused(Refusal::DeviceNotActive));
         };
+        super::super::probe::reached();
         let verified = match VerifiedDeviceBundle::verify(&bundle, &keys, &device) {
             Ok(verified) => verified,
             Err(error) => return Ok(refused(error)),
         };
         let writer_key = device.key().serialize();
-        let mut connection = lock(&self.connection);
+        let mut connection = self.database.writer();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(refusal) = authority::confirm(&transaction, &keys, &device)? {
+            return Ok(BundlePublishOutcome::Refused(refusal));
+        }
         let stored =
             schema::read_written_by(&transaction, &account_id, device_id.get(), &writer_key)?;
         if let Some(stored) = stored {
@@ -116,13 +119,20 @@ impl BundleStore for SqliteBundleStore {
                 });
             }
         }
-        schema::write(
+        let written = schema::write(
             &transaction,
             &account_id,
             device_id.get(),
             &writer_key,
             record,
-        )?;
+        );
+        match written {
+            Ok(()) => {}
+            Err(error) if error.is_missing_identity_doc() => {
+                return Ok(BundlePublishOutcome::Refused(Refusal::UnknownAccount));
+            }
+            Err(error) => return Err(error),
+        }
         transaction.commit()?;
         Ok(BundlePublishOutcome::Accepted {
             version: verified.version(),
@@ -135,9 +145,9 @@ impl BundleStore for SqliteBundleStore {
             Err(error) => return Ok(prekeys_refused(DirectoryError::Encoding(error))),
         };
         let account_id = received.account_id;
-        if self.keys.account_keys(&account_id)?.is_none() {
+        let Some(keys) = self.keys.account_keys(&account_id)? else {
             return Ok(PrekeyPublishOutcome::Refused(Refusal::UnknownAccount));
-        }
+        };
         let device_id = match device_id_of(received.device_id) {
             Ok(device_id) => device_id,
             Err(refusal) => return Ok(PrekeyPublishOutcome::Refused(refusal)),
@@ -145,6 +155,7 @@ impl BundleStore for SqliteBundleStore {
         let Some(device) = self.device_lists.active_device(&account_id, device_id)? else {
             return Ok(PrekeyPublishOutcome::Refused(Refusal::DeviceNotActive));
         };
+        super::super::probe::reached();
         let signed =
             match VerifiedPrekeyBatch::verify_signature(&received, &self.node_peer_id, &device) {
                 Ok(signed) => signed,
@@ -154,15 +165,25 @@ impl BundleStore for SqliteBundleStore {
             account_id,
             device_id,
         };
-        let mut connection = lock(&self.connection);
+        let mut connection = self.database.writer();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let outcome = batch::store(
+        if let Some(refusal) = authority::confirm(&transaction, &keys, &device)? {
+            return Ok(PrekeyPublishOutcome::Refused(refusal));
+        }
+        let stored = batch::store(
             &transaction,
             &target,
             device.key(),
             signed,
             self.limits.pool_size().get(),
-        )?;
+        );
+        let outcome = match stored {
+            Ok(outcome) => outcome,
+            Err(error) if error.is_missing_identity_doc() => {
+                return Ok(PrekeyPublishOutcome::Refused(Refusal::UnknownAccount));
+            }
+            Err(error) => return Err(error),
+        };
         // Only a stored batch wrote anything; every other answer rolls back.
         if matches!(outcome, PrekeyPublishOutcome::Stored { .. }) {
             transaction.commit()?;

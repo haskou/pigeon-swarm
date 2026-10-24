@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The one way to open the database of the directory records (PS-370): every
+//! record store opens the file through [`RecordDatabase::open`], which creates
+//! every table and every guard trigger in one fixed order, so the file never
+//! depends on which store the node opened first.
+//!
+//! **Two connections, so reads do not queue behind writes.** SQLite lets one
+//! writer at a time into the file; a write that waits for the lock (up to
+//! [`BUSY_TIMEOUT`], behind a slow publisher on another handle or another
+//! process) holds the mutex of its connection while it waits. A fetch does not
+//! need that lock (WAL readers never wait for a writer), so reads go through
+//! their own read-only connection and mutex and are served while a write waits.
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use rusqlite::{Connection, TransactionBehavior};
+
+use super::RecordStoreError;
+use super::device_list;
+use super::versioned::RecordTable;
+use crate::store::lock;
+
+/// How long a write waits for another handle's write lock.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Tables of the records whose rows may only exist for an account that has an
+/// `IdentityDoc`: a record written for a removed account would give a re-created
+/// account an old floor (and, for the `DeviceList`, an old join). The bundle and
+/// prekey tables are guarded the same way by `bundle::create_tables`.
+const GUARDED_TABLES: [&str; 2] = ["device_lists", "profiles"];
+
+/// The message of the abort that the guard triggers raise. The trigger cannot
+/// carry a code of its own, so [`RecordStoreError::is_missing_identity_doc`]
+/// recognizes it by this text together with the constraint-violation code.
+pub(super) const MISSING_IDENTITY_DOC_MESSAGE: &str = "the account has no identity doc";
+
+/// The database of the directory records: a connection for writes and one for
+/// reads, each behind its own mutex. The writer is taken last and released
+/// first, and never held while a signature is checked ([`super::write_path`]).
+pub(super) struct RecordDatabase {
+    writer: Mutex<Connection>,
+    reader: Mutex<Connection>,
+}
+
+impl RecordDatabase {
+    /// Opens (and creates, if needed) the database at `path`: WAL mode with
+    /// `synchronous = FULL` (a floor lost to a power cut is a rollback hole,
+    /// ADR 0014 section 2.10), every table of the records and a trigger on each
+    /// table that refuses a row for an account without an `IdentityDoc`.
+    ///
+    /// The trigger closes the race that the order of the key lookup (before the
+    /// lock, [`AccountKeyLookup`](super::device_list::AccountKeyLookup)) leaves
+    /// open: a record that was verified just before its account was removed must
+    /// not be stored after it. The stores also re-check the account inside their
+    /// transaction; the trigger is the last line, and its abort is answered as
+    /// `UNKNOWN_ACCOUNT` ([`RecordStoreError::is_missing_identity_doc`]).
+    ///
+    /// # Errors
+    /// [`RecordStoreError::Database`] when the file cannot be opened or set up.
+    pub(super) fn open(path: &Path) -> Result<Self, RecordStoreError> {
+        let mut writer = connect(path)?;
+        // `journal_mode` returns a row, so it cannot go through `execute_batch`.
+        writer.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        writer.execute_batch("PRAGMA synchronous = FULL;")?;
+        // One transaction, so two stores that open a new file together cannot
+        // interleave their statements: the order below is the order in the file.
+        let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        create_schema(&transaction)?;
+        transaction.commit()?;
+        let reader = connect(path)?;
+        reader.execute_batch("PRAGMA query_only = ON;")?;
+        Ok(Self {
+            writer: Mutex::new(writer),
+            reader: Mutex::new(reader),
+        })
+    }
+
+    /// The connection for writes. Hold it for the transaction only.
+    pub(super) fn writer(&self) -> MutexGuard<'_, Connection> {
+        lock(&self.writer)
+    }
+
+    /// The read-only connection, for fetches and for reads that need no lock.
+    pub(super) fn reader(&self) -> MutexGuard<'_, Connection> {
+        lock(&self.reader)
+    }
+}
+
+impl std::fmt::Debug for RecordDatabase {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RecordDatabase")
+            .finish_non_exhaustive()
+    }
+}
+
+fn connect(path: &Path) -> Result<Connection, RecordStoreError> {
+    let connection = Connection::open(path)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    Ok(connection)
+}
+
+/// Every table and trigger, in the one order of the file: the `IdentityDoc` that
+/// the others are guarded by, the `Profile`, the `DeviceList` with the triggers
+/// of both, then the bundle and prekey tables with their own.
+fn create_schema(connection: &Connection) -> Result<(), RecordStoreError> {
+    RecordTable::IdentityDoc.create(connection)?;
+    RecordTable::Profile.create(connection)?;
+    device_list::create_table(connection)?;
+    for table in GUARDED_TABLES {
+        guard_table(connection, table)?;
+    }
+    super::bundle::create_tables(connection)
+}
+
+/// Makes `table` refuse a row for an account without an `IdentityDoc`. `table`
+/// is a fixed identifier of this crate, never input, and has an `account_id`
+/// column. The trigger reads `identity_docs` only when it fires.
+pub(super) fn guard_table(connection: &Connection, table: &str) -> Result<(), RecordStoreError> {
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER IF NOT EXISTS {table}_need_an_identity_doc
+         BEFORE INSERT ON {table}
+         WHEN NOT EXISTS (SELECT 1 FROM identity_docs WHERE account_id = NEW.account_id)
+         BEGIN SELECT RAISE(ABORT, '{MISSING_IDENTITY_DOC_MESSAGE}'); END;"
+    ))?;
+    Ok(())
+}

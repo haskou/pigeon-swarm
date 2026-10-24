@@ -187,9 +187,11 @@ fn a_device_list_checked_just_before_its_account_was_removed_is_not_stored() {
     )
     .unwrap();
 
-    let result = racing.publish(&node.alice.list(1, &set_of(&new_key())));
+    let outcome = racing
+        .publish(&node.alice.list(1, &set_of(&new_key())))
+        .unwrap();
 
-    assert!(matches!(result, Err(RecordStoreError::Database(_))));
+    assert_eq!(outcome, PublishOutcome::UnknownAccount);
     assert_eq!(node.rows("device_lists", &node.alice.account_bytes()), 0);
 }
 
@@ -205,9 +207,9 @@ fn a_profile_checked_just_before_its_account_was_removed_is_not_stored() {
     )
     .unwrap();
 
-    let result = racing.publish(&node.alice.profile(1, "Alice"));
+    let outcome = racing.publish(&node.alice.profile(1, "Alice")).unwrap();
 
-    assert!(matches!(result, Err(RecordStoreError::Database(_))));
+    assert_eq!(outcome, RecordPublishOutcome::UnknownAccount);
     assert_eq!(node.rows("profiles", &node.alice.account_bytes()), 0);
 }
 

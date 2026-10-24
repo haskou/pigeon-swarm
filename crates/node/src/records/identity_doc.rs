@@ -6,8 +6,9 @@
 //! **The signature is the authorization, not the submitter** (section 2.4):
 //! anyone who holds a valid document may publish it, because the identity made
 //! it and clients, other devices and bridge nodes relay it. What the node
-//! checks, cheap before expensive (section 2.5, inside one `BEGIN IMMEDIATE`
-//! transaction that re-reads the row it decides on):
+//! checks, cheap before expensive (section 2.5; decided on the row as read,
+//! outside the locks, and decided again if the `BEGIN IMMEDIATE` transaction
+//! that stores it finds another row):
 //!
 //! 1. size, canonical decode and structure (`pigeon-proto`, 64 KiB before the
 //!    protobuf is touched);
@@ -31,8 +32,11 @@
 //! protocol card (PS-353); it can tell a first document with
 //! [`AccountKeyLookup::account_keys`](super::device_list::AccountKeyLookup::account_keys).
 
+mod pinned;
 mod sqlite;
 
+#[cfg(test)]
+mod key_check_tests;
 #[cfg(test)]
 mod pinning_tests;
 #[cfg(test)]
@@ -48,6 +52,7 @@ use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, Signed};
 use super::RecordStoreError;
 use super::versioned::{Header, RecordPublishOutcome};
 
+pub(super) use pinned::{KeyCheck, check_keys};
 pub use sqlite::SqliteIdentityDocStore;
 
 /// Port: the `IdentityDoc` of each account.

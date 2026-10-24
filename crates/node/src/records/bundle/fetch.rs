@@ -22,7 +22,7 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_proto::directory::OneTimePrekey;
 use pigeon_proto::directory::limits::CURVE_PUBLIC_KEY_BYTES;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::TransactionBehavior;
 
 use super::store::SqliteBundleStore;
 use super::{BundleFetchOutcome, schema};
@@ -45,9 +45,13 @@ pub(super) fn fetch(
         return Ok(BundleFetchOutcome::NotFound);
     };
     let writer_key = device.key().serialize();
-    let mut connection = lock(&store.connection);
-    let Some(bundle) =
-        schema::read_written_by(&connection, account_id, device_id.get(), &writer_key)?
+    // The read connection: serving the bundle never waits for a writer.
+    let Some(bundle) = schema::read_written_by(
+        &store.database.reader(),
+        account_id,
+        device_id.get(),
+        &writer_key,
+    )?
     else {
         return Ok(BundleFetchOutcome::NotFound);
     };
@@ -56,9 +60,7 @@ pub(super) fn fetch(
         device_id,
     };
     let one_time_prekey = match requester {
-        Some(requester) => {
-            take_one_time_prekey(store, &mut connection, requester, &target, &writer_key, now)?
-        }
+        Some(requester) => take_one_time_prekey(store, requester, &target, &writer_key, now)?,
         None => None,
     };
     Ok(BundleFetchOutcome::Served {
@@ -70,7 +72,6 @@ pub(super) fn fetch(
 /// Takes the oldest key of the pool of `target` for `requester`, or none.
 fn take_one_time_prekey(
     store: &SqliteBundleStore,
-    connection: &mut Connection,
     requester: SourcePrefix,
     target: &TargetDevice,
     writer_key: &[u8; CURVE_PUBLIC_KEY_BYTES],
@@ -78,13 +79,14 @@ fn take_one_time_prekey(
 ) -> Result<Option<OneTimePrekey>, RecordStoreError> {
     // Cheap refusals first, without the write lock: a pool that is not the
     // active holder's, and a requester over a limit.
-    match pool::read_state(connection, target)? {
+    match pool::read_state(&store.database.reader(), target)? {
         Some(state) if state.writer_key == *writer_key => {}
         _ => return Ok(None),
     }
     if !lock(&store.rate).allows(requester, target, now) {
         return Ok(None);
     }
+    let mut connection = store.database.writer();
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // The pool is read again under the write lock: it may have been purged or
     // emptied since.

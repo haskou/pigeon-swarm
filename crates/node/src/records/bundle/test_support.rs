@@ -16,6 +16,7 @@ use pigeon_crypto::device_bundle::sign_device_bundle;
 use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
+use pigeon_crypto::identity_records::profile::ProfileContent;
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch,
@@ -63,6 +64,35 @@ impl Account {
 
     fn signer(&self) -> RecordSigner<'_> {
         RecordSigner::new(&self.identity, &self.identity_pq).unwrap()
+    }
+
+    /// An `IdentityDoc` of `version` with this account's identity key and the
+    /// ML-DSA key of `other`: both signatures verify, and the PQ key is not the
+    /// one the account's first document pinned (a re-created account).
+    pub(in crate::records) fn doc_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
+        RecordSigner::new(&self.identity, &other.identity_pq)
+            .unwrap()
+            .identity_doc(version, Vec::new())
+            .unwrap()
+    }
+
+    /// A `Profile` of `version` with `name`.
+    pub(in crate::records) fn profile(&self, version: u64, name: &str) -> Vec<u8> {
+        let content = ProfileContent {
+            display_name: name.to_owned(),
+            ..ProfileContent::default()
+        };
+        self.signer().profile(version, content).unwrap()
+    }
+
+    /// An `IdentityDoc` of `version` that lists no network.
+    pub(in crate::records) fn doc(&self, version: u64) -> Vec<u8> {
+        self.signer().identity_doc(version, Vec::new()).unwrap()
+    }
+
+    /// A `DeviceList` of `version`, signed, not published.
+    pub(in crate::records) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
+        self.signer().device_list(version, devices).unwrap()
     }
 
     pub(in crate::records) fn keys(&self) -> AccountKeys {

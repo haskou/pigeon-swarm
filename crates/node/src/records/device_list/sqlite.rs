@@ -1,33 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The `SQLite` adapter of the `DeviceList` store: one table, one row per
-//! account, every write one `BEGIN IMMEDIATE` transaction.
+//! account, a write decided outside the locks and stored in one `BEGIN IMMEDIATE`
+//! transaction (see [`write_path`](crate::records::write_path)).
 //!
-//! Why `IMMEDIATE`: the row is read, decided on and rewritten. A deferred
-//! transaction that read first and wrote later could be refused when another
-//! handle (another process, the node and a tool) committed in between, and
-//! worse could decide on a row that is no longer current. `IMMEDIATE` takes the
-//! write lock before the read, so the floor and the join the decision used are
-//! the ones that get replaced (ADR 0014 section 2.5 step 6), and two writers
-//! with the same tombstone apply it once.
+//! Why `IMMEDIATE`: the row is read again and rewritten. A deferred transaction
+//! that read first and wrote later could be refused when another handle
+//! (another process, the node and a tool) committed in between, and worse could
+//! store a decision made on a row that is no longer current. `IMMEDIATE` takes
+//! the write lock before the read, so the floor and the join the decision used
+//! are the ones that get replaced, or the decision is made again (ADR 0014
+//! section 2.5 step 6), and two writers with the same tombstone apply it once.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Arc;
 
 use pigeon_crypto::account::AccountId;
-use pigeon_crypto::identity_records::AccountKeys;
+use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::identity_records::device_join::DeviceListJoin;
+use pigeon_crypto::identity_records::device_list::RemoteDevice;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
-use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 
-use super::decision::{Change, StoredList, decide, peek};
+use super::decision::{Change, StoredList, peek};
 use super::format::RecordFormat;
 use super::ports::{AccountKeyLookup, DeviceListStore, DevicePurge, PublishOutcome, PurgeScope};
+use super::publication::DeviceListPublication;
 use crate::records::RecordStoreError;
-use crate::store::lock;
-
-/// How long a write waits for another handle's write lock.
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+use crate::records::database::RecordDatabase;
+use crate::records::write_path;
 
 /// The table. `join_state` is `DeviceListJoin::to_bytes`; the floor is its
 /// version, the only copy of the number (a second copy could disagree).
@@ -66,7 +66,7 @@ pub(in crate::records) fn delete_row(
 pub struct SqliteDeviceListStore {
     keys: Arc<dyn AccountKeyLookup>,
     purge: Arc<dyn DevicePurge>,
-    connection: Mutex<Connection>,
+    database: RecordDatabase,
 }
 
 impl std::fmt::Debug for SqliteDeviceListStore {
@@ -82,10 +82,11 @@ impl SqliteDeviceListStore {
     /// `keys` supplies the keys of the stored `IdentityDoc`s and `purge` removes
     /// the bundle and the pool of a key that stops being active.
     ///
-    /// The database is in WAL mode with `synchronous = FULL`: a floor or a
-    /// tombstone lost to a power cut is a rollback hole (ADR 0014 section
-    /// 2.10, "a floor that is dropped ... is a rollback hole"), so a commit is
-    /// durable before the node answers.
+    /// The database is opened as every record store opens it
+    /// (`RecordDatabase::open`): WAL mode with `synchronous = FULL`, every
+    /// table and guard trigger created, so a floor or a tombstone lost to a
+    /// power cut cannot happen (ADR 0014 section 2.10, "a floor that is dropped
+    /// ... is a rollback hole") and a commit is durable before the node answers.
     ///
     /// # Errors
     /// [`RecordStoreError::Database`] when the file cannot be opened or set up.
@@ -94,36 +95,29 @@ impl SqliteDeviceListStore {
         keys: Arc<dyn AccountKeyLookup>,
         purge: Arc<dyn DevicePurge>,
     ) -> Result<Self, RecordStoreError> {
-        let connection = Connection::open(path)?;
-        connection.busy_timeout(BUSY_TIMEOUT)?;
-        // `journal_mode` returns a row, so it cannot go through `execute_batch`.
-        connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
-        connection.execute_batch("PRAGMA synchronous = FULL;")?;
-        create_table(&connection)?;
         Ok(Self {
             keys,
             purge,
-            connection: Mutex::new(connection),
+            database: RecordDatabase::open(path)?,
         })
     }
 
     /// Stores what `change` says and purges every key that stopped being
     /// active, inside `transaction`.
-    fn apply(
+    pub(super) fn apply(
         &self,
         transaction: &Transaction<'_>,
-        keys: &AccountKeys,
+        account_id: &AccountId,
         previous: Option<&StoredList>,
         change: &Change,
     ) -> Result<(), RecordStoreError> {
-        write_row(transaction, keys.account_id(), change)?;
+        write_row(transaction, account_id, change)?;
         let Some(previous) = previous else {
             return Ok(());
         };
         let scope = PurgeScope::new(transaction);
         for (device_id, key) in change.join.no_longer_active(&previous.join) {
-            self.purge
-                .purge(&scope, keys.account_id(), device_id, &key)?;
+            self.purge.purge(&scope, account_id, device_id, &key)?;
         }
         Ok(())
     }
@@ -135,28 +129,22 @@ impl DeviceListStore for SqliteDeviceListStore {
             Ok(header) => header,
             Err(error) => return Ok(PublishOutcome::Invalid(error)),
         };
-        // Before the lock: see `AccountKeyLookup`.
+        // Before the lock: see `AccountKeyLookup`. The write path re-checks the
+        // keys inside the transaction.
         let Some(keys) = self.keys.account_keys(&header.account_id)? else {
             return Ok(PublishOutcome::UnknownAccount);
         };
-        let mut connection = lock(&self.connection);
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let stored = read_row(&transaction, &keys)?;
-        let verdict = decide(stored.as_ref(), record, header, &keys)?;
-        if let Some(change) = &verdict.change {
-            self.apply(&transaction, &keys, stored.as_ref(), change)?;
-        }
-        // Dropping the transaction on an error above rolls everything back,
-        // the purge included.
-        transaction.commit()?;
-        Ok(verdict.outcome)
+        let publication = DeviceListPublication::new(self, record, header, &keys);
+        write_path::publish(&self.database, &publication)
     }
 
     fn fetch(
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
     ) -> Result<Option<Vec<u8>>, RecordStoreError> {
-        Ok(lock(&self.connection)
+        Ok(self
+            .database
+            .reader()
             .query_row(
                 "SELECT record FROM device_lists WHERE account_id = ?1",
                 [account_id.as_slice()],
@@ -172,36 +160,53 @@ impl DeviceListStore for SqliteDeviceListStore {
         let Some(keys) = self.keys.account_keys(account_id)? else {
             return Ok(None);
         };
-        let connection = lock(&self.connection);
-        Ok(read_row(&connection, &keys)?.map(|stored| stored.join))
+        let connection = self.database.reader();
+        Ok(read_row(&connection, keys.account_id())?.map(|stored| stored.join))
     }
 }
 
-/// The row of the account of `keys`, with every check of a write: the join in
-/// its canonical form, the format a format, the record at the join's version.
-/// A row that fails one is an error, never "no row" and never repaired.
-fn read_row(
+/// The active holder of `device_id` of `account_id` in the join stored in the
+/// file that `connection` is open on, read through `connection`. The bundle and
+/// prekey store calls it inside its write transaction to check that the writer
+/// it authorized earlier is still the holder (PS-370; the PS-351 review, F1).
+///
+/// # Errors
+/// [`RecordStoreError::CorruptJoin`] and its kin, as for
+/// [`DeviceListStore::join`]: a writer is never authorized from state that
+/// cannot be trusted.
+pub(in crate::records) fn active_device_in(
     connection: &Connection,
-    keys: &AccountKeys,
+    account_id: &AccountId,
+    device_id: DeviceId,
+) -> Result<Option<RemoteDevice>, RecordStoreError> {
+    Ok(read_row(connection, account_id)?.and_then(|stored| stored.join.active_device(device_id)))
+}
+
+/// The row of `account_id`, with every check of a write: the join in its
+/// canonical form, the format a format, the record at the join's version. A row
+/// that fails one is an error, never "no row" and never repaired.
+pub(super) fn read_row(
+    connection: &Connection,
+    account_id: &AccountId,
 ) -> Result<Option<StoredList>, RecordStoreError> {
     let row: Option<(Vec<u8>, i64, Vec<u8>)> = connection
         .query_row(
             "SELECT record, format, join_state FROM device_lists WHERE account_id = ?1",
-            [keys.account_id().as_bytes().as_slice()],
+            [account_id.as_bytes().as_slice()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
     let Some((record, format, join_state)) = row else {
         return Ok(None);
     };
-    let join = DeviceListJoin::from_bytes(&join_state, keys.account_id())
+    let join = DeviceListJoin::from_bytes(&join_state, account_id)
         .map_err(RecordStoreError::CorruptJoin)?;
     let format = u8::try_from(format)
         .ok()
         .and_then(RecordFormat::new)
         .ok_or(RecordStoreError::InconsistentRow)?;
     let header = peek(&record).map_err(|_| RecordStoreError::InconsistentRow)?;
-    if header.version != join.version() || header.account_id != *keys.account_id().as_bytes() {
+    if header.version != join.version() || header.account_id != *account_id.as_bytes() {
         return Err(RecordStoreError::InconsistentRow);
     }
     Ok(Some(StoredList {

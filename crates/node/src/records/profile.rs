@@ -6,15 +6,17 @@
 //! `Profile` is written like a `DeviceList`, by anyone who holds a record that
 //! both signatures of the account's stored `IdentityDoc` verify, with that
 //! document's keys and never a key from an unsigned field. The order of
-//! checks, cheap before expensive (section 2.5), inside one `BEGIN IMMEDIATE`
-//! transaction that re-reads the row:
+//! checks, cheap before expensive (section 2.5; decided on the row as read,
+//! outside the locks, and decided again if the `BEGIN IMMEDIATE` transaction
+//! that stores it finds another row):
 //!
 //! 1. size, canonical decode and structure (`pigeon-proto`, 64 KiB before the
 //!    protobuf is touched; the image bytes are not parsed, only the declared
 //!    fields are checked);
 //! 2. the account's keys from the stored `IdentityDoc`
 //!    ([`AccountKeyLookup`](super::device_list::AccountKeyLookup); [`RecordPublishOutcome::UnknownAccount`] when
-//!    absent), asked before the lock;
+//!    absent), asked before the lock and compared with the stored document
+//!    again inside the transaction;
 //! 3. the format ratchet, a byte-identical retry (answered as applied) and the
 //!    floor: a version at or below the stored one is `STALE`, with no
 //!    signature verified;

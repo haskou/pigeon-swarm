@@ -26,6 +26,8 @@ use super::{
     SqliteDeviceListStore,
 };
 use crate::records::RecordStoreError;
+use crate::records::identity_doc::{IdentityDocStore as _, SqliteIdentityDocStore};
+use crate::records::versioned::RecordPublishOutcome;
 use crate::store::lock;
 
 /// Two canonical test seeds (the vectors of ADR 0001 section 2.4); strings,
@@ -190,7 +192,9 @@ impl DevicePurge for BundleSpy {
     }
 }
 
-/// A store on a fresh database file with Alice's `IdentityDoc` known.
+/// A store on a fresh database file with Alice's `IdentityDoc` known: in the
+/// key book, and stored in the file, which the guard trigger of the
+/// `device_lists` table requires (PS-370).
 pub(super) struct Fixture {
     pub(super) alice: Account,
     pub(super) store: SqliteDeviceListStore,
@@ -209,6 +213,7 @@ impl Fixture {
         keys.register(&alice);
         let bundles = Arc::new(BundleSpy::default());
         let store = open(&path, &keys, &bundles);
+        store_the_identity_doc(&path, &alice);
         raw(&path)
             .execute_batch(
                 "CREATE TABLE fake_bundles (account BLOB, device_id INTEGER, writer BLOB);",
@@ -319,6 +324,17 @@ impl Fixture {
             .execute("UPDATE device_lists SET format = ?1", [format])
             .unwrap();
     }
+}
+
+/// Stores `account`'s first `IdentityDoc` in the file at `path`, as the node's
+/// `IdentityDoc` store does.
+fn store_the_identity_doc(path: &std::path::Path, account: &Account) {
+    let docs = SqliteIdentityDocStore::open(path).unwrap();
+    let doc = account.signer().identity_doc(1, Vec::new()).unwrap();
+    assert!(matches!(
+        docs.publish(&doc).unwrap(),
+        RecordPublishOutcome::Accepted { version: 1 }
+    ));
 }
 
 fn open(

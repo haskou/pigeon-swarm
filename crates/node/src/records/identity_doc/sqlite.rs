@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `SQLite` adapter of the `IdentityDoc` store: one row per account, every
-//! write one `BEGIN IMMEDIATE` transaction.
+//! The `SQLite` adapter of the `IdentityDoc` store: one row per account, a write
+//! decided outside the locks and stored in one `BEGIN IMMEDIATE` transaction
+//! (see [`write_path`](crate::records::write_path)).
 //!
-//! Why `IMMEDIATE`: the row is read, decided on and rewritten. The write lock
-//! is taken before the read, so the floor and the pinned key the decision used
-//! are the ones that get replaced (ADR 0014 section 2.5 step 6).
+//! Why `IMMEDIATE`: the row is read again and rewritten. The write lock is taken
+//! before that read, so the row the decision used (floor and pinned key) is the
+//! one that gets replaced, or the decision is made again (ADR 0014 section 2.5
+//! step 6).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -13,21 +15,33 @@ use std::sync::Mutex;
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::{IdentityDocStore, account_of, peek};
 use crate::records::RecordStoreError;
 use crate::records::bundle;
-use crate::records::device_list::{self, AccountKeyLookup};
+use crate::records::database::RecordDatabase;
+use crate::records::device_list::{self, AccountKeyLookup, RecordFormat};
 use crate::records::versioned::{
-    self, FloorVerdict, RecordPublishOutcome, RecordTable, check_floor, open_database,
+    self, FloorVerdict, Header, RecordPublishOutcome, RecordTable, StoredRecord, check_floor,
 };
+use crate::records::write_path::{self, Decided, Publication};
 use crate::store::lock;
 
 /// How many accounts' verified keys are kept in memory. A performance bound,
 /// not a rule: when it is reached the cache is emptied and a lookup verifies
 /// the stored document again. A key is 2 KiB, so this is about 8 MiB.
 const KEY_CACHE_ENTRIES: usize = 4096;
+
+/// The keys verified from the stored documents, and how many accounts were
+/// removed so far. A lookup that read a document before a removal and verified
+/// it after must not put the old keys back: it keeps its entry only if the
+/// count did not move while it worked.
+#[derive(Default)]
+struct KeyCache {
+    keys: HashMap<[u8; ACCOUNT_ID_BYTES], AccountKeys>,
+    removals: u64,
+}
 
 /// The node's `IdentityDoc` store on a `SQLite` file, and the
 /// [`AccountKeyLookup`] of the other record stores.
@@ -40,12 +54,14 @@ const KEY_CACHE_ENTRIES: usize = 4096;
 /// against keys of a removed account. Share one `Arc` of the store with the
 /// `DeviceList` and `Profile` stores. (Tests open a second handle only to model a
 /// restart, never alongside a live one that removes accounts.)
+///
+/// A lookup is answered without the write lock, so it can still return the
+/// keys of an account that is being removed; the stores that use them re-check
+/// the account inside their write transaction (`check_keys`).
 pub struct SqliteIdentityDocStore {
-    connection: Mutex<Connection>,
-    /// Keys verified from the stored documents. Always taken **after** the
-    /// connection when both are needed, and every change of the cache is made
-    /// while the connection is held, so the cache never outlives a removal.
-    verified_keys: Mutex<HashMap<[u8; ACCOUNT_ID_BYTES], AccountKeys>>,
+    database: RecordDatabase,
+    /// Taken for an instant, never while the database is read or written.
+    verified_keys: Mutex<KeyCache>,
 }
 
 impl std::fmt::Debug for SqliteIdentityDocStore {
@@ -64,42 +80,43 @@ impl SqliteIdentityDocStore {
     /// [`RecordStoreError::Database`] when the file cannot be opened or set up.
     pub fn open(path: &Path) -> Result<Self, RecordStoreError> {
         Ok(Self {
-            connection: Mutex::new(open_database(path)?),
-            verified_keys: Mutex::new(HashMap::new()),
+            database: RecordDatabase::open(path)?,
+            verified_keys: Mutex::new(KeyCache::default()),
         })
     }
 
-    /// The keys of the stored document of `account_id`, through `connection`.
-    /// A stored document is verified once and then served from memory; a
-    /// document that does not verify is an error, never "no keys".
-    fn keys_in(
-        &self,
-        connection: &Connection,
+    /// The keys of a stored document, verified. A document that does not
+    /// verify, or that is not the account's, is an error, never "no keys".
+    fn verify_stored(
+        stored: &StoredRecord,
         account_id: &[u8; ACCOUNT_ID_BYTES],
-    ) -> Result<Option<AccountKeys>, RecordStoreError> {
-        if let Some(keys) = lock(&self.verified_keys).get(account_id) {
-            return Ok(Some(keys.clone()));
-        }
-        let Some(stored) = versioned::read(connection, RecordTable::IdentityDoc, account_id, peek)?
-        else {
-            return Ok(None);
-        };
+    ) -> Result<AccountKeys, RecordStoreError> {
         let account = account_of(&stored.record).map_err(|_| RecordStoreError::CorruptRecord)?;
         if account.as_bytes() != account_id {
             return Err(RecordStoreError::CorruptRecord);
         }
-        let verified = VerifiedIdentityDoc::verify(&stored.record, &account, None, None)
-            .map_err(|_| RecordStoreError::CorruptRecord)?;
-        self.remember(verified.keys().clone());
-        Ok(Some(verified.keys().clone()))
+        VerifiedIdentityDoc::verify(&stored.record, &account, None, None)
+            .map(|verified| verified.keys().clone())
+            .map_err(|_| RecordStoreError::CorruptRecord)
     }
 
-    fn remember(&self, keys: AccountKeys) {
+    /// Keeps `keys` in memory if `removals` is still the count of removals.
+    fn remember(&self, keys: AccountKeys, removals: Option<u64>) {
         let mut cache = lock(&self.verified_keys);
-        if cache.len() >= KEY_CACHE_ENTRIES {
-            cache.clear();
+        if removals.is_some_and(|seen| seen != cache.removals) {
+            return;
         }
-        cache.insert(*keys.account_id().as_bytes(), keys);
+        if cache.keys.len() >= KEY_CACHE_ENTRIES {
+            cache.keys.clear();
+        }
+        cache.keys.insert(*keys.account_id().as_bytes(), keys);
+    }
+
+    /// Forgets the keys of a removed account and counts the removal.
+    fn forget(&self, account_id: &[u8; ACCOUNT_ID_BYTES]) {
+        let mut cache = lock(&self.verified_keys);
+        cache.keys.remove(account_id);
+        cache.removals += 1;
     }
 }
 
@@ -108,11 +125,24 @@ impl AccountKeyLookup for SqliteIdentityDocStore {
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
     ) -> Result<Option<AccountKeys>, RecordStoreError> {
-        if let Some(keys) = lock(&self.verified_keys).get(account_id) {
-            return Ok(Some(keys.clone()));
-        }
-        let connection = lock(&self.connection);
-        self.keys_in(&connection, account_id)
+        let removals = {
+            let cache = lock(&self.verified_keys);
+            if let Some(keys) = cache.keys.get(account_id) {
+                return Ok(Some(keys.clone()));
+            }
+            cache.removals
+        };
+        // The read connection: a lookup never waits for a writer.
+        let stored = {
+            let reader = self.database.reader();
+            versioned::read(&reader, RecordTable::IdentityDoc, account_id, peek)?
+        };
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        let keys = Self::verify_stored(&stored, account_id)?;
+        self.remember(keys.clone(), Some(removals));
+        Ok(Some(keys))
     }
 }
 
@@ -122,49 +152,12 @@ impl IdentityDocStore for SqliteIdentityDocStore {
             Ok(header) => header,
             Err(error) => return Ok(RecordPublishOutcome::Invalid(error)),
         };
-        let mut connection = lock(&self.connection);
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let stored = versioned::read(
-            &transaction,
-            RecordTable::IdentityDoc,
-            &header.account_id,
-            peek,
-        )?;
-        let format = match check_floor(stored.as_ref(), record, header) {
-            FloorVerdict::Settled(outcome) => return Ok(outcome),
-            FloorVerdict::Above(format) => format,
-        };
-        // The pinned key is that of the stored document, verified (or served
-        // from the cache of an earlier verification).
-        let pinned = match stored {
-            Some(_) => self.keys_in(&transaction, &header.account_id)?,
-            None => None,
-        };
-        let account = match account_of(record) {
-            Ok(account) => account,
-            Err(error) => return Ok(RecordPublishOutcome::Invalid(error)),
-        };
-        let verified = match VerifiedIdentityDoc::verify(
+        let publication = IdentityDocPublication {
+            store: self,
             record,
-            &account,
-            pinned.as_ref().map(AccountKeys::identity_pq_public_key),
-            None,
-        ) {
-            Ok(verified) => verified,
-            Err(error) => return Ok(RecordPublishOutcome::Invalid(error)),
+            header,
         };
-        versioned::write(
-            &transaction,
-            RecordTable::IdentityDoc,
-            &header.account_id,
-            record,
-            format,
-        )?;
-        transaction.commit()?;
-        self.remember(verified.keys().clone());
-        Ok(RecordPublishOutcome::Accepted {
-            version: verified.version(),
-        })
+        write_path::publish(&self.database, &publication)
     }
 
     fn fetch(
@@ -172,7 +165,7 @@ impl IdentityDocStore for SqliteIdentityDocStore {
         account_id: &[u8; ACCOUNT_ID_BYTES],
     ) -> Result<Option<Vec<u8>>, RecordStoreError> {
         versioned::fetch(
-            &lock(&self.connection),
+            &self.database.reader(),
             RecordTable::IdentityDoc,
             account_id,
         )
@@ -182,7 +175,7 @@ impl IdentityDocStore for SqliteIdentityDocStore {
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
     ) -> Result<bool, RecordStoreError> {
-        let mut connection = lock(&self.connection);
+        let mut connection = self.database.writer();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // The records that depend on the document go first and in the same
         // transaction: a failure of any delete keeps all of them.
@@ -191,7 +184,106 @@ impl IdentityDocStore for SqliteIdentityDocStore {
         versioned::delete(&transaction, RecordTable::Profile, account_id)?;
         let removed = versioned::delete(&transaction, RecordTable::IdentityDoc, account_id)?;
         transaction.commit()?;
-        lock(&self.verified_keys).remove(account_id);
+        self.forget(account_id);
         Ok(removed)
+    }
+}
+
+/// A decision to store: the keys that were verified, the version and the format.
+#[derive(Debug)]
+struct Pending {
+    keys: AccountKeys,
+    version: u64,
+    format: RecordFormat,
+}
+
+/// One received document.
+struct IdentityDocPublication<'received> {
+    store: &'received SqliteIdentityDocStore,
+    record: &'received [u8],
+    header: Header,
+}
+
+impl Publication for IdentityDocPublication<'_> {
+    type Row = Option<StoredRecord>;
+    type Change = Pending;
+    type Answer = RecordPublishOutcome;
+
+    fn read(&self, connection: &Connection) -> Result<Self::Row, RecordStoreError> {
+        versioned::read(
+            connection,
+            RecordTable::IdentityDoc,
+            &self.header.account_id,
+            peek,
+        )
+    }
+
+    fn decide(
+        &self,
+        row: &Self::Row,
+    ) -> Result<Decided<Pending, RecordPublishOutcome>, RecordStoreError> {
+        let format = match check_floor(row.as_ref(), self.record, self.header) {
+            FloorVerdict::Settled(outcome) => return Ok(Decided::Answer(outcome)),
+            FloorVerdict::Above(format) => format,
+        };
+        // The pinned key is that of the stored document, verified here from the
+        // row the decision is made on (not from the cache, which a removal can
+        // empty at any time).
+        let pinned = match row {
+            Some(stored) => Some(SqliteIdentityDocStore::verify_stored(
+                stored,
+                &self.header.account_id,
+            )?),
+            None => None,
+        };
+        let account = match account_of(self.record) {
+            Ok(account) => account,
+            Err(error) => return Ok(Decided::Answer(RecordPublishOutcome::Invalid(error))),
+        };
+        let verified = match VerifiedIdentityDoc::verify(
+            self.record,
+            &account,
+            pinned.as_ref().map(AccountKeys::identity_pq_public_key),
+            None,
+        ) {
+            Ok(verified) => verified,
+            Err(error) => return Ok(Decided::Answer(RecordPublishOutcome::Invalid(error))),
+        };
+        Ok(Decided::Write(Pending {
+            keys: verified.keys().clone(),
+            version: verified.version(),
+            format,
+        }))
+    }
+
+    fn guard(
+        &self,
+        _connection: &Connection,
+    ) -> Result<Option<RecordPublishOutcome>, RecordStoreError> {
+        // The decision used the row, and the write path compares that row with
+        // the one under the lock: there are no keys from elsewhere to re-check.
+        Ok(None)
+    }
+
+    fn store(
+        &self,
+        transaction: &Transaction<'_>,
+        _row: &Self::Row,
+        pending: &Pending,
+    ) -> Result<RecordPublishOutcome, RecordStoreError> {
+        versioned::write(
+            transaction,
+            RecordTable::IdentityDoc,
+            &self.header.account_id,
+            self.record,
+            pending.format,
+        )?;
+        Ok(RecordPublishOutcome::Accepted {
+            version: pending.version,
+        })
+    }
+
+    fn committed(&self, pending: &Pending) {
+        self.store.remember(pending.keys.clone(), None);
     }
 }

@@ -9,12 +9,15 @@
 //! ratchet of ADR 0012 AG6) and the [`DeviceListJoin`](pigeon_crypto::identity_records::device_join::DeviceListJoin) of every list it
 //! accepted, with the tombstones it learned from stale lists and from lists
 //! refused as `CONFLICT`. The floor of ADR 0014 section 2.9 is the join's
-//! version. The row is read and rewritten in one `BEGIN IMMEDIATE` transaction
-//! ([`SqliteDeviceListStore`]), so two writers cannot both apply a tombstone and
-//! cannot slip an equal or lower version in between (section 2.5 step 6).
+//! version. The decision is made outside the locks, on the row as read; the
+//! row is read again and rewritten in one `BEGIN IMMEDIATE` transaction
+//! ([`SqliteDeviceListStore`]), and decided again if it changed, so two writers
+//! cannot both apply a tombstone and cannot slip an equal or lower version in
+//! between (section 2.5 step 6).
 //!
-//! The order of checks, cheap before expensive (steps 2 to 4 run inside the
-//! transaction of step 5, on the row it just re-read):
+//! The order of checks, cheap before expensive (steps 2 to 4 are decided on the
+//! row as read, and decided again on the row the transaction of step 5 re-reads
+//! if another write changed it):
 //!
 //! 1. size, canonical decode, structure ([`SqliteDeviceListStore::publish`]),
 //!    then the account's keys from the stored `IdentityDoc`
@@ -34,6 +37,7 @@
 mod decision;
 mod format;
 mod ports;
+mod publication;
 mod sqlite;
 
 #[cfg(test)]
@@ -52,4 +56,4 @@ mod test_support;
 pub use format::RecordFormat;
 pub use ports::{AccountKeyLookup, DeviceListStore, DevicePurge, PublishOutcome, PurgeScope};
 pub use sqlite::SqliteDeviceListStore;
-pub(in crate::records) use sqlite::{create_table, delete_row};
+pub(in crate::records) use sqlite::{active_device_in, create_table, delete_row};

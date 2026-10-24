@@ -1,27 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `SQLite` adapter of the `Profile` store: one row per account, every
-//! write one `BEGIN IMMEDIATE` transaction (see the `IdentityDoc` adapter for
-//! why).
+//! The `SQLite` adapter of the `Profile` store: one row per account, a write
+//! decided outside the locks and stored in one `BEGIN IMMEDIATE` transaction
+//! (see [`write_path`](crate::records::write_path)).
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+use pigeon_crypto::error::RecordError;
+use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, Transaction};
 
 use super::{ProfileStore, peek};
 use crate::records::RecordStoreError;
+use crate::records::database::RecordDatabase;
 use crate::records::device_list::AccountKeyLookup;
+use crate::records::identity_doc::{KeyCheck, check_keys};
 use crate::records::versioned::{
-    self, FloorVerdict, RecordPublishOutcome, RecordTable, check_floor, open_database,
+    self, FloorVerdict, Header, RecordPublishOutcome, RecordTable, StoredRecord, check_floor,
 };
-use crate::store::lock;
+use crate::records::write_path::{self, Decided, Publication};
 
 /// The node's `Profile` store on a `SQLite` file.
 pub struct SqliteProfileStore {
     keys: Arc<dyn AccountKeyLookup>,
-    connection: Mutex<Connection>,
+    database: RecordDatabase,
 }
 
 impl std::fmt::Debug for SqliteProfileStore {
@@ -42,7 +46,7 @@ impl SqliteProfileStore {
     pub fn open(path: &Path, keys: Arc<dyn AccountKeyLookup>) -> Result<Self, RecordStoreError> {
         Ok(Self {
             keys,
-            connection: Mutex::new(open_database(path)?),
+            database: RecordDatabase::open(path)?,
         })
     }
 }
@@ -53,38 +57,107 @@ impl ProfileStore for SqliteProfileStore {
             Ok(header) => header,
             Err(error) => return Ok(RecordPublishOutcome::Invalid(error)),
         };
-        // Before the lock: see `AccountKeyLookup`.
+        // Before the lock: see `AccountKeyLookup`. The write path re-checks the
+        // keys inside the transaction.
         let Some(keys) = self.keys.account_keys(&header.account_id)? else {
             return Ok(RecordPublishOutcome::UnknownAccount);
         };
-        let mut connection = lock(&self.connection);
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let stored = versioned::read(&transaction, RecordTable::Profile, &header.account_id, peek)?;
-        let format = match check_floor(stored.as_ref(), record, header) {
-            FloorVerdict::Settled(outcome) => return Ok(outcome),
-            FloorVerdict::Above(format) => format,
-        };
-        let verified = match VerifiedProfile::verify(record, &keys, stored.map(|row| row.floor)) {
-            Ok(verified) => verified,
-            Err(error) => return Ok(RecordPublishOutcome::Invalid(error)),
-        };
-        versioned::write(
-            &transaction,
-            RecordTable::Profile,
-            &header.account_id,
+        let publication = ProfilePublication {
             record,
-            format,
-        )?;
-        transaction.commit()?;
-        Ok(RecordPublishOutcome::Accepted {
-            version: verified.version(),
-        })
+            header,
+            keys: &keys,
+        };
+        write_path::publish(&self.database, &publication)
     }
 
     fn fetch(
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
     ) -> Result<Option<Vec<u8>>, RecordStoreError> {
-        versioned::fetch(&lock(&self.connection), RecordTable::Profile, account_id)
+        versioned::fetch(&self.database.reader(), RecordTable::Profile, account_id)
+    }
+}
+
+/// A decision to store: the format and the version it answers.
+#[derive(Debug)]
+struct Pending {
+    format: crate::records::device_list::RecordFormat,
+    version: u64,
+}
+
+/// One received profile, for the account of `keys`.
+struct ProfilePublication<'received> {
+    record: &'received [u8],
+    header: Header,
+    keys: &'received AccountKeys,
+}
+
+impl Publication for ProfilePublication<'_> {
+    type Row = Option<StoredRecord>;
+    type Change = Pending;
+    type Answer = RecordPublishOutcome;
+
+    fn read(&self, connection: &Connection) -> Result<Self::Row, RecordStoreError> {
+        versioned::read(
+            connection,
+            RecordTable::Profile,
+            &self.header.account_id,
+            peek,
+        )
+    }
+
+    fn decide(
+        &self,
+        row: &Self::Row,
+    ) -> Result<Decided<Pending, RecordPublishOutcome>, RecordStoreError> {
+        let format = match check_floor(row.as_ref(), self.record, self.header) {
+            FloorVerdict::Settled(outcome) => return Ok(Decided::Answer(outcome)),
+            FloorVerdict::Above(format) => format,
+        };
+        let floor = row.as_ref().map(|stored| stored.floor);
+        Ok(
+            match VerifiedProfile::verify(self.record, self.keys, floor) {
+                Ok(verified) => Decided::Write(Pending {
+                    format,
+                    version: verified.version(),
+                }),
+                Err(error) => Decided::Answer(RecordPublishOutcome::Invalid(error)),
+            },
+        )
+    }
+
+    fn guard(
+        &self,
+        connection: &Connection,
+    ) -> Result<Option<RecordPublishOutcome>, RecordStoreError> {
+        Ok(match check_keys(connection, self.keys)? {
+            KeyCheck::Current => None,
+            KeyCheck::AccountRemoved => Some(RecordPublishOutcome::UnknownAccount),
+            KeyCheck::KeysReplaced => {
+                Some(RecordPublishOutcome::Invalid(RecordError::PinnedKeyChanged))
+            }
+        })
+    }
+
+    fn store(
+        &self,
+        transaction: &Transaction<'_>,
+        _row: &Self::Row,
+        pending: &Pending,
+    ) -> Result<RecordPublishOutcome, RecordStoreError> {
+        versioned::write(
+            transaction,
+            RecordTable::Profile,
+            &self.header.account_id,
+            self.record,
+            pending.format,
+        )?;
+        Ok(RecordPublishOutcome::Accepted {
+            version: pending.version,
+        })
+    }
+
+    fn missing_account(&self) -> Option<RecordPublishOutcome> {
+        Some(RecordPublishOutcome::UnknownAccount)
     }
 }

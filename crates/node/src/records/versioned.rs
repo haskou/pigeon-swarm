@@ -9,63 +9,12 @@
 //! disagree with them. A row that does not decode, or that belongs to another
 //! account, is [`RecordStoreError::CorruptRecord`], never "no row".
 
-use std::path::Path;
-use std::time::Duration;
-
 use pigeon_crypto::error::RecordError;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
 use crate::records::RecordStoreError;
 use crate::records::device_list::RecordFormat;
-
-/// How long a write waits for another handle's write lock (the same bound as
-/// the `DeviceList` store, which shares the file).
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Tables of this module's stores whose rows may only exist for an account that
-/// has an `IdentityDoc`: a record written for a removed account would give a
-/// re-created account an old floor (and, for the `DeviceList`, an old join). The
-/// bundle and prekey tables are guarded the same way by `bundle::create_tables`.
-const GUARDED_TABLES: [&str; 2] = ["device_lists", "profiles"];
-
-/// Opens the database of the directory records at `path`: WAL mode with
-/// `synchronous = FULL` (a floor lost to a power cut is a rollback hole,
-/// ADR 0014 section 2.10), every table of the records created, and a trigger
-/// that refuses a row for an account without an `IdentityDoc`.
-///
-/// The trigger closes a race that the order of the key lookup (before the
-/// lock, [`AccountKeyLookup`](crate::records::device_list::AccountKeyLookup))
-/// leaves open: a `DeviceList` or `Profile` that was verified just before its
-/// account was removed must not be stored after it.
-pub(super) fn open_database(path: &Path) -> Result<Connection, RecordStoreError> {
-    let connection = Connection::open(path)?;
-    connection.busy_timeout(BUSY_TIMEOUT)?;
-    // `journal_mode` returns a row, so it cannot go through `execute_batch`.
-    connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
-    connection.execute_batch("PRAGMA synchronous = FULL;")?;
-    RecordTable::IdentityDoc.create(&connection)?;
-    RecordTable::Profile.create(&connection)?;
-    crate::records::device_list::create_table(&connection)?;
-    for table in GUARDED_TABLES {
-        guard_table(&connection, table)?;
-    }
-    crate::records::bundle::create_tables(&connection)?;
-    Ok(connection)
-}
-
-/// Makes `table` refuse a row for an account without an `IdentityDoc`. `table`
-/// is a fixed identifier of this crate, never input, and has an `account_id`
-/// column. The trigger reads `identity_docs` only when it fires.
-pub(super) fn guard_table(connection: &Connection, table: &str) -> Result<(), RecordStoreError> {
-    connection.execute_batch(&format!(
-        "CREATE TRIGGER IF NOT EXISTS {table}_need_an_identity_doc
-         BEFORE INSERT ON {table}
-         WHEN NOT EXISTS (SELECT 1 FROM identity_docs WHERE account_id = NEW.account_id)
-         BEGIN SELECT RAISE(ABORT, 'the account has no identity doc'); END;"
-    ))?;
-    Ok(())
-}
 
 /// What the node answers to a published `IdentityDoc` or `Profile` (ADR 0014
 /// section 2.2). Each variant is one wire answer.
@@ -146,7 +95,7 @@ pub(super) struct Header {
 pub(super) type Peek = fn(&[u8]) -> Result<Header, RecordError>;
 
 /// The row of one account: the bytes served and the floor read from them.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct StoredRecord {
     pub(super) record: Vec<u8>,
     pub(super) floor: u64,

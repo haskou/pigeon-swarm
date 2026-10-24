@@ -3,6 +3,8 @@
 
 use pigeon_crypto::error::RecordError;
 
+use super::database::MISSING_IDENTITY_DOC_MESSAGE;
+
 /// Why a record store could not answer. A protocol refusal (`STALE`,
 /// `CONFLICT`, `INVALID`...) is not an error: it is a
 /// [`PublishOutcome`](super::device_list::PublishOutcome). These are the cases
@@ -41,4 +43,19 @@ pub enum RecordStoreError {
     /// the implementor of the port, which must not put a secret in it.
     #[error("a record store collaborator failed")]
     Collaborator(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl RecordStoreError {
+    /// Whether the database refused a row because its account has no stored
+    /// `IdentityDoc`: the abort of the guard triggers (`database` module). The
+    /// stores answer it as `UNKNOWN_ACCOUNT`, not as a failure of the node.
+    #[must_use]
+    pub(super) fn is_missing_identity_doc(&self) -> bool {
+        matches!(
+            self,
+            Self::Database(rusqlite::Error::SqliteFailure(failure, Some(message)))
+                if failure.code == rusqlite::ErrorCode::ConstraintViolation
+                    && message == MISSING_IDENTITY_DOC_MESSAGE
+        )
+    }
 }

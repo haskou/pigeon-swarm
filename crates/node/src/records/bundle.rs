@@ -9,9 +9,11 @@
 //! of the account, with that error: a writer is never authorized from state
 //! that cannot be trusted. The authorization is asked **before** the store's
 //! transaction opens, for the reason of `AccountKeyLookup` (two stores that lock
-//! each other would wait for each other); a revocation that commits in between
-//! is caught by the writer key stored with every row, which a fetch compares
-//! with the active key again and which the next write replaces.
+//! each other would wait for each other), and **asked again inside the
+//! transaction** (`authority`): a revocation that commits in between, and a new
+//! holder of the id that writes after it, would otherwise let the old write
+//! replace the new holder's row or floor. The writer key stored with every row
+//! remains the last line: a fetch compares it with the active key.
 //!
 //! The order of a bundle (section 2.5): size and structure, the account, the
 //! writer, the device key's `XEdDSA` signature and the two prekey signatures
@@ -29,6 +31,7 @@
 //! `IdentityDocStore::remove_account`, both in the transaction that removes
 //! the authority for them.
 
+mod authority;
 mod fetch;
 mod purge;
 mod schema;

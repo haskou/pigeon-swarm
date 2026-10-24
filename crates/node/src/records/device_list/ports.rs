@@ -58,6 +58,9 @@ pub enum PublishOutcome {
 /// identity key hashes to the account, the ML-DSA key is pinned, ADR 0014
 /// section 2.4), so the store asks **before** it opens its transaction. An
 /// implementor that shares the database must not wait for the store's lock.
+/// The answer can still be out of date by the time the store has its lock (the
+/// account removed, or created again with another ML-DSA key), so the store
+/// compares the keys it used with the stored document inside its transaction.
 pub trait AccountKeyLookup: Send + Sync {
     /// The keys of `account_id`, or `None` if no `IdentityDoc` is stored.
     ///

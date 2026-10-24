@@ -18,7 +18,7 @@ use pigeon_crypto::{
     prekeys::generate_static_prekeys_with_registration_id,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::DirectoryRequest;
+use pigeon_net::directory::{DirectoryRequest, RecordKind};
 use pigeon_store::error::StoreError;
 
 use super::*;
@@ -610,4 +610,114 @@ fn a_set_sealed_for_another_device_id_is_a_store_error_not_a_wrong_password() {
         ),
         "got {error:?}"
     );
+}
+
+/// The bytes of the first `PublishRecord` of kind `wanted` in `requests`.
+fn first_published_record(requests: &[DirectoryRequest], wanted: RecordKind) -> Vec<u8> {
+    requests
+        .iter()
+        .find_map(|request| match request {
+            DirectoryRequest::PublishRecord { kind, record } if *kind == wanted => {
+                Some(record.clone())
+            }
+            _ => None,
+        })
+        .expect("the record was published")
+}
+
+#[tokio::test]
+async fn the_profile_has_no_published_records_before_a_publication() {
+    let created = created_identity();
+    assert!(created.identity.published_records().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn the_published_bytes_are_the_ones_the_profile_returns_after_a_restart() {
+    let created = created_identity();
+    let mut directory = DirectoryClient::new(MemoryDirectory::default());
+    created
+        .identity
+        .publish_through(&mut directory, &request(5), &TestClock)
+        .await
+        .unwrap();
+    let requests = directory.into_node().requests;
+    let account_id = created.identity.account.account_id().unwrap();
+
+    let reopened = reopened_profile(&created).unwrap();
+    let records = reopened.published_records(&account_id).unwrap().unwrap();
+
+    assert_eq!(
+        records.identity_doc_bytes(),
+        first_published_record(&requests, RecordKind::IdentityDoc)
+    );
+    assert_eq!(
+        records.device_list_bytes(),
+        first_published_record(&requests, RecordKind::DeviceList)
+    );
+    assert_eq!(records.identity_doc().version(), FIRST_VERSION);
+    assert_eq!(records.device_list().version(), FIRST_VERSION);
+    let returned = created.identity.published_records().unwrap().unwrap();
+    assert_eq!(returned.identity_doc_bytes(), records.identity_doc_bytes());
+}
+
+#[tokio::test]
+async fn the_bytes_are_stored_before_the_first_request_leaves() {
+    let created = created_identity();
+    // A node that answers nothing: the first request is the last.
+    let mut directory = DirectoryClient::new(ScriptedNode::answering(Vec::new()));
+    let result = created
+        .identity
+        .publish_through(&mut directory, &request(3), &TestClock)
+        .await;
+    assert!(matches!(result, Err(SdkError::Transport(_))));
+    let requests = directory.into_node().requests;
+    assert_eq!(requests.len(), 1, "only the first request left");
+
+    let stored = reopened_profile(&created)
+        .unwrap()
+        .published_records(&created.identity.account.account_id().unwrap())
+        .unwrap()
+        .expect("stored although nothing was accepted");
+    assert_eq!(
+        stored.identity_doc_bytes(),
+        first_published_record(&requests, RecordKind::IdentityDoc)
+    );
+}
+
+/// Records signed again at the stored version are other bytes and a fork for
+/// every receiver (PS-478): the publication stops before any request leaves,
+/// and the stored bytes stay.
+#[tokio::test]
+async fn records_signed_again_at_the_stored_version_stop_the_publication_before_a_request() {
+    let created = created_identity();
+    let identity = &created.identity;
+    let account_id = identity.account.account_id().unwrap();
+    let first = first_records(
+        &identity.account,
+        identity.profile.device().auth_key(),
+        network_ids(&[b"public".to_vec()]).unwrap(),
+        &TestClock,
+    )
+    .unwrap();
+    identity
+        .profile
+        .keep_published_records(&account_id, &first.identity_doc, &first.device_list)
+        .unwrap();
+    let mut directory = DirectoryClient::new(MemoryDirectory::default());
+
+    let result = identity
+        .publish_through(&mut directory, &request(3), &TestClock)
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(SdkError::Store(StoreError::OwnRecordsNotNewer))
+    ));
+    assert_eq!(
+        directory.into_node().requests,
+        Vec::<DirectoryRequest>::new()
+    );
+    let stored = identity.published_records().unwrap().unwrap();
+    assert_eq!(stored.identity_doc_bytes(), first.identity_doc);
+    assert_eq!(stored.device_list_bytes(), first.device_list);
 }

@@ -29,6 +29,12 @@
 //! the publication fails afterwards the keys stay, which is safe. A profile
 //! that already holds private prekeys refuses a second publication, because the
 //! held set cannot be extended yet (`pigeon_store::private_prekeys`).
+//!
+//! The exact signed `IdentityDoc` and `DeviceList` bytes are written to the
+//! profile too, before the first request (PS-478), and
+//! [`DeviceIdentity::published_records`] returns them verified: the records are
+//! signed once and never again, because a second randomized signature at one
+//! version is a fork every receiver reports.
 
 use std::path::Path;
 
@@ -51,7 +57,7 @@ use crate::{
     directory::DirectoryClient,
     error::SdkError,
     port::{DirectoryConnector, DirectoryNode},
-    profile::{Profile, ProfileError},
+    profile::{Profile, ProfileError, own_records::PublishedRecords},
 };
 
 /// A seed that was made and not yet confirmed by the user.
@@ -182,6 +188,19 @@ impl DeviceIdentity {
         Ok(*self.account.account_id()?.as_bytes())
     }
 
+    /// The `IdentityDoc` and `DeviceList` this device published, as the exact
+    /// signed bytes the profile stored before the first request left, verified
+    /// again; `None` before the first publication. Hand these out; never sign
+    /// the account's records again (a second signature at one version is a
+    /// fork, PS-478).
+    ///
+    /// # Errors
+    /// [`SdkError::PeerRecord`] when a stored record no longer verifies;
+    /// [`SdkError::Store`] for a stored record the store cannot read.
+    pub fn published_records(&self) -> Result<Option<PublishedRecords>, SdkError> {
+        self.profile.published_records(&self.account.account_id()?)
+    }
+
     /// Opens a connection to `request.node_address` and publishes through it
     /// ([`publish_through`](Self::publish_through)).
     ///
@@ -207,6 +226,10 @@ impl DeviceIdentity {
     /// the profile cannot give or take the used prekey ids, cannot keep the
     /// private prekeys, already holds a set (`PrivatePrekeysAlreadyHeld`) or
     /// would go above the cap of held one-time prekeys (`HeldPrekeysOverCap`),
+    /// or already holds own records that these would fork or go back from
+    /// (`OwnRecordsNotNewer`) or that another handle wrote in between
+    /// (`OwnRecordsChanged`), [`SdkError::PeerRecord`] if a record just signed
+    /// does not verify for the account before it is stored (PS-478),
     /// [`SdkError::Transport`] if the node refuses or fails,
     /// [`SdkError::NotServedBack`] if a record read back differs from the one
     /// published.
@@ -246,10 +269,17 @@ impl DeviceIdentity {
         // failure itself is the better error.
         claims.finish()?;
         let batch = batch?;
-        let account_id = self.account_id()?;
+        let account = self.account.account_id()?;
+        let account_id = *account.as_bytes();
         // Sealed and stored before the first byte leaves: a publication whose
         // private keys are not kept would publish keys nobody can use.
         self.profile.keep_private_prekeys(&private_prekeys)?;
+        // The exact signed bytes are stored too (PS-478): signatures are
+        // randomized, so records signed again at this version would be a fork
+        // that every receiver reports. What is handed out later is read back
+        // from the profile, never signed again.
+        self.profile
+            .keep_published_records(&account, &identity_doc, &device_list)?;
 
         // The order of ADR 0014 section 2.4: the bundle and the prekeys are
         // accepted only after a `DeviceList` that lists the device.

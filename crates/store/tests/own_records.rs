@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The records a profile published about itself in the `SQLCipher` database
+//! (PS-478): the exact bytes load back after a restart, a higher version
+//! replaces them in one compare-and-swap, and other bytes at a stored version
+//! (a second signature of one version), a lower version, a stale read or an
+//! edited stored value cannot.
+//!
+//! The database and its keys are real (Argon2id at 256 MiB, a `SQLCipher`
+//! file). The signed record bytes are opaque to the store, which verifies
+//! nothing, so the tests use plain bytes for them; the verification of real
+//! signed records is in `pigeon-sdk`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::fs::{File, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use pigeon_crypto::kdf::UnlockBudget;
+use pigeon_crypto::local_protection::database_key::{
+    DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
+};
+use pigeon_crypto::local_protection::{
+    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
+};
+use pigeon_crypto::password::Password;
+use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_store::contacts::{MAX_SIGNED_RECORD_BYTES, SignedRecord};
+use pigeon_store::database::Database;
+use pigeon_store::error::StoreError;
+use pigeon_store::own_records::{OwnRecords, load, replace};
+
+/// The name the store keeps the record under; pinned here so a rename is a
+/// visible format change.
+const RECORD_NAME: &str = "own.records.v1";
+
+struct UnknownMemory;
+
+impl MemoryProbe for UnknownMemory {
+    fn read(&self) -> Option<MemInfo> {
+        None
+    }
+}
+
+struct CountingClock(AtomicU64);
+
+impl MonotonicClock for CountingClock {
+    fn now(&self) -> Duration {
+        Duration::from_millis(self.0.fetch_add(1, Ordering::SeqCst))
+    }
+}
+
+/// Serializes the 256 MiB Argon2 matrices across test processes (the same
+/// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
+fn exclusive_memory_lock() -> File {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
+        .unwrap();
+    file.lock().unwrap();
+    file
+}
+
+/// A profile database on disk with its keys, so it can be reopened.
+struct Profile {
+    _directory: tempfile::TempDir,
+    path: PathBuf,
+    root_key: RootKey,
+    wrapped: WrappedDatabaseKey,
+    database: Database,
+}
+
+impl Profile {
+    fn new() -> Self {
+        let _lock = exclusive_memory_lock();
+        let password = Password::for_set("own records test password").unwrap();
+        let (memory, clock, gate) = (
+            UnknownMemory,
+            CountingClock(AtomicU64::new(0)),
+            UpgradeGate::new(),
+        );
+        let environment = UnlockEnvironment {
+            password_rule: PasswordRule::Optional,
+            memory: &memory,
+            clock: &clock,
+            budget: UnlockBudget::DEFAULT,
+            upgrade_gate: &gate,
+        };
+        let (root_key, _) = create_password_only(&password, &environment).unwrap();
+        let (database_key, wrapped): (DatabaseKey, WrappedDatabaseKey) =
+            create_database_key(&root_key).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("profile.db");
+        let database = Database::create(&path, &database_key).unwrap();
+        Self {
+            _directory: directory,
+            path,
+            root_key,
+            wrapped,
+            database,
+        }
+    }
+
+    /// A second handle on the same file, as another process has it.
+    fn second_handle(&self) -> Database {
+        open(&self.path, &self.root_key, &self.wrapped)
+    }
+
+    /// Closes and reopens the database the way a restart does.
+    fn restart(&mut self) {
+        self.database = open(&self.path, &self.root_key, &self.wrapped);
+    }
+}
+
+fn open(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Database {
+    let key = open_database_key(root_key, wrapped).unwrap();
+    Database::open(path, &key).unwrap()
+}
+
+fn records(doc: (u64, &[u8]), list: (u64, &[u8])) -> OwnRecords {
+    OwnRecords::new(
+        SignedRecord::new(doc.0, doc.1.to_vec()).unwrap(),
+        SignedRecord::new(list.0, list.1.to_vec()).unwrap(),
+    )
+}
+
+fn assert_holds(database: &Database, doc: (u64, &[u8]), list: (u64, &[u8])) {
+    let held = load(database).unwrap().expect("own records");
+    assert_eq!(held.identity_doc().version(), doc.0);
+    assert_eq!(held.identity_doc().bytes(), doc.1);
+    assert_eq!(held.device_list().version(), list.0);
+    assert_eq!(held.device_list().bytes(), list.1);
+}
+
+/// The stored value of a well-formed record, to edit.
+fn encoded(doc: (u64, &[u8]), list: (u64, &[u8])) -> Vec<u8> {
+    let profile = Profile::new();
+    replace(&profile.database, None, &records(doc, list)).unwrap();
+    profile.database.get(RECORD_NAME).unwrap().unwrap().to_vec()
+}
+
+#[test]
+fn a_profile_that_published_nothing_loads_none() {
+    let profile = Profile::new();
+    assert!(load(&profile.database).unwrap().is_none());
+}
+
+#[test]
+fn the_published_bytes_load_back_exactly_after_a_restart() {
+    let mut profile = Profile::new();
+    replace(
+        &profile.database,
+        None,
+        &records((1, b"doc v1"), (3, b"list v3")),
+    )
+    .unwrap();
+
+    profile.restart();
+
+    assert_holds(&profile.database, (1, b"doc v1"), (3, b"list v3"));
+}
+
+#[test]
+fn other_bytes_at_the_stored_version_are_refused_and_the_first_stay() {
+    let profile = Profile::new();
+    let first = records((1, b"doc signed once"), (1, b"list signed once"));
+    replace(&profile.database, None, &first).unwrap();
+
+    // The same version signed a second time has other bytes.
+    let resigned_doc = records((1, b"doc signed twice"), (1, b"list signed once"));
+    let resigned_list = records((1, b"doc signed once"), (1, b"list signed twice"));
+
+    for fork in [&resigned_doc, &resigned_list] {
+        assert_eq!(
+            replace(&profile.database, Some(&first), fork).err(),
+            Some(StoreError::OwnRecordsNotNewer)
+        );
+    }
+    assert_holds(
+        &profile.database,
+        (1, b"doc signed once"),
+        (1, b"list signed once"),
+    );
+}
+
+#[test]
+fn the_same_bytes_again_are_accepted() {
+    let profile = Profile::new();
+    let first = records((1, b"doc"), (1, b"list"));
+    replace(&profile.database, None, &first).unwrap();
+
+    replace(&profile.database, Some(&first), &first).unwrap();
+
+    assert_holds(&profile.database, (1, b"doc"), (1, b"list"));
+}
+
+#[test]
+fn a_higher_version_replaces_one_record_and_keeps_the_other() {
+    let profile = Profile::new();
+    let first = records((1, b"doc v1"), (1, b"list v1"));
+    replace(&profile.database, None, &first).unwrap();
+
+    replace(
+        &profile.database,
+        Some(&first),
+        &records((1, b"doc v1"), (2, b"list v2")),
+    )
+    .unwrap();
+
+    assert_holds(&profile.database, (1, b"doc v1"), (2, b"list v2"));
+}
+
+#[test]
+fn a_lower_version_is_refused() {
+    let profile = Profile::new();
+    let held = records((2, b"doc v2"), (2, b"list v2"));
+    replace(&profile.database, None, &held).unwrap();
+
+    for older in [
+        records((1, b"doc v1"), (2, b"list v2")),
+        records((2, b"doc v2"), (1, b"list v1")),
+    ] {
+        assert_eq!(
+            replace(&profile.database, Some(&held), &older).err(),
+            Some(StoreError::OwnRecordsNotNewer)
+        );
+    }
+    assert_holds(&profile.database, (2, b"doc v2"), (2, b"list v2"));
+}
+
+#[test]
+fn records_cannot_be_written_as_the_first_when_some_are_stored() {
+    let profile = Profile::new();
+    replace(&profile.database, None, &records((1, b"doc"), (1, b"list"))).unwrap();
+
+    let result = replace(
+        &profile.database,
+        None,
+        &records((1, b"other doc"), (1, b"other list")),
+    );
+
+    assert_eq!(result.err(), Some(StoreError::OwnRecordsChanged));
+    assert_holds(&profile.database, (1, b"doc"), (1, b"list"));
+}
+
+#[test]
+fn of_two_handles_that_read_version_one_only_one_writes_version_two() {
+    let profile = Profile::new();
+    let first = records((1, b"doc"), (1, b"list v1"));
+    replace(&profile.database, None, &first).unwrap();
+    let other = profile.second_handle();
+
+    replace(
+        &profile.database,
+        Some(&first),
+        &records((1, b"doc"), (2, b"list v2 a")),
+    )
+    .unwrap();
+    let late = replace(
+        &other,
+        Some(&first),
+        &records((1, b"doc"), (2, b"list v2 b")),
+    );
+
+    assert_eq!(late.err(), Some(StoreError::OwnRecordsChanged));
+    assert_holds(&profile.database, (1, b"doc"), (2, b"list v2 a"));
+}
+
+#[test]
+fn an_edited_stored_value_is_malformed_and_is_not_rewritten() {
+    let good = encoded((1, b"doc"), (1, b"list"));
+    let mut wrong_format = good.clone();
+    wrong_format[0] = 2;
+    let mut trailing = good.clone();
+    trailing.push(0);
+    let truncated = good[..good.len() - 1].to_vec();
+    let mut empty_doc = good.clone();
+    empty_doc[17..21].copy_from_slice(&0_u32.to_be_bytes());
+    let mut over_cap = good.clone();
+    let too_long = u32::try_from(MAX_SIGNED_RECORD_BYTES + 1).unwrap();
+    over_cap[17..21].copy_from_slice(&too_long.to_be_bytes());
+
+    for (name, edited) in [
+        ("format", wrong_format),
+        ("trailing", trailing),
+        ("truncated", truncated),
+        ("empty doc", empty_doc),
+        ("over cap", over_cap),
+        ("nothing", Vec::new()),
+    ] {
+        let profile = Profile::new();
+        profile.database.put(RECORD_NAME, &edited).unwrap();
+
+        assert_eq!(
+            load(&profile.database).err(),
+            Some(StoreError::OwnRecordsMalformed),
+            "{name}"
+        );
+        // A malformed stored value is not a value to compare against either.
+        let over = replace(&profile.database, None, &records((1, b"doc"), (1, b"list")));
+        assert_eq!(over.err(), Some(StoreError::OwnRecordsChanged), "{name}");
+        assert_eq!(
+            profile.database.get(RECORD_NAME).unwrap().unwrap().to_vec(),
+            edited,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_largest_signed_records_are_kept_and_read_back() {
+    let profile = Profile::new();
+    let big = vec![7_u8; MAX_SIGNED_RECORD_BYTES];
+    replace(&profile.database, None, &records((1, &big), (1, &big))).unwrap();
+
+    let held = load(&profile.database).unwrap().unwrap();
+    assert_eq!(held.identity_doc().bytes(), big.as_slice());
+    assert_eq!(held.device_list().bytes(), big.as_slice());
+}

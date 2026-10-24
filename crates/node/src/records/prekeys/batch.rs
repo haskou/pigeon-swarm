@@ -10,10 +10,12 @@
 //! 1. the sequence against the floor of the writer's **key** (`device_floors`,
 //!    which a purge keeps): below it, or equal with another body, is `STALE`;
 //!    equal with the body of the pool that is still stored is answered as
-//!    applied. After a purge no body is stored, so an equal sequence is `STALE`. **Neither path checks a key form**: the identical
-//!    retry was checked when it was first accepted, and a stale batch is never
+//!    applied. After a purge no body is stored, so an equal sequence is
+//!    `STALE`. **Neither path checks a key form**: the identical retry was
+//!    checked when it was first accepted, and a stale batch is never
 //!    stored;
-//! 2. only then the key forms, for a batch that is going to be stored;
+//! 2. only then the key forms and the id range, for a batch that is going to
+//!    be stored;
 //! 3. the pool cap, the duplicate ids and the store.
 
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
@@ -53,7 +55,7 @@ pub(in crate::records) fn store(
     if let Some(settled) = settle_against_floor(connection, target, floor, own_pool, &signed)? {
         return Ok(settled);
     }
-    let verified = match check_key_forms(signed) {
+    let verified = match check_key_forms(signed).and_then(check_id_range) {
         Ok(verified) => verified,
         Err(error) => return Ok(PrekeyPublishOutcome::Refused(Refusal::of(error))),
     };
@@ -128,6 +130,32 @@ fn add_keys(
         }
     }
     Ok(PrekeyPublishOutcome::Stored { stored, rejected })
+}
+
+/// The highest one-time prekey id a device draws: `0xFF_FFFF`, the 24-bit range
+/// of ADR 0014 section 2.6 rule 4 (`MAX_PREKEY_ID` in `pigeon-crypto`, which
+/// keeps it private). The rule states only the 24-bit range; the lower bound 1
+/// comes from the device generator, which draws from `1..=MAX_PREKEY_ID`
+/// (`generate_one_time_prekeys` in `crates/crypto/src/prekey_batch.rs`).
+const MAX_ONE_TIME_PREKEY_ID: u32 = 0x00FF_FFFF;
+
+/// Refuses a verified batch that has an id outside `1..=0xFF_FFFF` (ADR 0014
+/// section 2.6 rule 4), whole and as `INVALID`: nothing of it is stored and the
+/// floor does not move. `SignedPrekeyBatch` gives the keys out only through
+/// the key-form check, so this runs right after it, before any write. The
+/// device signed the ids, so this refuses a device that drew a bad one, not a
+/// forgery.
+fn check_id_range(verified: VerifiedPrekeyBatch) -> Result<VerifiedPrekeyBatch, DirectoryError> {
+    let in_range = |id: u32| (1..=MAX_ONE_TIME_PREKEY_ID).contains(&id);
+    if verified
+        .one_time_prekeys()
+        .iter()
+        .all(|prekey| in_range(prekey.id))
+    {
+        Ok(verified)
+    } else {
+        Err(DirectoryError::InvalidKey)
+    }
 }
 
 /// The key-form check of a batch that will be stored: the expensive part of its

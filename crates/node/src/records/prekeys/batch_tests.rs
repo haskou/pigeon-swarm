@@ -356,3 +356,50 @@ fn a_pool_left_by_a_key_that_is_no_longer_active_is_no_floor_and_is_cleared() {
         fresh.iter().map(|key| key.id).collect::<Vec<_>>()
     );
 }
+
+/// A real key whose id is `id`; the batch is signed over it as it is.
+fn key_with_id(id: u32) -> pigeon_proto::directory::OneTimePrekey {
+    let mut key = fresh_keys(1).remove(0);
+    key.id = id;
+    key
+}
+
+fn invalid_key() -> PrekeyPublishOutcome {
+    PrekeyPublishOutcome::Refused(Refusal::Invalid(DirectoryError::InvalidKey))
+}
+
+#[test]
+fn an_id_of_zero_is_invalid_and_stores_nothing() {
+    let (node, device) = node_with_device();
+    let request = node.batch(&device, 1, vec![key_with_id(0)]);
+    assert_eq!(node.store.publish_prekeys(&request).unwrap(), invalid_key());
+    assert_eq!(node.pool_ids(1), Vec::<u32>::new());
+}
+
+#[test]
+fn an_id_above_the_24_bit_range_is_invalid_and_stores_nothing() {
+    let (node, device) = node_with_device();
+    let request = node.batch(&device, 1, vec![key_with_id(0x0100_0000)]);
+    assert_eq!(node.store.publish_prekeys(&request).unwrap(), invalid_key());
+    assert_eq!(node.pool_ids(1), Vec::<u32>::new());
+}
+
+#[test]
+fn one_id_out_of_range_refuses_the_whole_batch_and_leaves_the_floor_alone() {
+    let (node, device) = node_with_device();
+    let request = node.batch(&device, 1, vec![key_with_id(5), key_with_id(0x0100_0000)]);
+    assert_eq!(node.store.publish_prekeys(&request).unwrap(), invalid_key());
+    assert_eq!(node.pool_ids(1), Vec::<u32>::new());
+    // The refused batch spent no sequence number.
+    assert_eq!(node.fill_pool(&device, 1, 1), 1);
+}
+
+#[test]
+fn the_lowest_and_the_highest_id_of_the_range_are_stored() {
+    let (node, device) = node_with_device();
+    let request = node.batch(&device, 1, vec![key_with_id(1), key_with_id(0x00FF_FFFF)]);
+    assert_eq!(node.store.publish_prekeys(&request).unwrap(), stored(2, 0));
+    let mut ids = node.pool_ids(1);
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 0x00FF_FFFF]);
+}

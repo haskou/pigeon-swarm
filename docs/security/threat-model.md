@@ -128,10 +128,69 @@ exists yet when it is made ([spec §1, randomness row](../architecture/v1-design
 
 ### 2.6 A revoked device, and a thief who holds the seed
 
-Revocation protects against a lost device that stays locked. It does not protect against someone who holds the seed:
-that person can sign a new `DeviceList` and re-authorize a revoked device. The node cannot tell that device from the
-owner, and the remedy is a new account
-([ADR 0014 §2.4, "What authorization does not give"](../adr/0014-identity-record-transport.md#24-who-may-write)).
+Revocation is a defence against one situation: a device that is gone and still locked. It is not a defence against
+anyone who holds the seed, and a revoked device that still holds the seed is such a person. Both halves follow.
+
+**What a seed holder can do.** The seed is sent to every device that is linked, and a device that is already linked
+keeps it ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices)). It is not a take-back: the safety-number
+comparison at step 3 cannot recall it, and "only a new account stops someone who has it"
+([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery)).
+The seed gives the identity key, and the identity key is the only authority over the `DeviceList` and the other
+identity records: each record is self-certifying, so the dual signature is the authorization, and the node cannot tell
+the holder from the owner ([ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write)). So a revoked
+device that still holds the seed can:
+
+- **Sign a `DeviceList` v+1** and so re-authorize itself ([ADR 0014 §2.4, "What authorization does not give"](../adr/0014-identity-record-transport.md#24-who-may-write)).
+  A revoked key never comes back, under any id ([ADR 0011 §2.6, point 1](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)),
+  so it does this with a new device authentication key, which the seed does not derive: each device makes its own
+  ([spec §3.2](../architecture/v1-design.md#32-devices)). The node accepts the list, because it is signed by the
+  identity and does not list a revoked key as active ([ADR 0014 §2.4, table, `DeviceList` row](../adr/0014-identity-record-transport.md#24-who-may-write)).
+- **Publish bundles for any device id.** A node accepts a bundle or a prekey batch from the key that the list makes the
+  active holder of that `device_id`, and nothing else ([ADR 0014 §2.4, table, bundle rows](../adr/0014-identity-record-transport.md#24-who-may-write)).
+  Whoever signs the list chooses who holds each id from 1 to 127, and an id is reused once its holder is revoked
+  ([ADR 0011 §2.6, point 2](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a seed holder
+  can list its own key under any id and publish a bundle there. This is an inference from the two rules, not a
+  separate rule of the ADR.
+- **Do it without any visible change of identity.** The identity key and the `AccountId` are the same, so the
+  protection that fires when the identity of a verified contact changes ([spec §3.2, "Verification"](../architecture/v1-design.md#32-devices))
+  does not fire. A contact joins every newer signed `DeviceList` into the one it holds ([ADR 0011 §2.6, point 4](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+
+- **Revoke the honest devices.** Revocation is also an operation of the identity key, and a revocation always wins in a merge
+  ([ADR 0011 §2.6, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a seed holder can
+  revoke the owner's devices and lock the owner out of the `DeviceList` (denial of service). The node accepts the list for
+  the same reason as above ([ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write)).
+
+Nothing in the design stops this. Revoking the device again does not help: the next list is signed with the same seed.
+
+**What revocation does protect against.**
+
+- **A lost device that stays locked.** The data on the device is wrapped under the password and, where the device has
+  one, a hardware factor, so the finder cannot read the seed or open a session
+  ([spec §3.3](../architecture/v1-design.md#33-local-key-protection); sections 2.2 and 2.3 above for the tiers and their
+  limits). Revoking the device then ends its place in the `DeviceList`: contacts stop accepting it
+  ([spec §3.2, "Revoking a device"](../architecture/v1-design.md#32-devices); the flow is F07, "Revoke a device; contacts stop accepting it").
+  Revocation always wins in a merge, and no merge brings a revoked key back
+  ([spec §3.1, merging](../architecture/v1-design.md#31-identity); [ADR 0011 §2.6, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+  If the device was unlocked when it was lost, or its password is known, this protection does not apply, because the
+  device holds the seed.
+- **Mailbox access on honest nodes.** A device authentication key registers and reads mailboxes by signing a challenge
+  ([spec §3.2](../architecture/v1-design.md#32-devices); [spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)).
+  The goal is that a revoked device can no longer read them, but **the spec does not yet define this**: no section says
+  that a node refuses a revoked key, or how. The flow that revokes a device says only that contacts stop accepting it
+  (F07). Whatever is defined later can hold only on a node that is honest, and only from the moment that node holds a
+  list that revokes the key (the window below). **Open point:** the spec does not say how a node ends the registration of a revoked key. A mailbox id is not
+  tied to the identity ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)), so a node cannot look up a
+  mailbox's owner in the `DeviceList` by itself. Until a section says how, this page states the goal and no guarantee.
+
+**The remedy is a new account.** When the seed may be in the wrong hands, the only thing that stops the holder is a
+new identity ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery), "rotating the identity amounts to creating a new account"). The planned
+answer is a guided move to a new account ([ADR 0012 §2.4, "Same seed, new account"](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)).
+Its steps and screens are not yet in the spec. Two limits. The guided move of that section keeps the same seed: it
+answers an algorithm change, so it does **not** stop a seed thief, who can derive the new identity as well
+([ADR 0001 §2.3](../adr/0001-seed-and-identity-derivation.md#23-derivation)). After the seed is exposed, the new account
+must use a **new seed**. And there is no successor statement in v1
+([ADR 0012 §5, question Q3](../adr/0012-crypto-agility-and-pq-roadmap.md#5-open-values-and-questions-not-invented-here)): contacts do not follow the old account by
+themselves, they must be told and must verify the new safety number.
 
 There is also a window. A node may hold a newer `DeviceList` that still lists a revoked key, until the list that
 revokes it reaches the node. Until then the node does not know about the revocation, and the revoked key can still

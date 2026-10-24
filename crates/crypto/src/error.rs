@@ -89,6 +89,9 @@ pub enum CryptoError {
     /// A device id outside `1..=127`.
     #[error("device id must be in 1..=127")]
     InvalidDeviceId,
+    /// A registration id outside `1..=0x3FFC` (spec §3.2).
+    #[error("registration id must be in 1..=16380")]
+    InvalidRegistrationId,
     /// A prekey bundle is malformed, has a bad signature or a non-canonical key.
     #[error("the prekey bundle is invalid")]
     InvalidBundle,

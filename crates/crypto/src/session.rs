@@ -16,8 +16,7 @@ use std::sync::Arc;
 
 use libsignal_protocol::{
     CiphertextMessage, InMemKyberPreKeyStore, InMemPreKeyStore, InMemSessionStore,
-    InMemSignedPreKeyStore, KyberPreKeyStore, PreKeyStore, ProtocolAddress, SignalProtocolError,
-    SignedPreKeyStore, message_decrypt, message_encrypt, process_prekey_bundle,
+    InMemSignedPreKeyStore, ProtocolAddress, SignalProtocolError, message_decrypt, message_encrypt,
 };
 use pigeon_proto::directory::OneTimePrekey;
 use rand09::{CryptoRng, Rng};
@@ -28,14 +27,15 @@ use crate::address::{device_address, protocol_address};
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_bundle::VerifiedDeviceBundle;
-use crate::error::{CryptoError, DirectoryError, internal, map_protocol_error};
+use crate::error::{CryptoError, DirectoryError, map_protocol_error};
 use crate::framing;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_records::device_list::RemoteDevice;
 use crate::identity_store::LocalIdentityStore;
-use crate::prekeys::{MAX_REGISTRATION_ID, PrivatePrekeys, PublicBundle};
+use crate::prekeys::{PrivatePrekeys, PublicBundle};
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
+use crate::registration_id::RegistrationId;
 
 /// The largest stored mailbox blob of `docs/architecture/v1-design.md` §4.5
 /// ("Everything is padded to fixed sizes: 4, 16, 64 or 256 KiB"). The buckets
@@ -116,6 +116,9 @@ impl Session {
     /// the one `remote_account` hashes from (nothing else is looked at then), or
     /// is non-canonical; [`CryptoError::InvalidBundle`] for a bundle whose
     /// signatures or keys do not verify; [`CryptoError::Internal`] otherwise.
+    ///
+    /// The session announces a **new random registration id**; a device that
+    /// keeps its own (spec §3.2) uses [`Session::initiate_with_registration_id`].
     pub fn initiate(
         own: &IdentityPrivateKey,
         own_device_id: DeviceId,
@@ -123,12 +126,11 @@ impl Session {
         remote: &PublicBundle,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
-        let remote_address = protocol_address(remote_account, remote.device_id())?;
-        Self::initiate_at(
+        Self::initiate_with_registration_id(
             own,
             own_device_id,
+            RegistrationId::generate(),
             remote_account,
-            remote_address,
             remote,
             clock,
         )
@@ -187,6 +189,10 @@ impl Session {
     ///
     /// [`VerifiedDeviceList::active_device`]: crate::identity_records::device_list::VerifiedDeviceList::active_device
     /// [`VerifiedDeviceBundle::verify`]: crate::device_bundle::VerifiedDeviceBundle::verify
+    ///
+    /// The session announces a **new random registration id**; a device that
+    /// keeps its own (spec §3.2) uses
+    /// [`Session::initiate_to_device_with_registration_id`].
     pub fn initiate_to_device(
         own: &IdentityPrivateKey,
         own_device_id: DeviceId,
@@ -195,22 +201,13 @@ impl Session {
         one_time_prekey: Option<&OneTimePrekey>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
-        if bundle.device() != remote {
-            return Err(CryptoError::InvalidBundle);
-        }
-        let public_bundle = bundle
-            .public_bundle(one_time_prekey)
-            .map_err(|error| match error {
-                DirectoryError::InvalidKey => CryptoError::InvalidBundle,
-                _ => CryptoError::Internal,
-            })?;
-        let remote_address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
-        Self::initiate_at(
+        Self::initiate_to_device_with_registration_id(
             own,
             own_device_id,
-            remote.account_id(),
-            remote_address,
-            &public_bundle,
+            RegistrationId::generate(),
+            remote,
+            bundle,
+            one_time_prekey,
             clock,
         )
     }
@@ -231,6 +228,70 @@ impl Session {
     ) -> Result<Self, CryptoError> {
         let remote_address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
         Self::accept_at(own, prekeys, remote_address, clock)
+    }
+
+    /// As [`Session::initiate`], announcing the device's own `registration_id`
+    /// in the session-starting message instead of a new random one (spec §3.2:
+    /// created once per device, reused by every bundle and session).
+    ///
+    /// # Errors
+    ///
+    /// As [`Session::initiate`].
+    pub fn initiate_with_registration_id(
+        own: &IdentityPrivateKey,
+        own_device_id: DeviceId,
+        registration_id: RegistrationId,
+        remote_account: &AccountId,
+        remote: &PublicBundle,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, CryptoError> {
+        let remote_address = protocol_address(remote_account, remote.device_id())?;
+        Self::initiate_at(
+            own,
+            own_device_id,
+            registration_id,
+            remote_account,
+            remote_address,
+            remote,
+            clock,
+        )
+    }
+
+    /// As [`Session::initiate_to_device`], announcing the device's own
+    /// `registration_id` in the session-starting message instead of a new
+    /// random one.
+    ///
+    /// # Errors
+    ///
+    /// As [`Session::initiate_to_device`].
+    pub fn initiate_to_device_with_registration_id(
+        own: &IdentityPrivateKey,
+        own_device_id: DeviceId,
+        registration_id: RegistrationId,
+        remote: &RemoteDevice,
+        bundle: &VerifiedDeviceBundle,
+        one_time_prekey: Option<&OneTimePrekey>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, CryptoError> {
+        if bundle.device() != remote {
+            return Err(CryptoError::InvalidBundle);
+        }
+        let public_bundle = bundle
+            .public_bundle(one_time_prekey)
+            .map_err(|error| match error {
+                DirectoryError::InvalidKey => CryptoError::InvalidBundle,
+                _ => CryptoError::Internal,
+            })?;
+        let remote_address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
+        Self::initiate_at(
+            own,
+            own_device_id,
+            registration_id,
+            remote.account_id(),
+            remote_address,
+            &public_bundle,
+            clock,
+        )
     }
 
     /// Encrypts `plaintext` for the remote device.
@@ -284,97 +345,6 @@ impl Session {
         run_ready(decrypt_wrapped(&message, self, &mut rng))?
             .map_err(|error| map_protocol_error(&error))
     }
-
-    /// The initiator steps once the remote address is fixed.
-    fn initiate_at(
-        own: &IdentityPrivateKey,
-        own_device_id: DeviceId,
-        remote_account: &AccountId,
-        remote_address: ProtocolAddress,
-        remote: &PublicBundle,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Self, CryptoError> {
-        if AccountId::of(remote.identity_key()) != *remote_account {
-            return Err(CryptoError::UntrustedIdentity);
-        }
-        let local = protocol_address(&AccountId::of(&own.public_key()?), own_device_id)?;
-        let mut rng = AbortingRng;
-        let registration_id = random_registration_id(&mut rng);
-        let mut session = Self::empty(own, registration_id, local, remote_address, clock);
-
-        let now = session.clock.now();
-        run_ready(process_prekey_bundle(
-            &session.remote,
-            &session.local,
-            &mut session.sessions,
-            &mut session.identity,
-            &remote.bundle,
-            now,
-            &mut rng,
-        ))?
-        .map_err(|error| map_protocol_error(&error))?;
-        Ok(session)
-    }
-
-    /// The responder steps once the remote address is fixed.
-    fn accept_at(
-        own: &IdentityPrivateKey,
-        prekeys: PrivatePrekeys,
-        remote: ProtocolAddress,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Self, CryptoError> {
-        let local = protocol_address(&AccountId::of(&own.public_key()?), prekeys.device_id)?;
-        let PrivatePrekeys {
-            registration_id,
-            device_id: _,
-            one_time,
-            signed,
-            kyber,
-        } = prekeys;
-        let mut session = Self::empty(own, registration_id, local, remote, clock);
-
-        // Every one-time prekey the device holds: the first message names the
-        // one it used, or none (ADR 0014 section 2.6, "Without a one-time prekey").
-        for secret in &one_time {
-            let record = secret.to_record()?;
-            run_ready(session.pre_keys.save_pre_key(secret.id(), &record))?.map_err(internal)?;
-        }
-        let signed_record = signed.to_record()?;
-        run_ready(
-            session
-                .signed_pre_keys
-                .save_signed_pre_key(signed.id(), &signed_record),
-        )?
-        .map_err(internal)?;
-        let kyber_record = kyber.to_record()?;
-        run_ready(
-            session
-                .kyber_pre_keys
-                .save_kyber_pre_key(kyber.id(), &kyber_record),
-        )?
-        .map_err(internal)?;
-        Ok(session)
-    }
-
-    /// A session with empty stores and the local identity loaded.
-    fn empty(
-        own: &IdentityPrivateKey,
-        registration_id: u32,
-        local: ProtocolAddress,
-        remote: ProtocolAddress,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
-        Self {
-            local,
-            remote,
-            clock,
-            identity: LocalIdentityStore::new(own.duplicate(), registration_id),
-            sessions: InMemSessionStore::new(),
-            pre_keys: InMemPreKeyStore::new(),
-            signed_pre_keys: InMemSignedPreKeyStore::new(),
-            kyber_pre_keys: InMemKyberPreKeyStore::new(),
-        }
-    }
 }
 
 /// Runs libsignal's decrypt and wraps the plaintext in `Zeroizing` in the same
@@ -402,9 +372,9 @@ async fn decrypt_wrapped(
     ).await?))
 }
 
-fn random_registration_id(rng: &mut impl Rng) -> u32 {
-    rng.random_range(1..=MAX_REGISTRATION_ID)
-}
+mod handshake;
 
+#[cfg(test)]
+mod registration_id_tests;
 #[cfg(test)]
 mod tests;

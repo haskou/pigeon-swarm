@@ -2,7 +2,7 @@
 //! Typed errors of the store. No variant carries a key, a file content or a
 //! path (paths name the profile; the caller knows them).
 
-use pigeon_crypto::error::LocalProtectionError;
+use pigeon_crypto::error::{CryptoError, LocalProtectionError};
 use thiserror::Error;
 
 /// Everything the store can fail with.
@@ -37,9 +37,17 @@ pub enum StoreError {
     /// that does not change the kind.
     #[error("the locator and the wrap name different factor kinds")]
     KindMismatch,
+    /// The device-state record is malformed (length, or a registration id
+    /// outside its range). Nothing is regenerated over it: the device keeps
+    /// its identity until the user decides (spec §3.2).
+    #[error("the device state record is malformed")]
+    DeviceStateMalformed,
     /// A wrap or key failed in the crypto facade.
     #[error(transparent)]
     Protection(#[from] LocalProtectionError),
+    /// A device key could not be made in the crypto facade.
+    #[error(transparent)]
+    Crypto(#[from] CryptoError),
     /// The database file did not open with this key (wrong key or not a
     /// `SQLCipher` database of this profile).
     #[error("the database does not open with this key")]

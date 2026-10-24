@@ -4,7 +4,8 @@
 //! Each device owns a Curve25519 key pair, separate from the account identity,
 //! that signs mailbox challenges with `XEdDSA`. The public half travels in the
 //! `DeviceList`; any node can verify with it. The private half never leaves
-//! the device and is not derived from the seed.
+//! the device and is not derived from the seed. It is persisted only sealed
+//! under the root key (`crate::local_protection::device_key_wrap`).
 
 use zeroize::ZeroizeOnDrop;
 
@@ -15,7 +16,7 @@ use crate::secret::Secret;
 use libsignal_protocol::PrivateKey;
 
 /// Length of the device private scalar.
-const DEVICE_KEY_LEN: usize = 32;
+pub(crate) const DEVICE_KEY_LEN: usize = 32;
 
 /// Length of an `XEdDSA` signature in bytes.
 pub const SIGNATURE_LEN: usize = 64;
@@ -74,6 +75,25 @@ impl DeviceAuthKey {
         let bytes =
             <[u8; SIGNATURE_LEN]>::try_from(&*signature).map_err(|_| CryptoError::Internal)?;
         Ok(DeviceAuthSignature(bytes))
+    }
+
+    /// An all-zero key block, for the in-place fill of
+    /// `local_protection::device_key_wrap`; never a usable key by itself.
+    pub(crate) fn zeroed() -> Self {
+        Self(Secret::zeroed())
+    }
+
+    /// Write access to the key block, so the wrap opens straight into it
+    /// (no stack copy; the same rule as `Secret::fill_in_place`).
+    pub(crate) fn fill_in_place(&mut self) -> &mut [u8; DEVICE_KEY_LEN] {
+        self.0.fill_in_place()
+    }
+
+    /// Read access for sealing the key under the root key
+    /// (`local_protection::device_key_wrap`), the one way the bytes leave
+    /// this type, and only encrypted.
+    pub(crate) fn expose(&self) -> &[u8; DEVICE_KEY_LEN] {
+        self.0.expose()
     }
 
     fn scalar(&self) -> Result<PrivateKey, CryptoError> {

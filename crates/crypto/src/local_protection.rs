@@ -35,6 +35,7 @@
 //!   key, `m` and `pinned` it carries over come from a verified tag.
 
 pub mod database_key;
+pub mod device_key_wrap;
 mod engine;
 mod format;
 pub mod hedge_key;

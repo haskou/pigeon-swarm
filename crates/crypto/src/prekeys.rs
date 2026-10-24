@@ -11,6 +11,12 @@
 //! [`generate_prekeys`] is the skeleton's form: the static part and one
 //! one-time prekey in one bundle.
 //!
+//! **The registration id is the device's, drawn once** (spec §3.2,
+//! [`RegistrationId`]): the `_with_registration_id` generators take it, so
+//! every bundle a device makes carries the same value. [`generate_static_prekeys`]
+//! and [`generate_prekeys`] draw a new one per call; they stay for callers that
+//! keep no device state yet.
+//!
 //! A [`PublicBundle`] may carry no one-time prekey: libsignal accepts that
 //! (`process_prekey_bundle` at `b2a5c30`), and a node serves one without when
 //! the pool is empty or the requester is over its limit (ADR 0014 sections
@@ -29,14 +35,11 @@ use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::{CryptoError, internal};
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::random::AbortingRng;
+use crate::registration_id::RegistrationId;
 
 mod secrets;
 
 pub(crate) use secrets::{KyberPrekeySecret, OneTimePrekeySecret, SignedPrekeySecret};
-
-/// Largest registration id; Signal clients draw a 14-bit value. libsignal itself
-/// accepts any `u32`, so this is a convention, not a protocol limit.
-pub(crate) const MAX_REGISTRATION_ID: u32 = 0x3FFC;
 
 /// Largest prekey id this crate generates. Ids are random (ADR 0014 section
 /// 2.6 rule 4), so 24 bits keep the collision odds negligible for the
@@ -62,7 +65,28 @@ pub fn generate_static_prekeys(
     device_id: DeviceId,
     clock: &dyn Clock,
 ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> {
-    generate(identity, device_id, clock, false)
+    generate_static_prekeys_with_registration_id(
+        identity,
+        device_id,
+        RegistrationId::generate(),
+        clock,
+    )
+}
+
+/// As [`generate_static_prekeys`], for the device's own `registration_id`
+/// (spec §3.2): the value the device drew once and keeps with its state, so
+/// that every bundle and session of the device carries the same one.
+///
+/// # Errors
+///
+/// As [`generate_static_prekeys`].
+pub fn generate_static_prekeys_with_registration_id(
+    identity: &IdentityPrivateKey,
+    device_id: DeviceId,
+    registration_id: RegistrationId,
+    clock: &dyn Clock,
+) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> {
+    generate(identity, device_id, registration_id, clock, false)
 }
 
 /// Generates the prekeys of one device with one one-time prekey, the form the
@@ -77,13 +101,29 @@ pub fn generate_prekeys(
     device_id: DeviceId,
     clock: &dyn Clock,
 ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> {
-    generate(identity, device_id, clock, true)
+    generate_prekeys_with_registration_id(identity, device_id, RegistrationId::generate(), clock)
+}
+
+/// As [`generate_prekeys`], for the device's own `registration_id`; see
+/// [`generate_static_prekeys_with_registration_id`].
+///
+/// # Errors
+///
+/// As [`generate_static_prekeys`].
+pub fn generate_prekeys_with_registration_id(
+    identity: &IdentityPrivateKey,
+    device_id: DeviceId,
+    registration_id: RegistrationId,
+    clock: &dyn Clock,
+) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> {
+    generate(identity, device_id, registration_id, clock, true)
 }
 
 /// The two generators' shared steps.
 fn generate(
     identity: &IdentityPrivateKey,
     device_id: DeviceId,
+    registration_id: RegistrationId,
     clock: &dyn Clock,
     with_one_time: bool,
 ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> {
@@ -107,10 +147,9 @@ fn generate(
     });
     let signed_id = SignedPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
     let kyber_id = KyberPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
-    let registration_id = rng.random_range(1..=MAX_REGISTRATION_ID);
 
     let bundle = PreKeyBundle::new(
-        registration_id,
+        registration_id.get(),
         device_id.to_libsignal()?,
         one_time.as_ref().map(|(id, pair)| (*id, pair.public_key)),
         signed_id,
@@ -124,7 +163,7 @@ fn generate(
     .map_err(internal)?;
     let public = PublicBundle::new(bundle, identity.public_key()?, device_id, None);
     let private = PrivatePrekeys {
-        registration_id,
+        registration_id: registration_id.get(),
         device_id,
         one_time: one_time
             .iter()

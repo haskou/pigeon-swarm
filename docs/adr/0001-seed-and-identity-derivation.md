@@ -202,6 +202,7 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.unlock.nopw.v1` | 21 | HKDF info | HKDF of the factor, per-wrap salt | `crates/crypto/src/kdf/combine.rs`, `LABEL_UNLOCK_NO_PASSWORD` | Wrap key without password, T0 and desktop only (ADR 0002 §2.6, ADR 0008 §2.9) |
 | `pigeon.unlock.pwonly.v1` | 23 | HKDF info | HKDF of `pw_key` | `crates/crypto/src/kdf/combine.rs`, `LABEL_UNLOCK_PASSWORD_ONLY` | Wrap key of the T2 tier, password only (ADR 0008 §2.9) |
 | `pigeon.store.sqlcipher.v1` | 25 | AEAD associated data | AES-256-GCM of the database key under the root key | `crates/crypto/src/local_protection/database_key.rs`, `DATABASE_KEY_AAD` | **[A9]** First part of the AAD of the wrapped `SQLCipher` key (spec §3.3 "it wraps the key of the SQLCipher database"; PS-021) |
+| `pigeon.store.device-auth-key.v1` | 31 | AEAD associated data | AES-256-GCM of the device auth key under the root key | `crates/crypto/src/local_protection/device_key_wrap.rs`, `DEVICE_KEY_AAD` | **[A17]** First part of the AAD of the wrapped device auth key: `label \|\| u8 format version \|\| u32 registration_id (BE)`, so the stored key and the public `registration_id` stay one pair (spec §3.2, §3.3; PS-117) |
 | `pigeon.factor.macos-se.v1` | 25 | HKDF info | HKDF of the raw Secure Enclave ECDH output | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Factor of kind `macos-se` (ADR 0008 §2.8) |
 | `pigeon.factor.windows-tpm.v1` | 28 | HKDF info | HKDF of the raw TPM ECDH output | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Factor of kind `windows-tpm` (ADR 0008 §2.8) |
 | `pigeon.factor.windows-tpm-rsa.v1` | 32 | HKDF info | HKDF of the raw TPM RSA signature | `crates/crypto/tests/factor_vectors.rs` (vector tests only until PS-210) | Factor of kind `windows-tpm-rsa` (ADR 0008 §2.8) |
@@ -223,6 +224,7 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.random.os-keychain-value.v1` | 34 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-211, ADR 0013) | **[A10]** T1 `os-keychain` factor value (ADR 0013 row 20; ADR 0008 §2.8 row `0x10`) |
 | `pigeon.random.challenge-nonce.v1` | 32 | HKDF info | Hedged derivation, IKM = `NHK` | not yet in code (PS-240, ADR 0013, after PS-103) | **[A10]** Read and register challenge nonce (ADR 0013 row 12) |
 | `pigeon.random.history-object-id.v1` | 34 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| u32 BE len(plaintext) \|\| plaintext | not yet in code (F1, ADR 0019 §2.4) | **[A16]** Object id of an encrypted history object (ADR 0019 §2.4; ADR 0013 row 22) |
+| `pigeon.random.device-auth-key-nonce.v1` | 38 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| device auth key (32) | not yet in code (PS-238, ADR 0013) | **[A17]** AES-GCM nonce of the wrapped device auth key (ADR 0013 row 23); context = `u16 BE len(AAD) \|\| AAD` |
 <!-- pigeon-string-registry:end -->
 
 Rules for signing domains of the device auth key:
@@ -1283,3 +1285,13 @@ are designed but not yet in code: F1 (the history format implementation) takes t
 | ADR 0019 §2.3 derives one key per history object from `HistoryKey` | One row of kind "HKDF info": `pigeon.history.object-key.v1` (28 bytes), `HKDF-Expand` of `HistoryKey` with `info = label \|\| 0x00 \|\| header (35)` | 2.3 [A4]; ADR 0019 §2.3 |
 | ADR 0019 §2.4 hedges the object id per ADR 0013 §3.2 | One row of kind "HKDF info": `pigeon.random.history-object-id.v1` (34 bytes), IKM = `HK` \|\| u32 BE len(plaintext) \|\| plaintext; inventory row 22 of ADR 0013 | 2.3 [A4]; ADR 0019 §2.4; ADR 0013 row 22 |
 | The [A15] bullet named `prekeys.rs` for the type-binding tests, which moved when the secret holders were split out | Path corrected to `prekeys/secrets.rs` (wording only) | Section 3 [A15] |
+
+### 2026-10-24 — A17 (card PS-117, CE-PS117-r2)
+
+Changes are marked `[A17]` in the text (2.3 [A4], two rows). No existing label, vector or format changes. The first string is
+in the code (`device_key_wrap.rs`); the second is designed but not yet in code: PS-238 takes it off `DESIGNED_NOT_YET_IN_CODE`.
+
+| Point | Resolution | Where |
+|---|---|---|
+| PS-117 seals the device auth key under the root key with a purpose string in the AAD | One row of kind "AEAD associated data": `pigeon.store.device-auth-key.v1` (31 bytes), AAD = label \|\| u8 format version \|\| u32 BE `registration_id`, in the style of [A9] | 2.3 [A4]; `crates/crypto/src/local_protection/device_key_wrap.rs` |
+| The wrap nonce of that key is OS-only today and is hedged by PS-238 | One row of kind "HKDF info": `pigeon.random.device-auth-key-nonce.v1` (38 bytes), IKM = `HK` \|\| device auth key; inventory row 23 of ADR 0013 | 2.3 [A4]; ADR 0013 row 23 |

@@ -11,10 +11,14 @@
 //!   and therefore cannot be inside it: `<db>.rootkey` (the wrapped root key and
 //!   the wrapped database key) and one `<db>.locator-<kind hex>` per factor kind
 //!   (ADR 0008 section 2.10), with the re-wrap write order of that section.
+//! - [`device_state`]: what one device keeps inside the database (spec §3.2):
+//!   its `registration_id`, drawn once, and its device authentication key,
+//!   sealed under the root key.
 //!
 //! This crate names no cryptographic library: keys and wraps come from
 //! `pigeon-crypto`, file durability from `pigeon-platform`.
 
 pub mod database;
+pub mod device_state;
 pub mod error;
 pub mod key_files;

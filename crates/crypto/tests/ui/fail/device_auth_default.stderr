@@ -4,8 +4,19 @@ error[E0599]: no associated function or constant named `default` found for struc
 6 |         DeviceAuthKey::default()
   |                        ^^^^^^^ associated function or constant not found in `DeviceAuthKey`
   |
-note: if you're trying to build a new `DeviceAuthKey`, consider using `DeviceAuthKey::generate` which returns `Result<DeviceAuthKey, CryptoError>`
+note: if you're trying to build a new `DeviceAuthKey` consider using one of the following associated functions:
+      DeviceAuthKey::generate
+      device_key_wrap::<impl DeviceAuthKey>::open
  --> src/device_auth.rs
   |
-  |     pub fn generate() -> Result<Self, CryptoError> {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |       pub fn generate() -> Result<Self, CryptoError> {
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+ ::: src/local_protection/device_key_wrap.rs
+  |
+  | /     pub fn open(
+  | |         root_key: &RootKey,
+  | |         wrapped: &WrappedDeviceAuthKey,
+  | |         registration_id: RegistrationId,
+  | |     ) -> Result<Self, LocalProtectionError> {
+  | |___________________________________________^

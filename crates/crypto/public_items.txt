@@ -44,6 +44,7 @@ const fn kdf::UnlockBudget::get(self)->Duration
 const fn local_protection::UpgradeGate::new()->Self
 const fn local_protection::WrappedRootKey::factor_kind_id(&self)->u8
 const fn local_protection::database_key::WrappedDatabaseKey::to_bytes(&self)->[u8;Self::LEN]
+const fn local_protection::device_key_wrap::WrappedDeviceAuthKey::to_bytes(&self)->[u8;Self::LEN]
 const fn prekey_batch::SignedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::SignedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::SignedPrekeyBatch::sequence(&self)->u64
@@ -51,6 +52,8 @@ const fn prekey_batch::VerifiedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::VerifiedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::VerifiedPrekeyBatch::sequence(&self)->u64
 const fn prekeys::PublicBundle::device_key(&self)->Option<&DeviceAuthPublicKey>
+const fn registration_id::RegistrationId::get(self)->u32
+const fn registration_id::RegistrationId::new(value:u32)->Result<Self,CryptoError>
 const identity_pq::PQ_PUBLIC_KEY_LEN:usize
 const identity_pq::PQ_SIGNATURE_LEN:usize
 const kdf::UnlockBudget::DEFAULT:Self
@@ -58,6 +61,7 @@ const kdf::UnlockBudget::MAX:Duration
 const kdf::UnlockBudget::MIN:Duration
 const local_protection::WrappedRootKey::MAX_LEN:usize
 const local_protection::database_key::WrappedDatabaseKey::LEN:usize
+const local_protection::device_key_wrap::WrappedDeviceAuthKey::LEN:usize
 const session::CIPHERTEXT_OVERHEAD_BYTES:usize
 const session::MAX_CIPHERTEXT_BYTES:usize
 const session::MAX_PLAINTEXT_BYTES:usize
@@ -97,9 +101,11 @@ derive Clone for kdf::UnlockBudget
 derive Clone for local_protection::PasswordRule
 derive Clone for local_protection::WrappedRootKey
 derive Clone for local_protection::database_key::WrappedDatabaseKey
+derive Clone for local_protection::device_key_wrap::WrappedDeviceAuthKey
 derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
+derive Clone for registration_id::RegistrationId
 derive Copy for account::AccountId
 derive Copy for device::DeviceId
 derive Copy for device_auth::DeviceAuthPublicKey
@@ -121,6 +127,7 @@ derive Copy for identity_records::device_list::RemoteDevice
 derive Copy for kdf::RamPolicy
 derive Copy for kdf::UnlockBudget
 derive Copy for local_protection::PasswordRule
+derive Copy for registration_id::RegistrationId
 derive Debug for account::AccountId
 derive Debug for device::DeviceId
 derive Debug for device_auth::DeviceAuthPublicKey
@@ -155,6 +162,7 @@ derive Debug for local_protection::PasswordRule
 derive Debug for local_protection::UpgradeGate
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
+derive Debug for registration_id::RegistrationId
 derive Default for identity_records::device_list::DeviceSet
 derive Default for identity_records::profile::ProfileContent
 derive Default for kdf::RamPolicy
@@ -194,8 +202,10 @@ derive Eq for kdf::UnlockBudget
 derive Eq for local_protection::PasswordRule
 derive Eq for local_protection::WrappedRootKey
 derive Eq for local_protection::database_key::WrappedDatabaseKey
+derive Eq for local_protection::device_key_wrap::WrappedDeviceAuthKey
 derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
+derive Eq for registration_id::RegistrationId
 derive Error for error::AlreadyDisplayed
 derive Error for error::ConfirmError
 derive Error for error::CryptoError
@@ -211,6 +221,7 @@ derive Hash for account::AccountId
 derive Hash for device::DeviceId
 derive Hash for device_auth::DeviceAuthPublicKey
 derive Hash for identity::IdentityPublicKey
+derive Hash for registration_id::RegistrationId
 derive Ord for device::DeviceId
 derive PartialEq for account::AccountId
 derive PartialEq for device::DeviceId
@@ -247,8 +258,10 @@ derive PartialEq for kdf::UnlockBudget
 derive PartialEq for local_protection::PasswordRule
 derive PartialEq for local_protection::WrappedRootKey
 derive PartialEq for local_protection::database_key::WrappedDatabaseKey
+derive PartialEq for local_protection::device_key_wrap::WrappedDeviceAuthKey
 derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
+derive PartialEq for registration_id::RegistrationId
 derive PartialOrd for device::DeviceId
 enum error::ConfirmError
 enum error::CryptoError
@@ -345,6 +358,9 @@ fn local_protection::database_key::DatabaseKey::with_sqlcipher_key_statement<E:F
 fn local_protection::database_key::WrappedDatabaseKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::database_key::create_database_key(root_key:&RootKey)->Result<(DatabaseKey,WrappedDatabaseKey),LocalProtectionError>
 fn local_protection::database_key::open_database_key(root_key:&RootKey,wrapped:&WrappedDatabaseKey)->Result<DatabaseKey,LocalProtectionError>
+fn local_protection::device_key_wrap::DeviceAuthKey::open(root_key:&RootKey,wrapped:&WrappedDeviceAuthKey,registration_id:RegistrationId)->Result<Self,LocalProtectionError>
+fn local_protection::device_key_wrap::DeviceAuthKey::wrap(&self,root_key:&RootKey,registration_id:RegistrationId)->Result<WrappedDeviceAuthKey,LocalProtectionError>
+fn local_protection::device_key_wrap::WrappedDeviceAuthKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::reduce_memory_use(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::strengthen_now(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::unlock_password_only(wrapped:&WrappedRootKey,password:&Password,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
@@ -362,8 +378,11 @@ fn prekeys::PublicBundle::has_one_time_prekey(&self)->bool
 fn prekeys::PublicBundle::identity_key(&self)->&IdentityPublicKey
 fn prekeys::PublicBundle::to_bytes(&self)->Result<Vec<u8>,CryptoError>
 fn prekeys::generate_prekeys(identity:&IdentityPrivateKey,device_id:DeviceId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
+fn prekeys::generate_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn prekeys::generate_static_prekeys(identity:&IdentityPrivateKey,device_id:DeviceId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
+fn prekeys::generate_static_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn random::check_generator()
+fn registration_id::RegistrationId::generate()->Self
 fn seed::Seed::from_provisioning(payload:&[u8])->Result<Self,SeedError>
 fn seed::Seed::identity(&self)->Result<IdentityPrivateKey,CryptoError>
 fn seed::Seed::identity_pq(&self)->Result<IdentityPqKey,CryptoError>
@@ -374,6 +393,8 @@ fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
 fn session::Session::initiate(own:&IdentityPrivateKey,own_device_id:DeviceId,remote_account:&AccountId,remote:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::initiate_to_device(own:&IdentityPrivateKey,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+fn session::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+fn session::Session::initiate_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote_account:&AccountId,remote:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 impl Default for kdf::UnlockBudget
 impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
@@ -404,11 +425,13 @@ mod identity_records::profile
 mod kdf
 mod local_protection
 mod local_protection::database_key
+mod local_protection::device_key_wrap
 mod local_protection::hedge_key
 mod password
 mod prekey_batch
 mod prekeys
 mod random
+mod registration_id
 mod seed
 mod session
 struct account::AccountId
@@ -441,6 +464,7 @@ struct local_protection::UpgradeGate
 struct local_protection::WrappedRootKey
 struct local_protection::database_key::DatabaseKey
 struct local_protection::database_key::WrappedDatabaseKey
+struct local_protection::device_key_wrap::WrappedDeviceAuthKey
 struct local_protection::hedge_key::HedgeKey
 struct password::Password
 struct prekey_batch::PrekeyBatchContent
@@ -449,6 +473,7 @@ struct prekey_batch::VerifiedPrekeyBatch
 struct prekeys::PrivateOneTimePrekeys
 struct prekeys::PrivatePrekeys
 struct prekeys::PublicBundle
+struct registration_id::RegistrationId
 struct seed::Seed
 struct session::Session
 trait local_protection::MonotonicClock
@@ -463,6 +488,7 @@ variant error::CryptoError::Internal
 variant error::CryptoError::InvalidBundle
 variant error::CryptoError::InvalidDeviceId
 variant error::CryptoError::InvalidDomain
+variant error::CryptoError::InvalidRegistrationId
 variant error::CryptoError::InvalidSignature
 variant error::CryptoError::MalformedMessage
 variant error::CryptoError::MessageTooLarge

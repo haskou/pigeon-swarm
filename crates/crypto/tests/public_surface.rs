@@ -47,6 +47,7 @@ use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
+use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
 use pigeon_crypto::local_protection::{
     MonotonicClock, RootKey, UnlockEnvironment, Unlocked, UpgradeGate, WrappedRootKey,
     change_password, create_password_only, create_password_only_with_seed, reduce_memory_use,
@@ -58,8 +59,11 @@ use pigeon_crypto::prekey_batch::{
     sign_prekey_batch,
 };
 use pigeon_crypto::prekeys::{
-    PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle, generate_prekeys, generate_static_prekeys,
+    PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle, generate_prekeys,
+    generate_prekeys_with_registration_id, generate_static_prekeys,
+    generate_static_prekeys_with_registration_id,
 };
+use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
@@ -167,6 +171,46 @@ fn every_public_function_has_the_documented_signature() {
 }
 
 /// The local-protection entry points of PS-021 (spec 3.3, ADR 0002, ADR 0008).
+/// PS-117 (spec 3.2): the per-device registration id, created once and
+/// reused by every bundle and session.
+#[test]
+fn every_registration_id_function_has_the_documented_signature() {
+    let _: fn() -> RegistrationId = RegistrationId::generate;
+    let _: fn(u32) -> Result<RegistrationId, CryptoError> = RegistrationId::new;
+    let _: fn(RegistrationId) -> u32 = RegistrationId::get;
+    let _: fn(
+        &IdentityPrivateKey,
+        DeviceId,
+        RegistrationId,
+        &dyn Clock,
+    ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> =
+        generate_static_prekeys_with_registration_id;
+    let _: fn(
+        &IdentityPrivateKey,
+        DeviceId,
+        RegistrationId,
+        &dyn Clock,
+    ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> =
+        generate_prekeys_with_registration_id;
+    let _: fn(
+        &IdentityPrivateKey,
+        DeviceId,
+        RegistrationId,
+        &AccountId,
+        &PublicBundle,
+        Arc<dyn Clock>,
+    ) -> Result<Session, CryptoError> = Session::initiate_with_registration_id;
+    let _: fn(
+        &IdentityPrivateKey,
+        DeviceId,
+        RegistrationId,
+        &RemoteDevice,
+        &VerifiedDeviceBundle,
+        Option<&pigeon_proto::directory::OneTimePrekey>,
+        Arc<dyn Clock>,
+    ) -> Result<Session, CryptoError> = Session::initiate_to_device_with_registration_id;
+}
+
 #[test]
 fn every_local_protection_function_has_the_documented_signature() {
     let _: fn() -> UpgradeGate = UpgradeGate::new;
@@ -220,6 +264,22 @@ fn every_local_protection_function_has_the_documented_signature() {
         &DatabaseKey,
         fn(&str) -> Result<(), LocalProtectionError>,
     ) -> Result<(), LocalProtectionError> = DatabaseKey::with_sqlcipher_key_statement;
+    // local_protection/device_key_wrap.rs (spec 3.2, PS-117): the only exit of
+    // the device authentication key, and it is encrypted.
+    let _: fn(
+        &DeviceAuthKey,
+        &RootKey,
+        RegistrationId,
+    ) -> Result<WrappedDeviceAuthKey, LocalProtectionError> = DeviceAuthKey::wrap;
+    let _: fn(
+        &RootKey,
+        &WrappedDeviceAuthKey,
+        RegistrationId,
+    ) -> Result<DeviceAuthKey, LocalProtectionError> = DeviceAuthKey::open;
+    let _: fn(&[u8]) -> Result<WrappedDeviceAuthKey, LocalProtectionError> =
+        WrappedDeviceAuthKey::from_bytes;
+    let _: fn(&WrappedDeviceAuthKey) -> [u8; WrappedDeviceAuthKey::LEN] =
+        WrappedDeviceAuthKey::to_bytes;
 }
 
 /// PS-265 (ADR 0012 section 2.8): the ML-DSA-65 identity key and the dual

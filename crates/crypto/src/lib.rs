@@ -81,6 +81,7 @@ pub mod password;
 pub mod prekey_batch;
 pub mod prekeys;
 pub mod random;
+pub mod registration_id;
 pub mod seed;
 pub mod session;
 

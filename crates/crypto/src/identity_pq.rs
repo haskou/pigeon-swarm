@@ -183,6 +183,8 @@ pub(crate) fn verify(
     context: &[u8],
     signature: &[u8],
 ) -> bool {
+    #[cfg(test)]
+    tests::VERIFY_CALLS.with(|calls| calls.set(calls.get() + 1));
     if signature.len() != PQ_SIGNATURE_LEN || context.len() > MAX_CONTEXT_LEN {
         return false;
     }
@@ -249,4 +251,4 @@ impl TryRng for OneShotBlock {
 impl TryCryptoRng for OneShotBlock {}
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

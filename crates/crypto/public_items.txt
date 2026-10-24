@@ -17,6 +17,8 @@ const device_auth::SIGNATURE_LEN:usize
 const dual_signature::CLASSICAL_SIGNATURE_LEN:usize
 const fn device::DeviceId::get(self)->u8
 const fn device::DeviceId::new(id:u8)->Result<Self,CryptoError>
+const fn device_bundle::VerifiedDeviceBundle::device(&self)->&RemoteDevice
+const fn device_bundle::VerifiedDeviceBundle::version(&self)->u64
 const fn dual_signature::DualSignature::classical(&self)->&[u8;CLASSICAL_SIGNATURE_LEN]
 const fn error::KdfError::is_retryable(&self)->bool
 const fn identity_records::AccountKeys::account_id(&self)->&AccountId
@@ -24,6 +26,9 @@ const fn identity_records::AccountKeys::identity_pq_public_key(&self)->&Identity
 const fn identity_records::AccountKeys::identity_public_key(&self)->&IdentityPublicKey
 const fn identity_records::RecordSigner<'keys>::keys(&self)->&AccountKeys in impl<'keys>
 const fn identity_records::check_newer(received:u64,known:Option<u64>)->Result<(),RecordError>
+const fn identity_records::device_join::DeviceListJoin::account_id(&self)->&AccountId
+const fn identity_records::device_join::DeviceListJoin::devices(&self)->&DeviceSet
+const fn identity_records::device_join::DeviceListJoin::version(&self)->u64
 const fn identity_records::device_list::RemoteDevice::account_id(&self)->&AccountId
 const fn identity_records::device_list::RemoteDevice::device_id(&self)->DeviceId
 const fn identity_records::device_list::RemoteDevice::key(&self)->&DeviceAuthPublicKey
@@ -39,6 +44,10 @@ const fn kdf::UnlockBudget::get(self)->Duration
 const fn local_protection::UpgradeGate::new()->Self
 const fn local_protection::WrappedRootKey::factor_kind_id(&self)->u8
 const fn local_protection::database_key::WrappedDatabaseKey::to_bytes(&self)->[u8;Self::LEN]
+const fn prekey_batch::VerifiedPrekeyBatch::body_digest(&self)->&[u8;32]
+const fn prekey_batch::VerifiedPrekeyBatch::device(&self)->&RemoteDevice
+const fn prekey_batch::VerifiedPrekeyBatch::sequence(&self)->u64
+const fn prekeys::PublicBundle::device_key(&self)->Option<&DeviceAuthPublicKey>
 const identity_pq::PQ_PUBLIC_KEY_LEN:usize
 const identity_pq::PQ_SIGNATURE_LEN:usize
 const kdf::UnlockBudget::DEFAULT:Self
@@ -53,10 +62,12 @@ derive Clone for account::AccountId
 derive Clone for device::DeviceId
 derive Clone for device_auth::DeviceAuthPublicKey
 derive Clone for device_auth::DeviceAuthSignature
+derive Clone for device_bundle::VerifiedDeviceBundle
 derive Clone for dual_signature::DualSignature
 derive Clone for error::AlreadyDisplayed
 derive Clone for error::ConfirmError
 derive Clone for error::CryptoError
+derive Clone for error::DirectoryError
 derive Clone for error::HeaderError
 derive Clone for error::IdentityKeyError
 derive Clone for error::KdfError
@@ -67,6 +78,7 @@ derive Clone for error::SeedError
 derive Clone for identity::IdentityPublicKey
 derive Clone for identity_pq::IdentityPqPublicKey
 derive Clone for identity_records::AccountKeys
+derive Clone for identity_records::device_join::DeviceListJoin
 derive Clone for identity_records::device_list::DeviceSet
 derive Clone for identity_records::device_list::DeviceStatus
 derive Clone for identity_records::device_list::RemoteDevice
@@ -79,6 +91,7 @@ derive Clone for kdf::UnlockBudget
 derive Clone for local_protection::PasswordRule
 derive Clone for local_protection::WrappedRootKey
 derive Clone for local_protection::database_key::WrappedDatabaseKey
+derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
 derive Copy for account::AccountId
 derive Copy for device::DeviceId
@@ -87,6 +100,7 @@ derive Copy for device_auth::DeviceAuthSignature
 derive Copy for error::AlreadyDisplayed
 derive Copy for error::ConfirmError
 derive Copy for error::CryptoError
+derive Copy for error::DirectoryError
 derive Copy for error::HeaderError
 derive Copy for error::IdentityKeyError
 derive Copy for error::KdfError
@@ -107,6 +121,7 @@ derive Debug for device_auth::DeviceAuthSignature
 derive Debug for error::AlreadyDisplayed
 derive Debug for error::ConfirmError
 derive Debug for error::CryptoError
+derive Debug for error::DirectoryError
 derive Debug for error::HeaderError
 derive Debug for error::IdentityKeyError
 derive Debug for error::KdfError
@@ -116,6 +131,7 @@ derive Debug for error::RecordError
 derive Debug for error::SeedError
 derive Debug for identity::IdentityPublicKey
 derive Debug for identity_records::AccountKeys
+derive Debug for identity_records::device_join::DeviceListJoin
 derive Debug for identity_records::device_list::DeviceSet
 derive Debug for identity_records::device_list::DeviceStatus
 derive Debug for identity_records::device_list::RemoteDevice
@@ -127,6 +143,7 @@ derive Debug for kdf::RamPolicy
 derive Debug for kdf::UnlockBudget
 derive Debug for local_protection::PasswordRule
 derive Debug for local_protection::UpgradeGate
+derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Default for identity_records::device_list::DeviceSet
 derive Default for identity_records::profile::ProfileContent
 derive Default for kdf::RamPolicy
@@ -139,6 +156,7 @@ derive Eq for dual_signature::DualSignature
 derive Eq for error::AlreadyDisplayed
 derive Eq for error::ConfirmError
 derive Eq for error::CryptoError
+derive Eq for error::DirectoryError
 derive Eq for error::HeaderError
 derive Eq for error::IdentityKeyError
 derive Eq for error::KdfError
@@ -149,6 +167,7 @@ derive Eq for error::SeedError
 derive Eq for identity::IdentityPublicKey
 derive Eq for identity_pq::IdentityPqPublicKey
 derive Eq for identity_records::AccountKeys
+derive Eq for identity_records::device_join::DeviceListJoin
 derive Eq for identity_records::device_list::DeviceSet
 derive Eq for identity_records::device_list::DeviceStatus
 derive Eq for identity_records::device_list::RemoteDevice
@@ -161,9 +180,11 @@ derive Eq for kdf::UnlockBudget
 derive Eq for local_protection::PasswordRule
 derive Eq for local_protection::WrappedRootKey
 derive Eq for local_protection::database_key::WrappedDatabaseKey
+derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Error for error::AlreadyDisplayed
 derive Error for error::ConfirmError
 derive Error for error::CryptoError
+derive Error for error::DirectoryError
 derive Error for error::HeaderError
 derive Error for error::IdentityKeyError
 derive Error for error::KdfError
@@ -184,6 +205,7 @@ derive PartialEq for dual_signature::DualSignature
 derive PartialEq for error::AlreadyDisplayed
 derive PartialEq for error::ConfirmError
 derive PartialEq for error::CryptoError
+derive PartialEq for error::DirectoryError
 derive PartialEq for error::HeaderError
 derive PartialEq for error::IdentityKeyError
 derive PartialEq for error::KdfError
@@ -194,6 +216,7 @@ derive PartialEq for error::SeedError
 derive PartialEq for identity::IdentityPublicKey
 derive PartialEq for identity_pq::IdentityPqPublicKey
 derive PartialEq for identity_records::AccountKeys
+derive PartialEq for identity_records::device_join::DeviceListJoin
 derive PartialEq for identity_records::device_list::DeviceSet
 derive PartialEq for identity_records::device_list::DeviceStatus
 derive PartialEq for identity_records::device_list::RemoteDevice
@@ -206,9 +229,11 @@ derive PartialEq for kdf::UnlockBudget
 derive PartialEq for local_protection::PasswordRule
 derive PartialEq for local_protection::WrappedRootKey
 derive PartialEq for local_protection::database_key::WrappedDatabaseKey
+derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialOrd for device::DeviceId
 enum error::ConfirmError
 enum error::CryptoError
+enum error::DirectoryError
 enum error::HeaderError
 enum error::IdentityKeyError
 enum error::KdfError
@@ -229,6 +254,10 @@ field local_protection::UnlockEnvironment.clock:&'a dyn MonotonicClock
 field local_protection::UnlockEnvironment.memory:&'a dyn MemoryProbe
 field local_protection::UnlockEnvironment.password_rule:PasswordRule
 field local_protection::UnlockEnvironment.upgrade_gate:&'a UpgradeGate
+field prekey_batch::PrekeyBatchContent.account_id:&'keys AccountId
+field prekey_batch::PrekeyBatchContent.device_id:DeviceId
+field prekey_batch::PrekeyBatchContent.one_time_prekeys:Vec<OneTimePrekey>
+field prekey_batch::PrekeyBatchContent.sequence:u64
 fn account::AccountId::as_bytes(&self)->&[u8;ACCOUNT_ID_LEN]
 fn account::AccountId::of(identity:&IdentityPublicKey)->Self
 fn creation::PendingSeed::confirm(self,answer:&str)->Result<Seed,ConfirmError>
@@ -243,6 +272,9 @@ fn device_auth::DeviceAuthPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
 fn device_auth::DeviceAuthPublicKey::verify(&self,message:&[u8],signature:&DeviceAuthSignature)->Result<(),CryptoError>
 fn device_auth::DeviceAuthSignature::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 fn device_auth::DeviceAuthSignature::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
+fn device_bundle::VerifiedDeviceBundle::public_bundle(&self,one_time_prekey:Option<&OneTimePrekey>)->Result<PublicBundle,DirectoryError>
+fn device_bundle::VerifiedDeviceBundle::verify(bundle:&DeviceBundle,keys:&AccountKeys,device:&RemoteDevice)->Result<Self,DirectoryError>
+fn device_bundle::sign_device_bundle(device_key:&DeviceAuthKey,version:u64,bundle:&PublicBundle)->Result<DeviceBundle,DirectoryError>
 fn dual_signature::DualSignature::from_parts(classical:&[u8],post_quantum:&[u8])->Result<Self,CryptoError>
 fn dual_signature::DualSignature::post_quantum(&self)->&[u8;PQ_SIGNATURE_LEN]
 fn dual_signature::dual_sign(identity:&IdentityPrivateKey,identity_pq:&IdentityPqKey,domain:&[u8],fields:&[u8])->Result<DualSignature,CryptoError>
@@ -254,6 +286,11 @@ fn identity_pq::IdentityPqKey::public_key(&self)->Result<IdentityPqPublicKey,Cry
 fn identity_pq::IdentityPqPublicKey::as_bytes(&self)->&[u8;PQ_PUBLIC_KEY_LEN]
 fn identity_pq::IdentityPqPublicKey::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn identity_records::RecordSigner<'keys>::new(identity:&'keys IdentityPrivateKey,identity_pq:&'keys IdentityPqKey)->Result<Self,RecordError> in impl<'keys>
+fn identity_records::device_join::DeviceListJoin::accept(bytes:&[u8],keys:&AccountKeys,current:Option<&Self>)->Result<Self,RecordError>
+fn identity_records::device_join::DeviceListJoin::active_device(&self,device_id:DeviceId)->Option<RemoteDevice>
+fn identity_records::device_join::DeviceListJoin::from_bytes(bytes:&[u8],account_id:&AccountId)->Result<Self,RecordError>
+fn identity_records::device_join::DeviceListJoin::no_longer_active(&self,previous:&Self)->Vec<(DeviceId,DeviceAuthPublicKey)>
+fn identity_records::device_join::DeviceListJoin::to_bytes(&self)->Vec<u8>
 fn identity_records::device_list::DeviceSet::active(&self)->Vec<(DeviceId,DeviceAuthPublicKey)>
 fn identity_records::device_list::DeviceSet::active_key(&self,device_id:DeviceId)->Option<DeviceAuthPublicKey>
 fn identity_records::device_list::DeviceSet::add(&mut self,device_id:DeviceId,key:DeviceAuthPublicKey)->Result<(),RecordError>
@@ -289,11 +326,18 @@ fn local_protection::strengthen_now(current:&WrappedRootKey,password:&Password,e
 fn local_protection::unlock_password_only(wrapped:&WrappedRootKey,password:&Password,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
 fn password::Password::for_set(typed:&str)->Result<Self,PasswordError>
 fn password::Password::for_unlock(typed:&str)->Result<Self,PasswordError>
+fn prekey_batch::VerifiedPrekeyBatch::one_time_prekeys(&self)->&[OneTimePrekey]
+fn prekey_batch::VerifiedPrekeyBatch::verify(batch:&PrekeyBatch,node_peer_id:&[u8],device:&RemoteDevice)->Result<Self,DirectoryError>
+fn prekey_batch::generate_one_time_prekeys(count:usize,is_used:&dyn Fn(u32)->bool)->Result<(Vec<OneTimePrekey>,PrivateOneTimePrekeys),DirectoryError>
+fn prekey_batch::sign_prekey_batch(device_key:&DeviceAuthKey,node_peer_id:&[u8],content:PrekeyBatchContent<'_>)->Result<PrekeyBatch,DirectoryError>
+fn prekeys::PrivatePrekeys::add_one_time_prekeys(&mut self,one_time:PrivateOneTimePrekeys)
 fn prekeys::PublicBundle::device_id(&self)->DeviceId
 fn prekeys::PublicBundle::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
+fn prekeys::PublicBundle::has_one_time_prekey(&self)->bool
 fn prekeys::PublicBundle::identity_key(&self)->&IdentityPublicKey
 fn prekeys::PublicBundle::to_bytes(&self)->Result<Vec<u8>,CryptoError>
 fn prekeys::generate_prekeys(identity:&IdentityPrivateKey,device_id:DeviceId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
+fn prekeys::generate_static_prekeys(identity:&IdentityPrivateKey,device_id:DeviceId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn random::check_generator()
 fn seed::Seed::from_provisioning(payload:&[u8])->Result<Self,SeedError>
 fn seed::Seed::identity(&self)->Result<IdentityPrivateKey,CryptoError>
@@ -304,7 +348,7 @@ fn session::Session::accept_from_device(own:&IdentityPrivateKey,prekeys:PrivateP
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
 fn session::Session::initiate(own:&IdentityPrivateKey,own_device_id:DeviceId,remote_account:&AccountId,remote:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
-fn session::Session::initiate_to_device(own:&IdentityPrivateKey,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+fn session::Session::initiate_to_device(own:&IdentityPrivateKey,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 impl Default for kdf::UnlockBudget
 impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
@@ -322,11 +366,13 @@ mod clock
 mod creation
 mod device
 mod device_auth
+mod device_bundle
 mod dual_signature
 mod error
 mod identity
 mod identity_pq
 mod identity_records
+mod identity_records::device_join
 mod identity_records::device_list
 mod identity_records::identity_doc
 mod identity_records::profile
@@ -335,6 +381,7 @@ mod local_protection
 mod local_protection::database_key
 mod local_protection::hedge_key
 mod password
+mod prekey_batch
 mod prekeys
 mod random
 mod seed
@@ -345,6 +392,7 @@ struct device::DeviceId
 struct device_auth::DeviceAuthKey
 struct device_auth::DeviceAuthPublicKey
 struct device_auth::DeviceAuthSignature
+struct device_bundle::VerifiedDeviceBundle
 struct dual_signature::DualSignature
 struct error::AlreadyDisplayed
 struct identity::IdentityPrivateKey
@@ -353,6 +401,7 @@ struct identity_pq::IdentityPqKey
 struct identity_pq::IdentityPqPublicKey
 struct identity_records::AccountKeys
 struct identity_records::RecordSigner
+struct identity_records::device_join::DeviceListJoin
 struct identity_records::device_list::DeviceSet
 struct identity_records::device_list::RemoteDevice
 struct identity_records::device_list::VerifiedDeviceList
@@ -369,6 +418,9 @@ struct local_protection::database_key::DatabaseKey
 struct local_protection::database_key::WrappedDatabaseKey
 struct local_protection::hedge_key::HedgeKey
 struct password::Password
+struct prekey_batch::PrekeyBatchContent
+struct prekey_batch::VerifiedPrekeyBatch
+struct prekeys::PrivateOneTimePrekeys
 struct prekeys::PrivatePrekeys
 struct prekeys::PublicBundle
 struct seed::Seed
@@ -390,6 +442,13 @@ variant error::CryptoError::MalformedMessage
 variant error::CryptoError::MessageTooLarge
 variant error::CryptoError::PinnedKeyChanged
 variant error::CryptoError::UntrustedIdentity
+variant error::DirectoryError::DeviceNotActive
+variant error::DirectoryError::Encoding(DirectoryEncodingError)
+variant error::DirectoryError::Internal
+variant error::DirectoryError::InvalidKey
+variant error::DirectoryError::InvalidSignature
+variant error::DirectoryError::PrekeyIdsExhausted
+variant error::DirectoryError::WrongAccount
 variant error::HeaderError::Alg
 variant error::HeaderError::LanesNotFixed
 variant error::HeaderError::Length
@@ -424,10 +483,12 @@ variant error::RecordError::DeviceListFull
 variant error::RecordError::Encoding(RecordEncodingError)
 variant error::RecordError::Internal
 variant error::RecordError::InvalidImage
+variant error::RecordError::InvalidJoinState
 variant error::RecordError::InvalidKey
 variant error::RecordError::InvalidSignature
 variant error::RecordError::NotNewer{received:u64,known:u64}
 variant error::RecordError::PinnedKeyChanged
+variant error::RecordError::RevivesRevokedKey
 variant error::RecordError::UnknownDevice
 variant error::RecordError::VersionExhausted
 variant error::RecordError::WrongAccount

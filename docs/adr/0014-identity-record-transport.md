@@ -199,7 +199,7 @@ on it, ADR 0004), never by a hand-written check in the node.
 | Record | Who may write | What the node checks |
 |---|---|---|
 | `IdentityDoc` | **Anyone who holds a valid record** (the identity made it; clients, other devices and bridge nodes relay it, spec §4.7). The signature is the authorization, not the submitter. | Canonical form and caps; `identity_public_key` canonical and `SHA-256("pigeon.account-id.v1" \|\| key)` equals `account_id` (ADR 0001 §2.9); both signatures under the record's own keys; the ML-DSA key equals the one in the stored document, if any (ADR 0012 §2.8, pinned); version rule (2.9). **A first document of an unknown account that a client submits on this protocol** is also subject to the node's admission policy: the owner allows new identities (`REGISTRATION_CLOSED` otherwise), the identity count is below `max_identities` (`QUOTA_EXCEEDED`), and the document lists the network this node serves (spec §4.2, §4.5). **That switch gates only identities that enter a network through this node** (spec §4.5). A record that was admitted at another node and reaches this one by replication (spec §4.4) or by a bridge (spec §4.7) is not refused by the switch or counted by `max_identities`; its intake is bounded by the per-network quota of §4.4, which the swarm card specifies (open point O6). An update of a known account is accepted whatever networks it lists, so that a leave is learned. |
-| `DeviceList` | Anyone who holds a valid record (same reason). | The account has a stored `IdentityDoc` (`UNKNOWN_ACCOUNT` otherwise: publish the document first); both signatures verified with **that document's** keys, never with a key from an unsigned field (ADR 0011 §2.6, "Which keys verify"); version rule; **no revival** (below). |
+| `DeviceList` | Anyone who holds a valid record (same reason). | The account has a stored `IdentityDoc` (`UNKNOWN_ACCOUNT` otherwise: publish the document first); both signatures verified with **that document's** keys, never with a key from an unsigned field (ADR 0011 §2.6, "Which keys verify"); version rule, except that a stale list still teaches its tombstones (below, PS-318); **no revival** (below). |
 | `Profile` | Anyone who holds a valid record. | As for `DeviceList`, without the revival rule. Image bytes are not parsed by the node; only the declared fields are checked (PS-299). |
 | Device bundle (static part) | **The device authentication key that is the active holder of `device_id` in the node's view of the account's `DeviceList`** (`DEVICE_NOT_ACTIVE` otherwise). | `DeviceBundle.device_auth_public_key` is that key; its `XEdDSA` signature verifies over the rebuilt bytes (2.6); the bundle's identity key equals the stored `IdentityDoc`'s; both prekey signatures verify under that identity key; key forms and lengths; Kyber type byte `0x08` only (ADR 0012 V8); version rule. |
 | One-time prekey batch | The same key. | Signature over the rebuilt, node-bound message (2.6); sequence rule; pool cap; key forms. |
@@ -210,8 +210,66 @@ the node keeps, per account, the join of every `DeviceList` it accepted (the ent
 3, computed with the same `pigeon-crypto` code as the contacts' `VerifiedDeviceList::verify(…, Some(&known))`), and
 **refuses a new list that lists as not revoked a key the join holds as revoked** (`CONFLICT`: the publisher fetches,
 merges and publishes v+1). It serves the signed bytes of the highest accepted version, unchanged; the client joins on
-its own side. A revoked key is therefore never an active writer on this node, in any order of arrival (spec §3.1,
-§7.3 "resurrecting a revoked device through a merge").
+its own side. A revoked key is therefore never an active writer on this node once the node holds any signed list
+that revokes it, in any order of arrival (spec §3.1, §7.3 "resurrecting a revoked device through a merge"); a list
+that revokes it and arrives below the floor counts (next paragraph).
+
+**Revocations that arrive below the floor (amendment PS-318).** The floor of 2.9 refuses a `DeviceList` at or below
+the stored version before any signature (2.5 step 4). Alone, that loses a revocation: the node stores v6 from an owner
+device that never saw v4, then v4, which revokes key K, arrives and is `STALE`, and K stays an active writer until a
+merged v7 arrives; if the revoker is offline and v4 reached the node only by a relay, by replication or by a bridge,
+that may be never. So the node **learns the tombstones of a stale list, and nothing else**:
+
+1. **Which lists.** A `DeviceList` whose version is below the floor, or equal to it with different bytes (a fork that
+   picked the same number), after steps 1 to 3 of 2.5 (size, canonical decode, key forms, the account's `IdentityDoc`
+   stored) and the format ratchet of 2.9 (a refused format teaches nothing).
+2. **Cheap test first.** The node computes the list's **new tombstones**: the keys the list marks revoked that the join
+   holds as not revoked, and the keys the list marks revoked that the join does not hold, as far as the join has room
+   for them under the 1 024-entry cap (in ascending key order). If there is none, the answer is `STALE` with `current`,
+   as before, and **no signature is verified**: a replayed old list, or one whose tombstones the node already holds,
+   costs a decode and map lookups.
+3. **Then the signatures**, under the stored `IdentityDoc`'s keys, `XEdDSA` first and ML-DSA-65 only if that passed (2.5
+   step 5), without the version rule. A failure is `INVALID` and teaches nothing.
+4. **What changes.** In the transaction of 2.5 step 6, which re-reads the join, the new tombstones are applied: a key
+   the join holds is marked revoked; a key it does not hold is added as a revoked entry under the device id the list
+   gives it. Nothing else of the stale list is taken: no addition, no device id, no listed key. The bundle and the
+   pool of every key that stops being the active holder of its id are purged in the same transaction (2.6), and from
+   its commit that key's writes are `DEVICE_NOT_ACTIVE`.
+5. **What does not change.** The floor, the stored bytes and what `FetchRecord` serves. The stale list is still
+   refused as a record (spec §3.1), and the answer is `STALE` with `current` whether or not a tombstone was learned, so
+   the publisher fetches, merges and publishes the next version, as for `CONFLICT`.
+6. **At the cap.** A tombstone for a key the join does not hold and has no room for is dropped and is not new. Nothing
+   is lost: a join at the cap never adds a key (ADR 0011 §2.6 point 5), so that key can never become active here.
+
+Both orders of arrival of v4 (revokes K) and v6 (lists K, never saw v4):
+
+| Arrival | Node after both | K's bundle and batch writes |
+|---|---|---|
+| v4, then v6 | floor 4, serves v4, join holds K revoked; v6 refused `CONFLICT` | refused from v4's commit |
+| v6, then v4 | floor 6, serves v6, join holds K revoked (learned from the stale v4); K's bundle and pool purged at v4's commit; v4 answered `STALE` | accepted between v6 and v4 (the node has not been told), refused from v4's commit |
+| either, then a v8 that lists K | `CONFLICT` | refused |
+| either, then the merge v7 | v7 accepted, join holds K revoked | refused |
+
+"Refused throughout" (2.13, spec §7.3 "in either order of arrival") therefore means **from the commit of the first
+signed list that revokes K to reach the node, whatever its version**. No node can refuse a key for a revocation it was
+never given; the rule guarantees that after it, no list of any version makes K active again on this node.
+
+- **Stored.** Nothing new: the learned tombstones are entries of the join of 2.10 (same 1 024-entry cap, same layout
+  as PS-310); the stale list's bytes are not kept.
+- **Cost.** A stale list with no new tombstone costs what `STALE` cost before. One with a new tombstone costs at most
+  one dual verification, as an accepted write does, within the per-connection bucket of 2.1; once learned, every
+  replay of it is cheap. Residual (low): a peer that holds a genuine stale list whose tombstones this node has not
+  learned can corrupt its ML-DSA signature and make the node spend one ML-DSA-65 verification per request until any
+  valid copy arrives. That is bounded by the same bucket, is the order of cost a new identity's first document already
+  has on an open node, and needs no new knob. An unauthenticated peer who fabricates a tombstone (a list with a new
+  tombstone and a forged signature) costs the node one `XEdDSA` verification per request, which fails before ML-DSA
+  (2.5 step 5): the same cost as a forged higher-version list today.
+- **Readers.** In the order v6 then v4 the node keeps serving v6, which lists K. It never serves a bundle that K
+  signed (2.6), so no new session with K starts through this node, but a contact's existing session with K lasts until
+  the contact holds a list that revokes K. The merged v7 closes it: the revoker's device gets `STALE` and merges, and
+  revocations propagate with priority (spec §4.7 step 3). Two follow-ups close what remains: the same learning rule on
+  the client side (the client version rule of ADR 0011 §2.6 also refuses v4 after v6), and reconciliation that offers
+  a lower `DeviceList` to a peer that holds a higher one (O7).
 
 **What authorization does not give.** A revoked device that still holds the seed can sign a `DeviceList` v+1 and so
 re-authorize itself; revocation protects against lost devices that stay locked, not against a thief who has the seed
@@ -235,7 +293,9 @@ answers do not depend on the implementation:
    such as 257 can never wrap to a valid id.
 3. Admission and prerequisites (account known or admissible, `DeviceList` stored, writer active).
 4. **Version or sequence against the floor, for the three public records**: before the signatures, because the
-   ML-DSA-65 verification is the expensive step and the version is public.
+   ML-DSA-65 verification is the expensive step and the version is public. **For a `DeviceList` at or below the floor,
+   this step also computes its new tombstones** (2.4, "Revocations that arrive below the floor"): none means `STALE`
+   with no signature work; otherwise steps 5 and 6 run for those tombstones only, and the answer is still `STALE`.
 5. Signatures, over bytes rebuilt from the decoded fields, never over received bytes (ADR 0011 §2.1). **A dual-signed
    record is verified with the `XEdDSA` signature first and the ML-DSA-65 signature only if that one passed**, so the
    expensive check is spent only on a record that already has a valid classical signature (both are still required,
@@ -406,6 +466,8 @@ subject that only goes up.**
 | Device bundle | the highest accepted `DeviceBundle.version` of that (account, device id) | as above |
 | One-time prekey batches | the highest accepted `sequence` of that (account, device id) **on this node** | strictly above, or equal with a byte-identical body (2.6 rule 3) |
 
+- **A stale `DeviceList` still teaches its revocations** (2.4, "Revocations that arrive below the floor", amendment
+  PS-318): it is refused as a record and the floor does not move, but its verified tombstones join the node's view.
 - `STALE` carries `current` only for the public records (the version is public) and, for the bundle and the batch,
   only after the `XEdDSA` signature verified (2.5 step 5).
 - A device that lost its counter (restored from a backup) learns the floor from `STALE` and continues above it.
@@ -431,7 +493,7 @@ subject that only goes up.**
 | Item | Stored | Kept until |
 |---|---|---|
 | The latest accepted `IdentityDoc`, `DeviceList`, `Profile` of an account | the received bytes, unchanged | the node's owner removes the account or the network ends it; **no time-based expiry** (spec §4.5 states it for mailboxes; these records have no lifetime in §3.1). Nothing is deleted to make room: a new account that enters through this node is refused at `max_identities` (replicated and bridged accounts: O6) |
-| The floors of each kind, and the join of the accepted `DeviceList`s (2.4) | numbers and a set of up to 1 024 entries, derived | as long as the account is kept (a floor that is dropped with the record is a rollback hole) |
+| The floors of each kind, and the join of the accepted `DeviceList`s (2.4) | numbers and a set of up to 1 024 entries, derived (tombstones learned from stale lists included, 2.4) | as long as the account is kept (a floor that is dropped with the record is a rollback hole) |
 | The latest `DeviceBundle` of each device id | the received bytes and the writer key | until an accepted `DeviceList` makes the writer key not the active one for that id (immediate purge), or the account is removed |
 | The one-time prekey pool of each device id | id and key of each unserved key, in arrival order; the sequence floor; **the SHA-256 digest of the last accepted batch request body** (a local comparison value, never sent, so it needs no domain), which is what makes the byte-identical retry of 2.6 rule 3 answerable after the keys were served | until the key is handed out (deleted in the same transaction), or the writer key stops being active (purge) |
 | Rate-limit buckets and windows | memory only | until full again or an hour old (2.7) |
@@ -467,11 +529,14 @@ Spec §4.5 carries a short statement of these points and the §4.8 table has a r
 
 ### 2.12 Strings registered by this ADR (ADR 0001 addendum [A14])
 
-Four hash prefixes (2.3) and two device-auth-key signing domains (2.4 and 2.6). All six are **designed, not yet in
-code**: `crates/proto/src/signing_domains.rs` lists them in `OTHER_PIGEON_STRINGS`, `DEVICE_AUTH_SIGNING_DOMAINS` and
-`DESIGNED_NOT_YET_IN_CODE`, and the registry table of ADR 0001 has their rows with "not yet in code (PS-309)". PS-309
-defines them in `pigeon-proto` next to the functions that build the keys and the signed messages and takes them off the
-designed list.
+Four hash prefixes (2.3) and two device-auth-key signing domains (2.4 and 2.6). **Two are in code, four are designed,
+not yet in code.** The two signing domains of the bundle and of the batch, `pigeon.device-bundle.v1` and
+`pigeon.prekey-batch.v1`, are defined by PS-310 as `DEVICE_BUNDLE_DOMAIN` and `PREKEY_BATCH_DOMAIN` in
+`crates/proto/src/directory.rs` (next to the layouts they sign), and are off the designed list. The four hash prefixes
+(`pigeon.identity-doc-key.v1`, `pigeon.device-list-key.v1`, `pigeon.profile-key.v1`, `pigeon.device-bundle-key.v1`)
+are still on `DESIGNED_NOT_YET_IN_CODE` in `crates/proto/src/signing_domains.rs`, and the registry table of ADR 0001
+has their rows with "not yet in code (PS-309)". PS-309 defines them in `pigeon-proto` next to the functions that build
+the keys and takes them off the designed list.
 
 | String | Bytes | Kind |
 |---|---|---|
@@ -503,8 +568,33 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 - Floors: lower, equal-with-different-bytes, equal-identical (idempotent), `u64::MAX`, a stale batch sequence, a replayed
   batch to another node (different peer id), the device's own retry after a consumed key, and the check order (a stale
   bundle with a bad signature does not reveal `current`).
-- Revival: a `DeviceList` v6 that lists a key v4 revoked is `CONFLICT`, in both orders of arrival, and the write by that
-  key is refused throughout; the control accepts the merge v7.
+- Revival (amended by PS-318; v4 revokes K, v6 lists K and never saw v4; "throughout" as defined in 2.4):
+  - **v4 first:** v6 is `CONFLICT`, the floor stays 4 and the join is unchanged; K's bundle and batch are
+    `DEVICE_NOT_ACTIVE`; the merge v7 is accepted.
+  - **v6 first:** v6 is accepted and K's bundle is accepted (control: the node has not been told); v4 is `STALE` with
+    `current` 6, the floor and the served bytes stay v6's, the join holds K revoked, K's bundle and pool are gone in
+    the same transaction, K's bundle and batch are then `DEVICE_NOT_ACTIVE` and `FetchBundle` for K's id never
+    returns K's bundle; a v8 that lists K is `CONFLICT`; the merge v7 is accepted.
+  - **Equal-version fork:** a second, different v6 that revokes K is `STALE` and K is revoked in the join.
+  - **Unknown key:** after a v6 from a fork that never listed K, a v4 that revokes K adds K as revoked; a later list
+    that lists K is `CONFLICT`.
+  - **No signature work without a new tombstone:** a stale list with no new tombstone and a corrupted signature is
+    `STALE`, not `INVALID`; with a new tombstone and a corrupted `XEdDSA` or ML-DSA signature it is `INVALID` and
+    nothing is learned; a stale list's listed keys and additions are never taken.
+  - **Cap:** with the join at 1 024 entries, a stale list whose only tombstone is an unknown key is `STALE` without
+    signature work; one that revokes a known key is learned.
+  - **Stale list that lists K active:** a stale list that lists K active while the join holds K revoked, with no new
+    tombstone, is `STALE` (not `CONFLICT`) with no signature work (counting verifier).
+  - **Refused format:** a stale list in a refused signing-domain format teaches nothing (2.4 point 1, the format
+    ratchet of 2.9).
+  - **Replay after learning:** after a tombstone is learned, a replay of the stale list is signature-free (counting
+    verifier), and the learned tombstone survives a restart (persisted join).
+  - **Unknown-key tombstone under a held id:** an unknown-key tombstone under a device id held by an active key does
+    not change the active holder.
+  - **Concurrent stale lists:** two concurrent stale lists with the same new tombstone: it is applied once, because
+    the transaction of 2.5 step 6 re-reads the join.
+  - **Planted-bug control:** with the stale path answering `STALE` before the tombstone test (the behaviour before
+    PS-318), the "v6 first" test fails.
 - One-time prekeys: two fetches never return the same key; consume-on-fetch is in one transaction (a failing store
   hands nothing out); a fetch from a connection with no IP source gets none; no pool, empty pool and rate-limited
   responses are byte-identical in shape; revocation purges the bundle and the pool.
@@ -575,6 +665,18 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   (spec §4.7): the "allow new identities" switch and `max_identities` do not apply to them (2.4), so the swarm card
   specifies how the per-network quota of §4.4 bounds the identities and bytes a node accepts that way, and what a node
   does when the quota is full (reject, never evict, as §4.5 says).
+- **O7 (network-engineer, swarm card, M2; added by PS-318).** Reconciliation of `DeviceList`s (spec §4.4, §4.7) must
+  also offer a node's stored list to a peer that holds a higher version, or that answered `CONFLICT`, so the peer
+  learns its tombstones (2.4, "Revocations that arrive below the floor"); a "send only if mine is newer" rule would
+  leave the peer without the revocation. The receiving node pays no signature work when nothing is new.
+- **Follow-ups of PS-318** (cards for the producer): F4, crypto-engineer, 2 points: `DeviceListJoin` learns the
+  tombstones of a verified stale list (2.4), with an outcome that says "nothing new" before any signature is verified,
+  and the order proptest (for every order of arrival of a generated set of signed lists of one account, forks,
+  revocations and the merge, after each step no key that a received list revokes is active in the join, and with the
+  merge in the set the final join is the same for every order). F5, security-lead with crypto-engineer, 2 points: the
+  same rule for contacts (an ADR 0011 §2.6 amendment: the client version rule also refuses v4 after v6). F6,
+  sdk-engineer, inside PS-024: an owner device that gets `STALE` or `CONFLICT` for a `DeviceList`, or whose join holds
+  a tombstone the latest list lacks, publishes the merge v+1.
 - **Followups for the producer** (cards): F1, crypto-engineer, 3 points: `DeviceBundle` and batch message builders and
   verifiers, assembly of a `PublicBundle` with an optional one-time prekey, persistent join of `DeviceList`s for the
   node's view. F2, sdk-engineer: device-side counters, refill logic and random one-time prekey ids (2.6 rule 4) in the PS-022 flow (inside PS-022). F3,
@@ -600,3 +702,10 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 1. Wire messages, swarm keys with registered strings, writers, caps, version floors: 2.2, 2.3 and 2.12, 2.4, 2.8, 2.9.
 2. Rate limit with the user's values in validated node configuration with bounds: 2.7.
 3. Spec §1 row and §4.5/§7.3 amendments: the spec rows carry these values and point here.
+
+## 8. Amendments
+
+| Date | Card | Change |
+|---|---|---|
+| 2026-10-24 | PS-310 | **Implementation details, no decision changed.** (a) `crates/proto/proto/directory.proto` is written in full from the sketch of 2.2; `pigeon_proto::directory` has the validated types and codec of `DeviceBundle`, `OneTimePrekey` and `PublishPrekeysRequest` (`PrekeyBatch`), the caps of 2.8 they need in `directory::limits` (4 096, 8 192, 100, with compile-time checks) and the two signing domains of 2.12 (`DEVICE_BUNDLE_DOMAIN`, `PREKEY_BATCH_DOMAIN`); PS-309 adds the other messages, caps and the four swarm-key prefixes. (b) The node peer id of the batch layout (2.6 rule 3) is 1 to 255 bytes; an empty one is refused by the signer and the verifier, since it would bind the batch to no node. (c) The digest of the last accepted batch (2.10) is SHA-256 of the canonical `PublishPrekeysRequest` encoding, which equals the received body; `pigeon-crypto` computes it (`VerifiedPrekeyBatch::body_digest`), because only `crypto` may name a hash (ADR 0004). (d) The node's join of 2.4 is `pigeon_crypto::identity_records::device_join::DeviceListJoin`, persisted as the fixed layout `u8 format 0x01 \|\| account_id (32) \|\| u64 version \|\| u16 count \|\| count x (device_auth_public_key (33) \|\| u8 device_id \|\| u8 state)` in ascending key order (state as in the `DeviceList` layout), read back with every check a received list gets; past the 1 024-entry cap it keeps the contacts' rule (the received revocations applied, nothing added). (e) The revival refusal (`CONFLICT`) is checked after both signatures verified, so only a list the identity signed gets that answer. (f) The `XEdDSA`-first order of 2.5 step 5 is in `dual_verify` itself, so every verifier of a dual-signed record (node and client) follows it. (g) The bundle verifier also requires a canonical scalar (`s < L`) on both identity prekey signatures, so a bundle has one encoding (handbook rule on canonical form). (h) Two equal ids inside one batch are not refused by the decoder; the node stores the id once and counts the rest in `rejected`, as for ids already in the pool (2.6 rules 3 and 4). (i) `generate_one_time_prekeys` draws each id from 1 to `0xFF_FFFF`, never one the device marks as used, with at most 64 draws per key. (j) **What is checked on the Kyber key.** The Kyber prekey of a bundle is checked for its exact length (1 569 bytes) and for the type byte `0x08` (the allow-list of ADR 0012 V8, checked by `pigeon-crypto` itself before libsignal reads the key, so it holds whatever libsignal features are compiled in: `0x0A` is refused), and nothing else: libsignal (`b2a5c30`, `kem.rs` `Key::deserialize`) keeps the bytes as they came and does not range-check the coefficients, so there is no "canonical Kyber form" beyond these two rules. A key with an out-of-range coefficient is stopped by the identity signature on the prekey, which covers its exact bytes, not by the parser. A coefficient range check is a follow-up. (k) **The device-bound session takes the verified bundle.** `Session::initiate_to_device` takes the `VerifiedDeviceBundle` and the optional one-time prekey instead of a `PublicBundle`, and refuses a bundle verified for another device than the `RemoteDevice` it is given, so a bundle with no device key (generated, or read from bytes) or one verified for a revoked holder of a reused id cannot start a session that the revoked device could read (2.6, "the client refuses anything else") |
+| 2026-10-24 | PS-318 | **Revocations learned out of order (decision, security-lead).** The version floor of 2.9 refused a `DeviceList` below it before any signature, so a revocation that arrived after a higher list that never saw it was lost until a merged list arrived, which contradicted the revival rule of 2.4 and its test in 2.13 ("in both orders of arrival", "throughout"). The node now learns the tombstones, and only the tombstones, of a verified stale list: new 2.4 paragraph "Revocations that arrive below the floor" (which lists, the cheap test before any signature, what changes and what does not, the cap, both orders, cost and readers), 2.5 step 4, 2.9 (first bullet), 2.10 (join row), 2.13 (revival tests), 5 (O7, F4 to F6). The record is still refused (`STALE`), the floor and the served bytes do not move, nothing new is stored beyond join entries under the existing cap. `DeviceListJoin` (PS-310) needs a new operation for it: follow-up F4 |

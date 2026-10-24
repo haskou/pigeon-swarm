@@ -120,7 +120,9 @@ pub fn dual_sign(
     })
 }
 
-/// Verifies both signatures of a record; both must hold.
+/// Verifies both signatures of a record; both must hold. The `XEdDSA`
+/// signature is checked first and the ML-DSA-65 one only if that passed (ADR
+/// 0014 section 2.5 step 5).
 ///
 /// `identity_pq` must come from a trusted place: the PQ key field inside the
 /// dual-signed `IdentityDoc` fields (so the classical identity signature
@@ -155,19 +157,24 @@ pub fn dual_verify(
     let classical_key = identity
         .to_libsignal()
         .map_err(|_| CryptoError::InvalidSignature)?;
-    // Every check is always computed and combined afterwards, so the time
-    // does not tell which one failed. `s < L` is required on top of libsignal,
-    // which alone also accepts `s + L` (`curve_key`).
-    let scalar_canonical = curve_key::signature_scalar_is_canonical(&signature.classical);
-    let classical_valid = classical_key.verify_signature(&message, &signature.classical);
-    let classical_ok = scalar_canonical & classical_valid;
-    let post_quantum_ok = identity_pq::verify(
+    // The classical signature first, and ML-DSA-65 only if it passed (ADR 0014
+    // section 2.5 step 5): the expensive check is spent only on a record that
+    // already carries a valid classical signature, on every node in the same
+    // order. Both are still required. Everything here is public (keys,
+    // message, signatures), so the time can tell which one failed without
+    // telling anything secret. `s < L` is required on top of libsignal, which
+    // alone also accepts `s + L` (`curve_key`).
+    let classical_ok = curve_key::signature_scalar_is_canonical(&signature.classical)
+        && classical_key.verify_signature(&message, &signature.classical);
+    if !classical_ok {
+        return Err(CryptoError::InvalidSignature);
+    }
+    if identity_pq::verify(
         identity_pq,
         &message,
         domain,
         signature.post_quantum.as_slice(),
-    );
-    if classical_ok && post_quantum_ok {
+    ) {
         Ok(())
     } else {
         Err(CryptoError::InvalidSignature)

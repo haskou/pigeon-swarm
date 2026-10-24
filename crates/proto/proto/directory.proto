@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// `/pigeon/directory/0`: publishing and fetching the identity records, the
+// static device bundles and the one-time prekeys (ADR 0014 §2.1, §2.2; the
+// sketch there is the contract). Written by PS-310 for the bundle and prekey
+// batch messages; PS-309 implements the rest of the protocol in `pigeon-proto`
+// and `pigeon-node`.
+//
+// One value, one encoding: a decoder accepts a message only if it re-encodes
+// to exactly the received bytes (no unknown field, no field out of order, no
+// explicit default, no padded varint; ADR 0011 §2.6). Size limits are NOT
+// expressed here; `pigeon-proto` (`directory::limits`) enforces them before
+// decoding. The signatures never cover these protobuf bytes: they cover the
+// layouts of ADR 0014 §2.6, rebuilt from the decoded values.
+syntax = "proto3";
+
+package pigeon.directory.v0;
+
+// Closed list. A new kind is a new value (never reused), as in ADR 0011 §2.1.
+enum RecordKind {
+  RECORD_KIND_UNSPECIFIED = 0;
+  RECORD_KIND_IDENTITY_DOC = 1;
+  RECORD_KIND_DEVICE_LIST = 2;
+  RECORD_KIND_PROFILE = 3;
+}
+
+message DirectoryRequest {
+  oneof body {
+    PublishRecordRequest publish_record = 1;
+    FetchRecordRequest fetch_record = 2;
+    PublishBundleRequest publish_bundle = 3;
+    PublishPrekeysRequest publish_prekeys = 4;
+    FetchBundleRequest fetch_bundle = 5;
+  }
+}
+
+message DirectoryResponse {
+  oneof body {
+    PublishRecordResponse publish_record = 1;
+    FetchRecordResponse fetch_record = 2;
+    PublishBundleResponse publish_bundle = 3;
+    PublishPrekeysResponse publish_prekeys = 4;
+    FetchBundleResponse fetch_bundle = 5;
+    ErrorResponse error = 6;
+  }
+}
+
+// An IdentityDoc, DeviceList or Profile exactly as PS-020 encodes it
+// (`pigeon.identity.v1`). `kind` only chooses the decoder; the signature
+// domain is the guard.
+message PublishRecordRequest {
+  RecordKind kind = 1;
+  bytes record = 2;
+}
+// The version now stored.
+message PublishRecordResponse { uint64 version = 1; }
+// `account_id` is 32 bytes.
+message FetchRecordRequest {
+  RecordKind kind = 1;
+  bytes account_id = 2;
+}
+// The stored bytes, unchanged.
+message FetchRecordResponse { bytes record = 1; }
+
+// The static part of a device bundle, signed by the device authentication
+// key (ADR 0014 §2.6).
+message DeviceBundle {
+  // 32 bytes.
+  bytes account_id = 1;
+  // 1 to 127, checked as a uint32 before any narrowing (ADR 0014 §2.5 step 2).
+  uint32 device_id = 2;
+  // Strictly increasing per (account_id, device_id).
+  uint64 version = 3;
+  uint32 registration_id = 4;
+  // 33 bytes, canonical; must equal the IdentityDoc's.
+  bytes identity_public_key = 5;
+  // 33 bytes, canonical; must be the active key of device_id.
+  bytes device_auth_public_key = 6;
+  // Key 33 bytes, signature 64 bytes by the identity (libsignal).
+  PublicPrekey signed_prekey = 7;
+  // Key 1 569 bytes (type byte 0x08), signature 64 bytes by the identity.
+  PublicPrekey kyber_prekey = 8;
+  // 64 bytes, XEdDSA by device_auth_public_key, domain pigeon.device-bundle.v1.
+  bytes signature = 9;
+}
+
+message PublicPrekey {
+  uint32 id = 1;
+  bytes public_key = 2;
+  bytes signature = 3;
+}
+
+// Key 33 bytes.
+message OneTimePrekey {
+  uint32 id = 1;
+  bytes public_key = 2;
+}
+
+message PublishBundleRequest { DeviceBundle bundle = 1; }
+message PublishBundleResponse { uint64 version = 1; }
+
+// A batch of one-time prekeys, bound to ONE node and to a strictly increasing
+// sequence (ADR 0014 §2.6).
+message PublishPrekeysRequest {
+  // 32 bytes.
+  bytes account_id = 1;
+  // 1 to 127, checked before any narrowing (ADR 0014 §2.5 step 2).
+  uint32 device_id = 2;
+  // Strictly increasing per (account_id, device_id), per node.
+  uint64 sequence = 3;
+  // 0 to 100; zero is a status query.
+  repeated OneTimePrekey one_time_prekeys = 4;
+  // 64 bytes, XEdDSA by the active device key, domain pigeon.prekey-batch.v1.
+  bytes signature = 5;
+}
+// `stored`: the total now in the pool.
+message PublishPrekeysResponse {
+  uint32 stored = 1;
+  uint32 rejected = 2;
+}
+
+// Fetch-and-consume (ADR 0014 §2.6, §2.7). device_id 1 to 127 (§2.5 step 2).
+message FetchBundleRequest {
+  bytes account_id = 1;
+  uint32 device_id = 2;
+}
+message FetchBundleResponse {
+  DeviceBundle bundle = 1;
+  // Absent when none was handed out, whatever the reason.
+  OneTimePrekey one_time_prekey = 2;
+}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  // A limit, a structure, a key form or a signature failed.
+  ERROR_CODE_INVALID = 1;
+  // Version or sequence not above the floor; `current` says which.
+  ERROR_CODE_STALE = 2;
+  // A DeviceList would bring back a revoked key (ADR 0014 §2.4).
+  ERROR_CODE_CONFLICT = 3;
+  // A prerequisite record is missing (ADR 0014 §2.4).
+  ERROR_CODE_UNKNOWN_ACCOUNT = 4;
+  // The writer is not the active key of the device id.
+  ERROR_CODE_DEVICE_NOT_ACTIVE = 5;
+  ERROR_CODE_NOT_FOUND = 6;
+  // Nothing is deleted to make room (spec §4.5).
+  ERROR_CODE_QUOTA_EXCEEDED = 7;
+  // The owner does not accept new identities (spec §4.5).
+  ERROR_CODE_REGISTRATION_CLOSED = 8;
+  ERROR_CODE_INTERNAL = 9;
+}
+// `current` only with STALE.
+message ErrorResponse {
+  ErrorCode code = 1;
+  uint64 current = 2;
+}

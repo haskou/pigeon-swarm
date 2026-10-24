@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The node's join of `DeviceList`s (ADR 0014 section 2.4) and its stored
+//! state, with real dual-signed lists and real device keys.
+
+use super::*;
+use crate::device_auth::DeviceAuthKey;
+use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
+
+struct Fixture {
+    alice: TestAccount,
+    first: DeviceAuthKey,
+    second: DeviceAuthKey,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self {
+            alice: TestAccount::of(SEED_V1),
+            first: DeviceAuthKey::generate().expect("random"),
+            second: DeviceAuthKey::generate().expect("random"),
+        }
+    }
+
+    fn accept(
+        &self,
+        version: u64,
+        devices: &DeviceSet,
+        current: Option<&DeviceListJoin>,
+    ) -> Result<DeviceListJoin, RecordError> {
+        DeviceListJoin::accept(
+            &self.alice.device_list(version, devices),
+            &self.alice.keys(),
+            current,
+        )
+    }
+
+    /// Devices 1 and 2 listed.
+    fn both(&self) -> DeviceSet {
+        set_of(&[(1, &self.first), (2, &self.second)])
+    }
+
+    /// Devices 1 and 2 listed, then device 2 revoked.
+    fn second_revoked(&self) -> DeviceSet {
+        let mut devices = self.both();
+        devices.revoke(&public(&self.second)).expect("revoked");
+        devices
+    }
+}
+
+#[test]
+fn the_first_list_is_the_join_and_names_the_active_writers() {
+    let fixture = Fixture::new();
+    let join = fixture.accept(1, &fixture.both(), None).expect("accepted");
+    assert_eq!(join.version(), 1);
+    assert_eq!(join.account_id(), fixture.alice.keys().account_id());
+    let writer = join.active_device(device(2)).expect("active");
+    assert_eq!(writer.key(), &public(&fixture.second));
+    assert_eq!(join.active_device(device(3)), None);
+}
+
+#[test]
+fn a_higher_list_that_lists_a_key_the_join_revoked_is_refused_and_the_merge_is_accepted() {
+    // ADR 0014 section 2.13 "Revival": v4 revokes the key, v6 (an owner device
+    // that did not see v4) lists it again.
+    let fixture = Fixture::new();
+    let v4 = fixture
+        .accept(4, &fixture.second_revoked(), None)
+        .expect("v4");
+    assert_eq!(
+        fixture.accept(6, &fixture.both(), Some(&v4)),
+        Err(RecordError::RevivesRevokedKey)
+    );
+    assert_eq!(v4.active_device(device(2)), None, "never an active writer");
+    // The publisher merges and publishes v7: accepted, still revoked.
+    let v7 = fixture
+        .accept(7, &fixture.second_revoked(), Some(&v4))
+        .expect("v7");
+    assert_eq!(v7.version(), 7);
+    assert_eq!(v7.active_device(device(2)), None);
+    assert!(v7.active_device(device(1)).is_some());
+}
+
+#[test]
+fn a_higher_list_that_omits_a_revoked_key_is_accepted_and_the_key_stays_revoked() {
+    let fixture = Fixture::new();
+    let v1 = fixture
+        .accept(1, &fixture.second_revoked(), None)
+        .expect("v1");
+    let only_first = set_of(&[(1, &fixture.first)]);
+    let v2 = fixture.accept(2, &only_first, Some(&v1)).expect("v2");
+    assert_eq!(
+        v2.devices().revoked(),
+        vec![public(&fixture.second)],
+        "the join keeps the tombstone"
+    );
+}
+
+#[test]
+fn a_revocation_in_a_higher_list_ends_the_writer_and_names_it_for_the_purge() {
+    let fixture = Fixture::new();
+    let v1 = fixture.accept(1, &fixture.both(), None).expect("v1");
+    let v2 = fixture
+        .accept(2, &fixture.second_revoked(), Some(&v1))
+        .expect("v2");
+    assert_eq!(v2.active_device(device(2)), None);
+    assert_eq!(
+        v2.no_longer_active(&v1),
+        vec![(device(2), public(&fixture.second))]
+    );
+    assert_eq!(v1.no_longer_active(&v1), Vec::new());
+}
+
+#[test]
+fn a_reused_id_names_its_old_holder_for_the_purge() {
+    let fixture = Fixture::new();
+    let third = DeviceAuthKey::generate().expect("random");
+    let v1 = fixture.accept(1, &fixture.both(), None).expect("v1");
+    let mut reused = fixture.second_revoked();
+    reused.add(device(2), public(&third)).expect("id reused");
+    let v2 = fixture.accept(2, &reused, Some(&v1)).expect("v2");
+    assert_eq!(
+        v2.active_device(device(2)).expect("active").key(),
+        &public(&third)
+    );
+    assert_eq!(
+        v2.no_longer_active(&v1),
+        vec![(device(2), public(&fixture.second))]
+    );
+}
+
+#[test]
+fn an_equal_or_lower_version_is_refused() {
+    let fixture = Fixture::new();
+    let v3 = fixture.accept(3, &fixture.both(), None).expect("v3");
+    for version in [1, 3] {
+        assert_eq!(
+            fixture.accept(version, &fixture.both(), Some(&v3)),
+            Err(RecordError::NotNewer {
+                received: version,
+                known: 3
+            })
+        );
+    }
+}
+
+#[test]
+fn a_list_checked_against_another_accounts_join_is_refused() {
+    let fixture = Fixture::new();
+    let bob = TestAccount::of(SEED_V2);
+    let bobs = DeviceListJoin::accept(&bob.device_list(1, &fixture.both()), &bob.keys(), None)
+        .expect("bob");
+    assert_eq!(
+        fixture.accept(2, &fixture.both(), Some(&bobs)),
+        Err(RecordError::WrongAccount)
+    );
+}
+
+#[test]
+fn a_list_with_a_bad_signature_is_refused() {
+    let fixture = Fixture::new();
+    let mut bytes = fixture.alice.device_list(1, &fixture.both());
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    assert_eq!(
+        DeviceListJoin::accept(&bytes, &fixture.alice.keys(), None),
+        Err(RecordError::InvalidSignature)
+    );
+}
+
+// Stored state.
+
+fn stored(fixture: &Fixture) -> (DeviceListJoin, Vec<u8>) {
+    let v1 = fixture.accept(1, &fixture.both(), None).expect("v1");
+    let v2 = fixture
+        .accept(9, &fixture.second_revoked(), Some(&v1))
+        .expect("v2");
+    let bytes = v2.to_bytes();
+    (v2, bytes)
+}
+
+#[test]
+fn the_stored_state_reads_back_to_the_same_join() {
+    let fixture = Fixture::new();
+    let (join, bytes) = stored(&fixture);
+    assert_eq!(bytes.len(), HEADER_BYTES + 2 * ENTRY_BYTES);
+    let again = DeviceListJoin::from_bytes(&bytes, fixture.alice.keys().account_id()).expect("ok");
+    assert_eq!(again, join);
+    assert_eq!(again.to_bytes(), bytes);
+    // The read-back join keeps refusing the revival.
+    assert_eq!(
+        fixture.accept(10, &fixture.both(), Some(&again)),
+        Err(RecordError::RevivesRevokedKey)
+    );
+}
+
+#[test]
+fn an_empty_join_round_trips() {
+    let fixture = Fixture::new();
+    let join = fixture.accept(1, &DeviceSet::new(), None).expect("v1");
+    let bytes = join.to_bytes();
+    assert_eq!(bytes.len(), HEADER_BYTES);
+    assert_eq!(
+        DeviceListJoin::from_bytes(&bytes, fixture.alice.keys().account_id()),
+        Ok(join)
+    );
+}
+
+#[test]
+fn damaged_stored_state_is_refused() {
+    let fixture = Fixture::new();
+    let (_, bytes) = stored(&fixture);
+    let account = *fixture.alice.keys().account_id();
+    let first_entry = HEADER_BYTES;
+    let second_entry = HEADER_BYTES + ENTRY_BYTES;
+    let entry = |bytes: &[u8], at: usize| bytes[at..at + ENTRY_BYTES].to_vec();
+
+    let mut cases: Vec<(&str, Vec<u8>)> = Vec::new();
+    cases.push(("empty", Vec::new()));
+    cases.push(("truncated", bytes[..bytes.len() - 1].to_vec()));
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    cases.push(("trailing byte", trailing));
+    let mut format = bytes.clone();
+    format[0] = 0x02;
+    cases.push(("format byte", format));
+    let mut count = bytes.clone();
+    count[HEADER_BYTES - 1] = 3;
+    cases.push(("count larger than the entries", count));
+    let swapped = [
+        &bytes[..first_entry],
+        entry(&bytes, second_entry).as_slice(),
+        entry(&bytes, first_entry).as_slice(),
+    ]
+    .concat();
+    cases.push(("entries out of order", swapped));
+    let duplicate = [
+        &bytes[..first_entry],
+        entry(&bytes, first_entry).as_slice(),
+        entry(&bytes, first_entry).as_slice(),
+    ]
+    .concat();
+    cases.push(("duplicate entry", duplicate));
+    for (name, at, value) in [
+        ("state 0", first_entry + ENTRY_BYTES - 1, 0x00),
+        ("state 3", first_entry + ENTRY_BYTES - 1, 0x03),
+        ("device id 0", first_entry + ENTRY_BYTES - 2, 0),
+        ("device id 128", first_entry + ENTRY_BYTES - 2, 128),
+        ("key type byte", first_entry, 0x06),
+    ] {
+        let mut changed = bytes.clone();
+        changed[at] = value;
+        cases.push((name, changed));
+    }
+    let mut not_canonical = bytes.clone();
+    not_canonical[first_entry + DEVICE_AUTH_PUBLIC_KEY_BYTES - 1] |= 0x80;
+    cases.push(("key bit 255", not_canonical));
+    for (name, input) in cases {
+        assert_eq!(
+            DeviceListJoin::from_bytes(&input, &account),
+            Err(RecordError::InvalidJoinState),
+            "{name}"
+        );
+    }
+    let bob = *TestAccount::of(SEED_V2).keys().account_id();
+    assert_eq!(
+        DeviceListJoin::from_bytes(&bytes, &bob),
+        Err(RecordError::InvalidJoinState),
+        "another account's state"
+    );
+}
+
+#[test]
+fn a_count_over_the_cap_is_refused_before_the_entries_are_read() {
+    let fixture = Fixture::new();
+    let (_, bytes) = stored(&fixture);
+    let mut header = bytes[..HEADER_BYTES].to_vec();
+    let over = u16::try_from(MAX_DEVICE_ENTRIES + 1).expect("fits");
+    header[HEADER_BYTES - 2..].copy_from_slice(&over.to_be_bytes());
+    let mut input = header;
+    input.resize(HEADER_BYTES + (MAX_DEVICE_ENTRIES + 1) * ENTRY_BYTES, 0);
+    assert_eq!(
+        DeviceListJoin::from_bytes(&input, fixture.alice.keys().account_id()),
+        Err(RecordError::InvalidJoinState)
+    );
+}

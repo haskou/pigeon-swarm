@@ -42,19 +42,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::challenge::{GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN};
+use crate::directory::{DEVICE_BUNDLE_DOMAIN, PREKEY_BATCH_DOMAIN};
 use crate::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
 
 /// Every domain prefix signed with the device auth key. Adding a signing
 /// domain is one line here, naming the `pigeon-proto` constant that the
 /// message builder uses, plus one row in the ADR 0001 §2.3 [A4] table.
 /// [A14] The last two are the static part of a device bundle and a batch of
-/// one-time prekeys (ADR 0014 §2.6); they are written out here until PS-309
-/// defines them in `pigeon-proto`.
+/// one-time prekeys (ADR 0014 §2.6), defined in `crate::directory` (PS-310).
 const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     GET_PROOF_DOMAIN,
     REGISTER_PROOF_DOMAIN,
-    b"pigeon.device-bundle.v1",
-    b"pigeon.prekey-batch.v1",
+    DEVICE_BUNDLE_DOMAIN,
+    PREKEY_BATCH_DOMAIN,
 ];
 
 /// Every domain prefix signed with the account identity key (ADR 0001 §2.3
@@ -150,13 +150,12 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.random.node-hedge-key.v1",
     "pigeon.random.os-keychain-value.v1",
     "pigeon.random.challenge-nonce.v1",
-    // [A14] ADR 0014: PS-309 defines all six in `pigeon-proto`.
+    // [A14] ADR 0014: PS-309 defines the four swarm-key prefixes in
+    // `pigeon-proto`; PS-310 defined the two signing domains.
     "pigeon.identity-doc-key.v1",
     "pigeon.device-list-key.v1",
     "pigeon.profile-key.v1",
     "pigeon.device-bundle-key.v1",
-    "pigeon.device-bundle.v1",
-    "pigeon.prekey-batch.v1",
 ];
 
 /// The first byte of every serialized libsignal public key the identity key

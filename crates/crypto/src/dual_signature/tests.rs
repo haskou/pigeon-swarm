@@ -141,6 +141,45 @@ fn either_signature_alone_is_not_enough() {
     );
 }
 
+/// How many ML-DSA-65 verifications `run` made on this thread.
+fn post_quantum_verifications(run: impl FnOnce()) -> usize {
+    let before = identity_pq::tests::VERIFY_CALLS.with(std::cell::Cell::get);
+    run();
+    identity_pq::tests::VERIFY_CALLS.with(std::cell::Cell::get) - before
+}
+
+#[test]
+fn the_post_quantum_signature_is_checked_only_after_the_classical_one_passed() {
+    let (domain, _) = domains();
+    let alice = alice();
+    let good = sign(&alice, &domain, b"fields");
+    let other = sign(&alice, &domain, b"other fields");
+    let bad_classical =
+        DualSignature::from_parts(other.classical(), good.post_quantum()).expect("lengths");
+    let bad_post_quantum =
+        DualSignature::from_parts(good.classical(), other.post_quantum()).expect("lengths");
+    let mut result = Ok(());
+    assert_eq!(
+        post_quantum_verifications(|| result = verify(&alice, &domain, b"fields", &bad_classical)),
+        0,
+        "ML-DSA-65 ran on a record whose classical signature failed"
+    );
+    assert_eq!(result, Err(CryptoError::InvalidSignature));
+    // Controls: both checks run when the classical one passes, whatever the PQ result.
+    assert_eq!(
+        post_quantum_verifications(
+            || result = verify(&alice, &domain, b"fields", &bad_post_quantum)
+        ),
+        1
+    );
+    assert_eq!(result, Err(CryptoError::InvalidSignature));
+    assert_eq!(
+        post_quantum_verifications(|| result = verify(&alice, &domain, b"fields", &good)),
+        1
+    );
+    assert_eq!(result, Ok(()));
+}
+
 #[test]
 fn a_wrong_context_is_refused() {
     let (domain, other_domain) = domains();

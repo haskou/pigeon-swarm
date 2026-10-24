@@ -289,8 +289,8 @@ fn initiate_refuses_a_bundle_with_a_forged_signed_prekey_signature() {
     let (bundle, _) =
         generate_prekeys(&identity_of(SEED_V2), device(2), clock().as_ref()).expect("bundle");
     let mut bytes = bundle.to_bytes().expect("bytes");
-    // version(1) reg(4) dev(1) otk id(4) otk(33) signed id(4) signed(33) | signature
-    let signature_start = 1 + 4 + 1 + 4 + 33 + 4 + 33;
+    // version(1) reg(4) dev(1) presence(1) otk id(4) otk(33) signed id(4) signed(33) | signature
+    let signature_start = 1 + 4 + 1 + 1 + 4 + 33 + 4 + 33;
     bytes[signature_start] ^= 0x01;
     let forged = PublicBundle::from_bytes(&bytes).expect("still parses");
 

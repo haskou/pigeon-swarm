@@ -14,11 +14,17 @@
 //! identity signs and their protobuf form (PS-020). It depends on nothing
 //! else in the crate.
 //!
+//! [`directory`] holds the messages of `/pigeon/directory/0` that a device
+//! signs with its authentication key (ADR 0014: the static device bundle and
+//! the one-time prekey batch), their signing domains and caps (PS-310). It
+//! depends only on [`identity_records`] for the shared lengths.
+//!
 //! `signing_domains` (tests only) is the registry of the domain prefixes signed
 //! with the device auth key and checks that no two are prefix-related (ADR 0001
 //! §2.3, addendum A4).
 
 pub mod challenge;
+pub mod directory;
 mod error;
 pub mod identity_records;
 mod limits;

@@ -5,8 +5,13 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=proto/mailbox.proto");
     println!("cargo:rerun-if-changed=proto/identity.proto");
+    println!("cargo:rerun-if-changed=proto/directory.proto");
     prost_build::compile_protos(
-        &["proto/mailbox.proto", "proto/identity.proto"],
+        &[
+            "proto/mailbox.proto",
+            "proto/identity.proto",
+            "proto/directory.proto",
+        ],
         &["proto/"],
     )?;
     Ok(())

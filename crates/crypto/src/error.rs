@@ -7,6 +7,7 @@
 //! `map_protocol_error`, so the public surface does not mention it.
 
 use libsignal_protocol::SignalProtocolError;
+use pigeon_proto::directory::DirectoryEncodingError;
 use pigeon_proto::identity_records::RecordEncodingError;
 use thiserror::Error;
 
@@ -303,8 +304,53 @@ pub enum RecordError {
     /// An image original is empty or too long for the 32-bit length field.
     #[error("the image original is empty or too large")]
     InvalidImage,
+    /// A `DeviceList` lists as not revoked a key that the node's join holds
+    /// as revoked (ADR 0014 section 2.4, `CONFLICT`): the publisher fetches,
+    /// merges and publishes the next version.
+    #[error("the device list brings back a revoked device key")]
+    RevivesRevokedKey,
+    /// Stored join state that is not in its one canonical form (wrong length
+    /// or format byte, keys out of order, a key, id or state that is not
+    /// valid, or another account's state).
+    #[error("the stored device list join is not valid")]
+    InvalidJoinState,
     /// A library refused to sign; nothing about the input.
     #[error("internal error while signing an identity record")]
+    Internal,
+}
+
+/// Why a device bundle or a batch of one-time prekeys (ADR 0014 section 2.6)
+/// was refused, or could not be built (card PS-310). Carries no key, id or
+/// signature byte. A node answers [`DirectoryError::DeviceNotActive`] with
+/// `DEVICE_NOT_ACTIVE` and every other variant with `INVALID` (ADR 0014
+/// section 2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum DirectoryError {
+    /// Size, protobuf, canonical form or a structural rule (`pigeon-proto`).
+    #[error("directory message refused: {0}")]
+    Encoding(#[from] DirectoryEncodingError),
+    /// A key is not in its canonical form (ADR 0001 section 2.9), or a Kyber
+    /// key has the wrong length or type byte.
+    #[error("a key in the directory message is not valid")]
+    InvalidKey,
+    /// The message is for another account, or the bundle's identity key is
+    /// not the account's.
+    #[error("the directory message belongs to another account")]
+    WrongAccount,
+    /// The signing device key is not the active holder of the message's
+    /// device id in the verifier's view of the `DeviceList` (ADR 0014 section 2.4).
+    #[error("the device key is not the active holder of the device id")]
+    DeviceNotActive,
+    /// The device key's signature, or an identity signature on a prekey, does
+    /// not verify.
+    #[error("a signature in the directory message does not verify")]
+    InvalidSignature,
+    /// No unused one-time prekey id could be drawn (the caller marks almost
+    /// the whole 24-bit range as used).
+    #[error("no unused one-time prekey id is left")]
+    PrekeyIdsExhausted,
+    /// A library refused to sign or to build a bundle; nothing about the input.
+    #[error("internal error while building a directory message")]
     Internal,
 }
 

@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `PrivateOneTimePrekeys: Clone` is not satisfied
+ --> tests/ui/fail/private_one_time_prekeys_clone.rs:8:20
+  |
+8 |     assert_clone::<PrivateOneTimePrekeys>();
+  |                    ^^^^^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `PrivateOneTimePrekeys`
+  |
+note: required by a bound in `assert_clone`
+ --> tests/ui/fail/private_one_time_prekeys_clone.rs:4:20
+  |
+4 | fn assert_clone<T: Clone>() {}
+  |                    ^^^^^ required by this bound in `assert_clone`
+
+error[E0599]: no method named `clone` found for struct `PrivateOneTimePrekeys` in the current scope
+  --> tests/ui/fail/private_one_time_prekeys_clone.rs:12:24
+   |
+12 |         let _ = secret.clone();
+   |                        ^^^^^ method not found in `PrivateOneTimePrekeys`

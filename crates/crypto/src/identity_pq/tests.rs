@@ -10,8 +10,18 @@
 //! and the signing path with a given `rnd` is checked against OpenSSL's
 //! hedged signatures with a fixed `test-entropy` (`openssl_frozen.txt`).
 
+use std::cell::Cell;
+
 use super::*;
 use crate::seed::Seed;
+
+thread_local! {
+    /// How many times [`verify`] ran on this thread: lets the dual-signature
+    /// tests prove that ML-DSA-65 is skipped when the classical signature
+    /// fails (ADR 0014 section 2.5 step 5). A count of real verifications,
+    /// not a replacement for one.
+    pub(crate) static VERIFY_CALLS: Cell<usize> = const { Cell::new(0) };
+}
 
 const KEYGEN: &str = include_str!("../../tests/vectors/ml_dsa_65/acvp_keygen.txt");
 const SIGVER: &str = include_str!("../../tests/vectors/ml_dsa_65/acvp_sigver.txt");

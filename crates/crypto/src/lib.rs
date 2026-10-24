@@ -15,7 +15,11 @@
 //!   once and confirmed by retyping one display group (section 2.5, PS-114);
 //! - [`identity_records`] signs and verifies the dual-signed identity records
 //!   `IdentityDoc`, `DeviceList` and `Profile` and merges device lists (spec
-//!   §3.1, ADR 0012 section 2.8, PS-020).
+//!   §3.1, ADR 0012 section 2.8, PS-020);
+//! - [`device_bundle`] and [`prekey_batch`] build and verify the device
+//!   bundle and the batches of one-time prekeys that a device signs with its
+//!   authentication key, and [`identity_records::device_join`] is a node's
+//!   persistent join of the `DeviceList`s it accepted (ADR 0014, PS-310).
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
 //! rule 1). The test `tests/public_inventory.rs` fails on any new public item
@@ -65,6 +69,7 @@ pub mod clock;
 pub mod creation;
 pub mod device;
 pub mod device_auth;
+pub mod device_bundle;
 pub mod dual_signature;
 pub mod error;
 pub mod identity;
@@ -73,6 +78,7 @@ pub mod identity_records;
 pub mod kdf;
 pub mod local_protection;
 pub mod password;
+pub mod prekey_batch;
 pub mod prekeys;
 pub mod random;
 pub mod seed;
@@ -86,6 +92,8 @@ mod framing;
 mod identity_store;
 mod ready;
 mod secret;
+#[cfg(test)]
+mod test_directory;
 #[cfg(test)]
 mod test_support {
     //! Helpers shared by the unit tests (compiled only under `cfg(test)`).

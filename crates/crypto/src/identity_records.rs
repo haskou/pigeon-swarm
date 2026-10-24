@@ -19,14 +19,19 @@
 //!    (ADR 0011 section 2.1), with the keys of an [`AccountKeys`]: from a
 //!    verified `IdentityDoc` or from the account's own seed, never from an
 //!    unsigned field (ADR 0012 section 2.8). A PQ key other than the pinned one
-//!    is refused.
+//!    is refused. `XEdDSA` is checked first and ML-DSA-65 only if it passed
+//!    (ADR 0014 section 2.5).
 //!
 //! [`device_list::DeviceSet`] is the content of a `DeviceList` with the merge of spec
 //! §3.1: additions and revocations are unioned and a revocation always wins.
+//! [`device_join::DeviceListJoin`] is a node's view of an account's devices:
+//! the same join, kept as state, refusing a list that revives a revoked key
+//! (ADR 0014 section 2.4).
 //!
 //! [`IdentityPublicKey::from_serialized`]: crate::identity::IdentityPublicKey::from_serialized
 //! [`DeviceAuthPublicKey::from_serialized`]: crate::device_auth::DeviceAuthPublicKey::from_serialized
 
+pub mod device_join;
 pub mod device_list;
 pub mod identity_doc;
 pub mod profile;

@@ -237,7 +237,7 @@ impl DeviceSet {
     }
 
     /// The record entries, in ascending key order (the order the layout needs).
-    fn entries(&self) -> Vec<DeviceEntry> {
+    pub(super) fn entries(&self) -> Vec<DeviceEntry> {
         self.0
             .values()
             .map(|entry| DeviceEntry {
@@ -254,7 +254,7 @@ impl DeviceSet {
 
     /// The set of decoded entries, with every key validated (ADR 0001 section
     /// 2.9 point 4: device keys get the identity key's canonical-form check).
-    fn from_entries(entries: &[DeviceEntry]) -> Result<Self, RecordError> {
+    pub(super) fn from_entries(entries: &[DeviceEntry]) -> Result<Self, RecordError> {
         let mut set = BTreeMap::new();
         for entry in entries {
             let key = DeviceAuthPublicKey::from_serialized(&entry.auth_public_key)
@@ -278,7 +278,8 @@ impl DeviceSet {
 /// for a device-bound session (`Session::initiate_to_device`,
 /// `Session::accept_from_device`; decision S2): its libsignal address includes
 /// the key, so a new holder of a reused id is a new address. Made only by
-/// [`VerifiedDeviceList::active_device`]. Public data.
+/// [`VerifiedDeviceList::active_device`] and `DeviceListJoin::active_device`.
+/// Public data.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct RemoteDevice {
     account_id: AccountId,
@@ -358,6 +359,15 @@ impl VerifiedDeviceList {
             version: signed.fields.version,
             devices,
         })
+    }
+
+    /// A list from stored parts (the node's join state, `device_join`).
+    pub(super) const fn stored(account_id: AccountId, version: u64, devices: DeviceSet) -> Self {
+        Self {
+            account_id,
+            version,
+            devices,
+        }
     }
 
     /// The account.

@@ -22,17 +22,19 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{
     DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN,
 };
+use pigeon_crypto::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use pigeon_crypto::dual_signature::{
     CLASSICAL_SIGNATURE_LEN, DualSignature, dual_sign, dual_verify,
 };
 use pigeon_crypto::error::{
-    AlreadyDisplayed, ConfirmError, CryptoError, IdentityKeyError, KdfError, LocalProtectionError,
-    PasswordError, RecordError, SeedError,
+    AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, IdentityKeyError, KdfError,
+    LocalProtectionError, PasswordError, RecordError, SeedError,
 };
 use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
 use pigeon_crypto::identity_pq::{
     IdentityPqKey, IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN, PQ_SIGNATURE_LEN,
 };
+use pigeon_crypto::identity_records::device_join::DeviceListJoin;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, RemoteDevice, VerifiedDeviceList,
 };
@@ -51,7 +53,12 @@ use pigeon_crypto::local_protection::{
     strengthen_now, unlock_password_only,
 };
 use pigeon_crypto::password::Password;
-use pigeon_crypto::prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys};
+use pigeon_crypto::prekey_batch::{
+    PrekeyBatchContent, VerifiedPrekeyBatch, generate_one_time_prekeys, sign_prekey_batch,
+};
+use pigeon_crypto::prekeys::{
+    PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle, generate_prekeys, generate_static_prekeys,
+};
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
@@ -92,6 +99,16 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn(&PublicBundle) -> DeviceId = PublicBundle::device_id;
     let _: fn(&PublicBundle) -> Result<Vec<u8>, CryptoError> = PublicBundle::to_bytes;
     let _: fn(&[u8]) -> Result<PublicBundle, CryptoError> = PublicBundle::from_bytes;
+    // PS-310 (ADR 0014 section 2.6): the static bundle and the optional one-time prekey.
+    let _: fn(
+        &IdentityPrivateKey,
+        DeviceId,
+        &dyn Clock,
+    ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> = generate_static_prekeys;
+    let _: for<'a> fn(&'a PublicBundle) -> Option<&'a DeviceAuthPublicKey> =
+        PublicBundle::device_key;
+    let _: fn(&PublicBundle) -> bool = PublicBundle::has_one_time_prekey;
+    let _: fn(&mut PrivatePrekeys, PrivateOneTimePrekeys) = PrivatePrekeys::add_one_time_prekeys;
     // session.rs
     let _: fn(
         &IdentityPrivateKey,
@@ -112,7 +129,8 @@ fn every_public_function_has_the_documented_signature() {
         &IdentityPrivateKey,
         DeviceId,
         &RemoteDevice,
-        &PublicBundle,
+        &VerifiedDeviceBundle,
+        Option<&pigeon_proto::directory::OneTimePrekey>,
         Arc<dyn Clock>,
     ) -> Result<Session, CryptoError> = Session::initiate_to_device;
     let _: fn(
@@ -306,6 +324,72 @@ fn every_identity_record_function_has_the_documented_signature() {
     let _: fn(ImageFormat, u16, u16, &[u8]) -> Result<ImageReference, RecordError> =
         image_reference;
     let _: fn(&ImageReference, &[u8]) -> bool = original_matches;
+}
+
+/// PS-310 (ADR 0014): the device bundle, the one-time prekey batch and the
+/// node's `DeviceList` join. The message values are `pigeon-proto` types; no
+/// libsignal type appears.
+#[test]
+fn every_directory_function_has_the_documented_signature() {
+    use pigeon_proto::directory::{DeviceBundle, OneTimePrekey, PrekeyBatch};
+
+    // The batch content's fields: the account is borrowed, the keys are moved in.
+    fn content_fields<'keys>(content: PrekeyBatchContent<'keys>) {
+        let PrekeyBatchContent::<'keys> {
+            account_id,
+            device_id,
+            sequence,
+            one_time_prekeys,
+        } = content;
+        let _: (&'keys AccountId, DeviceId, u64, Vec<OneTimePrekey>) =
+            (account_id, device_id, sequence, one_time_prekeys);
+    }
+    let _ = content_fields;
+
+    // device_bundle.rs
+    let _: fn(&DeviceAuthKey, u64, &PublicBundle) -> Result<DeviceBundle, DirectoryError> =
+        sign_device_bundle;
+    let _: fn(
+        &DeviceBundle,
+        &AccountKeys,
+        &RemoteDevice,
+    ) -> Result<VerifiedDeviceBundle, DirectoryError> = VerifiedDeviceBundle::verify;
+    let _: for<'a> fn(&'a VerifiedDeviceBundle) -> &'a RemoteDevice = VerifiedDeviceBundle::device;
+    let _: fn(&VerifiedDeviceBundle) -> u64 = VerifiedDeviceBundle::version;
+    let _: fn(
+        &VerifiedDeviceBundle,
+        Option<&OneTimePrekey>,
+    ) -> Result<PublicBundle, DirectoryError> = VerifiedDeviceBundle::public_bundle;
+    // prekey_batch.rs
+    let _: fn(
+        usize,
+        &dyn Fn(u32) -> bool,
+    ) -> Result<(Vec<OneTimePrekey>, PrivateOneTimePrekeys), DirectoryError> =
+        generate_one_time_prekeys;
+    let _: fn(
+        &DeviceAuthKey,
+        &[u8],
+        PrekeyBatchContent<'_>,
+    ) -> Result<PrekeyBatch, DirectoryError> = sign_prekey_batch;
+    let _: fn(&PrekeyBatch, &[u8], &RemoteDevice) -> Result<VerifiedPrekeyBatch, DirectoryError> =
+        VerifiedPrekeyBatch::verify;
+    let _: for<'a> fn(&'a VerifiedPrekeyBatch) -> &'a RemoteDevice = VerifiedPrekeyBatch::device;
+    let _: fn(&VerifiedPrekeyBatch) -> u64 = VerifiedPrekeyBatch::sequence;
+    let _: for<'a> fn(&'a VerifiedPrekeyBatch) -> &'a [OneTimePrekey] =
+        VerifiedPrekeyBatch::one_time_prekeys;
+    let _: for<'a> fn(&'a VerifiedPrekeyBatch) -> &'a [u8; 32] = VerifiedPrekeyBatch::body_digest;
+    // identity_records/device_join.rs
+    let _: fn(&[u8], &AccountKeys, Option<&DeviceListJoin>) -> Result<DeviceListJoin, RecordError> =
+        DeviceListJoin::accept;
+    let _: for<'a> fn(&'a DeviceListJoin) -> &'a AccountId = DeviceListJoin::account_id;
+    let _: fn(&DeviceListJoin) -> u64 = DeviceListJoin::version;
+    let _: for<'a> fn(&'a DeviceListJoin) -> &'a DeviceSet = DeviceListJoin::devices;
+    let _: fn(&DeviceListJoin, DeviceId) -> Option<RemoteDevice> = DeviceListJoin::active_device;
+    let _: fn(&DeviceListJoin, &DeviceListJoin) -> Vec<(DeviceId, DeviceAuthPublicKey)> =
+        DeviceListJoin::no_longer_active;
+    let _: fn(&DeviceListJoin) -> Vec<u8> = DeviceListJoin::to_bytes;
+    let _: fn(&[u8], &AccountId) -> Result<DeviceListJoin, RecordError> =
+        DeviceListJoin::from_bytes;
 }
 
 /// `pigeon_crypto::clock::Clock` is a re-export, so its signature lives in

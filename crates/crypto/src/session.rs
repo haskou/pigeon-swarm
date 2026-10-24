@@ -20,6 +20,7 @@ use libsignal_protocol::{
     SignalProtocolError, SignedPreKeyStore, message_decrypt, message_encrypt,
     process_prekey_bundle,
 };
+use pigeon_proto::directory::OneTimePrekey;
 use rand09::{CryptoRng, Rng};
 use zeroize::Zeroizing;
 
@@ -27,7 +28,8 @@ use crate::account::AccountId;
 use crate::address::{device_address, protocol_address};
 use crate::clock::Clock;
 use crate::device::DeviceId;
-use crate::error::{CryptoError, internal, map_protocol_error};
+use crate::device_bundle::VerifiedDeviceBundle;
+use crate::error::{CryptoError, DirectoryError, internal, map_protocol_error};
 use crate::framing;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_records::device_list::RemoteDevice;
@@ -162,37 +164,54 @@ impl Session {
     /// side), bound to that device's key (decision S2, ADR 0011 section 2.6).
     ///
     /// `remote` comes from a verified `DeviceList`
-    /// ([`VerifiedDeviceList::active_device`]). The session's libsignal address
-    /// includes a hash of the device key, so if the id is later reused by a new
-    /// key, this session is never found for the new device. The bundle must be
-    /// for that account (its identity key hashes to the account) and that
-    /// device id.
+    /// ([`VerifiedDeviceList::active_device`]) and `bundle` from
+    /// [`VerifiedDeviceBundle::verify`] for that same device: the type is the
+    /// proof that the bundle was signed by the device key that is the active
+    /// holder of the id. A bundle that did not come through that check
+    /// (generated here, or read with [`PublicBundle::from_bytes`]) carries no
+    /// such proof and cannot be passed: the identity key that signed its
+    /// prekeys is also held by a revoked device of the same id (ADR 0014
+    /// section 2.6, "the client refuses anything else"). The session's
+    /// libsignal address includes a hash of the device key, so if the id is
+    /// later reused by a new key, this session is never found for the new
+    /// device.
+    ///
+    /// `one_time_prekey` is the one the node handed out, or `None` when its
+    /// pool was empty (ADR 0014 section 2.7).
     ///
     /// # Errors
     ///
-    /// [`CryptoError::UntrustedIdentity`] if the bundle's identity key is not
-    /// the account's; [`CryptoError::InvalidBundle`] if the bundle is for
-    /// another device id or its signatures or keys do not verify;
-    /// [`CryptoError::Internal`] otherwise.
+    /// [`CryptoError::InvalidBundle`] if `bundle` was verified for another
+    /// device than `remote` (a different id, or the same id under another key:
+    /// a bundle that went stale when the list changed) or `one_time_prekey` is
+    /// not a canonical key; [`CryptoError::Internal`] otherwise.
     ///
     /// [`VerifiedDeviceList::active_device`]: crate::identity_records::device_list::VerifiedDeviceList::active_device
+    /// [`VerifiedDeviceBundle::verify`]: crate::device_bundle::VerifiedDeviceBundle::verify
     pub fn initiate_to_device(
         own: &IdentityPrivateKey,
         own_device_id: DeviceId,
         remote: &RemoteDevice,
-        bundle: &PublicBundle,
+        bundle: &VerifiedDeviceBundle,
+        one_time_prekey: Option<&OneTimePrekey>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
-        if bundle.device_id() != remote.device_id() {
+        if bundle.device() != remote {
             return Err(CryptoError::InvalidBundle);
         }
+        let public_bundle = bundle
+            .public_bundle(one_time_prekey)
+            .map_err(|error| match error {
+                DirectoryError::InvalidKey => CryptoError::InvalidBundle,
+                _ => CryptoError::Internal,
+            })?;
         let remote_address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
         Self::initiate_at(
             own,
             own_device_id,
             remote.account_id(),
             remote_address,
-            bundle,
+            &public_bundle,
             clock,
         )
     }
@@ -315,8 +334,12 @@ impl Session {
         } = prekeys;
         let mut session = Self::empty(own, registration_id, local, remote, clock);
 
-        let one_time_id = one_time.id().map_err(internal)?;
-        run_ready(session.pre_keys.save_pre_key(one_time_id, &one_time))?.map_err(internal)?;
+        // Every one-time prekey the device holds: the first message names the
+        // one it used, or none (ADR 0014 section 2.6, "Without a one-time prekey").
+        for record in &one_time {
+            let one_time_id = record.id().map_err(internal)?;
+            run_ready(session.pre_keys.save_pre_key(one_time_id, record))?.map_err(internal)?;
+        }
         let signed_id = signed.id().map_err(internal)?;
         run_ready(
             session

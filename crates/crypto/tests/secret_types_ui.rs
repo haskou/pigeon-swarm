@@ -7,7 +7,8 @@
 //! `IdentityPrivateKey`, `DeviceAuthKey`, `PendingSeed`, and since PS-021
 //! `RootKey`, `Unlocked`, which holds one, `DatabaseKey`, and since
 //! PS-235 the hedge key `HedgeKey`, and since PS-265 the ML-DSA-65 identity
-//! key `IdentityPqKey`) and must **not compile**;
+//! key `IdentityPqKey`, and since PS-310 the private prekeys `PrivatePrekeys`
+//! and `PrivateOneTimePrekeys`) and must **not compile**;
 //! the expected compiler output sits in the `.stderr` next to it, so a file
 //! that stops compiling for a different reason (a typo, a missing import) is
 //! also caught. The same directory holds the API-shape tests of ADR 0001
@@ -16,7 +17,9 @@
 //! `seed_has_no_expose_for_display`, `display_text_cannot_escape_the_closure`,
 //! `pending_seed_confirm_twice`) and the other API-shape tests (`account_id_*`,
 //! `identity_public_key_*`, `libsignal_types_are_not_reexported`,
-//! `secret_blocks_are_private`).
+//! `secret_blocks_are_private`, and since PS-310
+//! `session_initiate_to_device_public_bundle`: a bare `PublicBundle` cannot
+//! start a device-bound session).
 //!
 //! `tests/ui/pass/` is the negative control: a deliberately printable,
 //! cloneable, copyable, comparable, hashable, defaultable, serializable and

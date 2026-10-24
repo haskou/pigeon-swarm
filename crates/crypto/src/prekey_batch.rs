@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! One-time prekeys and the batches that publish them to one node (ADR 0014
+//! section 2.6, card PS-310).
+//!
+//! - [`generate_one_time_prekeys`] draws every id at random from the 24-bit
+//!   range with the OS generator and never one the device marks as used (rule
+//!   4): sequential ids would show a node how many keys the device made and
+//!   used, and let an id come back after it was served.
+//! - [`sign_prekey_batch`] signs a batch with the device key for one node
+//!   (its peer id is in the signed bytes, not in the request) and one
+//!   sequence number (rule 3).
+//! - [`VerifiedPrekeyBatch::verify`] is the node's check: structure, key
+//!   forms, the account and the writer (the active holder of the device id
+//!   in the node's `DeviceListJoin`), then the signature over the bytes
+//!   rebuilt with the node's own peer id. The sequence floor, the pool cap and
+//!   the duplicate ids are the node's (sections 2.6, 2.9) and come after.
+
+use libsignal_protocol::{KeyPair, PreKeyId, PreKeyRecord};
+use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
+use pigeon_proto::directory::{DirectoryEncodingError, OneTimePrekey, PrekeyBatch};
+use rand09::Rng;
+use sha2::{Digest, Sha256};
+
+use crate::account::AccountId;
+use crate::bundle_wire::curve_public_key;
+use crate::curve_key;
+use crate::device::DeviceId;
+use crate::device_auth::{DeviceAuthKey, DeviceAuthSignature};
+use crate::error::DirectoryError;
+use crate::identity_records::device_list::RemoteDevice;
+use crate::prekeys::{MAX_PREKEY_ID, PrivateOneTimePrekeys};
+use crate::random::AbortingRng;
+
+/// Draws per key before [`generate_one_time_prekeys`] gives up. A device that
+/// marks a fraction `f` of the 2^24 ids as used fails one key with odds
+/// `f^64`: below 2^-64 while it uses fewer than half of them.
+const MAX_ID_DRAWS_PER_KEY: usize = 64;
+
+/// Generates `count` one-time prekeys: the public halves to publish in a
+/// batch and the private halves to keep ([`PrivateOneTimePrekeys`], added to
+/// the device's `PrivatePrekeys`).
+///
+/// Every id is drawn at random from `1..=0xFF_FFFF` (ADR 0014 section 2.6 rule
+/// 4), differs from the others of the batch, and is never one for which
+/// `is_used` answers `true`: the device answers `true` for every id it still
+/// holds or has published.
+///
+/// # Errors
+///
+/// [`DirectoryError::Encoding`] for more than
+/// [`MAX_ONE_TIME_PREKEYS_PER_PUBLISH`] keys (one batch);
+/// [`DirectoryError::PrekeyIdsExhausted`] if no unused id was found in
+/// 64 draws.
+pub fn generate_one_time_prekeys(
+    count: usize,
+    is_used: &dyn Fn(u32) -> bool,
+) -> Result<(Vec<OneTimePrekey>, PrivateOneTimePrekeys), DirectoryError> {
+    if count > MAX_ONE_TIME_PREKEYS_PER_PUBLISH {
+        return Err(DirectoryEncodingError::TooManyPrekeys {
+            count,
+            max: MAX_ONE_TIME_PREKEYS_PER_PUBLISH,
+        }
+        .into());
+    }
+    let mut rng = AbortingRng;
+    let mut public = Vec::with_capacity(count);
+    let mut private = Vec::with_capacity(count);
+    for _ in 0..count {
+        let id = draw_unused_id(&mut rng, &|id| {
+            is_used(id) || public.iter().any(|key: &OneTimePrekey| key.id == id)
+        })?;
+        let pair = KeyPair::generate(&mut rng);
+        public.push(OneTimePrekey {
+            id,
+            public_key: curve_key::from_libsignal(&pair.public_key)
+                .map_err(|_| DirectoryError::Internal)?,
+        });
+        private.push(PreKeyRecord::new(PreKeyId::from(id), &pair));
+    }
+    Ok((public, PrivateOneTimePrekeys(private)))
+}
+
+/// One random id in `1..=MAX_PREKEY_ID` for which `is_used` is `false`.
+fn draw_unused_id(
+    rng: &mut AbortingRng,
+    is_used: &dyn Fn(u32) -> bool,
+) -> Result<u32, DirectoryError> {
+    (0..MAX_ID_DRAWS_PER_KEY)
+        .map(|_| rng.random_range(1..=MAX_PREKEY_ID))
+        .find(|id| !is_used(*id))
+        .ok_or(DirectoryError::PrekeyIdsExhausted)
+}
+
+/// What a device signs in one batch: for which account and device, under
+/// which sequence number, and the keys.
+pub struct PrekeyBatchContent<'keys> {
+    /// The device's account.
+    pub account_id: &'keys AccountId,
+    /// The device's id.
+    pub device_id: DeviceId,
+    /// Above the node's floor for this device (ADR 0014 section 2.9).
+    pub sequence: u64,
+    /// 0 to [`MAX_ONE_TIME_PREKEYS_PER_PUBLISH`] keys; zero is a status query.
+    pub one_time_prekeys: Vec<OneTimePrekey>,
+}
+
+/// Signs `content` with the device's authentication key for the node whose
+/// peer id is `node_peer_id` (its bytes, 1 to 255 of them): the batch
+/// verifies at that node only.
+///
+/// # Errors
+///
+/// [`DirectoryError::Encoding`] for too many keys or a node peer id that is
+/// empty or longer than 255 bytes; [`DirectoryError::InvalidKey`] for a key
+/// that is not canonical; [`DirectoryError::Internal`] if libsignal refuses
+/// to sign.
+pub fn sign_prekey_batch(
+    device_key: &DeviceAuthKey,
+    node_peer_id: &[u8],
+    content: PrekeyBatchContent<'_>,
+) -> Result<PrekeyBatch, DirectoryError> {
+    check_key_forms(&content.one_time_prekeys)?;
+    let mut batch = PrekeyBatch {
+        account_id: *content.account_id.as_bytes(),
+        device_id: content.device_id.get(),
+        sequence: content.sequence,
+        one_time_prekeys: content.one_time_prekeys,
+        signature: [0; curve_key::SIGNATURE_LEN],
+    };
+    let signature = device_key
+        .sign(&batch.signed_message(node_peer_id)?)
+        .map_err(|_| DirectoryError::Internal)?;
+    batch.signature = *signature.as_bytes();
+    Ok(batch)
+}
+
+/// A batch whose structure, keys, account, writer and node-bound signature
+/// were checked. Public data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedPrekeyBatch {
+    device: RemoteDevice,
+    sequence: u64,
+    one_time_prekeys: Vec<OneTimePrekey>,
+    body_digest: [u8; 32],
+}
+
+impl VerifiedPrekeyBatch {
+    /// Verifies `batch` at the node whose peer id is `node_peer_id`, for the
+    /// active device `device` (from the node's `DeviceListJoin`), in the
+    /// order of the module documentation.
+    ///
+    /// # Errors
+    ///
+    /// [`DirectoryError::Encoding`] for a structural rule (including the node
+    /// peer id); [`DirectoryError::InvalidKey`] for a key that is not
+    /// canonical; [`DirectoryError::WrongAccount`] for another account;
+    /// [`DirectoryError::DeviceNotActive`] for another device id;
+    /// [`DirectoryError::InvalidSignature`] when the signature does not verify
+    /// under `device`'s key over the bytes bound to this node.
+    pub fn verify(
+        batch: &PrekeyBatch,
+        node_peer_id: &[u8],
+        device: &RemoteDevice,
+    ) -> Result<Self, DirectoryError> {
+        let message = batch.signed_message(node_peer_id)?;
+        check_key_forms(&batch.one_time_prekeys)?;
+        if batch.account_id != *device.account_id().as_bytes() {
+            return Err(DirectoryError::WrongAccount);
+        }
+        if batch.device_id != device.device_id().get() {
+            return Err(DirectoryError::DeviceNotActive);
+        }
+        let signature = DeviceAuthSignature::from_bytes(&batch.signature)
+            .map_err(|_| DirectoryError::InvalidSignature)?;
+        device
+            .key()
+            .verify(&message, &signature)
+            .map_err(|_| DirectoryError::InvalidSignature)?;
+        Ok(Self {
+            device: *device,
+            sequence: batch.sequence,
+            one_time_prekeys: batch.one_time_prekeys.clone(),
+            body_digest: Sha256::digest(batch.encode()?).into(),
+        })
+    }
+
+    /// The device that published the batch.
+    #[must_use]
+    pub const fn device(&self) -> &RemoteDevice {
+        &self.device
+    }
+
+    /// The batch's sequence number (the node's floor, ADR 0014 section 2.9).
+    #[must_use]
+    pub const fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
+    /// The one-time prekeys, in the order they were published. An id may
+    /// appear twice, or be in the node's pool already: the node stores it
+    /// once and counts the others in `rejected` (ADR 0014 section 2.6).
+    #[must_use]
+    pub fn one_time_prekeys(&self) -> &[OneTimePrekey] {
+        &self.one_time_prekeys
+    }
+
+    /// SHA-256 of the canonical encoding of the `PublishPrekeysRequest`,
+    /// which is the received body (the decoder refuses any other encoding).
+    /// The node stores it with the sequence floor, so a byte-identical retry
+    /// of the last batch is answered as applied (ADR 0014 sections 2.6 rule 3,
+    /// 2.10: a local comparison value, never sent, so it has no domain).
+    #[must_use]
+    pub const fn body_digest(&self) -> &[u8; 32] {
+        &self.body_digest
+    }
+}
+
+/// Every one-time key in canonical form (ADR 0001 section 2.9).
+fn check_key_forms(one_time_prekeys: &[OneTimePrekey]) -> Result<(), DirectoryError> {
+    for prekey in one_time_prekeys {
+        curve_public_key(&prekey.public_key).map_err(|_| DirectoryError::InvalidKey)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

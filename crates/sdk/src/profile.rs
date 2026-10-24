@@ -62,6 +62,7 @@ use pigeon_store::{
     prekey_ids::UsedPrekeyIds,
 };
 
+pub use self::first_message::{ProfileInbox, ReceiveError};
 use self::{claims::PrekeyIdClaims, held_prekeys::mark_held_ids_used};
 
 /// Why a profile could not be opened or created. No variant carries the
@@ -358,6 +359,7 @@ impl MonotonicClock for ProcessClock {
 }
 
 mod claims;
+mod first_message;
 mod held_prekeys;
 mod stored_contacts;
 #[cfg(test)]

@@ -17,7 +17,7 @@ use super::Profile;
 
 /// The id of this device. A profile holds the first device of an account; the
 /// other devices come with linking (spec section 3.2).
-fn device_id() -> Result<DeviceId, StoreError> {
+pub(super) fn device_id() -> Result<DeviceId, StoreError> {
     Ok(DeviceId::new(FIRST_DEVICE_ID)?)
 }
 

@@ -11,8 +11,10 @@
 //! not start with a libsignal key type byte, because the identity key also
 //! signs serialized prekeys (ADR 0001 §2.3 [A5]).
 //!
-//! [`DEVICE_AUTH_SIGNING_DOMAINS`] and [`IDENTITY_KEY_SIGNING_DOMAINS`] are the
-//! single places a domain is registered. A new domain cannot bypass them:
+//! [`DEVICE_AUTH_SIGNING_DOMAINS`], [`IDENTITY_KEY_SIGNING_DOMAINS`],
+//! [`NODE_KEY_SIGNING_DOMAINS`], [`MAILBOX_KEY_SIGNING_DOMAINS`] and
+//! [`MAILBOX_WRITE_KEY_SIGNING_DOMAINS`] are the single places a domain is
+//! registered. A new domain cannot bypass them:
 //! `every_pigeon_literal_in_the_workspace_is_registered` scans every `.rs` file
 //! under `crates/` and `apps/` for string literals that start with `pigeon.`
 //! and fails on any that is in no list, and `the_adr_registry_matches_the_code`
@@ -52,14 +54,30 @@ use crate::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_D
 /// batch of one-time prekeys (ADR 0014 §2.6), defined in `crate::directory`
 /// (PS-310). [A20] The last is the CB1 session binding (ADR 0011 §2.6,
 /// PS-488), written out until its implementing card defines it in
-/// `pigeon-proto`.
+/// `pigeon-proto`. [A21] The first two are retired (ADR 0021 §2.10): they stay
+/// registered because old signatures exist and the code still uses them until
+/// PS-498 and PS-501, and are never signed again after that. The last is the
+/// intro-queue read proof (ADR 0021 §2.7, PS-494), not yet in code.
 const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     GET_PROOF_DOMAIN,
     REGISTER_PROOF_DOMAIN,
     DEVICE_BUNDLE_DOMAIN,
     PREKEY_BATCH_DOMAIN,
     b"pigeon.session-binding.v1",
+    b"pigeon.intro-read.v1",
 ];
+
+/// [A21] Every domain prefix signed with a mailbox key `MK` (a per-mailbox
+/// libsignal key pair, never the device auth key; ADR 0021 §2.1): the
+/// registration record (§2.3) and the read proof (§2.4). Written out until
+/// PS-493 and PS-494 define them in `pigeon-proto`.
+const MAILBOX_KEY_SIGNING_DOMAINS: &[&[u8]] =
+    &[b"pigeon.mailbox-keys.v1", b"pigeon.mailbox-read.v1"];
+
+/// [A21] Every domain prefix signed with a mailbox write key `WK` (ADR 0021
+/// §2.1): the write proof of `Put` (§2.5). Written out until PS-494 defines it
+/// in `pigeon-proto`.
+const MAILBOX_WRITE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[b"pigeon.mailbox-put.v1"];
 
 /// Every domain prefix signed with the account identity key (ADR 0001 §2.3
 /// [A5]). The identity key is a different key from every device auth key
@@ -163,7 +181,13 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.database-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.database-key-nonce.v1", Kind::HkdfInfo),
     (b"pigeon.random.device-auth-key.v1", Kind::HkdfInfo),
+    // [A21] Withdrawn by ADR 0021 §2.9 (the id is derived, not drawn): stays
+    // registered so no other card takes the name; never defined in code.
     (b"pigeon.random.mailbox-id.v1", Kind::HkdfInfo),
+    // [A21] ADR 0021 §2.9 (ADR 0013 rows 26 and 27): the hedged mailbox key
+    // and write key.
+    (b"pigeon.random.mailbox-key.v1", Kind::HkdfInfo),
+    (b"pigeon.random.mailbox-write-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.node-hedge-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.os-keychain-value.v1", Kind::HkdfInfo),
     (b"pigeon.random.challenge-nonce.v1", Kind::HkdfInfo),
@@ -176,6 +200,9 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // [A19] ADR 0010 section 2.3.3 and 2.3.4 (PS-188): the per-epoch name,
     // seal and nonce keys of the sealed rendezvous record, and its hedged
     // nonce (ADR 0013 row 25).
+    // [A21] ADR 0021 §2.1 and §2.7: the mailbox id and the intro queue key.
+    (b"pigeon.mailbox-id.v1", Kind::HashPrefix),
+    (b"pigeon.intro-queue-key.v1", Kind::HashPrefix),
     (b"pigeon.rendezvous.name-key.v1", Kind::HkdfInfo),
     (b"pigeon.rendezvous.seal-key.v1", Kind::HkdfInfo),
     (b"pigeon.rendezvous.nonce-key.v1", Kind::HkdfInfo),
@@ -218,6 +245,18 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     // [A20] ADR 0011 section 2.6 (PS-488): the CB1 session binding; its
     // implementing card defines it in `pigeon-proto`.
     "pigeon.session-binding.v1",
+    // [A21] ADR 0021 section 2.10 (PS-492): defined by PS-493 (ids, registration
+    // record, hedged keys), PS-494 (read, write and intro-read proofs) and
+    // PS-499 (intro queue key). `pigeon.random.mailbox-id.v1` above is
+    // withdrawn: it stays here for good.
+    "pigeon.mailbox-id.v1",
+    "pigeon.intro-queue-key.v1",
+    "pigeon.mailbox-keys.v1",
+    "pigeon.mailbox-read.v1",
+    "pigeon.mailbox-put.v1",
+    "pigeon.intro-read.v1",
+    "pigeon.random.mailbox-key.v1",
+    "pigeon.random.mailbox-write-key.v1",
 ];
 
 /// The first byte of every serialized libsignal public key the identity key
@@ -257,6 +296,10 @@ enum Kind {
     IdentitySigningDomain,
     /// [A19] Domain signed with a node's per-network libp2p identity key.
     NodeKeySigningDomain,
+    /// [A21] Domain signed with a mailbox key `MK` (ADR 0021 §2.1).
+    MailboxKeySigningDomain,
+    /// [A21] Domain signed with a mailbox write key `WK` (ADR 0021 §2.1).
+    MailboxWriteKeySigningDomain,
     /// [A7] RFC 9380 `hash_to_curve` domain separation tag (ADR 0008 §2.8).
     HashToCurveDst,
     /// [A7] Fixed message a hardware key MACs or signs (ADR 0008 §2.8).
@@ -274,6 +317,8 @@ impl Kind {
             "signing domain (device auth key)" => Some(Self::SigningDomain),
             "signing domain (identity key)" => Some(Self::IdentitySigningDomain),
             "signing domain (node network key)" => Some(Self::NodeKeySigningDomain),
+            "signing domain (mailbox key)" => Some(Self::MailboxKeySigningDomain),
+            "signing domain (mailbox write key)" => Some(Self::MailboxWriteKeySigningDomain),
             "hash-to-curve DST" => Some(Self::HashToCurveDst),
             "hardware input" => Some(Self::HardwareInput),
             "AEAD associated data" => Some(Self::AeadAssociatedData),
@@ -293,23 +338,33 @@ fn registered_strings() -> Vec<(String, Kind)> {
     let node = NODE_KEY_SIGNING_DOMAINS
         .iter()
         .map(|domain| (*domain, Kind::NodeKeySigningDomain));
+    let mailbox = MAILBOX_KEY_SIGNING_DOMAINS
+        .iter()
+        .map(|domain| (*domain, Kind::MailboxKeySigningDomain));
+    let mailbox_write = MAILBOX_WRITE_KEY_SIGNING_DOMAINS
+        .iter()
+        .map(|domain| (*domain, Kind::MailboxWriteKeySigningDomain));
     OTHER_PIGEON_STRINGS
         .iter()
         .copied()
         .chain(device_auth)
         .chain(identity)
         .chain(node)
+        .chain(mailbox)
+        .chain(mailbox_write)
         .map(|(bytes, kind)| (String::from_utf8_lossy(bytes).into_owned(), kind))
         .collect()
 }
 
 /// The signing domains of every key, device auth first, then identity, then
-/// node network key ([A19]).
+/// node network key ([A19]), then mailbox key and mailbox write key ([A21]).
 fn all_signing_domains() -> Vec<&'static [u8]> {
     DEVICE_AUTH_SIGNING_DOMAINS
         .iter()
         .chain(IDENTITY_KEY_SIGNING_DOMAINS)
         .chain(NODE_KEY_SIGNING_DOMAINS)
+        .chain(MAILBOX_KEY_SIGNING_DOMAINS)
+        .chain(MAILBOX_WRITE_KEY_SIGNING_DOMAINS)
         .copied()
         .collect()
 }
@@ -423,6 +478,8 @@ fn follows_the_form_of_its_kind(string: &[u8], kind: Kind) -> bool {
         Kind::SigningDomain
         | Kind::IdentitySigningDomain
         | Kind::NodeKeySigningDomain
+        | Kind::MailboxKeySigningDomain
+        | Kind::MailboxWriteKeySigningDomain
         | Kind::HashPrefix => follows_the_label_form(string),
         Kind::HkdfInfo | Kind::HashToCurveDst | Kind::HardwareInput | Kind::AeadAssociatedData => {
             follows_the_segmented_label_form(string)
@@ -757,7 +814,62 @@ mod tests {
     }
 
     #[test]
+    fn the_device_auth_list_registers_the_intro_read_domain() {
+        // [A21] ADR 0021 §2.7: the intro-queue read proof is signed by the
+        // device auth key, not by a mailbox key.
+        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&b"pigeon.intro-read.v1".as_slice()));
+        assert!(DESIGNED_NOT_YET_IN_CODE.contains(&"pigeon.intro-read.v1"));
+    }
+
+    #[test]
+    fn the_mailbox_key_lists_register_their_domains() {
+        // [A21] ADR 0021 §2.10: two domains for `MK`, one for `WK`; each key
+        // signs only its own list.
+        assert_eq!(
+            MAILBOX_KEY_SIGNING_DOMAINS,
+            [
+                b"pigeon.mailbox-keys.v1".as_slice(),
+                b"pigeon.mailbox-read.v1"
+            ]
+        );
+        assert_eq!(
+            MAILBOX_WRITE_KEY_SIGNING_DOMAINS,
+            [b"pigeon.mailbox-put.v1".as_slice()]
+        );
+        for domain in MAILBOX_KEY_SIGNING_DOMAINS
+            .iter()
+            .chain(MAILBOX_WRITE_KEY_SIGNING_DOMAINS)
+        {
+            let domain = String::from_utf8_lossy(domain);
+            assert!(
+                DESIGNED_NOT_YET_IN_CODE.contains(&domain.as_ref()),
+                "`{domain}` is designed, not yet in code"
+            );
+        }
+    }
+
+    #[test]
+    fn the_mailbox_hash_prefixes_and_hedged_infos_are_registered_with_their_kinds() {
+        // [A21] ADR 0021 §2.9 and §2.10.
+        let registered = registered_strings();
+        for (string, kind) in [
+            ("pigeon.mailbox-id.v1", Kind::HashPrefix),
+            ("pigeon.intro-queue-key.v1", Kind::HashPrefix),
+            ("pigeon.random.mailbox-key.v1", Kind::HkdfInfo),
+            ("pigeon.random.mailbox-write-key.v1", Kind::HkdfInfo),
+            // Withdrawn, but registered for good so no card takes the name.
+            ("pigeon.random.mailbox-id.v1", Kind::HkdfInfo),
+        ] {
+            assert!(
+                registered.contains(&(string.to_owned(), kind)),
+                "`{string}`"
+            );
+        }
+    }
+
+    #[test]
     fn the_list_registers_the_get_and_register_proof_domains() {
+        // [A21] Retired by ADR 0021 §2.10, but still registered and in code.
         assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&b"pigeon.mailbox-get.v1".as_slice()));
         assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&b"pigeon.mailbox-register.v1".as_slice()));
     }

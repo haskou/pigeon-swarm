@@ -170,7 +170,9 @@ each record to its domain. **[A7]** It also lists the local-protection strings (
 (kind "hash-to-curve DST") and the fixed messages a TPM key MACs or signs (kind "hardware input"). **[A19]** It also
 lists the strings of the sealed rendezvous record of a private network (ADR 0010 §2.3): three HKDF infos under the
 network key, the hedged nonce domain, and the envelope domain signed with a node's per-network libp2p key (kind
-"signing domain (node network key)", rules below). Strings of
+"signing domain (node network key)", rules below). **[A21]** It also lists the strings of the mailbox write permission
+(ADR 0021 §2.10): two hash prefixes, two HKDF infos, one signing domain of the device auth key and, in two new kinds, the
+domains signed with the mailbox key and with the mailbox write key (rules below); two older domains are marked retired. Strings of
 these kinds and HKDF infos may have more than one dot-separated segment before the version,
 `pigeon.<segment>(.<segment>)*.v<N>` (ADR 0002 §2.6 already writes `pigeon.<purpose>[.<mode>].v<N>`); a signing
 domain of either key and a hash prefix keep the one-purpose form `pigeon.<purpose>.v<N>` (both are prefixes of
@@ -185,11 +187,17 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.history.object-key.v1` | 28 | HKDF info | HKDF-Expand of `HistoryKey` (PRK), `info = label \|\| 0x00 \|\| header (35)` | `crates/crypto/src/history/keys.rs`, `OBJECT_KEY_LABEL` (PS-387) | **[A16]** Per-object key of an encrypted history object (ADR 0019 §2.3) |
 | `pigeon.account-id.v1` | 20 | hash prefix | SHA-256 of the identity public key | `crates/crypto/src/account.rs`, `ACCOUNT_ID_PREFIX` | `AccountId` (2.9) |
 | `pigeon.device-address.v1` | 24 | hash prefix | SHA-256 of a device authentication public key (33 bytes, canonical) | `crates/crypto/src/address.rs`, `DEVICE_ADDRESS_PREFIX` | **[A13]** Device part of a libsignal address name, `hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" \|\| device_auth_public_key))`, so a reused device id is a new address (ADR 0011 §2.6, decision S2) |
-| `pigeon.mailbox-get.v1` | 21 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/challenge.rs`, `GET_PROOF_DOMAIN` | `Get` proof: `"pigeon.mailbox-get.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| mailbox_id (32) \|\| nonce (32)` (spec §4.5, card PS-082) |
-| `pigeon.mailbox-register.v1` | 26 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/challenge.rs`, `REGISTER_PROOF_DOMAIN` | `Register` proof of possession: `"pigeon.mailbox-register.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| mailbox_id (32) \|\| public_key (33) \|\| nonce (32)` (spec §4.5, card PS-123) |
+| `pigeon.mailbox-get.v1` | 21 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/challenge.rs`, `GET_PROOF_DOMAIN` | `Get` proof: `"pigeon.mailbox-get.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| mailbox_id (32) \|\| nonce (32)` (spec §4.5, card PS-082) **[A21] Retired** (ADR 0021 §2.10): stays registered, because old signatures exist, and is still signed by `/pigeon/mailbox/0` until the node card PS-498 removes that protocol and the sdk card PS-501 moves to the mailbox key; never signed again after they land |
+| `pigeon.mailbox-register.v1` | 26 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/challenge.rs`, `REGISTER_PROOF_DOMAIN` | `Register` proof of possession: `"pigeon.mailbox-register.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| mailbox_id (32) \|\| public_key (33) \|\| nonce (32)` (spec §4.5, card PS-123) **[A21] Retired** (ADR 0021 §2.10): stays registered, because old signatures exist, and is still signed by `/pigeon/mailbox/0` until the node card PS-498 removes that protocol and the sdk card PS-501 moves to the mailbox key; never signed again after they land |
 | `pigeon.device-bundle.v1` | 23 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/directory.rs`, `DEVICE_BUNDLE_DOMAIN` | **[A14]** Static part of a device bundle: `"pigeon.device-bundle.v1" \|\| account_id (32) \|\| u8 device_id \|\| u64 version (BE) \|\| u32 registration_id (BE) \|\| identity_public_key (33) \|\| device_auth_public_key (33) \|\| u32 signed_prekey_id (BE) \|\| signed_prekey (33) \|\| signed_prekey_signature (64) \|\| u32 kyber_prekey_id (BE) \|\| kyber_prekey (1569) \|\| kyber_prekey_signature (64)` (ADR 0014 §2.6) |
 | `pigeon.prekey-batch.v1` | 22 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/directory.rs`, `PREKEY_BATCH_DOMAIN` | **[A14]** Batch of one-time prekeys, bound to one node: `"pigeon.prekey-batch.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| account_id (32) \|\| u8 device_id \|\| u64 sequence (BE) \|\| u8 count \|\| count x (u32 id (BE) \|\| public_key (33))` (ADR 0014 §2.6) |
 | `pigeon.session-binding.v1` | 25 | signing domain (device auth key) | `XEdDSA` signature by the device auth key of the initiator of a session | not yet in code (CB1 implementing card, `pigeon-proto`) | **[A20]** CB1 session binding: `"pigeon.session-binding.v1" \|\| initiator account_id (32) \|\| u8 initiator device_id \|\| initiator device_auth_public_key (33) \|\| responder account_id (32) \|\| u8 responder device_id \|\| responder device_auth_public_key (33) \|\| base_key (33)`, 190 bytes; the verifier rebuilds it and never parses it (ADR 0011 §2.6, CB1) |
+| `pigeon.mailbox-id.v1` | 20 | hash prefix | SHA-256 of a mailbox public key (33 bytes, canonical) | not yet in code (PS-493, `pigeon-proto`) | **[A21]** Mailbox id, 32 bytes: `SHA-256("pigeon.mailbox-id.v1" \|\| MK_public (33))`, computed only from a validated canonical key (ADR 0021 §2.1) |
+| `pigeon.intro-queue-key.v1` | 25 | hash prefix | SHA-256 of an `AccountId` and a device id | not yet in code (PS-499, `pigeon-proto`) | **[A21]** Intro queue key and challenge subject: `SHA-256("pigeon.intro-queue-key.v1" \|\| account_id (32) \|\| u8 device_id)`; also the temporary identity of linking (ADR 0021 §2.7) |
+| `pigeon.mailbox-keys.v1` | 22 | signing domain (mailbox key) | `XEdDSA` signature by the mailbox key `MK` | not yet in code (PS-493, `pigeon-proto`) | **[A21]** Registration record: binds a mailbox id to its read key and its current write key, signed by `MK` (ADR 0021 §2.3) |
+| `pigeon.mailbox-read.v1` | 22 | signing domain (mailbox key) | `XEdDSA` signature by the mailbox key `MK` | not yet in code (PS-494, `pigeon-proto`) | **[A21]** Read proof of `Get` over a read challenge (ADR 0021 §2.4) |
+| `pigeon.mailbox-put.v1` | 21 | signing domain (mailbox write key) | `XEdDSA` signature by the mailbox write key `WK` | not yet in code (PS-494, `pigeon-proto`) | **[A21]** Write proof of `Put` (ADR 0021 §2.5) |
+| `pigeon.intro-read.v1` | 20 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | not yet in code (PS-494, `pigeon-proto`) | **[A21]** Intro-queue read proof (ADR 0021 §2.7), by the active device key or, for linking, the temporary bundle's device key |
 | `pigeon.handle-entry.v1` | 22 | signing domain (identity key) | `XEdDSA` signature by the account identity key | not yet in code (PS-157, `pigeon-proto`) | `HandleEntry`: `"pigeon.handle-entry.v1" \|\| u8 kind \|\| u8 len(name) \|\| name \|\| account_id (32) \|\| identity_public_key (33) \|\| u8 len(network_id) \|\| network_id \|\| u64 version (BE) \|\| u64 published_at (BE)` (spec §3.6.4) |
 | `pigeon.handle-index-key.v1` | 26 | hash prefix | SHA-256 of a full handle | not yet in code (PS-157) | Full-handle index key: `SHA-256("pigeon.handle-index-key.v1" \|\| u8 len(name) \|\| name \|\| first 10 bytes of account_id)` (spec §3.6.4) |
 | `pigeon.handle-name-key.v1` | 25 | hash prefix | SHA-256 of a bare name | not yet in code (PS-157) | Name-only index key: `SHA-256("pigeon.handle-name-key.v1" \|\| u8 len(name) \|\| name)` (spec §3.6.4) |
@@ -224,7 +232,9 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.random.database-key.v1` | 29 | HKDF info | Hedged derivation, IKM = `HK` | `crates/crypto/src/random.rs`, `DATABASE_KEY_DOMAIN` | **[A10]** `SQLCipher` database key (ADR 0013 row 7) |
 | `pigeon.random.database-key-nonce.v1` | 35 | HKDF info | Hedged derivation, IKM = `HK` ‖ database key | `crates/crypto/src/random.rs`, `DATABASE_KEY_NONCE_DOMAIN` | **[A10]** AES-GCM nonce of the wrapped database key (ADR 0013 row 8) |
 | `pigeon.random.device-auth-key.v1` | 32 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-238, ADR 0013) | **[A10]** Device auth key (ADR 0013 row 9) |
-| `pigeon.random.mailbox-id.v1` | 27 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-239, ADR 0013) | **[A10]** Mailbox id (ADR 0013 row 10) |
+| `pigeon.random.mailbox-id.v1` | 27 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-239, ADR 0013; withdrawn by [A21], never defined) | **[A10]** Mailbox id (ADR 0013 row 10). **[A21] Withdrawn** (ADR 0021 §2.9): the id is no longer drawn, it is derived from `MK_public`; the string stays registered so no other card takes it |
+| `pigeon.random.mailbox-key.v1` | 28 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` | not yet in code (PS-493, ADR 0013) | **[A21]** Hedged mailbox key `MK` (ADR 0013 row 26; ADR 0021 §2.9); context = u64 BE process start time (ms) ‖ u64 BE process counter |
+| `pigeon.random.mailbox-write-key.v1` | 34 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` | not yet in code (PS-493, ADR 0013) | **[A21]** Hedged write key `WK` (ADR 0013 row 27; ADR 0021 §2.9); context as row 26 |
 | `pigeon.random.node-hedge-key.v1` | 31 | HKDF info | HKDF of the node's persistent secret, no salt | not yet in code (PS-240, ADR 0013, after PS-103) | **[A10]** Node hedge key `NHK` (ADR 0013 row 11) |
 | `pigeon.random.os-keychain-value.v1` | 34 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-211, ADR 0013) | **[A10]** T1 `os-keychain` factor value (ADR 0013 row 20; ADR 0008 §2.8 row `0x10`) |
 | `pigeon.random.challenge-nonce.v1` | 32 | HKDF info | Hedged derivation, IKM = `NHK` | not yet in code (PS-240, ADR 0013, after PS-103) | **[A10]** Read and register challenge nonce (ADR 0013 row 12) |
@@ -307,6 +317,20 @@ signed bytes start with the varint length of their domain and the domain (`libp2
 (`no_node_key_domain_is_prefix_related_to_a_libp2p_signing_context`, planted-bug control
 `a_domain_prefix_related_to_a_libp2p_context_is_reported`); every `pigeon.` domain starts with `p` (`0x70`), which
 would be the length byte of a 112-byte envelope domain, and libp2p defines none.
+
+**[A21] Rules for signing domains of the mailbox key and of the mailbox write key** (ADR 0021 §2.1, §2.10): a mailbox
+key `MK` and a write key `WK` are libsignal key pairs (`XEdDSA`), never the device auth key, the identity key or any key
+derived from them or from the seed. Each has its own list in `crates/proto/src/signing_domains.rs`, with the rules of the
+device auth key: `MAILBOX_KEY_SIGNING_DOMAINS` (`pigeon.mailbox-keys.v1`, `pigeon.mailbox-read.v1`) and
+`MAILBOX_WRITE_KEY_SIGNING_DOMAINS` (`pigeon.mailbox-put.v1`). Each key signs only the domains of its own list; every
+domain is prefix-free against every domain of every other list (`no_identity_key_domain_is_prefix_related_to_a_device_auth_domain`
+covers all lists), never `.v10`, defined in `pigeon-proto` once coded, and starts with `p` (`0x70`), never a libsignal key
+type byte. The intro-read proof stays in `DEVICE_AUTH_SIGNING_DOMAINS`. **Retired domains.** The registry has no separate
+marker: a retired string stays in its table row and its list (rule above) and its "Use" cell says **Retired**, with the
+cards after which it is never signed again. `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` are retired by
+[A21]; they stay in `crates/proto/src/challenge.rs` (`GET_PROOF_DOMAIN`, `REGISTER_PROOF_DOMAIN`) until PS-498 and PS-501
+remove their last use, and the scan keeps requiring them there. `pigeon.random.mailbox-id.v1` is withdrawn: it was never
+defined in code and stays in `DESIGNED_NOT_YET_IN_CODE` so that no other card takes the name.
 
 Why these choices:
 
@@ -1352,3 +1376,18 @@ the function that builds the signed message.
 | Point | Resolution | Where |
 |---|---|---|
 | The bound reply session CB1 ships in v1 (user decision 2026-10-24, PS-477 Q3): the initiator of a session signs, with its device auth key, a statement that binds its device to the session's PQXDH base key and to the responder's device | One row of kind "signing domain (device auth key)": `pigeon.session-binding.v1` (25 bytes), message `domain \|\| initiator account_id (32) \|\| u8 device_id \|\| device_auth_public_key (33) \|\| responder account_id (32) \|\| u8 device_id \|\| device_auth_public_key (33) \|\| base_key (33)`, all fixed lengths; in `DEVICE_AUTH_SIGNING_DOMAINS`, prefix-free against every domain of every key (`no_identity_key_domain_is_prefix_related_to_a_device_auth_domain`, `no_two_signing_domains_are_prefix_related`, `no_signing_domain_is_prefix_related_to_a_libsignal_signing_context`); pinned by `the_device_auth_list_registers_the_session_binding_domain`. No new randomness: the signature randomness is ADR 0013 row 15 | 2.3 [A4]; ADR 0011 §2.6 (CB1) |
+
+### 2026-10-24 — A21 (card PS-492, TD-PS492 of technical-director)
+
+Changes are marked `[A21]` in the text (2.3 [A4]: the intro sentence, eight rows, two retired marks, one rules paragraph).
+No existing label, vector or format changes. The eight new rows are designed, not yet in code
+(`DESIGNED_NOT_YET_IN_CODE`); the implementing cards named in the "Defined in" cells define them. Source of every string: ADR 0021 §2.9 and §2.10.
+
+| Point | Resolution | Where |
+|---|---|---|
+| The mailbox key `MK` and the write key `WK` are two new key kinds (ADR 0021 §2.1) | Two new kinds, "signing domain (mailbox key)" and "signing domain (mailbox write key)", with the lists `MAILBOX_KEY_SIGNING_DOMAINS` and `MAILBOX_WRITE_KEY_SIGNING_DOMAINS`; both join the prefix-free check across every key and the cross-protocol checks (`all_signing_domains`) | 2.3 [A4], [A21]; ADR 0021 §2.10 |
+| Four signing domains: `pigeon.mailbox-keys.v1` (22) and `pigeon.mailbox-read.v1` (22) by `MK`, `pigeon.mailbox-put.v1` (21) by `WK`, `pigeon.intro-read.v1` (20) by the device auth key | Four rows; the last in `DEVICE_AUTH_SIGNING_DOMAINS`; pinned by `the_mailbox_key_lists_register_their_domains` and `the_device_auth_list_registers_the_intro_read_domain` | 2.3 [A4]; ADR 0021 §2.3 to §2.5, §2.7 |
+| Two hash prefixes: `pigeon.mailbox-id.v1` (20), `pigeon.intro-queue-key.v1` (25) | Two rows of kind "hash prefix", one-purpose form | 2.3 [A4]; ADR 0021 §2.1, §2.7 |
+| Hedged randomness for `MK` and `WK` (ADR 0021 §2.9) | Two rows of kind "HKDF info": `pigeon.random.mailbox-key.v1` (28), `pigeon.random.mailbox-write-key.v1` (34); inventory rows 26 and 27 of ADR 0013 | 2.3 [A4]; ADR 0013 rows 26, 27 |
+| The device authentication key stops signing mailbox proofs (ADR 0021 §2.1) | `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` are retired: they stay registered and in code until PS-498 and PS-501 remove the last use. The registry marks a retired string in the "Use" cell (no new kind, no new list) | 2.3 [A4], [A21] |
+| The mailbox id is derived, not drawn (ADR 0021 §2.9) | `pigeon.random.mailbox-id.v1` (27) is withdrawn: it stays registered and designed-not-in-code so no other card takes it; ADR 0013 row 10 is withdrawn | 2.3 [A4]; ADR 0013 row 10 |

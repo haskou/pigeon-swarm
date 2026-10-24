@@ -172,7 +172,7 @@ designs it.
 | 7 | `SQLCipher` database key | 32 | `crypto/src/local_protection/database_key.rs` `create_database_key` | `OsRng.try_fill_bytes` | Hedged | `HK` / — | `pigeon.random.database-key.v1` | format version (1 byte) | PS-235 |
 | 8 | AES-GCM nonce of the wrapped database key | 12 | `database_key.rs` | `OsRng` (`engine::random`) | Hedged, bound to plaintext and AAD | `HK` / database key (32) | `pigeon.random.database-key-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.store.sqlcipher.v1` ‖ version) | PS-235 |
 | 9 | Device auth key (spec §3.2) | 32 | `crypto/src/device_auth.rs` `DeviceAuthKey::generate` | `OsRng.try_fill_bytes` | Hedged when a profile is unlocked; OS only otherwise | `HK` / — | `pigeon.random.device-auth-key.v1` | empty | PS-238 |
-| 10 | Mailbox id (spec §4.5) | 32 | `sdk/src/messenger.rs` `new_mailbox_id` | `SysRng` | Hedged through `pigeon-crypto` when a profile is unlocked; OS only otherwise | `HK` / — | `pigeon.random.mailbox-id.v1` | u64 BE process start time (ms since epoch, read through the `pigeon_platform::clock` port: `SystemTime::now` panics on wasm32) ‖ u64 BE process counter | PS-239 |
+| 10 | ~~Mailbox id (spec §4.5)~~ **Withdrawn** (ADR 0021 §2.9, ADR 0001 [A21]): the id is no longer drawn, it is `SHA-256("pigeon.mailbox-id.v1" ‖ MK_public)` | 32 | `sdk/src/messenger.rs` `new_mailbox_id` (to be removed by the mailbox cards) | `SysRng` | None after the change: derived from the mailbox key (row 26) | — | `pigeon.random.mailbox-id.v1` stays registered, never defined | — | PS-239 withdrawn |
 | 11 | Node hedge key `NHK` | 32 | new | — | Derived from the node's persistent secret (PS-103), not drawn | node secret | `pigeon.random.node-hedge-key.v1` | — (plain HKDF, no `R`) | PS-240 |
 | 12 | Read and register challenge nonce (spec §4.5) | 32 | `node/src/nonce_source.rs` | `SysRng` | OS only until PS-103; then hedged | `NHK` / — | `pigeon.random.challenge-nonce.v1` | u64 BE process start time (ms) ‖ u64 BE process counter | PS-240 |
 | 13 | libsignal registration id, prekey ids | u32 ranges | `crypto/src/session.rs`, `prekeys.rs` | `OsRng`, `random_range` | OS; public identifiers (sent in bundles), uniqueness only | — | — | — | PS-235 (abort) |
@@ -188,9 +188,16 @@ designs it.
 | 23 | AES-GCM nonce of the wrapped device auth key (PS-117) | 12 | `crypto/src/local_protection/device_key_wrap.rs` `DeviceAuthKey::wrap` | `random::fill` (the aborting draw path, section 3.6) | OS only until PS-238; then hedged, bound to plaintext and AAD | `HK` / device auth key (32) | `pigeon.random.device-auth-key-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.store.device-auth-key.v1` ‖ version ‖ u32 BE registration_id) | PS-238 |
 | 24 | AES-GCM nonce of the sealed private prekeys (PS-420) | 12 | `crypto/src/local_protection/prekey_wrap.rs` `PrivatePrekeys::seal` | `random::fill` (the aborting draw path, section 3.6) | OS only until PS-238; then hedged, bound to plaintext and AAD | `HK` / the plaintext of the private prekeys (at most 11 856 bytes) | `pigeon.random.private-prekeys-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.store.private-prekeys.v1` ‖ version ‖ u32 BE registration_id ‖ u8 device_id) | PS-238 |
 | 25 | AES-GCM nonce of a sealed rendezvous record of a private network (ADR 0010 §2.3.4, PS-188) | 12 | not in code | — | Hedged from the first version, bound to plaintext and AAD; `R` from the aborting draw path. `S` is the per-epoch **nonce key**, derived from the network key and shared by every member: it is not a device secret, so it gives G2 (no nonce reuse with different inputs, even across members with the same broken generator) and not G1, which a nonce does not need | nonce key of the epoch (32) / the padded plaintext (4 096, fixed) | `pigeon.random.rendezvous-nonce.v1` | u16 BE len(AAD) ‖ AAD (41 bytes: blob version ‖ name public key (32) ‖ u64 BE seq) | PS-030 |
+| 26 | Mailbox key `MK` (ADR 0021 §2.1, §2.9; a libsignal `KeyPair`, one per mailbox) | 32 | not in code | — | Hedged when a profile is unlocked; OS only otherwise (as row 9) | `HK` / — | `pigeon.random.mailbox-key.v1` | u64 BE process start time (ms, read through the `pigeon_platform::clock` port) ‖ u64 BE process counter (a value made many times, section 3.2) | PS-493 |
+| 27 | Mailbox write key `WK` (ADR 0021 §2.1, §2.9; a libsignal `KeyPair`, one per mailbox and registration version) | 32 | not in code | — | Hedged when a profile is unlocked; OS only otherwise (as row 9) | `HK` / — | `pigeon.random.mailbox-write-key.v1` | the same as row 26 | PS-493 |
 
 Rows 5 and 6 cover both wrap modes (password modes and the no-password mode); the mode byte in `context` and the AAD
 keeps their outputs independent.
+
+Rows 26 and 27 (added by PS-492 from ADR 0021 §2.9; domains registered by ADR 0001 [A21]) are the keys of a mailbox: the
+mailbox key and the write key, both drawn on the device. Row 10 is withdrawn: the mailbox id is derived from the mailbox
+key, so nothing is drawn for it. The intro ticket of ADR 0021 §2.7 uses row 12 (the challenge nonce) unchanged; the
+`Put` timestamp and `confirm_ts` come from the clock port and are not drawn.
 
 Row 25 (added by PS-188, ADR 0010 §2.3.4; domain registered by ADR 0001 [A19]) is the first row whose `S` is a
 **shared** secret. That is enough for what a nonce needs: under a constant `R` the nonce is a function of (nonce key,
@@ -290,7 +297,7 @@ is used.
   error detail) with `std::io::Write::write_all` on `std::io::stderr()`, ignoring the result, and calls
   `std::process::abort()`. Not `eprintln!`: it panics when standard error cannot be written, and under
   `panic = "unwind"` that panic would leave the failure path before the abort. Every draw in the crate (libsignal
-  arguments, the hedged derivation's `R`, rows 1 to 15 and 20) goes through it. `LocalProtectionError::Random` and the "random source failed" path of
+  arguments, the hedged derivation's `R`, rows 1 to 15, 20, 26 and 27) goes through it. `LocalProtectionError::Random` and the "random source failed" path of
   `DeviceAuthKey::generate` then can no longer happen; PS-235 removes them or documents them as unreachable, and
   updates `public_items.txt`.
 - **Web (wasm32).** On `wasm32-unknown-unknown`, `std::process::abort()` is an `unreachable` trap: the call that
@@ -305,7 +312,7 @@ is used.
     that Worker (`error` event, a `WebAssembly.RuntimeError`) as fatal: it calls `worker.terminate()`, which drops
     the Worker's memory, and shows a fixed error with no detail; it never restarts crypto work in the same Worker
     (ADR 0005 gate G6, which already puts all cryptography in a dedicated Worker).
-- **Outside `pigeon-crypto`** (rows 10 and 12 until PS-239 and PS-240 move them onto the `pigeon-crypto` API). The `SysRng`
+- **Outside `pigeon-crypto`** (rows 10 and 12 until PS-239 and PS-240 move them onto the `pigeon-crypto` API; row 10 is withdrawn by ADR 0021 §2.9, so its `SysRng` call ends with the removal of `new_mailbox_id`, not with a move). The `SysRng`
   error is mapped to a typed error that carries no bytes (`NonceSourceError`, `SdkError::RandomSource`), the buffer is
   discarded, no fallback generator is tried, and the error is **fatal for the process**: the node logs the fixed
   message and exits with a non-zero status (its supervisor restarts it and the health check runs again); the SDK
@@ -343,7 +350,8 @@ is used.
    (plaintext, AAD) and distinct wrap salts for distinct preambles.
 3. The health check has a test with a planted all-zero generator and a planted constant generator, both refused.
 4. Outside `pigeon-crypto`, non-test code draws a security-role value only through `SysRng` at the sites rows 10
-   and 12 list, until PS-239 and PS-240 move them; never `ThreadRng`, `rand::rng()`, `rand::random()` or a seedable
+   and 12 list, until PS-240 moves row 12 and the removal of `new_mailbox_id` (PS-498/PS-501) ends the row 10 site
+   (row 10 is withdrawn by ADR 0021 §2.9: that site ends, it is not moved); never `ThreadRng`, `rand::rng()`, `rand::random()` or a seedable
    generator (PS-236).
 5. The hedge keys are secret types under the handbook rules; no hedge key, `R` or derived secret value reaches a
    log, the environment or the disk.
@@ -536,13 +544,14 @@ Follow-ups (carded by the producer on 2026-10-23):
 
 - **F1 = PS-238** Hedge the device auth key with `HK` (row 9), the nonce of its wrap (row 23) and the nonce of the sealed private prekeys (row 24) — crypto-engineer, 1 point.
 - **F2 = PS-239** Draw mailbox ids through the `pigeon-crypto` hedged API (row 10) — sdk-engineer, 1 point.
+  **Withdrawn (PS-492, ADR 0021 §2.9):** the mailbox id is derived, not drawn; the hedged keys are rows 26 and 27 (PS-493).
 - **F3 = PS-240** Node hedge key from the persistent node secret, hedged challenge nonces, fatal exit on generator failure
   (rows 11, 12) — node-engineer, 2 points, after PS-103 (which must provide a persistent node secret of ≥ 256 bits).
 - **F4 = PS-241** Pigeon `OpenMlsProvider` with the `pigeon-crypto` generator (section 3.5 requirements a to d) — the MLS
   provider card of phase 3 (crypto-engineer).
 - **F5 — decided, no card.** Whether libsignal receives a hedged generator (row 14): **no, not in v1** (user decision
   2026-10-23); libsignal key generation keeps the plain OS generator through the aborting draw path of 3.6; revisit later.
-- **F6 = PS-242** Extend the guard to refuse `OsRng`/`SysRng` outside the draw path of 3.6 and the sites of rows 10 and 12 —
+- **F6 = PS-242** Extend the guard to refuse `OsRng`/`SysRng` outside the draw path of 3.6 and the sites of rows 10 and 12 (the row 10 site ends with the removal of `new_mailbox_id`, PS-498/PS-501, not with a move) —
   technical-director, 1 point (after PS-236).
 
 ## 8. References

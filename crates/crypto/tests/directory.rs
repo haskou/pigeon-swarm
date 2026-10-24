@@ -159,7 +159,7 @@ fn node_accepts(bob: &Account, published: &Published) -> Vec<OneTimePrekey> {
 fn session_round_trip(
     alice: &Account,
     bob: &Account,
-    published: Published,
+    published: &Published,
     bundle: &VerifiedDeviceBundle,
     one_time: Option<&OneTimePrekey>,
 ) {
@@ -175,7 +175,7 @@ fn session_round_trip(
     .expect("initiate");
     let mut bob_session = Session::accept_from_device(
         &bob.identity,
-        published.private,
+        &published.private,
         &alice.as_contact(),
         clock(),
     )
@@ -212,7 +212,7 @@ fn a_session_starts_from_a_verified_bundle_with_a_one_time_prekey() {
             .expect("assembled")
             .has_one_time_prekey()
     );
-    session_round_trip(&alice, &bob, published, &bundle, one_time);
+    session_round_trip(&alice, &bob, &published, &bundle, one_time);
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn a_session_starts_from_a_verified_bundle_without_a_one_time_prekey() {
             .expect("assembled")
             .has_one_time_prekey()
     );
-    session_round_trip(&alice, &bob, published, &bundle, None);
+    session_round_trip(&alice, &bob, &published, &bundle, None);
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn the_first_message_uses_the_one_time_prekey_it_names() {
     .expect("initiate");
     let mut bob_session = Session::accept_from_device(
         &bob.identity,
-        published.private,
+        &published.private,
         &alice.as_contact(),
         clock(),
     )

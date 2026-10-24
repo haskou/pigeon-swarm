@@ -297,8 +297,9 @@ impl PublicBundle {
 /// until [`crate::session::Session::accept`] builds the libsignal records from
 /// them. The records libsignal holds from then on are not wiped on drop
 /// (residual risks in ADR 0001 section 3; process hardening is the backstop).
-/// No `Debug`, `Clone` or `Serialize`. Consumed by
-/// [`crate::session::Session::accept`]. The store keeps them only sealed under
+/// No `Debug`, `Clone` or `Serialize`. Borrowed by
+/// [`crate::session::Session::accept`], which leaves the set whole whatever
+/// becomes of the first message. The store keeps them only sealed under
 /// the root key: `PrivatePrekeys::seal` and `PrivatePrekeys::open` in
 /// `crate::local_protection::prekey_wrap` (card PS-420), which hold at most
 /// [`MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys.

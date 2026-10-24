@@ -3,8 +3,17 @@
 //! mailbox.
 //!
 //! One inbox serves one device. The first message from a sender completes the
-//! key agreement with the private prekeys; those are single use, so a second
-//! sender needs a fresh bundle (publishing many prekeys is a later card).
+//! key agreement with the held private prekeys. The inbox only borrows them: a
+//! first message that does not open (garbled, replayed, forged, badly padded)
+//! leaves the set whole, and so does one that opens. A one-time prekey starts
+//! one session, so after a fresh accept the caller removes the spent one
+//! ([`Inbox::remove_spent_one_time_prekey`]) and reseals the set it reads back
+//! with [`Inbox::held_prekeys`] (PS-433).
+//!
+//! Interim limit, until PS-433 lands: the inbox keeps no record of spent
+//! one-time prekeys. Until the caller removes the spent one, a second sender
+//! whose first message names the same one-time id also opens. The inbox does
+//! not enforce single use; the caller's remove-then-reseal step does.
 //!
 //! Two ways to open, side by side until the callers move (PS-438): [`Inbox::open`]
 //! names the sender by account and device id only; [`Inbox::peek_sender`] plus
@@ -49,7 +58,8 @@ type DeviceSessionKey = (AccountId, DeviceId, DeviceAuthPublicKey);
 ///
 /// No `Debug`, `Clone` or `Serialize`: it holds libsignal session state.
 pub struct Inbox {
-    prekeys: Option<PrivatePrekeys>,
+    /// The held set. Never moved out by an open: see the module documentation.
+    prekeys: PrivatePrekeys,
     sessions: HashMap<(AccountId, DeviceId), Session>,
     device_sessions: HashMap<DeviceSessionKey, Session>,
     clock: Arc<dyn Clock>,
@@ -74,7 +84,7 @@ impl Inbox {
             clock.as_ref(),
         )?;
         let inbox = Self {
-            prekeys: Some(prekeys),
+            prekeys,
             sessions: HashMap::new(),
             device_sessions: HashMap::new(),
             clock,
@@ -88,11 +98,28 @@ impl Inbox {
     #[must_use]
     pub fn with_prekeys(prekeys: PrivatePrekeys, clock: Arc<dyn Clock>) -> Self {
         Self {
-            prekeys: Some(prekeys),
+            prekeys,
             sessions: HashMap::new(),
             device_sessions: HashMap::new(),
             clock,
         }
+    }
+
+    /// The prekeys the inbox still holds, for the caller to reseal after a
+    /// first message was opened (PS-433). A borrow of what [`PrivatePrekeys`]
+    /// already is: no key leaves it.
+    #[must_use]
+    pub const fn held_prekeys(&self) -> &PrivatePrekeys {
+        &self.prekeys
+    }
+
+    /// Drops the private half of the one-time prekey `id` from the held set and
+    /// returns whether one was held. Call it only after a first message that
+    /// named `id` opened through a fresh accept (see
+    /// [`Inbox::first_message_prekey_id`]); `false` means the prekey was
+    /// already spent.
+    pub fn remove_spent_one_time_prekey(&mut self, id: u32) -> bool {
+        self.prekeys.remove_one_time_prekey(id)
     }
 
     /// Reads who the blob claims to come from, without decrypting it.
@@ -138,8 +165,8 @@ impl Inbox {
     /// device's key; the first message completes the key agreement with the
     /// private prekeys given to [`Inbox::with_prekeys`].
     ///
-    /// A first message that does not decrypt still uses up the prekeys, as
-    /// with [`Inbox::open`] (card PS-163).
+    /// A first message that does not open leaves the held prekeys as they
+    /// were, whatever the cause (see [`Inbox::open`]).
     ///
     /// # Errors
     /// [`CoreError::SenderMismatch`] when the envelope names another account or
@@ -161,10 +188,9 @@ impl Inbox {
             let padded = session.decrypt(&envelope.ciphertext)?;
             return remove_padding(&padded);
         }
-        let prekeys = self.prekeys.take().ok_or(CoreError::NoPrekeysLeft)?;
         let mut session = Session::accept_from_device(
             &account.identity()?,
-            prekeys,
+            &self.prekeys,
             sender,
             Arc::clone(&self.clock),
         )?;
@@ -178,15 +204,15 @@ impl Inbox {
     /// of its sender (starting one for a first message) and removes the
     /// padding that was applied to the plaintext.
     ///
-    /// A first message that does not decrypt still uses up the one-time
-    /// prekeys: they are moved into the new session, and this function drops
-    /// that session when the decryption fails. Until that changes (card
-    /// PS-163), a garbled first blob costs the inbox its ability to accept
-    /// new senders.
+    /// The held prekeys are borrowed for a first message and never moved: a
+    /// garbled, replayed or forged first blob, or one with bad padding, costs
+    /// the inbox nothing (card PS-163). A successful open leaves the spent
+    /// one-time prekey in the set until the caller removes it.
     ///
     /// # Errors
     /// A [`CoreError`] for malformed padding or envelope, a ciphertext that
-    /// does not authenticate, a replay, or [`CoreError::NoPrekeysLeft`].
+    /// does not authenticate, or a replay (the session of its sender, or a
+    /// one-time prekey no longer held, refuse it).
     pub fn open(
         &mut self,
         account: &Account,
@@ -199,10 +225,9 @@ impl Inbox {
             let padded = session.decrypt(&envelope.ciphertext)?;
             return remove_padding(&padded);
         }
-        let prekeys = self.prekeys.take().ok_or(CoreError::NoPrekeysLeft)?;
         let mut session = Session::accept(
             &account.identity()?,
-            prekeys,
+            &self.prekeys,
             &sender,
             envelope.sender_device,
             Arc::clone(&self.clock),

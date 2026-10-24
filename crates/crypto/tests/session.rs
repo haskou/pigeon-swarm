@@ -62,7 +62,7 @@ fn pair() -> Pair {
     .expect("initiate");
     let bob = Session::accept(
         &bob_identity,
-        private,
+        &private,
         &account_of(&alice_identity),
         device(1),
         clock(),
@@ -451,7 +451,7 @@ fn a_session_starting_message_from_another_identity_than_expected_is_refused() {
     // ...but Bob's envelope says the sender is Alice.
     let mut bob = Session::accept(
         &bob_identity,
-        private,
+        &private,
         &account_of(&alice_identity),
         device(1),
         clock(),
@@ -486,7 +486,7 @@ fn a_one_time_prekey_starts_only_one_session() {
     .expect("ok");
     let mut bob = Session::accept(
         &bob_identity,
-        private,
+        &private,
         &account_of(&alice_identity),
         device(1),
         clock(),

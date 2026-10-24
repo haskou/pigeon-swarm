@@ -57,11 +57,13 @@ impl Session {
     /// The responder steps once the remote address is fixed.
     pub(super) fn accept_at(
         own: &IdentityPrivateKey,
-        prekeys: PrivatePrekeys,
+        prekeys: &PrivatePrekeys,
         remote: ProtocolAddress,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
         let local = protocol_address(&AccountId::of(&own.public_key()?), prekeys.device_id)?;
+        // Borrowed, never moved out: the caller keeps the held set whatever
+        // becomes of the first message (card PS-163).
         let PrivatePrekeys {
             registration_id,
             device_id: _,
@@ -69,11 +71,11 @@ impl Session {
             signed,
             kyber,
         } = prekeys;
-        let mut session = Self::empty(own, registration_id, local, remote, clock);
+        let mut session = Self::empty(own, *registration_id, local, remote, clock);
 
         // Every one-time prekey the device holds: the first message names the
         // one it used, or none (ADR 0014 section 2.6, "Without a one-time prekey").
-        for secret in &one_time {
+        for secret in one_time {
             let record = secret.to_record()?;
             run_ready(session.pre_keys.save_pre_key(secret.id(), &record))?.map_err(internal)?;
         }

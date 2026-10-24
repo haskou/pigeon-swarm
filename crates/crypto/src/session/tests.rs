@@ -280,10 +280,59 @@ fn a_device_bound_session_exchanges_messages_both_ways() {
         clock(),
     )
     .expect("initiate");
-    let mut bob_side = Session::accept_from_device(&bob.identity, private, &alice_device, clock())
+    let mut bob_side = Session::accept_from_device(&bob.identity, &private, &alice_device, clock())
         .expect("accept");
     let first = alice_side.encrypt(b"hello").expect("encrypt");
     assert_eq!(&**bob_side.decrypt(&first).expect("decrypt"), b"hello");
     let reply = bob_side.encrypt(b"hi").expect("encrypt");
     assert_eq!(&**alice_side.decrypt(&reply).expect("decrypt"), b"hi");
+}
+
+/// Card PS-163: `accept_from_device` borrows the held prekeys, so a first
+/// message that does not open leaves them able to open the real one.
+#[test]
+fn a_device_bound_accept_keeps_the_held_set_after_first_messages_that_do_not_open() {
+    let alice = account(b"gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg");
+    let bob = account(b"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh");
+    let (bob_key, alice_key) = (new_device_key(), new_device_key());
+    let bob_device = verified_list(&bob, 1, &set_of(&[(2, &bob_key)]))
+        .active_device(device(2))
+        .expect("active");
+    let alice_device = verified_list(&alice, 1, &set_of(&[(1, &alice_key)]))
+        .active_device(device(1))
+        .expect("active");
+    let (bundle, private) = verified_bundle(&bob, &bob_key, &bob_device);
+    let mut alice_side = Session::initiate_to_device_with_registration_id(
+        &alice.identity,
+        device(1),
+        RegistrationId::generate(),
+        &bob_device,
+        &bundle,
+        None,
+        clock(),
+    )
+    .expect("initiate");
+    let first = alice_side.encrypt(b"hello").expect("encrypt");
+    let ids_before = private.one_time_prekey_ids();
+    let accept = || {
+        Session::accept_from_device(&bob.identity, &private, &alice_device, clock())
+            .expect("accept")
+    };
+    let mut flipped = first.clone();
+    flipped[first.len() / 2] ^= 0x01;
+    let mut mac_flipped = first.clone();
+    mac_flipped[first.len() - 1] ^= 0x01;
+    let attempts = [
+        first[..first.len() / 2].to_vec(),
+        flipped,
+        mac_flipped,
+        vec![3_u8; 64],
+    ];
+
+    for attempt in &attempts {
+        assert!(accept().decrypt(attempt).is_err());
+        assert_eq!(private.one_time_prekey_ids(), ids_before);
+    }
+
+    assert_eq!(&**accept().decrypt(&first).expect("decrypt"), b"hello");
 }

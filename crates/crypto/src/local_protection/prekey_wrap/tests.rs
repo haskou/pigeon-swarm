@@ -136,7 +136,7 @@ fn prekeys_read_back_from_the_store_accept_a_real_session() {
     .expect("initiate");
     let mut acceptor = Session::accept(
         &identity(),
-        opened,
+        &opened,
         &account_of(&alice),
         DeviceId::new(1).expect("valid"),
         clock(),

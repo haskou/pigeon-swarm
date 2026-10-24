@@ -34,7 +34,4 @@ pub enum CoreError {
     /// opened it for.
     #[error("the envelope does not come from the device it was opened for")]
     SenderMismatch,
-    /// A first message arrived but the prekeys were already used by a session.
-    #[error("no unused prekeys are left to accept a new session")]
-    NoPrekeysLeft,
 }

@@ -71,7 +71,7 @@ fn pair(with_one_time_prekey: bool) -> Pair {
     .expect("initiate");
     let bob = Session::accept(
         &bob_identity,
-        private,
+        &private,
         &account_of(&alice_identity),
         device(1),
         clock(),

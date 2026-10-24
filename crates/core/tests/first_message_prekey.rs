@@ -37,6 +37,7 @@ use pigeon_proto::directory::OneTimePrekey;
 
 const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
+const MALLORY_SEED: &[u8; 64] = b"mallorymallorymallorymallorymallorymallorymallorymallorymallory0";
 const NODE_PEER_ID: &[u8] = b"a node peer id";
 
 struct TestClock;
@@ -174,7 +175,7 @@ fn ratchet_blob() -> Vec<u8> {
     .unwrap();
     let mut bob_session = Session::accept(
         &bob.identity().unwrap(),
-        private,
+        &private,
         &alice.account_id().unwrap(),
         alice.device_id(),
         clock(),
@@ -209,4 +210,95 @@ fn a_blob_that_is_not_an_envelope_names_no_prekey() {
         Inbox::first_message_prekey_id(b"not a blob"),
         Err(CoreError::Envelope(_))
     ));
+}
+
+// Card PS-163: the account-addressed `Inbox::open` borrows the held set too.
+
+#[test]
+fn open_keeps_the_held_set_after_first_blobs_that_do_not_open() {
+    let alice = peer(ALICE_SEED, false);
+    let bob = peer(BOB_SEED, true);
+    let first = start(&alice.account, &bob).seal(b"the real one").unwrap();
+    let envelope = Envelope::decode(&first).unwrap();
+    let last = envelope.ciphertext.len() - 1;
+    let broken = |ciphertext: Vec<u8>| {
+        Envelope {
+            ciphertext,
+            ..envelope.clone()
+        }
+        .encode()
+    };
+    let mut flipped = envelope.ciphertext.clone();
+    flipped[last / 2] ^= 0x01;
+    let mut mac_flipped = envelope.ciphertext.clone();
+    mac_flipped[last] ^= 0x01;
+    let attempts = [
+        broken(vec![3_u8; last]),
+        broken(envelope.ciphertext[..last / 2].to_vec()),
+        broken(flipped),
+        broken(mac_flipped),
+    ];
+    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let held_before = inbox.held_prekeys().one_time_prekey_ids();
+
+    for attempt in &attempts {
+        assert!(inbox.open(&bob.account, attempt).is_err());
+        assert_eq!(inbox.held_prekeys().one_time_prekey_ids(), held_before);
+    }
+
+    let opened = inbox.open(&bob.account, &first).unwrap();
+    assert_eq!(opened.as_slice(), b"the real one");
+}
+
+#[test]
+fn open_keeps_the_held_set_after_a_forged_first_message_in_the_name_of_a_contact() {
+    let alice = peer(ALICE_SEED, false);
+    let mallory = peer(MALLORY_SEED, false);
+    let bob = peer(BOB_SEED, true);
+    let real = start(&alice.account, &bob).seal(b"from alice").unwrap();
+    let mut forged = Envelope::decode(&start(&mallory.account, &bob).seal(b"x").unwrap()).unwrap();
+    forged.sender_identity = alice.account.identity().unwrap().public_key().unwrap();
+    forged.sender_device = alice.account.device_id();
+    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let held_before = inbox.held_prekeys().one_time_prekey_ids();
+
+    let result = inbox.open(&bob.account, &forged.encode());
+
+    assert_eq!(
+        result.err(),
+        Some(CoreError::Crypto(CryptoError::UntrustedIdentity))
+    );
+    assert_eq!(inbox.held_prekeys().one_time_prekey_ids(), held_before);
+    let opened = inbox.open(&bob.account, &real).unwrap();
+    assert_eq!(opened.as_slice(), b"from alice");
+}
+
+#[test]
+fn open_refuses_a_replayed_first_message_with_a_typed_error_and_no_second_plaintext() {
+    let alice = peer(ALICE_SEED, false);
+    let bob = peer(BOB_SEED, true);
+    let first = start(&alice.account, &bob).seal(b"once").unwrap();
+    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    inbox.open(&bob.account, &first).unwrap();
+
+    let replay = inbox.open(&bob.account, &first);
+
+    assert_eq!(
+        replay.err(),
+        Some(CoreError::Crypto(CryptoError::DuplicateMessage))
+    );
+}
+
+#[test]
+fn open_refuses_a_first_message_whose_one_time_prekey_was_spent_earlier() {
+    let alice = peer(ALICE_SEED, false);
+    let bob = peer(BOB_SEED, true);
+    let first = start(&alice.account, &bob).seal(b"once").unwrap();
+    let spent = Inbox::first_message_prekey_id(&first).unwrap().unwrap();
+    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    assert!(inbox.remove_spent_one_time_prekey(spent));
+
+    let result = inbox.open(&bob.account, &first);
+
+    assert!(matches!(result, Err(CoreError::Crypto(_))));
 }

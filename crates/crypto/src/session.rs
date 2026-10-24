@@ -100,7 +100,11 @@ impl Session {
     /// `remote_account` and `remote_device` come from the envelope the message
     /// arrived in. The identity key inside the first message must be the one
     /// `remote_account` hashes from; any other key is refused as untrusted.
-    /// The private prekeys are consumed: a one-time prekey starts one session.
+    /// The private prekeys are only borrowed: the session copies the records
+    /// it needs, so a first message that fails to open (garbled, replayed or
+    /// forged) leaves the held set intact. A one-time prekey starts one
+    /// session, and removing the spent one is the caller's step after a
+    /// successful open (`PrivatePrekeys::remove_one_time_prekey`).
     /// Account-only addressing, as [`Session::initiate_with_registration_id`]; the device-bound
     /// form is [`Session::accept_from_device`].
     ///
@@ -109,7 +113,7 @@ impl Session {
     /// [`CryptoError::Internal`] if the prekeys cannot be loaded.
     pub fn accept(
         own: &IdentityPrivateKey,
-        prekeys: PrivatePrekeys,
+        prekeys: &PrivatePrekeys,
         remote_account: &AccountId,
         remote_device: DeviceId,
         clock: Arc<dyn Clock>,
@@ -128,7 +132,7 @@ impl Session {
     /// [`CryptoError::Internal`] if the prekeys cannot be loaded.
     pub fn accept_from_device(
         own: &IdentityPrivateKey,
-        prekeys: PrivatePrekeys,
+        prekeys: &PrivatePrekeys,
         remote: &RemoteDevice,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {

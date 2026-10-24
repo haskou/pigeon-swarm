@@ -138,7 +138,7 @@ fn a_spent_prekey_that_was_removed_no_longer_opens_the_first_message() {
         .expect("it names a one-time prekey");
     assert!(held.one_time_prekey_ids().contains(&spent));
 
-    let accept = |prekeys: PrivatePrekeys| {
+    let accept = |prekeys: &PrivatePrekeys| {
         Session::accept(
             &bob(),
             prekeys,
@@ -149,7 +149,7 @@ fn a_spent_prekey_that_was_removed_no_longer_opens_the_first_message() {
         .expect("accept")
     };
     // Control: the set as it was opens the message.
-    let mut control = accept(through_the_sealed_encoding(&held));
+    let mut control = accept(&through_the_sealed_encoding(&held));
     assert_eq!(
         control.decrypt(&first).expect("opens").as_slice(),
         b"hello bob"
@@ -157,6 +157,6 @@ fn a_spent_prekey_that_was_removed_no_longer_opens_the_first_message() {
 
     assert!(held.remove_one_time_prekey(spent));
     assert_eq!(held.one_time_prekey_ids().len(), 3);
-    let mut replay = accept(through_the_sealed_encoding(&held));
+    let mut replay = accept(&through_the_sealed_encoding(&held));
     assert!(replay.decrypt(&first).is_err());
 }

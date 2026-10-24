@@ -98,12 +98,12 @@ fn a_removed_spent_prekey_stays_removed_in_the_resealed_record_and_cannot_open_a
     let open = |sealed: &[u8]| {
         PrivatePrekeys::open(&root_key, sealed, registration_id, device(2)).unwrap()
     };
-    let accept = |prekeys: PrivatePrekeys| {
+    let accept = |prekeys: &PrivatePrekeys| {
         Session::accept(&bob_identity, prekeys, &alice_account, device(1), clock()).unwrap()
     };
     let mut on_disk = open(&sealed);
     assert!(on_disk.one_time_prekey_ids().contains(&spent));
-    let mut bob = accept(open(&sealed));
+    let mut bob = accept(&open(&sealed));
     assert_eq!(bob.decrypt(&first).unwrap().as_slice(), b"hello bob");
 
     assert!(on_disk.remove_one_time_prekey(spent));
@@ -113,7 +113,7 @@ fn a_removed_spent_prekey_stays_removed_in_the_resealed_record_and_cannot_open_a
     assert_eq!(open(&resealed).one_time_prekey_ids().len(), 3);
 
     // A replay of the first message finds no prekey left to open it.
-    let mut replay = accept(open(&resealed));
+    let mut replay = accept(&open(&resealed));
     assert!(replay.decrypt(&first).is_err());
     // The removal is idempotent on the sealed record's set.
     assert!(!on_disk.remove_one_time_prekey(spent));

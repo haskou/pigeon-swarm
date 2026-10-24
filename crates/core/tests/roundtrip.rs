@@ -173,11 +173,11 @@ fn a_blob_whose_envelope_claims_another_sender_does_not_decrypt() {
     );
 }
 
-#[test]
-fn a_second_new_sender_finds_no_prekeys() {
+/// Alice's and Mallory's first messages to the same published bundle, both
+/// naming the one-time prekey it carries, and the id they name.
+fn two_first_messages_naming_one_prekey(bob: &Recipient) -> (Vec<u8>, Vec<u8>, u32) {
     let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let mallory = Account::from_seed_bytes(MALLORY_SEED, RegistrationId::generate()).unwrap();
-    let mut bob = recipient(BOB_SEED);
     let first = OutboundConversation::start(&alice, &bob.card, clock())
         .unwrap()
         .seal(b"alice")
@@ -186,11 +186,38 @@ fn a_second_new_sender_finds_no_prekeys() {
         .unwrap()
         .seal(b"mallory")
         .unwrap();
+    let spent = Inbox::first_message_prekey_id(&first).unwrap().unwrap();
+    (first, second, spent)
+}
+
+#[test]
+fn a_second_new_sender_is_refused_once_the_caller_removed_the_spent_one_time_prekey() {
+    let mut bob = recipient(BOB_SEED);
+    let (first, second, spent) = two_first_messages_naming_one_prekey(&bob);
     bob.inbox.open(&bob.account, &first).unwrap();
+    assert!(bob.inbox.remove_spent_one_time_prekey(spent));
 
     let result = bob.inbox.open(&bob.account, &second);
 
-    assert_eq!(result.err(), Some(CoreError::NoPrekeysLeft));
+    assert!(
+        matches!(result, Err(CoreError::Crypto(_))),
+        "a typed crypto error and no plaintext: {result:?}"
+    );
+}
+
+/// Pins the interim behaviour (PS-163, until PS-433 lands): the inbox does not
+/// track spent one-time prekeys; the caller removes the spent one after a fresh
+/// open. Until it does, a second sender naming the same id opens. If the inbox
+/// ever tracks spent ids itself, this test flips to a refusal.
+#[test]
+fn a_second_new_sender_opens_while_the_caller_has_not_removed_the_spent_prekey() {
+    let mut bob = recipient(BOB_SEED);
+    let (first, second, _) = two_first_messages_naming_one_prekey(&bob);
+    bob.inbox.open(&bob.account, &first).unwrap();
+
+    let opened = bob.inbox.open(&bob.account, &second).unwrap();
+
+    assert_eq!(opened.as_slice(), b"mallory");
 }
 
 #[test]

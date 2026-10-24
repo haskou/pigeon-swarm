@@ -61,7 +61,7 @@ fn alice_and_bob_exchange_messages_over_a_pqxdh_session() {
         clock(),
     )
     .expect("initiate");
-    let mut bob = Session::accept(&bob_identity, private, &alice_account, device(1), clock())
+    let mut bob = Session::accept(&bob_identity, &private, &alice_account, device(1), clock())
         .expect("accept");
 
     let to_bob = alice

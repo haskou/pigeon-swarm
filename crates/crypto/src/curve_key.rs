@@ -55,6 +55,17 @@ pub(crate) fn signature_scalar_is_canonical(signature: &[u8; SIGNATURE_LEN]) -> 
     false // s == L
 }
 
+/// Verifies an `XEdDSA` signature of a validated public key: the scalar check
+/// `s < L` first, then libsignal. The one place the mailbox keys verify.
+pub(crate) fn verify_xeddsa(
+    key: &PublicKeyBytes,
+    message: &[u8],
+    signature: &[u8; SIGNATURE_LEN],
+) -> bool {
+    signature_scalar_is_canonical(signature)
+        && to_libsignal(key).is_ok_and(|key| key.verify_signature(message, signature))
+}
+
 /// Checks `input` in the order of ADR 0001 section 2.9 and returns the exact
 /// bytes on success.
 ///

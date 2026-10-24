@@ -42,7 +42,9 @@ mod response;
 #[cfg(test)]
 mod tests;
 
-pub use domains::MAILBOX_KEYS_DOMAIN;
+pub use domains::{
+    INTRO_READ_DOMAIN, MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
+};
 pub use error::{MailboxField, MailboxV1Error};
 pub use identifiers::{ChallengePurpose, IntroQueueKey, IntroTicket};
 pub use messages::{

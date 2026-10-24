@@ -5,9 +5,9 @@
 //! mailbox and per registration version. Its public half goes into the
 //! registration record, signed by the mailbox key; its private half travels
 //! only inside an end-to-end encrypted write grant to the devices that may
-//! write (section 2.5), through the explicit export function of PS-494. It is a
-//! different key kind from the mailbox key, with its own list of signing
-//! domains (`pigeon.mailbox-put.v1`, PS-494).
+//! write (section 2.5), through the grant export of [`crate::write_grant`]. It
+//! is a different key kind from the mailbox key, with its own list of signing
+//! domains (`pigeon.mailbox-put.v1`, [`crate::mailbox_write_proof`]).
 
 use std::fmt;
 
@@ -17,7 +17,12 @@ use zeroize::ZeroizeOnDrop;
 use crate::curve_key::{self, PUBLIC_KEY_LEN, PublicKeyBytes};
 use crate::error::{CryptoError, IdentityKeyError};
 use crate::local_protection::RootKey;
-use crate::mailbox_scalar::CurveScalar;
+use crate::mailbox_key::MailboxSignature;
+use crate::mailbox_scalar::{CurveScalar, SCALAR_LEN};
+use crate::secret_payload::{SecretPayload, SecretPayloadError};
+
+/// Length of the private key of a write grant: the 32-byte scalar.
+pub(crate) const PRIVATE_KEY_LEN: usize = SCALAR_LEN;
 
 /// HKDF info of the hedged write key (ADR 0013 row 27, ADR 0001 \[A21\]).
 const MAILBOX_WRITE_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-write-key.v1";
@@ -27,8 +32,8 @@ const MAILBOX_WRITE_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-write-key
 /// A secret type: zeroized on drop, no `Debug`, `Display`, `Clone`,
 /// `PartialEq`, `Serialize` or bytes getter (compile-fail tests in
 /// `tests/ui/fail/mailbox_write_key_*.rs`). The private bytes leave it only
-/// through the grant export of PS-494, into a payload that a libsignal
-/// session encrypts.
+/// through the grant export of [`crate::write_grant`], into a payload that a
+/// libsignal session encrypts.
 pub struct MailboxWriteKey(CurveScalar);
 
 impl ZeroizeOnDrop for MailboxWriteKey {}
@@ -55,6 +60,39 @@ impl MailboxWriteKey {
     /// honest scalar never produces.
     pub fn public_key(&self) -> Result<MailboxWritePublicKey, CryptoError> {
         self.0.public_key().map(MailboxWritePublicKey)
+    }
+
+    /// Signs `message`, which the caller built with the write domain in front.
+    /// Crate-private on purpose: the public signing function is the one of the
+    /// write proof.
+    pub(crate) fn sign(&self, message: &[u8]) -> Result<MailboxSignature, CryptoError> {
+        self.0.sign(message).map(MailboxSignature::from_array)
+    }
+
+    /// A second holder of the same private key, for a write grant (ADR 0021
+    /// section 2.5). Crate-private: the only callers build or parse a grant.
+    pub(crate) fn duplicate(&self) -> Self {
+        Self(self.0.duplicate())
+    }
+
+    /// Rebuilds a key from the 32 private bytes of a received grant.
+    pub(crate) fn from_private_bytes(bytes: &[u8; PRIVATE_KEY_LEN]) -> Self {
+        Self(CurveScalar::from_private_bytes(bytes))
+    }
+
+    /// Appends the 32 private bytes to `out`. Crate-private: the one caller is
+    /// the grant export, which writes into a [`crate::secret_payload::SecretPayload`],
+    /// a buffer that only a session can encrypt.
+    ///
+    /// # Errors
+    ///
+    /// [`SecretPayloadError::Full`] when the 32 bytes do not fit; nothing is
+    /// written then.
+    pub(crate) fn append_private_bytes_to(
+        &self,
+        out: &mut SecretPayload,
+    ) -> Result<(), SecretPayloadError> {
+        self.0.append_to(out)
     }
 
     /// The scalar, for the tests of this crate.
@@ -85,6 +123,20 @@ impl MailboxWritePublicKey {
     #[must_use]
     pub fn serialize(&self) -> [u8; PUBLIC_KEY_LEN] {
         self.0
+    }
+
+    /// Checks an `XEdDSA` signature over `message`. A scalar `s >= L` is
+    /// refused first, so a signature has one encoding.
+    pub(crate) fn verify(
+        &self,
+        message: &[u8],
+        signature: &MailboxSignature,
+    ) -> Result<(), CryptoError> {
+        if curve_key::verify_xeddsa(&self.0, message, signature.as_bytes()) {
+            Ok(())
+        } else {
+            Err(CryptoError::InvalidSignature)
+        }
     }
 }
 

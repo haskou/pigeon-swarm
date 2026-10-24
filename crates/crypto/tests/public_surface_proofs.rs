@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Card PS-494 (ADR 0021 sections 2.4, 2.5, 2.7): the signature of every public
+//! function of the three mailbox proofs, the write grant and the secret payload
+//! is pinned here, next to the list `public_items.txt` that `public_inventory.rs`
+//! compares with the source. A change of a parameter or a return type fails the
+//! coercion, not only the list.
+#![allow(
+    clippy::type_complexity,
+    reason = "each binding spells a full signature on purpose; aliases would hide it"
+)]
+
+use pigeon_crypto::account::AccountId;
+use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, SIGNATURE_LEN};
+use pigeon_crypto::error::CryptoError;
+use pigeon_crypto::intro_read_proof::IntroReadProof;
+use pigeon_crypto::mailbox_key::{
+    MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature,
+};
+use pigeon_crypto::mailbox_proof::MailboxProofError;
+use pigeon_crypto::mailbox_read_proof::MailboxReadProof;
+use pigeon_crypto::mailbox_registration::MailboxRegistration;
+use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
+use pigeon_crypto::mailbox_write_proof::{
+    BLOB_DIGEST_LEN, BlobDigest, MailboxWriteProof, WRITE_PROOF_SIGNED_LEN, WRITE_PROOF_STORED_LEN,
+};
+use pigeon_crypto::secret_payload::{SecretPayload, SecretPayloadError};
+use pigeon_crypto::session::Session;
+use pigeon_crypto::session::binding::{BindingError, PendingBinding};
+use pigeon_crypto::write_grant::{
+    MAX_WRITE_GRANT_LEN, WRITE_GRANT_VERSION, WriteGrant, WriteGrantError,
+};
+use pigeon_proto::challenge::ChallengeNonce;
+use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::mailbox::MailboxId;
+
+#[test]
+fn the_write_proof_functions_have_the_documented_signatures() {
+    let _: fn(&[u8]) -> BlobDigest = BlobDigest::of;
+    let _: fn(&[u8]) -> Result<BlobDigest, MailboxProofError> = BlobDigest::from_bytes;
+    let _: for<'a> fn(&'a BlobDigest) -> &'a [u8; BLOB_DIGEST_LEN] = BlobDigest::as_bytes;
+    let _: fn(
+        &MailboxWriteKey,
+        &MailboxId,
+        u64,
+        &[u8],
+    ) -> Result<MailboxWriteProof, MailboxProofError> = MailboxWriteProof::sign;
+    let _: fn(u64, &[u8]) -> Result<MailboxWriteProof, MailboxProofError> =
+        MailboxWriteProof::from_parts;
+    let _: fn(&[u8]) -> Result<MailboxWriteProof, MailboxProofError> =
+        MailboxWriteProof::from_stored_bytes;
+    let _: fn(
+        &MailboxWriteProof,
+        &MailboxWritePublicKey,
+        &MailboxId,
+        &BlobDigest,
+    ) -> Result<(), MailboxProofError> = MailboxWriteProof::verify;
+    let _: fn(&MailboxId, u64, &BlobDigest) -> [u8; WRITE_PROOF_SIGNED_LEN] =
+        MailboxWriteProof::signed_bytes;
+    let _: fn(&MailboxWriteProof) -> [u8; WRITE_PROOF_STORED_LEN] =
+        MailboxWriteProof::to_stored_bytes;
+    let _: fn(&MailboxWriteProof) -> u64 = MailboxWriteProof::timestamp_ms;
+    let _: for<'a> fn(&'a MailboxWriteProof) -> &'a MailboxSignature = MailboxWriteProof::signature;
+    assert_eq!(BLOB_DIGEST_LEN, 32);
+    assert_eq!(WRITE_PROOF_SIGNED_LEN, 93);
+    assert_eq!(WRITE_PROOF_STORED_LEN, 72);
+}
+
+#[test]
+fn the_read_proof_functions_have_the_documented_signatures() {
+    let _: fn(&MailboxKey, &[u8], &ChallengeNonce) -> Result<MailboxReadProof, MailboxProofError> =
+        MailboxReadProof::sign;
+    let _: fn(&[u8]) -> Result<MailboxReadProof, MailboxProofError> = MailboxReadProof::from_bytes;
+    let _: fn(
+        &MailboxReadProof,
+        &MailboxPublicKey,
+        &[u8],
+        &ChallengeNonce,
+    ) -> Result<(), MailboxProofError> = MailboxReadProof::verify;
+    let _: fn(&[u8], &MailboxId, &ChallengeNonce) -> Result<Vec<u8>, MailboxProofError> =
+        MailboxReadProof::signed_bytes;
+    let _: for<'a> fn(&'a MailboxReadProof) -> &'a [u8; MAILBOX_SIGNATURE_LEN] =
+        MailboxReadProof::as_bytes;
+}
+
+#[test]
+fn the_intro_read_proof_functions_have_the_documented_signatures() {
+    let _: fn(
+        &DeviceAuthKey,
+        &[u8],
+        &AccountId,
+        DeviceId,
+        &ChallengeNonce,
+    ) -> Result<IntroReadProof, MailboxProofError> = IntroReadProof::sign;
+    let _: fn(&[u8]) -> Result<IntroReadProof, MailboxProofError> = IntroReadProof::from_bytes;
+    let _: fn(
+        &IntroReadProof,
+        &DeviceAuthPublicKey,
+        &[u8],
+        &AccountId,
+        DeviceId,
+        &ChallengeNonce,
+    ) -> Result<(), MailboxProofError> = IntroReadProof::verify;
+    let _: fn(&[u8], &AccountId, DeviceId, &ChallengeNonce) -> Result<Vec<u8>, MailboxProofError> =
+        IntroReadProof::signed_bytes;
+    let _: for<'a> fn(&'a IntroReadProof) -> &'a [u8; SIGNATURE_LEN] = IntroReadProof::as_bytes;
+}
+
+#[test]
+fn the_secret_payload_functions_have_the_documented_signatures() {
+    let _: fn(usize) -> Result<SecretPayload, SecretPayloadError> = SecretPayload::with_capacity;
+    let _: fn(&mut SecretPayload, &[u8]) -> Result<(), SecretPayloadError> =
+        SecretPayload::extend_from_slice;
+    let _: fn(&mut SecretPayload, usize) -> Result<(), SecretPayloadError> =
+        SecretPayload::pad_with_zeros_to;
+    let _: fn(&SecretPayload) -> usize = SecretPayload::len;
+    let _: fn(&SecretPayload) -> bool = SecretPayload::is_empty;
+    let _: fn(&SecretPayload) -> usize = SecretPayload::capacity;
+    // The two exits both encrypt.
+    let _: fn(&SecretPayload, &mut Session) -> Result<Vec<u8>, CryptoError> =
+        SecretPayload::encrypt;
+    let _: for<'a> fn(&SecretPayload, PendingBinding<'a>) -> Result<Vec<u8>, BindingError> =
+        SecretPayload::seal_first_message;
+}
+
+#[test]
+fn the_write_grant_functions_have_the_documented_signatures() {
+    let _: fn(NetworkId, MailboxId, &MailboxWriteKey, u64) -> WriteGrant = WriteGrant::new;
+    let _: fn(&WriteGrant) -> usize = WriteGrant::encoded_len;
+    // The one export: into a payload that only a session can encrypt.
+    let _: fn(&WriteGrant, &mut SecretPayload) -> Result<(), SecretPayloadError> =
+        WriteGrant::append_to;
+    let _: fn(&[u8]) -> Result<(WriteGrant, usize), WriteGrantError> = WriteGrant::parse_prefix;
+    let _: fn(&[u8]) -> Result<WriteGrant, WriteGrantError> = WriteGrant::parse;
+    let _: fn(&WriteGrant, &MailboxRegistration) -> Result<(), WriteGrantError> =
+        WriteGrant::check_registration;
+    let _: for<'a> fn(&'a WriteGrant) -> &'a NetworkId = WriteGrant::network_id;
+    let _: for<'a> fn(&'a WriteGrant) -> &'a MailboxId = WriteGrant::mailbox_id;
+    let _: fn(&WriteGrant) -> u64 = WriteGrant::registration_version;
+    let _: for<'a> fn(&'a WriteGrant) -> &'a MailboxWriteKey = WriteGrant::write_key;
+    let _: fn(WriteGrant) -> MailboxWriteKey = WriteGrant::into_write_key;
+    assert_eq!(MAX_WRITE_GRANT_LEN, 329);
+    assert_eq!(WRITE_GRANT_VERSION, 1);
+}

@@ -25,6 +25,12 @@
 //!   public key) and the signed registration record with its version floor (ADR
 //!   0021 sections 2.1 to 2.3, PS-493); both keys are hedged when a profile is
 //!   unlocked (ADR 0013 rows 26 and 27).
+//! - [`mailbox_write_proof`], [`mailbox_read_proof`] and [`intro_read_proof`] are
+//!   the three proofs of the mailbox protocol: the write key's proof of a `Put`,
+//!   the mailbox key's proof of a `Get` and the device key's proof of a
+//!   `ReadIntro` (ADR 0021 sections 2.4, 2.5 and 2.7, PS-494). [`write_grant`]
+//!   carries the private write key to a grantee, and only inside a
+//!   [`secret_payload::SecretPayload`] that a session encrypts.
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
 //! rule 1). The test `tests/public_inventory.rs` fails on any new public item
@@ -34,7 +40,8 @@
 //! # Secret-type policy (spec §3.4.3, PS-017)
 //!
 //! `Password`, `Seed`, `IdentityPrivateKey`, `DeviceAuthKey`, `MailboxKey`,
-//! `MailboxWriteKey` and `RootKey` are the secret types of this crate. Every secret type, now
+//! `MailboxWriteKey`, `WriteGrant`, `SecretPayload` and `RootKey` are the secret
+//! types of this crate. Every secret type, now
 //! and in later cards (`HistoryKey`, `PendingSeed`, ...), follows the same rules:
 //!
 //! - the bytes live in zeroize-on-drop storage and are wiped when the value is dropped;
@@ -81,18 +88,24 @@ pub mod history;
 pub mod identity;
 pub mod identity_pq;
 pub mod identity_records;
+pub mod intro_read_proof;
 pub mod kdf;
 pub mod local_protection;
 pub mod mailbox_key;
+pub mod mailbox_proof;
+pub mod mailbox_read_proof;
 pub mod mailbox_registration;
 pub mod mailbox_write_key;
+pub mod mailbox_write_proof;
 pub mod password;
 pub mod prekey_batch;
 pub mod prekeys;
 pub mod random;
 pub mod registration_id;
+pub mod secret_payload;
 pub mod seed;
 pub mod session;
+pub mod write_grant;
 
 mod address;
 mod bundle_wire;

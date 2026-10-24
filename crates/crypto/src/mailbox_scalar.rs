@@ -22,9 +22,10 @@ use crate::local_protection::RootKey;
 use crate::local_protection::hedge_key::HedgeKey;
 use crate::random::{self, AbortingRng};
 use crate::secret::Secret;
+use crate::secret_payload::{SecretPayload, SecretPayloadError};
 
 /// Length of the private scalar: libsignal clamps 32 bytes when it reads them.
-const SCALAR_LEN: usize = 32;
+pub(crate) const SCALAR_LEN: usize = 32;
 
 /// What the process remembers between hedged mailbox keys: when it first made
 /// one and how many it made (ADR 0013 section 3.2, "values made many times").
@@ -174,6 +175,27 @@ impl CurveScalar {
             .calculate_signature(message, &mut rng)
             .map_err(|_| CryptoError::Internal)?;
         <[u8; SIGNATURE_LEN]>::try_from(&*signature).map_err(|_| CryptoError::Internal)
+    }
+
+    /// A second block with the same 32 bytes, filled in place (no stack copy).
+    pub(crate) fn duplicate(&self) -> Self {
+        let mut copy = Self(Secret::zeroed());
+        copy.0.fill_in_place().copy_from_slice(self.0.expose());
+        copy
+    }
+
+    /// A scalar from 32 bytes that a verified session delivered, copied
+    /// straight into the zeroizing block.
+    pub(crate) fn from_private_bytes(bytes: &[u8; SCALAR_LEN]) -> Self {
+        let mut scalar = Self(Secret::zeroed());
+        scalar.0.fill_in_place().copy_from_slice(bytes);
+        scalar
+    }
+
+    /// Appends the 32 bytes to `out`, heap to heap. `out` refuses the write
+    /// when it has no room, so it never reallocates and leaves no unwiped copy.
+    pub(crate) fn append_to(&self, out: &mut SecretPayload) -> Result<(), SecretPayloadError> {
+        out.extend_from_slice(self.0.expose())
     }
 
     /// Read access to the bytes, for the tests of this crate only.

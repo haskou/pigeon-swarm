@@ -1,0 +1,21 @@
+error[E0599]: no associated function or constant named `default` found for struct `WriteGrant` in the current scope
+ --> tests/ui/fail/write_grant_default.rs:6:21
+  |
+6 |         WriteGrant::default()
+  |                     ^^^^^^^ associated function or constant not found in `WriteGrant`
+  |
+note: if you're trying to build a new `WriteGrant` consider using one of the following associated functions:
+      WriteGrant::new
+      WriteGrant::parse
+ --> src/write_grant.rs
+  |
+  | /     pub fn new(
+  | |         network_id: NetworkId,
+  | |         mailbox_id: MailboxId,
+  | |         write_key: &MailboxWriteKey,
+  | |         registration_version: u64,
+  | |     ) -> Self {
+  | |_____________^
+...
+  |       pub fn parse(bytes: &[u8]) -> Result<Self, WriteGrantError> {
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -11,8 +11,9 @@
 //! id (section 2.1, "Self-certifying id").
 //!
 //! `MK` signs only its registered domains (`pigeon.mailbox-keys.v1` in
-//! [`crate::mailbox_registration`], and the read proof of PS-494); there is no
-//! public "sign these bytes" method.
+//! [`crate::mailbox_registration`] and `pigeon.mailbox-read.v1` in
+//! [`crate::mailbox_read_proof`]); there is no public "sign these bytes"
+//! method.
 
 use std::fmt;
 
@@ -77,7 +78,7 @@ impl MailboxKey {
     /// front. Crate-private on purpose: the public signing functions are the
     /// ones of the registered domains.
     pub(crate) fn sign(&self, message: &[u8]) -> Result<MailboxSignature, CryptoError> {
-        self.0.sign(message).map(MailboxSignature)
+        self.0.sign(message).map(MailboxSignature::from_array)
     }
 
     /// The scalar, for the tests of this crate.
@@ -128,10 +129,7 @@ impl MailboxPublicKey {
         message: &[u8],
         signature: &MailboxSignature,
     ) -> Result<(), CryptoError> {
-        let key = curve_key::to_libsignal(&self.0).map_err(|_| CryptoError::Internal)?;
-        if curve_key::signature_scalar_is_canonical(&signature.0)
-            && key.verify_signature(message, &signature.0)
-        {
+        if curve_key::verify_xeddsa(&self.0, message, &signature.0) {
             Ok(())
         } else {
             Err(CryptoError::InvalidSignature)
@@ -167,6 +165,11 @@ pub fn mailbox_id_of(mailbox_public_key: &[u8]) -> Result<MailboxId, IdentityKey
 pub struct MailboxSignature([u8; MAILBOX_SIGNATURE_LEN]);
 
 impl MailboxSignature {
+    /// Wraps a signature that this crate just made.
+    pub(crate) const fn from_array(bytes: [u8; MAILBOX_SIGNATURE_LEN]) -> Self {
+        Self(bytes)
+    }
+
     /// Reads a signature received from outside.
     ///
     /// # Errors

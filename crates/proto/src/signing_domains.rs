@@ -46,6 +46,9 @@ use std::path::{Path, PathBuf};
 use crate::challenge::{GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN};
 use crate::directory::{DEVICE_BUNDLE_DOMAIN, PREKEY_BATCH_DOMAIN};
 use crate::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
+use crate::mailbox_v1::{
+    INTRO_READ_DOMAIN, MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
+};
 use crate::session_binding::SESSION_BINDING_DOMAIN;
 
 /// Every domain prefix signed with the device auth key. Adding a signing
@@ -58,28 +61,26 @@ use crate::session_binding::SESSION_BINDING_DOMAIN;
 /// are retired (ADR 0021 §2.10): they stay registered because old signatures
 /// exist and the code still uses them until PS-498 and PS-501, and are never
 /// signed again after that. The last is the intro-queue read proof (ADR 0021
-/// §2.7, PS-494), not yet in code.
+/// §2.7), defined in `crate::mailbox_v1` (PS-494).
 const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     GET_PROOF_DOMAIN,
     REGISTER_PROOF_DOMAIN,
     DEVICE_BUNDLE_DOMAIN,
     PREKEY_BATCH_DOMAIN,
     SESSION_BINDING_DOMAIN,
-    b"pigeon.intro-read.v1",
+    INTRO_READ_DOMAIN,
 ];
 
 /// [A21] Every domain prefix signed with a mailbox key `MK` (a per-mailbox
 /// libsignal key pair, never the device auth key; ADR 0021 §2.1): the
-/// registration record (§2.3) and the read proof (§2.4). The registration
-/// domain is defined by PS-493 in `mailbox_v1/domains.rs`; the
-/// read proof is written out until PS-494 defines it.
-const MAILBOX_KEY_SIGNING_DOMAINS: &[&[u8]] =
-    &[b"pigeon.mailbox-keys.v1", b"pigeon.mailbox-read.v1"];
+/// registration record (§2.3) and the read proof (§2.4). Both are defined in
+/// `mailbox_v1/domains.rs` (PS-493, PS-494).
+const MAILBOX_KEY_SIGNING_DOMAINS: &[&[u8]] = &[MAILBOX_KEYS_DOMAIN, MAILBOX_READ_DOMAIN];
 
 /// [A21] Every domain prefix signed with a mailbox write key `WK` (ADR 0021
-/// §2.1): the write proof of `Put` (§2.5). Written out until PS-494 defines it
-/// in `pigeon-proto`.
-const MAILBOX_WRITE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[b"pigeon.mailbox-put.v1"];
+/// §2.1): the write proof of `Put` (§2.5), defined in `mailbox_v1/domains.rs`
+/// (PS-494).
+const MAILBOX_WRITE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[MAILBOX_PUT_DOMAIN];
 
 /// Every domain prefix signed with the account identity key (ADR 0001 §2.3
 /// [A5]). The identity key is a different key from every device auth key
@@ -246,13 +247,10 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.rendezvous-envelope.v1",
     // [A21] ADR 0021 section 2.10 (PS-492): PS-493 defined the registration
     // domain in `pigeon-proto` and the mailbox id prefix and the two hedged
-    // infos in `pigeon-crypto`; PS-494 defines the read, write and intro-read proofs and
-    // PS-499 the intro queue key. `pigeon.random.mailbox-id.v1` above is
-    // withdrawn: it stays here for good.
+    // infos in `pigeon-crypto`; PS-494 defined the read, write and intro-read
+    // proof domains in `pigeon-proto`; PS-499 defines the intro queue key.
+    // `pigeon.random.mailbox-id.v1` above is withdrawn: it stays here for good.
     "pigeon.intro-queue-key.v1",
-    "pigeon.mailbox-read.v1",
-    "pigeon.mailbox-put.v1",
-    "pigeon.intro-read.v1",
 ];
 
 /// The first byte of every serialized libsignal public key the identity key
@@ -814,8 +812,10 @@ mod tests {
     fn the_device_auth_list_registers_the_intro_read_domain() {
         // [A21] ADR 0021 §2.7: the intro-queue read proof is signed by the
         // device auth key, not by a mailbox key.
-        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&b"pigeon.intro-read.v1".as_slice()));
-        assert!(DESIGNED_NOT_YET_IN_CODE.contains(&"pigeon.intro-read.v1"));
+        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&INTRO_READ_DOMAIN));
+        assert_eq!(INTRO_READ_DOMAIN, b"pigeon.intro-read.v1");
+        // Defined in code since PS-494 (`crate::mailbox_v1`).
+        assert!(!DESIGNED_NOT_YET_IN_CODE.contains(&"pigeon.intro-read.v1"));
     }
 
     #[test]
@@ -833,14 +833,17 @@ mod tests {
             MAILBOX_WRITE_KEY_SIGNING_DOMAINS,
             [b"pigeon.mailbox-put.v1".as_slice()]
         );
-        // PS-493 defined the registration domain; PS-494 defines the other two.
-        for domain in ["pigeon.mailbox-read.v1", "pigeon.mailbox-put.v1"] {
+        // PS-493 defined the registration domain; PS-494 the other two.
+        for domain in [
+            "pigeon.mailbox-keys.v1",
+            "pigeon.mailbox-read.v1",
+            "pigeon.mailbox-put.v1",
+        ] {
             assert!(
-                DESIGNED_NOT_YET_IN_CODE.contains(&domain),
-                "`{domain}` is designed, not yet in code"
+                !DESIGNED_NOT_YET_IN_CODE.contains(&domain),
+                "`{domain}` is defined in code"
             );
         }
-        assert!(!DESIGNED_NOT_YET_IN_CODE.contains(&"pigeon.mailbox-keys.v1"));
     }
 
     #[test]

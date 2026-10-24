@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the three mailbox proofs share (ADR 0021 sections 2.4, 2.5 and 2.7): the
+//! typed error and the node-bound message layout of the two read proofs.
+//!
+//! The proofs themselves are [`crate::mailbox_write_proof`] (`Put`, signed by
+//! the write key), [`crate::mailbox_read_proof`] (`Get`, signed by the
+//! mailbox key) and [`crate::intro_read_proof`] (`ReadIntro`, signed by the
+//! device authentication key). Each has a fixed layout of its own and none is
+//! ever parsed back from received bytes: the verifier rebuilds the signed bytes
+//! from the values it holds, so one value has one encoding.
+
+use pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES;
+use thiserror::Error;
+
+/// Why a mailbox proof could not be built, was not read, or was refused. It
+/// carries no key, signature, nonce or peer id byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum MailboxProofError {
+    /// The node peer id is empty or longer than 255 bytes, so it has no
+    /// one-byte length prefix (ADR 0021 section 2.4).
+    #[error("the node peer id must be 1 to 255 bytes")]
+    NodePeerId,
+    /// The signature is not exactly 64 bytes, has a scalar `s >= L`, or does
+    /// not verify under the key it is checked with.
+    #[error("the proof signature is not valid")]
+    InvalidSignature,
+    /// A blob digest is not exactly 32 bytes.
+    #[error("a blob digest is exactly 32 bytes")]
+    DigestLength,
+    /// A stored write proof is not exactly 72 bytes.
+    #[error("a stored write proof is exactly 72 bytes")]
+    StoredProofLength,
+    /// Signing refused, the key's public half is not derivable, or the fresh
+    /// signature did not verify.
+    #[error("internal error while building a mailbox proof")]
+    Internal,
+}
+
+/// The signed bytes of a node-bound read proof:
+/// `domain || u8 len(node_peer_id) || node_peer_id || tail...`.
+///
+/// The peer id is the only variable-length field, so it gets the length prefix
+/// of `pigeon.mailbox-get.v1` (`pigeon_proto::challenge::get_proof_message`).
+/// `node_peer_id` must be the peer id that the authenticated connection to the
+/// node proved, never one the node names in a message.
+pub(crate) fn node_bound_message(
+    domain: &[u8],
+    node_peer_id: &[u8],
+    tail: &[&[u8]],
+) -> Result<Vec<u8>, MailboxProofError> {
+    let length_prefix = u8::try_from(node_peer_id.len())
+        .ok()
+        .filter(|length| *length > 0 && usize::from(*length) <= MAX_NODE_PEER_ID_BYTES)
+        .ok_or(MailboxProofError::NodePeerId)?;
+    let tail_len: usize = tail.iter().map(|part| part.len()).sum();
+    let mut message = Vec::with_capacity(domain.len() + 1 + node_peer_id.len() + tail_len);
+    message.extend_from_slice(domain);
+    message.push(length_prefix);
+    message.extend_from_slice(node_peer_id);
+    for part in tail {
+        message.extend_from_slice(part);
+    }
+    Ok(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_message_is_domain_length_peer_id_and_tail() {
+        let message = node_bound_message(b"dom", &[7, 8], &[&[1, 2], &[3]]).expect("message");
+        assert_eq!(message, [b'd', b'o', b'm', 2, 7, 8, 1, 2, 3]);
+    }
+
+    #[test]
+    fn an_empty_peer_id_is_refused() {
+        assert_eq!(
+            node_bound_message(b"dom", &[], &[]),
+            Err(MailboxProofError::NodePeerId)
+        );
+    }
+
+    #[test]
+    fn a_peer_id_of_255_bytes_is_accepted_and_256_is_refused() {
+        let longest = [9_u8; 255];
+        let message = node_bound_message(b"dom", &longest, &[]).expect("message");
+        assert_eq!(message[3], 255);
+        assert_eq!(message.len(), 3 + 1 + 255);
+        assert_eq!(
+            node_bound_message(b"dom", &[9_u8; 256], &[]),
+            Err(MailboxProofError::NodePeerId)
+        );
+    }
+
+    #[test]
+    fn every_error_has_a_message() {
+        for error in [
+            MailboxProofError::NodePeerId,
+            MailboxProofError::InvalidSignature,
+            MailboxProofError::DigestLength,
+            MailboxProofError::StoredProofLength,
+            MailboxProofError::Internal,
+        ] {
+            assert_ne!(error.to_string(), "");
+        }
+    }
+}

@@ -1,0 +1,901 @@
+{
+  "adr": "0021",
+  "card": "PS-494",
+  "grant_negatives": [
+    {
+      "expect": "UnsupportedVersion",
+      "id": "version-0",
+      "note": "version byte 0",
+      "record": "00067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee110000000000000001"
+    },
+    {
+      "expect": "UnsupportedVersion",
+      "id": "version-2",
+      "note": "version byte 2",
+      "record": "02067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee110000000000000001"
+    },
+    {
+      "expect": "UnsupportedVersion",
+      "id": "version-255",
+      "note": "version byte 255",
+      "record": "ff067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee110000000000000001"
+    },
+    {
+      "expect": "EmptyNetworkId",
+      "id": "network-length-0",
+      "note": "network id length 0 (fields shift, the empty network is refused first)",
+      "record": "01008b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee110000000000000001"
+    },
+    {
+      "expect": "Truncated",
+      "id": "empty",
+      "note": "no bytes",
+      "record": ""
+    },
+    {
+      "expect": "TrailingBytes",
+      "id": "trailing-byte",
+      "note": "one byte after the last field",
+      "record": "01067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee11000000000000000100"
+    },
+    {
+      "expect": "TrailingBytes",
+      "id": "trailing-record",
+      "note": "two records back to back",
+      "record": "01067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee11000000000000000101067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee110000000000000001"
+    },
+    {
+      "expect": "Truncated",
+      "id": "truncated-1",
+      "note": "the record cut short",
+      "record": "01"
+    },
+    {
+      "expect": "Truncated",
+      "id": "truncated-2",
+      "note": "the record cut short",
+      "record": "0106"
+    },
+    {
+      "expect": "Truncated",
+      "id": "truncated-7",
+      "note": "the record cut short",
+      "record": "01067075626c69"
+    },
+    {
+      "expect": "Truncated",
+      "id": "truncated-8",
+      "note": "the record cut short",
+      "record": "01067075626c6963"
+    },
+    {
+      "expect": "Truncated",
+      "id": "truncated-39",
+      "note": "the record cut short",
+      "record": "01067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb0736"
+    },
+    {
+      "expect": "Truncated",
+      "id": "truncated-40",
+      "note": "the record cut short",
+      "record": "01067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657"
+    },
+    {
+      "expect": "Truncated",
+      "id": "truncated-71",
+      "note": "the record cut short",
+      "record": "01067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee"
+    },
+    {
+      "expect": "Truncated",
+      "id": "truncated-72",
+      "note": "the record cut short",
+      "record": "01067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee11"
+    },
+    {
+      "expect": "Truncated",
+      "id": "truncated-79",
+      "note": "the record cut short",
+      "record": "01067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee1100000000000000"
+    },
+    {
+      "expect": "Truncated",
+      "id": "network-length-too-long",
+      "note": "network id length 200 with only the real fields behind it",
+      "record": "01c87075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee110000000000000001"
+    }
+  ],
+  "grants": [
+    {
+      "id": "grant-public",
+      "mailbox_id": "8b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657",
+      "mailbox_private_label": "mailbox.g1",
+      "mailbox_public_key": "05c98b37154a05ed496f777fa6ce6a821473e568e8b895ed532b7e0896a0297c10",
+      "network_id": "7075626c6963",
+      "note": "the public network, version 1",
+      "record": "01067075626c69638b7dcf0a10b14c107605f08d8650d87ef99bcea965bf6d4a21bd3961bb073657fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee110000000000000001",
+      "registration_version": 1,
+      "write_private_key": "fbc5595107bc4ed2ca304235ae0f38c2a8587c9ddf895fec2c27f15f49b4ee11",
+      "write_private_label": "write.g1",
+      "write_public_key": "054c56b568cd338980b7991b381821af13169805ff372d5f4d550b554c5d27743f"
+    },
+    {
+      "id": "grant-version-max",
+      "mailbox_id": "dadac1990cbe310816371e92e1828c07a43c953a21270f94f61ed11fce184f1f",
+      "mailbox_private_label": "mailbox.g2",
+      "mailbox_public_key": "05ecc27b846df77e1c5d28bf8e8fa3db12adfe73f1847c264544991b00a08ff03f",
+      "network_id": "66616d696c79",
+      "note": "registration version 2^64 - 1",
+      "record": "010666616d696c79dadac1990cbe310816371e92e1828c07a43c953a21270f94f61ed11fce184f1f5cfbff1b1c959bc4b1a72260509d08b97ff4c330794ed8421e7fad55d977caa8ffffffffffffffff",
+      "registration_version": 18446744073709551615,
+      "write_private_key": "5cfbff1b1c959bc4b1a72260509d08b97ff4c330794ed8421e7fad55d977caa8",
+      "write_private_label": "write.g2",
+      "write_public_key": "05e3995724063b7cb21a895be6a419e5a80d819d5a36031554abc3d9ed51c73372"
+    },
+    {
+      "id": "grant-network-255",
+      "mailbox_id": "dfc4177fa4aedc8f74f738bf60eca07d2bfcf1cf3ab7f122b02e9b020d7fecc4",
+      "mailbox_private_label": "mailbox.g3",
+      "mailbox_public_key": "05a1a8d06ddf789ed90b073d88025dc9bf6094732f876ed6c0e49b920d72e7ed49",
+      "network_id": "6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e",
+      "note": "a network id of 255 bytes: the 329-byte record",
+      "record": "01ff6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6edfc4177fa4aedc8f74f738bf60eca07d2bfcf1cf3ab7f122b02e9b020d7fecc40e0f64ed92ff75353a02a447c981b3bee57fb9d7c0e4285e5b2a4cdb623971fe0000000000000007",
+      "registration_version": 7,
+      "write_private_key": "0e0f64ed92ff75353a02a447c981b3bee57fb9d7c0e4285e5b2a4cdb623971fe",
+      "write_private_label": "write.g3",
+      "write_public_key": "05b4f063b1f78ad03994c9a9e6ce00a2115d4bfa869eb610bb1cdc3c8083936201"
+    },
+    {
+      "id": "grant-network-1",
+      "mailbox_id": "82880628987653733cd64d555533b2cf8e0c20a7c7cbd278608d0a0ef8b698b4",
+      "mailbox_private_label": "mailbox.g4",
+      "mailbox_public_key": "05c1494114207757629d8c93b72147cbb55131d74d9627f2a10408ac532f26590f",
+      "network_id": "78",
+      "note": "a network id of 1 byte",
+      "record": "01017882880628987653733cd64d555533b2cf8e0c20a7c7cbd278608d0a0ef8b698b4bae13f70cd0f58ee306d5448fd4953bb73336caee8e94f63a27d736d3176bfc00102030405060708",
+      "registration_version": 72623859790382856,
+      "write_private_key": "bae13f70cd0f58ee306d5448fd4953bb73336caee8e94f63a27d736d3176bfc0",
+      "write_private_label": "write.g4",
+      "write_public_key": "05296cd62306df45603060fdda731ed42692f70d9251650263b0b259c0e537ac1f"
+    }
+  ],
+  "intro_negatives": [
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 1,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "InvalidSignature",
+      "id": "other-device-key",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "a real signature by another device key, presented under the active one",
+      "signature": "1ec7efe3a4a30b219b54058f1f9013628ec5d528270d97bfee78988c6eff33fa6edcf394c8569787b369a512dba71409730161913d4a3b7018259b6610425481",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "signer_public_key": "0538daf69ed0521591fa4162375b52286721998144fdaee1699f64f0f5079cb501"
+    },
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 1,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "InvalidSignature",
+      "id": "other-node",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "node_peer_id": "00240801122003207e91eacdd2cb637f438285c58ba12a00b90f8d81f058f379448c7c86c25d",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "the honest signature presented at another node",
+      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "signer_public_key": null
+    },
+    {
+      "account_id": "d770958147d7d568caab2f9459bc8978011680784f98b3ff03c7b08d3b402de3",
+      "device_id": 1,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "InvalidSignature",
+      "id": "other-account",
+      "identity_public_key": "05d187e81e3c98bd066c6c3cbcd09ff16114fb72bbc89cc23476f9111c2f1b3606",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "the honest signature presented for another account",
+      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "signer_public_key": null
+    },
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 2,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "InvalidSignature",
+      "id": "other-device-id",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "the honest signature presented for device id 2",
+      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "signer_public_key": null
+    },
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 1,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "InvalidSignature",
+      "id": "other-nonce",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "397c573ca860e4bacffeb5e5aa4461019fcc4839d031ff08cb9025e63a7cbbd1",
+      "note": "the honest signature presented with another nonce",
+      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "signer_public_key": null
+    },
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 1,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "InvalidSignature",
+      "id": "signature-group-order-added",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "libsignal_accepts_rebuilt_bytes": true,
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "s + L: libsignal accepts it, RFC 8032 and the facade must not",
+      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297fadcce7a34e9b91dd71a6a455cc09e6574f26f9b385dbb9377af9722c7c1e938614",
+      "signature_covers": null,
+      "signer_public_key": null
+    },
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 1,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "InvalidSignature",
+      "id": "signature-sign-bit-flipped",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "the Edwards sign bit of the honest signature inverted",
+      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938684",
+      "signature_covers": null,
+      "signer_public_key": null
+    },
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 1,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "InvalidSignature",
+      "id": "signature-63-bytes",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "a signature one byte short",
+      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e9386",
+      "signature_covers": null,
+      "signer_public_key": null
+    },
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 1,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "InvalidSignature",
+      "id": "domain-read-instead-of-intro-read",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "a real signature by the device key over the mailbox read domain with the same fields",
+      "signature": "0f89140961685cf19b0d620230cf2618bd6ac60b1bdeda4face9a715405398ade16e44b33e5577d1498cec96d406d078e1f7b0f5054bb8a5fdb19d15273dbb08",
+      "signature_covers": "706967656f6e2e6d61696c626f782d726561642e260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "signer_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40"
+    },
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 1,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "InvalidSignature",
+      "id": "signed-by-a-mailbox-key",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "a real signature by a mailbox key over the intro bytes, presented as the device key",
+      "signature": "dd8c37e0cc43b5c348d74a56790be637c345cfe40ef214f60bb4575ff8c3ce1d09a05cabda72dcdfb2e44d345c69524948d1d51c83d12ae7e9049e8d79685806",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "signer_public_key": "05f44e13f77eb7f8c6a5435632d91e1e7aace1db46f7d4c16b2012c9f9f4370e1d"
+    },
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 1,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "NodePeerId",
+      "id": "empty-peer-id",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "node_peer_id": "",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "no node peer id: refused before any signature is checked",
+      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
+      "signature_covers": null,
+      "signer_public_key": null
+    },
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 1,
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "expect": "NodePeerId",
+      "id": "peer-id-256-bytes",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "node_peer_id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "a peer id with no one-byte length prefix",
+      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
+      "signature_covers": null,
+      "signer_public_key": null
+    }
+  ],
+  "intro_proofs": [
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 1,
+      "device_private_label": "device.a.0",
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "id": "intro-sign-bit-0",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "device key with Edwards sign bit 0, device id 1",
+      "signature": "ebbbf39d2268b088fbb92ed7d9aeb1b515f5b291365c21bad3524003b1a477cabf0a82bab43a0353f28c36fa04b8f95564313c1132c187a685e618d37990ae05",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d"
+    },
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "device_id": 127,
+      "device_private_label": "device.b.1",
+      "device_public_key": "05221a594b335eb3ef535477b4abaa8cf1b7c4bb793d26d4fc235f6ac5018f4764",
+      "id": "intro-sign-bit-1",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "note": "device key with sign bit 1, device id 127",
+      "signature": "c0fe111ff1b6faf776355647b06dbb23352a51458332954827bb8499db9d4bd08e0160fdeaa1e1bd0d6e6f48344883d221d0756bbc95f3b0d6e69eed4a17188a",
+      "signature_sign_bit": 1,
+      "signed_bytes": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d7fdbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d"
+    },
+    {
+      "account_id": "d770958147d7d568caab2f9459bc8978011680784f98b3ff03c7b08d3b402de3",
+      "device_id": 2,
+      "device_private_label": "device.a.0",
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "id": "intro-other-account",
+      "identity_public_key": "05d187e81e3c98bd066c6c3cbcd09ff16114fb72bbc89cc23476f9111c2f1b3606",
+      "node_peer_id": "00240801122003207e91eacdd2cb637f438285c58ba12a00b90f8d81f058f379448c7c86c25d",
+      "nonce": "4aff1e749d8e2fa5241f3198ca42c28c4003f994af9a5d6c9c15ed28cfdf32bd",
+      "note": "another account and device id 2",
+      "signature": "7963e83e994efd67b1e65cd340ac183ebe4919bd0edc4f0a03b22390e6989a1a1cd5c94dfb44cc5fcc41e3751f120d0268549fa58c90f9144d5ed52bd52e1e0d",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e696e74726f2d726561642e76312600240801122003207e91eacdd2cb637f438285c58ba12a00b90f8d81f058f379448c7c86c25dd770958147d7d568caab2f9459bc8978011680784f98b3ff03c7b08d3b402de3024aff1e749d8e2fa5241f3198ca42c28c4003f994af9a5d6c9c15ed28cfdf32bd"
+    }
+  ],
+  "lengths": {
+    "grant_max": 329,
+    "grant_version": 1,
+    "write_signed": 93,
+    "write_stored": 72
+  },
+  "libsignal_rev": "b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+  "read_negatives": [
+    {
+      "expect": "InvalidSignature",
+      "id": "other-mailbox-key",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "a real signature by another mailbox key, presented under the registered one",
+      "signature": "98e04ac73b58398dd3231d7e2875ed667b295c5f44ec0e4c1e0d26b22ead897d0790a59bde880f2dc93e6e5d513825f61819d5b4e105f698e9279427c3132301",
+      "signature_covers": "706967656f6e2e6d61696c626f782d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e082577b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "signer_public_key": "05840b772017df70ead13ec4ce3b017890a9059e9e2af4fbccaf0322c79fdfb537"
+    },
+    {
+      "expect": "InvalidSignature",
+      "id": "other-node",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "00240801122003207e91eacdd2cb637f438285c58ba12a00b90f8d81f058f379448c7c86c25d",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "the honest signature presented at another node",
+      "signature": "73c812f67178e201729b7205760e6e97b0f96a6ff46624ece1c5db2a3ee90ebda25d4da82f6cb2c4b41e89267e61c42e6cb6b5904d8749054f6aa6211ce22201",
+      "signature_covers": "706967656f6e2e6d61696c626f782d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e082577b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "signer_public_key": null
+    },
+    {
+      "expect": "InvalidSignature",
+      "id": "peer-id-prefix",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "the honest signature presented with the first 37 bytes of the peer id",
+      "signature": "73c812f67178e201729b7205760e6e97b0f96a6ff46624ece1c5db2a3ee90ebda25d4da82f6cb2c4b41e89267e61c42e6cb6b5904d8749054f6aa6211ce22201",
+      "signature_covers": "706967656f6e2e6d61696c626f782d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e082577b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "signer_public_key": null
+    },
+    {
+      "expect": "InvalidSignature",
+      "id": "other-nonce",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "d14a72855951822c7d5df58cb99985fc609450c1394a1096bf1aee632667d1ba",
+      "note": "the honest signature presented with another nonce",
+      "signature": "73c812f67178e201729b7205760e6e97b0f96a6ff46624ece1c5db2a3ee90ebda25d4da82f6cb2c4b41e89267e61c42e6cb6b5904d8749054f6aa6211ce22201",
+      "signature_covers": "706967656f6e2e6d61696c626f782d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e082577b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "signer_public_key": null
+    },
+    {
+      "expect": "InvalidSignature",
+      "id": "signature-group-order-added",
+      "libsignal_accepts_rebuilt_bytes": true,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "s + L: libsignal accepts it, RFC 8032 and the facade must not",
+      "signature": "73c812f67178e201729b7205760e6e97b0f96a6ff46624ece1c5db2a3ee90ebd8f3143054acfc41c8bbb80c95c5ba3436cb6b5904d8749054f6aa6211ce22211",
+      "signature_covers": null,
+      "signer_public_key": null
+    },
+    {
+      "expect": "InvalidSignature",
+      "id": "signature-sign-bit-flipped",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "the Edwards sign bit of the honest signature inverted",
+      "signature": "73c812f67178e201729b7205760e6e97b0f96a6ff46624ece1c5db2a3ee90ebda25d4da82f6cb2c4b41e89267e61c42e6cb6b5904d8749054f6aa6211ce22281",
+      "signature_covers": null,
+      "signer_public_key": null
+    },
+    {
+      "expect": "InvalidSignature",
+      "id": "signature-63-bytes",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "a signature one byte short",
+      "signature": "73c812f67178e201729b7205760e6e97b0f96a6ff46624ece1c5db2a3ee90ebda25d4da82f6cb2c4b41e89267e61c42e6cb6b5904d8749054f6aa6211ce222",
+      "signature_covers": null,
+      "signer_public_key": null
+    },
+    {
+      "expect": "InvalidSignature",
+      "id": "domain-get-instead-of-read",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "a real signature over the retired pigeon.mailbox-get.v1 domain with the same fields",
+      "signature": "f527d99c3ba66012d5c6209dd4408f2c391442ac76de2280d01df05a07c4e1d98683d7b290356a548b6173d86626642bac4380fb6b9bc077e05fc9f51082f70e",
+      "signature_covers": "706967656f6e2e6d61696c626f782d6765742e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e082577b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "signer_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639"
+    },
+    {
+      "expect": "InvalidSignature",
+      "id": "domain-keys-instead-of-read",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "a real signature over the registration domain with the same fields",
+      "signature": "5f62f60abbdbfc2ef5b5f743ba908977d8142714f0d2e171c9b68d2a122410c8aa04907b8abdf1b2aa4c395bd63aafadb485c0916e8c0a3c83b2956c8c7dd302",
+      "signature_covers": "706967656f6e2e6d61696c626f782d6b6579732e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e082577b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "signer_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639"
+    },
+    {
+      "expect": "InvalidSignature",
+      "id": "signed-by-a-write-key",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "a real signature by a write key over the read bytes, presented as the mailbox key",
+      "signature": "9058435ebd29953c5cf9b18e93926dbbf7418a39be1737032f499cf787f3909f40eb131737cedeef9784c20b074d7ee85f5c517b3a6fc2649d90068438485a0c",
+      "signature_covers": "706967656f6e2e6d61696c626f782d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e082577b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "signer_public_key": "05e62efa4378716ba288d3a12f9cc041e5d4aa78d944a48efcaa4b47578fdfa94d"
+    },
+    {
+      "expect": "NodePeerId",
+      "id": "empty-peer-id",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "no node peer id: refused before any signature is checked",
+      "signature": "73c812f67178e201729b7205760e6e97b0f96a6ff46624ece1c5db2a3ee90ebda25d4da82f6cb2c4b41e89267e61c42e6cb6b5904d8749054f6aa6211ce22201",
+      "signature_covers": null,
+      "signer_public_key": null
+    },
+    {
+      "expect": "NodePeerId",
+      "id": "peer-id-256-bytes",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "a peer id with no one-byte length prefix",
+      "signature": "73c812f67178e201729b7205760e6e97b0f96a6ff46624ece1c5db2a3ee90ebda25d4da82f6cb2c4b41e89267e61c42e6cb6b5904d8749054f6aa6211ce22201",
+      "signature_covers": null,
+      "signer_public_key": null
+    }
+  ],
+  "read_proofs": [
+    {
+      "id": "read-sign-bit-0",
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_private_label": "mailbox.r.0",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "mailbox key with Edwards sign bit 0, a 38-byte peer id",
+      "signature": "75a992936670b5568670482bc9a90fbc749066f5130835b7cdb339ac33cdfc586fca9f630fa8fb23e70071696fc6222ca95f3d336109bc68372b86f4f625dc01",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e082577b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d"
+    },
+    {
+      "id": "read-sign-bit-1",
+      "mailbox_id": "6d801535a96b366b83935d424ee965ba2dd2be2763e5678a097f53f25220c74c",
+      "mailbox_private_label": "mailbox.s.0",
+      "mailbox_public_key": "05efbddf1eac0b6f0136148ea19f297511ffcd03bc68b6657a238c12221031d45d",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d",
+      "note": "mailbox key with sign bit 1",
+      "signature": "1f336a415478afb1b3243a46d1575ea4de89887611df3d52c2f77dafe05689afa5ab296f9bf54808bb5dc2ce8957cb32439f969ddce41f6b33920daa7564608d",
+      "signature_sign_bit": 1,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e16d801535a96b366b83935d424ee965ba2dd2be2763e5678a097f53f25220c74c7b64c9f1dc62ccaf99608394e3acc63a0a36e5d23b5b351d0430b86b38a2b96d"
+    },
+    {
+      "id": "read-one-byte-peer-id",
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_private_label": "mailbox.r.0",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "7f",
+      "nonce": "d8223e526782752b1568b907ec48d2b5f4e475ebe5ad8afc2669efcc975136c4",
+      "note": "the shortest peer id, 1 byte",
+      "signature": "1a5d64933912323dc76713fcc7d73b1b935196a3bc337e38052b64228990b8dd6b4492f70a82ec119fd69ba4ce7c4b550a15aafb9f7c44835c529ba93ed9f007",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d726561642e7631017fdbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257d8223e526782752b1568b907ec48d2b5f4e475ebe5ad8afc2669efcc975136c4"
+    },
+    {
+      "id": "read-255-byte-peer-id",
+      "mailbox_id": "dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e08257",
+      "mailbox_private_label": "mailbox.r.0",
+      "mailbox_public_key": "05e7ceca912beebc1ebc8fb9f3975163897a3156c39be7981b6a88c9d111fba639",
+      "node_peer_id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "nonce": "79969054f628bcb0cbe56d1c100e59a24e14fe15ac0daa6db1cd65f43f22211c",
+      "note": "the longest peer id, 255 bytes",
+      "signature": "3afe27d1a01ebfb11e9defabb06eb7199766ff492c15eadcb7db01472894f435bec5c1c4b5ab667124c479e08f963d9975c62cf91f714a79c4faa7df3a745608",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d726561642e7631ffc3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3dbf5c8a98a805376155abb48a04b940c78a868b6f5646522196d4b12d8e0825779969054f628bcb0cbe56d1c100e59a24e14fe15ac0daa6db1cd65f43f22211c"
+    }
+  ],
+  "strings": {
+    "account_id_prefix": "pigeon.account-id.v1",
+    "intro_read_domain": "pigeon.intro-read.v1",
+    "mailbox_id_prefix": "pigeon.mailbox-id.v1",
+    "read_domain": "pigeon.mailbox-read.v1",
+    "registration_domain": "pigeon.mailbox-keys.v1",
+    "retired_get_domain": "pigeon.mailbox-get.v1",
+    "write_domain": "pigeon.mailbox-put.v1"
+  },
+  "write_negatives": [
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "expect": "InvalidSignature",
+      "id": "other-write-key",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "a real signature by another write key, presented under the registered one",
+      "signature": "c674866b24e902ad33a3ef37dd895b3101b8fabfa90932f5b617eb8553bc2ac2ce08da3022720035fe67c8ef5a11405bdd65db147019d3e306f4b7dfa763de08",
+      "signature_covers": "706967656f6e2e6d61696c626f782d7075742e763161087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f000001a16b350800c79ee24d0f642b543924f3a1f77fb6ef61b4606e69922915852c2a286a8178ca",
+      "signer_public_key": "0573fd42b674fb3ddd106a489e1fd704a9b95cde2a6ee95ab059ecaf1d827ef362",
+      "timestamp_ms": 1792800000000,
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "expect": "InvalidSignature",
+      "id": "other-mailbox",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "d9bb6b511d39aeaad1c1afc6a68c5c5953ab8d91e03f24f6f55625ccd7983a48",
+      "mailbox_public_key": "05e734c27ebcb5fe14663ba4b565b894fa037a88b6c16a29c9fb25566ac51cb12a",
+      "note": "the honest signature presented for another mailbox",
+      "signature": "358083f62c8f66f03eedfeade9da1288ab180a790bcad5175d123301a5578b16947a00288c23e1971697de39e019b51a2777f56f22eef96d6bef57034e6ddc0a",
+      "signature_covers": "706967656f6e2e6d61696c626f782d7075742e763161087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f000001a16b350800c79ee24d0f642b543924f3a1f77fb6ef61b4606e69922915852c2a286a8178ca",
+      "signer_public_key": null,
+      "timestamp_ms": 1792800000000,
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a20616e6f74686572206d657373616765"
+      },
+      "expect": "InvalidSignature",
+      "id": "other-blob",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "the honest signature presented with another blob",
+      "signature": "358083f62c8f66f03eedfeade9da1288ab180a790bcad5175d123301a5578b16947a00288c23e1971697de39e019b51a2777f56f22eef96d6bef57034e6ddc0a",
+      "signature_covers": "706967656f6e2e6d61696c626f782d7075742e763161087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f000001a16b350800c79ee24d0f642b543924f3a1f77fb6ef61b4606e69922915852c2a286a8178ca",
+      "signer_public_key": null,
+      "timestamp_ms": 1792800000000,
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "766563756f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "expect": "InvalidSignature",
+      "id": "blob-one-bit-flipped",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "the blob differs in one bit",
+      "signature": "358083f62c8f66f03eedfeade9da1288ab180a790bcad5175d123301a5578b16947a00288c23e1971697de39e019b51a2777f56f22eef96d6bef57034e6ddc0a",
+      "signature_covers": "706967656f6e2e6d61696c626f782d7075742e763161087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f000001a16b350800c79ee24d0f642b543924f3a1f77fb6ef61b4606e69922915852c2a286a8178ca",
+      "signer_public_key": null,
+      "timestamp_ms": 1792800000000,
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "expect": "InvalidSignature",
+      "id": "other-timestamp",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "the honest signature presented with a timestamp one millisecond later",
+      "signature": "358083f62c8f66f03eedfeade9da1288ab180a790bcad5175d123301a5578b16947a00288c23e1971697de39e019b51a2777f56f22eef96d6bef57034e6ddc0a",
+      "signature_covers": "706967656f6e2e6d61696c626f782d7075742e763161087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f000001a16b350800c79ee24d0f642b543924f3a1f77fb6ef61b4606e69922915852c2a286a8178ca",
+      "signer_public_key": null,
+      "timestamp_ms": 1792800000001,
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "expect": "InvalidSignature",
+      "id": "signature-group-order-added",
+      "libsignal_accepts_rebuilt_bytes": true,
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "s + L: libsignal accepts it, RFC 8032 and the facade must not",
+      "signature": "358083f62c8f66f03eedfeade9da1288ab180a790bcad5175d123301a5578b16814ef684a686f3efec33d6dcbe13942f2777f56f22eef96d6bef57034e6ddc1a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "timestamp_ms": 1792800000000,
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "expect": "InvalidSignature",
+      "id": "signature-sign-bit-flipped",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "the Edwards sign bit of the honest signature inverted",
+      "signature": "358083f62c8f66f03eedfeade9da1288ab180a790bcad5175d123301a5578b16947a00288c23e1971697de39e019b51a2777f56f22eef96d6bef57034e6ddc8a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "timestamp_ms": 1792800000000,
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "expect": "InvalidSignature",
+      "id": "signature-63-bytes",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "a signature one byte short",
+      "signature": "358083f62c8f66f03eedfeade9da1288ab180a790bcad5175d123301a5578b16947a00288c23e1971697de39e019b51a2777f56f22eef96d6bef57034e6ddc",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "timestamp_ms": 1792800000000,
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "expect": "InvalidSignature",
+      "id": "signature-65-bytes",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "a signature one byte long",
+      "signature": "358083f62c8f66f03eedfeade9da1288ab180a790bcad5175d123301a5578b16947a00288c23e1971697de39e019b51a2777f56f22eef96d6bef57034e6ddc0a00",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "timestamp_ms": 1792800000000,
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "expect": "InvalidSignature",
+      "id": "domain-read-instead-of-put",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "a real signature by the write key over the read domain with the same fields",
+      "signature": "77aeb60a6021841c6ea3d50c5f2d36c7ec3bd32569ccb2b72a101e01b1b3f4c6cfcc87fa2446b3467574af500bf06526089f1a79115448e571658a6f27ad1703",
+      "signature_covers": "706967656f6e2e6d61696c626f782d726561642e7661087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f000001a16b350800c79ee24d0f642b543924f3a1f77fb6ef61b4606e69922915852c2a286a8178ca",
+      "signer_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28",
+      "timestamp_ms": 1792800000000,
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "expect": "InvalidSignature",
+      "id": "signed-by-the-mailbox-key",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "a real signature by the mailbox key over the write bytes, presented as the write key",
+      "signature": "c4951a7cac993ef9e1b758a13a98d24af4b275b6e9f370eeba0ff856c07ad1391b8511aabf82cff89770c5dea472c23db8f86acf254f73ee292bae3e0288f888",
+      "signature_covers": "706967656f6e2e6d61696c626f782d7075742e763161087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f000001a16b350800c79ee24d0f642b543924f3a1f77fb6ef61b4606e69922915852c2a286a8178ca",
+      "signer_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "timestamp_ms": 1792800000000,
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    }
+  ],
+  "write_proofs": [
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "blob_digest": "c79ee24d0f642b543924f3a1f77fb6ef61b4606e69922915852c2a286a8178ca",
+      "id": "put-small-sign-bit-0",
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_private_label": "mailbox.w1",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "a small blob, write key with Edwards sign bit 0",
+      "signature": "463af18bc18fd47e1e2f42816e22e96127d62da19e0dc0e6020061112703ee7871a5674429488e3f5807047388084fd97171c36a364625b938b3f0c203af150f",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d7075742e763161087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f000001a16b350800c79ee24d0f642b543924f3a1f77fb6ef61b4606e69922915852c2a286a8178ca",
+      "stored": "000001a16b350800463af18bc18fd47e1e2f42816e22e96127d62da19e0dc0e6020061112703ee7871a5674429488e3f5807047388084fd97171c36a364625b938b3f0c203af150f",
+      "timestamp_ms": 1792800000000,
+      "write_private_label": "write.a.2",
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "766563746f7220626c6f623a2061207365616c6564206d657373616765"
+      },
+      "blob_digest": "c79ee24d0f642b543924f3a1f77fb6ef61b4606e69922915852c2a286a8178ca",
+      "id": "put-small-sign-bit-1",
+      "mailbox_id": "61087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f",
+      "mailbox_private_label": "mailbox.w1",
+      "mailbox_public_key": "05c943d316b3f9ae0908a3fa268cdb84d967f8ce23385cf8eaa4fe93331f299a66",
+      "note": "the same blob and mailbox, write key with sign bit 1",
+      "signature": "8b4d80d05d55eeaca7313a6e867f8344d8e3302e8de3e235c34c75d395c690954ffc43bc47a19186c2ee4c7d95fb7897f60ee38c0b11409909a66f405e27d78f",
+      "signature_sign_bit": 1,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d7075742e763161087ff9aa9d8ab74c4562ed583ed9bd0b276285e94421c1d8cdaf1bbd0fd58f000001a16b350800c79ee24d0f642b543924f3a1f77fb6ef61b4606e69922915852c2a286a8178ca",
+      "stored": "000001a16b3508008b4d80d05d55eeaca7313a6e867f8344d8e3302e8de3e235c34c75d395c690954ffc43bc47a19186c2ee4c7d95fb7897f60ee38c0b11409909a66f405e27d78f",
+      "timestamp_ms": 1792800000000,
+      "write_private_label": "write.b.0",
+      "write_public_key": "0542483a987254e2f80e8448fe801b2dcdf7a683715ea42b2e7595ed23cce47f0a"
+    },
+    {
+      "blob": {
+        "hex": "00"
+      },
+      "blob_digest": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "id": "put-timestamp-zero",
+      "mailbox_id": "d9bb6b511d39aeaad1c1afc6a68c5c5953ab8d91e03f24f6f55625ccd7983a48",
+      "mailbox_private_label": "mailbox.w2",
+      "mailbox_public_key": "05e734c27ebcb5fe14663ba4b565b894fa037a88b6c16a29c9fb25566ac51cb12a",
+      "note": "timestamp 0",
+      "signature": "089d75afa3a2b183ab9e56027b5cc49a4d4da758faa610ba743cf16c84c9b9d156dd3c00e33e4b37dbce57be193f27f82be7b7de065fbdc759ef03fb750f200e",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d7075742e7631d9bb6b511d39aeaad1c1afc6a68c5c5953ab8d91e03f24f6f55625ccd7983a4800000000000000006e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "stored": "0000000000000000089d75afa3a2b183ab9e56027b5cc49a4d4da758faa610ba743cf16c84c9b9d156dd3c00e33e4b37dbce57be193f27f82be7b7de065fbdc759ef03fb750f200e",
+      "timestamp_ms": 0,
+      "write_private_label": "write.a.2",
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "hex": "fffe"
+      },
+      "blob_digest": "b3d510ef04275ca8e698e5b3cbb0ece3949ef9252f0cdc839e9ee347409a2209",
+      "id": "put-timestamp-max",
+      "mailbox_id": "d9bb6b511d39aeaad1c1afc6a68c5c5953ab8d91e03f24f6f55625ccd7983a48",
+      "mailbox_private_label": "mailbox.w2",
+      "mailbox_public_key": "05e734c27ebcb5fe14663ba4b565b894fa037a88b6c16a29c9fb25566ac51cb12a",
+      "note": "timestamp 2^64 - 1",
+      "signature": "62dbf3fdf67de17031fc5c2114871a7e27cc30c0e24ce783b4e477327799515b56e9c59f35ec683655b46243005ec15dd794b9962d536e20a9dcf07f0387fc0c",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d7075742e7631d9bb6b511d39aeaad1c1afc6a68c5c5953ab8d91e03f24f6f55625ccd7983a48ffffffffffffffffb3d510ef04275ca8e698e5b3cbb0ece3949ef9252f0cdc839e9ee347409a2209",
+      "stored": "ffffffffffffffff62dbf3fdf67de17031fc5c2114871a7e27cc30c0e24ce783b4e477327799515b56e9c59f35ec683655b46243005ec15dd794b9962d536e20a9dcf07f0387fc0c",
+      "timestamp_ms": 18446744073709551615,
+      "write_private_label": "write.a.2",
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    },
+    {
+      "blob": {
+        "fill": "a5",
+        "len": 262144
+      },
+      "blob_digest": "b9b8561490d31103a2783ddcbf67ffcb6aa02b1aa71a9800aad615aeb20c8c55",
+      "id": "put-256-kib",
+      "mailbox_id": "e165a9ad9990a023709f1bcb5e288f209d8e78576e97d423f4f6f9bd0f4d3e12",
+      "mailbox_private_label": "mailbox.w3",
+      "mailbox_public_key": "0566a87b67ff547c9661505e0fb6b996cc6b63acfab861f276bc982b84e013c47d",
+      "note": "a blob of the largest bucket, 262144 bytes of 0xa5",
+      "signature": "e38189db7a29e6eb5c6fde29c432230ebf70cf87e14213e581f9591d28123ad9a940c62a6e10f4d93b4754cd5dc90b75884aad3aa075a5bf80dfe020501d3686",
+      "signature_sign_bit": 1,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d7075742e7631e165a9ad9990a023709f1bcb5e288f209d8e78576e97d423f4f6f9bd0f4d3e12000001a16b350801b9b8561490d31103a2783ddcbf67ffcb6aa02b1aa71a9800aad615aeb20c8c55",
+      "stored": "000001a16b350801e38189db7a29e6eb5c6fde29c432230ebf70cf87e14213e581f9591d28123ad9a940c62a6e10f4d93b4754cd5dc90b75884aad3aa075a5bf80dfe020501d3686",
+      "timestamp_ms": 1792800000001,
+      "write_private_label": "write.b.0",
+      "write_public_key": "0542483a987254e2f80e8448fe801b2dcdf7a683715ea42b2e7595ed23cce47f0a"
+    },
+    {
+      "blob": {
+        "hex": "42"
+      },
+      "blob_digest": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c",
+      "id": "put-one-byte-blob",
+      "mailbox_id": "e165a9ad9990a023709f1bcb5e288f209d8e78576e97d423f4f6f9bd0f4d3e12",
+      "mailbox_private_label": "mailbox.w3",
+      "mailbox_public_key": "0566a87b67ff547c9661505e0fb6b996cc6b63acfab861f276bc982b84e013c47d",
+      "note": "the smallest blob",
+      "signature": "c5a1a7121732ae65cfd65c8a058acf4df3137614799dca8a216c3766790bafc4c25937df6384329b39fea7d16ee297cf42501f5c30c6c12e381e664b8d0b230c",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d7075742e7631e165a9ad9990a023709f1bcb5e288f209d8e78576e97d423f4f6f9bd0f4d3e12000001a16b350802df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c",
+      "stored": "000001a16b350802c5a1a7121732ae65cfd65c8a058acf4df3137614799dca8a216c3766790bafc4c25937df6384329b39fea7d16ee297cf42501f5c30c6c12e381e664b8d0b230c",
+      "timestamp_ms": 1792800000002,
+      "write_private_label": "write.a.2",
+      "write_public_key": "0579e5731b4c86425b13abda7873c5fc4fe074b0d3df379bf6592c231496e61d28"
+    }
+  ]
+}

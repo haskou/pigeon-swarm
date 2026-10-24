@@ -371,6 +371,7 @@ fn identity_records::device_list::VerifiedDeviceList::active_device(&self,device
 fn identity_records::device_list::VerifiedDeviceList::learn_from_stale(bytes:&[u8],keys:&AccountKeys,held:&Self)->Result<StaleListOutcome,RecordError>
 fn identity_records::device_list::VerifiedDeviceList::merge(&self,other:&Self)->Result<(DeviceSet,u64),RecordError>
 fn identity_records::device_list::VerifiedDeviceList::verify(bytes:&[u8],keys:&AccountKeys,known:Option<&Self>)->Result<Self,RecordError>
+fn identity_records::device_list::VerifiedDeviceList::with_trusted_revocations(&self,revoked:&[(DeviceId,DeviceAuthPublicKey)])->Result<Self,RecordError>
 fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 fn identity_records::identity_doc::VerifiedIdentityDoc::network_ids(&self)->&[NetworkId]
 fn identity_records::identity_doc::VerifiedIdentityDoc::verify(bytes:&[u8],expected_account:&AccountId,pinned_pq:Option<&IdentityPqPublicKey>,known_version:Option<u64>)->Result<Self,RecordError>

@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The stored form of one device key: its entry, and the conversion to and
 //! from the `DeviceList` record's entries (for one key, and for a whole set).
+//!
+//! **Why reusing an id is safe** (decision S2, ADR 0011 section 2.6, the
+//! module documentation of `device_list` points here): libsignal finds a
+//! session by (name, device id) and, on send, checks only the remote identity
+//! key, which every device of an account shares (`message_encrypt`,
+//! `rust/protocol/src/session_management.rs` at `b2a5c30`). A device-bound
+//! session is opened with a `RemoteDevice`, whose libsignal address name
+//! includes a hash of the device key, so a session opened with the revoked
+//! holder of an id is never found for the new holder.
 
 use std::collections::BTreeMap;
 

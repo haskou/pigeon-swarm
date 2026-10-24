@@ -33,13 +33,8 @@
 //! **A list at or below the held version** still teaches its tombstones
 //! ([`VerifiedDeviceList::learn_from_stale`], ADR 0011 section 2.6 point 6).
 //!
-//! **Why reusing an id is safe** (decision S2, ADR 0011 section 2.6):
-//! libsignal finds a session by (name, device id) and, on send, checks only
-//! the remote identity key, which every device of an account shares
-//! (`message_encrypt`, `rust/protocol/src/session_management.rs` at
-//! `b2a5c30`). A device-bound session is opened with a [`RemoteDevice`], whose
-//! libsignal address name includes a hash of the device key, so a session
-//! opened with the revoked holder of an id is never found for the new holder.
+//! **Why reusing an id is safe** (decision S2, ADR 0011 section 2.6): the
+//! argument is in the documentation of the private `entry` module.
 
 use std::collections::BTreeMap;
 
@@ -284,15 +279,7 @@ impl VerifiedDeviceList {
         let signed: Signed<DeviceList> = <DeviceList as RecordCodec>::decode(bytes)?;
         let received = DeviceSet::from_entries(&signed.fields.devices)?;
         verify_decoded(&signed, keys, None, known.map(|known| known.version))?;
-        let devices = match known {
-            None => received,
-            Some(known) => match known.devices.merge(&received) {
-                Ok(joined) => joined,
-                Err(_over_the_cap) => {
-                    DeviceSet(merge::with_revocations_of(&known.devices.0, &received.0)?)
-                }
-            },
-        };
+        let devices = merge::join_known(known.map(|known| &known.devices), received)?;
         Ok(Self {
             account_id: keys.account_id,
             version: signed.fields.version,
@@ -336,6 +323,26 @@ impl VerifiedDeviceList {
         held: &Self,
     ) -> Result<StaleListOutcome, RecordError> {
         learn::learn_from_stale(bytes, keys, held)
+    }
+
+    /// The held list with `revoked` applied as tombstones at the held version
+    /// (the stale step's `with_tombstones`): a listed key becomes revoked and
+    /// keeps its id; an unknown key is added as revoked under the given id and
+    /// never becomes active.
+    ///
+    /// **No signature is checked: the caller vouches for `revoked`.** It must
+    /// be a set the verifier's own profile stored (SQLCipher-protected) after
+    /// [`Self::learn_from_stale`] verified both signatures, never one from the
+    /// network or a peer.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::DeviceListFull`] if the result passes [`MAX_DEVICE_ENTRIES`].
+    pub fn with_trusted_revocations(
+        &self,
+        revoked: &[(DeviceId, DeviceAuthPublicKey)],
+    ) -> Result<Self, RecordError> {
+        learn::with_trusted_revocations(self, revoked)
     }
 
     /// The account.

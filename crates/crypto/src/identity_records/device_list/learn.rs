@@ -4,9 +4,11 @@
 //! documentation. The tombstone rule is the node's (`new_tombstones`,
 //! `with_tombstones`), not a copy of it.
 
-use pigeon_proto::identity_records::DeviceList;
+use pigeon_proto::identity_records::{DeviceEntry, DeviceList, DeviceState};
 
 use super::{DeviceSet, StaleListOutcome, VerifiedDeviceList};
+use crate::device::DeviceId;
+use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
 use crate::identity_records::device_join::stale::{new_tombstones, with_tombstones};
 use crate::identity_records::{AccountKeys, RecordCodec, verify_decoded};
@@ -40,4 +42,25 @@ pub(super) fn learn_from_stale(
         held.version,
         devices,
     )))
+}
+
+/// See [`VerifiedDeviceList::with_trusted_revocations`].
+pub(super) fn with_trusted_revocations(
+    held: &VerifiedDeviceList,
+    revoked: &[(DeviceId, DeviceAuthPublicKey)],
+) -> Result<VerifiedDeviceList, RecordError> {
+    let tombstones: Vec<DeviceEntry> = revoked
+        .iter()
+        .map(|(device_id, key)| DeviceEntry {
+            auth_public_key: key.serialize(),
+            device_id: device_id.get(),
+            state: DeviceState::Revoked,
+        })
+        .collect();
+    let devices = DeviceSet::from_entries(&with_tombstones(&held.devices.entries(), &tombstones)?)?;
+    Ok(VerifiedDeviceList::stored(
+        held.account_id,
+        held.version,
+        devices,
+    ))
 }

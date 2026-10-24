@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use pigeon_proto::identity_records::DeviceEntry;
 
+use super::DeviceSet;
 use super::entry::{Entry, KeyBytes};
 use crate::error::RecordError;
 use crate::identity_records::device_join::stale::{new_tombstones, with_tombstones};
@@ -67,4 +68,20 @@ pub(super) fn with_revocations_of(
 /// The record entries of a map, in ascending key order.
 fn records_of(entries: &BTreeMap<KeyBytes, Entry>) -> Vec<DeviceEntry> {
     entries.values().copied().map(Entry::to_record).collect()
+}
+
+/// The devices of a verified list: `received` alone for a first list,
+/// otherwise the join with what the verifier `known` holds, or, if that join
+/// would pass the cap, `known` with only the received tombstones
+/// (`VerifiedDeviceList::verify`).
+pub(super) fn join_known(
+    known: Option<&DeviceSet>,
+    received: DeviceSet,
+) -> Result<DeviceSet, RecordError> {
+    let Some(known) = known else {
+        return Ok(received);
+    };
+    known
+        .merge(&received)
+        .or_else(|_over_the_cap| Ok(DeviceSet(with_revocations_of(&known.0, &received.0)?)))
 }

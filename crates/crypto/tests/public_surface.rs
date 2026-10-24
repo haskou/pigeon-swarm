@@ -389,6 +389,10 @@ fn every_identity_record_function_has_the_documented_signature() {
     ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::verify;
     let _: fn(&[u8], &AccountKeys, &VerifiedDeviceList) -> Result<StaleListOutcome, RecordError> =
         VerifiedDeviceList::learn_from_stale;
+    let _: fn(
+        &VerifiedDeviceList,
+        &[(DeviceId, DeviceAuthPublicKey)],
+    ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::with_trusted_revocations;
     let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a AccountId = VerifiedDeviceList::account_id;
     let _: fn(&VerifiedDeviceList) -> u64 = VerifiedDeviceList::version;
     let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a DeviceSet = VerifiedDeviceList::devices;

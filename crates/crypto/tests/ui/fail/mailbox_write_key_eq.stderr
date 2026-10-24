@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&MailboxWriteKey`
+ --> tests/ui/fail/mailbox_write_key_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &MailboxWriteKey
+  |         |
+  |         &MailboxWriteKey
+  |
+note: `MailboxWriteKey` does not implement `PartialEq`
+ --> src/mailbox_write_key.rs
+  |
+  | pub struct MailboxWriteKey(CurveScalar);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `MailboxWriteKey` is defined in another crate

@@ -28,7 +28,7 @@ use pigeon_crypto::dual_signature::{
 };
 use pigeon_crypto::error::{
     AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, IdentityKeyError, KdfError,
-    LocalProtectionError, PasswordError, RecordError, SeedError,
+    LocalProtectionError, MailboxRegistrationError, PasswordError, RecordError, SeedError,
 };
 use pigeon_crypto::history::error::HistoryError;
 use pigeon_crypto::history::open::open_object;
@@ -61,6 +61,14 @@ use pigeon_crypto::local_protection::{
     change_password, create_password_only, create_password_only_with_seed, reduce_memory_use,
     strengthen_now, unlock_password_only,
 };
+use pigeon_crypto::mailbox_key::{
+    MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature, mailbox_id_of,
+};
+use pigeon_crypto::mailbox_registration::{
+    MailboxRegistration, REGISTRATION_CONTENT_LEN, REGISTRATION_SIGNED_LEN, RegistrationOutcome,
+    VersionFloor,
+};
+use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::password::Password;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, SignedPrekeyBatch, VerifiedPrekeyBatch, generate_one_time_prekeys,
@@ -76,6 +84,7 @@ use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
     first_message_one_time_prekey_id,
 };
+use pigeon_proto::mailbox::MailboxId;
 use zeroize::Zeroizing;
 
 #[test]
@@ -493,6 +502,59 @@ fn every_directory_function_has_the_documented_signature() {
     let _: fn(&DeviceListJoin) -> Vec<u8> = DeviceListJoin::to_bytes;
     let _: fn(&[u8], &AccountId) -> Result<DeviceListJoin, RecordError> =
         DeviceListJoin::from_bytes;
+}
+
+/// Card PS-493 (ADR 0021 sections 2.1, 2.3, 2.9): the mailbox keys, the mailbox
+/// id and the registration record.
+#[test]
+fn every_mailbox_function_has_the_documented_signature() {
+    // mailbox_key.rs
+    let _: fn(Option<&RootKey>, &dyn Clock) -> Result<MailboxKey, CryptoError> =
+        MailboxKey::generate;
+    let _: fn(&MailboxKey) -> Result<MailboxPublicKey, CryptoError> = MailboxKey::public_key;
+    let _: fn(&[u8]) -> Result<MailboxPublicKey, IdentityKeyError> =
+        MailboxPublicKey::from_serialized;
+    let _: fn(&MailboxPublicKey) -> [u8; 33] = MailboxPublicKey::serialize;
+    let _: fn(&MailboxPublicKey) -> MailboxId = MailboxPublicKey::mailbox_id;
+    let _: fn(&[u8]) -> Result<MailboxId, IdentityKeyError> = mailbox_id_of;
+    let _: fn(&[u8]) -> Result<MailboxSignature, CryptoError> = MailboxSignature::from_bytes;
+    let _: for<'a> fn(&'a MailboxSignature) -> &'a [u8; MAILBOX_SIGNATURE_LEN] =
+        MailboxSignature::as_bytes;
+    // mailbox_write_key.rs
+    let _: fn(Option<&RootKey>, &dyn Clock) -> Result<MailboxWriteKey, CryptoError> =
+        MailboxWriteKey::generate;
+    let _: fn(&MailboxWriteKey) -> Result<MailboxWritePublicKey, CryptoError> =
+        MailboxWriteKey::public_key;
+    let _: fn(&[u8]) -> Result<MailboxWritePublicKey, IdentityKeyError> =
+        MailboxWritePublicKey::from_serialized;
+    let _: fn(&MailboxWritePublicKey) -> [u8; 33] = MailboxWritePublicKey::serialize;
+    // mailbox_registration.rs
+    let _: fn(
+        &MailboxKey,
+        u64,
+        &MailboxWritePublicKey,
+    ) -> Result<MailboxRegistration, MailboxRegistrationError> = MailboxRegistration::sign;
+    let _: fn(&[u8], u64, &[u8], &[u8]) -> Result<MailboxRegistration, MailboxRegistrationError> =
+        MailboxRegistration::from_parts;
+    let _: for<'a, 'b> fn(
+        &'a MailboxRegistration,
+        &'b VersionFloor<'b>,
+    ) -> Result<RegistrationOutcome, MailboxRegistrationError> = MailboxRegistration::verify;
+    let _: fn(&MailboxRegistration) -> MailboxId = MailboxRegistration::mailbox_id;
+    let _: for<'a> fn(&'a MailboxRegistration) -> &'a MailboxPublicKey =
+        MailboxRegistration::mailbox_public_key;
+    let _: fn(&MailboxRegistration) -> u64 = MailboxRegistration::version;
+    let _: for<'a> fn(&'a MailboxRegistration) -> &'a MailboxWritePublicKey =
+        MailboxRegistration::write_public_key;
+    let _: for<'a> fn(&'a MailboxRegistration) -> &'a MailboxSignature =
+        MailboxRegistration::signature;
+    let _: fn(&MailboxRegistration) -> [u8; REGISTRATION_SIGNED_LEN] =
+        MailboxRegistration::signed_bytes;
+    let _: fn(&MailboxRegistration) -> [u8; REGISTRATION_CONTENT_LEN] =
+        MailboxRegistration::content_bytes;
+    assert_eq!(MAILBOX_SIGNATURE_LEN, 64);
+    assert_eq!(REGISTRATION_SIGNED_LEN, 96);
+    assert_eq!(REGISTRATION_CONTENT_LEN, 138);
 }
 
 /// `pigeon_crypto::clock::Clock` is a re-export, so its signature lives in

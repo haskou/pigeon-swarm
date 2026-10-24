@@ -5,6 +5,8 @@
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device_auth::{DeviceAuthPublicKey, DeviceAuthSignature};
 use pigeon_crypto::identity::IdentityPublicKey;
+use pigeon_crypto::mailbox_key::{MailboxPublicKey, MailboxSignature};
+use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 
 fn main() {
     let bytes = [0_u8; 33];
@@ -14,4 +16,7 @@ fn main() {
     }
     let _ = DeviceAuthPublicKey::from_serialized(&bytes);
     let _ = DeviceAuthSignature::from_bytes(&[0_u8; 64]);
+    let _ = MailboxPublicKey::from_serialized(&bytes);
+    let _ = MailboxWritePublicKey::from_serialized(&bytes);
+    let _ = MailboxSignature::from_bytes(&[0_u8; 64]);
 }

@@ -1,0 +1,1021 @@
+{
+  "adr": "0021",
+  "card": "PS-493",
+  "content_length": 138,
+  "floors": [
+    {
+      "expect": "newer",
+      "held": {
+        "kind": "unset"
+      },
+      "id": "nothing-held-accepts-version-1",
+      "record": "a-v1"
+    },
+    {
+      "expect": "newer",
+      "held": {
+        "kind": "unset"
+      },
+      "id": "nothing-held-accepts-the-highest-version",
+      "record": "a-vmax"
+    },
+    {
+      "expect": "newer",
+      "held": {
+        "kind": "record",
+        "record": "a-v1"
+      },
+      "id": "a-higher-version-replaces-the-held-one",
+      "record": "a-v2"
+    },
+    {
+      "expect": "newer",
+      "held": {
+        "kind": "record",
+        "record": "a-v2"
+      },
+      "id": "the-highest-version-replaces-version-2",
+      "record": "a-vmax"
+    },
+    {
+      "expect": "repeat",
+      "held": {
+        "kind": "record",
+        "record": "a-v2"
+      },
+      "id": "the-same-bytes-are-idempotent",
+      "record": "a-v2"
+    },
+    {
+      "expect": "VersionNotAboveFloor",
+      "held": {
+        "kind": "record",
+        "record": "a-v2"
+      },
+      "id": "an-older-version-is-refused",
+      "record": "a-v1"
+    },
+    {
+      "expect": "VersionNotAboveFloor",
+      "held": {
+        "kind": "record",
+        "record": "a-vmax"
+      },
+      "id": "after-the-highest-version-nothing-is-above",
+      "record": "a-v2"
+    },
+    {
+      "expect": "SameVersionOtherBytes",
+      "held": {
+        "kind": "record",
+        "record": "a-v1"
+      },
+      "id": "the-same-version-with-other-bytes-is-a-distinct-error",
+      "record": "a-v1-resigned"
+    },
+    {
+      "expect": "FloorOfAnotherMailbox",
+      "held": {
+        "kind": "record",
+        "record": "b-v1"
+      },
+      "id": "the-held-record-of-another-mailbox-is-no-floor",
+      "record": "a-v1"
+    },
+    {
+      "expect": "newer",
+      "held": {
+        "highest_version": 1,
+        "kind": "tombstone"
+      },
+      "id": "a-tombstone-below-accepts",
+      "record": "a-v2"
+    },
+    {
+      "expect": "VersionNotAboveFloor",
+      "held": {
+        "highest_version": 2,
+        "kind": "tombstone"
+      },
+      "id": "a-tombstone-at-the-same-version-refuses",
+      "record": "a-v2"
+    },
+    {
+      "expect": "VersionNotAboveFloor",
+      "held": {
+        "highest_version": 2,
+        "kind": "tombstone"
+      },
+      "id": "a-tombstone-above-refuses",
+      "record": "a-v1"
+    },
+    {
+      "expect": "VersionNotAboveFloor",
+      "held": {
+        "highest_version": 18446744073709551615,
+        "kind": "tombstone"
+      },
+      "id": "a-tombstone-at-the-highest-version-refuses-everything",
+      "record": "a-vmax"
+    }
+  ],
+  "hedged": [
+    {
+      "counter": 0,
+      "domain_ascii": "pigeon.random.mailbox-key.v1",
+      "hedge_key": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "id": "mailbox-key-counter-0",
+      "public_key": "056cfda1a89807c9b75f777cd99c2bba23854cfffdc054031f848c85794a46693d",
+      "r": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "scalar": "6101503f4e27a590ad4ff33f7efaa7da540f056dede06d25d24c965e2d8768c1",
+      "start_millis": 1792800000000
+    },
+    {
+      "counter": 1,
+      "domain_ascii": "pigeon.random.mailbox-key.v1",
+      "hedge_key": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "id": "mailbox-key-counter-1",
+      "public_key": "0505354e44c8225edbb33765d618d7e790cb2d00f998c1647e83e884f303f37f4d",
+      "r": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "scalar": "83efab8acc02e2e9254339ceef17c840f0215b415cf4dc2474a91095b47b36da",
+      "start_millis": 1792800000000
+    },
+    {
+      "counter": 0,
+      "domain_ascii": "pigeon.random.mailbox-key.v1",
+      "hedge_key": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "id": "mailbox-key-other-start",
+      "public_key": "051493d13a3bd22cf4299433a3fcb3a411a888df4604d92c3d28bd8871f24b922c",
+      "r": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "scalar": "70857f41d838ca069894a71d637a95b82335829869b0318c0fdc3bb24ba80194",
+      "start_millis": 1792800000001
+    },
+    {
+      "counter": 0,
+      "domain_ascii": "pigeon.random.mailbox-key.v1",
+      "hedge_key": "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+      "id": "mailbox-key-other-hedge-key",
+      "public_key": "05228bd289416b42f4175d9c15445dd6f68db86d6016c7f9fbd2e238a875cf6311",
+      "r": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "scalar": "2ad84a7250d0c34a3e34a5ca05b397b20057c83395e484453af0c62a8304c8ef",
+      "start_millis": 1792800000000
+    },
+    {
+      "counter": 0,
+      "domain_ascii": "pigeon.random.mailbox-key.v1",
+      "hedge_key": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "id": "mailbox-key-other-r",
+      "public_key": "059acfe93ac4c61e9102e9965e547a939def561eecc05c1dc6f8011e3f20e3bf35",
+      "r": "8182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0",
+      "scalar": "f8244cadd0614b6516dfcd848fabe8e7abb167684f381fdf96e8e13653c9f715",
+      "start_millis": 1792800000000
+    },
+    {
+      "counter": 0,
+      "domain_ascii": "pigeon.random.mailbox-write-key.v1",
+      "hedge_key": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "id": "write-key-counter-0",
+      "public_key": "05cf6076d01ef41865187105169027ca7d36051f82a82f3480fe71aacf76182a03",
+      "r": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "scalar": "bf7da5f03b82e71fe3461627ca747d5b327ab44632e5b2618f82d904282e9f4f",
+      "start_millis": 1792800000000
+    },
+    {
+      "counter": 18446744073709551615,
+      "domain_ascii": "pigeon.random.mailbox-write-key.v1",
+      "hedge_key": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "id": "write-key-large-counter",
+      "public_key": "056220b5beb327a44de12b18624a08aec428a5d96644ed72542488c35cdcaced24",
+      "r": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "scalar": "1d3486f7182d626b2c2fb7cdf1376a7d1b3fcae029fccd6ce28ae3573f005819",
+      "start_millis": 1792800000000
+    }
+  ],
+  "keys": [
+    {
+      "accepted": true,
+      "bytes": "0554e08498e4396dd89d05bbf69bc26f35d80e88f0c9a290b105928939bd627b31",
+      "error": null,
+      "id": "valid-typical",
+      "note": "a key made by libsignal"
+    },
+    {
+      "accepted": true,
+      "bytes": "05e24370c6f21d4a70247867f9971b5acfbb65afa20e38a41aed833e7f64744527",
+      "error": null,
+      "id": "valid-second",
+      "note": "another key"
+    },
+    {
+      "accepted": false,
+      "bytes": "",
+      "error": "BadLength",
+      "id": "empty",
+      "note": "no bytes"
+    },
+    {
+      "accepted": false,
+      "bytes": "54e08498e4396dd89d05bbf69bc26f35d80e88f0c9a290b105928939bd627b31",
+      "error": "BadLength",
+      "id": "length-32",
+      "note": "the u coordinate alone"
+    },
+    {
+      "accepted": false,
+      "bytes": "0554e08498e4396dd89d05bbf69bc26f35d80e88f0c9a290b105928939bd627b3100",
+      "error": "BadLength",
+      "id": "length-34",
+      "note": "a trailing byte (libsignal alone tolerates it)"
+    },
+    {
+      "accepted": false,
+      "bytes": "0654e08498e4396dd89d05bbf69bc26f35d80e88f0c9a290b105928939bd627b31",
+      "error": "BadType",
+      "id": "type-0x06",
+      "note": "wrong type byte"
+    },
+    {
+      "accepted": false,
+      "bytes": "0054e08498e4396dd89d05bbf69bc26f35d80e88f0c9a290b105928939bd627b31",
+      "error": "BadType",
+      "id": "type-0x00",
+      "note": "wrong type byte"
+    },
+    {
+      "accepted": false,
+      "bytes": "0854e08498e4396dd89d05bbf69bc26f35d80e88f0c9a290b105928939bd627b31",
+      "error": "BadType",
+      "id": "type-0x08",
+      "note": "wrong type byte"
+    },
+    {
+      "accepted": false,
+      "bytes": "0554e08498e4396dd89d05bbf69bc26f35d80e88f0c9a290b105928939bd627bb1",
+      "error": "NotCanonical",
+      "id": "bit-255-set",
+      "note": "bit 255 of u set (ignored by libsignal alone)"
+    },
+    {
+      "accepted": false,
+      "bytes": "05edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "error": "NotCanonical",
+      "id": "u-equals-p",
+      "note": "u = p, not reduced (reads as 0)"
+    },
+    {
+      "accepted": false,
+      "bytes": "05eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "error": "NotCanonical",
+      "id": "u-equals-p-plus-1",
+      "note": "u = p + 1, not reduced (reads as 1)"
+    },
+    {
+      "accepted": false,
+      "bytes": "05ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "error": "NotCanonical",
+      "id": "u-equals-p-plus-18",
+      "note": "u = p + 18, the largest 255-bit value"
+    },
+    {
+      "accepted": false,
+      "bytes": "050000000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-0",
+      "note": "the point (0, 0), order 2"
+    },
+    {
+      "accepted": false,
+      "bytes": "050100000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-1",
+      "note": "order 4"
+    },
+    {
+      "accepted": false,
+      "bytes": "05ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "error": "NotCanonical",
+      "id": "u-p-minus-1",
+      "note": "order 4"
+    },
+    {
+      "accepted": false,
+      "bytes": "05e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+      "error": "NotCanonical",
+      "id": "u-order-8-a",
+      "note": "order 8"
+    },
+    {
+      "accepted": false,
+      "bytes": "055f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+      "error": "NotCanonical",
+      "id": "u-order-8-b",
+      "note": "order 8"
+    },
+    {
+      "accepted": false,
+      "bytes": "050200000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-2",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050300000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-3",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050400000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-4",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050500000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-5",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050600000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-6",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050700000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-7",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050800000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-8",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": true,
+      "bytes": "050900000000000000000000000000000000000000000000000000000000000000",
+      "error": null,
+      "id": "u-9",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050a00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-10",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050b00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-11",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050c00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-12",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050d00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-13",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050e00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-14",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "050f00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-15",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": true,
+      "bytes": "051000000000000000000000000000000000000000000000000000000000000000",
+      "error": null,
+      "id": "u-16",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051100000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-17",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051200000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-18",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051300000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-19",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051400000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-20",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051500000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-21",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051600000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-22",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051700000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-23",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051800000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-24",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051900000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-25",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051a00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-26",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051b00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-27",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051c00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-28",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051d00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-29",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051e00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-30",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "051f00000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-31",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "052000000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-32",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "052100000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-33",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": true,
+      "bytes": "052200000000000000000000000000000000000000000000000000000000000000",
+      "error": null,
+      "id": "u-34",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "052300000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-35",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "052400000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-36",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "052500000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-37",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "052600000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-38",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "052700000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-39",
+      "note": "a small u coordinate"
+    },
+    {
+      "accepted": false,
+      "bytes": "052800000000000000000000000000000000000000000000000000000000000000",
+      "error": "NotCanonical",
+      "id": "u-40",
+      "note": "a small u coordinate"
+    }
+  ],
+  "layout": [
+    {
+      "field": "domain",
+      "length": 22,
+      "offset": 0
+    },
+    {
+      "field": "mailbox_public_key",
+      "length": 33,
+      "offset": 22
+    },
+    {
+      "field": "version",
+      "length": 8,
+      "offset": 55
+    },
+    {
+      "field": "write_public_key",
+      "length": 33,
+      "offset": 63
+    }
+  ],
+  "libsignal_rev": "b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+  "mailbox_ids": [
+    {
+      "id": "id.one",
+      "mailbox_id": "ac6c89ba9b783cb8e1edaf4eacda26781ee54664f61553947cbe89489394cc36",
+      "mailbox_public_key": "0568643726a935d15a2bf5fac3971d0130486899e090214cbe97602b67a6db902f"
+    },
+    {
+      "id": "id.two",
+      "mailbox_id": "28544a4e3d829e5cd002a54b308f4b6ec6fb24316ddaecb115aa8e99e045c4bc",
+      "mailbox_public_key": "05e6dd624fd26ba7096d16f30b8bf1826939a2669d477dd6486930c968f257720d"
+    },
+    {
+      "id": "id.three",
+      "mailbox_id": "2e84ff7954a0cf00f6a2bcbefa7a2a7510571b3652accde879a955e0abc1bac6",
+      "mailbox_public_key": "05bee8fae240f44fd9b8fd191ebaa82322441b206cdaf6207be96e797a1e42ac71"
+    }
+  ],
+  "negatives": [
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "version-changed",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "the honest signature presented with version 2",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 2,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "write-key-swapped",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "the honest signature presented with another write key",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "0567b7adee70d3a0db5a11111ee01ddd0cb865b7bd8b041c5765e896339943596d"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "mailbox-key-swapped",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "054a2cba1263cf32ba46a5aecad1b05909fda278a93e96d2b00cbf6febd8083f0c",
+      "note": "the honest signature presented under another mailbox key",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "signed-under-the-read-domain",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "the same fields signed with pigeon.mailbox-read.v1: a signature of one domain is no registration",
+      "signature": "f6adada2db403ee9898edc4df74876b551b9d2c3197c2bbad64e3e81a86b9a8fbb4a21fd105f6d49d3a9d094acbeff26d95814cf21ceaa95c944bfab733b1602",
+      "signature_covers": "706967656f6e2e6d61696c626f782d726561642e76310572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b0000000000000001050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329",
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "signed-without-a-domain",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "the same fields signed with no domain in front",
+      "signature": "ea0972ff4aedce648044b4bfd3f43d8700ddcbd37f5e1d72abc9a0624f1b39e23a151719eba58379e98fb402711f434c677a882f2fc66d8dd6f547e67144970d",
+      "signature_covers": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b0000000000000001050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329",
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "signature-by-another-mailbox-key",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "the right bytes signed by a key that is not the mailbox key",
+      "signature": "36365070014330ad9e951883e4d58997c701b318eb5537247bea8bf06a4ea8e53fd5e0478401e3c3dcc9d6dce8cf474e3de0f30e22789c98e2c2bb2a070df683",
+      "signature_covers": null,
+      "signer_public_key": "054a2cba1263cf32ba46a5aecad1b05909fda278a93e96d2b00cbf6febd8083f0c",
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "signature-r-bit-flipped",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "one bit of the signature changed",
+      "signature": "86e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "signature-s-bit-flipped",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "one bit of the signature changed",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d594e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "signature-sign-bit-flipped",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "one bit of the signature changed",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb8a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "signature-all-zero",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "64 zero bytes",
+      "signature": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "signature-group-order-added",
+      "libsignal_accepts_rebuilt_bytes": true,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "s + L: libsignal alone accepts it, the facade refuses s >= L before any curve work",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d582b7cf142d886c49f1dff6f996aedde3cfb015808e41f70b28569bcf1a0ecb1a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "signature-63-bytes",
+      "libsignal_accepts_rebuilt_bytes": null,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "one byte short",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "signature-65-bytes",
+      "libsignal_accepts_rebuilt_bytes": null,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "one byte long",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a00",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "InvalidSignature"
+      },
+      "id": "signature-empty",
+      "libsignal_accepts_rebuilt_bytes": null,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "no bytes",
+      "signature": "",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "MailboxKey:NotCanonical"
+      },
+      "id": "mailbox-key-bit-255-set",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f1fb",
+      "note": "a second encoding of the mailbox key",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "MailboxKey:BadLength"
+      },
+      "id": "mailbox-key-32-bytes",
+      "libsignal_accepts_rebuilt_bytes": null,
+      "mailbox_public_key": "72b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "type byte missing",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "MailboxKey:BadType"
+      },
+      "id": "mailbox-key-type-0x06",
+      "libsignal_accepts_rebuilt_bytes": null,
+      "mailbox_public_key": "0672b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "wrong type byte",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "MailboxKey:NotCanonical"
+      },
+      "id": "mailbox-key-small-order",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "050100000000000000000000000000000000000000000000000000000000000000",
+      "note": "u = 1, order 4",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "WriteKey:BadLength"
+      },
+      "id": "write-key-34-bytes",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "a trailing byte",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb087432900"
+    },
+    {
+      "base": "a-v1",
+      "expect": {
+        "error": "WriteKey:NotCanonical"
+      },
+      "id": "write-key-not-reduced",
+      "libsignal_accepts_rebuilt_bytes": false,
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "u = p",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_covers": null,
+      "signer_public_key": null,
+      "version": 1,
+      "write_public_key": "05edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"
+    }
+  ],
+  "records": [
+    {
+      "content": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b0000000000000001050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb087432987e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "id": "a-v1",
+      "libsignal_accepts": true,
+      "mailbox_id": "2d0feaa4ac864a8c876586b5ecd9a1374fc043bead2d7287349ffd18c29e07c9",
+      "mailbox_private_label": "pigeon.vector.0021.mailbox.a.3",
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "mailbox key with Edwards sign bit 0, version 1",
+      "signature": "87e1592a7fc6f8c26a807d3342ddbbe1a1ea58fc108ffdbf4e335c3e9f9e93d595e3d9b712255af11a43ff56b8b4fececfb015808e41f70b28569bcf1a0ecb0a",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d6b6579732e76310572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b0000000000000001050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329",
+      "version": 1,
+      "write_private_label": "pigeon.vector.0021.write.a1",
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "content": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b0000000000000001050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329abbb7bc96dc8b3a7f550fd8c05e83336378133fc581b9b25b4fd352fff596caad3a4261e85437eb516c65b289060d8578083860c8f5fd4de0e435be87a755d01",
+      "id": "a-v1-resigned",
+      "libsignal_accepts": true,
+      "mailbox_id": "2d0feaa4ac864a8c876586b5ecd9a1374fc043bead2d7287349ffd18c29e07c9",
+      "mailbox_private_label": "pigeon.vector.0021.mailbox.a.3",
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "the same fields as a-v1, signed again (another randomizer)",
+      "signature": "abbb7bc96dc8b3a7f550fd8c05e83336378133fc581b9b25b4fd352fff596caad3a4261e85437eb516c65b289060d8578083860c8f5fd4de0e435be87a755d01",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d6b6579732e76310572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b0000000000000001050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329",
+      "version": 1,
+      "write_private_label": "pigeon.vector.0021.write.a1",
+      "write_public_key": "050d50a124ef40c6e30c676f2fbb6ee7ae8fd0ce49cd3524286a92ebabb0874329"
+    },
+    {
+      "content": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b00000000000000020567b7adee70d3a0db5a11111ee01ddd0cb865b7bd8b041c5765e896339943596d413da149961fbf4de854afd509f6e384b80b0448e924ecc0829f54cea4b03a131b0a815019d6ab861caf6cda48722a6f8f9eecb39e9fc03c3809f7f5590e7609",
+      "id": "a-v2",
+      "libsignal_accepts": true,
+      "mailbox_id": "2d0feaa4ac864a8c876586b5ecd9a1374fc043bead2d7287349ffd18c29e07c9",
+      "mailbox_private_label": "pigeon.vector.0021.mailbox.a.3",
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "the same mailbox after a rotation: version 2, a new write key",
+      "signature": "413da149961fbf4de854afd509f6e384b80b0448e924ecc0829f54cea4b03a131b0a815019d6ab861caf6cda48722a6f8f9eecb39e9fc03c3809f7f5590e7609",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d6b6579732e76310572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b00000000000000020567b7adee70d3a0db5a11111ee01ddd0cb865b7bd8b041c5765e896339943596d",
+      "version": 2,
+      "write_private_label": "pigeon.vector.0021.write.a2",
+      "write_public_key": "0567b7adee70d3a0db5a11111ee01ddd0cb865b7bd8b041c5765e896339943596d"
+    },
+    {
+      "content": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17bffffffffffffffff055bb25233f3eddcb1be735744cd5cbda44a89f8e7c03dafff24b474f434a01e2ad6c260ffce0ca0818fdca39435e68fce9efab12df19d157ec3aadc5f80e82cf68c2fc727a004c1142ffdb185640874890abcdcee2108668092b29c9f4f463903",
+      "id": "a-vmax",
+      "libsignal_accepts": true,
+      "mailbox_id": "2d0feaa4ac864a8c876586b5ecd9a1374fc043bead2d7287349ffd18c29e07c9",
+      "mailbox_private_label": "pigeon.vector.0021.mailbox.a.3",
+      "mailbox_public_key": "0572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17b",
+      "note": "the highest version, 2^64 - 1",
+      "signature": "d6c260ffce0ca0818fdca39435e68fce9efab12df19d157ec3aadc5f80e82cf68c2fc727a004c1142ffdb185640874890abcdcee2108668092b29c9f4f463903",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d6b6579732e76310572b0ac665da2b6b2cd797a7bc287d88836cce53efbddc697108b4464ee57f17bffffffffffffffff055bb25233f3eddcb1be735744cd5cbda44a89f8e7c03dafff24b474f434a01e2a",
+      "version": 18446744073709551615,
+      "write_private_label": "pigeon.vector.0021.write.a3",
+      "write_public_key": "055bb25233f3eddcb1be735744cd5cbda44a89f8e7c03dafff24b474f434a01e2a"
+    },
+    {
+      "content": "054a2cba1263cf32ba46a5aecad1b05909fda278a93e96d2b00cbf6febd8083f0c0000000000000001059f59a669b82ef33dd223d2545775adb12dbaa4a164b96cf16dacc3410c8c3420dbd4ce85ba93634b19f738a5823b6d1566b19c2bf8fb889bd6dd99070b91d852ee029a62c8807b0d8d1834a8a47e198e46700ccadb9da21cfccfd2a087ced086",
+      "id": "b-v1",
+      "libsignal_accepts": true,
+      "mailbox_id": "31ce51a699fbb8902cb685b112a0d0568772316c29f0c9c2329eafb22b67d8eb",
+      "mailbox_private_label": "pigeon.vector.0021.mailbox.b.0",
+      "mailbox_public_key": "054a2cba1263cf32ba46a5aecad1b05909fda278a93e96d2b00cbf6febd8083f0c",
+      "note": "another mailbox, Edwards sign bit 1, version 1",
+      "signature": "dbd4ce85ba93634b19f738a5823b6d1566b19c2bf8fb889bd6dd99070b91d852ee029a62c8807b0d8d1834a8a47e198e46700ccadb9da21cfccfd2a087ced086",
+      "signature_sign_bit": 1,
+      "signed_bytes": "706967656f6e2e6d61696c626f782d6b6579732e7631054a2cba1263cf32ba46a5aecad1b05909fda278a93e96d2b00cbf6febd8083f0c0000000000000001059f59a669b82ef33dd223d2545775adb12dbaa4a164b96cf16dacc3410c8c3420",
+      "version": 1,
+      "write_private_label": "pigeon.vector.0021.write.b1",
+      "write_public_key": "059f59a669b82ef33dd223d2545775adb12dbaa4a164b96cf16dacc3410c8c3420"
+    }
+  ],
+  "sections": [
+    "2.1",
+    "2.3",
+    "2.9",
+    "2.10"
+  ],
+  "signed_length": 96,
+  "strings": {
+    "mailbox_id_prefix": "pigeon.mailbox-id.v1",
+    "mailbox_key_random": "pigeon.random.mailbox-key.v1",
+    "read_domain": "pigeon.mailbox-read.v1",
+    "registration_domain": "pigeon.mailbox-keys.v1",
+    "write_key_random": "pigeon.random.mailbox-write-key.v1"
+  }
+}

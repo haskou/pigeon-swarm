@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The mailbox write key `WK` (ADR 0021 sections 2.1 and 2.9, ADR 0013 row 27).
+//!
+//! A write key is a Curve25519 key pair made by the owner device, one per
+//! mailbox and per registration version. Its public half goes into the
+//! registration record, signed by the mailbox key; its private half travels
+//! only inside an end-to-end encrypted write grant to the devices that may
+//! write (section 2.5), through the explicit export function of PS-494. It is a
+//! different key kind from the mailbox key, with its own list of signing
+//! domains (`pigeon.mailbox-put.v1`, PS-494).
+
+use std::fmt;
+
+use pigeon_platform::clock::Clock;
+use zeroize::ZeroizeOnDrop;
+
+use crate::curve_key::{self, PUBLIC_KEY_LEN, PublicKeyBytes};
+use crate::error::{CryptoError, IdentityKeyError};
+use crate::local_protection::RootKey;
+use crate::mailbox_scalar::CurveScalar;
+
+/// HKDF info of the hedged write key (ADR 0013 row 27, ADR 0001 \[A21\]).
+const MAILBOX_WRITE_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-write-key.v1";
+
+/// The private half of a mailbox write key pair `WK`.
+///
+/// A secret type: zeroized on drop, no `Debug`, `Display`, `Clone`,
+/// `PartialEq`, `Serialize` or bytes getter (compile-fail tests in
+/// `tests/ui/fail/mailbox_write_key_*.rs`). The private bytes leave it only
+/// through the grant export of PS-494, into a payload that a libsignal
+/// session encrypts.
+pub struct MailboxWriteKey(CurveScalar);
+
+impl ZeroizeOnDrop for MailboxWriteKey {}
+
+impl MailboxWriteKey {
+    /// A new write key (ADR 0013 row 27), hedged with `HK` when `root_key` is
+    /// given and from the operating system generator alone otherwise; see
+    /// [`crate::mailbox_key::MailboxKey::generate`].
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::ClockBeforeEpoch`] when the clock reads before 1970 and
+    /// [`CryptoError::Internal`] for a derivation failure. A generator
+    /// failure aborts the process instead (ADR 0013 section 3.6).
+    pub fn generate(root_key: Option<&RootKey>, clock: &dyn Clock) -> Result<Self, CryptoError> {
+        CurveScalar::generate(MAILBOX_WRITE_KEY_RANDOM_DOMAIN, root_key, clock).map(Self)
+    }
+
+    /// The public half `WK_public`, in canonical form.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if the derived key is not canonical, which an
+    /// honest scalar never produces.
+    pub fn public_key(&self) -> Result<MailboxWritePublicKey, CryptoError> {
+        self.0.public_key().map(MailboxWritePublicKey)
+    }
+
+    /// The scalar, for the tests of this crate.
+    #[cfg(test)]
+    pub(crate) fn scalar(&self) -> &CurveScalar {
+        &self.0
+    }
+}
+
+/// The public half of a write key, `WK_public`, in canonical form (ADR 0001
+/// section 2.9). Public data held by the nodes that hold the registration, but
+/// not written to a log at info level or above (ADR 0021 section 2.1), so
+/// `Debug` shows only the first four bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MailboxWritePublicKey(PublicKeyBytes);
+
+impl MailboxWritePublicKey {
+    /// Reads a serialized write public key from outside the crate.
+    ///
+    /// # Errors
+    ///
+    /// [`IdentityKeyError`] under the same checks as an identity key.
+    pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
+        curve_key::validate_public_key(bytes).map(Self)
+    }
+
+    /// The 33-byte serialization: `0x05` followed by the X25519 `u` coordinate.
+    #[must_use]
+    pub fn serialize(&self) -> [u8; PUBLIC_KEY_LEN] {
+        self.0
+    }
+}
+
+impl fmt::Debug for MailboxWritePublicKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "MailboxWritePublicKey({:02x}{:02x}{:02x}{:02x}..)",
+            self.0[0], self.0[1], self.0[2], self.0[3]
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

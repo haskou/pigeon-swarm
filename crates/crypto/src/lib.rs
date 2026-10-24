@@ -20,6 +20,11 @@
 //!   bundle and the batches of one-time prekeys that a device signs with its
 //!   authentication key, and [`identity_records::device_join`] is a node's
 //!   persistent join of the `DeviceList`s it accepted (ADR 0014, PS-310).
+//! - [`mailbox_key`], [`mailbox_write_key`] and [`mailbox_registration`] hold the
+//!   per-mailbox keys, the mailbox id (`SHA-256` of a prefix and the canonical
+//!   public key) and the signed registration record with its version floor (ADR
+//!   0021 sections 2.1 to 2.3, PS-493); both keys are hedged when a profile is
+//!   unlocked (ADR 0013 rows 26 and 27).
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
 //! rule 1). The test `tests/public_inventory.rs` fails on any new public item
@@ -28,9 +33,9 @@
 //!
 //! # Secret-type policy (spec §3.4.3, PS-017)
 //!
-//! `Password`, `Seed`, `IdentityPrivateKey`, `DeviceAuthKey` and `RootKey` are
-//! the secret types of this crate. Every secret type, now and in later cards
-//! (`HistoryKey`, `PendingSeed`, ...), follows the same rules:
+//! `Password`, `Seed`, `IdentityPrivateKey`, `DeviceAuthKey`, `MailboxKey`,
+//! `MailboxWriteKey` and `RootKey` are the secret types of this crate. Every secret type, now
+//! and in later cards (`HistoryKey`, `PendingSeed`, ...), follows the same rules:
 //!
 //! - the bytes live in zeroize-on-drop storage and are wiped when the value is dropped;
 //! - no `Debug`, `Display`, `Serialize`, `Deserialize`, `Clone`, `Copy`, `PartialEq`,
@@ -78,6 +83,9 @@ pub mod identity_pq;
 pub mod identity_records;
 pub mod kdf;
 pub mod local_protection;
+pub mod mailbox_key;
+pub mod mailbox_registration;
+pub mod mailbox_write_key;
 pub mod password;
 pub mod prekey_batch;
 pub mod prekeys;
@@ -92,6 +100,7 @@ mod curve_key;
 mod derive;
 mod framing;
 mod identity_store;
+mod mailbox_scalar;
 mod ready;
 mod secret;
 #[cfg(test)]

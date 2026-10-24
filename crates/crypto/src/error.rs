@@ -6,10 +6,13 @@
 //! (rule 1). The mapping from libsignal's own error is the crate-private
 //! `map_protocol_error`, so the public surface does not mention it.
 
-use libsignal_protocol::SignalProtocolError;
 use pigeon_proto::directory::DirectoryEncodingError;
 use pigeon_proto::identity_records::RecordEncodingError;
 use thiserror::Error;
+
+mod protocol;
+
+pub(crate) use protocol::{internal, map_protocol_error};
 
 /// Why a curve public key was refused (ADR 0001 section 2.9).
 ///
@@ -376,62 +379,41 @@ pub enum DirectoryError {
     Internal,
 }
 
-/// Maps any lower-level failure that has no finer meaning to [`CryptoError::Internal`],
-/// for `map_err(internal)`. The cause is dropped on purpose: it may name keys.
-pub(crate) fn internal<E>(_cause: E) -> CryptoError {
-    CryptoError::Internal
-}
-
-/// Maps libsignal's error to the crate's coarse [`CryptoError`], dropping its
-/// payload (addresses, counters, strings).
-pub(crate) fn map_protocol_error(error: &SignalProtocolError) -> CryptoError {
-    match error {
-        SignalProtocolError::UntrustedIdentity(_) => CryptoError::UntrustedIdentity,
-        SignalProtocolError::DuplicatedMessage(_, _) => CryptoError::DuplicateMessage,
-        SignalProtocolError::SignatureValidationFailed
-        | SignalProtocolError::BadKeyType(_)
-        | SignalProtocolError::BadKeyLength(_, _)
-        | SignalProtocolError::NoKeyTypeIdentifier
-        | SignalProtocolError::BadKEMKeyType(_)
-        | SignalProtocolError::BadKEMKeyLength(_, _)
-        | SignalProtocolError::InvalidSignedPreKeyId
-        | SignalProtocolError::InvalidKyberPreKeyId => CryptoError::InvalidBundle,
-        SignalProtocolError::InvalidProtobufEncoding
-        | SignalProtocolError::CiphertextMessageTooShort(_)
-        | SignalProtocolError::LegacyCiphertextVersion(_)
-        | SignalProtocolError::UnrecognizedCiphertextVersion(_)
-        | SignalProtocolError::UnrecognizedMessageVersion(_)
-        | SignalProtocolError::BadKEMCiphertextLength(_, _) => CryptoError::MalformedMessage,
-        SignalProtocolError::InvalidMessage(_, _)
-        | SignalProtocolError::InvalidMacKeyLength(_)
-        | SignalProtocolError::InvalidKeyAgreement
-        | SignalProtocolError::InvalidPreKeyId
-        | SignalProtocolError::SessionNotFound(_) => CryptoError::DecryptionFailed,
-        _ => CryptoError::Internal,
-    }
+/// Why a mailbox registration record (ADR 0021 section 2.3) was refused or
+/// could not be built. Carries no key, version or signature byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum MailboxRegistrationError {
+    /// The mailbox public key is not in canonical form (ADR 0001 section 2.9).
+    #[error("the mailbox public key is not valid: {0}")]
+    MailboxKey(IdentityKeyError),
+    /// The write public key is not in canonical form (ADR 0001 section 2.9).
+    #[error("the write public key is not valid: {0}")]
+    WriteKey(IdentityKeyError),
+    /// The signature is not exactly 64 bytes, has a scalar `s >= L`, or does
+    /// not verify under the mailbox key.
+    #[error("the registration signature is not valid")]
+    InvalidSignature,
+    /// The version is not above the floor the verifier holds for the mailbox
+    /// id (ADR 0021 section 2.3).
+    #[error("the registration version is not above the held version")]
+    VersionNotAboveFloor,
+    /// The version equals the held one but the record bytes differ; only a
+    /// byte-identical record is idempotent (ADR 0021 section 2.3).
+    #[error("a different record already holds this registration version")]
+    SameVersionOtherBytes,
+    /// The held record the caller passed as the floor belongs to another
+    /// mailbox id; nothing was compared.
+    #[error("the held record is for another mailbox")]
+    FloorOfAnotherMailbox,
+    /// Signing refused, public key not derivable, or the fresh signature did not
+    /// verify.
+    #[error("internal error while building a registration record")]
+    Internal,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn replayed_messages_map_to_duplicate_message() {
-        let error = SignalProtocolError::DuplicatedMessage(3, 2);
-        assert_eq!(map_protocol_error(&error), CryptoError::DuplicateMessage);
-    }
-
-    #[test]
-    fn a_bad_signature_maps_to_invalid_bundle() {
-        let error = SignalProtocolError::SignatureValidationFailed;
-        assert_eq!(map_protocol_error(&error), CryptoError::InvalidBundle);
-    }
-
-    #[test]
-    fn unlisted_libsignal_failures_map_to_internal() {
-        let error = SignalProtocolError::SealedSenderSelfSend;
-        assert_eq!(map_protocol_error(&error), CryptoError::Internal);
-    }
 
     #[test]
     fn error_messages_carry_no_input_data() {

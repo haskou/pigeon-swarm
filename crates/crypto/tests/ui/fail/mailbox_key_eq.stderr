@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&pigeon_crypto::mailbox_key::MailboxKey`
+ --> tests/ui/fail/mailbox_key_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &pigeon_crypto::mailbox_key::MailboxKey
+  |         |
+  |         &pigeon_crypto::mailbox_key::MailboxKey
+  |
+note: `pigeon_crypto::mailbox_key::MailboxKey` does not implement `PartialEq`
+ --> src/mailbox_key.rs
+  |
+  | pub struct MailboxKey(CurveScalar);
+  | ^^^^^^^^^^^^^^^^^^^^^ `pigeon_crypto::mailbox_key::MailboxKey` is defined in another crate

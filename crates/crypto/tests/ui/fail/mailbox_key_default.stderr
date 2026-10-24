@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `pigeon_crypto::mailbox_key::MailboxKey` in the current scope
+ --> tests/ui/fail/mailbox_key_default.rs:6:21
+  |
+6 |         MailboxKey::default()
+  |                     ^^^^^^^ associated function or constant not found in `pigeon_crypto::mailbox_key::MailboxKey`
+  |
+note: if you're trying to build a new `pigeon_crypto::mailbox_key::MailboxKey`, consider using `pigeon_crypto::mailbox_key::MailboxKey::generate` which returns `Result<pigeon_crypto::mailbox_key::MailboxKey, CryptoError>`
+ --> src/mailbox_key.rs
+  |
+  |     pub fn generate(root_key: Option<&RootKey>, clock: &dyn Clock) -> Result<Self, CryptoError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

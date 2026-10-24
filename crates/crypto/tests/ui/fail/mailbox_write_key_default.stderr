@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `MailboxWriteKey` in the current scope
+ --> tests/ui/fail/mailbox_write_key_default.rs:6:26
+  |
+6 |         MailboxWriteKey::default()
+  |                          ^^^^^^^ associated function or constant not found in `MailboxWriteKey`
+  |
+note: if you're trying to build a new `MailboxWriteKey`, consider using `MailboxWriteKey::generate` which returns `Result<MailboxWriteKey, CryptoError>`
+ --> src/mailbox_write_key.rs
+  |
+  |     pub fn generate(root_key: Option<&RootKey>, clock: &dyn Clock) -> Result<Self, CryptoError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

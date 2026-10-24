@@ -14,6 +14,9 @@
 //! its own; the two files above include it with `mod wasm_cases;`.
 
 use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::mailbox_key::MailboxKey;
+use pigeon_crypto::mailbox_registration::{MailboxRegistration, RegistrationOutcome, VersionFloor};
+use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::prekeys::generate_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::capability::{NoPasswordCapability, PlatformClass};
@@ -97,4 +100,28 @@ fn the_web_build_has_no_no_password_mode() {
         NoPasswordCapability::CURRENT,
         NoPasswordCapability::Unavailable
     );
+}
+
+/// Card PS-493: a mailbox registration record is signed and verified with real
+/// `XEdDSA` on wasm, and a changed version breaks it (ADR 0021 section 2.3).
+#[wasm_bindgen_test]
+fn a_mailbox_registration_signs_and_verifies_and_a_changed_version_is_refused() {
+    let mailbox_key = MailboxKey::generate(None, clock().as_ref()).expect("mailbox key");
+    let write_public = MailboxWriteKey::generate(None, clock().as_ref())
+        .expect("write key")
+        .public_key()
+        .expect("public key");
+    let record = MailboxRegistration::sign(&mailbox_key, 1, &write_public).expect("record");
+    assert_eq!(
+        record.verify(&VersionFloor::Unset),
+        Ok(RegistrationOutcome::Newer)
+    );
+    let changed = MailboxRegistration::from_parts(
+        &record.mailbox_public_key().serialize(),
+        2,
+        &record.write_public_key().serialize(),
+        record.signature().as_bytes(),
+    )
+    .expect("well-formed");
+    assert!(changed.verify(&VersionFloor::Unset).is_err());
 }

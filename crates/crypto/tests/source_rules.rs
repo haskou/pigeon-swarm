@@ -811,6 +811,14 @@ const IN_PLACE_VIEWS: &[&str] = &["as_mut", "as_mut_slice", "deref_mut"];
 
 /// Wiped, not read as a pass: the PRK is wiped, but not before the expand.
 const PRK_WIPE_VIOLATIONS: &[&str] = &[
+    "early_question_mark_before_the_wipe",
+    "early_return_before_the_wipe",
+    "early_return_in_a_nested_block_before_the_wipe",
+    "expand_hidden_in_a_macro_before_the_wipe",
+    "let_through_a_macro_before_the_wipe",
+    "prk_copied_before_the_wipe",
+    "prk_copied_in_a_closure_before_the_wipe",
+    "return_inside_a_closure_before_the_wipe",
     "shadowed_expander",
     "shadowed_in_a_tuple_pattern",
     "shadowed_prk_by_a_clone",
@@ -836,6 +844,10 @@ const PRK_WIPE_CLEAN: &[&str] = &[
     "expand_named_in_a_string_before_the_wipe",
     "raw_identifier_bindings",
     "renamed_bindings_are_followed_from_the_pattern",
+    "return_after_the_wipe_is_allowed",
+    "review_item_local_type_with_a_noop_zeroize",
+    "review_item_process_exit_before_the_wipe",
+    "review_item_unwrap_before_the_wipe",
     "wipe_before_expand",
     "wipe_through_as_mut_slice",
     "wipe_through_the_trait_call",
@@ -1129,9 +1141,112 @@ fn prk_wipe_violations(source: &str) -> Result<Vec<String>, String> {
                 "`{prk}` is wiped after the expand step, not before"
             )]
         }
-        Some(_) => Vec::new(),
+        Some(wipe_at) => unwiped_window_findings(
+            &body.stmts[finalize_at + 1..wipe_at],
+            &body.stmts[finalize_at + 1..expand_at],
+            &prk,
+        ),
     })
 }
+
+/// What the statements that run while the PRK is still alive (`before_wipe`)
+/// and until the expand (`before_expand`) must not contain. The syntactic part
+/// of the PS-413 escapes, all fail-closed:
+/// - a `return` or `?` at any depth in `before_wipe` leaves the function with
+///   the PRK unwiped;
+/// - any macro in `before_expand` can hide an expand, a wipe or a `let`
+///   (`m!(let prk = x;)`) that the rule cannot see;
+/// - any read of the PRK in `before_wipe` (`let keep = prk;` copies it, as
+///   `GenericArray` is `Copy`) leaves a second, unwiped copy.
+fn unwiped_window_findings(
+    before_wipe: &[syn::Stmt],
+    before_expand: &[syn::Stmt],
+    prk: &str,
+) -> Vec<String> {
+    let mut scan = UnwipedWindowScan {
+        prk,
+        early_exit: false,
+        reads_prk: false,
+        macro_call: false,
+    };
+    for statement in before_wipe {
+        syn::visit::Visit::visit_stmt(&mut scan, statement);
+    }
+    let (early_exit, reads_prk) = (scan.early_exit, scan.reads_prk);
+    scan.macro_call = false;
+    for statement in before_expand {
+        syn::visit::Visit::visit_stmt(&mut scan, statement);
+    }
+    let mut findings = Vec::new();
+    if early_exit {
+        findings.push(format!(
+            "a `return` or `?` between the extract and the wipe: `{prk}` would leave unwiped"
+        ));
+    }
+    if reads_prk {
+        findings.push(format!(
+            "`{prk}` is read before it is wiped: a copy of it would outlive the wipe"
+        ));
+    }
+    if scan.macro_call {
+        findings.push(
+            "a macro call between the extract and the expand: the rule cannot see what it hides"
+                .to_owned(),
+        );
+    }
+    findings
+}
+
+/// Walks statements and records the three things [`unwiped_window_findings`]
+/// refuses. Every node is visited (the default traversal), so a nested
+/// closure, block or match arm is covered.
+struct UnwipedWindowScan<'a> {
+    prk: &'a str,
+    early_exit: bool,
+    reads_prk: bool,
+    macro_call: bool,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for UnwipedWindowScan<'_> {
+    fn visit_expr_return(&mut self, expr: &'ast syn::ExprReturn) {
+        self.early_exit = true;
+        syn::visit::visit_expr_return(self, expr);
+    }
+
+    fn visit_expr_try(&mut self, expr: &'ast syn::ExprTry) {
+        self.early_exit = true;
+        syn::visit::visit_expr_try(self, expr);
+    }
+
+    fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
+        if is_identifier(&syn::Expr::Path(expr.clone()), self.prk) {
+            self.reads_prk = true;
+        }
+        syn::visit::visit_expr_path(self, expr);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.macro_call = true;
+        syn::visit::visit_macro(self, mac);
+    }
+}
+
+// Review items, not closed by this rule (PS-413, they need type information):
+// - a local type whose `zeroize` is a no-op, brought in by `use` or defined
+//   next to the function, so that `prk[..].zeroize()` does nothing. The rule
+//   sees the call, not which `Zeroize` it resolves to. Fixture
+//   `clean/review_item_local_type_with_a_noop_zeroize` passes on purpose, and
+//   the real file is checked by eye in the security review of random.rs.
+// - a panic between the extract and the wipe (`unwrap`, indexing, overflow)
+//   unwinds with the PRK unwiped; a `panic!` itself is a macro and is refused.
+//   Fixture `clean/review_item_unwrap_before_the_wipe`.
+// - a diverging call between the extract and the wipe (`std::process::exit`,
+//   `abort`, a `let ... else { abort() }`) ends the process with the PRK
+//   unwiped. Fixture `clean/review_item_process_exit_before_the_wipe`.
+// - a `return` inside a closure between the extract and the wipe is reported
+//   although it only leaves the closure: a deliberate false positive (the
+//   rule does not track scopes). Fixture
+//   `violations/return_inside_a_closure_before_the_wipe`.
 
 #[test]
 fn the_prk_wipe_fixture_manifests_equal_their_directories() {
@@ -1205,6 +1320,25 @@ fn each_prk_wipe_violation_names_its_own_reason() {
         "shadowed_prk_by_a_new_array",
     ] {
         assert!(reason(shadowed).contains("rebound"), "{shadowed}");
+    }
+    for early in [
+        "early_question_mark_before_the_wipe",
+        "early_return_before_the_wipe",
+        "early_return_in_a_nested_block_before_the_wipe",
+    ] {
+        assert!(reason(early).contains("`return` or `?`"), "{early}");
+    }
+    for copied in [
+        "prk_copied_before_the_wipe",
+        "prk_copied_in_a_closure_before_the_wipe",
+    ] {
+        assert!(reason(copied).contains("is read before"), "{copied}");
+    }
+    for hidden in [
+        "expand_hidden_in_a_macro_before_the_wipe",
+        "let_through_a_macro_before_the_wipe",
+    ] {
+        assert!(reason(hidden).contains("macro call"), "{hidden}");
     }
     assert!(reason("wipe_gated_by_cfg_test").contains("never wiped"));
     assert!(reason("wipe_gated_by_cfg_any").contains("never wiped"));

@@ -8,5 +8,15 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# `/pigeon/directory/0` (PS-353) is written here without `libp2p`: the
+# crypto-toolkit exceptions of ADR 0004 section 6 name `pigeon-node` and
+# `pigeon-sdk` as the only members below the `libp2p` facade, so the
+# `libp2p` codec that carries these messages stays in `pigeon-node` until
+# `tools/guards/crypto-exceptions.txt` gets an entry for this crate.
+[dependencies]
+pigeon-proto = { workspace = true }
+prost = { workspace = true }
+thiserror = { workspace = true }
+
 [lints]
 workspace = true

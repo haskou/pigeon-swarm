@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The node side of `/pigeon/directory/0` (ADR 0014, card PS-353): the
+//! `libp2p` codec that carries the messages of `pigeon-net`, the service that
+//! turns a request into a call on the record stores, the mapping of every store
+//! outcome to a wire answer, and the start-up helper that opens the stores.
+//!
+//! - [`codec`]: reads a stream up to the cap of the message it carries.
+//! - [`service`]: **every record that arrives on this protocol is a client
+//!   submission** (ADR 0014 section 2.4): an `IdentityDoc` goes through
+//!   `publish_from_client`, which applies the owner's admission policy to a
+//!   first document. The intake that skips the policy (`publish`) is for
+//!   records admitted elsewhere, arriving by replication or by a bridge
+//!   (open point O6, not built here); this protocol has no way to reach it and
+//!   no field of a request selects it.
+//! - [`answer`]: one function per kind of store outcome, each variant to one
+//!   wire answer.
+//! - [`stores`]: opens the four stores on the one database file.
+
+pub mod answer;
+pub mod codec;
+pub mod service;
+pub mod stores;
+
+#[cfg(test)]
+mod answer_tests;
+#[cfg(test)]
+mod service_tests;
+#[cfg(test)]
+mod stores_tests;
+#[cfg(test)]
+mod test_support;
+
+pub use codec::{DirectoryCodec, protocol};
+pub use service::{DirectoryService, Requester};
+pub use stores::{DIRECTORY_DB_FILE, DirectoryOpenError, DirectoryStores};

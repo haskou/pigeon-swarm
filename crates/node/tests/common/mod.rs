@@ -15,18 +15,22 @@ use clap::Parser as _;
 use libp2p::{
     Multiaddr, PeerId, Swarm,
     futures::StreamExt as _,
+    identity::Keypair,
     request_response::{self, OutboundFailure},
     swarm::SwarmEvent,
 };
 use pigeon_crypto::device_auth::DeviceAuthKey;
+use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_node::{
     config::Config,
-    node::{Behaviour, BehaviourEvent, build_swarm},
+    node::{Behaviour, BehaviourEvent, build_swarm_with_identity},
 };
 use pigeon_proto::{
     challenge::{ChallengeNonce, ChallengeRequest, get_proof_message, register_proof_message},
     mailbox::{Get, MailboxId, Register, Request, Response},
 };
+
+pub mod records;
 
 pub const WAIT: Duration = Duration::from_secs(30);
 
@@ -91,8 +95,14 @@ pub struct TestClient {
 
 impl TestClient {
     pub fn new() -> Self {
+        Self::with_keypair(Keypair::generate_ed25519())
+    }
+
+    /// A client with a known identity, for a node that lists it with `--peer`.
+    pub fn with_keypair(keypair: Keypair) -> Self {
         Self {
-            swarm: build_swarm(
+            swarm: build_swarm_with_identity(
+                keypair,
                 Duration::from_secs(30),
                 Duration::from_secs(60),
                 Config::try_parse_from(["pigeon-node"])
@@ -237,6 +247,45 @@ impl TestClient {
         })
         .await
         .expect("timed out waiting for a response")
+    }
+}
+
+impl TestClient {
+    /// Sends one request on `/pigeon/directory/0` and waits for its response.
+    pub async fn directory_request(
+        &mut self,
+        peer: PeerId,
+        request: DirectoryRequest,
+    ) -> Result<DirectoryResponse, OutboundFailure> {
+        let id = self
+            .swarm
+            .behaviour_mut()
+            .directory
+            .send_request(&peer, request);
+        tokio::time::timeout(WAIT, async {
+            loop {
+                match self.swarm.select_next_some().await {
+                    SwarmEvent::Behaviour(BehaviourEvent::Directory(
+                        request_response::Event::Message {
+                            message:
+                                request_response::Message::Response {
+                                    request_id,
+                                    response,
+                                },
+                            ..
+                        },
+                    )) if request_id == id => return Ok(response),
+                    SwarmEvent::Behaviour(BehaviourEvent::Directory(
+                        request_response::Event::OutboundFailure {
+                            request_id, error, ..
+                        },
+                    )) if request_id == id => return Err(error),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for a directory response")
     }
 }
 

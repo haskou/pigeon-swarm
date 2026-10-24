@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `/pigeon/directory/0` end to end (ADR 0014; PS-353): real `pigeon-node`
+//! processes with their own data directories, real libp2p connections over
+//! loopback, real signed records. A publisher node and a reader node are two
+//! separate libp2p peers; what one publishes the other fetches.
+//!
+//! The rate bucket is shared with the mailbox protocol, which is tested on an
+//! in-process node (the same code the binary runs, with a test-chosen rate).
+
+// Integration tests are separate crates, so the `allow-*-in-tests` keys of
+// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// is a test failure, so panicking is the right behaviour here.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::{sync::Arc, time::Duration};
+
+use clap::Parser as _;
+use common::records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX};
+use common::{NodeProcess, TestClient, WAIT, peer_of, random_mailbox};
+use libp2p::{Multiaddr, PeerId, identity::Keypair};
+use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_node::{
+    auth::DenyAll,
+    config::Config,
+    directory::DirectoryStores,
+    node::{Node, NodeEvent},
+    store::{MemoryMailboxStore, StoreLimits},
+};
+use pigeon_proto::mailbox::{Put, Request, Response};
+use tokio::sync::{mpsc, oneshot};
+
+const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";
+
+fn fetch(kind: RecordKind, account: &Account) -> DirectoryRequest {
+    DirectoryRequest::FetchRecord {
+        kind,
+        account_id: account.id(),
+    }
+}
+
+fn publish(kind: RecordKind, record: Vec<u8>) -> DirectoryRequest {
+    DirectoryRequest::PublishRecord { kind, record }
+}
+
+fn record_of(response: DirectoryResponse) -> Vec<u8> {
+    match response {
+        DirectoryResponse::FetchRecord { record } => record,
+        other => panic!("expected a record, got {other:?}"),
+    }
+}
+
+/// A node process that takes new identities of the network the tests serve.
+fn open_node(data_dir: &std::path::Path) -> NodeProcess {
+    NodeProcess::spawn(
+        data_dir,
+        &[
+            "--listen",
+            LISTEN_TCP,
+            "--allow-new-identities",
+            "--max-identities",
+            "10",
+            "--served-network",
+            SERVED_NETWORK_HEX,
+        ],
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_one_node_publishes_another_node_fetches() {
+    let data = tempfile::tempdir().unwrap();
+    let server = open_node(data.path());
+    let addr = server.listen_addr("/tcp/");
+    let server_peer = peer_of(&addr);
+
+    let alice = Account::alice();
+    let device = Device::new(1);
+    let doc = alice.doc(1, &[SERVED_NETWORK]);
+    let list = alice.list(1, &device);
+    let profile = alice.profile(1, "Alice");
+    let bundle = alice.bundle(&device, 1);
+
+    // The publisher: a first identity, then what depends on it, in the order
+    // ADR 0014 section 2.4 requires.
+    let mut publisher = TestClient::new();
+    let peer = publisher.connect(&addr).await;
+    assert_eq!(peer, server_peer);
+    let steps = [
+        (
+            publish(RecordKind::IdentityDoc, doc.clone()),
+            DirectoryResponse::PublishRecord { version: 1 },
+        ),
+        (
+            publish(RecordKind::DeviceList, list.clone()),
+            DirectoryResponse::PublishRecord { version: 1 },
+        ),
+        (
+            publish(RecordKind::Profile, profile.clone()),
+            DirectoryResponse::PublishRecord { version: 1 },
+        ),
+        (
+            DirectoryRequest::PublishBundle(Box::new(bundle.clone())),
+            DirectoryResponse::PublishBundle { version: 1 },
+        ),
+        (
+            DirectoryRequest::PublishPrekeys(Box::new(alice.batch(&peer, &device, 1, 20))),
+            DirectoryResponse::PublishPrekeys {
+                stored: 20,
+                rejected: 0,
+            },
+        ),
+    ];
+    for (request, expected) in steps {
+        let answer = publisher.directory_request(peer, request.clone()).await;
+        assert_eq!(answer.unwrap(), expected, "{request:?}");
+    }
+
+    // The reader is another libp2p node with no state of the publisher.
+    let mut reader = TestClient::new();
+    let peer = reader.connect(&addr).await;
+    for (kind, stored) in [
+        (RecordKind::IdentityDoc, &doc),
+        (RecordKind::DeviceList, &list),
+        (RecordKind::Profile, &profile),
+    ] {
+        let answer = reader
+            .directory_request(peer, fetch(kind, &alice))
+            .await
+            .unwrap();
+        assert_eq!(&record_of(answer), stored, "{kind:?}");
+    }
+    let request = DirectoryRequest::FetchBundle {
+        account_id: alice.id(),
+        device_id: 1,
+    };
+    let mut handed_out = Vec::new();
+    for _ in 0..2 {
+        match reader
+            .directory_request(peer, request.clone())
+            .await
+            .unwrap()
+        {
+            DirectoryResponse::FetchBundle {
+                bundle: fetched_bundle,
+                one_time_prekey,
+            } => {
+                assert_eq!(*fetched_bundle, bundle);
+                handed_out.push(one_time_prekey.expect("the pool holds 20 keys").id);
+            }
+            other => panic!("expected a bundle, got {other:?}"),
+        }
+    }
+    assert_ne!(
+        handed_out[0], handed_out[1],
+        "a one-time key is handed out once"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_survives_a_restart_of_the_node() {
+    let data = tempfile::tempdir().unwrap();
+    let alice = Account::alice();
+    let doc = alice.doc(1, &[SERVED_NETWORK]);
+    {
+        let mut server = open_node(data.path());
+        let addr = server.listen_addr("/tcp/");
+        let mut client = TestClient::new();
+        let peer = client.connect(&addr).await;
+        let answer = client
+            .directory_request(peer, publish(RecordKind::IdentityDoc, doc.clone()))
+            .await;
+        assert_eq!(
+            answer.unwrap(),
+            DirectoryResponse::PublishRecord { version: 1 }
+        );
+        assert!(server.stop_gracefully().success());
+    }
+    let server = open_node(data.path());
+    let addr = server.listen_addr("/tcp/");
+    let mut client = TestClient::new();
+    let peer = client.connect(&addr).await;
+    let answer = client
+        .directory_request(peer, fetch(RecordKind::IdentityDoc, &alice))
+        .await
+        .unwrap();
+    assert_eq!(record_of(answer), doc);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_started_without_the_admission_switch_refuses_a_first_identity_over_the_wire() {
+    let data = tempfile::tempdir().unwrap();
+    let server = NodeProcess::spawn(data.path(), &["--listen", LISTEN_TCP]);
+    let addr = server.listen_addr("/tcp/");
+    let alice = Account::alice();
+
+    let mut client = TestClient::new();
+    let peer = client.connect(&addr).await;
+    let answer = client
+        .directory_request(
+            peer,
+            publish(RecordKind::IdentityDoc, alice.doc(1, &[SERVED_NETWORK])),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        answer,
+        DirectoryResponse::error(ErrorCode::RegistrationClosed)
+    );
+    let answer = client
+        .directory_request(peer, fetch(RecordKind::IdentityDoc, &alice))
+        .await
+        .unwrap();
+    assert_eq!(answer, DirectoryResponse::error(ErrorCode::NotFound));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_identity_quota_of_the_flags_is_enforced_over_the_wire() {
+    let data = tempfile::tempdir().unwrap();
+    let server = NodeProcess::spawn(
+        data.path(),
+        &[
+            "--listen",
+            LISTEN_TCP,
+            "--allow-new-identities",
+            "--max-identities",
+            "1",
+            "--served-network",
+            SERVED_NETWORK_HEX,
+        ],
+    );
+    let addr = server.listen_addr("/tcp/");
+    let mut client = TestClient::new();
+    let peer = client.connect(&addr).await;
+    let first = client
+        .directory_request(
+            peer,
+            publish(
+                RecordKind::IdentityDoc,
+                Account::alice().doc(1, &[SERVED_NETWORK]),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first, DirectoryResponse::PublishRecord { version: 1 });
+    let second = client
+        .directory_request(
+            peer,
+            publish(
+                RecordKind::IdentityDoc,
+                Account::bob().doc(1, &[SERVED_NETWORK]),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(second, DirectoryResponse::error(ErrorCode::QuotaExceeded));
+}
+
+// The request bucket is the mailbox protocol's (ADR 0014 section 2.1).
+
+struct Served {
+    addr: Multiaddr,
+    _stop: oneshot::Sender<()>,
+    _data: tempfile::TempDir,
+}
+
+/// An in-process node that serves both protocols, with `extra_args`.
+async fn serve_both(extra_args: &[&str]) -> Served {
+    let data = tempfile::tempdir().unwrap();
+    let mut args = vec!["pigeon-node", "--listen", LISTEN_TCP, "--data-dir"];
+    args.push(data.path().to_str().unwrap());
+    args.extend_from_slice(extra_args);
+    let config = Config::try_parse_from(args).unwrap();
+    config.validate().unwrap();
+    let keypair = Keypair::generate_ed25519();
+    let stores = DirectoryStores::open_for(&config, &PeerId::from(keypair.public())).unwrap();
+    let mailboxes = Arc::new(MemoryMailboxStore::new(StoreLimits {
+        max_total_bytes: 1 << 20,
+        max_blobs_per_mailbox: 100,
+    }));
+    let node = Node::with_identity(&config, mailboxes, Arc::new(DenyAll), keypair)
+        .unwrap()
+        .serving_directory(stores.service());
+    let (stop, stopped) = oneshot::channel::<()>();
+    let (events, mut report) = mpsc::unbounded_channel();
+    tokio::spawn(node.run(
+        async move {
+            let _ = stopped.await;
+        },
+        events,
+    ));
+    let addr = loop {
+        if let NodeEvent::Listening(addr) = tokio::time::timeout(WAIT, report.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            break addr;
+        }
+    };
+    Served {
+        addr,
+        _stop: stop,
+        _data: data,
+    }
+}
+
+fn put() -> Request {
+    Request::Put(Put {
+        mailbox_id: random_mailbox(),
+        blob: vec![1; 10],
+        replica: false,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn directory_and_mailbox_requests_spend_one_bucket_per_connection() {
+    let node = serve_both(&["--requests-per-second", "1", "--request-burst", "3"]).await;
+    let alice = Account::alice();
+    let mut client = TestClient::new();
+    let peer = client.connect(&node.addr).await;
+
+    // Two mailbox requests and one directory request use the burst of three.
+    assert_eq!(client.request(peer, put()).await.unwrap(), Response::Put);
+    assert_eq!(client.request(peer, put()).await.unwrap(), Response::Put);
+    let answer = client
+        .directory_request(peer, fetch(RecordKind::Profile, &alice))
+        .await
+        .unwrap();
+    assert_eq!(answer, DirectoryResponse::error(ErrorCode::NotFound));
+
+    // The fourth, of either protocol, finds the bucket empty: no answer.
+    assert!(
+        client
+            .directory_request(peer, fetch(RecordKind::Profile, &alice))
+            .await
+            .is_err()
+    );
+    assert!(client.request(peer, put()).await.is_err());
+
+    // Another connection has a bucket of its own.
+    let mut other = TestClient::new();
+    let other_peer = other.connect(&node.addr).await;
+    let answer = other
+        .directory_request(other_peer, fetch(RecordKind::Profile, &alice))
+        .await
+        .unwrap();
+    assert_eq!(answer, DirectoryResponse::error(ErrorCode::NotFound));
+
+    // A second later the first connection has earned a request back.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let answer = client
+        .directory_request(peer, fetch(RecordKind::Profile, &alice))
+        .await
+        .unwrap();
+    assert_eq!(answer, DirectoryResponse::error(ErrorCode::NotFound));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_configured_peer_is_not_rate_limited_on_the_directory_protocol_and_others_are() {
+    let keypair = Keypair::generate_ed25519();
+    let listed = PeerId::from(keypair.public());
+    // The address is never dialed successfully: the node matches the peer id
+    // that the handshake of the incoming connection authenticated.
+    let peer_flag = format!("/ip4/127.0.0.1/tcp/1/p2p/{listed}");
+    let node = serve_both(&[
+        "--requests-per-second",
+        "1",
+        "--request-burst",
+        "3",
+        "--peer",
+        &peer_flag,
+    ])
+    .await;
+    let alice = Account::alice();
+
+    let mut friend = TestClient::with_keypair(keypair);
+    let friend_peer = friend.connect(&node.addr).await;
+    for _ in 0..10 {
+        let answer = friend
+            .directory_request(friend_peer, fetch(RecordKind::Profile, &alice))
+            .await
+            .unwrap();
+        assert_eq!(answer, DirectoryResponse::error(ErrorCode::NotFound));
+    }
+
+    let mut stranger = TestClient::new();
+    let stranger_peer = stranger.connect(&node.addr).await;
+    for _ in 0..3 {
+        assert!(
+            stranger
+                .directory_request(stranger_peer, fetch(RecordKind::Profile, &alice))
+                .await
+                .is_ok()
+        );
+    }
+    assert!(
+        stranger
+            .directory_request(stranger_peer, fetch(RecordKind::Profile, &alice))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_without_a_directory_service_answers_nothing_on_the_protocol() {
+    let data = tempfile::tempdir().unwrap();
+    let config = Config::try_parse_from([
+        "pigeon-node",
+        "--listen",
+        LISTEN_TCP,
+        "--data-dir",
+        data.path().to_str().unwrap(),
+    ])
+    .unwrap();
+    let mailboxes = Arc::new(MemoryMailboxStore::new(StoreLimits {
+        max_total_bytes: 1 << 20,
+        max_blobs_per_mailbox: 100,
+    }));
+    let node = Node::new(&config, mailboxes, Arc::new(DenyAll)).unwrap();
+    let (_stop, stopped) = oneshot::channel::<()>();
+    let (events, mut report) = mpsc::unbounded_channel();
+    tokio::spawn(node.run(
+        async move {
+            let _ = stopped.await;
+        },
+        events,
+    ));
+    let addr = loop {
+        if let NodeEvent::Listening(addr) = report.recv().await.unwrap() {
+            break addr;
+        }
+    };
+    let mut client = TestClient::new();
+    let peer = client.connect(&addr).await;
+    let answer = client
+        .directory_request(peer, fetch(RecordKind::Profile, &Account::alice()))
+        .await;
+    assert!(answer.is_err());
+}

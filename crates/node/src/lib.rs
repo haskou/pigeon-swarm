@@ -11,6 +11,7 @@
 //! PS-143 adds [`logging`]: the node's log filter, with the audited dependency
 //! caps that `RUST_LOG` cannot raise.
 //! PS-309 adds the directory [`records`] stores, starting with the `DeviceList`.
+//! PS-353 adds the [`directory`] protocol `/pigeon/directory/0` over those stores.
 //! PS-099 adds `pigeon-node health`: [`status`], [`status_file`] and
 //! [`status_publisher`] on the node side, [`health`] on the checker side.
 
@@ -20,6 +21,7 @@ pub mod challenge_auth;
 pub mod codec;
 pub mod config;
 pub mod connection_gate;
+pub mod directory;
 pub mod health;
 pub mod logging;
 pub mod node;

@@ -14,9 +14,11 @@ mod startup;
 use std::{process::ExitCode, sync::Arc};
 
 use clap::Parser as _;
+use libp2p::{PeerId, identity::Keypair};
 use pigeon_node::{
     challenge_auth::SignedChallengeAuth,
     config::{Command, Config},
+    directory::DirectoryStores,
     health, logging,
     node::{Node, NodeEvent},
     status::unix_now,
@@ -129,7 +131,14 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         config.challenge_limits(),
     )?
     .with_admission(config.admission_policy());
-    let node = Node::new(&config, store, Arc::new(auth))?;
+    // The identity is made first: the directory stores bind the one-time
+    // prekey batches they accept to this node's peer id (ADR 0014 section 2.6).
+    // Opening them is part of the start: a bad admission setting or an
+    // unusable database file stops the node here.
+    let keypair = Keypair::generate_ed25519();
+    let directory = DirectoryStores::open_for(&config, &PeerId::from(keypair.public()))?;
+    let node = Node::with_identity(&config, store, Arc::new(auth), keypair)?
+        .serving_directory(directory.service());
 
     let (events, report) = mpsc::unbounded_channel();
     let publishing = tokio::spawn(publisher.run(report, |event| {

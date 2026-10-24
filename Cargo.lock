@@ -3141,6 +3141,11 @@ dependencies = [
 [[package]]
 name = "pigeon-net"
 version = "0.0.0"
+dependencies = [
+ "pigeon-proto",
+ "prost",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "pigeon-node"
@@ -3149,6 +3154,7 @@ dependencies = [
  "clap",
  "libp2p",
  "pigeon-crypto",
+ "pigeon-net",
  "pigeon-platform",
  "pigeon-proto",
  "rand 0.10.3",

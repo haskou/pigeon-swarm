@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The requests of `/pigeon/directory/0` (ADR 0014 section 2.2): typed values
+//! built from untrusted bytes in the order of section 2.5 steps 1 and 2.
+//!
+//! 1. **Size, before protobuf.** The stream cap and the cap of the kind of
+//!    request, chosen from the first byte ([`caps`]).
+//! 2. **Protobuf, then the canonical re-encode check:** a request is accepted
+//!    only if it re-encodes to exactly the received bytes (no unknown field, no
+//!    explicit default, no padded varint; ADR 0011 section 2.6).
+//! 3. **Fields:** exact lengths, a `device_id` outside 1 to 127 refused as
+//!    the `uint32` it arrived as, a record kind of the closed list, the bundle
+//!    and the batch by `pigeon-proto`.
+//!
+//! No cryptography happens here (ADR 0004): keys are not checked for form and
+//! no signature is verified.
+
+use pigeon_proto::directory::limits::MAX_DEVICE_BUNDLE_BYTES;
+use pigeon_proto::directory::wire::{self, directory_request::Body};
+use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, MAX_DEVICE_ID};
+use prost::Message as _;
+
+use super::caps::{self, MAX_RECORD_FIELD_BYTES};
+use super::{DirectoryWireError, RecordKind, WireField};
+
+/// A request of `/pigeon/directory/0`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DirectoryRequest {
+    /// `PublishRecord`: an `IdentityDoc`, `DeviceList` or `Profile`, exactly as
+    /// `pigeon-proto` encodes it. The node decodes and verifies it.
+    PublishRecord {
+        /// Which record it claims to be.
+        kind: RecordKind,
+        /// The record bytes, at most 65 520 of them.
+        record: Vec<u8>,
+    },
+    /// `FetchRecord`: the stored bytes of the account's record of `kind`.
+    FetchRecord {
+        /// Which record is asked for.
+        kind: RecordKind,
+        /// The account (32 bytes).
+        account_id: [u8; ACCOUNT_ID_BYTES],
+    },
+    /// `PublishBundle`: the static part of a device bundle.
+    PublishBundle(Box<DeviceBundle>),
+    /// `PublishPrekeys`: a signed batch of one-time prekeys (0 to 100).
+    PublishPrekeys(Box<PrekeyBatch>),
+    /// `FetchBundle`: fetch-and-consume (ADR 0014 sections 2.6, 2.7).
+    FetchBundle {
+        /// The account (32 bytes).
+        account_id: [u8; ACCOUNT_ID_BYTES],
+        /// The device, in `1..=127`.
+        device_id: u8,
+    },
+    /// Bytes that fit the stream cap but are not a valid request. **Produced
+    /// only by [`DirectoryRequest::decode`], never sent** ([`encode`]
+    /// refuses it): it lets the node answer `INVALID` (ADR 0014 section 2.2)
+    /// instead of leaving the requester to time out. Carries no content.
+    ///
+    /// [`encode`]: DirectoryRequest::encode
+    Unreadable(DirectoryWireError),
+}
+
+impl DirectoryRequest {
+    /// Decodes an untrusted request.
+    ///
+    /// # Errors
+    /// [`DirectoryWireError`] for the first check that fails; nothing past the
+    /// failed check was read.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DirectoryWireError> {
+        caps::check(bytes, caps::request_cap)?;
+        let message =
+            wire::DirectoryRequest::decode(bytes).map_err(|_| DirectoryWireError::Malformed)?;
+        if message.encode_to_vec() != bytes {
+            return Err(DirectoryWireError::NotCanonical);
+        }
+        match message.body.ok_or(DirectoryWireError::UnknownBody)? {
+            Body::PublishRecord(request) => publish_record(&request),
+            Body::FetchRecord(request) => fetch_record(&request),
+            Body::PublishBundle(request) => publish_bundle(&request),
+            Body::PublishPrekeys(request) => Ok(Self::PublishPrekeys(Box::new(
+                PrekeyBatch::from_wire(&request)?,
+            ))),
+            Body::FetchBundle(request) => fetch_bundle(&request),
+        }
+    }
+
+    /// As [`decode`](Self::decode), with a request that fits the stream cap but
+    /// is not valid kept as [`DirectoryRequest::Unreadable`]. Only a message
+    /// over a cap is an error: the rest of its stream was not read.
+    ///
+    /// # Errors
+    /// [`DirectoryWireError::TooLarge`].
+    pub fn decode_or_unreadable(bytes: &[u8]) -> Result<Self, DirectoryWireError> {
+        match Self::decode(bytes) {
+            Err(error @ DirectoryWireError::TooLarge { .. }) => Err(error),
+            Err(error) => Ok(Self::Unreadable(error)),
+            Ok(request) => Ok(request),
+        }
+    }
+
+    /// The canonical bytes of the request.
+    ///
+    /// # Errors
+    /// [`DirectoryWireError`] for a value that breaks a rule or a cap, and for
+    /// [`DirectoryRequest::Unreadable`].
+    pub fn encode(&self) -> Result<Vec<u8>, DirectoryWireError> {
+        let body = match self {
+            Self::PublishRecord { kind, record } => {
+                check_record_field(record)?;
+                Body::PublishRecord(wire::PublishRecordRequest {
+                    kind: kind.to_wire().into(),
+                    record: record.clone(),
+                })
+            }
+            Self::FetchRecord { kind, account_id } => Body::FetchRecord(wire::FetchRecordRequest {
+                kind: kind.to_wire().into(),
+                account_id: account_id.to_vec(),
+            }),
+            Self::PublishBundle(bundle) => Body::PublishBundle(wire::PublishBundleRequest {
+                bundle: Some(bundle.to_wire()?),
+            }),
+            Self::PublishPrekeys(batch) => Body::PublishPrekeys(batch.to_wire()?),
+            Self::FetchBundle {
+                account_id,
+                device_id,
+            } => Body::FetchBundle(wire::FetchBundleRequest {
+                account_id: account_id.to_vec(),
+                device_id: u32::from(*device_id),
+            }),
+            Self::Unreadable(_) => return Err(DirectoryWireError::NotSendable),
+        };
+        let bytes = wire::DirectoryRequest { body: Some(body) }.encode_to_vec();
+        caps::check(&bytes, caps::request_cap)?;
+        Ok(bytes)
+    }
+}
+
+fn check_record_field(record: &[u8]) -> Result<(), DirectoryWireError> {
+    if record.len() > MAX_RECORD_FIELD_BYTES {
+        return Err(DirectoryWireError::InvalidField(WireField::Record));
+    }
+    Ok(())
+}
+
+fn record_kind(value: i32) -> Result<RecordKind, DirectoryWireError> {
+    RecordKind::from_wire(value).ok_or(DirectoryWireError::InvalidField(WireField::RecordKind))
+}
+
+fn account_id(bytes: &[u8]) -> Result<[u8; ACCOUNT_ID_BYTES], DirectoryWireError> {
+    bytes
+        .try_into()
+        .map_err(|_| DirectoryWireError::InvalidField(WireField::AccountId))
+}
+
+/// A device id as received, a `uint32`, before it is narrowed (ADR 0014
+/// section 2.5 step 2): 257 never wraps to 1.
+fn device_id(value: u32) -> Result<u8, DirectoryWireError> {
+    u8::try_from(value)
+        .ok()
+        .filter(|id| (1..=MAX_DEVICE_ID).contains(id))
+        .ok_or(DirectoryWireError::InvalidField(WireField::DeviceId))
+}
+
+fn publish_record(
+    request: &wire::PublishRecordRequest,
+) -> Result<DirectoryRequest, DirectoryWireError> {
+    check_record_field(&request.record)?;
+    Ok(DirectoryRequest::PublishRecord {
+        kind: record_kind(request.kind)?,
+        record: request.record.clone(),
+    })
+}
+
+fn fetch_record(
+    request: &wire::FetchRecordRequest,
+) -> Result<DirectoryRequest, DirectoryWireError> {
+    Ok(DirectoryRequest::FetchRecord {
+        kind: record_kind(request.kind)?,
+        account_id: account_id(&request.account_id)?,
+    })
+}
+
+fn publish_bundle(
+    request: &wire::PublishBundleRequest,
+) -> Result<DirectoryRequest, DirectoryWireError> {
+    let bundle = request
+        .bundle
+        .as_ref()
+        .ok_or(DirectoryWireError::UnknownBody)?;
+    // The cap of the bundle itself (ADR 0014 section 2.8), before its fields.
+    let len = bundle.encoded_len();
+    if len > MAX_DEVICE_BUNDLE_BYTES {
+        return Err(DirectoryWireError::TooLarge {
+            len,
+            max: MAX_DEVICE_BUNDLE_BYTES,
+        });
+    }
+    Ok(DirectoryRequest::PublishBundle(Box::new(
+        DeviceBundle::from_wire(bundle)?,
+    )))
+}
+
+fn fetch_bundle(
+    request: &wire::FetchBundleRequest,
+) -> Result<DirectoryRequest, DirectoryWireError> {
+    Ok(DirectoryRequest::FetchBundle {
+        account_id: account_id(&request.account_id)?,
+        device_id: device_id(request.device_id)?,
+    })
+}

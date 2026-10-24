@@ -2,14 +2,14 @@
 //! Which mailbox requests the node serves, by rate (PS-128): the request
 //! limiter, the source prefixes it groups by, and the peers exempt from it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use libp2p::{PeerId, core::ConnectedPoint, swarm::ConnectionId};
 
 use crate::{
     config::Config,
-    connection_gate::{GateLimits, PrefixLengths},
+    connection_gate::{GateLimits, PrefixLengths, SourcePrefix},
     request_limiter::{ParkingLimits, RequestLimiter},
 };
 
@@ -30,6 +30,9 @@ pub(super) struct RequestPolicy {
     /// (user decision 2026-10-23), so replica `Put`s between configured nodes
     /// are not lost. They stay bound by the connection limits.
     exempt_peers: HashSet<PeerId>,
+    /// The source prefix each open connection came from, as the gate cut it: the
+    /// "requester" of the one-time prekey limits (ADR 0014 section 2.7).
+    sources: HashMap<ConnectionId, SourcePrefix>,
 }
 
 impl RequestPolicy {
@@ -45,6 +48,7 @@ impl RequestPolicy {
             ),
             prefixes: gate_limits.prefixes,
             exempt_peers: config.peers.iter().map(|peer| peer.peer_id).collect(),
+            sources: HashMap::new(),
         }
     }
 
@@ -62,11 +66,22 @@ impl RequestPolicy {
             }
             ConnectedPoint::Dialer { .. } => None,
         };
+        if let Some(prefix) = source {
+            self.sources.insert(connection, prefix);
+        }
         self.limiter.open(connection, source, Instant::now());
+    }
+
+    /// The source prefix `connection` came from; `None` for a connection we
+    /// dialed or an address with no IP component (such a requester is never
+    /// given a one-time prekey, ADR 0014 section 2.7).
+    pub(super) fn source_of(&self, connection: ConnectionId) -> Option<SourcePrefix> {
+        self.sources.get(&connection).copied()
     }
 
     /// Parks or drops the bucket of a connection that closed.
     pub(super) fn connection_closed(&mut self, connection: ConnectionId) {
+        self.sources.remove(&connection);
         self.limiter.close(connection, Instant::now());
     }
 

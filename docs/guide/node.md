@@ -14,7 +14,9 @@ companion client is described in [the command line client](cli.md).
 - A binary (`pigeon-node`), or the container image built from the `Dockerfile`
   at the repository root.
 - A writable data directory. The node keeps its mailbox database
-  (`mailboxes.db`) and its health status file (`node-status.txt`) there.
+  (`mailboxes.db`), the database of the identity records it serves
+  (`directory.db`, protocol `/pigeon/directory/0`) and its health status file
+  (`node-status.txt`) there.
 - Inbound reachability on the addresses it listens on.
 
 There is **no configuration file**. Every setting is a command-line flag with an
@@ -59,7 +61,9 @@ used by the project tests (four nodes on one Docker network) is in `e2e/`; see
   `LISTEN <multiaddr>`, where the address ends in `/p2p/<peer-id>`. Clients use
   that address as their `--node`.
 - The peer id is generated again at every start; the node does not store its
-  identity yet. Clients must be given the new address after a restart.
+  identity yet. Clients must be given the new address after a restart. The
+  one-time prekey pools survive a restart, but a device's next batch must be
+  signed for the new peer id (ADR 0014 section 2.6).
 - No address of the project is built in: peers come only from `--peer`.
 
 ## Settings

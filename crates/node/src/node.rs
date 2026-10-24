@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The node: one `libp2p` swarm (TCP and QUIC, Noise, Yamux) with the mailbox
-//! request-response protocol, `identify` and `ping`.
+//! and directory request-response protocols, `identify` and `ping`.
 //!
 //! Public network only (PS-015); private networks are under ADR PS-073.
 
@@ -18,19 +18,23 @@ use libp2p::{
     request_response::{self, OutboundRequestId},
     swarm::SwarmEvent,
 };
+use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::mailbox::{Put, Request, Response};
 use tokio::sync::mpsc;
 
 use crate::{
     auth::MailboxAuth,
     config::{Config, PeerAddr},
+    directory::{DirectoryService, Requester},
     service::MailboxService,
     store::MailboxStore,
 };
 
+mod directory_jobs;
 mod request_policy;
 mod swarm;
 
+use directory_jobs::{DirectoryJobs, Finished};
 use request_policy::RequestPolicy;
 pub use swarm::{Behaviour, BehaviourEvent, NodeError, build_swarm, build_swarm_with_identity};
 
@@ -69,6 +73,8 @@ pub struct Node {
     redial_interval: Duration,
     /// The request-rate rules (PS-128).
     request_policy: RequestPolicy,
+    /// The directory service, when this node serves one (PS-353).
+    directory: DirectoryJobs,
     /// Outstanding replica `Put`s, to log how they ended.
     pending_replicas: HashMap<OutboundRequestId, PeerId>,
     connected: HashSet<PeerId>,
@@ -122,9 +128,19 @@ impl Node {
             replicate: config.replicate,
             redial_interval: config.redial_interval(),
             request_policy: RequestPolicy::new(config, &gate_limits),
+            directory: DirectoryJobs::none(),
             pending_replicas: HashMap::new(),
             connected: HashSet::new(),
         })
+    }
+
+    /// Serves `/pigeon/directory/0` with `service`. Without this the node
+    /// answers nothing on that protocol. The stores behind `service` must have
+    /// been opened for this node's peer id (`DirectoryStores::open`).
+    #[must_use]
+    pub fn serving_directory(mut self, service: DirectoryService) -> Self {
+        self.directory.serve(service);
+        self
     }
 
     /// This node's identity.
@@ -148,6 +164,7 @@ impl Node {
                 () = &mut shutdown => break,
                 _ = redial.tick() => self.dial_missing_peers(),
                 event = self.swarm.select_next_some() => self.on_swarm_event(event, &events),
+                Some(finished) = self.directory.next_finished() => self.send_directory_answer(finished),
             }
         }
         tracing::info!("node stopped");
@@ -226,6 +243,9 @@ impl Node {
                 tracing::debug!(?peer_id, %error, "outgoing connection failed");
             }
             SwarmEvent::Behaviour(BehaviourEvent::Mailbox(event)) => self.on_mailbox_event(event),
+            SwarmEvent::Behaviour(BehaviourEvent::Directory(event)) => {
+                self.on_directory_event(event);
+            }
             SwarmEvent::Behaviour(BehaviourEvent::Identify(identify::Event::Received {
                 peer_id,
                 info,
@@ -297,6 +317,51 @@ impl Node {
                 tracing::debug!(%peer, %error, "inbound request failed");
             }
             Event::ResponseSent { .. } => {}
+        }
+    }
+
+    /// A request of `/pigeon/directory/0`. It spends one token of its
+    /// connection like a mailbox request (ADR 0014 section 2.1); over the rate
+    /// it is dropped unanswered, before any store access or signature check.
+    fn on_directory_event(
+        &mut self,
+        event: request_response::Event<DirectoryRequest, DirectoryResponse>,
+    ) {
+        use request_response::{Event, Message};
+        match event {
+            Event::Message {
+                peer,
+                connection_id,
+                message:
+                    Message::Request {
+                        request, channel, ..
+                    },
+            } => {
+                if !self.request_policy.admits(&peer, connection_id) {
+                    return;
+                }
+                let requester = Requester {
+                    source: self.request_policy.source_of(connection_id),
+                    at: std::time::Instant::now(),
+                };
+                self.directory.start(requester, request, channel);
+            }
+            Event::InboundFailure { peer, error, .. } => {
+                // Includes requests rejected by the size limits of the codec.
+                tracing::debug!(%peer, %error, "inbound directory request failed");
+            }
+            Event::Message { .. } | Event::OutboundFailure { .. } | Event::ResponseSent { .. } => {}
+        }
+    }
+
+    fn send_directory_answer(&mut self, finished: Finished) {
+        let sent = self
+            .swarm
+            .behaviour_mut()
+            .directory
+            .send_response(finished.channel, finished.response);
+        if sent.is_err() {
+            tracing::warn!("directory response not sent: the requester went away");
         }
     }
 

@@ -17,8 +17,10 @@ name = "pigeon-node"
 path = "src/main.rs"
 
 # Spec §2.2: `node` depends on `proto`, `crypto` and `net`. `pigeon-crypto`
-# verifies mailbox proofs (PS-082); `pigeon-net` is not used yet, libp2p is used
-# directly until it grows a node-side API. `rand` supplies challenge nonces from
+# verifies mailbox proofs (PS-082); `pigeon-net` holds the wire layer of
+# `/pigeon/directory/0` (PS-353), while the `libp2p` codec and behaviour stay
+# here because only `pigeon-node` and `pigeon-sdk` may sit below the `libp2p`
+# facade (ADR 0004 section 6). `rand` supplies challenge nonces from
 # the operating-system source only (`rand::rngs::SysRng`, ADR 0001 rule 9);
 # `rand::rng()` and `rand::random()` are not used. It is not a cryptographic
 # library for the architecture guard (it only supplies bytes).
@@ -28,6 +30,7 @@ path = "src/main.rs"
 clap = { workspace = true }
 libp2p = { workspace = true }
 pigeon-crypto = { workspace = true }
+pigeon-net = { workspace = true }
 pigeon-platform = { workspace = true }
 pigeon-proto = { workspace = true }
 rand = { workspace = true }

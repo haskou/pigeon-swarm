@@ -25,8 +25,8 @@ use pigeon_proto::identity_records::NetworkId;
 pub enum AdmissionRefusal {
     /// `REGISTRATION_CLOSED`: the owner does not allow new identities.
     RegistrationClosed,
-    /// The document lists none of the networks this node serves. The wire code
-    /// is not fixed by ADR 0014 (the directory protocol card, PS-353, decides).
+    /// `NETWORK_NOT_LISTED`: the document lists none of the networks this node
+    /// serves (ADR 0014 section 2.4, amendment PS-353).
     NetworkNotListed,
     /// `QUOTA_EXCEEDED`: the node already holds `max_identities` identities
     /// that entered through it.

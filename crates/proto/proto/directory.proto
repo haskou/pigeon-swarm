@@ -148,6 +148,10 @@ enum ErrorCode {
   // The owner does not accept new identities (spec §4.5).
   ERROR_CODE_REGISTRATION_CLOSED = 8;
   ERROR_CODE_INTERNAL = 9;
+  // A client's first IdentityDoc does not list a network this node serves
+  // (ADR 0014 sections 2.2 and 2.4, amendment PS-353). Append-only: an earlier
+  // reader maps this value to UNSPECIFIED.
+  ERROR_CODE_NETWORK_NOT_LISTED = 10;
 }
 // `current` only with STALE.
 message ErrorResponse {

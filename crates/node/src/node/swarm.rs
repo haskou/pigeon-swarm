@@ -15,6 +15,7 @@ use libp2p::{
 use crate::{
     codec::{MailboxCodec, protocol},
     connection_gate::{ConnectionGate, GateLimits},
+    directory::{DirectoryCodec, protocol as directory_protocol},
 };
 
 /// Protocol version announced by `identify`.
@@ -43,7 +44,7 @@ pub enum NodeError {
 mod behaviour {
     #![allow(missing_docs)]
 
-    use super::{ConnectionGate, MailboxCodec, identify, ping, request_response};
+    use super::{ConnectionGate, DirectoryCodec, MailboxCodec, identify, ping, request_response};
     use libp2p::swarm::NetworkBehaviour;
 
     /// The behaviours of the node.
@@ -54,6 +55,8 @@ mod behaviour {
         pub gate: ConnectionGate,
         /// `/pigeon/mailbox/0`.
         pub mailbox: request_response::Behaviour<MailboxCodec>,
+        /// `/pigeon/directory/0` (ADR 0014).
+        pub directory: request_response::Behaviour<DirectoryCodec>,
         /// Address and protocol exchange.
         pub identify: identify::Behaviour,
         /// Liveness.
@@ -112,6 +115,10 @@ pub fn build_swarm_with_identity(
             gate: ConnectionGate::new(gate_limits),
             mailbox: request_response::Behaviour::new(
                 [(protocol(), ProtocolSupport::Full)],
+                request_response::Config::default().with_request_timeout(request_timeout),
+            ),
+            directory: request_response::Behaviour::new(
+                [(directory_protocol(), ProtocolSupport::Full)],
                 request_response::Config::default().with_request_timeout(request_timeout),
             ),
             identify: identify::Behaviour::new(

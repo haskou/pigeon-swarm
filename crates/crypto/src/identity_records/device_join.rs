@@ -15,6 +15,43 @@
 //! the node accepts. The node serves the signed bytes of the highest accepted
 //! version unchanged; this join is its own state.
 //!
+//! **Revocations that arrive below the floor** (amendment PS-318, card
+//! PS-322). A revocation can reach the node after a higher list that never
+//! saw it (v6 first, then v4 that revokes key K). Refusing v4 as a record is
+//! right (the floor and the served bytes do not move), but its tombstones
+//! must not be lost, or K stays an active writer until some merged list
+//! arrives. [`DeviceListJoin::learn_from_stale`] is the node's step for a list
+//! whose version is at or below [`DeviceListJoin::version`] (a lower version,
+//! or an equal one with different bytes). In this order:
+//!
+//! 1. the cheap checks, no signature: canonical decode, key forms, the
+//!    account; a version above the floor is [`StaleOutcome::NotStale`] (the
+//!    node calls [`DeviceListJoin::accept`] for it);
+//! 2. the **new tombstones**: keys the list revokes that the join holds as not
+//!    revoked, and keys it revokes that the join does not hold, while the join
+//!    has room under [`MAX_DEVICE_ENTRIES`] (the first ones in key order). No
+//!    new tombstone is [`StaleOutcome::NothingNew`], and **no signature is
+//!    verified**: a replay, or a list the node already learned from, costs a
+//!    decode and map lookups;
+//! 3. only then both signatures, `XEdDSA` first (a forged list costs one
+//!    `XEdDSA` check); a failure is an error and teaches nothing;
+//! 4. [`StaleOutcome::Learned`] holds the join with the new tombstones
+//!    applied: a known key is marked revoked and keeps its id, an unknown key
+//!    is added as revoked under the id the list gives it. Nothing else of the
+//!    stale list is taken: no listed key, no addition, no id, no version. The
+//!    join's version, hence the floor, does not change.
+//!
+//! The function is pure on `current`: the node calls it with the join it
+//! re-read inside the transaction that stores the result, so two concurrent
+//! stale lists with the same tombstone apply it once (the second finds
+//! [`StaleOutcome::NothingNew`]). A stale list in a signing-domain format the
+//! node's floor refuses (the format ratchet of ADR 0014 section 2.9, PS-261)
+//! is refused by the node before this call; here the only domain is `.v1` and a
+//! signature made under any other domain does not verify. The order proptest
+//! of ADR 0014 section 5 F4 (`order_tests`) covers every arrival order of a set
+//! of lists: no key a processed list revokes is ever active, and with the
+//! merge in the set the final join is the same.
+//!
 //! **Persistent state** ([`DeviceListJoin::to_bytes`],
 //! [`DeviceListJoin::from_bytes`]), a fixed layout with one encoding, big-endian
 //! integers, the entries in strictly ascending key order:
@@ -35,8 +72,9 @@ use pigeon_proto::identity_records::{
     MAX_DEVICE_ENTRIES,
 };
 
+use self::stale::{new_tombstones, with_tombstones};
 use super::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
-use super::{AccountKeys, RecordCodec};
+use super::{AccountKeys, RecordCodec, verify_decoded};
 use crate::account::AccountId;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
@@ -54,6 +92,23 @@ const HEADER_BYTES: usize = 1 + ACCOUNT_ID_BYTES + 8 + 2;
 const ENTRY_BYTES: usize = DEVICE_AUTH_PUBLIC_KEY_BYTES + 1 + 1;
 
 const _: () = assert!(MAX_DEVICE_ENTRIES <= u16::MAX as usize);
+
+/// What a node learns from a `DeviceList` that is not newer than its floor
+/// ([`DeviceListJoin::learn_from_stale`]). Public data.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum StaleOutcome {
+    /// The list revokes nothing the join does not already hold (or has no
+    /// room for). No signature was verified. The node answers `STALE`.
+    NothingNew,
+    /// The list is signed by the account and revokes something new: the join
+    /// with those tombstones applied, at the same version. The node stores it
+    /// and purges what stopped being active ([`DeviceListJoin::no_longer_active`]);
+    /// it still answers `STALE`.
+    Learned(DeviceListJoin),
+    /// The list is newer than the join: not for this step. The node calls
+    /// [`DeviceListJoin::accept`]. No signature was verified.
+    NotStale,
+}
 
 /// The join of every `DeviceList` a node accepted for one account. Public data.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -92,6 +147,50 @@ impl DeviceListJoin {
             return Err(RecordError::RevivesRevokedKey);
         }
         Ok(Self(joined))
+    }
+
+    /// Learns the tombstones of a `DeviceList` whose version is at or below
+    /// `current`'s (module documentation, "Revocations that arrive below the
+    /// floor"; ADR 0014 section 2.4). `current` is the join as the node read
+    /// it inside the transaction that stores the result.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::WrongAccount`] if `current` or the list is not the
+    /// account of `keys`; the decoding errors of a received list
+    /// ([`RecordError::Encoding`], [`RecordError::InvalidKey`]);
+    /// [`RecordError::InvalidSignature`] if the list has a new tombstone and
+    /// a signature does not verify; [`RecordError::DeviceListFull`] never for
+    /// a join that came from this module. In every error case nothing is
+    /// learned.
+    pub fn learn_from_stale(
+        bytes: &[u8],
+        keys: &AccountKeys,
+        current: &Self,
+    ) -> Result<StaleOutcome, RecordError> {
+        if current.account_id() != keys.account_id() {
+            return Err(RecordError::WrongAccount);
+        }
+        let signed = <DeviceList as RecordCodec>::decode(bytes)?;
+        let received = DeviceSet::from_entries(&signed.fields.devices)?;
+        if signed.fields.account_id != *keys.account_id().as_bytes() {
+            return Err(RecordError::WrongAccount);
+        }
+        if signed.fields.version > current.version() {
+            return Ok(StaleOutcome::NotStale);
+        }
+        let held = current.devices().entries();
+        let tombstones = new_tombstones(&held, &received.entries());
+        if tombstones.is_empty() {
+            return Ok(StaleOutcome::NothingNew);
+        }
+        verify_decoded(&signed, keys, None, None)?;
+        let devices = DeviceSet::from_entries(&with_tombstones(&held, &tombstones)?)?;
+        Ok(StaleOutcome::Learned(Self(VerifiedDeviceList::stored(
+            *current.account_id(),
+            current.version(),
+            devices,
+        ))))
     }
 
     /// The account.
@@ -236,5 +335,11 @@ fn entry_from_state(chunk: &[u8; ENTRY_BYTES]) -> Result<DeviceEntry, RecordErro
     })
 }
 
+mod stale;
+
+#[cfg(test)]
+mod order_tests;
+#[cfg(test)]
+mod stale_tests;
 #[cfg(test)]
 mod tests;

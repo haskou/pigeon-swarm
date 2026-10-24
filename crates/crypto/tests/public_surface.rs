@@ -34,7 +34,7 @@ use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
 use pigeon_crypto::identity_pq::{
     IdentityPqKey, IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN, PQ_SIGNATURE_LEN,
 };
-use pigeon_crypto::identity_records::device_join::DeviceListJoin;
+use pigeon_crypto::identity_records::device_join::{DeviceListJoin, StaleOutcome};
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, RemoteDevice, VerifiedDeviceList,
 };
@@ -381,6 +381,8 @@ fn every_directory_function_has_the_documented_signature() {
     // identity_records/device_join.rs
     let _: fn(&[u8], &AccountKeys, Option<&DeviceListJoin>) -> Result<DeviceListJoin, RecordError> =
         DeviceListJoin::accept;
+    let _: fn(&[u8], &AccountKeys, &DeviceListJoin) -> Result<StaleOutcome, RecordError> =
+        DeviceListJoin::learn_from_stale;
     let _: for<'a> fn(&'a DeviceListJoin) -> &'a AccountId = DeviceListJoin::account_id;
     let _: fn(&DeviceListJoin) -> u64 = DeviceListJoin::version;
     let _: for<'a> fn(&'a DeviceListJoin) -> &'a DeviceSet = DeviceListJoin::devices;

@@ -6,14 +6,14 @@ use super::*;
 use crate::device_auth::DeviceAuthKey;
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
 
-struct Fixture {
-    alice: TestAccount,
-    first: DeviceAuthKey,
-    second: DeviceAuthKey,
+pub(super) struct Fixture {
+    pub(super) alice: TestAccount,
+    pub(super) first: DeviceAuthKey,
+    pub(super) second: DeviceAuthKey,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             alice: TestAccount::of(SEED_V1),
             first: DeviceAuthKey::generate().expect("random"),
@@ -21,7 +21,7 @@ impl Fixture {
         }
     }
 
-    fn accept(
+    pub(super) fn accept(
         &self,
         version: u64,
         devices: &DeviceSet,
@@ -35,12 +35,12 @@ impl Fixture {
     }
 
     /// Devices 1 and 2 listed.
-    fn both(&self) -> DeviceSet {
+    pub(super) fn both(&self) -> DeviceSet {
         set_of(&[(1, &self.first), (2, &self.second)])
     }
 
     /// Devices 1 and 2 listed, then device 2 revoked.
-    fn second_revoked(&self) -> DeviceSet {
+    pub(super) fn second_revoked(&self) -> DeviceSet {
         let mut devices = self.both();
         devices.revoke(&public(&self.second)).expect("revoked");
         devices

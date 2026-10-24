@@ -79,6 +79,7 @@ derive Clone for identity::IdentityPublicKey
 derive Clone for identity_pq::IdentityPqPublicKey
 derive Clone for identity_records::AccountKeys
 derive Clone for identity_records::device_join::DeviceListJoin
+derive Clone for identity_records::device_join::StaleOutcome
 derive Clone for identity_records::device_list::DeviceSet
 derive Clone for identity_records::device_list::DeviceStatus
 derive Clone for identity_records::device_list::RemoteDevice
@@ -132,6 +133,7 @@ derive Debug for error::SeedError
 derive Debug for identity::IdentityPublicKey
 derive Debug for identity_records::AccountKeys
 derive Debug for identity_records::device_join::DeviceListJoin
+derive Debug for identity_records::device_join::StaleOutcome
 derive Debug for identity_records::device_list::DeviceSet
 derive Debug for identity_records::device_list::DeviceStatus
 derive Debug for identity_records::device_list::RemoteDevice
@@ -168,6 +170,7 @@ derive Eq for identity::IdentityPublicKey
 derive Eq for identity_pq::IdentityPqPublicKey
 derive Eq for identity_records::AccountKeys
 derive Eq for identity_records::device_join::DeviceListJoin
+derive Eq for identity_records::device_join::StaleOutcome
 derive Eq for identity_records::device_list::DeviceSet
 derive Eq for identity_records::device_list::DeviceStatus
 derive Eq for identity_records::device_list::RemoteDevice
@@ -217,6 +220,7 @@ derive PartialEq for identity::IdentityPublicKey
 derive PartialEq for identity_pq::IdentityPqPublicKey
 derive PartialEq for identity_records::AccountKeys
 derive PartialEq for identity_records::device_join::DeviceListJoin
+derive PartialEq for identity_records::device_join::StaleOutcome
 derive PartialEq for identity_records::device_list::DeviceSet
 derive PartialEq for identity_records::device_list::DeviceStatus
 derive PartialEq for identity_records::device_list::RemoteDevice
@@ -241,6 +245,7 @@ enum error::LocalProtectionError
 enum error::PasswordError
 enum error::RecordError
 enum error::SeedError
+enum identity_records::device_join::StaleOutcome
 enum identity_records::device_list::DeviceStatus
 enum kdf::RamPolicy
 enum local_protection::PasswordRule
@@ -289,6 +294,7 @@ fn identity_records::RecordSigner<'keys>::new(identity:&'keys IdentityPrivateKey
 fn identity_records::device_join::DeviceListJoin::accept(bytes:&[u8],keys:&AccountKeys,current:Option<&Self>)->Result<Self,RecordError>
 fn identity_records::device_join::DeviceListJoin::active_device(&self,device_id:DeviceId)->Option<RemoteDevice>
 fn identity_records::device_join::DeviceListJoin::from_bytes(bytes:&[u8],account_id:&AccountId)->Result<Self,RecordError>
+fn identity_records::device_join::DeviceListJoin::learn_from_stale(bytes:&[u8],keys:&AccountKeys,current:&Self)->Result<StaleOutcome,RecordError>
 fn identity_records::device_join::DeviceListJoin::no_longer_active(&self,previous:&Self)->Vec<(DeviceId,DeviceAuthPublicKey)>
 fn identity_records::device_join::DeviceListJoin::to_bytes(&self)->Vec<u8>
 fn identity_records::device_list::DeviceSet::active(&self)->Vec<(DeviceId,DeviceAuthPublicKey)>
@@ -496,6 +502,9 @@ variant error::SeedError::InvalidCharacter{index:usize}
 variant error::SeedError::TooLong
 variant error::SeedError::TooShort
 variant error::SeedError::WrongLength
+variant identity_records::device_join::StaleOutcome::Learned(DeviceListJoin)
+variant identity_records::device_join::StaleOutcome::NotStale
+variant identity_records::device_join::StaleOutcome::NothingNew
 variant identity_records::device_list::DeviceStatus::Active(DeviceId)
 variant identity_records::device_list::DeviceStatus::Revoked(DeviceId)
 variant identity_records::device_list::DeviceStatus::Standby(DeviceId)

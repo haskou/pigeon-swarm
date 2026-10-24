@@ -1,0 +1,258 @@
+{
+  "description": "ADR 0019 encrypted history object, format version 1, cipher id 1 (AES-256-GCM, 64 KiB STREAM chunks), key version 1 (pigeon.history.v1). Test values only: the seed is ADR 0001 vector 1, never an account.",
+  "adr": "docs/adr/0019-encrypted-history-format.md",
+  "versions": {
+    "libsignal": "v0.105.4, commit b2a5c30f3245c1bcad04b27b1e752a38321c793d (signal-crypto Aes256GcmEncryption)",
+    "hkdf": "0.13.0",
+    "sha2": "0.11.1",
+    "openssl_oracle": "OpenSSL 3.6.3 (host): openssl kdf HKDF, openssl enc -aes-256-ecb / -aes-256-ctr; GHASH in Python 3 stdlib"
+  },
+  "constants": {
+    "format_version": 1,
+    "min_format_version": 1,
+    "cipher_id": 1,
+    "min_cipher_id": 1,
+    "key_version": 1,
+    "min_key_version": 1,
+    "header_len": 35,
+    "chunk_plaintext_len": 65536,
+    "tag_len": 16,
+    "nonce": "7 zero bytes || u32 BE chunk index || u8 final flag (0x00 or 0x01)",
+    "history_key_label": "pigeon.history.v1",
+    "object_key_label": "pigeon.history.object-key.v1",
+    "object_id_domain": "pigeon.random.history-object-id.v1"
+  },
+  "seed": "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+  "history_key": "aa22ce32687fc7846426caa362686885b3d85254d696a7e674522069b2b1c637",
+  "object_id_derivation": {
+    "rule": "ADR 0013 section 3.2: OKM = HKDF-Expand(HKDF-Extract(salt = R, IKM = HK || u32 BE len(plaintext) || plaintext), domain || 0x00 || format_version || cipher_id || key_version || u64 BE process_start_ms || u64 BE counter, 32)",
+    "hk": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "r": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+    "process_start_ms": 1792800000000,
+    "counter": 0,
+    "plaintext_ascii": "Pigeon Swarm history object, test vector A.",
+    "ikm": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f0000002b506967656f6e20537761726d20686973746f7279206f626a6563742c207465737420766563746f7220412e",
+    "info": "706967656f6e2e72616e646f6d2e686973746f72792d6f626a6563742d69642e763100010101000001a16b3508000000000000000000",
+    "object_id": "5920ed66601f6fc92ca47786fd634d60d1cc4faa23447255733ddac183665f6b"
+  },
+  "vectors": [
+    {
+      "name": "A",
+      "object_id_source": "object_id_derivation.object_id",
+      "plaintext": "ASCII of plaintext_ascii",
+      "plaintext_len": 43,
+      "plaintext_sha256": "50958fa74e4ee69b96d5ca596f301bf497a85c0af4650f76e13229ad42411470",
+      "header": "0101015920ed66601f6fc92ca47786fd634d60d1cc4faa23447255733ddac183665f6b",
+      "object_key_info": "706967656f6e2e686973746f72792e6f626a6563742d6b65792e7631000101015920ed66601f6fc92ca47786fd634d60d1cc4faa23447255733ddac183665f6b",
+      "object_key": "1f80ac13f642bfa0d42d8bae4f4de086d38c901f671b5d878d4f239add4672f5",
+      "chunks": [
+        {
+          "index": 0,
+          "final": true,
+          "nonce": "000000000000000000000001",
+          "sealed_len": 59,
+          "tag": "93950a27d99cc1a40ff01559b070aa2c"
+        }
+      ],
+      "object_len": 94,
+      "object_sha256": "1aa623d8c21b0a88a8cd7e4b7536e76b372723042f5186b23818a44f7496da97",
+      "object": "0101015920ed66601f6fc92ca47786fd634d60d1cc4faa23447255733ddac183665f6b48cfc0c26b15e80d9209b41a7bbf9fcd989d6dc06a8751aa0692e897eee3623aa20f4f9bae25e8b076ca1893950a27d99cc1a40ff01559b070aa2c",
+      "plaintext_ascii": "Pigeon Swarm history object, test vector A."
+    },
+    {
+      "name": "B",
+      "object_id_source": "bytes 0x00..0x1f",
+      "plaintext": "empty",
+      "plaintext_len": 0,
+      "plaintext_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": "010101000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "object_key_info": "706967656f6e2e686973746f72792e6f626a6563742d6b65792e763100010101000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "object_key": "87e439bddfc040ff54fdbcc5634dd7f295228b056196dabd0651fd243d5aa93b",
+      "chunks": [
+        {
+          "index": 0,
+          "final": true,
+          "nonce": "000000000000000000000001",
+          "sealed_len": 16,
+          "tag": "32b4ef0796af111be245dbadf25fbc3a"
+        }
+      ],
+      "object_len": 51,
+      "object_sha256": "f8e7cc0dddf8302001e15de5ccc1bda4e6fdea58d537b95b4db2e02252b98f02",
+      "object": "010101000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f32b4ef0796af111be245dbadf25fbc3a"
+    },
+    {
+      "name": "C",
+      "object_id_source": "bytes 0x20..0x3f",
+      "plaintext": "byte i is (i mod 251), i counted from 0, 65536 bytes: exactly one full chunk, which is the final one",
+      "plaintext_len": 65536,
+      "plaintext_sha256": "4b640d85ab3ba30fd02c9fc9db4a8928f416322ad27022ea58a65aaee68a4df2",
+      "header": "010101202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "object_key_info": "706967656f6e2e686973746f72792e6f626a6563742d6b65792e763100010101202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "object_key": "23176a2f830ce10220f4bc13889c6e38d31ea54c801a88277ccba9c7a3480b67",
+      "chunks": [
+        {
+          "index": 0,
+          "final": true,
+          "nonce": "000000000000000000000001",
+          "sealed_len": 65552,
+          "tag": "4994cdeba8b195adce074d819a0c0706"
+        }
+      ],
+      "object_len": 65587,
+      "object_sha256": "751d16136fc46b1b7d7bf694938e9676651c95ee91917fac84d8f724d9e143be"
+    },
+    {
+      "name": "D",
+      "object_id_source": "bytes 0x80..0x9f",
+      "plaintext": "byte i is (i mod 251), i counted from 0, 131172 bytes: two full chunks and a final chunk of 100 bytes",
+      "plaintext_len": 131172,
+      "plaintext_sha256": "eb71811bf9749f325eaad458ffe09fa738a75559bd36b456ab651b18750b3686",
+      "header": "010101808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "object_key_info": "706967656f6e2e686973746f72792e6f626a6563742d6b65792e763100010101808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "object_key": "4b3d4000fa81512e9fe943f025da6ebe9784905b7750ae0545aa9f061bbd66fa",
+      "chunks": [
+        {
+          "index": 0,
+          "final": false,
+          "nonce": "000000000000000000000000",
+          "sealed_len": 65552,
+          "tag": "d08aecd30eea1e6153f2ee3360e887c0"
+        },
+        {
+          "index": 1,
+          "final": false,
+          "nonce": "000000000000000000000100",
+          "sealed_len": 65552,
+          "tag": "b5bea8a40b727e090fef05759f373aaa"
+        },
+        {
+          "index": 2,
+          "final": true,
+          "nonce": "000000000000000000000201",
+          "sealed_len": 116,
+          "tag": "83a8c6dff10a608108e5cd6ff2dc4e97"
+        }
+      ],
+      "object_len": 131255,
+      "object_sha256": "6d8275446fc337fd660e1f3d105a0981584c57f0c369d6b5a485888c72492521"
+    }
+  ],
+  "non_canonical": {
+    "name": "E",
+    "recipe": "plaintext and object id of C, sealed as one full chunk with final flag 0x00 (nonce index 0) followed by an empty chunk with final flag 0x01 (nonce index 1). Every tag verifies; the reader must refuse it as malformed before any key derivation.",
+    "object_len": 65603,
+    "object_sha256": "cdc714beedf6b2567c9f67e4eebfd411ff7485206d14af3f62cfc7b586b82875",
+    "expected": "Malformed"
+  },
+  "negative": [
+    {
+      "case": "empty input",
+      "expected": "Malformed"
+    },
+    {
+      "case": "A with byte 0 (format version) set to 0x00",
+      "expected": "FormatVersionBelowFloor"
+    },
+    {
+      "case": "A with byte 0 (format version) set to 0x02",
+      "expected": "FormatVersionUnknown"
+    },
+    {
+      "case": "the single byte 0x02",
+      "expected": "FormatVersionUnknown"
+    },
+    {
+      "case": "A with byte 1 (cipher id) set to 0x00",
+      "expected": "CipherBelowFloor"
+    },
+    {
+      "case": "A with byte 1 (cipher id) set to 0x02",
+      "expected": "CipherUnknown"
+    },
+    {
+      "case": "A with byte 2 (key version) set to 0x00",
+      "expected": "KeyVersionBelowFloor"
+    },
+    {
+      "case": "A with byte 2 (key version) set to 0x02",
+      "expected": "KeyVersionUnknown"
+    },
+    {
+      "case": "first 34 bytes of A",
+      "expected": "Malformed"
+    },
+    {
+      "case": "first 35 bytes of A (header, no body)",
+      "expected": "Malformed"
+    },
+    {
+      "case": "first 50 bytes of A (body of 15 bytes)",
+      "expected": "Malformed"
+    },
+    {
+      "case": "A with byte 3 (first object id byte) xor 0x01",
+      "expected": "AuthenticationFailed"
+    },
+    {
+      "case": "A with byte 35 (first ciphertext byte) xor 0x01",
+      "expected": "AuthenticationFailed"
+    },
+    {
+      "case": "A with its last byte (tag) xor 0x01",
+      "expected": "AuthenticationFailed"
+    },
+    {
+      "case": "A without its last byte",
+      "expected": "AuthenticationFailed"
+    },
+    {
+      "case": "D without its final chunk",
+      "expected": "AuthenticationFailed"
+    },
+    {
+      "case": "D without its middle chunk",
+      "expected": "AuthenticationFailed"
+    },
+    {
+      "case": "D with chunks 0 and 1 swapped",
+      "expected": "AuthenticationFailed"
+    },
+    {
+      "case": "D with chunk 0 in place of chunk 1",
+      "expected": "AuthenticationFailed"
+    },
+    {
+      "case": "C followed by a copy of its final chunk (extension)",
+      "expected": "AuthenticationFailed",
+      "object_len": 131139,
+      "object_sha256": "7329d8d124bc79ef202346154f6adc97799dfbe265c412e0214c26d14c23fb04"
+    },
+    {
+      "case": "D followed by a copy of its final chunk (extension)",
+      "expected": "AuthenticationFailed",
+      "object_len": 131371,
+      "object_sha256": "a601171a7934e0c95ab1449c79e9bfb9473244a330e546027fa89f3174361d67"
+    },
+    {
+      "case": "header of D followed by the body of C",
+      "expected": "AuthenticationFailed"
+    },
+    {
+      "case": "E (non_canonical)",
+      "expected": "Malformed"
+    },
+    {
+      "case": "A opened with the expected object id of B",
+      "expected": "ObjectIdMismatch"
+    },
+    {
+      "case": "D opened with a plaintext cap of 131171 bytes",
+      "expected": "TooLarge"
+    },
+    {
+      "case": "each of the 280 single-bit flips of A's header, AEAD run anyway (object key and AAD from the edited header, and also original key with edited AAD)",
+      "expected": "tag check fails in all 560 runs"
+    }
+  ]
+}

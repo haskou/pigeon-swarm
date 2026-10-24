@@ -514,7 +514,6 @@ variant error::RecordError::InvalidKey
 variant error::RecordError::InvalidSignature
 variant error::RecordError::NotNewer{received:u64,known:u64}
 variant error::RecordError::PinnedKeyChanged
-variant error::RecordError::RevivesRevokedKey
 variant error::RecordError::UnknownDevice
 variant error::RecordError::VersionExhausted
 variant error::RecordError::WrongAccount

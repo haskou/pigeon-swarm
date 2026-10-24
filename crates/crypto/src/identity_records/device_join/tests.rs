@@ -10,15 +10,15 @@ use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_o
 pub(super) type Acceptor =
     fn(&[u8], &AccountKeys, Option<&DeviceListJoin>) -> Result<AcceptOutcome, RecordError>;
 
-/// The join of an accepted list; a refusal as `CONFLICT` is
-/// [`RecordError::RevivesRevokedKey`].
+/// The join of an accepted list; a record error stays an error, and a refusal
+/// as `CONFLICT` panics (a test that expects one asks [`Fixture::is_conflict`]).
 pub(super) fn accepted(
     outcome: Result<AcceptOutcome, RecordError>,
 ) -> Result<DeviceListJoin, RecordError> {
     match outcome? {
         AcceptOutcome::Accepted(join) => Ok(join),
-        AcceptOutcome::Conflict | AcceptOutcome::ConflictLearned(_) => {
-            Err(RecordError::RevivesRevokedKey)
+        refused @ (AcceptOutcome::Conflict | AcceptOutcome::ConflictLearned(_)) => {
+            panic!("expected an accepted list, got {refused:?}")
         }
     }
 }
@@ -52,9 +52,9 @@ impl Fixture {
         )
     }
 
-    /// The join of an accepted list; a list refused as `CONFLICT` is
-    /// [`RecordError::RevivesRevokedKey`] here, whether or not it taught
-    /// tombstones (the tests of `conflict_tests` look at the outcome itself).
+    /// The join of an accepted list; a list refused as `CONFLICT` panics, whether
+    /// or not it taught tombstones (the tests of `conflict_tests` look at the
+    /// outcome itself).
     pub(super) fn accept(
         &self,
         version: u64,
@@ -62,6 +62,20 @@ impl Fixture {
         current: Option<&DeviceListJoin>,
     ) -> Result<DeviceListJoin, RecordError> {
         accepted(self.outcome(version, devices, current))
+    }
+
+    /// Whether the node refuses the list as `CONFLICT`, whether or not it taught
+    /// tombstones.
+    pub(super) fn is_conflict(
+        &self,
+        version: u64,
+        devices: &DeviceSet,
+        current: Option<&DeviceListJoin>,
+    ) -> bool {
+        matches!(
+            self.outcome(version, devices, current),
+            Ok(AcceptOutcome::Conflict | AcceptOutcome::ConflictLearned(_))
+        )
     }
 
     /// Devices 1 and 2 listed.
@@ -96,10 +110,7 @@ fn a_higher_list_that_lists_a_key_the_join_revoked_is_refused_and_the_merge_is_a
     let v4 = fixture
         .accept(4, &fixture.second_revoked(), None)
         .expect("v4");
-    assert_eq!(
-        fixture.accept(6, &fixture.both(), Some(&v4)),
-        Err(RecordError::RevivesRevokedKey)
-    );
+    assert!(fixture.is_conflict(6, &fixture.both(), Some(&v4)));
     assert_eq!(v4.active_device(device(2)), None, "never an active writer");
     // The publisher merges and publishes v7: accepted, still revoked.
     let v7 = fixture
@@ -221,10 +232,7 @@ fn the_stored_state_reads_back_to_the_same_join() {
     assert_eq!(again, join);
     assert_eq!(again.to_bytes(), bytes);
     // The read-back join keeps refusing the revival.
-    assert_eq!(
-        fixture.accept(10, &fixture.both(), Some(&again)),
-        Err(RecordError::RevivesRevokedKey)
-    );
+    assert!(fixture.is_conflict(10, &fixture.both(), Some(&again)));
 }
 
 #[test]

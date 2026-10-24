@@ -164,11 +164,16 @@ pub fn dual_verify(
     // message, signatures), so the time can tell which one failed without
     // telling anything secret. `s < L` is required on top of libsignal, which
     // alone also accepts `s + L` (`curve_key`).
-    let classical_ok = curve_key::signature_scalar_is_canonical(&signature.classical)
-        && classical_key.verify_signature(&message, &signature.classical);
+    let classical_ok = curve_key::signature_scalar_is_canonical(&signature.classical) && {
+        #[cfg(test)]
+        verification_count::record_classical_check();
+        classical_key.verify_signature(&message, &signature.classical)
+    };
     if !classical_ok {
         return Err(CryptoError::InvalidSignature);
     }
+    #[cfg(test)]
+    verification_count::record_post_quantum_check();
     if identity_pq::verify(
         identity_pq,
         &message,
@@ -199,6 +204,62 @@ fn check_domain(domain: &[u8]) -> Result<(), CryptoError> {
 /// The identity key as libsignal's `PrivateKey`, for one signature.
 fn classical_private_key(identity: &IdentityPrivateKey) -> Result<PrivateKey, CryptoError> {
     Ok(*identity.libsignal_pair()?.private_key())
+}
+
+/// How many signature checks [`dual_verify`] ran on this thread, for tests
+/// that must show a path does no signature work (ADR 0014 section 2.4: a
+/// stale list with nothing new, and the tombstones a `CONFLICT` list teaches,
+/// are not verified a second time). Thread-local, so parallel tests never
+/// see each other's counts; compiled only for this crate's own unit tests,
+/// so no counter exists in a release build.
+#[cfg(test)]
+pub(crate) mod verification_count {
+    use std::cell::Cell;
+
+    thread_local! {
+        static CLASSICAL: Cell<u32> = const { Cell::new(0) };
+        static POST_QUANTUM: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// The checks run since the last [`take`], by algorithm.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(crate) struct Counts {
+        /// `XEdDSA` signatures that were actually checked (a non-canonical
+        /// scalar is refused before the check and is not counted).
+        pub(crate) classical: u32,
+        /// ML-DSA-65 signatures that were actually checked.
+        pub(crate) post_quantum: u32,
+    }
+
+    /// The counts of one `dual_verify` that ran both checks.
+    pub(crate) const ONE_DUAL_VERIFY: Counts = Counts {
+        classical: 1,
+        post_quantum: 1,
+    };
+
+    /// No signature work at all.
+    pub(crate) const NONE: Counts = Counts {
+        classical: 0,
+        post_quantum: 0,
+    };
+
+    pub(super) fn record_classical_check() {
+        CLASSICAL.with(|count| count.set(count.get() + 1));
+    }
+
+    pub(super) fn record_post_quantum_check() {
+        POST_QUANTUM.with(|count| count.set(count.get() + 1));
+    }
+
+    /// Returns the counts of this thread and resets them to zero. Call it once
+    /// before the step under test to drop earlier work (fixtures verify too),
+    /// and once after to read the step's own.
+    pub(crate) fn take() -> Counts {
+        Counts {
+            classical: CLASSICAL.with(|count| count.replace(0)),
+            post_quantum: POST_QUANTUM.with(|count| count.replace(0)),
+        }
+    }
 }
 
 #[cfg(test)]

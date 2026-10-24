@@ -16,6 +16,7 @@ use super::tests::{Fixture, accepted};
 use super::*;
 use crate::device_auth::DeviceAuthKey;
 use crate::dual_signature::dual_sign;
+use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
 use crate::identity_records::device_list::DeviceStatus;
 use crate::seed::Seed;
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
@@ -151,7 +152,7 @@ fn v6_first(learn_stale: Learner) -> Result<(), &'static str> {
     if after.no_longer_active(&v6) != vec![(device(2), public(&fixture.second))] {
         return Err("K is named for the purge");
     }
-    if fixture.accept(8, &fixture.both(), Some(&after)) != Err(RecordError::RevivesRevokedKey) {
+    if !fixture.is_conflict(8, &fixture.both(), Some(&after)) {
         return Err("a v8 that lists K is CONFLICT");
     }
     if fixture
@@ -185,10 +186,7 @@ fn when_the_revocation_comes_first_the_later_list_that_lists_the_key_is_a_confli
     let v4 = fixture
         .accept(4, &fixture.second_revoked(), None)
         .expect("v4");
-    assert_eq!(
-        fixture.accept(6, &fixture.both(), Some(&v4)),
-        Err(RecordError::RevivesRevokedKey)
-    );
+    assert!(fixture.is_conflict(6, &fixture.both(), Some(&v4)));
     assert_eq!(v4.version(), 4, "the floor stays at 4");
     assert_eq!(v4.active_device(device(2)), None);
     assert!(
@@ -226,10 +224,7 @@ fn an_unknown_key_the_stale_list_revokes_is_added_as_revoked_and_cannot_come_bac
         Some(DeviceStatus::Revoked(device(3)))
     );
     let lists_k = set_of(&[(1, &fixture.first), (3, &k)]);
-    assert_eq!(
-        fixture.accept(8, &lists_k, Some(&after)),
-        Err(RecordError::RevivesRevokedKey)
-    );
+    assert!(fixture.is_conflict(8, &lists_k, Some(&after)));
 }
 
 #[test]
@@ -528,5 +523,92 @@ fn with_room_for_one_key_only_the_first_unknown_tombstone_in_key_order_is_added(
     assert_eq!(
         learn(&fixture, &corrupt_classical(&stale), &after),
         Ok(StaleOutcome::NothingNew)
+    );
+}
+
+// Signature work counted (ADR 0014 section 2.4, step 4: "none means `STALE` with
+// no signature work; otherwise steps 5 and 6 run for those tombstones only").
+
+#[test]
+fn a_stale_list_with_nothing_new_does_no_signature_work() {
+    let fixture = Fixture::new();
+    let v6 = fixture
+        .accept(6, &fixture.second_revoked(), None)
+        .expect("v6");
+    let lists_revoked_key = fixture.alice.device_list(4, &fixture.both());
+    let same_tombstones = fixture.alice.device_list(4, &fixture.second_revoked());
+    for bytes in [lists_revoked_key, same_tombstones] {
+        verification_count::take();
+        assert_eq!(learn(&fixture, &bytes, &v6), Ok(StaleOutcome::NothingNew));
+        assert_eq!(verification_count::take(), NONE);
+    }
+}
+
+#[test]
+fn a_list_above_the_floor_does_no_signature_work_in_the_stale_step() {
+    let fixture = Fixture::new();
+    let v4 = fixture.accept(4, &fixture.both(), None).expect("v4");
+    let newer = fixture.alice.device_list(6, &fixture.second_revoked());
+    verification_count::take();
+    assert_eq!(learn(&fixture, &newer, &v4), Ok(StaleOutcome::NotStale));
+    assert_eq!(verification_count::take(), NONE);
+}
+
+#[test]
+fn a_stale_list_that_teaches_is_verified_exactly_once() {
+    let fixture = Fixture::new();
+    let v6 = fixture.accept(6, &fixture.both(), None).expect("v6");
+    let stale = fixture.alice.device_list(4, &fixture.second_revoked());
+    verification_count::take();
+    let after = learned(learn(&fixture, &stale, &v6));
+    assert_eq!(verification_count::take(), ONE_DUAL_VERIFY);
+    assert_eq!(after.devices().revoked(), vec![public(&fixture.second)]);
+}
+
+#[test]
+fn a_stale_list_that_would_teach_stops_at_the_classical_check_when_it_fails() {
+    let fixture = Fixture::new();
+    let v6 = fixture.accept(6, &fixture.both(), None).expect("v6");
+    let stale = fixture.alice.device_list(4, &fixture.second_revoked());
+    verification_count::take();
+    assert_eq!(
+        learn(&fixture, &corrupt_classical(&stale), &v6),
+        Err(RecordError::InvalidSignature)
+    );
+    let counts = verification_count::take();
+    assert_eq!((counts.classical, counts.post_quantum), (1, 0));
+}
+
+/// A planted bug: the stale step verifies the signature before it asks for
+/// the new tombstones. Nothing changes in the answers, only in the work.
+fn learn_verifying_first(
+    bytes: &[u8],
+    keys: &AccountKeys,
+    current: &DeviceListJoin,
+) -> Result<StaleOutcome, RecordError> {
+    let signed = <DeviceList as RecordCodec>::decode(bytes)?;
+    // The extra verification, at the same place the ADR forbids it.
+    let _ = verify_decoded(&signed, keys, None, None);
+    DeviceListJoin::learn_from_stale(bytes, keys, current)
+}
+
+#[test]
+fn planted_bug_a_stale_step_that_verifies_before_looking_for_tombstones_fails_the_count() {
+    let fixture = Fixture::new();
+    let v6 = fixture
+        .accept(6, &fixture.second_revoked(), None)
+        .expect("v6");
+    let stale = fixture.alice.device_list(4, &fixture.both());
+    let planted: Learner = learn_verifying_first;
+    verification_count::take();
+    assert_eq!(
+        planted(&stale, &fixture.alice.keys(), &v6),
+        Ok(StaleOutcome::NothingNew),
+        "the answer is the same, so only the count can tell"
+    );
+    assert_eq!(
+        verification_count::take(),
+        ONE_DUAL_VERIFY,
+        "the count sees the extra signature work"
     );
 }

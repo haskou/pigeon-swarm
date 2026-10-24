@@ -304,11 +304,6 @@ pub enum RecordError {
     /// An image original is empty or too long for the 32-bit length field.
     #[error("the image original is empty or too large")]
     InvalidImage,
-    /// A `DeviceList` lists as not revoked a key that the node's join holds
-    /// as revoked (ADR 0014 section 2.4, `CONFLICT`): the publisher fetches,
-    /// merges and publishes the next version.
-    #[error("the device list brings back a revoked device key")]
-    RevivesRevokedKey,
     /// Stored join state that is not in its one canonical form (wrong length
     /// or format byte, keys out of order, a key, id or state that is not
     /// valid, or another account's state).

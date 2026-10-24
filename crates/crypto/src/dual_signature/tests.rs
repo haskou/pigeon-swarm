@@ -393,3 +393,90 @@ fn a_classical_signature_with_the_group_order_added_is_refused() {
         Err(CryptoError::InvalidSignature)
     );
 }
+
+#[test]
+fn the_counter_sees_one_check_of_each_kind_for_a_good_signature() {
+    let (domain, _) = domains();
+    let alice = alice();
+    let good = sign(&alice, &domain, b"fields");
+    verification_count::take();
+    assert_eq!(verify(&alice, &domain, b"fields", &good), Ok(()));
+    assert_eq!(
+        verification_count::take(),
+        verification_count::ONE_DUAL_VERIFY
+    );
+    assert_eq!(
+        verification_count::take(),
+        verification_count::NONE,
+        "reading resets"
+    );
+}
+
+#[test]
+fn the_counter_sees_only_the_classical_check_when_it_fails() {
+    let (domain, _) = domains();
+    let alice = alice();
+    let good = sign(&alice, &domain, b"fields");
+    let other = sign(&alice, &domain, b"other fields");
+    let bad_classical =
+        DualSignature::from_parts(other.classical(), good.post_quantum()).expect("lengths");
+    verification_count::take();
+    assert_eq!(
+        verify(&alice, &domain, b"fields", &bad_classical),
+        Err(CryptoError::InvalidSignature)
+    );
+    assert_eq!(
+        verification_count::take(),
+        verification_count::Counts {
+            classical: 1,
+            post_quantum: 0
+        }
+    );
+}
+
+#[test]
+fn the_counter_sees_no_check_for_a_refusal_before_any_signature_work() {
+    let (domain, _) = domains();
+    let alice = alice();
+    let mallory = mallory();
+    let good = sign(&alice, &domain, b"fields");
+    verification_count::take();
+    assert_eq!(
+        dual_verify(
+            &alice.public,
+            &alice.public_pq,
+            Some(&mallory.public_pq),
+            &domain,
+            b"fields",
+            &good
+        ),
+        Err(CryptoError::PinnedKeyChanged)
+    );
+    assert_eq!(
+        verify(&alice, b"", b"fields", &good),
+        Err(CryptoError::InvalidDomain)
+    );
+    assert_eq!(verification_count::take(), verification_count::NONE);
+}
+
+#[test]
+fn the_counter_is_per_thread() {
+    let (domain, _) = domains();
+    let alice = alice();
+    let good = sign(&alice, &domain, b"fields");
+    verification_count::take();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            assert_eq!(verify(&alice, &domain, b"fields", &good), Ok(()));
+            assert_eq!(
+                verification_count::take(),
+                verification_count::ONE_DUAL_VERIFY
+            );
+        });
+    });
+    assert_eq!(
+        verification_count::take(),
+        verification_count::NONE,
+        "another thread's checks are not counted here"
+    );
+}

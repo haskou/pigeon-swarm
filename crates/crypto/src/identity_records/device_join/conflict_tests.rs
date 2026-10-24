@@ -13,6 +13,7 @@ use super::stale_tests::{corrupt_classical, corrupt_post_quantum, third};
 use super::tests::{Acceptor, Fixture};
 use super::*;
 use crate::device_auth::DeviceAuthKey;
+use crate::dual_signature::verification_count::{self, ONE_DUAL_VERIFY};
 use crate::identity_records::device_list::DeviceStatus;
 use crate::test_directory::{device, public, set_of};
 
@@ -360,4 +361,33 @@ fn planted_bug_a_node_that_refuses_the_revival_without_the_tombstones_fails_the_
         Err("v6 teaches the node J's tombstone")
     );
     assert_eq!(v4_then_v6(DeviceListJoin::accept), Ok(()));
+}
+
+// Signature work counted (ADR 0014 section 2.4: the tombstones of a `CONFLICT`
+// list come from the one verification the list already had).
+
+#[test]
+fn a_conflict_that_teaches_is_verified_exactly_once() {
+    let fixture = Fixture::new();
+    let v4 = fixture
+        .accept(4, &fixture.second_revoked(), None)
+        .expect("v4");
+    verification_count::take();
+    let outcome = fixture.outcome(6, &revokes_j_lists_k(&fixture), Some(&v4));
+    assert_eq!(verification_count::take(), ONE_DUAL_VERIFY);
+    let _ = learned_join(outcome);
+}
+
+#[test]
+fn a_conflict_that_teaches_nothing_is_verified_exactly_once() {
+    let fixture = Fixture::new();
+    let v4 = fixture
+        .accept(4, &fixture.second_revoked(), None)
+        .expect("v4");
+    verification_count::take();
+    assert_eq!(
+        fixture.outcome(6, &fixture.both(), Some(&v4)),
+        Ok(AcceptOutcome::Conflict)
+    );
+    assert_eq!(verification_count::take(), ONE_DUAL_VERIFY);
 }

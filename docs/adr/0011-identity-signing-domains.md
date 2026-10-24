@@ -4,8 +4,8 @@
 - Status: **Accepted** (2026-10-23, card PS-090 approved by the security lead and verified). The domain strings of `IdentityDoc`, `DeviceList`, `Profile` and the
   governance-log operation are decisions of the producer on PS-090 (2026-10-23), taken because neither the spec nor
   any ADR fixed them; `pigeon.mls-binding.v1` comes from ADR 0006 §2.4. The ADR moves to Accepted when
-  security-lead approves the card. The CB1 block of 2.6 (card PS-488) is **Proposed** until its independent security
-  review and spike.
+  security-lead approves the card. The CB1 block of 2.6 (card PS-488) is **Accepted** (2026-10-24; independent security
+  review PS-490, spike PS-489; text changes of both applied by card PS-507).
 - Date: 2026-10-23
 - Author: CE-PS090 (crypto-engineer) · Reviewer: security-lead (card PS-090)
 - Spec: `docs/architecture/v1-design.md` §3.1 (identity records), §3.6.4 (`HandleEntry`), §4.2 and §4.6
@@ -84,8 +84,8 @@ Registered (in the ADR 0001 [A4] table and in `IDENTITY_KEY_SIGNING_DOMAINS`). `
 `DeviceList` is signed by any device of the account (all share the identity key, spec §3.1); governance operations
 are signed by the identity keys of the network's administrators (spec §4.6).
 
-The domains of the **device authentication key** are not in this table: the mailbox proofs, the device bundle, the
-prekey batch and the CB1 session binding `pigeon.session-binding.v1` (2.6, PS-488) are registered in the ADR 0001 [A4]
+The domains of the **device authentication key** are not in this table: the device bundle, the prekey batch, the
+intro-queue read and the CB1 binding `pigeon.session-binding.v1` (2.6, PS-488) are registered in the ADR 0001 [A4]
 table and in `DEVICE_AUTH_SIGNING_DOMAINS`, and the tests of 2.5 keep them prefix-free against the domains here.
 
 **To be registered by their design card** (also signed by identities, but their format is not designed yet; each
@@ -503,12 +503,14 @@ travel and what follows from it.
 byte, the sender's 33-byte identity key, the sender's device id). So the node that stores a blob, and every replica the
 `Put` reaches, already learns the sender's `AccountId` and device id for every blob, together with the mailbox id, the
 time and the padded size: "who sends to whom" is not protected in v1 (spec §4.8; the adapted sealed sender is Phase 2,
-spec §8). A mailbox is registered and read with the recipient device's authentication key (spec §3.2;
-`crates/sdk/src/messenger.rs`, PS-392), which the public `DeviceList` lists; so a node that holds the registration
-knows the recipient device and account as soon as it also holds that `DeviceList`, which every node of a network in
-full replication does (spec §4.4). Registrations are local to the node today (`crates/node/src/service.rs`, "A
-registration is never replicated"); spec §4.5 ("any node of the swarm can verify the signature") means replicas will
-hold the key too.
+spec §8). A mailbox is registered and read with its own mailbox key, a random key pair that is not the device
+authentication key and is in no record (spec §4.5; ADR 0021 §2.1, user decision 2026-10-24), so the node that holds
+the registration learns neither the recipient device nor its account from a key. (The code of PS-392,
+`crates/sdk/src/messenger.rs`, still uses the device authentication key until the ADR 0021 cards land; the design
+before that decision made a node that held the registration and the `DeviceList` know the recipient device and
+account.) Registrations are local to the node today (`crates/node/src/service.rs`, "A registration is never
+replicated"); spec §4.5 ("any node of the swarm can verify the signature") means replicas will hold the mailbox record
+too.
 
 *Options.* A: the records in clear in the envelope, the blob padded outside the encryption to 16 KiB. B: the records
 inside the padded Signal plaintext, with a typed decrypt-then-bind step. C: a separate encryption layer for the records,
@@ -519,11 +521,10 @@ rejected (a custom construction that gives nothing B does not).
 1. B changes nothing that any node or observer learns (table below). A gives every node that stores or replicates the
    blob the sender's records without a fetch, also where it holds no copy: the ML-DSA key, the `network_ids` and every
    device authentication key the account ever listed, revoked ones included.
-2. **Stable-key linkage.** The device authentication key is the mailbox key (spec §3.2). Under A each first message
-   would hand the recipient's mailbox node a map from the sender's device keys, which are the sender's own mailbox
-   keys, to the sender's account; that node then recognises the sender's own mailbox reads wherever it serves them, on
-   any connection and after any IP change, which removes for those reads what ADR 0018 option A gains. Under B the node
-   gets that map only by fetching the `DeviceList` itself, as before.
+2. **Stable-key linkage: withdrawn as a reason.** When this decision was made the device authentication key was the
+   mailbox key, and A would have handed the recipient's mailbox node a map from the sender's own mailbox keys to the
+   sender's account. Since the mailbox key is a separate random key (ADR 0021 §2.1, §3.1) no such map exists under A
+   or B. The decision rests on reasons 1 and 3 to 5.
 3. The adapted sealed sender of Phase 2 hides the sender from the node. Records in clear would name the sender, so A
    would have to be undone then; B already puts them where sealed sender needs them.
 4. A changes the privacy statements of spec §4.8, so it would need the user; B keeps them.
@@ -536,8 +537,8 @@ sender's `IdentityDoc` and `DeviceList` from a node.
 | Actor | Before (the receiver fetches the records) | A, rejected (records in clear) | B, decided (records inside the plaintext) |
 |---|---|---|---|
 | Recipient device | The records, from a fetch; it must reach a node that holds them, in a network it shares with the sender | The records with the blob; it verifies them before it decrypts | The records with the blob; it decrypts, verifies, then binds (below). Same knowledge as A |
-| Recipient mailbox node (where the blob is put and read) | The sender's `AccountId` and device id (clear header), the mailbox id, the recipient device key and through it the recipient account, the sender's IP at `Put`, the recipient's IP at `Get`, sizes and times | Before, plus in every first message the sender's whole `IdentityDoc` and `DeviceList`, also when it holds no copy (sender not published in this network, k-copies mode): the ML-DSA key, `network_ids`, every device key and every revocation. It can then label the sender's own mailbox reads by key | Same as before. A record-carrying message is at least the 16 KiB bucket, so its size marks it |
-| Replica nodes | As the mailbox node, without the clients' IPs (the `Put` comes from a node) and without the recipient key until registrations replicate | As the mailbox node under A: in a fully replicated network every node holds the records of every sender that wrote to any mailbox | Same as before |
+| Recipient mailbox node (where the blob is put and read) | The sender's `AccountId` and device id (clear header), the mailbox id, the mailbox key and its write key (random, naming neither the recipient device nor its account: ADR 0021), the sender's IP at `Put`, the recipient's IP at `Get`, sizes and times | Before, plus in every first message the sender's whole `IdentityDoc` and `DeviceList`, also when it holds no copy (sender not published in this network, k-copies mode): the ML-DSA key, `network_ids`, every device key and every revocation. It learns no key that labels the sender's own mailbox reads (the mailbox key is random, ADR 0021) | Same as before. A record-carrying message is at least the 16 KiB bucket, so its size marks it |
+| Replica nodes | As the mailbox node, without the clients' IPs (the `Put` comes from a node) and without the mailbox record until registrations replicate | As the mailbox node under A: in a fully replicated network every node holds the records of every sender that wrote to any mailbox | Same as before |
 | Node serving a record or bundle fetch | The sender's fetch of the recipient's bundle (this IP opens a session with that device); the recipient's fetch of the sender's records at receive time (this IP receives from that account) | The receive-time fetch is gone | The receive-time fetch is gone. A reply goes out on the bound session (CB1 below): no bundle fetch and no one-time prekey for it; instead one fetch of the sender's `DeviceList` before the first reply on each record in state `0x01` (once per new device address bound by CB1) (this IP is interested in that account) |
 | Swarm readers (anyone who reads a network's records) | The records, in each network where the account publishes them | Unchanged: the records were public; mailbox blobs are not public reads | Unchanged |
 | Wire observers (client to node and node to node, encrypted transport) | IPs, timing, padded sizes | As B | IPs, timing, padded sizes. A short record-carrying message is larger than a short later one; under CB1 only the session-starting messages carry the records (until the first reply), so their size marks the start of a session (CB1, per-actor table) |
@@ -545,10 +546,11 @@ sender's `IdentityDoc` and `DeviceList` from a node.
 *One connection per node (ADR 0018 §3.1 item 2, proposed).* Whatever the client `PeerId`, everything on one
 connection is linked. If the sender fetches the recipient's bundle and puts the first message on one connection to the
 same node, that node learns which mailbox belongs to which device without the mailbox key; the recipient's `Get`
-(signed by its device key) and its reply fetches are linked the same way. B does not change this, and no new rule is
-made here: a client may send directory fetches to a node that is not the mailbox node (ADR 0018 §6). The stable
-mailbox key also links one device's reads across connections and IP changes at the node that holds the registration;
-ADR 0018 §4.1 ("not linked" after an IP change under option A) does not count it (follow-up).
+(signed by its random mailbox key) and its reply fetches are linked the same way if they share a connection. B does
+not change this. ADR 0021 §2.13 amends ADR 0018 §3.1 item 2: a client never sends its own-mailbox requests (class U)
+and account-named requests (class N: directory fetches, the first-message `Put`, intro requests) on one connection,
+and by default sends them to different nodes (ADR 0018 §6). A mailbox key no longer links a device's reads to an
+account across IP changes (ADR 0021 §3.1); what still links them is IP and timing.
 
 *The first-message frame.* Inside the padded plaintext (the layout of `padding.rs`, unchanged), the payload of a
 record-carrying message is a frame: a version byte, the **64-byte CB1 binding signature** (fixed length, no length
@@ -629,9 +631,9 @@ made is dropped with the message when the device is not an active holder.
   loss of deniability of contact it brings ("What it does not give" below). The deniable MAC alternative is weighed by
   the independent review (PS-490); a swap would cost a new domain and a new frame version, nothing else.
 - **Q4, mailbox key linkage: decided by the user on 2026-10-24**: a mailbox key separate from the device
-  authentication key, with a cryptographic write permission (ADR 0021, card PS-486). The text of this block that calls
-  the device key the mailbox key describes the design before that decision. CB1 does not depend on it: it signs with
-  device authentication keys and names only device authentication keys, never a mailbox key.
+  authentication key, with a cryptographic write permission (ADR 0021, card PS-486). This block now follows that
+  decision (card PS-507). CB1 does not depend on it: it signs with device authentication keys and names only device
+  authentication keys, never a mailbox key.
 
 *Size* (computed from the protobuf encoding of `crates/proto/proto/identity.proto` and the lengths of
 `crates/proto/src/identity_records/limits.rs`, for a version below 128; PS-482 measures it in a test). One number is
@@ -671,8 +673,9 @@ These consequences are why the user decided that CB1 ships in v1 (Q3). Device-bo
 PS-484; the account-only skeleton path has no device key, so it keeps the in-memory provenance rule of PS-438 until
 the removal slice.
 
-**The bound reply session CB1 (PS-488).** Status: **Proposed. Custom construction: it needs an independent security
-review (by a reviewer who is not its author) and the spike of its follow-up card before any code.** Primitives:
+**The bound reply session CB1 (PS-488).** Status: **Accepted (2026-10-24; independent security review PS-490, spike
+PS-489). Custom construction (CW1): the review was by a reviewer who is not its author; no CRITICAL, HIGH or MEDIUM
+finding is open, and its LOW findings are applied below (card PS-507).** Primitives:
 libsignal `b2a5c30` `XEdDSA` through `DeviceAuthKey::sign` and `DeviceAuthPublicKey::verify`
 (`crates/crypto/src/device_auth.rs`). No new primitive, no new key, no new randomness: the signature randomness is
 row 15 of ADR 0013 (hedged by libsignal), so ADR 0013 does not change.
@@ -682,8 +685,11 @@ leaves every session one-way. CB1 lets the receiver of a first message (the **re
 sender (the **initiator**) started, because the initiator proves, inside the encryption, that the holder of the
 claimed device's authentication key started that very session state. CB1 stops any party that holds the account
 identity key but not the claimed device's authentication key: the revoked earlier holder of a reused id, a sibling
-device that claims another id, a modified revoked device (reason 3 of PS-441 above). A seed holder that signs a new
-`DeviceList` with a key of its own is out of scope, as before (ADR 0014 §2.4).
+device that claims another id, a modified revoked device (reason 3 of PS-441 above). **Every linked device holds the
+account seed (spec §3.2)**, so a modified revoked or sibling device can also sign a new `DeviceList` with a key of its
+own; that seed holder is out of scope, as before (ADR 0014 §2.4). What CB1 gives against such a device is that
+impersonating another device now needs a visible, signed `DeviceList` change instead of nothing; it does not stop a
+device that holds the seed.
 
 *S1. The binding statement.* "The device that holds the authentication key `initiator_device_key`, as device
 `initiator_device_id` of account `initiator_account_id`, started the session state whose PQXDH base key is `base_key`
@@ -720,13 +726,20 @@ the same bytes differ, and both verify.
   by `clear_unacknowledged_pre_key_message` when the state decrypts a reply (`state/session.rs`), which is exactly when
   `message_encrypt` stops sealing a `PreKeySignalMessage`. PS-489 confirms the predicate on the facade. A current
   state started by the peer is never session-starting here, so it carries no frame. Every session-starting message
-  carries a binding; the signature is computed again for each one, so no signature is stored.
+  carries a binding; the signature is computed again for each one, so no signature is stored. The predicate does not
+  see age: a start older than 30 days still reads session-starting (PS-489 E7.3b). I2 and I4 therefore refuse a stale
+  start before any signature is made, so the predicate costs no wasted signature.
 - I2. Before sealing: `base_key` is `SessionRecord::alice_base_key()` of the record's current state (public at
   `b2a5c30`); the initiator fields are this device's own `AccountId`, device id and device key, and that key must be the
   active holder of that id in the account's own held `DeviceList` (a standby or revoked device sends nothing); the
-  responder fields come from the `RemoteDevice`. **Stale start:** `message_encrypt` refuses with `SessionNotFound` a
-  state whose unacknowledged session-starting message is older than `MAX_UNACKNOWLEDGED_SESSION_AGE` (30 days,
-  `consts.rs`); the record is then unusable for sending (R4) and the send starts a new state from a fresh bundle.
+  responder fields come from the `RemoteDevice`. **Stale start:** the age check is the public
+  `SessionRecord::has_usable_sender_chain(now, SessionUsabilityRequirements::NotStale)`, which compares the pending
+  start time with libsignal's `MAX_UNACKNOWLEDGED_SESSION_AGE` (30 days; the constant itself is private to libsignal,
+  `consts.rs`, and is not re-exported). It is true up to start plus 30 days and false from one second later, in step
+  with `message_encrypt`, which refuses such a state with `SessionNotFound` (PS-489 E7.3). A stale start makes the
+  record unusable for sending (R4) and the send starts a new state from a fresh bundle. `pigeon-crypto` holds no copy
+  of the 30 days; a boundary test with an injected `now` (usable at start plus 30 days, stale one second later) pins
+  libsignal's limit, so a libsignal update that moves it is visible.
 - I3. **Seal on a copy, commit after the check.** The message is sealed on a copy of the record. The output must be a
   `PreKeySignalMessage` whose `base_key()` serializes to the signed `base_key`; only then does the copy replace the
   stored record (same transaction as the outgoing queue entry). Otherwise the copy and the output are discarded,
@@ -737,8 +750,9 @@ the same bytes differ, and both verify.
   session-starting"); step two encrypts the padded plaintext on a copy of the same record and refuses unless the
   sealed base key equals the signed one (I3). The record must not change between the two steps: crypto holds it
   borrowed for both (a guard object returned by step one and consumed by step two, or one call that takes a closure
-  building the plaintext from the binding); a record changed in between fails I3. The device authentication key never
-  leaves `pigeon-crypto`. The signature is never logged: it is a transferable proof of contact ("What it does not give"
+  building the plaintext from the binding); a record changed in between fails I3. **Step one takes the injected `now` and refuses a stale start (I2) with a
+  typed `StaleStart` before it signs anything**; the `SessionNotFound` that `message_encrypt` gives in step two stays as
+  the second line. The device authentication key never leaves `pigeon-crypto`. The signature is never logged: it is a transferable proof of contact ("What it does not give"
   below).
 
 *Verifier rules (step 5 of decrypt-then-bind).*
@@ -766,16 +780,25 @@ the same bytes differ, and both verify.
 - R1. **One libsignal record per device address**, `device_address(account, key)` (decision S2), holding every state of
   that device: the ones started here and the ones bound by CB1 (provenance rule above). A state enters a stored record
   only through `initiate_to_device_with_registration_id` or a successful `bind`, and a stored record changes only in a
-  commit transaction.
+  commit transaction. The **current state can move back**: when a delayed session-starting message of an archived
+  state commits after V5, libsignal makes that state current again, the responder's next send follows it, and the
+  initiator opens it through its archived state (PS-489 E4.4, E4.5). This is sound, since every state was bound at its
+  own first message, and is the delivery-order behaviour of Signal itself (replay, below).
 - R2. **The provenance byte**, stored with the record in its opaque export. Closed list, in the sense of the kind-byte
   rules of 2.1: `0x01` **bound, not confirmed** (made by `bind`; may not send yet); `0x02` **send-ready** (started here
   from a verified bundle, or bound and then confirmed by R3). Import refuses a missing byte or any other value, and a
   refused import counts as no record (the next send starts from a bundle). The byte only moves from `0x01` to `0x02`:
   when R3 confirms, or when this client starts a state in that record from a verified bundle. A bound state that
   enters a `0x02` record leaves it `0x02` (same key, same address, already confirmed). Nothing moves it back: the record
-  of a revoked key is deleted (point 5), not downgraded.
+  of a revoked key is deleted (point 5), not downgraded. **Simultaneous initiation:** when both devices start a
+  session at once, each side's record is already `0x02` (each started its own state from a verified bundle at the
+  address named by the peer's device key hash) and the peer-started state it then binds enters a `0x02` record and
+  stays `0x02`, so the first send on that peer-started state needs no R3 fetch. The side whose next message goes out
+  first picks the state; the peer opens it through its archived state, and with both sending at once the pair settles
+  after one more round (PS-489 E8.3 to E8.5); no new rule is needed.
 - R3. **When an inbound-created session may send (confirmation).** Before the first send on a `0x01` record, the client
-  fetches the initiator account's `DeviceList` from nodes and passes every answer through the join or the stale step
+  fetches the initiator account's `DeviceList` from **the nodes a bundle fetch for that device would ask** (the same
+  node set as the provenance rule, so one stale node cannot confirm alone) and passes every answer through the join or the stale step
   (point 6.1). When the fetch completes (every node asked has answered with a list, answered not found, or timed out,
   and at least one answered), the client reads the active holder of the record's id. If it is still the record's key,
   the byte becomes `0x02` in the same transaction as the list update and the queued message goes out. Otherwise
@@ -787,8 +810,11 @@ the same bytes differ, and both verify.
   node serves no bundle for a revoked key). A not-found answer counts as an answer: a node that would hide the list
   could as well serve a stale one, so the fetch protects against honest staleness, not against a lying node (that is
   the timing limit of point 8).
-- R4. **The send rule.** A send to a device uses the current state of its address's record only if the byte is `0x02`;
-  on `0x01` it runs R3 first. A record that is missing, empty or refused on import, or whose current state
+- R4. **The send rule.** **Every** send to a device uses the current state of its address's record only if the byte
+  is `0x02`; on `0x01` it runs R3 first. "Every send" includes grant-only and other control messages (ADR 0021 §2.5:
+  a write grant goes only on a bound and send-ready session), not only chat messages: a grant-only message sent before
+  R3 would hand the write key to an honest stale device that a new responder bound from a stale attached list. "Current
+  state" is read at send time, after any move back (R1). A record that is missing, empty or refused on import, or whose current state
   `message_encrypt` refuses as a stale unacknowledged start (I2, `SessionNotFound` after 30 days), means: start a new
   session from the device's verified bundle (byte `0x02`).
 
@@ -797,10 +823,19 @@ the same bytes differ, and both verify.
 - A replayed first message (the same bytes) has a base key that matches a state of the record: libsignal promotes that
   state on the copy and refuses the used message key (`DuplicatedMessage`); the copy is dropped and nothing changes
   (R1). If the responder no longer holds that state and the message used no one-time prekey, it opens again while its
-  signed and Kyber prekeys are held, and its binding verifies because it is genuine: the state is the initiator's real
+  signed and Kyber prekeys are held (because borrowed prekeys give each open a fresh Kyber store, so libsignal's
+  reused-base-key refusal never outlives one open; a Kyber store that persisted across opens would make libsignal
+  refuse the replay itself, which is safe and only different; PS-489 E5.2, E5.4; with a spent one-time prekey the
+  replay cannot open, E5.3), and its binding verifies because it is genuine: the state is the initiator's real
   one, the attacker cannot derive its keys without the initiator's base private key, and a reply reaches only the
   genuine device. This is PQXDH's replay without a one-time prekey, unchanged by CB1 and bounded by the prekey rotation
   of ADR 0014. LOW, accepted.
+- **Replay after the record is lost.** That replay opens again and rebinds the old state as the current one, so the
+  responder's next send follows a state the initiator may have left; the two sides desynchronize until the next
+  exchange on a newer state (R4 sends on the current state). The plaintext is shown again, as before CB1 (core has no
+  message id). LOW, accepted. An optional persisted set of seen base keys would close it; it is not carded.
+- **Delivery-order rollback.** A node that delays a session-starting message moves the responder's current state back
+  to the older one (R1). It costs availability only, never a binding, and is how Signal behaves. LOW, accepted.
 - A binding moved to another session state fails V3 (another `base_key`); moved to another responder or responder
   device, V3 (other responder fields); made by another key of the same account (the revoked holder of a reused id, a
   sibling device that claims the id), V4 (it is verified only under the claimed id's active holder).
@@ -856,7 +891,7 @@ the same bytes differ, and both verify.
 | Event | Before (provenance rule) | After (CB1) |
 |---|---|---|
 | Initiator seals a session-starting message | PQXDH initiation once per session; the records in the frame | The same, plus one `XEdDSA` signature (device key) and 64 bytes in the frame (a bucket changes only for a frame that ends within 64 bytes of a bucket edge) |
-| Responder opens a session-starting message | PQXDH decapsulation; the record checks | The same, plus the 190-byte rebuild and one `XEdDSA` verification; plus a second PQXDH decapsulation only when the attached list changed the holder (step 5) |
+| Responder opens a session-starting message | PQXDH decapsulation; the record checks | The same, plus the 190-byte rebuild, the canonical-form check of the base key (V2, about the cost of one more verification) and one `XEdDSA` verification (about 48 us on a first open of about 195 us in the spike, release profile, one shared machine); plus a second PQXDH decapsulation only when the attached list changed the holder (step 5) |
 | Responder's first reply | A bundle fetch, one one-time prekey of the initiator device, a PQXDH initiation and its own records: at least 16 KiB | One `DeviceList` fetch (no signature when its bytes are already held, at most one dual verification otherwise); the reply is a `SignalMessage` in its own bucket |
 | Every later message, both directions | A `PreKeySignalMessage` with the records: at least 16 KiB, with about 1.7 KiB of base key, identity key and Kyber ciphertext each time | A `SignalMessage`; the DH ratchet and SPQR steps run; no CB1 work |
 | Storage | Separate send and receive records | One record per device address and one provenance byte |
@@ -908,7 +943,11 @@ stale first message of PS-441 is refused instead of attributed.
   attached list changed the holder; the attacker still pays a PQXDH initiation per blob. R3 costs one fetch per record in
   state `0x01` (per new device address), and only when the user sends. LOW, accepted.
 - **Bypass paths.** Every `PreKeySignalMessage` goes through `bind` (step 2); a `SignalMessage` cannot create a state.
-  The call-signal path (ADR 0015 §2.4) never creates a session. The account-only constructors (`Session::accept`,
+  The call-signal path (ADR 0015 §2.4) never creates a session. **The linking provisioning is the one exemption:** it
+  is a libsignal `PreKeySignalMessage` to the new device's temporary identity (spec §3.2, ADR 0021 §2.7) and carries no
+  CB1 frame. It is decrypted only by the linking flow, never enters a session record, and never sends; so V5 ("every
+  `PreKeySignalMessage` binds") covers every message that reaches a session, and no generic own-account bypass of
+  `bind` exists or may be added. The account-only constructors (`Session::accept`,
   `Session::initiate_with_registration_id`) have no device key and no provenance byte, so they are never exported;
   until the removal slice, the in-memory provenance rule of PS-438 keeps an account-only inbound session from sending.
   Outbound: a binding is made only for a state this device started (I1) and checked against the sealed output (I3).
@@ -921,7 +960,9 @@ stale first message of PS-441 is refused instead of attributed.
   unbound first message and the record copy stay in memory (`Zeroizing`; secret types without `Debug`, `Display` or
   `Serialize`, zeroized on drop, with a test bound to their field types) and are dropped on refusal; the exported
   record is a secret type written only to SQLCipher. The binding signature is not secret but is never logged or stored
-  (a proof of contact); its type prints no bytes.
+  (a proof of contact); it has its own `SessionBinding` type with a redacting `Debug` (no bytes), no `Serialize` and no
+  `Display`, with a test bound to the field type of every frame and error struct. `DeviceAuthSignature` derives `Debug`
+  and prints its 64 bytes, so it must not be a field of those structs.
 - **Canonical form of every signed input.** Fixed-length fields only; the bytes are rebuilt from authenticated values,
   never parsed; the keys are canonical (V2 and the verified records); `s >= L` is refused (V1).
 
@@ -935,6 +976,8 @@ initiator decrypts the reply and its next message is a `SignalMessage`),
 `a_session_starting_frame_never_pads_below_the_16_kib_bucket`,
 `a_prekey_message_without_a_valid_binding_leaves_the_stored_record_unchanged`,
 `a_replayed_first_message_changes_no_stored_record`,
+`a_stale_session_start_is_refused_before_any_signature` (boundary test with an injected `now`),
+`a_grant_only_message_waits_for_a_send_ready_record` (R4, with ADR 0021 §2.5),
 `a_list_that_changes_the_holder_reopens_on_the_new_holders_record`,
 `simultaneous_initiation_converges_on_one_two_way_session`,
 `the_initiator_never_sends_a_binding_for_another_base_key`,
@@ -948,12 +991,14 @@ first `encrypt` equals the sealed `PreKeySignalMessage`'s; a second open of one 
 borrowed prekeys; promotion on a copy leaves the stored record untouched; two-way traffic after bind; timings. Card
 PS-489 also confirms: the session-starting predicate `SessionRecord::get_kyber_ciphertext()` returning `Some` exactly
 until a reply decrypts (I1); the stale unacknowledged start (`message_encrypt` gives `SessionNotFound` past
-`MAX_UNACKNOWLEDGED_SESSION_AGE`, 30 days, and R4 then starts from a bundle; tested with an injected `now`); and
+`MAX_UNACKNOWLEDGED_SESSION_AGE`, 30 days, and R4 then starts from a bundle; tested with an injected `now`, and
+`has_usable_sender_chain(now, NotStale)` is true at start plus 30 days and false one second later, so step one refuses
+before signing); and
 simultaneous initiation (both sides start, each binds the other's state, both converge on one two-way session).
 Frozen
 vectors with a generator and an independent oracle under `internal/adr-vectors/0011/` (the oracle rebuilds the 190
 bytes and verifies the `XEdDSA` signature without libsignal: Montgomery key to Edwards form with the signature's sign
-bit, then an Ed25519 check), published under `docs/adr/vectors/` by the card that freezes them.
+bit, then an Ed25519 check), frozen by PS-489 in `docs/adr/vectors/0011-session-binding-v1.json`.
 
 *Dependency on ADR 0021 (PS-486).* CB1 signs with, and names, device authentication keys only, never a mailbox key, so
 a separate mailbox key does not change it. Every device-key signing domain ADR 0021 adds must be prefix-free against
@@ -970,14 +1015,20 @@ key in the transaction that learns the revocation (point 5), and make a send reu
 
 *Review checklist (security-lead rules), for B and decrypt-then-bind.*
 
-- **DoS cost before rejection.** A `Put` needs no write permission in the code today (`crates/node/src/service.rs`,
-  `put`), so anyone who knows a mailbox id can store first messages. Per blob the receiver pays: the envelope decode; a
+- **DoS cost before rejection.** The code does not check a write permission yet (`crates/node/src/service.rs`, `put`),
+  but the design does (ADR 0021): a `Put` into a contact mailbox carries a signature by the write key that every node
+  checks before it stores the blob, and a stranger's first message reaches the receiver only through the intro queue,
+  one blob per single-use ticket, under the ticket and rate limits and the separate intro budget of spec §4.5 (ADR 0021
+  §2.7). A mailbox id alone lets nobody store anything. Per admitted blob the receiver pays: the envelope decode; a
   libsignal parse; a PQXDH decapsulation (Kyber1024 and X25519) only if the message names prekeys it holds; the unpad;
   a frame and record decode bounded by the plaintext; then at most two `XEdDSA` and two ML-DSA-65 verifications, the
   classical one first. The attacker pays a PQXDH initiation with any identity key and the public bundle. Bounded by the
-  mailbox request rate and the quota (spec §4.5). A held contact's identical records cost no signature. A would verify
+  write-key holders (contacts), the intro tickets and their limits, the intro budget and the quota (spec §4.5, ADR 0021). A held contact's identical records cost no signature. A would verify
   first and then decrypt, for the same total. LOW, accepted.
-- **Bypass paths.** The mailbox `Put` is the only path that delivers a first message. The call-signal path (ADR 0015
+- **Bypass paths.** Two paths deliver a first message to a device: the `Put` into a contact mailbox (write proof, ADR
+  0021 §2.5) and the intro queue read by `ReadIntro` (ADR 0021 §2.7); both end in the same decrypt-then-bind step. The
+  linking provisioning to a temporary identity is a third message path outside it, covered by the exemption of CB1
+  (bypass bullet above): only the linking flow decrypts it. The call-signal path (ADR 0015
   §2.4) accepts a signal only under an existing session, so it never creates a session or carries records; that must
   stay so. Bridges never copy mailboxes (spec §4.7). On the outbound side a sender can attach only records its account
   signed: the receiver checks that the `IdentityDoc` key is the one libsignal authenticated.
@@ -1073,3 +1124,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-24 | PS-477 (decision, security lead; the records travel by user decision 2026-10-24) | **The sender's records in the first message** (2.6): inside the padded Signal plaintext (option B), never in clear in the envelope (option A rejected: every storing and replicating node would get the sender's records and, since the device key is the mailbox key, a key-to-account map for the sender's own reads; it would block sealed sender); per-actor before/after table; one-connection-per-node linkage (ADR 0018 §3.1) stated; the first-message frame; the typed decrypt-then-bind step; record sizes against the 16 KiB bucket, overflow rule left to the user (Q2); reply-session ruling: the provenance rule stays for v1, one-way sessions after v1 are a user decision (Q3), bound reply session CB1 proposed as a custom construction; send and receive sessions in separate records (libsignal promotes a received first message over the current state); the persistence clause moves to a session-store card; review checklist. Review fixes (technical director): questions Q2, Q3 and Q4 written out as needs decision for the user with options and recommendations; crate ownership of decrypt-then-bind (`pigeon-crypto`: the unbound type and `bind`; `pigeon-core`: unpad and frame parse; `pigeon-sdk`: contact rules and the transaction) |
 | 2026-10-24 | PS-488 (decision, security lead SL-PS488; user decisions of 2026-10-24 on PS-477 Q2 and Q3) | **Overflow and the bound reply session CB1** (2.6). Q2 decided: a first-message frame that passes 16 KiB goes in the smallest bucket that holds it, never below 16 KiB (the interim refusal is withdrawn). Q3 decided: CB1 ships in v1, sessions are two-way once bound. Q4 recorded as decided by the user (ADR 0021, PS-486). **CB1 specified (status Proposed: custom construction, independent security review and spike before code):** binding statement; signed bytes `pigeon.session-binding.v1` (device auth key domain, ADR 0001 [A20]) `\|\|` initiator account, device id, device key `\|\|` responder account, device id, device key `\|\|` PQXDH base key, 190 bytes, fixed lengths, rebuilt by the verifier and never parsed; the 64-byte signature in the frame right after its version byte; initiator rules I1 to I4, verifier rules V1 to V5 (binding checked on every `PreKeySignalMessage`; `s >= L` and non-canonical base keys refused); record rules R1 to R4: **one libsignal record per device address** (replaces the separate send and receive records of PS-477), a provenance byte `0x01` bound-not-confirmed / `0x02` send-ready, one `DeviceList` fetch from a node before the first reply on a bound record; decrypt-then-bind steps 2, 3 and 5 changed (every `PreKeySignalMessage` opens on a copy of the record; a second open when the attached list changes the holder); replay, revocation, failure modes, per-actor before/after table, per-message cost, deniability-of-contact trade-off, alternatives, review checklist, required tests, spike and vectors. The PS-441 attribution of a stale first message is superseded: such a message is refused. No new randomness (ADR 0013 row 15) |
 | 2026-10-24 | PS-488 (review fixes TD-PS488-R, SL-PS488-r2; user decision 2026-10-24 on deniability) | CB1 I1 names the session-starting predicate `SessionRecord::get_kyber_ciphertext()` (PS-489 confirms); I2 and R4: a stale unacknowledged start (30 days, `SessionNotFound`) makes the record unusable and the send starts from a bundle; I3: seal on a copy, commit after the base-key check; I4: the two-step shape (binding, then encrypt, record unchanged between); stale PS-441 references marked superseded for first messages; one computed size set (records 8 906 bytes, about 8.7 KiB; 4 328 bytes of payload room) and the never-below-16-KiB reason with its test; R3 fetch counted per `0x01` record; plaintext release rule (borrowed `untrusted_plaintext` before bind, owned only from `bind`) and no store change before bind; PS-489 notes. **Deniability of contact: the user accepted the signature binding**; the responder discards the signature after verifying it; PS-490 weighs the MAC alternative (a swap is a new domain and frame version) |
+| 2026-10-24 | PS-507 (technical director; reviews PS-490 and spike PS-489) | **ADR 0021 applied and CB1 Accepted** (2.6). Every line that said the device authentication key is the mailbox key now follows ADR 0021 (baseline, reason 2 withdrawn, per-actor rows, one-connection paragraph, Q4, DoS and bypass bullets: two first-message paths, the linking provisioning exemption). CB1 status Accepted (independent review PS-490, spike PS-489). PS-489 findings: stale start refused before signing through the public `has_usable_sender_chain(now, NotStale)` (no mirrored constant; boundary test with an injected `now`), I1 predicate cannot see age, the replay sentence names the per-open Kyber store, V2 cost, simultaneous initiation under R2, the current state can move back (R1, R4). PS-490 findings: Goal seed sentence (F1), R4 covers grant-only and control messages (F2), provisioning exemption (F3), stale DoS and bypass bullets (F4), replay after record loss and delivery-order rollback LOW accepted (F5, F6), I2 and I4 (F7), `SessionBinding` type (F8), R3 node set (F10). Code requirements stay with PS-481, PS-482, PS-484 and PS-491 |

@@ -48,6 +48,7 @@ flood with spoofed addresses is limited only by the host's global cap, until add
 why QUIC is off by default in private networks ([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify); [ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic-r2-new)).
 The membership gate of private networks is a custom construction, reviewed on every transport
 ([ADR 0003 §3.3](../adr/0003-private-network-transport.md#33-membership-gate-custom-construction--security-lead-review-r2-rewritten)).
+The residuals that remain open on the node's connection gate are listed in section 2.9.
 
 ### 2.2 A thief with the disk or a copy of the database
 
@@ -234,6 +235,71 @@ again from any verified list it is sent, also one below its floor ([ADR 0014 §2
 floor"](../adr/0014-identity-record-transport.md#24-who-may-write)), which the owner's devices and the reconciliation
 between nodes are meant to offer. Other nodes keep their own joins and are not affected by one node's disk. A user who suspects a node's disk was tampered
 with should stop using that node. Detecting the edit on the node itself is not a goal of v1.
+
+### 2.9 Denial of service against a node: open residuals
+
+Every node sits behind a connection gate with fixed defaults: 512 established incoming connections, 128 incoming
+connections in their handshake, 4 connections per peer, 16 per source prefix, and 10 mailbox requests per second per
+connection with a burst of 20 ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "connection and request
+limits"). The gate acts after the transport accepted the connection. Four things it does not close are recorded here.
+Each one says what an attacker can do, the bound today, and what closes it. The node does not claim more than the bound.
+
+**Handshake pool.**
+
+- *Attacker:* the 128 handshake slots are shared by all sources. An attacker that holds 16 slots from each of 8
+  prefixes, with slow handshakes, fills the pool until the handshakes time out. New connections from other sources are
+  refused meanwhile. Established connections and their requests keep working
+  ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Residual, handshake pool").
+- *Bound today:* 128 slots, 16 per prefix. Eight prefixes are enough, so the bound limits how long one source holds a
+  slot, not whether the pool can be filled.
+- *Closes it:* measurements of the TCP handshake pool under flood and held-open connections, then hardening of it
+  ([ADR 0009 §2.5, rows d and f](../adr/0009-data-plane.md#25-required-work-in-order-the-conditions-of-the-s7-verdict)).
+  Planned; this page is updated when the fix lands.
+
+**IPv6 grouping.**
+
+- *Attacker:* a source prefix is the unit of the limits (IPv4 /32, IPv6 /56). An IPv6 attacker holds many /56 prefixes,
+  and an IPv4 attacker many addresses, so each prefix gets a fresh share of 16 connections. An IPv4-mapped IPv6 address
+  is counted as its IPv4 address, so the mapped form is not a way around the IPv4 limit. In addition, an attacker with
+  more distinct prefixes than the incoming total (512) can make the kept request bucket of a prefix fall out and get a
+  fresh burst, paying one slot, one handshake and the prefix share each time
+  ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Source prefix grouping" and "Reconnecting does not bring back the burst").
+- *Bound today:* prefixes are scarcer than keys, not unforgeable. The prefix limit raises the price of an attack and does
+  not forbid it. The same prefix is the requester of the one-time prekey limit, so the same residual applies there
+  ([ADR 0014 §2.7](../adr/0014-identity-record-transport.md#27-one-time-prekey-rate-limit-user-decision-2026-10-24)).
+- *Closes it:* nothing closes the class, because a prefix is cheap for whoever owns a large IPv6 allocation. The
+  parked-bucket part is to be bounded by its own validated setting and an index instead of a full scan, so that a full
+  store gives a new connection an empty bucket.
+
+**Stream count.**
+
+- *Attacker:* one connection can open many request streams at once. The node sets no cap of its own, so the default of
+  its libp2p request-response library applies (100 concurrent streams per connection). The rate check runs on a request
+  that was already read and decoded, up to 64 KiB ([spec §4.3](../architecture/v1-design.md#43-transport)), so the rate
+  limit bounds what is served, not what is read. The spec does not yet record either fact.
+- *Bound today:* 4 connections per peer, 16 per prefix, 64 KiB per message, and the library default per connection.
+- *Closes it:* a validated per-connection cap on inbound request streams, set below the library default, and the spec
+  text that says requests are decoded before the rate check. Planned; this page is updated when the fix lands. The debug line that logs each dropped
+  request can also be flooded, so it is to be aggregated.
+
+**QUIC Initial flood.**
+
+- *Attacker:* every incoming QUIC handshake costs the node an ECDHE and a signature before anything of ours runs. The
+  gate, the connection limits and per-address limits all act after that cost, and spoofed source addresses bypass the
+  per-address ones. So a flood of spoofed Initials is limited only by the host's global cap and the CPU, shared by every
+  network of the process ([ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic-r2-new);
+  [spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify)).
+- *Bound today:* in a private network, none beyond the host: QUIC is off by default there, and the per-network switch
+  is not offered in the UI, the CLI or the SDK until the work below exists
+  ([spec §4.6](../architecture/v1-design.md#46-administration), "QUIC on the network"). TCP with `pnet` has no such
+  path. The public network already exposes the same cost on its QUIC port
+  ([ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic-r2-new), closing paragraph).
+- *Closes it:* two pieces together, neither enough alone. First, a vendored and pinned patch of the QUIC library with a
+  cap on incoming and pending handshakes and a hook that can answer an unvalidated Initial with a Retry. Second, a host
+  rule that rate-limits per source address only the QUIC Initial packets, with a positive and a negative control, and a
+  sweep of the two caps. Neither stops a distributed flood. Retry itself is not relied on until its connect failures
+  under load are understood ([ADR 0009 §2.5, rows b, c and f](../adr/0009-data-plane.md#25-required-work-in-order-the-conditions-of-the-s7-verdict);
+  [ADR 0009 §2.4](../adr/0009-data-plane.md#24-adr-0003s-fail-path-applied-to-private-networks)).
 
 ## 3. Custom constructions that need external review
 

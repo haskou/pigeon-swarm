@@ -339,6 +339,10 @@ fn dual_signature::dual_sign(identity:&IdentityPrivateKey,identity_pq:&IdentityP
 fn dual_signature::dual_verify(identity:&IdentityPublicKey,identity_pq:&IdentityPqPublicKey,pinned_pq:Option<&IdentityPqPublicKey>,domain:&[u8],fields:&[u8],signature:&DualSignature)->Result<(),CryptoError>
 fn history::HistoryHeader::from_parts(format_version:u8,cipher_id:u8,key_version:u8,object_id:[u8;OBJECT_ID_LEN])->Result<Self,HistoryError>
 fn history::HistoryHeader::parse(object:&[u8])->Result<Self,HistoryError>
+fn history::open::open_object(seed:&Seed,object:&[u8],cap:u32,expected_object_id:Option<&[u8;OBJECT_ID_LEN]>)->Result<Zeroizing<Vec<u8>>,HistoryError>
+fn history::padded::PaddedPlaintext::is_empty(&self)->bool
+fn history::padded::PaddedPlaintext::len(&self)->usize
+fn history::seal::seal_object(seed:&Seed,hedge_key:&HedgeKey,clock:&dyn Clock,plaintext:&PaddedPlaintext,cap:u32)->Result<Vec<u8>,HistoryError>
 fn identity::IdentityPrivateKey::public_key(&self)->Result<IdentityPublicKey,CryptoError>
 fn identity::IdentityPublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
 fn identity::IdentityPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
@@ -438,6 +442,9 @@ mod dual_signature
 mod error
 mod history
 mod history::error
+mod history::open
+mod history::padded
+mod history::seal
 mod identity
 mod identity_pq
 mod identity_records
@@ -467,6 +474,7 @@ struct device_bundle::VerifiedDeviceBundle
 struct dual_signature::DualSignature
 struct error::AlreadyDisplayed
 struct history::HistoryHeader
+struct history::padded::PaddedPlaintext
 struct identity::IdentityPrivateKey
 struct identity::IdentityPublicKey
 struct identity_pq::IdentityPqKey
@@ -573,13 +581,18 @@ variant error::SeedError::InvalidCharacter{index:usize}
 variant error::SeedError::TooLong
 variant error::SeedError::TooShort
 variant error::SeedError::WrongLength
+variant history::error::HistoryError::AuthenticationFailed
 variant history::error::HistoryError::CipherBelowFloor
 variant history::error::HistoryError::CipherUnknown
+variant history::error::HistoryError::ClockUnavailable
 variant history::error::HistoryError::FormatVersionBelowFloor
 variant history::error::HistoryError::FormatVersionUnknown
+variant history::error::HistoryError::Internal
 variant history::error::HistoryError::KeyVersionBelowFloor
 variant history::error::HistoryError::KeyVersionUnknown
 variant history::error::HistoryError::Malformed
+variant history::error::HistoryError::ObjectIdMismatch
+variant history::error::HistoryError::TooLarge
 variant identity_records::device_join::AcceptOutcome::Accepted(DeviceListJoin)
 variant identity_records::device_join::AcceptOutcome::Conflict
 variant identity_records::device_join::AcceptOutcome::ConflictLearned(DeviceListJoin)

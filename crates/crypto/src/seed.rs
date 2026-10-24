@@ -5,6 +5,8 @@ mod generation;
 pub(crate) mod typed;
 
 use crate::error::{CryptoError, SeedError};
+use crate::history::error::HistoryError;
+use crate::history::keys::HistoryKey;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_pq::IdentityPqKey;
 use crate::secret::Secret;
@@ -119,6 +121,21 @@ impl Seed {
     /// [`CryptoError::Internal`] if HKDF fails, which it does not for 32 bytes.
     pub fn identity_pq(&self) -> Result<IdentityPqKey, CryptoError> {
         IdentityPqKey::derive_from_seed(self.0.expose())
+    }
+
+    /// The history root key of `key_version` (ADR 0019 section 2.3):
+    /// `HKDF-SHA256(salt = none, IKM = the seed, info = the root label of the
+    /// version)`, so every device and a recovery derive the same key. Crate-private:
+    /// the key is only the PRK of the per-object key derivation and never leaves
+    /// the history module. Here, next to [`Seed::identity`], so the raw seed
+    /// bytes still have their two owners only (`creation.rs`, `seed.rs`).
+    ///
+    /// # Errors
+    ///
+    /// The key-version error of [`HistoryError`] for a version that has no root
+    /// label.
+    pub(crate) fn history_key(&self, key_version: u8) -> Result<HistoryKey, HistoryError> {
+        HistoryKey::derive_from_seed(self.0.expose(), key_version)
     }
 
     /// Crate-private raw access to the 64 canonical bytes, for the creation

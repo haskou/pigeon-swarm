@@ -1,0 +1,20 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/padded_plaintext_from_string.rs:7:31
+  |
+6 |     fn by_from(text: String) -> PaddedPlaintext {
+  |                                 --------------- this return type influences the call expression's return type
+7 |         PaddedPlaintext::from(text)
+  |         --------------------- ^^^^ expected `PaddedPlaintext`, found `String`
+  |         |
+  |         arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> $RUST/core/src/convert/mod.rs
+
+error[E0277]: the trait bound `PaddedPlaintext: From<String>` is not satisfied
+  --> tests/ui/fail/padded_plaintext_from_string.rs:11:14
+   |
+11 |         text.into()
+   |              ^^^^ the trait `From<String>` is not implemented for `PaddedPlaintext`
+   |
+   = note: required for `String` to implement `Into<PaddedPlaintext>`

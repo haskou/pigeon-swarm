@@ -158,9 +158,6 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.random.node-hedge-key.v1",
     "pigeon.random.os-keychain-value.v1",
     "pigeon.random.challenge-nonce.v1",
-    // ADR 0019 (F1, encrypted history): the object key and the object id.
-    "pigeon.history.object-key.v1",
-    "pigeon.random.history-object-id.v1",
     // [A17] ADR 0013 row 23: PS-238 hedges the wrap nonce of the device auth key.
     "pigeon.random.device-auth-key-nonce.v1",
     // [A14] ADR 0014: PS-309 defines the four swarm-key prefixes in

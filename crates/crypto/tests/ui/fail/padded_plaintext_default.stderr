@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `PaddedPlaintext` in the current scope
+ --> tests/ui/fail/padded_plaintext_default.rs:6:26
+  |
+6 |         PaddedPlaintext::default()
+  |                          ^^^^^^^ associated function or constant not found in `PaddedPlaintext`

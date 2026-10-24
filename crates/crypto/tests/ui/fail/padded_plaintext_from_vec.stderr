@@ -1,0 +1,22 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/padded_plaintext_from_vec.rs:7:31
+  |
+6 |     fn by_from(bytes: Vec<u8>) -> PaddedPlaintext {
+  |                                   --------------- this return type influences the call expression's return type
+7 |         PaddedPlaintext::from(bytes)
+  |         --------------------- ^^^^^ expected `PaddedPlaintext`, found `Vec<u8>`
+  |         |
+  |         arguments to this function are incorrect
+  |
+  = note: expected struct `PaddedPlaintext`
+             found struct `Vec<u8>`
+note: associated function defined here
+ --> $RUST/core/src/convert/mod.rs
+
+error[E0277]: the trait bound `PaddedPlaintext: From<Vec<u8>>` is not satisfied
+  --> tests/ui/fail/padded_plaintext_from_vec.rs:11:15
+   |
+11 |         bytes.into()
+   |               ^^^^ the trait `From<Vec<u8>>` is not implemented for `PaddedPlaintext`
+   |
+   = note: required for `Vec<u8>` to implement `Into<PaddedPlaintext>`

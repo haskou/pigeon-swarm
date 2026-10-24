@@ -22,7 +22,13 @@
 //! accept; the security decision is the authentication of the same bytes in the
 //! AAD and in the HKDF `info` (ADR 0019 section 2.5, ADR 0012 AG1).
 
+mod chunks;
 pub mod error;
+pub(crate) mod keys;
+mod object_id;
+pub mod open;
+pub mod padded;
+pub mod seal;
 
 use error::HistoryError;
 
@@ -205,4 +211,10 @@ fn check_key_version(value: u8) -> Result<(), HistoryError> {
 }
 
 #[cfg(test)]
+mod pq6_tests;
+#[cfg(test)]
+mod seal_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vector_tests;

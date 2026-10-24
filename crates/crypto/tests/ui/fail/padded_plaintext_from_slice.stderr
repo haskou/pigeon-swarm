@@ -1,0 +1,20 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/padded_plaintext_from_slice.rs:7:31
+  |
+6 |     fn by_from(bytes: &[u8]) -> PaddedPlaintext {
+  |                                 --------------- this return type influences the call expression's return type
+7 |         PaddedPlaintext::from(bytes)
+  |         --------------------- ^^^^^ expected `PaddedPlaintext`, found `&[u8]`
+  |         |
+  |         arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> $RUST/core/src/convert/mod.rs
+
+error[E0277]: the trait bound `PaddedPlaintext: From<&[u8]>` is not satisfied
+  --> tests/ui/fail/padded_plaintext_from_slice.rs:11:15
+   |
+11 |         bytes.into()
+   |               ^^^^ the trait `From<&[u8]>` is not implemented for `PaddedPlaintext`
+   |
+   = note: required for `&[u8]` to implement `Into<PaddedPlaintext>`

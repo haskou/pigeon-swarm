@@ -31,6 +31,9 @@ use pigeon_crypto::error::{
     LocalProtectionError, PasswordError, RecordError, SeedError,
 };
 use pigeon_crypto::history::error::HistoryError;
+use pigeon_crypto::history::open::open_object;
+use pigeon_crypto::history::padded::PaddedPlaintext;
+use pigeon_crypto::history::seal::seal_object;
 use pigeon_crypto::history::{
     CIPHER_ID, FORMAT_VERSION, HEADER_LEN, HistoryHeader, KEY_VERSION, OBJECT_ID_LEN,
 };
@@ -52,6 +55,7 @@ use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
+use pigeon_crypto::local_protection::hedge_key::HedgeKey;
 use pigeon_crypto::local_protection::{
     MonotonicClock, RootKey, UnlockEnvironment, Unlocked, UpgradeGate, WrappedRootKey,
     change_password, create_password_only, create_password_only_with_seed, reduce_memory_use,
@@ -269,6 +273,24 @@ fn every_local_protection_function_has_the_documented_signature() {
     let _: fn(&HistoryHeader) -> u8 = HistoryHeader::cipher_id;
     let _: fn(&HistoryHeader) -> u8 = HistoryHeader::key_version;
     let _: fn(&HistoryHeader) -> &[u8; OBJECT_ID_LEN] = HistoryHeader::object_id;
+    // history/open.rs, seal.rs and padded.rs (ADR 0019 sections 2.7, 2.8 and 2.11,
+    // PS-387): the writer takes a `PaddedPlaintext` and nothing else; the reader
+    // returns the plaintext in a zeroizing buffer.
+    let _: fn(
+        &Seed,
+        &[u8],
+        u32,
+        Option<&[u8; OBJECT_ID_LEN]>,
+    ) -> Result<Zeroizing<Vec<u8>>, HistoryError> = open_object;
+    let _: fn(
+        &Seed,
+        &HedgeKey,
+        &dyn Clock,
+        &PaddedPlaintext,
+        u32,
+    ) -> Result<Vec<u8>, HistoryError> = seal_object;
+    let _: fn(&PaddedPlaintext) -> usize = PaddedPlaintext::len;
+    let _: fn(&PaddedPlaintext) -> bool = PaddedPlaintext::is_empty;
 }
 
 /// PS-265 (ADR 0012 section 2.8): the ML-DSA-65 identity key and the dual

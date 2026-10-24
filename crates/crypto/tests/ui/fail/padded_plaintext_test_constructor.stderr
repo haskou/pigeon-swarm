@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `for_test_vector` found for struct `PaddedPlaintext` in the current scope
+ --> tests/ui/fail/padded_plaintext_test_constructor.rs:7:30
+  |
+7 |     let _ = PaddedPlaintext::for_test_vector(&[1, 2, 3]);
+  |                              ^^^^^^^^^^^^^^^ associated function or constant not found in `PaddedPlaintext`

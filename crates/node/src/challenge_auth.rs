@@ -52,6 +52,7 @@ use pigeon_crypto::{
 use pigeon_proto::{
     challenge::{ChallengeNonce, get_proof_message, register_proof_message},
     mailbox::MailboxId,
+    mailbox_v1::ChallengePurpose,
 };
 
 use crate::{
@@ -161,7 +162,11 @@ impl MailboxAuth for SignedChallengeAuth {
         mailbox_id: &MailboxId,
         requester: &PeerId,
     ) -> Option<ChallengeNonce> {
-        self.challenges.issue(mailbox_id, requester)
+        self.challenges.issue(
+            ChallengePurpose::MailboxRead,
+            mailbox_id.as_bytes(),
+            requester,
+        )
     }
 
     fn authorize_get(&self, request: &GetAuthRequest<'_>) -> AuthDecision {
@@ -169,7 +174,8 @@ impl MailboxAuth for SignedChallengeAuth {
         // is nothing to look up or verify.
         if !self.challenges.redeem(
             request.challenge_nonce,
-            request.mailbox_id,
+            ChallengePurpose::MailboxRead,
+            request.mailbox_id.as_bytes(),
             request.remote_peer,
         ) {
             return AuthDecision::Deny;
@@ -193,7 +199,8 @@ impl MailboxAuth for SignedChallengeAuth {
         // The nonce is spent first, like for a `Get`.
         if !self.challenges.redeem(
             request.challenge_nonce,
-            request.mailbox_id,
+            ChallengePurpose::MailboxRead,
+            request.mailbox_id.as_bytes(),
             request.remote_peer,
         ) {
             return RegisterDecision::Denied;

@@ -10,11 +10,14 @@ use std::{
 };
 
 use libp2p::PeerId;
-use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId};
+use pigeon_proto::{challenge::ChallengeNonce, mailbox_v1::ChallengePurpose};
 
 /// One open challenge.
 pub(super) struct Outstanding {
-    pub(super) mailbox_id: MailboxId,
+    /// What the challenge may be redeemed for (ADR 0021 §2.4).
+    pub(super) purpose: ChallengePurpose,
+    /// The mailbox id or intro queue key the challenge is bound to.
+    pub(super) subject: [u8; 32],
     pub(super) requested_by: PeerId,
     pub(super) issued_at: SystemTime,
     pub(super) expires_at: SystemTime,

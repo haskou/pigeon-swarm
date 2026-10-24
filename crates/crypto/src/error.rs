@@ -339,8 +339,9 @@ pub enum DirectoryError {
     /// Size, protobuf, canonical form or a structural rule (`pigeon-proto`).
     #[error("directory message refused: {0}")]
     Encoding(#[from] DirectoryEncodingError),
-    /// A key is not in its canonical form (ADR 0001 section 2.9), or a Kyber
-    /// key has the wrong length or type byte.
+    /// A key is not in its canonical form (ADR 0001 section 2.9), a Kyber
+    /// key has the wrong length or type byte, or a one-time prekey id is
+    /// outside `1..=0xFF_FFFF` (ADR 0014 section 2.6 rule 4).
     #[error("a key in the directory message is not valid")]
     InvalidKey,
     /// The message is for another account, or the bundle's identity key is

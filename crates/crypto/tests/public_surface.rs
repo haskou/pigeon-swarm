@@ -67,8 +67,8 @@ use pigeon_crypto::prekey_batch::{
     sign_prekey_batch,
 };
 use pigeon_crypto::prekeys::{
-    PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle, generate_prekeys_with_registration_id,
-    generate_static_prekeys_with_registration_id,
+    MAX_PREKEY_ID, PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle,
+    generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
 };
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
@@ -504,6 +504,8 @@ fn the_public_limits_have_the_documented_values() {
     assert_eq!(MAX_CIPHERTEXT_BYTES, 256 * 1024);
     assert_eq!(SIGNATURE_LEN, 64);
     assert_eq!(ACCOUNT_ID_LEN, 32);
+    // ADR 0014 section 2.6 rule 4: one-time prekey ids are 1..=0xFFFFFF.
+    assert_eq!(MAX_PREKEY_ID, 0x00FF_FFFF);
     // Spec section 1 "Seed confirmation": 16 display groups of 4 characters.
     assert_eq!(GROUP_COUNT, 16);
     assert_eq!(GROUP_LEN, 4);

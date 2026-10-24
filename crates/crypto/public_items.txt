@@ -15,6 +15,7 @@ const creation::GROUP_COUNT:usize
 const creation::GROUP_LEN:usize
 const device_auth::SIGNATURE_LEN:usize
 const dual_signature::CLASSICAL_SIGNATURE_LEN:usize
+const prekeys::MAX_PREKEY_ID:u32
 const fn device::DeviceId::get(self)->u8
 const fn device::DeviceId::new(id:u8)->Result<Self,CryptoError>
 const fn device_bundle::VerifiedDeviceBundle::device(&self)->&RemoteDevice

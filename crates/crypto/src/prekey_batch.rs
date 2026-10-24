@@ -124,14 +124,15 @@ pub struct PrekeyBatchContent<'keys> {
 ///
 /// [`DirectoryError::Encoding`] for too many keys or a node peer id that is
 /// empty or longer than 255 bytes; [`DirectoryError::InvalidKey`] for a key
-/// that is not canonical; [`DirectoryError::Internal`] if libsignal refuses
+/// that is not canonical or an id outside `1..=`[`MAX_PREKEY_ID`] (ADR 0014
+/// section 2.6 rule 4); [`DirectoryError::Internal`] if libsignal refuses
 /// to sign.
 pub fn sign_prekey_batch(
     device_key: &DeviceAuthKey,
     node_peer_id: &[u8],
     content: PrekeyBatchContent<'_>,
 ) -> Result<PrekeyBatch, DirectoryError> {
-    check_key_forms(&content.one_time_prekeys)?;
+    check_prekeys(&content.one_time_prekeys)?;
     let mut batch = PrekeyBatch {
         account_id: *content.account_id.as_bytes(),
         device_id: content.device_id.get(),
@@ -269,16 +270,19 @@ impl SignedPrekeyBatch {
         &self.body_digest
     }
 
-    /// Step two, last: every key in canonical form (type byte and curve
-    /// point, ADR 0001 section 2.9). The node calls it only for a batch that
-    /// passed the floor and retry test and is going to be stored.
+    /// Step two, last: every id in `1..=`[`MAX_PREKEY_ID`] (ADR 0014 section
+    /// 2.6 rule 4), then every key in canonical form (type byte and curve
+    /// point, ADR 0001 section 2.9). The ids are checked first because that
+    /// costs nothing, while the forms cost a point decompression per key. The
+    /// node calls it only for a batch that passed the floor and retry test
+    /// and is going to be stored.
     ///
     /// # Errors
     ///
-    /// [`DirectoryError::InvalidKey`] for the first key that is not
-    /// canonical; the whole batch is refused.
+    /// [`DirectoryError::InvalidKey`] for the first id out of range, or else
+    /// the first key that is not canonical; the whole batch is refused.
     pub fn check_key_forms(self) -> Result<VerifiedPrekeyBatch, DirectoryError> {
-        check_key_forms(&self.one_time_prekeys)?;
+        check_prekeys(&self.one_time_prekeys)?;
         Ok(VerifiedPrekeyBatch {
             device: self.device,
             sequence: self.sequence,
@@ -288,12 +292,53 @@ impl SignedPrekeyBatch {
     }
 }
 
+/// Every id in range, then every key in canonical form. The ids go first so
+/// that a batch with a bad id is refused before the first point decompression.
+fn check_prekeys(one_time_prekeys: &[OneTimePrekey]) -> Result<(), DirectoryError> {
+    check_id_range(one_time_prekeys)?;
+    check_key_forms(one_time_prekeys)
+}
+
+/// Every id in `1..=MAX_PREKEY_ID` (ADR 0014 section 2.6 rule 4).
+fn check_id_range(one_time_prekeys: &[OneTimePrekey]) -> Result<(), DirectoryError> {
+    if one_time_prekeys
+        .iter()
+        .all(|prekey| (1..=MAX_PREKEY_ID).contains(&prekey.id))
+    {
+        Ok(())
+    } else {
+        Err(DirectoryError::InvalidKey)
+    }
+}
+
 /// Every one-time key in canonical form (ADR 0001 section 2.9).
 fn check_key_forms(one_time_prekeys: &[OneTimePrekey]) -> Result<(), DirectoryError> {
     for prekey in one_time_prekeys {
+        #[cfg(test)]
+        decompressions::record();
         curve_public_key(&prekey.public_key).map_err(|_| DirectoryError::InvalidKey)?;
     }
     Ok(())
+}
+
+/// The counting seam of the tests: how many curve points this thread
+/// decompressed through [`check_key_forms`], to prove that a bad id is refused
+/// before the first one.
+#[cfg(test)]
+mod decompressions {
+    use std::cell::Cell;
+
+    thread_local! {
+        static COUNT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn record() {
+        COUNT.with(|count| count.set(count.get() + 1));
+    }
+
+    pub(super) fn count() -> usize {
+        COUNT.with(Cell::get)
+    }
 }
 
 #[cfg(test)]

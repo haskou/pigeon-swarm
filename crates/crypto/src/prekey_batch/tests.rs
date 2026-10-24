@@ -264,6 +264,109 @@ fn a_one_time_key_that_is_not_canonical_is_refused_by_the_signer_and_the_verifie
     );
 }
 
+/// Alice's content with `ids` as the one-time prekey ids, over real keys.
+fn content_with_ids<'keys>(account_id: &'keys AccountId, ids: &[u32]) -> PrekeyBatchContent<'keys> {
+    let (mut keys, _) = generate_one_time_prekeys(ids.len(), &|_| false).expect("generated");
+    for (key, id) in keys.iter_mut().zip(ids) {
+        key.id = *id;
+    }
+    PrekeyBatchContent {
+        account_id,
+        device_id: device(1),
+        sequence: 1,
+        one_time_prekeys: keys,
+    }
+}
+
+/// A batch signed over `ids` as they are, which `sign_prekey_batch` refuses to
+/// do: the signature is good and only an id is wrong.
+fn batch_with_ids(fixture: &Fixture, ids: &[u32]) -> PrekeyBatch {
+    let account_id = *fixture.alice.keys().account_id();
+    let content = content_with_ids(&account_id, ids);
+    fixture.re_signed(PrekeyBatch {
+        account_id: *account_id.as_bytes(),
+        device_id: 1,
+        sequence: 1,
+        one_time_prekeys: content.one_time_prekeys,
+        signature: [0; curve_key::SIGNATURE_LEN],
+    })
+}
+
+const IDS_OUT_OF_RANGE: [u32; 4] = [0, MAX_PREKEY_ID + 1, 0x0100_0001, u32::MAX];
+
+#[test]
+fn the_signer_refuses_an_id_outside_the_24_bit_range() {
+    let fixture = Fixture::new();
+    let account_id = *fixture.alice.keys().account_id();
+    for bad in IDS_OUT_OF_RANGE {
+        // The bad id comes after a good one: the whole batch is refused.
+        let content = content_with_ids(&account_id, &[5, bad]);
+        assert_eq!(
+            sign_prekey_batch(&fixture.device_key, NODE, content).err(),
+            Some(DirectoryError::InvalidKey),
+            "id {bad:#x}"
+        );
+    }
+}
+
+#[test]
+fn the_signer_accepts_the_lowest_and_the_highest_id() {
+    let fixture = Fixture::new();
+    let account_id = *fixture.alice.keys().account_id();
+    let content = content_with_ids(&account_id, &[1, MAX_PREKEY_ID]);
+    let batch = sign_prekey_batch(&fixture.device_key, NODE, content).expect("signed");
+    let verified = verify_all(&batch, NODE, &fixture.active()).expect("verified");
+    let ids: Vec<u32> = verified
+        .one_time_prekeys()
+        .iter()
+        .map(|key| key.id)
+        .collect();
+    assert_eq!(ids, vec![1, MAX_PREKEY_ID]);
+}
+
+#[test]
+fn the_verifier_refuses_an_id_outside_the_24_bit_range_under_a_good_signature() {
+    let fixture = Fixture::new();
+    for bad in IDS_OUT_OF_RANGE {
+        let batch = batch_with_ids(&fixture, &[5, bad]);
+        // The signature step does not look at ids; the step for a batch to be
+        // stored refuses them.
+        let signed = VerifiedPrekeyBatch::verify_signature(&batch, NODE, &fixture.active())
+            .expect("the signature is good");
+        assert_eq!(
+            signed.check_key_forms().err(),
+            Some(DirectoryError::InvalidKey),
+            "id {bad:#x}"
+        );
+    }
+}
+
+#[test]
+fn the_verifier_refuses_a_bad_id_before_it_decompresses_any_key() {
+    let fixture = Fixture::new();
+    let batch = batch_with_ids(&fixture, &[5, 0, 7]);
+    let signed = VerifiedPrekeyBatch::verify_signature(&batch, NODE, &fixture.active())
+        .expect("the signature is good");
+    let before = decompressions::count();
+    assert_eq!(
+        signed.check_key_forms().err(),
+        Some(DirectoryError::InvalidKey)
+    );
+    assert_eq!(decompressions::count(), before);
+}
+
+#[test]
+fn the_verifier_decompresses_every_key_of_a_batch_with_good_ids() {
+    // Positive control of the counter above: it does move for a good batch.
+    let fixture = Fixture::new();
+    let batch = fixture.batch(1, 3);
+    let signed = VerifiedPrekeyBatch::verify_signature(&batch, NODE, &fixture.active())
+        .expect("the signature is good");
+    let before = decompressions::count();
+    signed.check_key_forms().expect("keys");
+    assert_eq!(decompressions::count(), before + 3);
+}
+
 #[test]
 fn an_empty_node_peer_id_is_refused_on_both_sides() {
     let fixture = Fixture::new();

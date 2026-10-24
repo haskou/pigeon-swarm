@@ -21,6 +21,7 @@
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::error::DirectoryError;
 use pigeon_crypto::prekey_batch::{SignedPrekeyBatch, VerifiedPrekeyBatch};
+use pigeon_crypto::prekeys::MAX_PREKEY_ID;
 use rusqlite::Connection;
 
 use super::PrekeyPublishOutcome;
@@ -132,30 +133,27 @@ fn add_keys(
     Ok(PrekeyPublishOutcome::Stored { stored, rejected })
 }
 
-/// The highest one-time prekey id a device draws: `0xFF_FFFF`, the 24-bit range
-/// of ADR 0014 section 2.6 rule 4 (`MAX_PREKEY_ID` in `pigeon-crypto`, which
-/// keeps it private). The rule states only the 24-bit range; the lower bound 1
-/// comes from the device generator, which draws from `1..=MAX_PREKEY_ID`
-/// (`generate_one_time_prekeys` in `crates/crypto/src/prekey_batch.rs`).
-const MAX_ONE_TIME_PREKEY_ID: u32 = 0x00FF_FFFF;
-
 /// Refuses a verified batch that has an id outside `1..=0xFF_FFFF` (ADR 0014
 /// section 2.6 rule 4), whole and as `INVALID`: nothing of it is stored and the
-/// floor does not move. `SignedPrekeyBatch` gives the keys out only through
-/// the key-form check, so this runs right after it, before any write. The
-/// device signed the ids, so this refuses a device that drew a bad one, not a
-/// forgery.
+/// floor does not move. The bound is `MAX_PREKEY_ID` of `pigeon-crypto`, the
+/// value the device draws from. The device signed the ids, so this refuses a
+/// device that drew a bad one, not a forgery.
+///
+/// `SignedPrekeyBatch::check_key_forms` already refuses such an id (PS-414), so
+/// this guard cannot be reached through `pigeon-crypto`: it is defense in depth
+/// at the trust boundary, so that no change in that crate can silently let a
+/// bad id into the pool.
 fn check_id_range(verified: VerifiedPrekeyBatch) -> Result<VerifiedPrekeyBatch, DirectoryError> {
-    let in_range = |id: u32| (1..=MAX_ONE_TIME_PREKEY_ID).contains(&id);
-    if verified
-        .one_time_prekeys()
-        .iter()
-        .all(|prekey| in_range(prekey.id))
-    {
+    if ids_in_range(verified.one_time_prekeys().iter().map(|prekey| prekey.id)) {
         Ok(verified)
     } else {
         Err(DirectoryError::InvalidKey)
     }
+}
+
+/// Whether every id is in `1..=MAX_PREKEY_ID`; an empty batch is in range.
+fn ids_in_range(mut ids: impl Iterator<Item = u32>) -> bool {
+    ids.all(|id| (1..=MAX_PREKEY_ID).contains(&id))
 }
 
 /// The key-form check of a batch that will be stored: the expensive part of its
@@ -184,5 +182,35 @@ pub(in crate::records) mod key_form_checks {
     /// Batches that reached the key-form check on this thread so far.
     pub(in crate::records) fn count() -> usize {
         CHECKS.with(Cell::get)
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::{MAX_PREKEY_ID, ids_in_range};
+
+    #[test]
+    fn the_lowest_and_the_highest_id_are_in_range() {
+        assert!(ids_in_range([1, MAX_PREKEY_ID].into_iter()));
+    }
+
+    #[test]
+    fn zero_is_out_of_range() {
+        assert!(!ids_in_range([0].into_iter()));
+    }
+
+    #[test]
+    fn one_above_the_highest_id_is_out_of_range() {
+        assert!(!ids_in_range([MAX_PREKEY_ID + 1].into_iter()));
+    }
+
+    #[test]
+    fn one_bad_id_among_good_ones_refuses_all() {
+        assert!(!ids_in_range([5, 0, 7].into_iter()));
+    }
+
+    #[test]
+    fn no_ids_are_in_range() {
+        assert!(ids_in_range(std::iter::empty()));
     }
 }

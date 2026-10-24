@@ -40,10 +40,14 @@ mod secrets;
 
 pub(crate) use secrets::{KyberPrekeySecret, OneTimePrekeySecret, SignedPrekeySecret};
 
-/// Largest prekey id this crate generates. Ids are random (ADR 0014 section
-/// 2.6 rule 4), so 24 bits keep the collision odds negligible for the
-/// prekeys of one device.
-pub(crate) const MAX_PREKEY_ID: u32 = 0x00FF_FFFF;
+/// Largest prekey id: `0xFF_FFFF`, the 24-bit range of ADR 0014 section 2.6
+/// rule 4. The valid ids are `1..=MAX_PREKEY_ID`. Ids are random, so 24 bits
+/// keep the collision odds negligible for the prekeys of one device. The device
+/// draws from this range, [`sign_prekey_batch`](crate::prekey_batch::sign_prekey_batch)
+/// and [`SignedPrekeyBatch::check_key_forms`](crate::prekey_batch::SignedPrekeyBatch::check_key_forms)
+/// refuse a one-time prekey id outside it, and the node uses this same value
+/// as its second guard.
+pub const MAX_PREKEY_ID: u32 = 0x00FF_FFFF;
 
 /// Generates the static prekeys of one device (a signed prekey and a Kyber
 /// prekey, both signed with `identity`) and no one-time prekey, for the

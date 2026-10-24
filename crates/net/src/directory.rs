@@ -8,7 +8,7 @@
 //!
 //! - **Size before parsing.** Every decoder checks the stream cap of 64 KiB and
 //!   the cap of the kind of message, chosen from the first byte, before protobuf
-//!   sees the input ([`caps`]).
+//!   sees the input ([`request_cap`], [`response_cap`]).
 //! - **One value, one encoding.** A message is accepted only if it re-encodes to
 //!   exactly the received bytes.
 //! - **No policy.** Which request is served, how fast, and what a store

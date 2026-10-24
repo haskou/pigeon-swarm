@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The stored form of one device key: its entry, and the conversion to and
+//! from the `DeviceList` record's entries.
+
+use pigeon_proto::identity_records::{DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry, DeviceState};
+
+use crate::device::DeviceId;
+use crate::device_auth::DeviceAuthPublicKey;
+use crate::error::RecordError;
+
+/// The bytes of a device key, the order of the list.
+pub(super) type KeyBytes = [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES];
+
+/// One key's entry: the id it was added under and its tombstone flag.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Entry {
+    pub(super) key: DeviceAuthPublicKey,
+    pub(super) device_id: DeviceId,
+    pub(super) revoked: bool,
+}
+
+impl Entry {
+    /// The record entry of this key.
+    pub(super) fn to_record(self) -> DeviceEntry {
+        DeviceEntry {
+            auth_public_key: self.key.serialize(),
+            device_id: self.device_id.get(),
+            state: if self.revoked {
+                DeviceState::Revoked
+            } else {
+                DeviceState::Listed
+            },
+        }
+    }
+
+    /// The entry of a decoded record entry, with its key and id validated.
+    pub(super) fn from_record(record: &DeviceEntry) -> Result<Self, RecordError> {
+        let key = DeviceAuthPublicKey::from_serialized(&record.auth_public_key)
+            .map_err(|_| RecordError::InvalidKey)?;
+        let device_id = DeviceId::new(record.device_id).map_err(|_| RecordError::InvalidKey)?;
+        Ok(Self {
+            key,
+            device_id,
+            revoked: record.state == DeviceState::Revoked,
+        })
+    }
+}

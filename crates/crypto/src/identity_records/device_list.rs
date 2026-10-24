@@ -41,18 +41,17 @@
 
 use std::collections::BTreeMap;
 
-use pigeon_proto::identity_records::{
-    DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry, DeviceList, DeviceState, MAX_DEVICE_ENTRIES, Signed,
-};
+use pigeon_proto::identity_records::{DeviceEntry, DeviceList, MAX_DEVICE_ENTRIES, Signed};
 
+mod entry;
+mod merge;
+
+use self::entry::{Entry, KeyBytes};
 use super::{AccountKeys, RecordCodec, RecordSigner, next_version, verify_decoded};
 use crate::account::AccountId;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
-
-/// The bytes of a device key, the order of the list.
-type KeyBytes = [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES];
 
 /// What a device key is, as read from a [`DeviceSet`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -65,25 +64,6 @@ pub enum DeviceStatus {
     Standby(DeviceId),
     /// Revoked for good, under the id it had.
     Revoked(DeviceId),
-}
-
-/// One key's entry: the id it was added under and its tombstone flag.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Entry {
-    key: DeviceAuthPublicKey,
-    device_id: DeviceId,
-    revoked: bool,
-}
-
-impl Entry {
-    /// The join of two entries of one key (module documentation).
-    fn join(self, other: Self) -> Self {
-        Self {
-            key: self.key,
-            device_id: self.device_id.min(other.device_id),
-            revoked: self.revoked || other.revoked,
-        }
-    }
 }
 
 /// The content of a `DeviceList`: every device key the account ever listed.
@@ -158,37 +138,11 @@ impl DeviceSet {
     /// [`RecordError::DeviceListFull`] if the union has more than
     /// [`MAX_DEVICE_ENTRIES`] keys: it could not be signed.
     pub fn merge(&self, other: &Self) -> Result<Self, RecordError> {
-        let merged = self.join(other);
+        let merged = Self(merge::join(&self.0, &other.0));
         if merged.0.len() > MAX_DEVICE_ENTRIES {
             return Err(RecordError::DeviceListFull);
         }
         Ok(merged)
-    }
-
-    /// The join without the cap.
-    fn join(&self, other: &Self) -> Self {
-        let mut merged = self.0.clone();
-        for (key_bytes, entry) in &other.0 {
-            merged
-                .entry(*key_bytes)
-                .and_modify(|current| *current = current.join(*entry))
-                .or_insert(*entry);
-        }
-        Self(merged)
-    }
-
-    /// This set with every key that `other` revokes revoked too, and nothing
-    /// added: the fallback of a contact whose join would pass the cap
-    /// ([`VerifiedDeviceList::verify`]). A revocation is never lost; an
-    /// addition the contact cannot hold is not trusted.
-    fn with_revocations_of(&self, other: &Self) -> Self {
-        let mut updated = self.0.clone();
-        for (key_bytes, entry) in &mut updated {
-            if other.0.get(key_bytes).is_some_and(|theirs| theirs.revoked) {
-                entry.revoked = true;
-            }
-        }
-        Self(updated)
     }
 
     /// What `key` is, or `None` if the account never listed it.
@@ -238,36 +192,16 @@ impl DeviceSet {
 
     /// The record entries, in ascending key order (the order the layout needs).
     pub(super) fn entries(&self) -> Vec<DeviceEntry> {
-        self.0
-            .values()
-            .map(|entry| DeviceEntry {
-                auth_public_key: entry.key.serialize(),
-                device_id: entry.device_id.get(),
-                state: if entry.revoked {
-                    DeviceState::Revoked
-                } else {
-                    DeviceState::Listed
-                },
-            })
-            .collect()
+        self.0.values().copied().map(Entry::to_record).collect()
     }
 
     /// The set of decoded entries, with every key validated (ADR 0001 section
     /// 2.9 point 4: device keys get the identity key's canonical-form check).
     pub(super) fn from_entries(entries: &[DeviceEntry]) -> Result<Self, RecordError> {
         let mut set = BTreeMap::new();
-        for entry in entries {
-            let key = DeviceAuthPublicKey::from_serialized(&entry.auth_public_key)
-                .map_err(|_| RecordError::InvalidKey)?;
-            let device_id = DeviceId::new(entry.device_id).map_err(|_| RecordError::InvalidKey)?;
-            set.insert(
-                key.serialize(),
-                Entry {
-                    key,
-                    device_id,
-                    revoked: entry.state == DeviceState::Revoked,
-                },
-            );
+        for record in entries {
+            let entry = Entry::from_record(record)?;
+            set.insert(entry.key.serialize(), entry);
         }
         Ok(Self(set))
     }
@@ -349,10 +283,9 @@ impl VerifiedDeviceList {
         verify_decoded(&signed, keys, None, known.map(|known| known.version))?;
         let devices = match known {
             None => received,
-            Some(known) => known
-                .devices
-                .merge(&received)
-                .unwrap_or_else(|_| known.devices.with_revocations_of(&received)),
+            Some(known) => known.devices.merge(&received).unwrap_or_else(|_| {
+                DeviceSet(merge::with_revocations_of(&known.devices.0, &received.0))
+            }),
         };
         Ok(Self {
             account_id: keys.account_id,

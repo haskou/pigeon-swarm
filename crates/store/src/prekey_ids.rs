@@ -4,9 +4,10 @@
 //!
 //! The node ignores an id already in its pool and hands out each key once, so
 //! an id that comes back after it was served would make a second sender share
-//! a key with the first. The device therefore never draws an id twice: it
-//! passes [`UsedPrekeyIds::contains`] to
-//! `pigeon_crypto::prekey_batch::generate_one_time_prekeys` as `is_used`.
+//! a key with the first. The device therefore never draws an id twice: the
+//! `is_used` predicate of `pigeon_crypto::prekey_batch::generate_one_time_prekeys`
+//! answers from [`UsedPrekeyIds::contains`] and claims every id it lets
+//! through with [`UsedPrekeyIds::claim`].
 //!
 //! One record per id, `prekey.used.v1.<id as 6 lowercase hex digits>`, with an
 //! empty value. A set of one record per id is written with
@@ -17,6 +18,11 @@
 //! other. Ids are recorded **before** the batch that carries them is sent: an
 //! id recorded and never sent costs one of 2^24 values, an id sent and not
 //! recorded could come back.
+//!
+//! Recording is also the claim (PS-417): [`UsedPrekeyIds::claim`] reports
+//! whether this call inserted the id. A second process that drew the same id
+//! gets `false` and draws another, so two live processes on one profile never
+//! publish the same id even though each loaded its set before the other wrote.
 //!
 //! [`UsedPrekeyIds::load`] refuses a record whose name is not canonical (wrong
 //! length, upper-case or non-hex digits, an id outside `1..=MAX_PREKEY_ID`):
@@ -76,8 +82,33 @@ impl UsedPrekeyIds {
         self.ids.is_empty()
     }
 
-    /// Records `ids` in `database` and in this set. An id already recorded is
-    /// left as it is.
+    /// Claims `id` for this device: records it in `database` and in this set
+    /// when no one has recorded it yet.
+    ///
+    /// Returns `true` when this call recorded the id, so the caller owns it,
+    /// and `false` when it was already recorded (by this set's own earlier
+    /// claim, or by another handle or process on the same file since this set
+    /// was loaded). A `false` id is added to this set and the caller must draw
+    /// another: it was, or is about to be, published by someone else. The
+    /// check and the insert are one statement ([`Database::put_if_absent`]),
+    /// so of two processes that claim the same id exactly one gets `true`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::PrekeyIdOutOfRange`] for an id outside `1..=MAX_PREKEY_ID`,
+    /// [`StoreError::Sqlite`].
+    pub fn claim(&mut self, database: &Database, id: u32) -> Result<bool, StoreError> {
+        if !(1..=MAX_PREKEY_ID).contains(&id) {
+            return Err(StoreError::PrekeyIdOutOfRange);
+        }
+        let recorded_now = database.put_if_absent(&name_of(id), &[])?;
+        self.ids.insert(id);
+        Ok(recorded_now)
+    }
+
+    /// Records `ids` in `database` and in this set, and returns the ones that
+    /// were already recorded (in the order given), which the caller must not
+    /// publish. An id already recorded is left as it is.
     ///
     /// All ids are checked before the first is written, so an id out of range
     /// records nothing. A database failure part-way leaves a subset recorded,
@@ -91,16 +122,18 @@ impl UsedPrekeyIds {
         &mut self,
         database: &Database,
         ids: impl IntoIterator<Item = u32>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Vec<u32>, StoreError> {
         let ids: Vec<u32> = ids.into_iter().collect();
         if ids.iter().any(|id| !(1..=MAX_PREKEY_ID).contains(id)) {
             return Err(StoreError::PrekeyIdOutOfRange);
         }
+        let mut already_recorded = Vec::new();
         for id in ids {
-            database.put_if_absent(&name_of(id), &[])?;
-            self.ids.insert(id);
+            if !self.claim(database, id)? {
+                already_recorded.push(id);
+            }
         }
-        Ok(())
+        Ok(already_recorded)
     }
 }
 

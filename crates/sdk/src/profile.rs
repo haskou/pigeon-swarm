@@ -13,14 +13,20 @@
 //!    ADR 0002), the parameters are raised and the key file rewritten when the
 //!    machine allows it (ADR 0002 section 2.5), and the database is opened with
 //!    the database key that the root key opens;
-//! 3. the [`DeviceState`] is read from the database, or drawn and written on the
-//!    first use (spec §3.2): the registration id and the device authentication
-//!    key the [`Messenger`](crate::Messenger) registers mailboxes with;
-//! 4. the profile is bound to the account of the seed (PS-411): the first open
+//! 3. the profile is bound to the account of the seed (PS-411): the first open
 //!    stores the account id, every open after it checks it. A seed of another
 //!    account is [`ProfileError::AccountMismatch`], before anything is sent to
 //!    a node, so the device key and the published prekeys of one account never
-//!    run under the identity of another.
+//!    run under the identity of another;
+//! 4. only then is the [`DeviceState`] read from the database, or drawn and
+//!    written on the first use (spec §3.2): the registration id and the device
+//!    authentication key the [`Messenger`](crate::Messenger) registers
+//!    mailboxes with. The binding comes first (PS-417), so a refused seed
+//!    leaves no device state behind.
+//!
+//! The key files go through the store's `FileSystem` port and the memory
+//! reading and the clock through the crypto crate's ports, so a test can make
+//! a write fail or force a raise ([`Profile::open_in`]).
 //!
 //! The password arrives as bytes and goes straight into the zeroizing
 //! `Password` type; this module never copies, logs or stores it. A wrong
@@ -46,15 +52,17 @@ use pigeon_crypto::{
     password::Password,
     seed::Seed,
 };
-use pigeon_platform::memory::SystemMemoryProbe;
+use pigeon_platform::memory::{MemoryProbe, SystemMemoryProbe};
 use pigeon_store::{
     account_binding,
     database::Database,
     device_state::DeviceState,
     error::StoreError,
-    key_files::{KeyFile, KeyFiles, PlatformFiles},
+    key_files::{FileSystem, KeyFile, KeyFiles, PlatformFiles},
     prekey_ids::UsedPrekeyIds,
 };
+
+use self::claims::PrekeyIdClaims;
 
 /// Why a profile could not be opened or created. No variant carries the
 /// password, the seed or a key.
@@ -136,18 +144,39 @@ impl Profile {
         password: &[u8],
         seed: &Seed,
     ) -> Result<Self, ProfileError> {
+        Self::open_in(
+            database_path,
+            password,
+            seed,
+            &PlatformFiles,
+            &Environment::system(),
+        )
+    }
+
+    /// As [`Profile::open_or_create_with_seed`], over the given file system
+    /// and platform environment: the production path passes the real ones, a
+    /// test passes a file system that fails a write or a memory reading that
+    /// allows a raise.
+    pub(crate) fn open_in(
+        database_path: &Path,
+        password: &[u8],
+        seed: &Seed,
+        file_system: &dyn FileSystem,
+        environment: &Environment,
+    ) -> Result<Self, ProfileError> {
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
-        let files = KeyFiles::new(database_path, &PlatformFiles)?;
-        let environment = Environment::new();
+        let files = KeyFiles::new(database_path, file_system)?;
         let (root_key, database) = match files.read_for_unlock() {
             Ok((key_file, _locator)) => {
-                unlock(&files, &key_file, typed, database_path, &environment)?
+                unlock(&files, &key_file, typed, database_path, environment)?
             }
-            Err(StoreError::NoProfile) => create(&files, typed, seed, database_path, &environment)?,
+            Err(StoreError::NoProfile) => create(&files, typed, seed, database_path, environment)?,
             Err(error) => return Err(error.into()),
         };
-        let device = DeviceState::load_or_create(&database, &root_key)?;
+        // Bound before the device state is drawn, so a seed of another account
+        // is refused with nothing written for it (PS-417).
         bind_account(&database, seed)?;
+        let device = DeviceState::load_or_create(&database, &root_key)?;
         Ok(Self {
             device: Arc::new(device),
             database,
@@ -190,16 +219,13 @@ impl Profile {
         UsedPrekeyIds::load(&self.database)
     }
 
-    /// Records `ids` as used in the profile, into `used` as well.
+    /// Starts drawing one-time prekey ids that no other handle or process of
+    /// this profile has taken (see [`PrekeyIdClaims`]).
     ///
     /// # Errors
-    /// [`StoreError::PrekeyIdOutOfRange`] and [`StoreError::Sqlite`].
-    pub(crate) fn record_used_prekey_ids(
-        &self,
-        used: &mut UsedPrekeyIds,
-        ids: impl IntoIterator<Item = u32>,
-    ) -> Result<(), StoreError> {
-        used.record(&self.database, ids)
+    /// [`StoreError::PrekeyIdsMalformed`] and [`StoreError::Sqlite`].
+    pub(crate) fn prekey_id_claims(&self) -> Result<PrekeyIdClaims<'_>, StoreError> {
+        Ok(PrekeyIdClaims::new(&self.database, self.used_prekey_ids()?))
     }
 
     /// The state of this device: its registration id and authentication key.
@@ -281,17 +307,26 @@ fn create(
 /// The password rule is [`PasswordRule::Mandatory`]: this client only writes
 /// password-only profiles, so a wrap of another mode is refused (ADR 0008
 /// section 2.9 rule 1) instead of being read.
-struct Environment {
-    memory: SystemMemoryProbe,
-    clock: ProcessClock,
+pub(crate) struct Environment {
+    memory: Box<dyn MemoryProbe>,
+    clock: Box<dyn MonotonicClock>,
     gate: UpgradeGate,
 }
 
 impl Environment {
-    fn new() -> Self {
+    /// The real memory reading and clock of this process.
+    pub(crate) fn system() -> Self {
+        Self::with_ports(
+            Box::new(SystemMemoryProbe),
+            Box::new(ProcessClock(Instant::now())),
+        )
+    }
+
+    /// An environment over the given ports, with a raise attempt not yet taken.
+    pub(crate) fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
         Self {
-            memory: SystemMemoryProbe,
-            clock: ProcessClock(Instant::now()),
+            memory,
+            clock,
             gate: UpgradeGate::new(),
         }
     }
@@ -299,8 +334,8 @@ impl Environment {
     fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
         operation(&UnlockEnvironment {
             password_rule: PasswordRule::Mandatory,
-            memory: &self.memory,
-            clock: &self.clock,
+            memory: self.memory.as_ref(),
+            clock: self.clock.as_ref(),
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &self.gate,
         })
@@ -316,5 +351,6 @@ impl MonotonicClock for ProcessClock {
     }
 }
 
+mod claims;
 #[cfg(test)]
 mod tests;

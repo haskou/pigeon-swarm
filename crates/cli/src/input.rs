@@ -4,10 +4,23 @@
 //! Standard input is read once, into a buffer that is wiped when dropped. When
 //! the password is on standard input it is the first line; then comes the
 //! recovery seed line; everything after it is the message.
+//!
+//! What is wiped, and when (PS-417): the password line is overwritten in that
+//! buffer as soon as the profile is open ([`Input::wipe_password`]), not when
+//! the buffer is dropped at the end of the run, which for `receive` can be
+//! hours later. The seed and the message stay until the buffer is dropped: the
+//! command needs them. What this module cannot wipe: the buffer of the
+//! standard library behind `Stdin`, which no API reaches. [`read_input`] asks
+//! it for far more than its 8 KiB, which the current implementation serves
+//! straight from the file descriptor into our buffer, but that is a property of
+//! `std`, not a promise. [`read_password_line`], used by `create-identity`
+//! where the terminal must stay interactive, goes through that buffer and
+//! leaves a copy in it. The kernel's pipe or terminal buffers are out of reach
+//! too.
 
 use std::io::{BufRead, Read};
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Most bytes read from standard input: the seed line plus the largest
 /// plaintext (`MAX_PLAINTEXT_BYTES`, 252 KiB) with room to spare.
@@ -109,6 +122,16 @@ impl Input {
     #[must_use]
     pub fn password(&self) -> Option<&[u8]> {
         self.password_len.map(|len| &self.all[..len])
+    }
+
+    /// Overwrites the password line with zeros and forgets it, so
+    /// [`Input::password`] answers `None` from now on. Call it as soon as the
+    /// profile is open. Nothing else moves: the seed and the message stay
+    /// where they are. A second call does nothing.
+    pub fn wipe_password(&mut self) {
+        if let Some(len) = self.password_len.take() {
+            self.all[..len].zeroize();
+        }
     }
 
     /// The seed line, without its newline.
@@ -281,6 +304,37 @@ mod tests {
             read_first_line(&bytes[..]),
             Err(InputError::TooLarge)
         ));
+    }
+
+    #[test]
+    fn wiping_the_password_zeroes_its_bytes_and_leaves_the_seed_and_the_message() {
+        let mut input = read_input(&b"the password\nseedline\nthe message"[..], true).unwrap();
+        let address = input.all.as_ptr();
+
+        input.wipe_password();
+
+        assert_eq!(input.password(), None);
+        assert_eq!(&input.all[..b"the password".len()], &[0; 12]);
+        assert!(
+            !input.all.windows(8).any(|window| window == b"password"),
+            "a copy of the password is left in the buffer"
+        );
+        assert_eq!(input.seed(), b"seedline");
+        assert_eq!(input.message(), b"the message");
+        assert_eq!(input.all.as_ptr(), address, "the buffer was not moved");
+    }
+
+    #[test]
+    fn wiping_twice_or_without_a_password_changes_nothing() {
+        let mut input = read_input(&b"the password\nseedline\nm"[..], true).unwrap();
+        input.wipe_password();
+        input.wipe_password();
+        assert_eq!(input.seed(), b"seedline");
+
+        let mut without = read_input(&b"seedline\nm"[..], false).unwrap();
+        without.wipe_password();
+        assert_eq!(without.seed(), b"seedline");
+        assert_eq!(without.message(), b"m");
     }
 
     #[test]

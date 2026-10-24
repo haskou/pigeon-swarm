@@ -218,7 +218,12 @@ impl DeviceIdentity {
             device_bundle,
             mut private_prekeys,
         } = first_records(&self.account, device_key, networks, clock)?;
-        let mut used = self.profile.used_prekey_ids()?;
+        // The predicate records each id it accepts, so an id another process
+        // took meanwhile is drawn again (PS-417). Recorded before the batch is
+        // sent: an id recorded and never sent costs one of 2^24 values, an id
+        // sent and not recorded could be drawn again after a sender was served
+        // it (ADR 0014 section 2.6 rule 4).
+        let claims = self.profile.prekey_id_claims()?;
         let batch = one_time_prekey_batch(
             &self.account,
             device_key,
@@ -226,13 +231,12 @@ impl DeviceIdentity {
             &directory.node_peer_id(),
             FIRST_VERSION,
             request.one_time_prekeys,
-            &|id| used.contains(id),
-        )?;
-        // Written before the batch is sent: an id recorded and never sent
-        // costs one of 2^24 values, an id sent and not recorded could be drawn
-        // again after a sender was served it (ADR 0014 section 2.6 rule 4).
-        self.profile
-            .record_used_prekey_ids(&mut used, batch.one_time_prekeys.iter().map(|key| key.id))?;
+            &|id| claims.is_used(id),
+        );
+        // A store failure inside the predicate shows up as a failed draw; the
+        // failure itself is the better error.
+        claims.finish()?;
+        let batch = batch?;
         let account_id = self.account_id()?;
 
         // The order of ADR 0014 section 2.4: the bundle and the prekeys are

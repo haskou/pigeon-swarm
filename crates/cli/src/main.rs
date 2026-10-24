@@ -65,14 +65,14 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     match &cli.command {
         Command::CreateIdentity(args) => create_identity(args),
         Command::Send(args) => {
-            let input = read_input(&args.profile)?;
-            let device = profile::open_device(&args.profile, &input)?;
+            let mut input = read_input(&args.profile)?;
+            let device = profile::open_device(&args.profile, &mut input)?;
             runtime()?.block_on(commands::send(args, &input, device))?;
             Ok(())
         }
         Command::Receive(args) => {
-            let input = read_input(&args.profile)?;
-            let device = profile::open_device(&args.profile, &input)?;
+            let mut input = read_input(&args.profile)?;
+            let device = profile::open_device(&args.profile, &mut input)?;
             runtime()?.block_on(commands::receive(args, &input, device))?;
             Ok(())
         }

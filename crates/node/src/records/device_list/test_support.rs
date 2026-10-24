@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Fixtures of the `DeviceList` store tests: real accounts and device keys,
+//! real dual-signed records (`pigeon-crypto` builders, no doubles), a real
+//! `SQLite` file, and a spy for the purge port that deletes from a table of
+//! the same database through the open transaction.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use pigeon_crypto::account::AccountId;
+use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::identity::IdentityPrivateKey;
+use pigeon_crypto::identity_pq::IdentityPqKey;
+use pigeon_crypto::identity_records::device_list::DeviceSet;
+use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
+use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
+use pigeon_crypto::seed::Seed;
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, DeviceList, RecordSignature, Signed};
+use rusqlite::{Connection, params};
+
+use super::{
+    AccountKeyLookup, DeviceListStore, DevicePurge, PublishOutcome, PurgeScope,
+    SqliteDeviceListStore,
+};
+use crate::records::RecordStoreError;
+use crate::store::lock;
+
+/// Two canonical test seeds (the vectors of ADR 0001 section 2.4); strings,
+/// not accounts anybody uses.
+pub(super) const SEED_ALICE: &[u8; 64] =
+    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+pub(super) const SEED_BOB: &[u8; 64] =
+    b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+
+/// An account with its private keys, to sign records.
+pub(super) struct Account {
+    identity: IdentityPrivateKey,
+    identity_pq: IdentityPqKey,
+}
+
+impl Account {
+    pub(super) fn of(seed: &[u8; 64]) -> Self {
+        let seed = Seed::from_provisioning(seed).unwrap();
+        Self {
+            identity: seed.identity().unwrap(),
+            identity_pq: seed.identity_pq().unwrap(),
+        }
+    }
+
+    fn signer(&self) -> RecordSigner<'_> {
+        RecordSigner::new(&self.identity, &self.identity_pq).unwrap()
+    }
+
+    /// The account's public keys, as the node's `IdentityDoc` store gives them.
+    pub(super) fn keys(&self) -> AccountKeys {
+        let doc = self.signer().identity_doc(1, Vec::new()).unwrap();
+        let account = *self.signer().keys().account_id();
+        VerifiedIdentityDoc::verify(&doc, &account, None, None)
+            .unwrap()
+            .keys()
+            .clone()
+    }
+
+    pub(super) fn account_bytes(&self) -> [u8; ACCOUNT_ID_BYTES] {
+        *self.signer().keys().account_id().as_bytes()
+    }
+
+    /// A `DeviceList` of `version`, signed by the account.
+    pub(super) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
+        self.signer().device_list(version, devices).unwrap()
+    }
+}
+
+/// A fresh device authentication key (real key, OS random).
+pub(super) fn new_key() -> DeviceAuthPublicKey {
+    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+}
+
+pub(super) fn device(id: u8) -> DeviceId {
+    DeviceId::new(id).unwrap()
+}
+
+/// A set with each `(id, key)` listed.
+pub(super) fn set_of(listed: &[(u8, &DeviceAuthPublicKey)]) -> DeviceSet {
+    let mut set = DeviceSet::new();
+    for (id, key) in listed {
+        set.add(device(*id), **key).unwrap();
+    }
+    set
+}
+
+/// `set` with `key` revoked.
+pub(super) fn revoking(mut set: DeviceSet, key: &DeviceAuthPublicKey) -> DeviceSet {
+    set.revoke(key).unwrap();
+    set
+}
+
+/// The same record with one bit of its `XEdDSA` signature flipped: still
+/// canonical, no longer valid.
+pub(super) fn with_bad_classical_signature(record: &[u8]) -> Vec<u8> {
+    resigned(record, |classical, _| classical[0] ^= 1)
+}
+
+/// The same record with one bit of its ML-DSA-65 signature flipped.
+pub(super) fn with_bad_post_quantum_signature(record: &[u8]) -> Vec<u8> {
+    resigned(record, |_, post_quantum| post_quantum[0] ^= 1)
+}
+
+fn resigned(record: &[u8], tamper: impl FnOnce(&mut [u8], &mut [u8])) -> Vec<u8> {
+    let signed = Signed::<DeviceList>::decode(record).unwrap();
+    let mut classical = *signed.signature.classical();
+    let mut post_quantum = Box::new(*signed.signature.post_quantum());
+    tamper(&mut classical, post_quantum.as_mut_slice());
+    Signed {
+        fields: signed.fields,
+        signature: RecordSignature::new(classical, post_quantum),
+    }
+    .encode()
+    .unwrap()
+}
+
+/// The keys the node's `IdentityDoc` store would give, by account.
+#[derive(Default)]
+pub(super) struct KeyBook(Mutex<HashMap<[u8; ACCOUNT_ID_BYTES], AccountKeys>>);
+
+impl KeyBook {
+    pub(super) fn register(&self, account: &Account) {
+        lock(&self.0).insert(account.account_bytes(), account.keys());
+    }
+}
+
+impl AccountKeyLookup for KeyBook {
+    fn account_keys(
+        &self,
+        account_id: &[u8; ACCOUNT_ID_BYTES],
+    ) -> Result<Option<AccountKeys>, RecordStoreError> {
+        Ok(lock(&self.0).get(account_id).cloned())
+    }
+}
+
+/// The bundle store as the purge port sees it: records each call and deletes
+/// the device's rows of a `fake_bundles` table through the open transaction.
+#[derive(Default)]
+pub(super) struct BundleSpy {
+    calls: Mutex<Vec<(u8, [u8; 33])>>,
+    fail: AtomicBool,
+}
+
+impl BundleSpy {
+    /// The `(device id, key)` of every purge so far, in call order.
+    pub(super) fn calls(&self) -> Vec<(u8, [u8; 33])> {
+        lock(&self.calls).clone()
+    }
+
+    /// How many purges happened so far.
+    pub(super) fn call_count(&self) -> usize {
+        lock(&self.calls).len()
+    }
+
+    /// Makes the next purges fail, as a broken disk would.
+    pub(super) fn fail_from_now_on(&self, fail: bool) {
+        self.fail.store(fail, Ordering::SeqCst);
+    }
+}
+
+impl DevicePurge for BundleSpy {
+    fn purge(
+        &self,
+        scope: &PurgeScope<'_>,
+        account_id: &AccountId,
+        device_id: DeviceId,
+        key: &DeviceAuthPublicKey,
+    ) -> Result<(), RecordStoreError> {
+        scope.connection().execute(
+            "DELETE FROM fake_bundles WHERE account = ?1 AND device_id = ?2 AND writer = ?3",
+            params![
+                account_id.as_bytes().as_slice(),
+                device_id.get(),
+                key.serialize().as_slice()
+            ],
+        )?;
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(RecordStoreError::Collaborator("disk full".into()));
+        }
+        lock(&self.calls).push((device_id.get(), key.serialize()));
+        Ok(())
+    }
+}
+
+/// A store on a fresh database file with Alice's `IdentityDoc` known.
+pub(super) struct Fixture {
+    pub(super) alice: Account,
+    pub(super) store: SqliteDeviceListStore,
+    pub(super) bundles: Arc<BundleSpy>,
+    pub(super) keys: Arc<KeyBook>,
+    pub(super) path: PathBuf,
+    _directory: tempfile::TempDir,
+}
+
+impl Fixture {
+    pub(super) fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("directory.db");
+        let alice = Account::of(SEED_ALICE);
+        let keys = Arc::new(KeyBook::default());
+        keys.register(&alice);
+        let bundles = Arc::new(BundleSpy::default());
+        let store = open(&path, &keys, &bundles);
+        raw(&path)
+            .execute_batch(
+                "CREATE TABLE fake_bundles (account BLOB, device_id INTEGER, writer BLOB);",
+            )
+            .unwrap();
+        Self {
+            alice,
+            store,
+            bundles,
+            keys,
+            path,
+            _directory: directory,
+        }
+    }
+
+    /// Another handle on the same file, sharing the key book and the spy
+    /// (the node restarted, or a second process).
+    pub(super) fn another_handle(&self) -> SqliteDeviceListStore {
+        open(&self.path, &self.keys, &self.bundles)
+    }
+
+    /// Publishes a record and returns the answer.
+    pub(super) fn publish(&self, record: &[u8]) -> PublishOutcome {
+        self.store.publish(record).unwrap()
+    }
+
+    /// Publishes a record that must be accepted (setup of a test).
+    pub(super) fn accept(&self, record: &[u8]) {
+        assert!(
+            matches!(self.publish(record), PublishOutcome::Accepted { .. }),
+            "setup list was not accepted"
+        );
+    }
+
+    /// The version of the stored list.
+    pub(super) fn floor(&self) -> Option<u64> {
+        self.store
+            .join(&self.alice.account_bytes())
+            .unwrap()
+            .map(|join| join.version())
+    }
+
+    /// The bytes served for Alice.
+    pub(super) fn served(&self) -> Option<Vec<u8>> {
+        self.store.fetch(&self.alice.account_bytes()).unwrap()
+    }
+
+    /// Whether `key` may write the bundle of `id` on this node now.
+    pub(super) fn is_active(&self, id: u8, key: &DeviceAuthPublicKey) -> bool {
+        self.store
+            .active_device(&self.alice.account_bytes(), device(id))
+            .unwrap()
+            .is_some_and(|holder| holder.key() == key)
+    }
+
+    /// Puts a bundle row of `writer` under `id` in the fake bundle table.
+    pub(super) fn seed_bundle(&self, id: u8, writer: &DeviceAuthPublicKey) {
+        raw(&self.path)
+            .execute(
+                "INSERT INTO fake_bundles (account, device_id, writer) VALUES (?1, ?2, ?3)",
+                params![
+                    self.alice.account_bytes().as_slice(),
+                    id,
+                    writer.serialize().as_slice()
+                ],
+            )
+            .unwrap();
+    }
+
+    /// The device ids that still have a bundle row.
+    pub(super) fn bundle_ids(&self) -> Vec<u8> {
+        let connection = raw(&self.path);
+        let mut statement = connection
+            .prepare("SELECT device_id FROM fake_bundles ORDER BY device_id")
+            .unwrap();
+        statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// The stored join of Alice, as bytes.
+    pub(super) fn join_state(&self) -> Vec<u8> {
+        raw(&self.path)
+            .query_row("SELECT join_state FROM device_lists", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    /// Overwrites the stored join of Alice: damage the row.
+    pub(super) fn set_join_state(&self, bytes: &[u8]) {
+        raw(&self.path)
+            .execute("UPDATE device_lists SET join_state = ?1", [bytes])
+            .unwrap();
+    }
+
+    /// Overwrites the stored list bytes of Alice: damage the row.
+    pub(super) fn set_record(&self, bytes: &[u8]) {
+        raw(&self.path)
+            .execute("UPDATE device_lists SET record = ?1", [bytes])
+            .unwrap();
+    }
+
+    /// Raises the ratchet of Alice's row to `format`, as a valid `.v2` list
+    /// would (PS-261 is the only code that can produce one).
+    pub(super) fn ratchet_to(&self, format: u8) {
+        raw(&self.path)
+            .execute("UPDATE device_lists SET format = ?1", [format])
+            .unwrap();
+    }
+}
+
+fn open(
+    path: &std::path::Path,
+    keys: &Arc<KeyBook>,
+    bundles: &Arc<BundleSpy>,
+) -> SqliteDeviceListStore {
+    SqliteDeviceListStore::open(path, keys.clone(), bundles.clone()).unwrap()
+}
+
+fn raw(path: &std::path::Path) -> Connection {
+    let connection = Connection::open(path).unwrap();
+    connection
+        .busy_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    connection
+}

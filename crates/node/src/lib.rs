@@ -10,6 +10,7 @@
 //! of possession of its key, subject to the owner's [`registration`] policy.
 //! PS-143 adds [`logging`]: the node's log filter, with the audited dependency
 //! caps that `RUST_LOG` cannot raise.
+//! PS-309 adds the directory [`records`] stores, starting with the `DeviceList`.
 //! PS-099 adds `pigeon-node health`: [`status`], [`status_file`] and
 //! [`status_publisher`] on the node side, [`health`] on the checker side.
 
@@ -23,6 +24,7 @@ pub mod health;
 pub mod logging;
 pub mod node;
 pub mod nonce_source;
+pub mod records;
 pub mod registration;
 pub mod registry;
 pub mod request_limiter;

@@ -84,7 +84,7 @@ pub trait MailboxStore: Send + Sync {
     fn check_writable(&self) -> Result<(), StoreError>;
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic while holding the lock cannot leave the data half-written: all
     // mutations happen in one step (memory) or in one transaction (SQLite).
     mutex.lock().unwrap_or_else(PoisonError::into_inner)

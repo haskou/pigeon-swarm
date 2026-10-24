@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The failure of a record store: the backend, or state that cannot be trusted.
+
+use pigeon_crypto::error::RecordError;
+
+/// Why a record store could not answer. A protocol refusal (`STALE`,
+/// `CONFLICT`, `INVALID`...) is not an error: it is a
+/// [`PublishOutcome`](super::device_list::PublishOutcome). These are the cases
+/// where the node must answer `INTERNAL` and an operator must look: nothing
+/// here carries a key, a signature or a record byte.
+#[derive(Debug, thiserror::Error)]
+pub enum RecordStoreError {
+    /// The database failed (disk full, lock timeout, corruption, read-only).
+    #[error("record store database failure")]
+    Database(#[from] rusqlite::Error),
+    /// The stored join of an account is not in its canonical form. Every write
+    /// for the account is refused (fail closed): the join is never rebuilt from
+    /// the latest list alone, which would forget the revocations learned from
+    /// stale lists and from lists refused as `CONFLICT` (ADR 0014 section 2.4;
+    /// PS-310 security review).
+    #[error("the stored device list join of an account is not valid; its writes are refused")]
+    CorruptJoin(#[source] RecordError),
+    /// A stored row disagrees with itself (the record and the join are not at
+    /// one version, or the format column is not a format). Treated like
+    /// [`RecordStoreError::CorruptJoin`].
+    #[error("a stored device list row is inconsistent; its writes are refused")]
+    InconsistentRow,
+    /// The decision code reached a state that the checks before it exclude.
+    /// Refused rather than guessed.
+    #[error("the device list decision reached an impossible state")]
+    ImpossibleVerdict,
+    /// The account key lookup or the purge hook failed. The reason belongs to
+    /// the implementor of the port, which must not put a secret in it.
+    #[error("a record store collaborator failed")]
+    Collaborator(#[source] Box<dyn std::error::Error + Send + Sync>),
+}

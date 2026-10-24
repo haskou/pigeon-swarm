@@ -21,6 +21,12 @@ const fn device_bundle::VerifiedDeviceBundle::device(&self)->&RemoteDevice
 const fn device_bundle::VerifiedDeviceBundle::version(&self)->u64
 const fn dual_signature::DualSignature::classical(&self)->&[u8;CLASSICAL_SIGNATURE_LEN]
 const fn error::KdfError::is_retryable(&self)->bool
+const fn history::HistoryHeader::cipher_id(&self)->u8
+const fn history::HistoryHeader::current(object_id:[u8;OBJECT_ID_LEN])->Self
+const fn history::HistoryHeader::format_version(&self)->u8
+const fn history::HistoryHeader::key_version(&self)->u8
+const fn history::HistoryHeader::object_id(&self)->&[u8;OBJECT_ID_LEN]
+const fn history::HistoryHeader::to_bytes(&self)->[u8;HEADER_LEN]
 const fn identity_records::AccountKeys::account_id(&self)->&AccountId
 const fn identity_records::AccountKeys::identity_pq_public_key(&self)->&IdentityPqPublicKey
 const fn identity_records::AccountKeys::identity_public_key(&self)->&IdentityPublicKey
@@ -54,6 +60,11 @@ const fn prekey_batch::VerifiedPrekeyBatch::sequence(&self)->u64
 const fn prekeys::PublicBundle::device_key(&self)->Option<&DeviceAuthPublicKey>
 const fn registration_id::RegistrationId::get(self)->u32
 const fn registration_id::RegistrationId::new(value:u32)->Result<Self,CryptoError>
+const history::CIPHER_ID:u8
+const history::FORMAT_VERSION:u8
+const history::HEADER_LEN:usize
+const history::KEY_VERSION:u8
+const history::OBJECT_ID_LEN:usize
 const identity_pq::PQ_PUBLIC_KEY_LEN:usize
 const identity_pq::PQ_SIGNATURE_LEN:usize
 const kdf::UnlockBudget::DEFAULT:Self
@@ -82,6 +93,8 @@ derive Clone for error::LocalProtectionError
 derive Clone for error::PasswordError
 derive Clone for error::RecordError
 derive Clone for error::SeedError
+derive Clone for history::HistoryHeader
+derive Clone for history::error::HistoryError
 derive Clone for identity::IdentityPublicKey
 derive Clone for identity_pq::IdentityPqPublicKey
 derive Clone for identity_records::AccountKeys
@@ -121,6 +134,8 @@ derive Copy for error::LocalProtectionError
 derive Copy for error::PasswordError
 derive Copy for error::RecordError
 derive Copy for error::SeedError
+derive Copy for history::HistoryHeader
+derive Copy for history::error::HistoryError
 derive Copy for identity::IdentityPublicKey
 derive Copy for identity_records::device_list::DeviceStatus
 derive Copy for identity_records::device_list::RemoteDevice
@@ -143,6 +158,8 @@ derive Debug for error::LocalProtectionError
 derive Debug for error::PasswordError
 derive Debug for error::RecordError
 derive Debug for error::SeedError
+derive Debug for history::HistoryHeader
+derive Debug for history::error::HistoryError
 derive Debug for identity::IdentityPublicKey
 derive Debug for identity_records::AccountKeys
 derive Debug for identity_records::device_join::AcceptOutcome
@@ -183,6 +200,8 @@ derive Eq for error::LocalProtectionError
 derive Eq for error::PasswordError
 derive Eq for error::RecordError
 derive Eq for error::SeedError
+derive Eq for history::HistoryHeader
+derive Eq for history::error::HistoryError
 derive Eq for identity::IdentityPublicKey
 derive Eq for identity_pq::IdentityPqPublicKey
 derive Eq for identity_records::AccountKeys
@@ -217,6 +236,7 @@ derive Error for error::LocalProtectionError
 derive Error for error::PasswordError
 derive Error for error::RecordError
 derive Error for error::SeedError
+derive Error for history::error::HistoryError
 derive Hash for account::AccountId
 derive Hash for device::DeviceId
 derive Hash for device_auth::DeviceAuthPublicKey
@@ -239,6 +259,8 @@ derive PartialEq for error::LocalProtectionError
 derive PartialEq for error::PasswordError
 derive PartialEq for error::RecordError
 derive PartialEq for error::SeedError
+derive PartialEq for history::HistoryHeader
+derive PartialEq for history::error::HistoryError
 derive PartialEq for identity::IdentityPublicKey
 derive PartialEq for identity_pq::IdentityPqPublicKey
 derive PartialEq for identity_records::AccountKeys
@@ -273,6 +295,7 @@ enum error::LocalProtectionError
 enum error::PasswordError
 enum error::RecordError
 enum error::SeedError
+enum history::error::HistoryError
 enum identity_records::device_join::AcceptOutcome
 enum identity_records::device_join::StaleOutcome
 enum identity_records::device_list::DeviceStatus
@@ -314,6 +337,8 @@ fn dual_signature::DualSignature::from_parts(classical:&[u8],post_quantum:&[u8])
 fn dual_signature::DualSignature::post_quantum(&self)->&[u8;PQ_SIGNATURE_LEN]
 fn dual_signature::dual_sign(identity:&IdentityPrivateKey,identity_pq:&IdentityPqKey,domain:&[u8],fields:&[u8])->Result<DualSignature,CryptoError>
 fn dual_signature::dual_verify(identity:&IdentityPublicKey,identity_pq:&IdentityPqPublicKey,pinned_pq:Option<&IdentityPqPublicKey>,domain:&[u8],fields:&[u8],signature:&DualSignature)->Result<(),CryptoError>
+fn history::HistoryHeader::from_parts(format_version:u8,cipher_id:u8,key_version:u8,object_id:[u8;OBJECT_ID_LEN])->Result<Self,HistoryError>
+fn history::HistoryHeader::parse(object:&[u8])->Result<Self,HistoryError>
 fn identity::IdentityPrivateKey::public_key(&self)->Result<IdentityPublicKey,CryptoError>
 fn identity::IdentityPublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
 fn identity::IdentityPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
@@ -411,6 +436,8 @@ mod device_auth
 mod device_bundle
 mod dual_signature
 mod error
+mod history
+mod history::error
 mod identity
 mod identity_pq
 mod identity_records
@@ -439,6 +466,7 @@ struct device_auth::DeviceAuthSignature
 struct device_bundle::VerifiedDeviceBundle
 struct dual_signature::DualSignature
 struct error::AlreadyDisplayed
+struct history::HistoryHeader
 struct identity::IdentityPrivateKey
 struct identity::IdentityPublicKey
 struct identity_pq::IdentityPqKey
@@ -545,6 +573,13 @@ variant error::SeedError::InvalidCharacter{index:usize}
 variant error::SeedError::TooLong
 variant error::SeedError::TooShort
 variant error::SeedError::WrongLength
+variant history::error::HistoryError::CipherBelowFloor
+variant history::error::HistoryError::CipherUnknown
+variant history::error::HistoryError::FormatVersionBelowFloor
+variant history::error::HistoryError::FormatVersionUnknown
+variant history::error::HistoryError::KeyVersionBelowFloor
+variant history::error::HistoryError::KeyVersionUnknown
+variant history::error::HistoryError::Malformed
 variant identity_records::device_join::AcceptOutcome::Accepted(DeviceListJoin)
 variant identity_records::device_join::AcceptOutcome::Conflict
 variant identity_records::device_join::AcceptOutcome::ConflictLearned(DeviceListJoin)

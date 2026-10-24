@@ -30,6 +30,10 @@ use pigeon_crypto::error::{
     AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, IdentityKeyError, KdfError,
     LocalProtectionError, PasswordError, RecordError, SeedError,
 };
+use pigeon_crypto::history::error::HistoryError;
+use pigeon_crypto::history::{
+    CIPHER_ID, FORMAT_VERSION, HEADER_LEN, HistoryHeader, KEY_VERSION, OBJECT_ID_LEN,
+};
 use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
 use pigeon_crypto::identity_pq::{
     IdentityPqKey, IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN, PQ_SIGNATURE_LEN,
@@ -254,6 +258,17 @@ fn every_local_protection_function_has_the_documented_signature() {
         WrappedDeviceAuthKey::from_bytes;
     let _: fn(&WrappedDeviceAuthKey) -> [u8; WrappedDeviceAuthKey::LEN] =
         WrappedDeviceAuthKey::to_bytes;
+    // history.rs (ADR 0019 sections 2.5 and 2.7, PS-386): the header is built
+    // only through these three entries, each of which checks the floors.
+    let _: fn([u8; OBJECT_ID_LEN]) -> HistoryHeader = HistoryHeader::current;
+    let _: fn(u8, u8, u8, [u8; OBJECT_ID_LEN]) -> Result<HistoryHeader, HistoryError> =
+        HistoryHeader::from_parts;
+    let _: fn(&[u8]) -> Result<HistoryHeader, HistoryError> = HistoryHeader::parse;
+    let _: fn(&HistoryHeader) -> [u8; HEADER_LEN] = HistoryHeader::to_bytes;
+    let _: fn(&HistoryHeader) -> u8 = HistoryHeader::format_version;
+    let _: fn(&HistoryHeader) -> u8 = HistoryHeader::cipher_id;
+    let _: fn(&HistoryHeader) -> u8 = HistoryHeader::key_version;
+    let _: fn(&HistoryHeader) -> &[u8; OBJECT_ID_LEN] = HistoryHeader::object_id;
 }
 
 /// PS-265 (ADR 0012 section 2.8): the ML-DSA-65 identity key and the dual
@@ -479,4 +494,9 @@ fn the_public_limits_have_the_documented_values() {
     assert_eq!(WrappedRootKey::MAX_LEN, 94);
     // version, 12-byte nonce, 32-byte sealed database key, 16-byte tag.
     assert_eq!(WrappedDatabaseKey::LEN, 61);
+    // ADR 0019 sections 2.4, 2.5 and 2.9: 3 version bytes and a 32-byte object
+    // id; the writer writes version 1 of each field.
+    assert_eq!(HEADER_LEN, 35);
+    assert_eq!(OBJECT_ID_LEN, 32);
+    assert_eq!((FORMAT_VERSION, CIPHER_ID, KEY_VERSION), (1, 1, 1));
 }

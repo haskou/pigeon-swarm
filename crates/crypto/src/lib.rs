@@ -72,6 +72,7 @@ pub mod device_auth;
 pub mod device_bundle;
 pub mod dual_signature;
 pub mod error;
+pub mod history;
 pub mod identity;
 pub mod identity_pq;
 pub mod identity_records;

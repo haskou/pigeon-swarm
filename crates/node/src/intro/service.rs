@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The intro queues of the node: the handlers of `ReserveIntro`, `PutIntro` and
+//! `ReadIntro`, the confirm, the expiry and the purge (ADR 0021 section 2.7).
+//!
+//! **Answers.** Every refusal of `ReserveIntro` (limiter, not the custodian,
+//! unknown or revoked device) is [`ReserveOutcome::Denied`], the same shape.
+//! `QUOTA_EXCEEDED` ([`PutOutcome::QuotaExceeded`]) is for a `PutIntro` that
+//! passed its ticket and does not fit. Every other refusal of `PutIntro` and
+//! `ReadIntro` is `Denied`.
+//!
+//! **A ticket only after the limiter.** [`IntroService::reserve`] is the only
+//! caller of the book's `issue_intro_ticket`, and it calls it only after
+//! [`IntroLimiter::allows`](super::limiter::IntroLimiter::allows) said yes.
+//!
+//! This module holds the shared state and the helpers every handler needs
+//! (construction, time, who owns a queue, giving a released share back); the
+//! handlers themselves are split by what they do: `reserve` issues the
+//! ticket, `data_path` stores and serves the blobs (`PutIntro`, `ReadIntro`,
+//! the confirm), `housekeeping` deletes what expired, what a key change or a
+//! bundle close orphaned, and what a linking queue opens or closes.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use libp2p::PeerId;
+use pigeon_crypto::{clock::Clock, device_auth::DeviceAuthPublicKey};
+use pigeon_proto::mailbox_v1::{IntroQueueKey, IntroTicket, limits::ACCOUNT_ID_BYTES};
+
+use super::{
+    ledger::{Ledger, QueueKind},
+    limiter::IntroLimiter,
+    limits::IntroLimits,
+    ports::{IntroDevices, IntroQueueKeys, IntroReadVerifier},
+    store::{IntroStore, IntroStoreError, Removed, StoredIntroBlob},
+};
+use crate::{challenge::ChallengeBook, connection_gate::SourcePrefix, store::lock};
+
+mod data_path;
+mod housekeeping;
+mod reserve;
+
+/// Who is asking: the source prefix of the connection (the limiter's and the
+/// share's requester) and the peer id the transport authenticated (what a
+/// ticket is bound to). Never read from the message.
+///
+/// No `Debug`: the source prefix must never be logged (ADR 0014 section 2.7;
+/// logs reach disk). A caller that needs to describe a [`Requester`] for a
+/// trace does so field by field, never with `{:?}` on the whole value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Requester {
+    /// The network prefix of the remote address.
+    pub prefix: SourcePrefix,
+    /// The authenticated peer id.
+    pub peer: PeerId,
+}
+
+/// The answer to `ReserveIntro`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "every outcome is an answer to the requester"]
+pub enum ReserveOutcome {
+    /// A single-use ticket, valid for the challenge time to live.
+    Ticket(IntroTicket),
+    /// `DENIED`: no ticket, whatever the reason.
+    Denied,
+}
+
+/// The answer to `PutIntro`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "every outcome is an answer to the requester"]
+pub enum PutOutcome {
+    /// The blob is stored and the ticket spent.
+    Stored,
+    /// `DENIED`: a bad size, an unknown, foreign or expired ticket, or a node
+    /// that is no longer the custodian.
+    Denied,
+    /// `QUOTA_EXCEEDED`: the ticket was spent and the blob does not fit. Nothing
+    /// was deleted to make room.
+    QuotaExceeded,
+}
+
+/// The answer to `ReadIntro`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use = "every outcome is an answer to the requester"]
+pub enum ReadOutcome {
+    /// The unexpired blobs, oldest first. Nothing was deleted: only a confirm
+    /// deletes a blob.
+    Blobs(Vec<StoredIntroBlob>),
+    /// `DENIED`: a bad challenge, an unknown or revoked device, or a bad proof.
+    Denied,
+}
+
+struct State {
+    store: IntroStore,
+    ledger: Ledger,
+    limiter: IntroLimiter,
+    /// Temporary linking queues and the device key each is bound to.
+    linking: HashMap<IntroQueueKey, DeviceAuthPublicKey>,
+}
+
+/// The intro queues of one node. See the module documentation.
+pub struct IntroService {
+    limits: IntroLimits,
+    clock: Arc<dyn Clock>,
+    challenges: Arc<ChallengeBook>,
+    devices: Arc<dyn IntroDevices>,
+    queue_keys: Arc<dyn IntroQueueKeys>,
+    verifier: Arc<dyn IntroReadVerifier>,
+    state: Mutex<State>,
+}
+
+/// The collaborators of an [`IntroService`].
+pub struct IntroPorts {
+    /// The node's read-challenge book; the tickets live in it.
+    pub challenges: Arc<ChallengeBook>,
+    /// The custodian lookup.
+    pub devices: Arc<dyn IntroDevices>,
+    /// The queue key derivation.
+    pub queue_keys: Arc<dyn IntroQueueKeys>,
+    /// The intro read proof check.
+    pub verifier: Arc<dyn IntroReadVerifier>,
+    /// The time source.
+    pub clock: Arc<dyn Clock>,
+}
+
+impl IntroService {
+    /// A service over `store`, with the ledger restored from the blobs already
+    /// stored (the source prefixes are not stored, so every share starts at zero).
+    ///
+    /// Every linking row is deleted first: a linking queue is bound to a
+    /// temporary device key kept only in [`State::linking`] (memory, not the
+    /// store), and that binding does not survive a restart. Restoring such a
+    /// row into the ledger without its binding would orphan it: [`queue_owner`]
+    /// would fall through to the join's custodian key, which is `None` for the
+    /// temporary account, so nobody could read, confirm or close it, and it
+    /// would hold the linking reserve for the full 30-day expiry at no further
+    /// cost to its writers (ADR 0021 section 2.7 "deleted with" the bundle;
+    /// security-lead review, finding 1).
+    ///
+    /// [`queue_owner`]: Self::queue_owner
+    ///
+    /// # Errors
+    /// [`IntroStoreError`] when the stored blobs cannot be read or deleted.
+    pub fn new(
+        limits: IntroLimits,
+        store: IntroStore,
+        ports: IntroPorts,
+    ) -> Result<Self, IntroStoreError> {
+        store.delete_all_linking()?;
+        let mut ledger = Ledger::new(limits);
+        for blob in store.usage()? {
+            ledger.restore(&blob.queue, blob.kind, blob.size);
+        }
+        Ok(Self {
+            limits,
+            clock: ports.clock,
+            challenges: ports.challenges,
+            devices: ports.devices,
+            queue_keys: ports.queue_keys,
+            verifier: ports.verifier,
+            state: Mutex::new(State {
+                store,
+                ledger,
+                limiter: IntroLimiter::new(&limits.rates()),
+                linking: HashMap::new(),
+            }),
+        })
+    }
+
+    fn now(&self) -> SystemTime {
+        self.clock.now()
+    }
+
+    /// Seconds since the Unix epoch, saturating at zero for a clock before it.
+    fn unix_seconds(now: SystemTime) -> i64 {
+        now.duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
+            .unwrap_or(0)
+    }
+
+    fn oldest_unexpired(&self, now: SystemTime) -> i64 {
+        let expiry = i64::try_from(self.limits.expiry().as_secs()).unwrap_or(i64::MAX);
+        Self::unix_seconds(now).saturating_sub(expiry)
+    }
+
+    /// The device key allowed to read `queue`: the key a temporary linking
+    /// queue is bound to, or the custodian key of the node's join.
+    fn queue_owner(
+        &self,
+        state: &State,
+        queue: &IntroQueueKey,
+        account_id: &[u8; ACCOUNT_ID_BYTES],
+        device_id: u8,
+    ) -> Option<DeviceAuthPublicKey> {
+        if let Some(key) = state.linking.get(queue) {
+            return Some(*key);
+        }
+        self.devices
+            .custodian_key(account_id, device_id)
+            .unwrap_or_else(|_| {
+                tracing::warn!("the intro custodian lookup failed; answering DENIED");
+                None
+            })
+    }
+
+    /// Deletes the blobs that have waited for the expiry (30 days by default),
+    /// under a state the caller already locked. Shared by the opportunistic
+    /// expiry of `PutIntro` and `ReadIntro` and by the periodic [`Self::expire`].
+    fn expire_locked(&self, state: &mut State, now: SystemTime) -> Result<usize, IntroStoreError> {
+        let removed = state.store.delete_older_than(self.oldest_unexpired(now))?;
+        Ok(Self::release(state, &removed))
+    }
+
+    /// Gives the writers' shares of `removed` back to the ledger. Shared by
+    /// the confirm, the expiry and every purge.
+    fn release(state: &mut State, removed: &[Removed]) -> usize {
+        for blob in removed {
+            state
+                .ledger
+                .release(blob.id, &blob.queue, blob.kind, blob.size);
+        }
+        removed.len()
+    }
+
+    /// Bytes `prefix` holds unconfirmed, for the tests and the status.
+    #[must_use]
+    pub fn prefix_bytes(&self, prefix: SourcePrefix) -> u64 {
+        lock(&self.state).ledger.prefix_bytes(prefix)
+    }
+
+    /// Bytes held in a slice of the budget, for the tests and the status.
+    #[must_use]
+    pub fn slice_bytes(&self, kind: QueueKind) -> u64 {
+        lock(&self.state).ledger.slice_bytes(kind)
+    }
+}

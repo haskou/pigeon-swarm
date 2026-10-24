@@ -23,6 +23,7 @@ pub mod config;
 pub mod connection_gate;
 pub mod directory;
 pub mod health;
+pub mod intro;
 pub mod logging;
 pub mod node;
 pub mod nonce_source;

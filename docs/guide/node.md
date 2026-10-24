@@ -102,6 +102,14 @@ meaning and what validation refuses.
 | `--prekey-requester-burst <n>` | `PIGEON_PREKEY_REQUESTER_BURST` | 5 | One-time prekeys one requester may take from one device at once after being idle. 1 to 20, and not above `--prekey-requester-per-hour`. |
 | `--prekey-target-per-hour <n>` | `PIGEON_PREKEY_TARGET_PER_HOUR` | 200 | One-time prekeys handed out per hour for one device, over all requesters. 1 to 1000, and not below `--prekey-requester-per-hour`. |
 | `--max-one-time-prekeys-per-device <n>` | `PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE` | 100 | Most one-time prekeys kept for one device; keys that do not fit are rejected and none is deleted. 1 to 100. |
+| `--intro-budget-bytes <n>` | `PIGEON_INTRO_BUDGET_BYTES` | none | Bytes of the intro storage budget (first messages from strangers), separate from `--max-total-bytes`. When not set it is 1/16 of `--max-total-bytes`. At least 16777216 (16 MiB): with a quota under 256 MiB the node refuses to start until this is set. One queue, and one source prefix over all queues, may hold at most `max(budget / 64, 256 KiB)`. |
+| `--intro-linking-reserve-bytes <n>` | `PIGEON_INTRO_LINKING_RESERVE_BYTES` | none | Bytes of the intro budget kept for temporary linking queues; strangers' queues cannot use them and linking cannot use the rest. When not set it is 1/16 of the intro budget. At least 1048576 (1 MiB), and it must leave at least 256 KiB of the budget. |
+| `--intro-expiry-days <n>` | `PIGEON_INTRO_EXPIRY_DAYS` | 30 | Days after which an unread intro blob is deleted. 1 to 30. |
+| `--intro-requester-per-hour <n>` | `PIGEON_INTRO_REQUESTER_PER_HOUR` | 10 | Intro tickets one requester (a source prefix, not a peer id) may take per hour for one device. 1 to 60. |
+| `--intro-requester-burst <n>` | `PIGEON_INTRO_REQUESTER_BURST` | 5 | Intro tickets one requester may take for one device at once after being idle. 1 to 20, and not above `--intro-requester-per-hour`. |
+| `--intro-target-per-hour <n>` | `PIGEON_INTRO_TARGET_PER_HOUR` | 200 | Intro tickets issued per hour for one device, over all requesters. 1 to 1000, and not below `--intro-requester-per-hour`. |
+| `--intro-prefix-per-hour <n>` | `PIGEON_INTRO_PREFIX_PER_HOUR` | 100 | Intro tickets one source prefix may take per hour over all devices. 1 to 1000. |
+| `--intro-prefix-burst <n>` | `PIGEON_INTRO_PREFIX_BURST` | 20 | Intro tickets one source prefix may take over all devices at once after being idle. 1 to 100, and not above `--intro-prefix-per-hour`. |
 | `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
 

@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The ports of the intro service: what it needs from the rest of the node and
+//! from `pigeon-crypto`, so that each can be replaced and tested on its own.
+
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_proto::{
+    challenge::ChallengeNonce,
+    mailbox_v1::{
+        IntroQueueKey,
+        limits::{ACCOUNT_ID_BYTES, SIGNATURE_BYTES},
+    },
+};
+
+/// A collaborator could not answer. Carries no key and no identifier; the
+/// service answers `DENIED` and logs only that it happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("an intro collaborator failed")]
+pub struct IntroPortError;
+
+/// Port: which devices this node is the intro custodian of (ADR 0021 section
+/// 2.7, "Where").
+pub trait IntroDevices: Send + Sync {
+    /// The device authentication key that is the active holder of `device_id`
+    /// in the node's join of the `DeviceList`s **and** whose prekey batch this
+    /// node holds, or `None` when the node is not the custodian, the device or
+    /// the account is unknown, or the key is revoked. The four cases are not
+    /// told apart: the service answers them all `DENIED`.
+    ///
+    /// # Errors
+    /// [`IntroPortError`] when the lookup fails.
+    fn custodian_key(
+        &self,
+        account_id: &[u8; ACCOUNT_ID_BYTES],
+        device_id: u8,
+    ) -> Result<Option<DeviceAuthPublicKey>, IntroPortError>;
+}
+
+/// Port: the name of an intro queue, a domain-separated `SHA-256` of the
+/// account id and the device id (ADR 0021 section 2.7). Only `pigeon-crypto`
+/// may hash, and the domain string is registered in `pigeon-proto`, so the node
+/// asks the crypto card (PS-494) for it.
+pub trait IntroQueueKeys: Send + Sync {
+    /// The queue key of one device.
+    fn queue_key(&self, account_id: &[u8; ACCOUNT_ID_BYTES], device_id: u8) -> IntroQueueKey;
+}
+
+/// Port: the authorization of a `ReadIntro`: whether `proof` is the proof of
+/// the device authentication key `key` for reading the intro queue of this
+/// node, this device and the challenge `nonce` (ADR 0021 section 2.7). What is
+/// signed, and the signing domain, belong to `pigeon-crypto` and `pigeon-proto`
+/// (card PS-494 implements this port); the node only decides which key is asked
+/// and what a refusal answers.
+pub trait IntroReadVerifier: Send + Sync {
+    /// Whether `proof` authorizes the read of `device_id` of `account_id` under
+    /// `nonce`, as a signature of `key`.
+    fn verifies(
+        &self,
+        key: &DeviceAuthPublicKey,
+        account_id: &[u8; ACCOUNT_ID_BYTES],
+        device_id: u8,
+        nonce: &ChallengeNonce,
+        proof: &[u8; SIGNATURE_BYTES],
+    ) -> bool;
+}

@@ -17,11 +17,14 @@ use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 
 mod connection_limits;
 mod identity_admission;
+mod intro;
 
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
+pub use intro::IntroArgs;
 
 use crate::{
     challenge::ChallengeLimits,
+    intro::{IntroLimits, IntroLimitsError},
     records::prekeys::{PrekeyLimits, PrekeyLimitsError},
     registration::AdmissionPolicy,
     request_limiter::RequestRate,
@@ -231,6 +234,10 @@ pub struct Config {
     )]
     pub max_one_time_prekeys_per_device: u32,
 
+    /// The intro queues: budget, linking reserve, expiry and limiter (PS-499).
+    #[command(flatten)]
+    pub intro: IntroArgs,
+
     /// Seconds between refreshes of the health status the node publishes.
     #[arg(
         long,
@@ -317,6 +324,7 @@ impl Config {
         }
         self.identity_admission.validate()?;
         self.prekey_limits().map_err(|error| error.to_string())?;
+        self.intro_limits().map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -382,6 +390,17 @@ impl Config {
             self.prekey_target_per_hour,
             self.max_one_time_prekeys_per_device,
         )
+    }
+
+    /// The limits of the intro queues (ADR 0021 section 2.7), validated as a
+    /// set against the network quota and the blobs per queue.
+    ///
+    /// # Errors
+    /// [`IntroLimitsError`] naming the value that is refused;
+    /// [`Config::validate`] refuses such a configuration before this is called.
+    pub fn intro_limits(&self) -> Result<IntroLimits, IntroLimitsError> {
+        self.intro
+            .limits(self.max_total_bytes, self.max_blobs_per_mailbox)
     }
 
     /// Redial period as a [`Duration`].

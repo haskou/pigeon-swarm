@@ -7,29 +7,13 @@
 
 mod support;
 
-use pigeon_crypto::account::AccountId;
-use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::error::CryptoError;
-use pigeon_crypto::identity::IdentityPrivateKey;
-use pigeon_crypto::prekeys::{
-    PrivatePrekeys, PublicBundle, generate_prekeys_with_registration_id,
-    generate_static_prekeys_with_registration_id,
-};
-use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::session::{MAX_CIPHERTEXT_BYTES, Session, first_message_one_time_prekey_id};
-use support::{SEED_V1, SEED_V2, clock, identity_of};
+use support::{Peer, SEED_V1, SEED_V2};
 
 /// Framing tags of `framing.rs`.
 const TAG_RATCHET_MESSAGE: u8 = 2;
 const TAG_SESSION_STARTING_MESSAGE: u8 = 3;
-
-fn device(id: u8) -> DeviceId {
-    DeviceId::new(id).expect("valid device id")
-}
-
-fn account_of(identity: &IdentityPrivateKey) -> AccountId {
-    AccountId::of(&identity.public_key().expect("public key"))
-}
 
 /// Alice's session to Bob, Bob's side ready to accept, and Bob's private
 /// prekeys as published (a copy for the id lookups is the caller's job).
@@ -40,46 +24,13 @@ struct Pair {
 }
 
 fn pair(with_one_time_prekey: bool) -> Pair {
-    let alice_identity = identity_of(SEED_V1);
-    let bob_identity = identity_of(SEED_V2);
-    let (bundle, private): (PublicBundle, PrivatePrekeys) = if with_one_time_prekey {
-        generate_prekeys_with_registration_id(
-            &bob_identity,
-            device(2),
-            RegistrationId::generate(),
-            clock().as_ref(),
-        )
-    } else {
-        generate_static_prekeys_with_registration_id(
-            &bob_identity,
-            device(2),
-            RegistrationId::generate(),
-            clock().as_ref(),
-        )
-    }
-    .expect("bundle");
-    let bob_held_ids = private.one_time_prekey_ids();
-    let received = PublicBundle::from_bytes(&bundle.to_bytes().expect("bytes")).expect("parses");
-    let alice = Session::initiate_with_registration_id(
-        &alice_identity,
-        device(1),
-        RegistrationId::generate(),
-        &account_of(&bob_identity),
-        &received,
-        clock(),
-    )
-    .expect("initiate");
-    let bob = Session::accept(
-        &bob_identity,
-        &private,
-        &account_of(&alice_identity),
-        device(1),
-        clock(),
-    )
-    .expect("accept");
+    let alice = Peer::of(SEED_V1, 1);
+    let bob = Peer::of(SEED_V2, 2);
+    let published = bob.publish(with_one_time_prekey);
+    let bob_held_ids = published.private.one_time_prekey_ids();
     Pair {
-        alice,
-        bob,
+        alice: alice.initiate_to(&bob, &published).expect("initiate"),
+        bob: bob.accept_from(&alice, &published.private).expect("accept"),
         bob_held_ids,
     }
 }

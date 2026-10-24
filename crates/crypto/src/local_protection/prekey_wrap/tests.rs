@@ -7,16 +7,13 @@ use std::sync::Arc;
 use libsignal_protocol::{KeyPair, kem};
 
 use super::*;
-use crate::account::AccountId;
 use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::identity::IdentityPrivateKey;
 use crate::prekey_batch::generate_one_time_prekeys;
-use crate::prekeys::{
-    MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID, PublicBundle, generate_prekeys_with_registration_id,
-};
+use crate::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID};
 use crate::random::AbortingRng;
 use crate::seed::Seed;
-use crate::session::Session;
+use crate::test_directory::{DevicePeer, Offer, SEED_V1, SEED_V2, offer_holding};
 
 /// A named edit: the plaintext offset and what to do to the byte there.
 type Edit = (&'static str, usize, fn(u8) -> u8);
@@ -48,16 +45,15 @@ fn clock() -> Arc<FixedClock> {
 }
 
 /// Real prekeys for device 2 holding `one_time` one-time prekeys (at least
-/// one: the generator makes one).
-fn prekeys_holding(one_time: usize) -> (PublicBundle, PrivatePrekeys) {
-    let (public, mut private) =
-        generate_prekeys_with_registration_id(&identity(), device(), registration_id(), &*clock())
-            .expect("prekeys");
-    let held = private.one_time_prekey_ids();
-    let (_, more) =
-        generate_one_time_prekeys(one_time - 1, &|id| held.contains(&id)).expect("batch");
-    private.add_one_time_prekeys(more);
-    (public, private)
+/// one: the first is the one the offer carries).
+fn prekeys_holding(one_time: usize) -> (Offer, PrivatePrekeys) {
+    offer_holding(
+        &identity(),
+        device(),
+        registration_id(),
+        &*clock(),
+        one_time - 1,
+    )
 }
 
 fn plaintext_of(prekeys: &PrivatePrekeys) -> Vec<u8> {
@@ -115,33 +111,18 @@ fn sealed_prekeys_open_with_their_root_key_to_the_same_prekeys() {
 #[test]
 fn prekeys_read_back_from_the_store_accept_a_real_session() {
     let root_key = RootKey::generate(None);
-    let (public, prekeys) = prekeys_holding(2);
+    let (offer, prekeys) = prekeys_holding(2);
     let opened = open_it(&root_key, &seal_it(&root_key, &prekeys)).expect("open");
-    let alice = Seed::from_provisioning(
-        b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98",
-    )
-    .expect("seed")
-    .identity()
-    .expect("identity");
-    let account_of =
-        |identity: &IdentityPrivateKey| AccountId::of(&identity.public_key().expect("public key"));
-    let mut initiator = Session::initiate_with_registration_id(
-        &alice,
-        DeviceId::new(1).expect("valid"),
+    let initiator_peer = DevicePeer::of(SEED_V2, 1);
+    let acceptor_peer = DevicePeer::of(SEED_V1, 2);
+    let mut initiator = initiator_peer.initiate_to(
         RegistrationId::generate(),
-        &account_of(&identity()),
-        &public,
+        &acceptor_peer,
+        &offer.public,
+        Some(&offer.one_time),
         clock(),
-    )
-    .expect("initiate");
-    let mut acceptor = Session::accept(
-        &identity(),
-        &opened,
-        &account_of(&alice),
-        DeviceId::new(1).expect("valid"),
-        clock(),
-    )
-    .expect("accept");
+    );
+    let mut acceptor = acceptor_peer.accept_from(&initiator_peer, &opened, clock());
     let first = initiator.encrypt(b"after a restart").expect("encrypt");
     assert_eq!(
         &*acceptor.decrypt(&first).expect("decrypt"),

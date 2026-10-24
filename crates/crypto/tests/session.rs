@@ -9,66 +9,35 @@
 
 mod support;
 
-use pigeon_crypto::account::AccountId;
-use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::error::CryptoError;
-use pigeon_crypto::identity::IdentityPrivateKey;
+use pigeon_crypto::error::{CryptoError, DirectoryError};
 use pigeon_crypto::prekeys::{PublicBundle, generate_prekeys_with_registration_id};
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
 };
-use support::{SEED_V1, SEED_V2, SEED_V3, clock, identity_of};
+use pigeon_proto::directory::DeviceBundle;
+use support::{Peer, SEED_V1, SEED_V2, SEED_V3, clock};
 
 /// Framing tags of `framing.rs`: a ratchet message and a session-starting message.
 const TAG_RATCHET_MESSAGE: u8 = 2;
 const TAG_SESSION_STARTING_MESSAGE: u8 = 3;
 
-fn device(id: u8) -> DeviceId {
-    DeviceId::new(id).expect("valid device id")
-}
-
-fn account_of(identity: &IdentityPrivateKey) -> AccountId {
-    AccountId::of(&identity.public_key().expect("public key"))
-}
-
 /// Alice (device 1, vector 1 seed) and Bob (device 2, vector 2 seed) with Bob's
-/// bundle already carried to Alice as bytes.
+/// signed device bundle already carried to Alice as bytes and verified for his
+/// device in his `DeviceList`.
 struct Pair {
     alice: Session,
     bob: Session,
 }
 
 fn pair() -> Pair {
-    let alice_identity = identity_of(SEED_V1);
-    let bob_identity = identity_of(SEED_V2);
-    let (bundle, private) = generate_prekeys_with_registration_id(
-        &bob_identity,
-        device(2),
-        RegistrationId::generate(),
-        clock().as_ref(),
-    )
-    .expect("bundle");
-    let received = PublicBundle::from_bytes(&bundle.to_bytes().expect("bytes")).expect("parses");
-
-    let alice = Session::initiate_with_registration_id(
-        &alice_identity,
-        device(1),
-        RegistrationId::generate(),
-        &account_of(&bob_identity),
-        &received,
-        clock(),
-    )
-    .expect("initiate");
-    let bob = Session::accept(
-        &bob_identity,
-        &private,
-        &account_of(&alice_identity),
-        device(1),
-        clock(),
-    )
-    .expect("accept");
-    Pair { alice, bob }
+    let alice = Peer::of(SEED_V1, 1);
+    let bob = Peer::of(SEED_V2, 2);
+    let published = bob.publish(true);
+    Pair {
+        alice: alice.initiate_to(&bob, &published).expect("initiate"),
+        bob: bob.accept_from(&alice, &published.private).expect("accept"),
+    }
 }
 
 #[test]
@@ -271,113 +240,102 @@ fn the_largest_plaintext_fits_the_largest_blob_after_a_normal_ratchet_message() 
     );
 }
 
-#[test]
-fn initiate_refuses_a_bundle_with_a_forged_kyber_signature() {
-    let alice_identity = identity_of(SEED_V1);
-    let bob_account = account_of(&identity_of(SEED_V2));
+/// The bundle of `peer` with its published bytes edited by `edit`, signed by the
+/// device key of `peer` as a device that signs whatever it is given would.
+/// The edit happens inside the libsignal layout of `PublicBundle::to_bytes`.
+fn edited_and_signed(peer: &Peer, edit: impl FnOnce(&mut Vec<u8>)) -> DeviceBundle {
     let (bundle, _) = generate_prekeys_with_registration_id(
-        &identity_of(SEED_V2),
-        device(2),
+        &peer.identity,
+        peer.device_id,
         RegistrationId::generate(),
         clock().as_ref(),
     )
     .expect("bundle");
     let mut bytes = bundle.to_bytes().expect("bytes");
-    // Layout: ... kyber_prekey_signature(64) | identity_key(33) at the end.
-    let signature_start = bytes.len() - 33 - 64;
-    bytes[signature_start] ^= 0x01;
-    let forged = PublicBundle::from_bytes(&bytes).expect("still parses");
+    edit(&mut bytes);
+    let edited = PublicBundle::from_bytes(&bytes).expect("still parses");
+    peer.sign(&edited)
+}
+
+// The three tests below move the refusal to the only way into a session now: a
+// `VerifiedDeviceBundle`. A bundle with a bad prekey signature or another
+// account is refused by `VerifiedDeviceBundle::verify` and never reaches a
+// constructor, so the device-bound form has no `CryptoError` to return for it.
+
+#[test]
+fn initiate_refuses_a_bundle_with_a_forged_kyber_signature() {
+    let bob = Peer::of(SEED_V2, 2);
+    let forged = edited_and_signed(&bob, |bytes| {
+        // Layout: ... kyber_prekey_signature(64) | identity_key(33) at the end.
+        let signature_start = bytes.len() - 33 - 64;
+        bytes[signature_start] ^= 0x01;
+    });
 
     assert_eq!(
-        Session::initiate_with_registration_id(
-            &alice_identity,
-            device(1),
-            RegistrationId::generate(),
-            &bob_account,
-            &forged,
-            clock()
-        )
-        .err(),
-        Some(CryptoError::InvalidBundle)
+        bob.verify(&forged).err(),
+        Some(DirectoryError::InvalidSignature)
     );
+    // The control: the same helper without the edit verifies, so the refusal
+    // comes from the flipped byte and not from the helper.
+    bob.verify(&edited_and_signed(&bob, |_| {}))
+        .expect("an unedited bundle verifies");
 }
 
 #[test]
 fn initiate_refuses_a_bundle_with_a_forged_signed_prekey_signature() {
-    let alice_identity = identity_of(SEED_V1);
-    let bob_account = account_of(&identity_of(SEED_V2));
-    let (bundle, _) = generate_prekeys_with_registration_id(
-        &identity_of(SEED_V2),
-        device(2),
-        RegistrationId::generate(),
-        clock().as_ref(),
-    )
-    .expect("bundle");
-    let mut bytes = bundle.to_bytes().expect("bytes");
-    // version(1) reg(4) dev(1) presence(1) otk id(4) otk(33) signed id(4) signed(33) | signature
-    let signature_start = 1 + 4 + 1 + 1 + 4 + 33 + 4 + 33;
-    bytes[signature_start] ^= 0x01;
-    let forged = PublicBundle::from_bytes(&bytes).expect("still parses");
+    let bob = Peer::of(SEED_V2, 2);
+    let forged = edited_and_signed(&bob, |bytes| {
+        // version(1) reg(4) dev(1) presence(1) otk id(4) otk(33) signed id(4) signed(33) | signature
+        let signature_start = 1 + 4 + 1 + 1 + 4 + 33 + 4 + 33;
+        bytes[signature_start] ^= 0x01;
+    });
 
     assert_eq!(
-        Session::initiate_with_registration_id(
-            &alice_identity,
-            device(1),
-            RegistrationId::generate(),
-            &bob_account,
-            &forged,
-            clock()
-        )
-        .err(),
-        Some(CryptoError::InvalidBundle)
+        bob.verify(&forged).err(),
+        Some(DirectoryError::InvalidSignature)
     );
+    // The control: the same helper without the edit verifies, so the refusal
+    // comes from the flipped byte and not from the helper.
+    bob.verify(&edited_and_signed(&bob, |_| {}))
+        .expect("an unedited bundle verifies");
 }
 
 #[test]
 fn initiate_refuses_a_bundle_whose_identity_key_was_swapped() {
-    let alice_identity = identity_of(SEED_V1);
-    let (bundle, _) = generate_prekeys_with_registration_id(
-        &identity_of(SEED_V2),
-        device(2),
-        RegistrationId::generate(),
-        clock().as_ref(),
-    )
-    .expect("bundle");
-    let mut bytes = bundle.to_bytes().expect("bytes");
-    let mallory = identity_of(SEED_V3)
+    let bob = Peer::of(SEED_V2, 2);
+    let mallory = Peer::of(SEED_V3, 2);
+    // Bob's bundle with Mallory's identity key swapped in; Mallory's device key
+    // signs the result.
+    let mallory_key = mallory
+        .identity
         .public_key()
         .expect("public key")
         .serialize();
-    let identity_start = bytes.len() - 33;
-    bytes[identity_start..].copy_from_slice(&mallory);
-    let swapped = PublicBundle::from_bytes(&bytes).expect("a valid key, wrong signer");
+    let swapped = {
+        let (bundle, _) = generate_prekeys_with_registration_id(
+            &bob.identity,
+            bob.device_id,
+            RegistrationId::generate(),
+            clock().as_ref(),
+        )
+        .expect("bundle");
+        let mut bytes = bundle.to_bytes().expect("bytes");
+        let identity_start = bytes.len() - 33;
+        bytes[identity_start..].copy_from_slice(&mallory_key);
+        let parsed = PublicBundle::from_bytes(&bytes).expect("a valid key, wrong signer");
+        mallory.sign(&parsed)
+    };
 
     // Alice means to talk to the account of the swapped-in key: the bundle names
-    // it, but Bob's signatures do not verify under it.
+    // it, but Bob's prekey signatures do not verify under it.
     assert_eq!(
-        Session::initiate_with_registration_id(
-            &alice_identity,
-            device(1),
-            RegistrationId::generate(),
-            &account_of(&identity_of(SEED_V3)),
-            &swapped,
-            clock()
-        )
-        .err(),
-        Some(CryptoError::InvalidBundle)
+        mallory.verify(&swapped).err(),
+        Some(DirectoryError::InvalidSignature)
     );
     // Alice means to talk to Bob: the swapped bundle is not Bob's.
     assert_eq!(
-        Session::initiate_with_registration_id(
-            &alice_identity,
-            device(1),
-            RegistrationId::generate(),
-            &account_of(&identity_of(SEED_V2)),
-            &swapped,
-            clock()
-        )
-        .err(),
-        Some(CryptoError::UntrustedIdentity)
+        bob.verify(&swapped).err(),
+        Some(DirectoryError::WrongAccount)
     );
 }
 
@@ -386,119 +344,70 @@ fn initiate_refuses_a_bundle_whose_identity_key_was_swapped() {
 /// means to reach can refuse it.
 #[test]
 fn initiate_refuses_mallorys_honest_bundle_when_alice_means_to_reach_bob() {
-    let alice_identity = identity_of(SEED_V1);
-    let bob_account = account_of(&identity_of(SEED_V2));
-    let mallory_identity = identity_of(SEED_V3);
-    let (mallorys_bundle, _) = generate_prekeys_with_registration_id(
-        &mallory_identity,
-        device(2),
-        RegistrationId::generate(),
-        clock().as_ref(),
-    )
-    .expect("bundle");
-    // Carried over the wire like any bundle, to show that nothing in it is malformed.
-    let received =
-        PublicBundle::from_bytes(&mallorys_bundle.to_bytes().expect("bytes")).expect("parses");
+    let alice = Peer::of(SEED_V1, 1);
+    let bob = Peer::of(SEED_V2, 2);
+    let mallory = Peer::of(SEED_V3, 2);
+    let (public, _) = mallory.static_prekeys();
+    let wire = mallory.sign(&public);
+    let mallorys = mallory.publish(true);
 
+    // Alice verifies against the account she means to reach: refused, though
+    // nothing in the bundle is malformed.
+    assert_eq!(bob.verify(&wire).err(), Some(DirectoryError::WrongAccount));
+    // A bundle that was verified for Mallory's device cannot start a session
+    // with Bob's device either.
     assert_eq!(
-        Session::initiate_with_registration_id(
-            &alice_identity,
-            device(1),
+        Session::initiate_to_device_with_registration_id(
+            &alice.identity,
+            alice.device_id,
             RegistrationId::generate(),
-            &bob_account,
-            &received,
+            &bob.contact,
+            &mallorys.bundle,
+            mallorys.one_time.as_ref(),
             clock()
         )
         .err(),
-        Some(CryptoError::UntrustedIdentity)
+        Some(CryptoError::InvalidBundle)
     );
     // The control: the very same bundle is accepted when Alice means to reach Mallory.
-    Session::initiate_with_registration_id(
-        &alice_identity,
-        device(1),
-        RegistrationId::generate(),
-        &account_of(&mallory_identity),
-        &received,
-        clock(),
-    )
-    .expect("the bundle is honest, so only the binding made the difference");
+    alice
+        .initiate_to(&mallory, &mallorys)
+        .expect("the bundle is honest, so only the binding made the difference");
 }
 
 #[test]
 fn a_session_starting_message_from_another_identity_than_expected_is_refused() {
-    let alice_identity = identity_of(SEED_V1);
-    let bob_identity = identity_of(SEED_V2);
-    let mallory_identity = identity_of(SEED_V3);
-    let (bundle, private) = generate_prekeys_with_registration_id(
-        &bob_identity,
-        device(2),
-        RegistrationId::generate(),
-        clock().as_ref(),
-    )
-    .expect("bundle");
+    let alice = Peer::of(SEED_V1, 1);
+    let bob = Peer::of(SEED_V2, 2);
+    let mallory = Peer::of(SEED_V3, 1);
+    let published = bob.publish(true);
 
     // Mallory starts a session with Bob's bundle...
-    let mut mallory = Session::initiate_with_registration_id(
-        &mallory_identity,
-        device(1),
-        RegistrationId::generate(),
-        &account_of(&bob_identity),
-        &bundle,
-        clock(),
-    )
-    .expect("initiate");
-    let forged = mallory.encrypt(b"I am alice").expect("encrypts");
+    let mut mallory_session = mallory.initiate_to(&bob, &published).expect("initiate");
+    let forged = mallory_session.encrypt(b"I am alice").expect("encrypts");
     // ...but Bob's envelope says the sender is Alice.
-    let mut bob = Session::accept(
-        &bob_identity,
-        &private,
-        &account_of(&alice_identity),
-        device(1),
-        clock(),
-    )
-    .expect("accept");
+    let mut bob_session = bob.accept_from(&alice, &published.private).expect("accept");
 
     assert_eq!(
-        bob.decrypt(&forged).err(),
+        bob_session.decrypt(&forged).err(),
         Some(CryptoError::UntrustedIdentity)
     );
 }
 
 #[test]
 fn a_one_time_prekey_starts_only_one_session() {
-    let alice_identity = identity_of(SEED_V1);
-    let bob_identity = identity_of(SEED_V2);
-    let (bundle, private) = generate_prekeys_with_registration_id(
-        &bob_identity,
-        device(2),
-        RegistrationId::generate(),
-        clock().as_ref(),
-    )
-    .expect("bundle");
-    let mut alice = Session::initiate_with_registration_id(
-        &alice_identity,
-        device(1),
-        RegistrationId::generate(),
-        &account_of(&bob_identity),
-        &bundle,
-        clock(),
-    )
-    .expect("ok");
-    let mut bob = Session::accept(
-        &bob_identity,
-        &private,
-        &account_of(&alice_identity),
-        device(1),
-        clock(),
-    )
-    .expect("accept");
+    let alice = Peer::of(SEED_V1, 1);
+    let bob = Peer::of(SEED_V2, 2);
+    let published = bob.publish(true);
+    let mut alice_session = alice.initiate_to(&bob, &published).expect("ok");
+    let mut bob_session = bob.accept_from(&alice, &published.private).expect("accept");
 
-    let first = alice.encrypt(b"first").expect("encrypts");
-    bob.decrypt(&first).expect("first delivery");
+    let first = alice_session.encrypt(b"first").expect("encrypts");
+    bob_session.decrypt(&first).expect("first delivery");
     // The same session-starting bytes again: the one-time prekey is gone and the
     // message is a replay.
     assert_eq!(
-        bob.decrypt(&first).err(),
+        bob_session.decrypt(&first).err(),
         Some(CryptoError::DuplicateMessage)
     );
 }

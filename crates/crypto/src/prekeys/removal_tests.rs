@@ -7,11 +7,12 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::account::AccountId;
 use crate::clock::tests::{FixedClock, clock_at_millis};
-use crate::prekey_batch::generate_one_time_prekeys;
 use crate::seed::Seed;
-use crate::session::{Session, first_message_one_time_prekey_id};
+use crate::session::first_message_one_time_prekey_id;
+use crate::test_directory::{
+    DevicePeer, Offer, SEED_V1 as ALICE_SEED, SEED_V2 as BOB_SEED, offer_holding,
+};
 
 const REGISTRATION_ID: u32 = 4242;
 
@@ -23,11 +24,7 @@ fn identity_from(seed: &[u8; 64]) -> IdentityPrivateKey {
 }
 
 fn bob() -> IdentityPrivateKey {
-    identity_from(b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98")
-}
-
-fn alice() -> IdentityPrivateKey {
-    identity_from(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01")
+    identity_from(BOB_SEED)
 }
 
 fn device(id: u8) -> DeviceId {
@@ -38,24 +35,16 @@ fn clock() -> Arc<FixedClock> {
     Arc::new(clock_at_millis(1_700_000_000_000))
 }
 
-fn account_of(identity: &IdentityPrivateKey) -> AccountId {
-    AccountId::of(&identity.public_key().expect("public"))
-}
-
-/// Bob's published bundle (it carries one one-time prekey) and his private
+/// Bob's offer (his static bundle and one one-time prekey) and his private
 /// prekeys holding that one plus `extra` more.
-fn bob_holding(extra: usize) -> (PublicBundle, PrivatePrekeys) {
-    let (public, mut private) = generate_prekeys_with_registration_id(
+fn bob_holding(extra: usize) -> (Offer, PrivatePrekeys) {
+    offer_holding(
         &bob(),
         device(2),
         RegistrationId::new(REGISTRATION_ID).expect("valid"),
         &*clock(),
+        extra,
     )
-    .expect("prekeys");
-    let held = private.one_time_prekey_ids();
-    let (_, more) = generate_one_time_prekeys(extra, &|id| held.contains(&id)).expect("batch");
-    private.add_one_time_prekeys(more);
-    (public, private)
 }
 
 /// The set through the canonical plaintext encoding that `seal` seals and
@@ -120,17 +109,16 @@ fn a_removal_survives_the_encoding_and_the_plaintext_shrinks() {
 /// it is refused.
 #[test]
 fn a_spent_prekey_that_was_removed_no_longer_opens_the_first_message() {
-    let (bundle, mut held) = bob_holding(3);
-    let alice_identity = alice();
-    let mut alice_session = Session::initiate_with_registration_id(
-        &alice_identity,
-        device(1),
+    let (offer, mut held) = bob_holding(3);
+    let alice_peer = DevicePeer::of(ALICE_SEED, 1);
+    let bob_peer = DevicePeer::of(BOB_SEED, 2);
+    let mut alice_session = alice_peer.initiate_to(
         RegistrationId::generate(),
-        &account_of(&bob()),
-        &bundle,
+        &bob_peer,
+        &offer.public,
+        Some(&offer.one_time),
         clock(),
-    )
-    .expect("initiate");
+    );
     let first = alice_session.encrypt(b"hello bob").expect("encrypt");
 
     let spent = first_message_one_time_prekey_id(&first)
@@ -138,16 +126,7 @@ fn a_spent_prekey_that_was_removed_no_longer_opens_the_first_message() {
         .expect("it names a one-time prekey");
     assert!(held.one_time_prekey_ids().contains(&spent));
 
-    let accept = |prekeys: &PrivatePrekeys| {
-        Session::accept(
-            &bob(),
-            prekeys,
-            &account_of(&alice_identity),
-            device(1),
-            clock(),
-        )
-        .expect("accept")
-    };
+    let accept = |prekeys: &PrivatePrekeys| bob_peer.accept_from(&alice_peer, prekeys, clock());
     // Control: the set as it was opens the message.
     let mut control = accept(&through_the_sealed_encoding(&held));
     assert_eq!(

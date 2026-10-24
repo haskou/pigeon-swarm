@@ -11,19 +11,16 @@ mod support;
 
 use std::time::Duration;
 
-use pigeon_crypto::account::AccountId;
-use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::local_protection::{
     MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
 };
 use pigeon_crypto::password::Password;
 use pigeon_crypto::prekey_batch::generate_one_time_prekeys;
-use pigeon_crypto::prekeys::{PrivatePrekeys, generate_prekeys_with_registration_id};
-use pigeon_crypto::registration_id::RegistrationId;
-use pigeon_crypto::session::{Session, first_message_one_time_prekey_id};
+use pigeon_crypto::prekeys::PrivatePrekeys;
+use pigeon_crypto::session::first_message_one_time_prekey_id;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
-use support::{SEED_V1, SEED_V2, clock, identity_of};
+use support::{Peer, SEED_V1, SEED_V2};
 
 struct NoReading;
 
@@ -56,55 +53,36 @@ fn root_key() -> RootKey {
         .0
 }
 
-fn device(id: u8) -> DeviceId {
-    DeviceId::new(id).expect("valid device id")
-}
-
 #[test]
 fn a_removed_spent_prekey_stays_removed_in_the_resealed_record_and_cannot_open_a_replay() {
     let root_key = root_key();
-    let alice_identity = identity_of(SEED_V1);
-    let bob_identity = identity_of(SEED_V2);
-    let alice_account = AccountId::of(&alice_identity.public_key().unwrap());
-    let bob_account = AccountId::of(&bob_identity.public_key().unwrap());
-    let registration_id = RegistrationId::generate();
+    let alice = Peer::of(SEED_V1, 1);
+    let bob = Peer::of(SEED_V2, 2);
 
     // Bob publishes a bundle with one one-time prekey and holds three more.
-    let (bundle, mut held) = generate_prekeys_with_registration_id(
-        &bob_identity,
-        device(2),
-        registration_id,
-        clock().as_ref(),
-    )
-    .unwrap();
-    let published = held.one_time_prekey_ids();
-    let (_, more) = generate_one_time_prekeys(3, &|id| published.contains(&id)).unwrap();
-    held.add_one_time_prekeys(more);
-    let sealed = held.seal(&root_key).unwrap();
+    let mut published = bob.publish(true);
+    let registration_id = published.registration_id;
+    let held_ids = published.private.one_time_prekey_ids();
+    let (_, more) = generate_one_time_prekeys(3, &|id| held_ids.contains(&id)).unwrap();
+    published.private.add_one_time_prekeys(more);
+    let sealed = published.private.seal(&root_key).unwrap();
 
-    let mut alice = Session::initiate_with_registration_id(
-        &alice_identity,
-        device(1),
-        RegistrationId::generate(),
-        &bob_account,
-        &bundle,
-        clock(),
-    )
-    .unwrap();
-    let first = alice.encrypt(b"hello bob").unwrap();
+    let mut alice_session = alice.initiate_to(&bob, &published).unwrap();
+    let first = alice_session.encrypt(b"hello bob").unwrap();
 
     // 1. Read the id, 2. open, 3. remove and reseal, 4. hand out the plaintext.
     let spent = first_message_one_time_prekey_id(&first).unwrap().unwrap();
     let open = |sealed: &[u8]| {
-        PrivatePrekeys::open(&root_key, sealed, registration_id, device(2)).unwrap()
+        PrivatePrekeys::open(&root_key, sealed, registration_id, bob.device_id).unwrap()
     };
-    let accept = |prekeys: &PrivatePrekeys| {
-        Session::accept(&bob_identity, prekeys, &alice_account, device(1), clock()).unwrap()
-    };
+    let accept = |prekeys: &PrivatePrekeys| bob.accept_from(&alice, prekeys).unwrap();
     let mut on_disk = open(&sealed);
     assert!(on_disk.one_time_prekey_ids().contains(&spent));
-    let mut bob = accept(&open(&sealed));
-    assert_eq!(bob.decrypt(&first).unwrap().as_slice(), b"hello bob");
+    let mut bob_session = accept(&open(&sealed));
+    assert_eq!(
+        bob_session.decrypt(&first).unwrap().as_slice(),
+        b"hello bob"
+    );
 
     assert!(on_disk.remove_one_time_prekey(spent));
     let resealed = on_disk.seal(&root_key).unwrap();

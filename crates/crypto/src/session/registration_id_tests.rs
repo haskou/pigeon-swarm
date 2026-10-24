@@ -16,6 +16,7 @@ use crate::prekeys::{
     generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
 };
 use crate::seed::Seed;
+use crate::test_directory::DevicePeer;
 
 struct Account {
     identity: IdentityPrivateKey,
@@ -94,27 +95,28 @@ fn the_signed_device_bundle_carries_the_same_registration_id() {
 
 #[test]
 fn every_session_a_device_starts_announces_its_registration_id() {
-    let alice = account(b"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk");
-    let bob = account(b"llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll");
-    let carol = account(b"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm");
+    let alice = DevicePeer::of(
+        b"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+        1,
+    );
+    let bob = DevicePeer::of(
+        b"llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+        1,
+    );
+    let carol = DevicePeer::of(
+        b"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+        1,
+    );
     let alice_registration_id = registration_id(1234);
     for peer in [&bob, &carol] {
         let (public, _) = generate_static_prekeys_with_registration_id(
-            &peer.identity,
+            &peer.account.identity,
             device(1),
             RegistrationId::generate(),
             clock().as_ref(),
         )
         .expect("prekeys");
-        let mut session = Session::initiate_with_registration_id(
-            &alice.identity,
-            device(1),
-            alice_registration_id,
-            &AccountId::of(public.identity_key()),
-            &public,
-            clock(),
-        )
-        .expect("initiate");
+        let mut session = alice.initiate_to(alice_registration_id, peer, &public, None, clock());
         assert_eq!(announced_registration_id(&mut session), 1234);
     }
 }

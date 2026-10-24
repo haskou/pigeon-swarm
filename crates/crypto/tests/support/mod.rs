@@ -7,9 +7,23 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use pigeon_crypto::account::AccountId;
 use pigeon_crypto::clock::Clock;
+use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device_auth::DeviceAuthKey;
+use pigeon_crypto::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
+use pigeon_crypto::error::{CryptoError, DirectoryError};
 use pigeon_crypto::identity::IdentityPrivateKey;
+use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
+use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
+use pigeon_crypto::prekey_batch::generate_one_time_prekeys;
+use pigeon_crypto::prekeys::{
+    PrivatePrekeys, PublicBundle, generate_static_prekeys_with_registration_id,
+};
+use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
+use pigeon_crypto::session::Session;
+use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
 pub const SEED_V1: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -59,4 +73,149 @@ pub fn from_hex(text: &str) -> Vec<u8> {
             u8::from_str_radix(digits, 16).expect("hex digit")
         })
         .collect()
+}
+
+/// Bundle version the fixture signs (the node's floor is not under test here).
+const BUNDLE_VERSION: u64 = 1;
+
+/// One device of an account, as the device-bound session constructors need it
+/// (decision S2, ADR 0011 section 2.6): the identity of a canonical test seed,
+/// a random device authentication key, and the `RemoteDevice` a contact gets
+/// by verifying the `DeviceList` that account signed. Real keys, real
+/// signatures, no doubles.
+pub struct Peer {
+    pub identity: IdentityPrivateKey,
+    pub device_key: DeviceAuthKey,
+    pub device_id: DeviceId,
+    /// The account keys a contact reads from the verified `IdentityDoc`.
+    pub keys: AccountKeys,
+    /// This device as a contact sees it: the active holder of `device_id`.
+    pub contact: RemoteDevice,
+}
+
+/// What a peer's device publishes and keeps.
+pub struct Published {
+    /// The static bundle as the sender holds it after verifying it for the
+    /// device (it went through its wire encoding first).
+    pub bundle: VerifiedDeviceBundle,
+    /// The one-time prekey the node hands out, if the device published one.
+    pub one_time: Option<OneTimePrekey>,
+    /// The private halves, as the device keeps them.
+    pub private: PrivatePrekeys,
+    /// The registration id the device announced in the bundle.
+    pub registration_id: RegistrationId,
+}
+
+impl Peer {
+    /// The account of `seed` with one device, `device_id`, whose key is
+    /// freshly generated and listed in a signed `DeviceList` (version 1).
+    pub fn of(seed: &[u8; 64], device_id: u8) -> Self {
+        let seed = Seed::from_provisioning(seed).expect("canonical test seed");
+        let identity = seed.identity().expect("identity");
+        let identity_pq = seed.identity_pq().expect("pq identity");
+        let device_key = DeviceAuthKey::generate().expect("random");
+        let device_id = DeviceId::new(device_id).expect("valid device id");
+        let mut devices = DeviceSet::new();
+        devices
+            .add(device_id, device_key.public_key().expect("public key"))
+            .expect("free id");
+        let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
+        let list = signer.device_list(1, &devices).expect("signed list");
+        let keys = signer.keys().clone();
+        let contact = VerifiedDeviceList::verify(&list, &keys, None)
+            .expect("verifies")
+            .active_device(device_id)
+            .expect("active");
+        Self {
+            identity,
+            device_key,
+            device_id,
+            keys,
+            contact,
+        }
+    }
+
+    /// The account id of the identity key.
+    pub fn account_id(&self) -> AccountId {
+        AccountId::of(&self.identity.public_key().expect("public key"))
+    }
+
+    /// Fresh static prekeys of this device (the signed and the Kyber prekey),
+    /// without a one-time prekey.
+    pub fn static_prekeys(&self) -> (PublicBundle, PrivatePrekeys) {
+        self.static_prekeys_with(RegistrationId::generate())
+    }
+
+    /// As [`Peer::static_prekeys`], with the device's registration id given.
+    pub fn static_prekeys_with(
+        &self,
+        registration_id: RegistrationId,
+    ) -> (PublicBundle, PrivatePrekeys) {
+        generate_static_prekeys_with_registration_id(
+            &self.identity,
+            self.device_id,
+            registration_id,
+            clock().as_ref(),
+        )
+        .expect("prekeys")
+    }
+
+    /// `public` as the wire bundle this device signs with its device key.
+    pub fn sign(&self, public: &PublicBundle) -> DeviceBundle {
+        sign_device_bundle(&self.device_key, BUNDLE_VERSION, public).expect("signed bundle")
+    }
+
+    /// What a sender does with a fetched bundle of this device: encode and
+    /// decode it, then verify it for this account and device.
+    pub fn verify(&self, wire: &DeviceBundle) -> Result<VerifiedDeviceBundle, DirectoryError> {
+        let carried = DeviceBundle::decode(&wire.encode().expect("encodes")).expect("decodes");
+        VerifiedDeviceBundle::verify(&carried, &self.keys, &self.contact)
+    }
+
+    /// Publishes a new bundle, with one one-time prekey or without.
+    pub fn publish(&self, with_one_time_prekey: bool) -> Published {
+        let registration_id = RegistrationId::generate();
+        let (public, mut private) = self.static_prekeys_with(registration_id);
+        let one_time = if with_one_time_prekey {
+            let (published, secrets) = generate_one_time_prekeys(1, &|_| false).expect("one-time");
+            private.add_one_time_prekeys(secrets);
+            published.first().copied()
+        } else {
+            None
+        };
+        let bundle = self.verify(&self.sign(&public)).expect("bundle verifies");
+        Published {
+            bundle,
+            one_time,
+            private,
+            registration_id,
+        }
+    }
+
+    /// This device starts a session with `responder` from its published bundle.
+    pub fn initiate_to(
+        &self,
+        responder: &Self,
+        published: &Published,
+    ) -> Result<Session, CryptoError> {
+        Session::initiate_to_device_with_registration_id(
+            &self.identity,
+            self.device_id,
+            RegistrationId::generate(),
+            &responder.contact,
+            &published.bundle,
+            published.one_time.as_ref(),
+            clock(),
+        )
+    }
+
+    /// This device prepares to receive the first message of `initiator`, with
+    /// the prekeys it holds.
+    pub fn accept_from(
+        &self,
+        initiator: &Self,
+        prekeys: &PrivatePrekeys,
+    ) -> Result<Session, CryptoError> {
+        Session::accept_from_device(&self.identity, prekeys, &initiator.contact, clock())
+    }
 }

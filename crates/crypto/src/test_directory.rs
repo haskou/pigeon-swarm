@@ -4,13 +4,23 @@
 //! accounts from test seeds, real device keys, real signed `DeviceList`s. No
 //! doubles.
 
+use std::sync::Arc;
+
+use pigeon_proto::directory::OneTimePrekey;
+
+use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::identity::IdentityPrivateKey;
 use crate::identity_pq::IdentityPqKey;
 use crate::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use crate::identity_records::{AccountKeys, RecordSigner};
+use crate::prekey_batch::generate_one_time_prekeys;
+use crate::prekeys::{PrivatePrekeys, PublicBundle, generate_static_prekeys_with_registration_id};
+use crate::registration_id::RegistrationId;
 use crate::seed::Seed;
+use crate::session::Session;
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
 pub(crate) const SEED_V1: &[u8; 64] =
@@ -72,4 +82,101 @@ pub(crate) fn set_of(keys: &[(u8, &DeviceAuthKey)]) -> DeviceSet {
         set.add(device(*id), public(key)).expect("added");
     }
     set
+}
+
+/// One device of a test account as a contact knows it: a test account, a
+/// random device authentication key and the `RemoteDevice` a contact gets
+/// from verifying the signed `DeviceList` that lists it. It builds the two
+/// device-bound ends of a session (decision S2, ADR 0011 section 2.6) from
+/// real keys and real signatures.
+pub(crate) struct DevicePeer {
+    pub(crate) account: TestAccount,
+    device_key: DeviceAuthKey,
+    keys: AccountKeys,
+    contact: RemoteDevice,
+}
+
+impl DevicePeer {
+    /// The account of `seed` with one device, `device_id`.
+    pub(crate) fn of(seed: &[u8; 64], device_id: u8) -> Self {
+        let account = TestAccount::of(seed);
+        let device_key = DeviceAuthKey::generate().expect("random");
+        let devices = set_of(&[(device_id, &device_key)]);
+        let keys = account.keys();
+        let contact = account.active_device(&devices, device_id);
+        Self {
+            account,
+            device_key,
+            keys,
+            contact,
+        }
+    }
+
+    /// The bundle `public` signed by this device and verified, as a sender
+    /// that fetched it holds it.
+    fn verified_bundle(&self, public: &PublicBundle) -> VerifiedDeviceBundle {
+        let wire = sign_device_bundle(&self.device_key, 1, public).expect("signed bundle");
+        VerifiedDeviceBundle::verify(&wire, &self.keys, &self.contact).expect("verifies")
+    }
+
+    /// This device starts a session with `responder`, whose static bundle is
+    /// `public` and whose node handed out `one_time_prekey`.
+    pub(crate) fn initiate_to(
+        &self,
+        registration_id: RegistrationId,
+        responder: &Self,
+        public: &PublicBundle,
+        one_time_prekey: Option<&OneTimePrekey>,
+        clock: Arc<dyn Clock>,
+    ) -> Session {
+        Session::initiate_to_device_with_registration_id(
+            &self.account.identity,
+            self.contact.device_id(),
+            registration_id,
+            &responder.contact,
+            &responder.verified_bundle(public),
+            one_time_prekey,
+            clock,
+        )
+        .expect("initiate")
+    }
+
+    /// This device prepares to receive the first message of `initiator`.
+    pub(crate) fn accept_from(
+        &self,
+        initiator: &Self,
+        prekeys: &PrivatePrekeys,
+        clock: Arc<dyn Clock>,
+    ) -> Session {
+        Session::accept_from_device(&self.account.identity, prekeys, &initiator.contact, clock)
+            .expect("accept")
+    }
+}
+
+/// What a device publishes for a sender: its static bundle and the one
+/// one-time prekey the node hands out with it.
+pub(crate) struct Offer {
+    pub(crate) public: PublicBundle,
+    pub(crate) one_time: OneTimePrekey,
+}
+
+/// The offer of a device and its private prekeys, which hold the offered
+/// one-time prekey and `extra` more.
+pub(crate) fn offer_holding(
+    identity: &IdentityPrivateKey,
+    device_id: DeviceId,
+    registration_id: RegistrationId,
+    clock: &dyn Clock,
+    extra: usize,
+) -> (Offer, PrivatePrekeys) {
+    let (public, mut private) =
+        generate_static_prekeys_with_registration_id(identity, device_id, registration_id, clock)
+            .expect("prekeys");
+    let (offered, secrets) = generate_one_time_prekeys(1, &|_| false).expect("offered prekey");
+    private.add_one_time_prekeys(secrets);
+    let held = private.one_time_prekey_ids();
+    let (_, more) = generate_one_time_prekeys(extra, &|id| held.contains(&id)).expect("batch");
+    private.add_one_time_prekeys(more);
+    let one_time = *offered.first().expect("one prekey");
+    (Offer { public, one_time }, private)
 }

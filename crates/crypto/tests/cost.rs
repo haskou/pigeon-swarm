@@ -16,12 +16,10 @@ mod support;
 use pigeon_crypto::registration_id::RegistrationId;
 use std::time::{Duration, Instant};
 
-use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::prekeys::generate_prekeys_with_registration_id;
 use pigeon_crypto::seed::Seed;
-use pigeon_crypto::session::Session;
-use support::{SEED_V1, SEED_V2, clock, identity_of};
+use support::{Peer, SEED_V1, SEED_V2, clock, identity_of};
 
 const RUNS: u32 = 20;
 
@@ -58,30 +56,17 @@ fn identity_derivation_and_session_costs_are_reported() {
         )
         .expect("bundle");
     });
-    let bob_account = AccountId::of(&bob.public_key().expect("public key"));
-    let (public, _) = generate_prekeys_with_registration_id(
-        &bob,
-        support_device(2),
-        RegistrationId::generate(),
-        clock().as_ref(),
-    )
-    .expect("b");
+    // The device-bound constructor: a verified bundle of Bob's active device.
+    let (alice, bob_peer) = (Peer::of(SEED_V1, 1), Peer::of(SEED_V2, 2));
+    let published = bob_peer.publish(true);
     let initiate = average(|| {
-        let _ = Session::initiate_with_registration_id(
-            &identity,
-            support_device(1),
-            RegistrationId::generate(),
-            &bob_account,
-            &public,
-            clock(),
-        )
-        .expect("session");
+        let _ = alice.initiate_to(&bob_peer, &published).expect("session");
     });
     println!("Seed::identity (HKDF)                         {derive:?}");
     println!("IdentityPrivateKey::public_key (scalar mult + canonical check) {public_key:?}");
     println!("IdentityPublicKey::from_serialized (canonical check)           {validate:?}");
     println!("generate_prekeys_with_registration_id (Kyber1024 + 2 signatures) {bundle:?}");
-    println!("Session::initiate_with_registration_id (PQXDH, initiator)     {initiate:?}");
+    println!("Session::initiate_to_device_with_registration_id (PQXDH)     {initiate:?}");
 }
 
 fn support_device(id: u8) -> pigeon_crypto::device::DeviceId {

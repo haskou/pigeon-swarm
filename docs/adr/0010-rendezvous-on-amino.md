@@ -4,7 +4,7 @@
 - Status: **Proposed.** The mechanism (2.1, 2.2) is forced by the S8 evidence and keeps the properties the spec
   already states. The sealed-record construction for private networks (2.3) is a custom construction (spec §9), and
   the security review of PS-018 found blockers R1 to R7 in it. The ADR moves to **Accepted** only when review card
-  PS-188 has resolved them (list in 2.3, "Required before Accepted") and decided or escalated O1 to O5 (2.4). Open
+  PS-188 has resolved them (list in 2.3, "Required before Accepted") and decided or escalated O1 to O7 (2.4). Open
   values are listed in 2.4 and are not invented here.
 - Date: 2026-10-23
 - Author: TD-PS018 (technical-director), from the S8 report of NE-PS008-r2 and the review TD-PS008 · Reviewer:
@@ -60,7 +60,8 @@ to 3 of spec §4.3.1 (peer cache, invitation addresses, mDNS) stay the primary p
 
 - **Name keys:** an Ed25519 key per slot, `HKDF(psk, "pigeon.rendezvous.v1/name/" + slot)`, K slots. The name
   `/ipns/<hash of the public key>` cannot be tied to a network without the PSK.
-- **Value:** the signed envelope `{peer_id, addresses, capabilities, issued_at, ttl}`, sealed with AES-256-GCM under
+- **Value:** the signed envelope `{peer_id, addresses, capabilities, issued_at, ttl}` (2.3.1 proposes one more field,
+  `client_addresses`, and defines `capabilities`), sealed with AES-256-GCM under
   a key from `HKDF(psk, "pigeon.rendezvous.v1.enc")`, AAD binding the name and the IPNS sequence number, inside a
   V2-signed IPNS record of at most 10 240 bytes. DHT servers see opaque bytes, not the member's IP.
 - **Readers** read K names. Only holders of the PSK can derive them.
@@ -87,10 +88,95 @@ order of the acceptance criterion of PS-188; the security-lead may renumber when
 | R1 | AEAD nonce: every member seals under the same shared key, so a random nonce needs a bound on the number of seals per key (and a rotation), or a construction that does not reuse a nonce across members |
 | R2 | Sequence-number freeze: any member can publish a slot with `seq = u64::MAX`, which locks it for everybody; names must rotate by epoch (see R3) so a locked slot expires |
 | R3 | Linkage: a fixed name per slot lets observers link a network's records over time; the names rotate by epoch |
-| R4 | Inner envelope checks: the signed envelope inside the sealed value is checked (fields, freshness, signature) before any of its content is used |
+| R4 | Inner envelope checks: the signed envelope inside the sealed value is checked (fields, freshness, signature) before any of its content is used. The field rules for `capabilities` and `client_addresses` are proposed in 2.3.1; PS-188 adds the rules for the other fields |
 | R5 | The slot encoding in the name derivation is fixed-width (the spike uses a 2-byte big-endian slot; the product width is decided by PS-188) |
 | R6 | The salt of the derivations: a defined, fixed-width salt where the spike uses none; the exact requirement is stated by PS-188 |
 | R7 | Names derived from an old PSK are retired when the key rotates |
+
+### 2.3.1 Envelope fields: `capabilities` and the client-facing address (proposed, needs decision)
+
+Added by PS-356 for ADR 0015 §2.8.3, §2.8.7 and O7. **Every value in this subsection is proposed, needs decision**
+(technical-director and security-lead, in review card PS-188). Nothing here is implemented; the spike's plaintext is
+opaque and has no envelope encoder. It applies to the sealed record of a private network only. The public network
+has no envelope (2.2): there the protocols a node serves are the list of Identify.
+
+**Does the format carry a version?** The ADR text names none. The spike's sealed blob (`spikes/s8/src/record.rs`,
+`BLOB_VERSION = 1`) is `version(1) || nonce(12) || ciphertext || tag(16)` with the version inside the AAD, but the
+inner envelope has no encoding or version of its own. Proposed: the **blob version byte is the only version**; it
+selects the whole format, inner envelope included, and stays in the AAD. This subsection is part of blob version 1.
+Nothing is published, so adding the two fields now breaks no reader. After the first release, **any new, removed or
+re-defined envelope field needs a new blob version**, and a reader refuses a version it does not know
+(`EnvelopeError::UnknownFormatVersion`); it never guesses. PS-188 confirms that the version byte is kept in the
+product format.
+
+**`capabilities`: what a node serves.**
+
+| Rule | Proposed value |
+|---|---|
+| Meaning | The libp2p protocol ids the node serves to the network's members and clients, as in Identify. A node with the call-signal service on lists `/pigeon/signal/0` (ADR 0015 §2.8.3). The list is a **hint to pick whom to dial**: Identify, after the gate, confirms or corrects it, and a correction wins |
+| Entries | At most **16** per record; each at most **64 bytes**; at least 2 bytes |
+| Alphabet | Starts with `/`; every byte is printable ASCII (0x21 to 0x7E). ASCII is a subset of UTF-8, so the field is valid UTF-8 by construction. libp2p allows any UTF-8 in a protocol id; this ADR is stricter on purpose, because one value must have one byte string (the record is signed, and Unicode has several encodings of the same text) |
+| Order | **Strictly ascending**, comparing the bytes lexicographically (shorter first when one is a prefix of the other). Strictly ascending is "sorted and without duplicates" in one rule: one set has exactly one list |
+| Empty list | **Allowed.** It means "serves nothing beyond membership". A record with no `capabilities` is not an error |
+| Unknown ids | **Accepted and ignored.** A new service must not make old nodes refuse the record. Unknown ids count against the 16 and 64 limits like any other |
+| Encoding | One byte for the count, then each entry as one byte of length and its bytes. No varints (a varint has non-minimal forms). The count and each length are checked against the caps **before** anything is allocated or copied |
+
+Space: at most `1 + 16 x (1 + 64)` = **1 041 bytes**, a tenth of the 10 240 bytes of the IPNS record (S8-5).
+
+**`client_addresses`: which address is client-facing (answer to ADR 0015 O7).** Options: (a) a flag on each entry of
+`addresses`; (b) a separate field. **Proposed: (b), a separate field `client_addresses`.** Reasons: `addresses` keeps
+its meaning and its encoding (members only, behind `pnet` and the membership gate, ADR 0003 §3.1), so a flag cannot
+be forgotten or misread by code that only wants member addresses; the client endpoint is its own listener with its
+own `(protocol, port)` in the port registry (ADR 0003 §3.2) and, as ADR 0003 §3.7 and ADR 0018 leave open, may
+show another identity than `peer_id`, so an entry has to carry its own `/p2p/<peer id>` component; and a separate list
+can be checked as a whole (disjoint from `addresses`, one canonical order) without a per-entry rule.
+
+| Rule | Proposed value |
+|---|---|
+| Meaning | The addresses a client, which is not a member and never holds the `pnet` key (ADR 0003 §3.1, §3.7), can dial: the client endpoint, QUIC for a native client, WebRTC-direct for a browser (with its `certhash`). Empty when the node does not run the client endpoint |
+| Entries | At most **8** per record; each at most **128 bytes**, as the binary multiaddr. The longest entry of the product profile below is **101 bytes**: IPv6 literal 17 + `udp` 4 + `webrtc-direct` 2 + exactly one `certhash` 37 (2 code, 1 length, 34 for a SHA-256 multihash) + `/p2p` 41 (2 code, 1 length, 38 for the identity multihash of an Ed25519 key). The QUIC-v1 form with IPv6 is 64 bytes. 128 is kept as a rounded pre-parse bound above 101 (a one-byte length could reach 255); anything that fits the bound but not the profile is refused by the shape rule. The pinning test uses the 101-byte case (accepted) and a 129-byte entry (refused) |
+| Shape (the product profile) | **Exactly one of two forms, nothing else:** `/ip4/<a>/udp/<port>/quic-v1/p2p/<id>` or `/ip6/<a>/udp/<port>/quic-v1/p2p/<id>`, and the same with `/webrtc-direct/certhash/<h>` between the port and `/p2p/` (exactly one `certhash`: ADR 0003 §3.7 persists one certificate; a rotation with two is not in v1). `<port>` is not 0. `<id>` is the identity multihash of an Ed25519 key (a SHA-256 multihash or another key type is refused). Only these protocol codes are known; any other component, a DNS name, `/p2p-circuit` (bulk data never goes through the circuit relay: spec §4.3, "The circuit relay only carries signalling. Never bulk data") and TCP are refused. ADR 0009 §2.2 only lists the client transports; the shape rule is this ADR's proposal |
+| Canonical bytes | Each entry must **decode and re-encode to the identical bytes**: minimal varints for protocol codes and lengths, the fixed component order above, big-endian port, the address bytes at their fixed width. The reader decodes with a strict parser, re-encodes, and compares with the received bytes; a difference is refused |
+| Address class | Refused in `client_addresses`: port 0, unspecified (`0.0.0.0`, `::`), loopback, multicast, IPv4 broadcast, link-local (`169.254.0.0/16`, `fe80::/10`; a multiaddr carries no zone) and IPv4-mapped IPv6 (`::ffff:a.b.c.d`; write the IPv4 form). These are never reachable by another machine, or they redirect the dial. **Private ranges (RFC 1918, ULA) stay allowed**, because a private network can be LAN-only; so no policy flag is needed. The same class rule for `addresses` is owned by PS-188 |
+| Disjoint | No entry of `client_addresses` may equal an entry of `addresses`. The comparison is on the **canonical form with the `/p2p` component stripped on both sides** (the reader strips it and canonicalises each `addresses` entry in memory for this comparison only; an `addresses` entry that does not parse cannot match, and its own rules are PS-188's). A TCP+`pnet` or gated-QUIC member address is useless to a client and a client that dialled it would only show its IP to the gate. The port registry (ADR 0003 §3.2) already forbids one `(protocol, port)` for two instances, so an equal endpoint is the same listener |
+| Order and encoding | As `capabilities`: strictly ascending bytewise on the canonical bytes, count as one byte, each entry as one byte of length, no varints in the list framing |
+| Empty list | **Allowed.** The node is a member but cannot be reached by a client |
+
+Space: at most `1 + 8 x (1 + 128)` = **1 033 bytes**. With `capabilities` that is 2 074 bytes; PS-188 fixes the cap of
+`addresses` and the total envelope size so that the sealed value stays within 10 240 bytes with the other fields.
+
+**What a reader acting for a client does with a record.** This applies once O6 is decided (card PS-359): a client
+cannot open the record itself, so the reader is whoever O6 names. It uses `client_addresses` and ignores `addresses`.
+A record with an empty `client_addresses` is **skipped for client use**: the reader never falls back to
+`addresses`, never guesses a port and never rewrites an address. A node that lists `/pigeon/signal/0` but has no
+`client_addresses` is not a signal node for clients (ADR 0015 §2.8.3, reachability). If no record has a client-facing address, the client's layer is
+empty and goes on with the other layers of spec §4.3.1 (peer cache, invitation addresses). This does not make the
+list of `capabilities` depend on `client_addresses`; the reader combines them.
+
+**Checks in R4 (proposed).** The reader runs them on the unsealed bytes, in this order, and uses no field until every
+one has passed. Each failure is a variant of one typed error, `EnvelopeError`, which carries no content of the record:
+
+| Order | Check | Error variant |
+|---|---|---|
+| 1 | The sealed value is at most 10 240 bytes and the blob version is known (before AEAD) | `SealedValueTooLarge`, `UnknownFormatVersion` |
+| 2 | The AEAD opens, with the name and sequence number in the AAD | `SealOpenFailed` |
+| 3 | The envelope is at most its total cap (PS-188), counts and lengths are within caps before any allocation, no byte is left over | `EnvelopeTooLarge`, `TooManyCapabilities`, `CapabilityTooLong`, `CapabilityTooShort`, `TooManyClientAddresses`, `ClientAddressTooLong`, `TrailingBytes` |
+| 4 | The signature of the node's key over the exact received bytes of the envelope verifies | `BadSignature` |
+| 5 | Alphabet and canonical form: capability bytes printable ASCII starting with `/`; both lists strictly ascending (equal neighbours are the duplicate case); each `client_addresses` entry parses, is not relayed (a `/p2p-circuit` component gives `ClientAddressRelayed`, checked **before** the shape check, so it never shows up as `ClientAddressNotCanonical`), has the product shape, re-encodes to identical bytes, is not in a refused address class, and is disjoint (canonical, `/p2p` stripped) from `addresses` | `CapabilityNotProtocolId`, `CapabilitiesNotSorted`, `CapabilitiesDuplicate`, `ClientAddressesNotSorted`, `ClientAddressesDuplicate`, `ClientAddressMalformed` (does not parse), `ClientAddressNotCanonical` (parses, but not the shape or not identical on re-encoding), `ClientAddressRelayed`, `ClientAddressNotRoutable`, `ClientAddressAlsoMember` |
+| 6 | Freshness: `issued_at` and `ttl` (rules of PS-188) | `Expired`, `IssuedInFuture` |
+
+**Canonical form: one encoding per value.** Because the record is signed, the signature is verified over the received
+bytes and never over a re-encoding; the checks of step 5 then guarantee that the received bytes are the only
+encoding of the decoded value: for `capabilities`, fixed-width counts and lengths, strict order, ASCII only; for
+`client_addresses`, the strict shape plus the decode-and-re-encode comparison per entry (a binary multiaddr alone
+has several encodings: non-minimal varints, identity or SHA-256 multihash in `/p2p`, extra or reordered `certhash`),
+and no trailing bytes. A
+reader never "fixes" a list by sorting or de-duplicating it: it refuses it. A writer builds the list from a set, so
+it is sorted and unique by construction. Each variant above has a negative test in PS-030 or PS-188 (mutate one byte
+class, expect that variant); a signed envelope whose list is out of order must be refused although its signature is
+valid. Two negative tests are required by name: an entry with a non-minimal varint (for example the `udp` code
+written with a redundant continuation byte) gives `ClientAddressNotCanonical`, and the same address listed twice in
+two byte forms never reaches the sort check as two entries.
 
 ### 2.4 Open points (neither the spec, the user nor a spike decided them)
 
@@ -101,6 +187,8 @@ order of the acceptance criterion of PS-188; the security-lead may renumber when
 | O3 | Mitigation of the **insider overwrite**: every member derives the same signing keys, so any member can overwrite a slot or bump its sequence number. K slots and a later membership certificate (spec §4.6) limit it; they do not remove it | security-lead review of 2.3 |
 | O4 | Probing policy and caps for public providers (2.2) | PS-030 |
 | O5 | The public publication test (S8b): `ADD_PROVIDER` on a random key read from a second process at 0, 5 and 30 minutes; a sealed IPNS record under a throwaway name; how many of about 20 servers reject a custom-key `PUT_VALUE`. About 100 small RPCs to 20 to 40 servers whose operators see the testing host's IP. **Needs the user's approval; not run.** | the user |
+| O6 | **A client cannot open the sealed record.** The record is sealed under a key from the PSK, and a client never holds the PSK (ADR 0003 §3.1, §3.7). ADR 0015 §2.8.3 says a client "reads the K slots it already reads"; a client does not read them. Candidates (not decided here): a gateway node that is a member reads the slots and returns only `client_addresses` and the capabilities the client asked for, over the client protocol; or the invitation and the peer cache carry the client addresses. The first shows a client the IPs of other members' client endpoints, so it **exposes the members' client endpoints to non-members**; the second needs no read. Until decided, 2.3.1 defines what the record says, not who reads it. Card PS-359 decides it | technical-director and security-lead, with ADR 0015's owner |
+| O7 | The values of 2.3.1 (16 x 64 for `capabilities`, 8 x 128 for `client_addresses`, the ASCII alphabet, the separate field instead of a flag, "no fallback to `addresses`", the blob version byte as the only version, the product shape, the refused address classes) | technical-director and security-lead (PS-188) |
 
 ### 2.5 Interface and settings for `crates/net`
 
@@ -169,6 +257,7 @@ Negative / accepted:
 ## 7. Compliance with the card
 
 - Criterion 1, item "rendezvous": sections 2.1 to 2.6.
+- PS-356: section 2.3.1 (the fields), the R4 row in 2.3 and O6 and O7 in 2.4.
 - Criterion 2: the §4.3.1 item 4 text, the §9 risk bullets, the decision-log row and the S8 row of spec §8.
 
 ## 8. Reproduce
@@ -187,3 +276,5 @@ objects are named `pigeon-ps008-*`): `spikes/s8/run.sh 'cargo build --release --
 |---|---|---|
 | 2026-10-23 | PS-018 | ADR written |
 | 2026-10-23 | PS-018 (rework) | Status Proposed as a whole; blockers R1 to R7 listed as required before Accepted (card PS-188); the bare label `pigeon.rendezvous.v1` has no role, the `/name/` label has no vector yet; the S8 facts are renumbered S8-1 to S8-7 so they do not clash with the blockers R1 to R7 |
+| 2026-10-24 | PS-356 | New 2.3.1: `capabilities` defined (sorted, de-duplicated, at most 16 entries of at most 64 bytes), the client-facing address as a separate field `client_addresses` (ADR 0015 O7), the R4 checks with typed errors, the canonical-form rules and the format-version answer; R4 row points to it; O6 (a client cannot open the sealed record) and O7 (the proposed values) added; all proposed, needs decision |
+| 2026-10-24 | PS-356 (rework) | 2.3.1: `client_addresses` entries are canonical (two product shapes, one `certhash`, Ed25519 identity `/p2p`, decode and re-encode to identical bytes, `ClientAddressNotCanonical`), address-class refusals (`ClientAddressNotRoutable`), `Disjoint` defined on the canonical form with `/p2p` stripped, the 128-byte cap justified against the 101-byte profile, the relay rule cited to spec §4.3, the reader-for-a-client wording tied to O6 (card PS-359); O6 notes that the gateway candidate exposes members' client endpoints to non-members |

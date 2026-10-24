@@ -6,7 +6,7 @@
 //! - [`seed::Seed`] to [`identity::IdentityPrivateKey`] (ADR 0001 section 2.3),
 //!   [`identity::IdentityPublicKey`] in canonical form and [`account::AccountId`]
 //!   (section 2.9);
-//! - [`prekeys::generate_prekeys`] makes the public bundle and the private
+//! - [`prekeys::generate_prekeys_with_registration_id`] makes the public bundle and the private
 //!   prekeys of a device, with an injected [`clock::Clock`];
 //! - [`session::Session`] runs PQXDH and the Double Ratchet between two devices;
 //! - [`device_auth::DeviceAuthKey`] signs mailbox challenges with `XEdDSA`;

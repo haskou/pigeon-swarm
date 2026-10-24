@@ -246,15 +246,17 @@ mod tests {
     fn real_kyber_key() -> Vec<u8> {
         use crate::clock::tests::clock_at_millis;
         use crate::device::DeviceId;
-        use crate::prekeys::generate_static_prekeys;
+        use crate::prekeys::generate_static_prekeys_with_registration_id;
+        use crate::registration_id::RegistrationId;
         use crate::seed::Seed;
 
         let seed =
             Seed::from_provisioning(crate::test_directory::SEED_V1).expect("canonical test seed");
         let identity = seed.identity().expect("identity");
-        let (public, _private) = generate_static_prekeys(
+        let (public, _private) = generate_static_prekeys_with_registration_id(
             &identity,
             DeviceId::new(1).expect("valid id"),
+            RegistrationId::generate(),
             &clock_at_millis(1_700_000_000_000),
         )
         .expect("prekeys");

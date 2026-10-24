@@ -3,7 +3,7 @@
 //! (spec §3.2, spike S1).
 //!
 //! The initiator builds a session from the peer's [`PublicBundle`]
-//! ([`Session::initiate`]); the responder builds one from the private halves of
+//! ([`Session::initiate_with_registration_id`]); the responder builds one from the private halves of
 //! the bundle it published ([`Session::accept`]) and the first message it
 //! receives completes the handshake. Messages are framed with a one-byte type
 //! tag (see `framing`) and travel as opaque bytes.
@@ -93,49 +93,6 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts a session with the device in `remote` (PQXDH, initiator side).
-    ///
-    /// `own` is this account's identity key and `own_device_id` this device.
-    /// `remote_account` is the account the caller means to talk to, learned
-    /// from the contact and not from the bundle: the bundle is only accepted if
-    /// its identity key hashes to exactly that [`AccountId`]. Without that
-    /// binding, a bundle that Mallory generated and signed herself would be
-    /// accepted for anyone. The bundle's prekey signatures are verified by
-    /// libsignal here. The first [`Session::encrypt`] after this carries the key
-    /// agreement.
-    ///
-    /// This form names the peer by account and device id only, so it cannot
-    /// tell a reused device id from its revoked holder. A peer taken from a
-    /// verified `DeviceList` uses [`Session::initiate_to_device`] (decision S2,
-    /// ADR 0011 section 2.6); this one stays for callers that have no device
-    /// list yet (`pigeon-core`'s skeleton flow) until they move over.
-    ///
-    /// # Errors
-    ///
-    /// [`CryptoError::UntrustedIdentity`] if the bundle's identity key is not
-    /// the one `remote_account` hashes from (nothing else is looked at then), or
-    /// is non-canonical; [`CryptoError::InvalidBundle`] for a bundle whose
-    /// signatures or keys do not verify; [`CryptoError::Internal`] otherwise.
-    ///
-    /// The session announces a **new random registration id**; a device that
-    /// keeps its own (spec §3.2) uses [`Session::initiate_with_registration_id`].
-    pub fn initiate(
-        own: &IdentityPrivateKey,
-        own_device_id: DeviceId,
-        remote_account: &AccountId,
-        remote: &PublicBundle,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Self, CryptoError> {
-        Self::initiate_with_registration_id(
-            own,
-            own_device_id,
-            RegistrationId::generate(),
-            remote_account,
-            remote,
-            clock,
-        )
-    }
-
     /// Prepares the responder side from the private prekeys of the bundle that
     /// was published; the first message from `remote_device` of `remote_account`
     /// completes the handshake through [`Session::decrypt`].
@@ -144,7 +101,7 @@ impl Session {
     /// arrived in. The identity key inside the first message must be the one
     /// `remote_account` hashes from; any other key is refused as untrusted.
     /// The private prekeys are consumed: a one-time prekey starts one session.
-    /// Account-only addressing, as [`Session::initiate`]; the device-bound
+    /// Account-only addressing, as [`Session::initiate_with_registration_id`]; the device-bound
     /// form is [`Session::accept_from_device`].
     ///
     /// # Errors
@@ -159,57 +116,6 @@ impl Session {
     ) -> Result<Self, CryptoError> {
         let remote = protocol_address(remote_account, remote_device)?;
         Self::accept_at(own, prekeys, remote, clock)
-    }
-
-    /// Starts a session with the device `remote` names (PQXDH, initiator
-    /// side), bound to that device's key (decision S2, ADR 0011 section 2.6).
-    ///
-    /// `remote` comes from a verified `DeviceList`
-    /// ([`VerifiedDeviceList::active_device`]) and `bundle` from
-    /// [`VerifiedDeviceBundle::verify`] for that same device: the type is the
-    /// proof that the bundle was signed by the device key that is the active
-    /// holder of the id. A bundle that did not come through that check
-    /// (generated here, or read with [`PublicBundle::from_bytes`]) carries no
-    /// such proof and cannot be passed: the identity key that signed its
-    /// prekeys is also held by a revoked device of the same id (ADR 0014
-    /// section 2.6, "the client refuses anything else"). The session's
-    /// libsignal address includes a hash of the device key, so if the id is
-    /// later reused by a new key, this session is never found for the new
-    /// device.
-    ///
-    /// `one_time_prekey` is the one the node handed out, or `None` when its
-    /// pool was empty (ADR 0014 section 2.7).
-    ///
-    /// # Errors
-    ///
-    /// [`CryptoError::InvalidBundle`] if `bundle` was verified for another
-    /// device than `remote` (a different id, or the same id under another key:
-    /// a bundle that went stale when the list changed) or `one_time_prekey` is
-    /// not a canonical key; [`CryptoError::Internal`] otherwise.
-    ///
-    /// [`VerifiedDeviceList::active_device`]: crate::identity_records::device_list::VerifiedDeviceList::active_device
-    /// [`VerifiedDeviceBundle::verify`]: crate::device_bundle::VerifiedDeviceBundle::verify
-    ///
-    /// The session announces a **new random registration id**; a device that
-    /// keeps its own (spec §3.2) uses
-    /// [`Session::initiate_to_device_with_registration_id`].
-    pub fn initiate_to_device(
-        own: &IdentityPrivateKey,
-        own_device_id: DeviceId,
-        remote: &RemoteDevice,
-        bundle: &VerifiedDeviceBundle,
-        one_time_prekey: Option<&OneTimePrekey>,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Self, CryptoError> {
-        Self::initiate_to_device_with_registration_id(
-            own,
-            own_device_id,
-            RegistrationId::generate(),
-            remote,
-            bundle,
-            one_time_prekey,
-            clock,
-        )
     }
 
     /// Prepares the responder side for a first message from the device
@@ -230,13 +136,33 @@ impl Session {
         Self::accept_at(own, prekeys, remote_address, clock)
     }
 
-    /// As [`Session::initiate`], announcing the device's own `registration_id`
-    /// in the session-starting message instead of a new random one (spec §3.2:
-    /// created once per device, reused by every bundle and session).
+    /// Starts a session with the device in `remote` (PQXDH, initiator side).
+    ///
+    /// `own` is this account's identity key and `own_device_id` this device.
+    /// `remote_account` is the account the caller means to talk to, learned
+    /// from the contact and not from the bundle: the bundle is only accepted if
+    /// its identity key hashes to exactly that [`AccountId`]. Without that
+    /// binding, a bundle that Mallory generated and signed herself would be
+    /// accepted for anyone. The bundle's prekey signatures are verified by
+    /// libsignal here. The first [`Session::encrypt`] after this carries the key
+    /// agreement.
+    ///
+    /// `registration_id` is the device's own (spec §3.2): created once, kept
+    /// with the device state and announced in every session the device starts.
+    ///
+    /// This form names the peer by account and device id only, so it cannot
+    /// tell a reused device id from its revoked holder. A peer taken from a
+    /// verified `DeviceList` uses [`Session::initiate_to_device_with_registration_id`]
+    /// (decision S2, ADR 0011 section 2.6); this one stays for callers that
+    /// have no device list yet (`pigeon-core`'s skeleton flow) until they move
+    /// over.
     ///
     /// # Errors
     ///
-    /// As [`Session::initiate`].
+    /// [`CryptoError::UntrustedIdentity`] if the bundle's identity key is not
+    /// the one `remote_account` hashes from (nothing else is looked at then), or
+    /// is non-canonical; [`CryptoError::InvalidBundle`] for a bundle whose
+    /// signatures or keys do not verify; [`CryptoError::Internal`] otherwise.
     pub fn initiate_with_registration_id(
         own: &IdentityPrivateKey,
         own_device_id: DeviceId,
@@ -257,13 +183,36 @@ impl Session {
         )
     }
 
-    /// As [`Session::initiate_to_device`], announcing the device's own
-    /// `registration_id` in the session-starting message instead of a new
-    /// random one.
+    /// Starts a session with the device `remote` names (PQXDH, initiator
+    /// side), bound to that device's key (decision S2, ADR 0011 section 2.6).
+    ///
+    /// `remote` comes from a verified `DeviceList`
+    /// ([`VerifiedDeviceList::active_device`]) and `bundle` from
+    /// [`VerifiedDeviceBundle::verify`] for that same device: the type is the
+    /// proof that the bundle was signed by the device key that is the active
+    /// holder of the id. A bundle that did not come through that check
+    /// (generated here, or read with [`PublicBundle::from_bytes`]) carries no
+    /// such proof and cannot be passed: the identity key that signed its
+    /// prekeys is also held by a revoked device of the same id (ADR 0014
+    /// section 2.6, "the client refuses anything else"). The session's
+    /// libsignal address includes a hash of the device key, so if the id is
+    /// later reused by a new key, this session is never found for the new
+    /// device.
+    ///
+    /// `one_time_prekey` is the one the node handed out, or `None` when its
+    /// pool was empty (ADR 0014 section 2.7). `registration_id` is the
+    /// device's own (spec §3.2), as in
+    /// [`Session::initiate_with_registration_id`].
     ///
     /// # Errors
     ///
-    /// As [`Session::initiate_to_device`].
+    /// [`CryptoError::InvalidBundle`] if `bundle` was verified for another
+    /// device than `remote` (a different id, or the same id under another key:
+    /// a bundle that went stale when the list changed) or `one_time_prekey` is
+    /// not a canonical key; [`CryptoError::Internal`] otherwise.
+    ///
+    /// [`VerifiedDeviceList::active_device`]: crate::identity_records::device_list::VerifiedDeviceList::active_device
+    /// [`VerifiedDeviceBundle::verify`]: crate::device_bundle::VerifiedDeviceBundle::verify
     pub fn initiate_to_device_with_registration_id(
         own: &IdentityPrivateKey,
         own_device_id: DeviceId,

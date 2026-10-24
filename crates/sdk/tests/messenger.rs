@@ -22,10 +22,14 @@ use std::{
 use pigeon_crypto::{clock::Clock, device_auth::DeviceAuthKey};
 use pigeon_proto::mailbox::{ErrorCode, MailboxId};
 use pigeon_sdk::{
-    Account, Messenger,
+    ContactCard, Messenger,
+    device::device_account,
     error::{SdkError, TransportError},
     port::{MailboxNode, NodeConnector},
 };
+
+mod support;
+use support::TestProfile;
 
 const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
@@ -119,11 +123,19 @@ impl MailboxNode for FakeNode {
 }
 
 fn messenger(network: &FakeNetwork, seed: &[u8; 64]) -> Messenger<FakeNetwork> {
+    let device = TestProfile::new().device_state();
     Messenger::new(
         network.clone(),
-        Account::from_seed_bytes(seed).unwrap(),
+        device_account(seed, &device).unwrap(),
         Arc::new(TestClock),
     )
+}
+
+/// The registration id in the documented bundle layout:
+/// `version(1) | registration_id(4, big endian) | ...`.
+fn registration_id_of(card: &ContactCard) -> u32 {
+    let bytes = card.bundle().to_bytes().unwrap();
+    u32::from_be_bytes(bytes[1..5].try_into().unwrap())
 }
 
 #[tokio::test]
@@ -200,4 +212,59 @@ async fn receiving_with_nothing_sent_times_out() {
         .await;
 
     assert_eq!(result.err(), Some(SdkError::NothingReceived));
+}
+
+#[tokio::test]
+async fn every_inbox_of_a_device_publishes_the_registration_id_of_its_device_state() {
+    let network = FakeNetwork::default();
+    let profile = TestProfile::new();
+    let device = profile.device_state();
+    let alice = Messenger::new(
+        network.clone(),
+        device_account(ALICE_SEED, &device).unwrap(),
+        Arc::new(TestClock),
+    );
+
+    let (_first_inbox, first_card) = alice.publish_inbox(NODE_A).await.unwrap();
+    let (_second_inbox, second_card) = alice.publish_inbox(NODE_B).await.unwrap();
+
+    let expected = device.registration_id().get();
+    assert_eq!(registration_id_of(&first_card), expected);
+    assert_eq!(registration_id_of(&second_card), expected);
+}
+
+#[tokio::test]
+async fn a_restarted_device_publishes_the_registration_id_it_had_before() {
+    let network = FakeNetwork::default();
+    let profile = TestProfile::new();
+    let before = profile.device_state().registration_id();
+
+    let reloaded = profile.device_state();
+    let alice = Messenger::new(
+        network.clone(),
+        device_account(ALICE_SEED, &reloaded).unwrap(),
+        Arc::new(TestClock),
+    );
+    let (_inbox, card) = alice.publish_inbox(NODE_A).await.unwrap();
+
+    assert_eq!(registration_id_of(&card), before.get());
+}
+
+#[test]
+fn the_account_of_a_device_carries_the_registration_id_of_its_state() {
+    let device = TestProfile::new().device_state();
+
+    let account = device_account(ALICE_SEED, &device).unwrap();
+
+    assert_eq!(account.registration_id(), device.registration_id());
+}
+
+#[test]
+fn a_seed_that_is_not_canonical_is_refused_without_echoing_it() {
+    let device = TestProfile::new().device_state();
+
+    let error = device_account(b"SECRETSEED", &device).err().unwrap();
+
+    assert!(matches!(error, SdkError::Core(_)));
+    assert!(!error.to_string().contains("SECRETSEED"));
 }

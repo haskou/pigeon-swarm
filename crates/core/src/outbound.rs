@@ -36,9 +36,10 @@ impl OutboundConversation {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CoreError> {
         let identity = account.identity()?;
-        let session = Session::initiate(
+        let session = Session::initiate_with_registration_id(
             &identity,
             account.device_id(),
+            account.registration_id(),
             &card.account_id(),
             card.bundle(),
             clock,

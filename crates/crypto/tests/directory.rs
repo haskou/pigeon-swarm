@@ -24,7 +24,8 @@ use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, VerifiedPrekeyBatch, generate_one_time_prekeys, sign_prekey_batch,
 };
-use pigeon_crypto::prekeys::{PrivatePrekeys, generate_static_prekeys};
+use pigeon_crypto::prekeys::{PrivatePrekeys, generate_static_prekeys_with_registration_id};
+use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::Session;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey, PrekeyBatch};
@@ -93,8 +94,13 @@ struct Published {
 }
 
 fn publish(bob: &Account, one_time_count: usize, keep_one_time: bool) -> Published {
-    let (static_bundle, mut private) =
-        generate_static_prekeys(&bob.identity, device(1), clock().as_ref()).expect("prekeys");
+    let (static_bundle, mut private) = generate_static_prekeys_with_registration_id(
+        &bob.identity,
+        device(1),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("prekeys");
     let (one_time, private_one_time) =
         generate_one_time_prekeys(one_time_count, &|_| false).expect("one-time");
     if keep_one_time {
@@ -157,9 +163,10 @@ fn session_round_trip(
     bundle: &VerifiedDeviceBundle,
     one_time: Option<&OneTimePrekey>,
 ) {
-    let mut alice_session = Session::initiate_to_device(
+    let mut alice_session = Session::initiate_to_device_with_registration_id(
         &alice.identity,
         device(1),
+        RegistrationId::generate(),
         &bob.as_contact(),
         bundle,
         one_time,
@@ -235,9 +242,10 @@ fn the_first_message_uses_the_one_time_prekey_it_names() {
     let published = publish(&bob, 1, false);
     let stored = node_accepts(&bob, &published);
     let bundle = fetched(&bob, &published.bundle);
-    let mut alice_session = Session::initiate_to_device(
+    let mut alice_session = Session::initiate_to_device_with_registration_id(
         &alice.identity,
         device(1),
+        RegistrationId::generate(),
         &bob.as_contact(),
         &bundle,
         stored.first(),
@@ -279,9 +287,10 @@ fn a_bundle_verified_for_one_holder_of_an_id_is_refused_for_the_next_holder() {
         .active_device(device(1))
         .expect("active");
     assert_eq!(
-        Session::initiate_to_device(
+        Session::initiate_to_device_with_registration_id(
             &alice.identity,
             device(1),
+            RegistrationId::generate(),
             &new_holder,
             &bundle,
             None,

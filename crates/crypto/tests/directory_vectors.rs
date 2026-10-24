@@ -29,7 +29,8 @@ use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, VerifiedPrekeyBatch, generate_one_time_prekeys, sign_prekey_batch,
 };
-use pigeon_crypto::prekeys::generate_static_prekeys;
+use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
+use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use support::{SEED_V1, clock, from_hex, hex};
@@ -138,8 +139,13 @@ fn print_directory_vectors() {
         .add(device(1), device_key.public_key().expect("public"))
         .expect("added");
     let list = signer.device_list(1, &devices).expect("signed");
-    let (static_bundle, _) =
-        generate_static_prekeys(&alice.identity, device(1), clock().as_ref()).expect("prekeys");
+    let (static_bundle, _) = generate_static_prekeys_with_registration_id(
+        &alice.identity,
+        device(1),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("prekeys");
     let bundle = sign_device_bundle(&device_key, 1, &static_bundle).expect("bundle");
     let (one_time, _) = generate_one_time_prekeys(3, &|_| false).expect("one-time");
     let node = b"\x00\x24\x08\x01\x12\x20pigeon-node-for-the-frozen-vectors";

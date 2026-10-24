@@ -13,11 +13,12 @@
 
 mod support;
 
+use pigeon_crypto::registration_id::RegistrationId;
 use std::time::{Duration, Instant};
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity::IdentityPublicKey;
-use pigeon_crypto::prekeys::generate_prekeys;
+use pigeon_crypto::prekeys::generate_prekeys_with_registration_id;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::Session;
 use support::{SEED_V1, SEED_V2, clock, identity_of};
@@ -49,13 +50,32 @@ fn identity_derivation_and_session_costs_are_reported() {
     });
     let bob = identity_of(SEED_V2);
     let bundle = average(|| {
-        let _ = generate_prekeys(&bob, support_device(2), clock().as_ref()).expect("bundle");
+        let _ = generate_prekeys_with_registration_id(
+            &bob,
+            support_device(2),
+            RegistrationId::generate(),
+            clock().as_ref(),
+        )
+        .expect("bundle");
     });
     let bob_account = AccountId::of(&bob.public_key().expect("public key"));
-    let (public, _) = generate_prekeys(&bob, support_device(2), clock().as_ref()).expect("b");
+    let (public, _) = generate_prekeys_with_registration_id(
+        &bob,
+        support_device(2),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("b");
     let initiate = average(|| {
-        let _ = Session::initiate(&identity, support_device(1), &bob_account, &public, clock())
-            .expect("session");
+        let _ = Session::initiate_with_registration_id(
+            &identity,
+            support_device(1),
+            RegistrationId::generate(),
+            &bob_account,
+            &public,
+            clock(),
+        )
+        .expect("session");
     });
     println!("Seed::identity (HKDF)                         {derive:?}");
     println!("IdentityPrivateKey::public_key (scalar mult + canonical check) {public_key:?}");

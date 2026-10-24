@@ -22,7 +22,7 @@ use pigeon_core::{
     outbound::OutboundConversation,
     padding::{BUCKET_BYTES, MAX_PAYLOAD_BYTES},
 };
-use pigeon_crypto::clock::Clock;
+use pigeon_crypto::{clock::Clock, registration_id::RegistrationId};
 use pigeon_proto::mailbox::MailboxId;
 
 const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -48,7 +48,7 @@ struct Recipient {
 }
 
 fn recipient(seed: &[u8; 64]) -> Recipient {
-    let account = Account::from_seed_bytes(seed).unwrap();
+    let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
     let (inbox, bundle) = Inbox::publish(&account, clock()).unwrap();
     let card = ContactCard::new(
         "/ip4/10.0.0.2/tcp/4001/p2p/12D3KooWExample".to_owned(),
@@ -65,7 +65,7 @@ fn recipient(seed: &[u8; 64]) -> Recipient {
 
 #[test]
 fn a_message_is_sealed_padded_and_opened_by_the_recipient() {
-    let alice = Account::from_seed_bytes(ALICE_SEED).unwrap();
+    let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let mut bob = recipient(BOB_SEED);
     let mut conversation = OutboundConversation::start(&alice, &bob.card, clock()).unwrap();
 
@@ -86,7 +86,7 @@ fn a_message_is_sealed_padded_and_opened_by_the_recipient() {
 
 #[test]
 fn later_messages_use_the_session_the_first_one_started() {
-    let alice = Account::from_seed_bytes(ALICE_SEED).unwrap();
+    let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let mut bob = recipient(BOB_SEED);
     let mut conversation = OutboundConversation::start(&alice, &bob.card, clock()).unwrap();
 
@@ -105,7 +105,7 @@ fn later_messages_use_the_session_the_first_one_started() {
 
 #[test]
 fn a_replayed_blob_is_refused() {
-    let alice = Account::from_seed_bytes(ALICE_SEED).unwrap();
+    let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let mut bob = recipient(BOB_SEED);
     let mut conversation = OutboundConversation::start(&alice, &bob.card, clock()).unwrap();
     let first = conversation.seal(b"one").unwrap();
@@ -120,7 +120,7 @@ fn a_replayed_blob_is_refused() {
 
 #[test]
 fn the_largest_plaintext_still_fits_the_largest_blob() {
-    let alice = Account::from_seed_bytes(ALICE_SEED).unwrap();
+    let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let mut bob = recipient(BOB_SEED);
     let mut conversation = OutboundConversation::start(&alice, &bob.card, clock()).unwrap();
     let plaintext = vec![0x5A_u8; MAX_PAYLOAD_BYTES];
@@ -144,7 +144,7 @@ fn the_largest_plaintext_still_fits_the_largest_blob() {
 
 #[test]
 fn a_plaintext_past_the_limit_is_refused() {
-    let alice = Account::from_seed_bytes(ALICE_SEED).unwrap();
+    let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let bob = recipient(BOB_SEED);
     let mut conversation = OutboundConversation::start(&alice, &bob.card, clock()).unwrap();
 
@@ -155,8 +155,8 @@ fn a_plaintext_past_the_limit_is_refused() {
 
 #[test]
 fn a_blob_whose_envelope_claims_another_sender_does_not_decrypt() {
-    let alice = Account::from_seed_bytes(ALICE_SEED).unwrap();
-    let mallory = Account::from_seed_bytes(MALLORY_SEED).unwrap();
+    let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
+    let mallory = Account::from_seed_bytes(MALLORY_SEED, RegistrationId::generate()).unwrap();
     let mut bob = recipient(BOB_SEED);
     let mut conversation = OutboundConversation::start(&alice, &bob.card, clock()).unwrap();
     let sealed = conversation.seal(b"from alice").unwrap();
@@ -175,8 +175,8 @@ fn a_blob_whose_envelope_claims_another_sender_does_not_decrypt() {
 
 #[test]
 fn a_second_new_sender_finds_no_prekeys() {
-    let alice = Account::from_seed_bytes(ALICE_SEED).unwrap();
-    let mallory = Account::from_seed_bytes(MALLORY_SEED).unwrap();
+    let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
+    let mallory = Account::from_seed_bytes(MALLORY_SEED, RegistrationId::generate()).unwrap();
     let mut bob = recipient(BOB_SEED);
     let first = OutboundConversation::start(&alice, &bob.card, clock())
         .unwrap()
@@ -204,7 +204,7 @@ fn a_blob_that_is_not_an_envelope_is_refused() {
 
 /// The first message of a new conversation with `bob`, sealed for `plaintext`.
 fn first_blob(seed: &[u8; 64], bob: &Recipient, plaintext: &[u8]) -> Vec<u8> {
-    let sender = Account::from_seed_bytes(seed).unwrap();
+    let sender = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
     OutboundConversation::start(&sender, &bob.card, clock())
         .unwrap()
         .seal(plaintext)
@@ -221,7 +221,7 @@ fn first_blob(seed: &[u8; 64], bob: &Recipient, plaintext: &[u8]) -> Vec<u8> {
 /// plaintext length.
 #[test]
 fn first_messages_of_different_lengths_in_one_bucket_have_the_same_stored_length() {
-    let alice = Account::from_seed_bytes(ALICE_SEED).unwrap();
+    let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let bob = recipient(BOB_SEED);
     let mut conversation = OutboundConversation::start(&alice, &bob.card, clock()).unwrap();
 
@@ -243,7 +243,7 @@ fn first_messages_of_different_lengths_in_one_bucket_have_the_same_stored_length
 
 #[test]
 fn later_messages_of_different_lengths_in_one_bucket_have_the_same_stored_length() {
-    let alice = Account::from_seed_bytes(ALICE_SEED).unwrap();
+    let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let mut bob = recipient(BOB_SEED);
     let mut conversation = OutboundConversation::start(&alice, &bob.card, clock()).unwrap();
     let first = conversation.seal(b"one").unwrap();

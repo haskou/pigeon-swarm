@@ -162,7 +162,10 @@ impl ContactCard {
 mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    use pigeon_crypto::{clock::Clock, device::DeviceId, prekeys::generate_prekeys, seed::Seed};
+    use pigeon_crypto::{
+        clock::Clock, device::DeviceId, prekeys::generate_prekeys_with_registration_id,
+        registration_id::RegistrationId, seed::Seed,
+    };
 
     use super::*;
 
@@ -181,8 +184,13 @@ mod tests {
         .unwrap()
         .identity()
         .unwrap();
-        let (bundle, _private) =
-            generate_prekeys(&identity, DeviceId::new(1).unwrap(), &TestClock).unwrap();
+        let (bundle, _private) = generate_prekeys_with_registration_id(
+            &identity,
+            DeviceId::new(1).unwrap(),
+            RegistrationId::generate(),
+            &TestClock,
+        )
+        .unwrap();
         ContactCard::new(
             "/ip4/10.0.0.2/tcp/4001/p2p/12D3KooWExample".to_owned(),
             MailboxId::new([5; MAILBOX_ID_BYTES]),

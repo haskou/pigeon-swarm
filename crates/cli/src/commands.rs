@@ -4,7 +4,9 @@
 use std::{fs, io::Write as _, path::Path, sync::Arc, time::Duration};
 
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::{Account, ContactCard, Libp2pConnector, Messenger, error::SdkError};
+use pigeon_sdk::{
+    Account, ContactCard, Libp2pConnector, Messenger, RegistrationId, error::SdkError,
+};
 
 use crate::{
     args::{ReceiveArgs, SendArgs},
@@ -36,8 +38,15 @@ pub enum CommandError {
     Output(std::io::Error),
 }
 
+/// The messenger of this run.
+///
+/// The CLI keeps no profile (no database, no root key): each run is a new
+/// device, so it draws a new `registration_id` and uses it for every bundle and
+/// session of the run (spec §3.2). A CLI that keeps a profile reads the id from
+/// `pigeon_sdk::DeviceState` through `pigeon_sdk::device::device_account`.
 fn messenger(input: &SeedAndMessage) -> Result<Messenger<Libp2pConnector>, CommandError> {
-    let account = Account::from_seed_bytes(input.seed()).map_err(SdkError::from)?;
+    let account = Account::from_seed_bytes(input.seed(), RegistrationId::generate())
+        .map_err(SdkError::from)?;
     Ok(Messenger::new(
         Libp2pConnector,
         account,

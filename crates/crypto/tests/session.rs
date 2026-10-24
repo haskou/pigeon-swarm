@@ -13,7 +13,8 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::identity::IdentityPrivateKey;
-use pigeon_crypto::prekeys::{PublicBundle, generate_prekeys};
+use pigeon_crypto::prekeys::{PublicBundle, generate_prekeys_with_registration_id};
+use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
 };
@@ -41,13 +42,19 @@ struct Pair {
 fn pair() -> Pair {
     let alice_identity = identity_of(SEED_V1);
     let bob_identity = identity_of(SEED_V2);
-    let (bundle, private) =
-        generate_prekeys(&bob_identity, device(2), clock().as_ref()).expect("bundle");
+    let (bundle, private) = generate_prekeys_with_registration_id(
+        &bob_identity,
+        device(2),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("bundle");
     let received = PublicBundle::from_bytes(&bundle.to_bytes().expect("bytes")).expect("parses");
 
-    let alice = Session::initiate(
+    let alice = Session::initiate_with_registration_id(
         &alice_identity,
         device(1),
+        RegistrationId::generate(),
         &account_of(&bob_identity),
         &received,
         clock(),
@@ -268,8 +275,13 @@ fn the_largest_plaintext_fits_the_largest_blob_after_a_normal_ratchet_message() 
 fn initiate_refuses_a_bundle_with_a_forged_kyber_signature() {
     let alice_identity = identity_of(SEED_V1);
     let bob_account = account_of(&identity_of(SEED_V2));
-    let (bundle, _) =
-        generate_prekeys(&identity_of(SEED_V2), device(2), clock().as_ref()).expect("bundle");
+    let (bundle, _) = generate_prekeys_with_registration_id(
+        &identity_of(SEED_V2),
+        device(2),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("bundle");
     let mut bytes = bundle.to_bytes().expect("bytes");
     // Layout: ... kyber_prekey_signature(64) | identity_key(33) at the end.
     let signature_start = bytes.len() - 33 - 64;
@@ -277,7 +289,15 @@ fn initiate_refuses_a_bundle_with_a_forged_kyber_signature() {
     let forged = PublicBundle::from_bytes(&bytes).expect("still parses");
 
     assert_eq!(
-        Session::initiate(&alice_identity, device(1), &bob_account, &forged, clock()).err(),
+        Session::initiate_with_registration_id(
+            &alice_identity,
+            device(1),
+            RegistrationId::generate(),
+            &bob_account,
+            &forged,
+            clock()
+        )
+        .err(),
         Some(CryptoError::InvalidBundle)
     );
 }
@@ -286,8 +306,13 @@ fn initiate_refuses_a_bundle_with_a_forged_kyber_signature() {
 fn initiate_refuses_a_bundle_with_a_forged_signed_prekey_signature() {
     let alice_identity = identity_of(SEED_V1);
     let bob_account = account_of(&identity_of(SEED_V2));
-    let (bundle, _) =
-        generate_prekeys(&identity_of(SEED_V2), device(2), clock().as_ref()).expect("bundle");
+    let (bundle, _) = generate_prekeys_with_registration_id(
+        &identity_of(SEED_V2),
+        device(2),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("bundle");
     let mut bytes = bundle.to_bytes().expect("bytes");
     // version(1) reg(4) dev(1) presence(1) otk id(4) otk(33) signed id(4) signed(33) | signature
     let signature_start = 1 + 4 + 1 + 1 + 4 + 33 + 4 + 33;
@@ -295,7 +320,15 @@ fn initiate_refuses_a_bundle_with_a_forged_signed_prekey_signature() {
     let forged = PublicBundle::from_bytes(&bytes).expect("still parses");
 
     assert_eq!(
-        Session::initiate(&alice_identity, device(1), &bob_account, &forged, clock()).err(),
+        Session::initiate_with_registration_id(
+            &alice_identity,
+            device(1),
+            RegistrationId::generate(),
+            &bob_account,
+            &forged,
+            clock()
+        )
+        .err(),
         Some(CryptoError::InvalidBundle)
     );
 }
@@ -303,8 +336,13 @@ fn initiate_refuses_a_bundle_with_a_forged_signed_prekey_signature() {
 #[test]
 fn initiate_refuses_a_bundle_whose_identity_key_was_swapped() {
     let alice_identity = identity_of(SEED_V1);
-    let (bundle, _) =
-        generate_prekeys(&identity_of(SEED_V2), device(2), clock().as_ref()).expect("bundle");
+    let (bundle, _) = generate_prekeys_with_registration_id(
+        &identity_of(SEED_V2),
+        device(2),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("bundle");
     let mut bytes = bundle.to_bytes().expect("bytes");
     let mallory = identity_of(SEED_V3)
         .public_key()
@@ -317,9 +355,10 @@ fn initiate_refuses_a_bundle_whose_identity_key_was_swapped() {
     // Alice means to talk to the account of the swapped-in key: the bundle names
     // it, but Bob's signatures do not verify under it.
     assert_eq!(
-        Session::initiate(
+        Session::initiate_with_registration_id(
             &alice_identity,
             device(1),
+            RegistrationId::generate(),
             &account_of(&identity_of(SEED_V3)),
             &swapped,
             clock()
@@ -329,9 +368,10 @@ fn initiate_refuses_a_bundle_whose_identity_key_was_swapped() {
     );
     // Alice means to talk to Bob: the swapped bundle is not Bob's.
     assert_eq!(
-        Session::initiate(
+        Session::initiate_with_registration_id(
             &alice_identity,
             device(1),
+            RegistrationId::generate(),
             &account_of(&identity_of(SEED_V2)),
             &swapped,
             clock()
@@ -349,20 +389,34 @@ fn initiate_refuses_mallorys_honest_bundle_when_alice_means_to_reach_bob() {
     let alice_identity = identity_of(SEED_V1);
     let bob_account = account_of(&identity_of(SEED_V2));
     let mallory_identity = identity_of(SEED_V3);
-    let (mallorys_bundle, _) =
-        generate_prekeys(&mallory_identity, device(2), clock().as_ref()).expect("bundle");
+    let (mallorys_bundle, _) = generate_prekeys_with_registration_id(
+        &mallory_identity,
+        device(2),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("bundle");
     // Carried over the wire like any bundle, to show that nothing in it is malformed.
     let received =
         PublicBundle::from_bytes(&mallorys_bundle.to_bytes().expect("bytes")).expect("parses");
 
     assert_eq!(
-        Session::initiate(&alice_identity, device(1), &bob_account, &received, clock()).err(),
+        Session::initiate_with_registration_id(
+            &alice_identity,
+            device(1),
+            RegistrationId::generate(),
+            &bob_account,
+            &received,
+            clock()
+        )
+        .err(),
         Some(CryptoError::UntrustedIdentity)
     );
     // The control: the very same bundle is accepted when Alice means to reach Mallory.
-    Session::initiate(
+    Session::initiate_with_registration_id(
         &alice_identity,
         device(1),
+        RegistrationId::generate(),
         &account_of(&mallory_identity),
         &received,
         clock(),
@@ -375,13 +429,19 @@ fn a_session_starting_message_from_another_identity_than_expected_is_refused() {
     let alice_identity = identity_of(SEED_V1);
     let bob_identity = identity_of(SEED_V2);
     let mallory_identity = identity_of(SEED_V3);
-    let (bundle, private) =
-        generate_prekeys(&bob_identity, device(2), clock().as_ref()).expect("bundle");
+    let (bundle, private) = generate_prekeys_with_registration_id(
+        &bob_identity,
+        device(2),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("bundle");
 
     // Mallory starts a session with Bob's bundle...
-    let mut mallory = Session::initiate(
+    let mut mallory = Session::initiate_with_registration_id(
         &mallory_identity,
         device(1),
+        RegistrationId::generate(),
         &account_of(&bob_identity),
         &bundle,
         clock(),
@@ -408,11 +468,17 @@ fn a_session_starting_message_from_another_identity_than_expected_is_refused() {
 fn a_one_time_prekey_starts_only_one_session() {
     let alice_identity = identity_of(SEED_V1);
     let bob_identity = identity_of(SEED_V2);
-    let (bundle, private) =
-        generate_prekeys(&bob_identity, device(2), clock().as_ref()).expect("bundle");
-    let mut alice = Session::initiate(
+    let (bundle, private) = generate_prekeys_with_registration_id(
+        &bob_identity,
+        device(2),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("bundle");
+    let mut alice = Session::initiate_with_registration_id(
         &alice_identity,
         device(1),
+        RegistrationId::generate(),
         &account_of(&bob_identity),
         &bundle,
         clock(),

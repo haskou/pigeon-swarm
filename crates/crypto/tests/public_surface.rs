@@ -59,8 +59,7 @@ use pigeon_crypto::prekey_batch::{
     sign_prekey_batch,
 };
 use pigeon_crypto::prekeys::{
-    PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle, generate_prekeys,
-    generate_prekeys_with_registration_id, generate_static_prekeys,
+    PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle, generate_prekeys_with_registration_id,
     generate_static_prekeys_with_registration_id,
 };
 use pigeon_crypto::registration_id::RegistrationId;
@@ -95,33 +94,16 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn(u8) -> Result<DeviceId, CryptoError> = DeviceId::new;
     let _: fn(DeviceId) -> u8 = DeviceId::get;
     // prekeys.rs
-    let _: fn(
-        &IdentityPrivateKey,
-        DeviceId,
-        &dyn Clock,
-    ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> = generate_prekeys;
     let _: for<'a> fn(&'a PublicBundle) -> &'a IdentityPublicKey = PublicBundle::identity_key;
     let _: fn(&PublicBundle) -> DeviceId = PublicBundle::device_id;
     let _: fn(&PublicBundle) -> Result<Vec<u8>, CryptoError> = PublicBundle::to_bytes;
     let _: fn(&[u8]) -> Result<PublicBundle, CryptoError> = PublicBundle::from_bytes;
     // PS-310 (ADR 0014 section 2.6): the static bundle and the optional one-time prekey.
-    let _: fn(
-        &IdentityPrivateKey,
-        DeviceId,
-        &dyn Clock,
-    ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> = generate_static_prekeys;
     let _: for<'a> fn(&'a PublicBundle) -> Option<&'a DeviceAuthPublicKey> =
         PublicBundle::device_key;
     let _: fn(&PublicBundle) -> bool = PublicBundle::has_one_time_prekey;
     let _: fn(&mut PrivatePrekeys, PrivateOneTimePrekeys) = PrivatePrekeys::add_one_time_prekeys;
     // session.rs
-    let _: fn(
-        &IdentityPrivateKey,
-        DeviceId,
-        &AccountId,
-        &PublicBundle,
-        Arc<dyn Clock>,
-    ) -> Result<Session, CryptoError> = Session::initiate;
     let _: fn(
         &IdentityPrivateKey,
         PrivatePrekeys,
@@ -130,14 +112,6 @@ fn every_public_function_has_the_documented_signature() {
         Arc<dyn Clock>,
     ) -> Result<Session, CryptoError> = Session::accept;
     // Decision S2 (ADR 0011 section 2.6): the device-bound constructors.
-    let _: fn(
-        &IdentityPrivateKey,
-        DeviceId,
-        &RemoteDevice,
-        &VerifiedDeviceBundle,
-        Option<&pigeon_proto::directory::OneTimePrekey>,
-        Arc<dyn Clock>,
-    ) -> Result<Session, CryptoError> = Session::initiate_to_device;
     let _: fn(
         &IdentityPrivateKey,
         PrivatePrekeys,

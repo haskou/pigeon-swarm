@@ -210,8 +210,11 @@ mod tests {
     use super::*;
     use crate::clock::tests::clock_at_millis;
     use crate::device::DeviceId;
-    use crate::prekeys::{PrivateOneTimePrekeys, PrivatePrekeys, generate_prekeys};
+    use crate::prekeys::{
+        PrivateOneTimePrekeys, PrivatePrekeys, generate_prekeys_with_registration_id,
+    };
     use crate::random::AbortingRng;
+    use crate::registration_id::RegistrationId;
     use crate::seed::Seed;
 
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
@@ -306,7 +309,13 @@ mod tests {
     #[test]
     fn generated_one_time_prekeys_are_held_as_secrets_not_records() {
         let clock = clock_at_millis(1);
-        let (public, private) = generate_prekeys(&identity(), device(), &clock).expect("ok");
+        let (public, private) = generate_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         assert_eq!(private.one_time.len(), 1);
         assert_eq!(
             public.bundle.pre_key_id().expect("id"),

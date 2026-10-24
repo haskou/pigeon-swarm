@@ -21,7 +21,8 @@ use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch,
 };
-use pigeon_crypto::prekeys::generate_static_prekeys;
+use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
+use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{OneTimePrekey, PrekeyBatch};
@@ -180,8 +181,13 @@ pub(in crate::records) fn bundle_bytes(
     version: u64,
 ) -> Vec<u8> {
     let clock = ManualClock::at_unix_secs(1_800_000_000);
-    let (public, _) =
-        generate_static_prekeys(&account.identity, device.device_id(), &clock).unwrap();
+    let (public, _) = generate_static_prekeys_with_registration_id(
+        &account.identity,
+        device.device_id(),
+        RegistrationId::generate(),
+        &clock,
+    )
+    .unwrap();
     sign_device_bundle(&device.key, version, &public)
         .unwrap()
         .encode()

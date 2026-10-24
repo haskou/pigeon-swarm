@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use pigeon_crypto::registration_id::RegistrationId;
 use std::sync::Arc;
 
 use pigeon_crypto::clock::Clock;
@@ -20,7 +21,15 @@ fn main() {
         bundle: &PublicBundle,
         clock: Arc<dyn Clock>,
     ) {
-        let _ = Session::initiate_to_device(own, own_device, remote, bundle, None, clock);
+        let _ = Session::initiate_to_device_with_registration_id(
+            own,
+            own_device,
+            RegistrationId::generate(),
+            remote,
+            bundle,
+            None,
+            clock,
+        );
     }
     let _ = start;
 }

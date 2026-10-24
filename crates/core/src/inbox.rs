@@ -12,7 +12,7 @@ use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
     device::DeviceId,
-    prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys},
+    prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys_with_registration_id},
     session::Session,
 };
 use zeroize::Zeroizing;
@@ -41,8 +41,12 @@ impl Inbox {
         account: &Account,
         clock: Arc<dyn Clock>,
     ) -> Result<(Self, PublicBundle), CoreError> {
-        let (bundle, prekeys) =
-            generate_prekeys(&account.identity()?, account.device_id(), clock.as_ref())?;
+        let (bundle, prekeys) = generate_prekeys_with_registration_id(
+            &account.identity()?,
+            account.device_id(),
+            account.registration_id(),
+            clock.as_ref(),
+        )?;
         let inbox = Self {
             prekeys: Some(prekeys),
             sessions: HashMap::new(),

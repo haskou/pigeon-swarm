@@ -15,7 +15,8 @@
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::prekeys::{PublicBundle, generate_prekeys};
+use pigeon_crypto::prekeys::{PublicBundle, generate_prekeys_with_registration_id};
+use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::session::Session;
 use pigeon_platform::capability::{NoPasswordCapability, PlatformClass};
 use wasm_bindgen_test::wasm_bindgen_test;
@@ -42,12 +43,24 @@ fn alice_and_bob_exchange_messages_over_a_pqxdh_session() {
     let bob_identity = identity_of(SEED_V2);
     let alice_account = AccountId::of(&alice_identity.public_key().expect("public key"));
     let bob_account = AccountId::of(&bob_identity.public_key().expect("public key"));
-    let (bundle, private) =
-        generate_prekeys(&bob_identity, device(2), clock().as_ref()).expect("bundle");
+    let (bundle, private) = generate_prekeys_with_registration_id(
+        &bob_identity,
+        device(2),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("bundle");
     let received = PublicBundle::from_bytes(&bundle.to_bytes().expect("bytes")).expect("parses");
 
-    let mut alice = Session::initiate(&alice_identity, device(1), &bob_account, &received, clock())
-        .expect("initiate");
+    let mut alice = Session::initiate_with_registration_id(
+        &alice_identity,
+        device(1),
+        RegistrationId::generate(),
+        &bob_account,
+        &received,
+        clock(),
+    )
+    .expect("initiate");
     let mut bob = Session::accept(&bob_identity, private, &alice_account, device(1), clock())
         .expect("accept");
 
@@ -70,8 +83,20 @@ fn alice_and_bob_exchange_messages_over_a_pqxdh_session() {
 #[wasm_bindgen_test]
 fn two_prekey_bundles_of_one_device_differ_because_the_random_source_works() {
     let identity = identity_of(SEED_V1);
-    let (first, _) = generate_prekeys(&identity, device(1), clock().as_ref()).expect("first");
-    let (second, _) = generate_prekeys(&identity, device(1), clock().as_ref()).expect("second");
+    let (first, _) = generate_prekeys_with_registration_id(
+        &identity,
+        device(1),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("first");
+    let (second, _) = generate_prekeys_with_registration_id(
+        &identity,
+        device(1),
+        RegistrationId::generate(),
+        clock().as_ref(),
+    )
+    .expect("second");
     assert_ne!(
         first.to_bytes().expect("bytes"),
         second.to_bytes().expect("bytes"),

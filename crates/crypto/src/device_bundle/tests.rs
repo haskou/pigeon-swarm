@@ -6,7 +6,8 @@ use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::curve_key::tests::with_group_order_added;
 use crate::identity_records::device_list::DeviceSet;
-use crate::prekeys::generate_static_prekeys;
+use crate::prekeys::generate_static_prekeys_with_registration_id;
+use crate::registration_id::RegistrationId;
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
 
 struct Fixture {
@@ -22,8 +23,13 @@ impl Fixture {
         let alice = TestAccount::of(SEED_V1);
         let device_key = DeviceAuthKey::generate().expect("random");
         let devices = set_of(&[(1, &device_key)]);
-        let (bundle, _) = generate_static_prekeys(&alice.identity, device(1), &clock_at_millis(1))
-            .expect("prekeys");
+        let (bundle, _) = generate_static_prekeys_with_registration_id(
+            &alice.identity,
+            device(1),
+            RegistrationId::generate(),
+            &clock_at_millis(1),
+        )
+        .expect("prekeys");
         Self {
             alice,
             device_key,
@@ -78,9 +84,13 @@ fn a_signed_bundle_verifies_for_the_active_device_and_survives_its_encoding() {
 #[test]
 fn the_signer_leaves_the_one_time_prekey_out() {
     let fixture = Fixture::new();
-    let (with_one_time, _) =
-        crate::prekeys::generate_prekeys(&fixture.alice.identity, device(1), &clock_at_millis(1))
-            .expect("prekeys");
+    let (with_one_time, _) = crate::prekeys::generate_prekeys_with_registration_id(
+        &fixture.alice.identity,
+        device(1),
+        RegistrationId::generate(),
+        &clock_at_millis(1),
+    )
+    .expect("prekeys");
     let bundle = sign_device_bundle(&fixture.device_key, 1, &with_one_time).expect("signed");
     let verified = fixture.verify(&bundle).expect("verifies");
     assert!(
@@ -144,8 +154,13 @@ fn a_bundle_of_another_account_or_identity_key_is_refused() {
     let fixture = Fixture::new();
     let bob = TestAccount::of(SEED_V2);
     // The whole bundle is Bob's, checked against Alice's keys.
-    let (bobs, _) =
-        generate_static_prekeys(&bob.identity, device(1), &clock_at_millis(1)).expect("prekeys");
+    let (bobs, _) = generate_static_prekeys_with_registration_id(
+        &bob.identity,
+        device(1),
+        RegistrationId::generate(),
+        &clock_at_millis(1),
+    )
+    .expect("prekeys");
     let bobs = sign_device_bundle(&fixture.device_key, 1, &bobs).expect("signed");
     assert_eq!(
         fixture.verify(&bobs).err(),

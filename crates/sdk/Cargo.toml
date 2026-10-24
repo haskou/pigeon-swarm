@@ -15,15 +15,24 @@ workspace = true
 # mailbox key (`DeviceAuthKey`) and the injected `Clock`; `pigeon-proto` for the
 # wire types of the mailbox protocol. `libp2p` is the client-to-node transport
 # (an adapter behind the `port` traits; it moves to `pigeon-net` when that
-# crate gets its card). `rand` supplies mailbox ids from the operating-system
+# crate gets its card). `pigeon-store` supplies the `DeviceState` that holds the
+# device's `registration_id` (spec section 3.2; ADR 0004 lists the edge).
+# `rand` supplies mailbox ids from the operating-system
 # source only (ADR 0001 rule 9).
 [dependencies]
 libp2p = { workspace = true }
 pigeon-core = { workspace = true }
 pigeon-crypto = { workspace = true }
 pigeon-proto = { workspace = true }
+pigeon-store = { workspace = true }
 rand = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 zeroize = { workspace = true }
+
+# The `device_account` tests build a real profile (`SQLCipher` database and root
+# key) in a temporary directory, the way `pigeon-store`'s own tests do.
+[dev-dependencies]
+pigeon-platform = { workspace = true }
+tempfile = { workspace = true }

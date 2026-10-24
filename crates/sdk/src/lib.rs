@@ -6,6 +6,8 @@
 //! the inbox. The domain rules live in `pigeon-core`; this crate adds the
 //! network:
 //!
+//! - [`device`]: the account of a device, opened with the `registration_id` that
+//!   its `DeviceState` keeps (spec §3.2);
 //! - [`port`]: the two traits the messenger needs from a node connection;
 //! - [`libp2p_node`]: the adapter that speaks `/pigeon/mailbox/0` over libp2p;
 //! - [`mailbox_codec`]: the request-response framing used by that adapter.
@@ -15,6 +17,7 @@
 
 #![deny(missing_docs)]
 
+pub mod device;
 pub mod error;
 pub mod libp2p_node;
 pub mod mailbox_codec;
@@ -24,3 +27,5 @@ pub mod port;
 pub use libp2p_node::Libp2pConnector;
 pub use messenger::{Messenger, Receiver};
 pub use pigeon_core::{account::Account, contact::ContactCard};
+pub use pigeon_crypto::registration_id::RegistrationId;
+pub use pigeon_store::device_state::DeviceState;

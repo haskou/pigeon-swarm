@@ -2,20 +2,19 @@
 //! Prekey bundles: what a device publishes so others can start a session with
 //! it, and the private halves it keeps (spec §3.2, ADR 0001).
 //!
-//! [`generate_static_prekeys`] makes the static part of a bundle: one signed
+//! [`generate_static_prekeys_with_registration_id`] makes the static part of a bundle: one signed
 //! prekey and one Kyber1024 prekey (PQXDH), both signed with the identity
 //! key; the device publishes it as a `DeviceBundle` signed by its device key
 //! (ADR 0014 section 2.6, `crate::device_bundle`). The one-time prekeys are
 //! made in batches by `crate::prekey_batch::generate_one_time_prekeys` and
 //! added to the private halves with [`PrivatePrekeys::add_one_time_prekeys`].
-//! [`generate_prekeys`] is the skeleton's form: the static part and one
+//! [`generate_prekeys_with_registration_id`] is the skeleton's form: the static part and one
 //! one-time prekey in one bundle.
 //!
 //! **The registration id is the device's, drawn once** (spec §3.2,
-//! [`RegistrationId`]): the `_with_registration_id` generators take it, so
-//! every bundle a device makes carries the same value. [`generate_static_prekeys`]
-//! and [`generate_prekeys`] draw a new one per call; they stay for callers that
-//! keep no device state yet.
+//! [`RegistrationId`]): the generators take it, so every bundle a device makes
+//! carries the same value. There is no generator that draws a fresh one per
+//! call.
 //!
 //! A [`PublicBundle`] may carry no one-time prekey: libsignal accepts that
 //! (`process_prekey_bundle` at `b2a5c30`), and a node serves one without when
@@ -47,7 +46,10 @@ pub(crate) use secrets::{KyberPrekeySecret, OneTimePrekeySecret, SignedPrekeySec
 pub(crate) const MAX_PREKEY_ID: u32 = 0x00FF_FFFF;
 
 /// Generates the static prekeys of one device (a signed prekey and a Kyber
-/// prekey, both signed with `identity`) and no one-time prekey.
+/// prekey, both signed with `identity`) and no one-time prekey, for the
+/// device's own `registration_id` (spec §3.2): the value the device drew once
+/// and keeps with its state, so that every bundle and session of the device
+/// carries the same one.
 ///
 /// Returns the [`PublicBundle`] to publish (as a `DeviceBundle`, ADR 0014
 /// section 2.6) and the [`PrivatePrekeys`] to keep. The creation time stored
@@ -60,26 +62,6 @@ pub(crate) const MAX_PREKEY_ID: u32 = 0x00FF_FFFF;
 ///
 /// [`CryptoError::ClockBeforeEpoch`] if `clock` is before 1970;
 /// [`CryptoError::Internal`] if libsignal refuses to sign.
-pub fn generate_static_prekeys(
-    identity: &IdentityPrivateKey,
-    device_id: DeviceId,
-    clock: &dyn Clock,
-) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> {
-    generate_static_prekeys_with_registration_id(
-        identity,
-        device_id,
-        RegistrationId::generate(),
-        clock,
-    )
-}
-
-/// As [`generate_static_prekeys`], for the device's own `registration_id`
-/// (spec §3.2): the value the device drew once and keeps with its state, so
-/// that every bundle and session of the device carries the same one.
-///
-/// # Errors
-///
-/// As [`generate_static_prekeys`].
 pub fn generate_static_prekeys_with_registration_id(
     identity: &IdentityPrivateKey,
     device_id: DeviceId,
@@ -90,26 +72,13 @@ pub fn generate_static_prekeys_with_registration_id(
 }
 
 /// Generates the prekeys of one device with one one-time prekey, the form the
-/// skeleton's contact card carries (`pigeon-core`), and signs the signed and
-/// Kyber prekeys with `identity`. Otherwise as [`generate_static_prekeys`].
-///
-/// # Errors
-///
-/// As [`generate_static_prekeys`].
-pub fn generate_prekeys(
-    identity: &IdentityPrivateKey,
-    device_id: DeviceId,
-    clock: &dyn Clock,
-) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> {
-    generate_prekeys_with_registration_id(identity, device_id, RegistrationId::generate(), clock)
-}
-
-/// As [`generate_prekeys`], for the device's own `registration_id`; see
+/// skeleton's contact card carries (`pigeon-core`), for the device's own
+/// `registration_id`; otherwise as
 /// [`generate_static_prekeys_with_registration_id`].
 ///
 /// # Errors
 ///
-/// As [`generate_static_prekeys`].
+/// As [`generate_static_prekeys_with_registration_id`].
 pub fn generate_prekeys_with_registration_id(
     identity: &IdentityPrivateKey,
     device_id: DeviceId,
@@ -176,7 +145,7 @@ fn generate(
 }
 
 /// The public part of a device's prekeys: safe to publish, and all a peer
-/// needs to start a session with [`crate::session::Session::initiate`].
+/// needs to start a session with [`crate::session::Session::initiate_with_registration_id`].
 ///
 /// Carries the device's identity key in canonical form (ADR 0001 section 2.9),
 /// at most one one-time prekey, and, when it was assembled from a verified
@@ -349,7 +318,13 @@ mod tests {
     #[test]
     fn signed_and_kyber_prekey_timestamps_come_from_the_injected_clock() {
         let clock = clock_at_millis(1_700_000_000_123);
-        let (_, private) = generate_prekeys(&identity(), device(), &clock).expect("bundle");
+        let (_, private) = generate_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("bundle");
         let expected = Timestamp::from_epoch_millis(1_700_000_000_123);
         let signed = private.signed.to_record().expect("signed record");
         let kyber = private.kyber.to_record().expect("kyber record");
@@ -363,7 +338,13 @@ mod tests {
             std::time::UNIX_EPOCH - std::time::Duration::from_secs(1),
         );
         assert_eq!(
-            generate_prekeys(&identity(), device(), &clock).err(),
+            generate_prekeys_with_registration_id(
+                &identity(),
+                device(),
+                RegistrationId::generate(),
+                &clock
+            )
+            .err(),
             Some(CryptoError::ClockBeforeEpoch)
         );
     }
@@ -372,7 +353,13 @@ mod tests {
     fn the_public_bundle_carries_the_identity_that_signed_it() {
         let clock = clock_at_millis(1);
         let identity = identity();
-        let (public, private) = generate_prekeys(&identity, device(), &clock).expect("ok");
+        let (public, private) = generate_prekeys_with_registration_id(
+            &identity,
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         assert_eq!(
             public.identity_key(),
             &identity.public_key().expect("public")
@@ -385,7 +372,13 @@ mod tests {
     fn the_signed_and_kyber_prekeys_verify_under_the_identity_key() {
         let clock = clock_at_millis(1);
         let identity = identity();
-        let (public, _) = generate_prekeys(&identity, device(), &clock).expect("ok");
+        let (public, _) = generate_prekeys_with_registration_id(
+            &identity,
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         let identity_key = public.identity_key().to_libsignal().expect("key");
         let bundle = &public.bundle;
         let signed = bundle
@@ -410,8 +403,20 @@ mod tests {
     fn two_generations_use_different_keys() {
         let clock = clock_at_millis(1);
         let identity = identity();
-        let (first, _) = generate_prekeys(&identity, device(), &clock).expect("ok");
-        let (second, _) = generate_prekeys(&identity, device(), &clock).expect("ok");
+        let (first, _) = generate_prekeys_with_registration_id(
+            &identity,
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
+        let (second, _) = generate_prekeys_with_registration_id(
+            &identity,
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         assert_ne!(
             first.to_bytes().expect("bytes"),
             second.to_bytes().expect("bytes")
@@ -421,7 +426,13 @@ mod tests {
     #[test]
     fn the_kyber_public_key_has_the_length_the_wire_format_assumes() {
         let clock = clock_at_millis(1);
-        let (public, _) = generate_prekeys(&identity(), device(), &clock).expect("ok");
+        let (public, _) = generate_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         let kyber = public.bundle.kyber_pre_key_public().expect("kyber key");
         assert_eq!(kyber.serialize().len(), bundle_wire::KYBER_PUBLIC_KEY_LEN);
     }
@@ -429,7 +440,13 @@ mod tests {
     #[test]
     fn a_bundle_survives_the_byte_round_trip() {
         let clock = clock_at_millis(1);
-        let (public, _) = generate_prekeys(&identity(), device(), &clock).expect("ok");
+        let (public, _) = generate_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         let bytes = public.to_bytes().expect("bytes");
         assert_eq!(bytes.len(), bundle_wire::WIRE_LEN_WITH_ONE_TIME);
         let again = PublicBundle::from_bytes(&bytes).expect("parses");
@@ -443,7 +460,13 @@ mod tests {
     #[test]
     fn a_static_bundle_has_no_one_time_prekey_and_survives_the_byte_round_trip() {
         let clock = clock_at_millis(1);
-        let (public, private) = generate_static_prekeys(&identity(), device(), &clock).expect("ok");
+        let (public, private) = generate_static_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         assert!(!public.has_one_time_prekey());
         assert!(private.one_time.is_empty());
         let bytes = public.to_bytes().expect("bytes");
@@ -456,8 +479,20 @@ mod tests {
     #[test]
     fn a_presence_byte_that_does_not_match_the_length_is_refused() {
         let clock = clock_at_millis(1);
-        let (with, _) = generate_prekeys(&identity(), device(), &clock).expect("ok");
-        let (without, _) = generate_static_prekeys(&identity(), device(), &clock).expect("ok");
+        let (with, _) = generate_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
+        let (without, _) = generate_static_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         let presence = 1 + 4 + 1;
         let mut with_bytes = with.to_bytes().expect("bytes");
         let mut without_bytes = without.to_bytes().expect("bytes");
@@ -482,7 +517,13 @@ mod tests {
     #[test]
     fn a_bundle_with_a_non_canonical_one_time_or_signed_prekey_is_refused() {
         let clock = clock_at_millis(1);
-        let (public, _) = generate_prekeys(&identity(), device(), &clock).expect("ok");
+        let (public, _) = generate_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         let bytes = public.to_bytes().expect("bytes");
         // version reg dev presence | otk id | otk key (33) | signed id | signed key (33)
         let one_time_last = 1 + 4 + 1 + 1 + 4 + 32;
@@ -501,7 +542,13 @@ mod tests {
     #[test]
     fn a_one_time_prekey_can_be_put_in_and_taken_out_of_a_bundle() {
         let clock = clock_at_millis(1);
-        let (public, _) = generate_static_prekeys(&identity(), device(), &clock).expect("ok");
+        let (public, _) = generate_static_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         let key = KeyPair::generate(&mut AbortingRng).public_key;
         let with = public
             .with_one_time_prekey(Some((7, key)))
@@ -521,7 +568,13 @@ mod tests {
     #[test]
     fn truncated_padded_and_unversioned_bundles_are_refused() {
         let clock = clock_at_millis(1);
-        let (public, _) = generate_prekeys(&identity(), device(), &clock).expect("ok");
+        let (public, _) = generate_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         let bytes = public.to_bytes().expect("bytes");
 
         let mut longer = bytes.clone();
@@ -548,7 +601,13 @@ mod tests {
     #[test]
     fn a_bundle_with_a_non_canonical_identity_key_is_refused() {
         let clock = clock_at_millis(1);
-        let (public, _) = generate_prekeys(&identity(), device(), &clock).expect("ok");
+        let (public, _) = generate_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("ok");
         let mut bytes = public.to_bytes().expect("bytes");
         let last = bytes.len() - 1;
         bytes[last] |= 0x80; // bit 255 of the identity key's u coordinate

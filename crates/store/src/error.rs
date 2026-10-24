@@ -95,11 +95,11 @@ pub enum StoreError {
     /// over the cap (PS-446). Nothing is rewritten over a stored one.
     #[error("the contact record is malformed")]
     ContactMalformed,
-    /// A contact was offered with more stale `DeviceList` records than a
-    /// contact keeps (PS-449). Dropping one would forget a revocation, so the
-    /// caller refuses the record that needed the room.
-    #[error("the contact would keep more stale device lists than the cap allows")]
-    ContactStaleListsFull,
+    /// A contact was offered with more revoked device keys than a contact
+    /// keeps (PS-464, the cap is `MAX_REVOKED_KEYS`). Dropping one would forget
+    /// a revocation, so nothing is written.
+    #[error("the contact would keep more revoked device keys than the cap allows")]
+    ContactRevokedKeysFull,
     /// A contact was offered whose versions go below the stored ones, or whose
     /// record differs from the stored one at an equal version (PS-446).
     #[error("the contact record is not newer than the stored one")]

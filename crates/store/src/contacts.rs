@@ -9,32 +9,41 @@
 //! reads back, so an edited record is caught where the keys are known.
 //!
 //! One record per account, `contact.v1.<account id, 64 hex digits>`, so the
-//! two records, the pin and the stale lists are written together or not at
+//! two records, the pin and the revoked keys are written together or not at
 //! all. Layout, all integers big endian:
 //!
 //! ```text
-//! format (1)                        = 1, or 2 with stale device lists
+//! format (1)                        = 1, 2 (legacy) or 3 (revoked keys)
 //! identity_doc_version (8)
 //! device_list_version (8)
 //! pinned ML-DSA-65 identity key (1952)
 //! identity_doc_len (4)              1..=MAX_SIGNED_RECORD_BYTES
 //! device_list_len (4)               1..=MAX_SIGNED_RECORD_BYTES
-//! stale_count (1)                   format 2 only: 1..=MAX_STALE_DEVICE_LISTS
+//! count (2)                         format 3 only: 1..=MAX_REVOKED_KEYS
+//! stale_count (1)                   format 2 only: 1..=8
 //! identity_doc bytes, device_list bytes
+//! per revoked key (format 3 only): device id (1), key (33), ascending by key
 //! per stale list (format 2 only): len (4) 1..=MAX_SIGNED_RECORD_BYTES, bytes
 //! ```
 //!
-//! **Stale device lists** (PS-449) are older `DeviceList` records that taught
-//! the profile a revocation (ADR 0011 section 2.6 points 4 and 6) the newest
-//! list does not carry. The joined revocation exists only in memory, so the
-//! signed bytes that taught it are kept and the caller learns them again, with
-//! their signatures verified, each time it loads the contact. The store holds
-//! the bytes in the order the caller learned them and checks only their
-//! number and size; an encoder writes format 1 when there are none and
-//! format 2 otherwise, so one contact has exactly one encoding and a format 2
-//! record with no list is refused. While the newest `DeviceList` stays the
-//! same, a replacement must keep every stale list it had (PS-460); only a
-//! newer list may carry fewer, because its own bytes can carry the revocation.
+//! **Revoked keys** (PS-464) are the `(device id, device key)` entries the
+//! profile learned were revoked, from the newest `DeviceList` or from older or
+//! forked ones (ADR 0011 section 2.6 points 4, 6 and 6.1). The newest list may
+//! omit them, and the joined list exists only in memory, so the set is kept
+//! beside it and **only grows**: a replacement must hold the key of every
+//! entry the stored contact had, whatever the list version ([`replace`]), and
+//! a set over [`MAX_REVOKED_KEYS`] is refused whole, never trimmed. The store
+//! checks the shape (canonical keys, one entry per key, ascending order, the
+//! cap, so one set has one encoding); signatures are the caller's business.
+//! An encoder writes format 1 when there are no keys and format 3 otherwise.
+//!
+//! **Format 2** is what PS-449 wrote: older signed `DeviceList` bytes that
+//! taught a revocation, to be learned again (with their signatures verified)
+//! on each load. It is only **read**, as the contact's legacy lists, and
+//! written back byte for byte, so the compare-and-swap of [`replace`] keeps
+//! matching what is stored. The caller migrates such a contact on first load:
+//! it verifies the lists, then replaces the record by one that holds the
+//! revoked keys and no legacy list (format 3).
 //!
 //! **Replacing is a compare-and-swap.** [`replace`] takes the contact the
 //! caller read (`expected`) and writes the new one only if the stored value is
@@ -52,12 +61,15 @@
 //! `expected` against the stored bytes.
 
 mod codec;
+mod revoked;
 
 use std::fmt::Write as _;
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 
+use self::revoked::RevokedKeys;
+pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
 use crate::database::Database;
 use crate::error::StoreError;
 
@@ -69,15 +81,6 @@ const NAME_PREFIX: &str = "contact.v1.";
 /// `pigeon_proto::identity_records::MAX_RECORD_BYTES` (this crate does
 /// not name `pigeon-proto`; a test in `pigeon-sdk` pins the two together).
 pub const MAX_SIGNED_RECORD_BYTES: usize = 64 * 1024;
-
-/// The most stale device lists one contact keeps. Every list kept teaches at
-/// least one revocation the lists before it do not, so the number is the
-/// number of times the account published a revocation that a newer list
-/// published later did not carry (ADR 0011 section 2.6 points 4 and 6); a
-/// handful in practice. Eight bounds a record to ten signed records (about
-/// 640 KiB). The spec names no value: a studio default pending a decision
-/// (PS-449).
-pub const MAX_STALE_DEVICE_LISTS: usize = 8;
 
 /// A signed record and the version the caller verified in it. Public data.
 #[derive(Clone, PartialEq, Eq)]
@@ -125,7 +128,8 @@ pub struct ContactRecord {
     identity_pq: IdentityPqPublicKey,
     identity_doc: SignedRecord,
     device_list: SignedRecord,
-    stale_device_lists: Vec<Vec<u8>>,
+    revoked_keys: RevokedKeys,
+    legacy_stale_device_lists: Vec<Vec<u8>>,
 }
 
 impl ContactRecord {
@@ -141,30 +145,23 @@ impl ContactRecord {
             identity_pq,
             identity_doc,
             device_list,
-            stale_device_lists: Vec::new(),
+            revoked_keys: RevokedKeys::empty(),
+            legacy_stale_device_lists: Vec::new(),
         }
     }
 
-    /// This contact with the older `DeviceList` bytes that taught it a
-    /// revocation (see the module documentation), in the order they must be
-    /// learned again.
+    /// This contact with `revoked` as its revoked keys (see the module
+    /// documentation), in any order. It holds no legacy stale list: those are
+    /// what a contact is migrated away from, and a record has one form.
     ///
     /// # Errors
     ///
-    /// [`StoreError::ContactStaleListsFull`] for more than
-    /// [`MAX_STALE_DEVICE_LISTS`] lists; [`StoreError::ContactMalformed`] for
-    /// a list that is empty or longer than [`MAX_SIGNED_RECORD_BYTES`].
-    pub fn with_stale_device_lists(mut self, lists: Vec<Vec<u8>>) -> Result<Self, StoreError> {
-        if lists.len() > MAX_STALE_DEVICE_LISTS {
-            return Err(StoreError::ContactStaleListsFull);
-        }
-        if lists
-            .iter()
-            .any(|list| list.is_empty() || list.len() > MAX_SIGNED_RECORD_BYTES)
-        {
-            return Err(StoreError::ContactMalformed);
-        }
-        self.stale_device_lists = lists;
+    /// [`StoreError::ContactRevokedKeysFull`] for more than
+    /// [`MAX_REVOKED_KEYS`] entries (nothing is trimmed);
+    /// [`StoreError::ContactMalformed`] when two entries hold the same key.
+    pub fn with_revoked_keys(mut self, revoked: Vec<RevokedKey>) -> Result<Self, StoreError> {
+        self.revoked_keys = RevokedKeys::new(revoked)?;
+        self.legacy_stale_device_lists = Vec::new();
         Ok(self)
     }
 
@@ -186,41 +183,39 @@ impl ContactRecord {
         &self.device_list
     }
 
-    /// The older `DeviceList` bytes that taught this contact a revocation,
-    /// oldest learned first; empty for most contacts.
+    /// The revoked device keys, in ascending key order; empty for most
+    /// contacts.
     #[must_use]
-    pub fn stale_device_lists(&self) -> &[Vec<u8>] {
-        &self.stale_device_lists
+    pub fn revoked_keys(&self) -> &[RevokedKey] {
+        self.revoked_keys.as_slice()
     }
 
-    /// Whether replacing `self` by `newer` keeps the pin and goes forward on
-    /// both records, and, while the newest `DeviceList` stays the same, never
-    /// forgets a stale list: a revocation learned from one must not be
-    /// dropped by a writer that only re-wrote the contact (PS-460). Only a
-    /// newer list may carry fewer stale lists, because its own bytes can
-    /// carry the revocation.
+    /// The older `DeviceList` bytes a format 2 record holds (PS-449), in the
+    /// order they were learned; empty for every other record. The caller
+    /// verifies them and migrates the contact to revoked keys; they are never
+    /// written by this build (see the module documentation).
+    #[must_use]
+    pub fn legacy_stale_device_lists(&self) -> &[Vec<u8>] {
+        &self.legacy_stale_device_lists
+    }
+
+    /// Whether replacing `self` by `newer` keeps the pin, goes forward on both
+    /// records and never forgets a revoked key: `newer` holds the key of every
+    /// entry of `self`, whatever its `DeviceList` version, because a revocation
+    /// learned once must not be dropped by a newer list that omits it or by a
+    /// writer that only re-wrote the contact (PS-464).
     fn is_followed_by(&self, newer: &Self) -> Result<(), StoreError> {
         if self.identity_pq != newer.identity_pq {
             return Err(StoreError::ContactPinChanged);
         }
         if self.identity_doc.is_followed_by(&newer.identity_doc)
             && self.device_list.is_followed_by(&newer.device_list)
-            && self.keeps_stale_lists_in(newer)
+            && self.revoked_keys.is_kept_by(&newer.revoked_keys)
         {
             Ok(())
         } else {
             Err(StoreError::ContactNotNewer)
         }
-    }
-
-    /// Whether `newer` holds every stale list of `self`, or has a higher
-    /// `DeviceList` version (which replaces the set).
-    fn keeps_stale_lists_in(&self, newer: &Self) -> bool {
-        newer.device_list.version > self.device_list.version
-            || self
-                .stale_device_lists
-                .iter()
-                .all(|list| newer.stale_device_lists.contains(list))
     }
 }
 
@@ -258,8 +253,9 @@ pub fn load(
 ///
 /// [`StoreError::ContactPinChanged`] when `new` is pinned to another key than
 /// `expected`; [`StoreError::ContactNotNewer`] when a version of `new` is
-/// below the one in `expected`, equal with other bytes, or when `new` keeps
-/// the same `DeviceList` and forgets a stale list of `expected`;
+/// below the one in `expected`, equal with other bytes, or when `new` forgets
+/// the key of a revoked entry of `expected` (whatever its `DeviceList`
+/// version);
 /// [`StoreError::ContactChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
 /// [`StoreError::Sqlite`].

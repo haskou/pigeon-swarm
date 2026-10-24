@@ -22,28 +22,30 @@
 //! - **Pinned from the first record.** The first `IdentityDoc` accepted for an
 //!   account pins its ML-DSA-65 key; every later one must carry the same key.
 //!
-//! - **Revocations outlive the list that carried them** (PS-449). A newest list
-//!   may omit a revocation an older one published (ADR 0011 section 2.6 points
-//!   4 and 6), and the joined list holds it only in memory. So the contact also
-//!   stores the signed bytes of every older `DeviceList` that still teaches a
-//!   revocation the newest bytes do not carry (its **stale lists**), in the
-//!   order they were learned. Loading verifies the newest list and then learns
-//!   each stale list again with `VerifiedDeviceList::learn_from_stale`, which
-//!   checks both signatures; nothing read from disk is trusted unverified, and
-//!   a stale list that teaches nothing, or does not verify, makes the record
-//!   unreadable. `accept` runs the same step for a served list older than the
-//!   stored one: a list that teaches a revocation is stored as a stale list and
-//!   the contact keeps its newest list; one that teaches nothing is refused as
-//!   before. A newer list drops the stale lists its own bytes now carry and
-//!   keeps the rest, together with the list it replaces when that one still
-//!   teaches something. The number of stale lists is capped
-//!   ([`pigeon_store::contacts::MAX_STALE_DEVICE_LISTS`]); a record that would
-//!   need one more is refused, never stored with a revocation forgotten.
+//! - **Revocations outlive the list that carried them** (PS-449, PS-464). A
+//!   newest list may omit a revocation an older one published (ADR 0011
+//!   section 2.6 points 4 and 6), and the joined list holds it only in
+//!   memory. So the contact keeps the newest signed `DeviceList` **and a
+//!   never-shrinking set of revoked `(device id, device key)` entries** learned
+//!   from it and from older or forked lists (user decision 2026-10-24). After
+//!   each acceptance the set is the full revoked set of the joined list, so it
+//!   is always a superset of the set before; the store refuses a replacement
+//!   that drops a key and a set over its cap
+//!   ([`pigeon_store::contacts::MAX_REVOKED_KEYS`], equal to the tombstone cap
+//!   of ADR 0011) is refused whole. Loading verifies the newest list and then
+//!   applies the stored set as tombstones; the private module `revoked` says who
+//!   writes the set and why reading it back without a signature is trusted.
+//!   `accept` learns from a served list older than the stored one, or a fork of
+//!   it, with `VerifiedDeviceList::learn_from_stale`, which checks both
+//!   signatures before any key enters the set; one that teaches nothing is
+//!   refused as before and writes nothing. A contact written by PS-449 (format
+//!   2: older signed lists) is migrated on its first load: the lists are
+//!   verified, their revocations written as the set, the lists dropped.
 //!
-//! A reloaded list carries the same revocations as the list in memory had; the
-//! listed (active) devices come from the newest bytes alone, as before.
+//! The listed (active) devices come from the newest bytes alone.
 
 mod fork;
+mod revoked;
 
 use std::fmt;
 
@@ -51,11 +53,7 @@ use pigeon_crypto::{
     account::AccountId,
     error::RecordError,
     identity_pq::IdentityPqPublicKey,
-    identity_records::{
-        AccountKeys,
-        device_list::{StaleListOutcome, VerifiedDeviceList},
-        identity_doc::VerifiedIdentityDoc,
-    },
+    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
 };
 use pigeon_store::{
     contacts::{ContactRecord, SignedRecord},
@@ -78,7 +76,6 @@ pub struct StoredContact {
     identity_doc_bytes: Vec<u8>,
     device_list: VerifiedDeviceList,
     device_list_bytes: Vec<u8>,
-    stale_device_lists: Vec<Vec<u8>>,
 }
 
 impl fmt::Debug for StoredContact {
@@ -111,19 +108,11 @@ impl StoredContact {
         &self.identity_doc
     }
 
-    /// The `DeviceList` last accepted, verified, with the revocations joined
-    /// into it.
+    /// The `DeviceList` last accepted, verified, with every revocation the
+    /// contact holds joined into it.
     #[must_use]
     pub const fn device_list(&self) -> &VerifiedDeviceList {
         &self.device_list
-    }
-
-    /// The older `DeviceList` bytes that taught this contact a revocation the
-    /// newest list does not carry, in the order they are learned again on
-    /// load: public data.
-    #[must_use]
-    pub fn stale_device_lists(&self) -> &[Vec<u8>] {
-        &self.stale_device_lists
     }
 
     /// The pins to hand to `resolve_peer`: the pinned key and the two held
@@ -150,9 +139,9 @@ impl StoredContact {
     ///
     /// # Errors
     ///
-    /// [`SdkError::PeerRecord`] when a record, or a stale list, does not
+    /// [`SdkError::PeerRecord`] when a record, or a legacy stale list, does not
     /// verify; [`SdkError::Store`] with `ContactMalformed` when a stored
-    /// version is not the version of its record or a stale list teaches
+    /// version is not the version of its record or a legacy stale list teaches
     /// nothing.
     pub(crate) fn from_record(
         account_id: &AccountId,
@@ -172,7 +161,12 @@ impl StoredContact {
         {
             return Err(StoreError::ContactMalformed.into());
         }
-        let device_list = learn_again(newest, identity_doc.keys(), record.stale_device_lists())?;
+        let with_set = revoked::with_stored_set(newest, record.revoked_keys())?;
+        let device_list = revoked::learn_legacy_lists(
+            with_set,
+            identity_doc.keys(),
+            record.legacy_stale_device_lists(),
+        )?;
         Ok(Self {
             account_id: *account_id,
             identity_pq,
@@ -180,86 +174,44 @@ impl StoredContact {
             identity_doc_bytes: record.identity_doc().bytes().to_vec(),
             device_list,
             device_list_bytes: record.device_list().bytes().to_vec(),
-            stale_device_lists: record.stale_device_lists().to_vec(),
         })
     }
 
-    /// What the store keeps for this contact, with the versions of the
-    /// verified records.
+    /// What the store keeps for this contact: the versions of the verified
+    /// records and the full revoked set of the list the contact holds. It
+    /// holds no legacy stale list, so a contact read from a format 2 record is
+    /// migrated by storing this.
+    ///
+    /// The record is only returned if it **reads back**: the newest bytes
+    /// verified again with the set applied (`revoked::ensure_rebuilds`). At the
+    /// entry cap the joined list can hold more revoked keys than a newer list's
+    /// own entries leave room for; such a record is refused here, before
+    /// anything is written, so the held record stays readable.
     ///
     /// # Errors
     ///
-    /// [`SdkError::Store`] with `ContactMalformed` for bytes the store cannot
-    /// hold (empty, or over its cap); verified records cannot be either.
+    /// [`SdkError::PeerRecord`] with `DeviceListFull` when the record would not
+    /// read back; [`SdkError::Store`] with `ContactMalformed` for bytes the
+    /// store cannot hold (empty, or over its cap; verified records cannot be
+    /// either), or `ContactRevokedKeysFull` for a set over the cap (a verified
+    /// list cannot carry one, so nothing is trimmed and nothing is written).
     pub(crate) fn to_record(&self) -> Result<ContactRecord, SdkError> {
+        let set = revoked::revoked_set(&self.device_list)?;
+        revoked::ensure_rebuilds(&self.device_list_bytes, self.identity_doc.keys(), &set)?;
         Ok(ContactRecord::new(
             self.identity_pq.clone(),
             SignedRecord::new(self.identity_doc.version(), self.identity_doc_bytes.clone())?,
             SignedRecord::new(self.device_list.version(), self.device_list_bytes.clone())?,
         )
-        .with_stale_device_lists(self.stale_device_lists.clone())?)
+        .with_revoked_keys(set)?)
     }
 }
 
-/// The list the contact holds after it learns `stale_lists` again, in order,
-/// on top of its newest list `newest`. Each one must teach a revocation the
-/// ones before it do not: the encoder below never stores another kind.
-fn learn_again(
-    newest: VerifiedDeviceList,
-    keys: &AccountKeys,
-    stale_lists: &[Vec<u8>],
-) -> Result<VerifiedDeviceList, SdkError> {
-    let mut list = newest;
-    for bytes in stale_lists {
-        match VerifiedDeviceList::learn_from_stale(bytes, keys, &list)? {
-            StaleListOutcome::Learned(learned) => list = learned,
-            StaleListOutcome::NothingNew | StaleListOutcome::NotStale => {
-                return Err(StoreError::ContactMalformed.into());
-            }
-        }
-    }
-    Ok(list)
-}
-
-/// The `candidates`, in order, that each teach a revocation `newest` and the
-/// candidates kept before them do not: what a contact must store to hold the
-/// same revocations after a restart.
-///
-/// # Errors
-///
-/// [`SdkError::PeerRecord`] when a candidate that teaches something does not
-/// verify; `ContactMalformed` for a candidate newer than `newest`, which no
-/// caller passes. Nothing is dropped to fit the cap: more than
-/// [`pigeon_store::contacts::MAX_STALE_DEVICE_LISTS`] lists are refused where
-/// the contact becomes a record (`ContactStaleListsFull`), because dropping
-/// one would forget a revocation. The candidates are at most the held stale
-/// lists and one more, so the work here is bounded by the cap.
-fn stale_lists_to_keep<'candidate>(
-    newest: VerifiedDeviceList,
-    keys: &AccountKeys,
-    candidates: impl IntoIterator<Item = &'candidate [u8]>,
-) -> Result<Vec<Vec<u8>>, SdkError> {
-    let mut list = newest;
-    let mut kept: Vec<Vec<u8>> = Vec::new();
-    for bytes in candidates {
-        match VerifiedDeviceList::learn_from_stale(bytes, keys, &list)? {
-            StaleListOutcome::Learned(learned) => {
-                list = learned;
-                kept.push(bytes.to_vec());
-            }
-            StaleListOutcome::NothingNew => {}
-            StaleListOutcome::NotStale => return Err(StoreError::ContactMalformed.into()),
-        }
-    }
-    Ok(kept)
-}
-
-/// The device list a contact holds after an acceptance: the list itself, the
-/// bytes it is stored with, and the stale lists that keep its revocations.
+/// The device list a contact holds after an acceptance: the list itself and
+/// the bytes it is stored with.
 struct AcceptedList {
     list: VerifiedDeviceList,
     bytes: Vec<u8>,
-    stale_device_lists: Vec<Vec<u8>>,
 }
 
 /// Decides whether the records a node served are accepted for the contact
@@ -267,12 +219,12 @@ struct AcceptedList {
 ///
 /// A `DeviceList` older than the held one is not simply refused: when it is
 /// signed by the account and revokes something the contact does not have
-/// revoked, the contact learns that revocation and keeps the list as a stale
-/// list (see the module documentation). The contact keeps its newest list and
-/// version. So does a **fork**, another list signed for the held version (ADR
-/// 0011 section 2.6 point 6.1): the contact learns its revocations, and the
-/// [`Acceptance`] still says it was an equivocation, so the caller can store
-/// what was learned and report it.
+/// revoked, the contact learns that revocation (see the module
+/// documentation). The contact keeps its newest list and version. So does a
+/// **fork**, another list signed for the held version (ADR 0011 section 2.6
+/// point 6.1): the contact learns its revocations, and the [`Acceptance`]
+/// still says it was an equivocation, so the caller can store what was
+/// learned and report it.
 ///
 /// # Errors
 ///
@@ -281,9 +233,7 @@ struct AcceptedList {
 /// one, for a `DeviceList` only when it teaches no revocation);
 /// [`SdkError::PeerEquivocation`] when a record other than the held one is
 /// signed for the held version and, for a `DeviceList`, teaches no
-/// revocation. The contact may need more stale lists than the store keeps:
-/// that is refused where it becomes a record
-/// (`StoreError::ContactStaleListsFull`, see [`StoredContact::to_record`]).
+/// revocation.
 pub(crate) fn accept(
     held: Option<&StoredContact>,
     account_id: &AccountId,
@@ -304,7 +254,10 @@ pub(crate) fn accept(
         held,
     ) {
         (Ok(joined), _) => (
-            after_newer_list(held, joined, device_list_bytes, keys)?,
+            AcceptedList {
+                list: joined,
+                bytes: device_list_bytes.to_vec(),
+            },
             None,
         ),
         (Err(SdkError::PeerRecord(RecordError::NotNewer { received, known })), Some(held))
@@ -329,37 +282,9 @@ pub(crate) fn accept(
         identity_doc_bytes: identity_doc_bytes.to_vec(),
         device_list: accepted.list,
         device_list_bytes: accepted.bytes,
-        stale_device_lists: accepted.stale_device_lists,
     };
     Ok(Acceptance {
         contact,
         equivocation,
-    })
-}
-
-/// The list after `joined` (a list at or above the held version, joined to
-/// the held one) was accepted from `bytes`. The held newest list, when it is
-/// replaced, and the stale lists are kept as far as they still teach a
-/// revocation `bytes` does not carry.
-fn after_newer_list(
-    held: Option<&StoredContact>,
-    joined: VerifiedDeviceList,
-    bytes: &[u8],
-    keys: &AccountKeys,
-) -> Result<AcceptedList, SdkError> {
-    let stale_device_lists = match held {
-        None => Vec::new(),
-        Some(held) if held.device_list_bytes == bytes => held.stale_device_lists.clone(),
-        Some(held) => {
-            let replaced = std::iter::once(held.device_list_bytes.as_slice());
-            let stale = held.stale_device_lists.iter().map(Vec::as_slice);
-            let newest = VerifiedDeviceList::verify(bytes, keys, None)?;
-            stale_lists_to_keep(newest, keys, replaced.chain(stale))?
-        }
-    };
-    Ok(AcceptedList {
-        list: joined,
-        bytes: bytes.to_vec(),
-        stale_device_lists,
     })
 }

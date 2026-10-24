@@ -35,10 +35,10 @@ use source_scan::code_only;
 use support::SEED_V1;
 
 /// The files outside `crates/crypto` that may name the function: the SDK
-/// stored-contact path. Empty until PS-464 adds it; the exact entry is the
-/// security-lead's decision (PS-469 criterion 3). Paths are relative to the
+/// stored-contact path (PS-464), whose module documentation says who writes the
+/// set and why reading it back is trusted. Paths are relative to the
 /// repository root.
-const ALLOWED_CALLERS: &[&str] = &[];
+const ALLOWED_CALLERS: &[&str] = &["crates/sdk/src/contacts/revoked.rs"];
 
 /// The function under guard.
 const GUARDED_NAME: &str = "with_trusted_revocations";

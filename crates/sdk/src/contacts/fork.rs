@@ -6,8 +6,9 @@
 //! Both go to the stale step of `VerifiedDeviceList::learn_from_stale`: no
 //! signature is verified when nothing is new, and nothing but a tombstone is
 //! taken (no listed key, no addition, no id, no version). The contact keeps
-//! its newest list and its bytes; the list that taught is kept as a stale
-//! list so the revocation survives a restart.
+//! its newest list and its bytes; the revocation is stored with the rest of
+//! the contact's revoked set (`StoredContact::to_record`), so it survives a
+//! restart without keeping the list that taught it (PS-464).
 
 use pigeon_crypto::identity_records::{
     AccountKeys,
@@ -15,7 +16,7 @@ use pigeon_crypto::identity_records::{
 };
 use pigeon_net::directory::RecordKind;
 
-use super::{AcceptedList, StoredContact, stale_lists_to_keep};
+use super::{AcceptedList, StoredContact};
 use crate::error::SdkError;
 
 /// What an acceptance decided: the contact it makes and whether a record was
@@ -39,17 +40,10 @@ pub(super) fn learn_from_older_list(
     refused: SdkError,
 ) -> Result<AcceptedList, SdkError> {
     match VerifiedDeviceList::learn_from_stale(bytes, keys, &held.device_list)? {
-        StaleListOutcome::Learned(list) => {
-            let newest = VerifiedDeviceList::verify(&held.device_list_bytes, keys, None)?;
-            let stale = held.stale_device_lists.iter().map(Vec::as_slice);
-            let stale_device_lists =
-                stale_lists_to_keep(newest, keys, stale.chain(std::iter::once(bytes)))?;
-            Ok(AcceptedList {
-                list,
-                bytes: held.device_list_bytes.clone(),
-                stale_device_lists,
-            })
-        }
+        StaleListOutcome::Learned(list) => Ok(AcceptedList {
+            list,
+            bytes: held.device_list_bytes.clone(),
+        }),
         StaleListOutcome::NothingNew | StaleListOutcome::NotStale => Err(refused),
     }
 }

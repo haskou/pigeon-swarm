@@ -17,7 +17,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use pigeon_crypto::account::AccountId;
-use pigeon_crypto::identity_pq::IdentityPqPublicKey;
+use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device_auth::DeviceAuthKey;
+use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
@@ -29,7 +31,7 @@ use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_store::contacts::{
-    self, ContactRecord, MAX_SIGNED_RECORD_BYTES, MAX_STALE_DEVICE_LISTS, SignedRecord, load,
+    self, ContactRecord, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES, RevokedKey, SignedRecord, load,
     replace,
 };
 use pigeon_store::database::Database;
@@ -445,16 +447,17 @@ fn edited(profile: &Profile, account_id: &AccountId, edit: impl FnOnce(&mut Vec<
 #[test]
 fn a_record_that_is_not_what_the_store_writes_is_malformed() {
     let (alice, pin) = account_of(ALICE_SEED);
-    let edits: [(&str, Edit); 6] = [
-        ("unknown format", |record| record[0] = 3),
+    let edits: [(&str, Edit); 7] = [
+        ("unknown format", |record| record[0] = 4),
         ("format 2 on a format 1 body", |record| record[0] = 2),
+        ("format 3 on a format 1 body", |record| record[0] = 3),
         ("truncated", |record| {
             record.pop();
         }),
         ("trailing byte", |record| record.push(0)),
         ("empty", Vec::clear),
         ("record length over the cap", |record| {
-            let length_at = 1 + 8 + 8 + 1952;
+            let length_at = 1 + 8 + 8 + PQ_PUBLIC_KEY_LEN;
             record[length_at..length_at + 4].copy_from_slice(
                 &u32::try_from(MAX_SIGNED_RECORD_BYTES + 1)
                     .unwrap()
@@ -522,66 +525,86 @@ fn an_empty_signed_record_cannot_be_built() {
     );
 }
 
-// Stale device lists (PS-449)
+// Revoked keys (PS-464)
 
-fn with_stale(record: ContactRecord, lists: &[&[u8]]) -> ContactRecord {
-    record
-        .with_stale_device_lists(lists.iter().map(|list| list.to_vec()).collect())
+fn revoked_key(id: u8) -> RevokedKey {
+    (
+        DeviceId::new(id).unwrap(),
+        DeviceAuthKey::generate().unwrap().public_key().unwrap(),
+    )
+}
+
+fn with_revoked(record: ContactRecord, keys: &[RevokedKey]) -> ContactRecord {
+    record.with_revoked_keys(keys.to_vec()).unwrap()
+}
+
+/// The format byte of the stored record.
+fn stored_format(profile: &Profile, account_id: &AccountId) -> u8 {
+    profile
+        .database
+        .get(&record_name(account_id))
         .unwrap()
+        .unwrap()[0]
 }
 
 #[test]
-fn stale_device_lists_load_back_in_order_after_a_restart() {
+fn revoked_keys_load_back_after_a_restart() {
     let mut profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
-    let held = with_stale(
-        contact(&pin, (2, b"doc v2"), (6, b"list v6")),
-        &[b"stale v4", b"stale v5"],
-    );
+    let keys = [revoked_key(2), revoked_key(3)];
+    let held = with_revoked(contact(&pin, (2, b"doc v2"), (6, b"list v6")), &keys);
     replace(&profile.database, &alice, None, &held).unwrap();
 
     profile.restart();
 
     let loaded = stored(&profile.database, &alice);
     assert!(loaded == held);
-    assert_eq!(
-        loaded.stale_device_lists(),
-        [b"stale v4".to_vec(), b"stale v5".to_vec()]
-    );
+    assert_eq!(loaded.revoked_keys().len(), 2);
+    assert!(keys.iter().all(|key| loaded.revoked_keys().contains(key)));
+    assert_eq!(stored_format(&profile, &alice), 3);
 }
 
 #[test]
-fn a_contact_written_before_stale_lists_existed_is_replaced_by_one_that_has_them() {
+fn a_contact_with_no_revoked_key_is_stored_as_format_one() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    replace(
+        &profile.database,
+        &alice,
+        None,
+        &contact(&pin, (1, b"doc"), (6, b"list v6")),
+    )
+    .unwrap();
+
+    assert_eq!(stored_format(&profile, &alice), 1);
+}
+
+#[test]
+fn a_contact_written_with_no_revoked_key_is_replaced_by_one_that_has_some() {
     let profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
     let plain = contact(&pin, (1, b"doc"), (6, b"list v6"));
     replace(&profile.database, &alice, None, &plain).unwrap();
-    assert_eq!(
-        profile.database.get(&record_name(&alice)).unwrap().unwrap()[0],
-        1
-    );
-    let learned = with_stale(plain.clone(), &[b"stale v4"]);
+    let learned = with_revoked(plain.clone(), &[revoked_key(2)]);
 
-    // Same records, a stale list added: the compare-and-swap still matches the
-    // format 1 bytes, and the store accepts a record that only grew a list.
+    // Same records, a key added: the compare-and-swap still matches the
+    // format 1 bytes, and the store accepts a record that only grew a key.
     replace(&profile.database, &alice, Some(&plain), &learned).unwrap();
 
     assert!(stored(&profile.database, &alice) == learned);
-    assert_eq!(
-        profile.database.get(&record_name(&alice)).unwrap().unwrap()[0],
-        2
-    );
+    assert_eq!(stored_format(&profile, &alice), 3);
 }
 
 #[test]
-fn a_newer_list_replaces_the_stale_lists_with_the_ones_the_caller_keeps() {
+fn a_newer_list_may_add_keys_and_keeps_the_ones_it_had() {
     let profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
-    let first = with_stale(contact(&pin, (1, b"doc"), (6, b"list v6")), &[b"stale v4"]);
+    let (first_key, second_key) = (revoked_key(2), revoked_key(3));
+    let first = with_revoked(contact(&pin, (1, b"doc"), (6, b"list v6")), &[first_key]);
     replace(&profile.database, &alice, None, &first).unwrap();
-    let second = with_stale(
+    let second = with_revoked(
         contact(&pin, (1, b"doc"), (7, b"list v7")),
-        &[b"list v6", b"stale v4"],
+        &[first_key, second_key],
     );
 
     replace(&profile.database, &alice, Some(&first), &second).unwrap();
@@ -590,12 +613,29 @@ fn a_newer_list_replaces_the_stale_lists_with_the_ones_the_caller_keeps() {
 }
 
 #[test]
-fn a_stale_read_cannot_overwrite_a_contact_that_learned_a_stale_list_meanwhile() {
+fn a_contact_may_grow_its_revoked_keys_while_the_device_list_stays() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let (first_key, second_key) = (revoked_key(2), revoked_key(3));
+    let first = with_revoked(contact(&pin, (1, b"doc"), (6, b"list v6")), &[first_key]);
+    replace(&profile.database, &alice, None, &first).unwrap();
+    let grown = with_revoked(
+        contact(&pin, (1, b"doc"), (6, b"list v6")),
+        &[first_key, second_key],
+    );
+
+    replace(&profile.database, &alice, Some(&first), &grown).unwrap();
+
+    assert!(stored(&profile.database, &alice) == grown);
+}
+
+#[test]
+fn a_stale_read_cannot_overwrite_a_contact_that_learned_a_key_meanwhile() {
     let profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
     let read = contact(&pin, (1, b"doc"), (6, b"list v6"));
     replace(&profile.database, &alice, None, &read).unwrap();
-    let learned = with_stale(read.clone(), &[b"stale v4"]);
+    let learned = with_revoked(read.clone(), &[revoked_key(2)]);
     replace(&profile.database, &alice, Some(&read), &learned).unwrap();
 
     let outcome = replace(
@@ -610,49 +650,31 @@ fn a_stale_read_cannot_overwrite_a_contact_that_learned_a_stale_list_meanwhile()
 }
 
 #[test]
-fn more_stale_lists_than_the_cap_cannot_be_stored() {
-    let (_, pin) = account_of(ALICE_SEED);
-    let lists = vec![b"stale".to_vec(); MAX_STALE_DEVICE_LISTS + 1];
-
-    let outcome = contact(&pin, (1, b"doc"), (1, b"list")).with_stale_device_lists(lists);
-
-    assert_eq!(outcome.err(), Some(StoreError::ContactStaleListsFull));
-}
-
-#[test]
-fn a_stored_record_with_a_stale_list_count_above_the_cap_is_malformed() {
+fn a_replacement_that_drops_a_revoked_key_is_refused_whatever_the_list_version() {
     let profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
-    let held = with_stale(contact(&pin, (1, b"doc"), (2, b"list")), &[b"stale"]);
-    replace(&profile.database, &alice, None, &held).unwrap();
-    // Format, two versions, the pin, two lengths, then the count.
-    let count_at = 1 + 8 + 8 + 1952 + 4 + 4;
-    edited(&profile, &alice, |record| {
-        record[count_at] = u8::try_from(MAX_STALE_DEVICE_LISTS + 1).unwrap();
-    });
-
-    assert_eq!(
-        load(&profile.database, &alice).err(),
-        Some(StoreError::ContactMalformed)
-    );
-}
-
-// A stale-list set never shrinks without a newer list (PS-460)
-
-#[test]
-fn a_contact_that_forgets_a_stale_list_of_the_same_device_list_is_refused() {
-    let profile = Profile::new();
-    let (alice, pin) = account_of(ALICE_SEED);
-    let learned = with_stale(
+    let (kept, forgotten) = (revoked_key(2), revoked_key(3));
+    let learned = with_revoked(
         contact(&pin, (1, b"doc"), (6, b"list v6")),
-        &[b"stale v4", b"stale v5"],
+        &[kept, forgotten],
     );
     replace(&profile.database, &alice, None, &learned).unwrap();
 
-    for kept in [&[b"stale v4".as_slice()][..], &[]] {
-        let shrunk = with_stale(contact(&pin, (1, b"doc"), (6, b"list v6")), kept);
+    // The same list, a newer list, and a newer list that holds another key
+    // in place of the forgotten one.
+    let shrunk = [
+        with_revoked(contact(&pin, (1, b"doc"), (6, b"list v6")), &[kept]),
+        contact(&pin, (1, b"doc"), (6, b"list v6")),
+        with_revoked(contact(&pin, (1, b"doc"), (7, b"list v7")), &[kept]),
+        contact(&pin, (1, b"doc"), (7, b"list v7")),
+        with_revoked(
+            contact(&pin, (1, b"doc"), (7, b"list v7")),
+            &[kept, revoked_key(4)],
+        ),
+    ];
+    for newer in &shrunk {
         assert_eq!(
-            replace(&profile.database, &alice, Some(&learned), &shrunk),
+            replace(&profile.database, &alice, Some(&learned), newer),
             Err(StoreError::ContactNotNewer)
         );
     }
@@ -661,10 +683,13 @@ fn a_contact_that_forgets_a_stale_list_of_the_same_device_list_is_refused() {
 }
 
 #[test]
-fn a_newer_identity_doc_cannot_drop_a_stale_list_of_the_same_device_list() {
+fn a_newer_identity_doc_cannot_drop_a_revoked_key() {
     let profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
-    let learned = with_stale(contact(&pin, (1, b"doc"), (6, b"list v6")), &[b"stale v4"]);
+    let learned = with_revoked(
+        contact(&pin, (1, b"doc"), (6, b"list v6")),
+        &[revoked_key(2)],
+    );
     replace(&profile.database, &alice, None, &learned).unwrap();
 
     let outcome = replace(
@@ -678,17 +703,167 @@ fn a_newer_identity_doc_cannot_drop_a_stale_list_of_the_same_device_list() {
 }
 
 #[test]
-fn a_contact_may_grow_its_stale_lists_while_the_device_list_stays() {
+fn more_revoked_keys_than_the_cap_cannot_be_stored_and_nothing_is_written() {
     let profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
-    let first = with_stale(contact(&pin, (1, b"doc"), (6, b"list v6")), &[b"stale v4"]);
-    replace(&profile.database, &alice, None, &first).unwrap();
-    let grown = with_stale(
+    let held = with_revoked(
         contact(&pin, (1, b"doc"), (6, b"list v6")),
-        &[b"stale v4", b"fork v6"],
+        &[revoked_key(2)],
+    );
+    replace(&profile.database, &alice, None, &held).unwrap();
+    let keys: Vec<RevokedKey> = (0..=MAX_REVOKED_KEYS).map(|_| revoked_key(1)).collect();
+
+    let outcome = contact(&pin, (1, b"doc"), (7, b"list v7")).with_revoked_keys(keys);
+
+    assert_eq!(outcome.err(), Some(StoreError::ContactRevokedKeysFull));
+    assert!(stored(&profile.database, &alice) == held);
+}
+
+#[test]
+fn the_most_revoked_keys_can_be_stored() {
+    let mut profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let keys: Vec<RevokedKey> = (0..MAX_REVOKED_KEYS).map(|_| revoked_key(1)).collect();
+    let held = with_revoked(contact(&pin, (1, b"doc"), (6, b"list v6")), &keys);
+    replace(&profile.database, &alice, None, &held).unwrap();
+
+    profile.restart();
+
+    assert_eq!(
+        stored(&profile.database, &alice).revoked_keys().len(),
+        MAX_REVOKED_KEYS
+    );
+}
+
+#[test]
+fn a_stored_record_with_a_revoked_count_above_the_cap_is_malformed() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let held = with_revoked(contact(&pin, (1, b"doc"), (2, b"list")), &[revoked_key(2)]);
+    replace(&profile.database, &alice, None, &held).unwrap();
+    // Format, two versions, the pin, two lengths, then the two-byte count.
+    let count_at = 1 + 8 + 8 + PQ_PUBLIC_KEY_LEN + 4 + 4;
+    edited(&profile, &alice, |record| {
+        record[count_at..count_at + 2]
+            .copy_from_slice(&u16::try_from(MAX_REVOKED_KEYS + 1).unwrap().to_be_bytes());
+    });
+
+    assert_eq!(
+        load(&profile.database, &alice).err(),
+        Some(StoreError::ContactMalformed)
+    );
+}
+
+#[test]
+fn a_stored_revoked_key_that_is_not_canonical_is_malformed() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let held = with_revoked(contact(&pin, (1, b"doc"), (2, b"list")), &[revoked_key(2)]);
+    replace(&profile.database, &alice, None, &held).unwrap();
+    // The record ends with the entry: device id, then the key's type byte.
+    edited(&profile, &alice, |record| {
+        let type_byte_at = record.len() - 33;
+        record[type_byte_at] = 0;
+    });
+
+    assert_eq!(
+        load(&profile.database, &alice).err(),
+        Some(StoreError::ContactMalformed)
+    );
+}
+
+// Format 2, written by PS-449 (legacy stale lists)
+
+/// What PS-449 wrote for `plain` with `lists`: format 2, a count byte after the
+/// two lengths, the lists after the two records.
+fn legacy_format_two(plain: &[u8], lists: &[&[u8]]) -> Vec<u8> {
+    let count_at = 1 + 8 + 8 + PQ_PUBLIC_KEY_LEN + 4 + 4;
+    let mut bytes = plain.to_vec();
+    bytes[0] = 2;
+    bytes.insert(count_at, u8::try_from(lists.len()).unwrap());
+    for list in lists {
+        bytes.extend_from_slice(&u32::try_from(list.len()).unwrap().to_be_bytes());
+        bytes.extend_from_slice(list);
+    }
+    bytes
+}
+
+/// Stores a format 2 record for `alice` as an earlier build wrote it.
+fn store_legacy(profile: &Profile, alice: &AccountId, plain: &ContactRecord, lists: &[&[u8]]) {
+    replace(&profile.database, alice, None, plain).unwrap();
+    let name = record_name(alice);
+    let plain_bytes = profile.database.get(&name).unwrap().unwrap().to_vec();
+    profile
+        .database
+        .put(&name, &legacy_format_two(&plain_bytes, lists))
+        .unwrap();
+}
+
+#[test]
+fn a_format_two_record_loads_as_legacy_stale_lists_with_no_revoked_key() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    store_legacy(
+        &profile,
+        &alice,
+        &contact(&pin, (2, b"doc v2"), (6, b"list v6")),
+        &[b"stale v4", b"stale v5"],
     );
 
-    replace(&profile.database, &alice, Some(&first), &grown).unwrap();
+    let loaded = stored(&profile.database, &alice);
 
-    assert!(stored(&profile.database, &alice) == grown);
+    assert_eq!(
+        loaded.legacy_stale_device_lists(),
+        [b"stale v4".to_vec(), b"stale v5".to_vec()]
+    );
+    assert_eq!(loaded.revoked_keys().len(), 0);
+    assert_holds(&profile.database, &alice, (2, b"doc v2"), (6, b"list v6"));
+}
+
+#[test]
+fn a_format_two_record_is_replaced_by_the_same_contact_with_revoked_keys() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let plain = contact(&pin, (1, b"doc"), (6, b"list v6"));
+    store_legacy(&profile, &alice, &plain, &[b"stale v4"]);
+    let read = stored(&profile.database, &alice);
+    let migrated = with_revoked(plain, &[revoked_key(2)]);
+
+    // The compare-and-swap matches the format 2 bytes the profile holds.
+    replace(&profile.database, &alice, Some(&read), &migrated).unwrap();
+
+    let loaded = stored(&profile.database, &alice);
+    assert!(loaded == migrated);
+    assert_eq!(loaded.legacy_stale_device_lists().len(), 0);
+    assert_eq!(stored_format(&profile, &alice), 3);
+}
+
+#[test]
+fn a_format_two_record_read_and_written_back_is_unchanged() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    store_legacy(
+        &profile,
+        &alice,
+        &contact(&pin, (1, b"doc"), (6, b"list v6")),
+        &[b"stale v4"],
+    );
+    let before = profile
+        .database
+        .get(&record_name(&alice))
+        .unwrap()
+        .unwrap()
+        .to_vec();
+    let read = stored(&profile.database, &alice);
+
+    // A replacement equal to what was read matches the stored bytes.
+    replace(&profile.database, &alice, Some(&read), &read).unwrap();
+
+    let after = profile
+        .database
+        .get(&record_name(&alice))
+        .unwrap()
+        .unwrap()
+        .to_vec();
+    assert_eq!(after, before);
 }

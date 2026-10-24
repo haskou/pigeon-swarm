@@ -13,7 +13,7 @@
 //! - older: refused ([`RecordError::NotNewer`]);
 //! - equal version and byte-identical: accepted; it is verified again in full
 //!   (account, both signatures, the PQ pin) and a `DeviceList` keeps the held
-//!   list, with the revocations it learned from stale lists;
+//!   list, with the revocations it learned from older and forked lists;
 //! - equal version, other bytes: refused. When both signatures verify it is
 //!   two records signed for one version, [`SdkError::PeerEquivocation`]; when
 //!   they do not, the signature error, because an unsigned record proves

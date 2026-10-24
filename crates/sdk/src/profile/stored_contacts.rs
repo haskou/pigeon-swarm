@@ -3,9 +3,17 @@
 //! and replaced by a newer accepted record in one compare-and-swap of the
 //! store. The rules that decide are in [`crate::contacts`]; this module only
 //! moves the records between them and the database.
+//!
+//! A contact stored by PS-449 (format 2: older signed lists) is migrated the
+//! first time it is read, here and nowhere else: `Profile::read_contact`
+//! verifies the lists and replaces the record, in one compare-and-swap, by one
+//! that holds the revoked keys they taught (PS-464).
 
 use pigeon_crypto::account::AccountId;
-use pigeon_store::{contacts, error::StoreError};
+use pigeon_store::{
+    contacts::{self, ContactRecord},
+    error::StoreError,
+};
 
 use super::Profile;
 use crate::{
@@ -19,18 +27,55 @@ use crate::{
 /// latest; three rounds are far more than two writers of one profile need.
 const WRITE_ATTEMPTS: usize = 3;
 
+/// A contact as the store holds it and as the SDK reads it back.
+struct ReadContact {
+    /// The record exactly as stored (the `expected` of the next compare-and-swap).
+    record: ContactRecord,
+    contact: StoredContact,
+}
+
 impl Profile {
     /// The contact stored for `account_id`, with both records verified again,
     /// or `None` when the profile has none. Pass [`StoredContact::pins`] to
-    /// `resolve_peer`.
+    /// `resolve_peer`. A contact stored in the format of PS-449 is migrated
+    /// first (see the module documentation).
     ///
     /// # Errors
     /// [`SdkError::PeerRecord`] when a stored record no longer verifies;
-    /// [`SdkError::Store`] for a record the store cannot read.
+    /// [`SdkError::Store`] for a record the store cannot read, or
+    /// `ContactChanged` when another handle kept rewriting a contact that
+    /// needed migrating.
     pub fn contact(&self, account_id: &AccountId) -> Result<Option<StoredContact>, SdkError> {
-        contacts::load(&self.database, account_id)?
-            .map(|record| StoredContact::from_record(account_id, &record))
-            .transpose()
+        Ok(self.read_contact(account_id)?.map(|read| read.contact))
+    }
+
+    /// The contact stored for `account_id` with the record it was read from,
+    /// migrated to revoked keys when the record holds legacy stale lists. The
+    /// lists are verified by `StoredContact::from_record`, the migrated record
+    /// replaces the legacy one only if the stored value is still the one read,
+    /// and a lost race reads again (`WRITE_ATTEMPTS` rounds at most).
+    fn read_contact(&self, account_id: &AccountId) -> Result<Option<ReadContact>, SdkError> {
+        for _ in 0..WRITE_ATTEMPTS {
+            let Some(record) = contacts::load(&self.database, account_id)? else {
+                return Ok(None);
+            };
+            let contact = StoredContact::from_record(account_id, &record)?;
+            if record.legacy_stale_device_lists().is_empty() {
+                return Ok(Some(ReadContact { record, contact }));
+            }
+            let migrated = contact.to_record()?;
+            match contacts::replace(&self.database, account_id, Some(&record), &migrated) {
+                Ok(()) => {
+                    return Ok(Some(ReadContact {
+                        record: migrated,
+                        contact,
+                    }));
+                }
+                Err(StoreError::ContactChanged) => {}
+                Err(other) => return Err(other.into()),
+            }
+        }
+        Err(StoreError::ContactChanged.into())
     }
 
     /// Accepts the `IdentityDoc` and `DeviceList` bytes a node served for
@@ -44,9 +89,9 @@ impl Profile {
     /// `DeviceList` older than the stored one is not stored as the contact's
     /// list, but when it is signed by the account and revokes something the
     /// contact does not have revoked, the contact learns the revocation and
-    /// keeps the list as a stale list, so the revocation survives a restart
-    /// and a newer list that omits it (PS-449); the contact returned keeps its
-    /// newest list. Another `DeviceList` signed for the stored version (a
+    /// adds the key to its revoked set, so the revocation survives a restart
+    /// and a newer list that omits it (PS-449, PS-464); the contact returned
+    /// keeps its newest list. Another `DeviceList` signed for the stored version (a
     /// fork) is handled the same way, with one difference: after the
     /// revocation it taught is stored, the call still returns
     /// [`SdkError::PeerEquivocation`] (ADR 0011 section 2.6 point 6.1); read
@@ -61,9 +106,10 @@ impl Profile {
     /// [`SdkError::PeerRecord`] when a record does not verify or is older than
     /// the stored one (a `DeviceList` only when it revokes nothing new);
     /// [`SdkError::PeerEquivocation`] when a record other than the stored one is
-    /// signed for the stored version (also after storing what a fork taught); [`SdkError::Store`] for a stored record
-    /// the store cannot read, `ContactStaleListsFull` when the contact would
-    /// keep more stale lists than the cap allows (nothing is written), and
+    /// signed for the stored version (also after storing what a fork taught);
+    /// [`SdkError::Store`] for a stored record the store cannot read,
+    /// `ContactRevokedKeysFull` when the revoked set would pass its cap
+    /// (nothing is written; a verified list cannot carry that many), and
     /// `ContactChanged` when the contact kept changing under every attempt.
     pub fn accept_contact(
         &self,
@@ -72,15 +118,13 @@ impl Profile {
         device_list: &[u8],
     ) -> Result<StoredContact, SdkError> {
         for _ in 0..WRITE_ATTEMPTS {
-            let read = contacts::load(&self.database, account_id)?;
-            let held = read
-                .as_ref()
-                .map(|record| StoredContact::from_record(account_id, record))
-                .transpose()?;
-            let acceptance = accept(held.as_ref(), account_id, identity_doc, device_list)?;
+            let read = self.read_contact(account_id)?;
+            let held = read.as_ref().map(|read| &read.contact);
+            let acceptance = accept(held, account_id, identity_doc, device_list)?;
             let record = acceptance.contact.to_record()?;
-            if read.as_ref() != Some(&record) {
-                match contacts::replace(&self.database, account_id, read.as_ref(), &record) {
+            let expected = read.as_ref().map(|read| &read.record);
+            if expected != Some(&record) {
+                match contacts::replace(&self.database, account_id, expected, &record) {
                     Ok(()) => {}
                     Err(StoreError::ContactChanged) => continue,
                     Err(other) => return Err(other.into()),

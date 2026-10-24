@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Tokens of a macro argument are matched as `Name :: deserialize` only.
+fn other(bytes: &[u8]) {
+    assert!(PublicKey::<>::deserialize(bytes).is_ok());
+}

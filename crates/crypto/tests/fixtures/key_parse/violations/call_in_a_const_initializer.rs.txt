@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+const PARSED: bool = PublicKey::deserialize(&[]).is_ok();
+
+fn other() {}

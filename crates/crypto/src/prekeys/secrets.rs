@@ -95,12 +95,22 @@ pub(crate) struct SignedPrekeySecret {
     /// Not secret; kept so the record can be rebuilt without a derivation.
     public_key: PublicKey,
     /// Not secret: the identity key's signature over `public_key`.
-    signature: Vec<u8>,
+    signature: [u8; SIGNATURE_LEN],
     private_key: Secret<[u8; SIGNED_PRIVATE_KEY_LEN]>,
 }
 
 /// Length of a serialized Curve25519 private key.
 const SIGNED_PRIVATE_KEY_LEN: usize = 32;
+
+/// Length of the `XEdDSA` signature of the identity key over a prekey's public
+/// key: libsignal's `calculate_signature` returns exactly this many bytes.
+const SIGNATURE_LEN: usize = 64;
+
+/// The prekey signature `bytes` as the fixed-size array the holders keep, so a
+/// signature of another length cannot be stored (PS-425).
+pub(crate) fn fixed_signature(bytes: &[u8]) -> Result<[u8; SIGNATURE_LEN], CryptoError> {
+    bytes.try_into().map_err(internal)
+}
 
 impl SignedPrekeySecret {
     /// Moves the private key of `pair` into a wiped block under `id`.
@@ -108,13 +118,13 @@ impl SignedPrekeySecret {
         id: SignedPreKeyId,
         created: Timestamp,
         pair: &KeyPair,
-        signature: &[u8],
+        signature: &[u8; SIGNATURE_LEN],
     ) -> Result<Self, CryptoError> {
         Ok(Self {
             id,
             created,
             public_key: pair.public_key,
-            signature: signature.to_vec(),
+            signature: *signature,
             private_key: wiped_copy(&Zeroizing::new(pair.private_key.serialize()))?,
         })
     }
@@ -155,7 +165,7 @@ pub(crate) struct KyberPrekeySecret {
     /// Not secret; kept so the record can be rebuilt without a derivation.
     public_key: kem::PublicKey,
     /// Not secret: the identity key's signature over `public_key`.
-    signature: Vec<u8>,
+    signature: [u8; SIGNATURE_LEN],
     private_key: Secret<[u8; KYBER_SERIALIZED_SECRET_KEY_LEN]>,
 }
 
@@ -170,14 +180,14 @@ impl KyberPrekeySecret {
         id: KyberPreKeyId,
         created: Timestamp,
         pair: &kem::KeyPair,
-        signature: &[u8],
+        signature: &[u8; SIGNATURE_LEN],
     ) -> Result<Self, CryptoError> {
         let serialized = Zeroizing::new(pair.secret_key.serialize());
         Ok(Self {
             id,
             created,
             public_key: pair.public_key.clone(),
-            signature: signature.to_vec(),
+            signature: *signature,
             private_key: wiped_copy(&serialized)?,
         })
     }
@@ -295,6 +305,33 @@ mod tests {
         assert_eq!(
             record.secret_key().expect("secret").serialize(),
             pair.secret_key.serialize()
+        );
+    }
+
+    #[test]
+    fn a_signature_of_another_length_than_sixty_four_is_refused() {
+        assert!(fixed_signature(&[1_u8; 63]).is_err());
+        assert!(fixed_signature(&[1_u8; 65]).is_err());
+        assert!(fixed_signature(&[]).is_err());
+        assert_eq!(fixed_signature(&[1_u8; 64]).expect("exact"), [1_u8; 64]);
+    }
+
+    #[test]
+    fn the_signatures_held_privately_are_the_ones_in_the_published_bundle() {
+        let (public, private) = generate_prekeys_with_registration_id(
+            &identity(),
+            device(),
+            RegistrationId::generate(),
+            &clock_at_millis(1),
+        )
+        .expect("prekeys");
+        assert_eq!(
+            public.bundle.signed_pre_key_signature().expect("signed"),
+            private.signed.signature
+        );
+        assert_eq!(
+            public.bundle.kyber_pre_key_signature().expect("kyber"),
+            private.kyber.signature
         );
     }
 

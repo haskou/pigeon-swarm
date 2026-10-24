@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+struct Holder;
+
+impl Holder {
+    type Point = libsignal_protocol::kem::PublicKey;
+}
+
+fn other(bytes: &[u8]) -> bool {
+    Point::deserialize(bytes).is_ok()
+}

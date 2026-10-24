@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+type Point = libsignal_protocol::PublicKey;
+
+fn other(bytes: &[u8]) -> bool {
+    Point::deserialize(bytes).is_ok()
+}

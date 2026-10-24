@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Needs macro expansion: a follow-up for a compiler-based check.
+macro_rules! parse {
+    ($type:ident, $bytes:expr) => {
+        $type::deserialize($bytes)
+    };
+}
+
+fn other(bytes: &[u8]) {
+    let _ = parse!(PublicKey, bytes);
+}

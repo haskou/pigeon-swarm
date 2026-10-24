@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+struct Holder;
+
+impl Holder {
+    #[cfg(test)]
+    fn helper(bytes: &[u8]) -> bool {
+        PublicKey::deserialize(bytes).is_ok()
+    }
+}

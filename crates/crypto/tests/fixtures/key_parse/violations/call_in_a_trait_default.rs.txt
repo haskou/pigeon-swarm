@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+trait Parser {
+    fn other(&self, bytes: &[u8]) -> bool {
+        PublicKey::deserialize(bytes).is_ok()
+    }
+}

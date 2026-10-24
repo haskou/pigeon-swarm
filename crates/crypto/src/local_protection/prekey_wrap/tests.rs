@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use libsignal_protocol::{KeyPair, kem};
+
 use super::*;
 use crate::account::AccountId;
 use crate::clock::tests::{FixedClock, clock_at_millis};
@@ -12,6 +14,7 @@ use crate::prekey_batch::generate_one_time_prekeys;
 use crate::prekeys::{
     MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID, PublicBundle, generate_prekeys_with_registration_id,
 };
+use crate::random::AbortingRng;
 use crate::seed::Seed;
 use crate::session::Session;
 
@@ -342,6 +345,155 @@ fn a_sealed_plaintext_that_is_not_canonical_is_refused_after_the_tag() {
             open_it(&root_key, &sealed_around(&root_key, &edited)).err(),
             Some(LocalProtectionError::Malformed),
             "{name}"
+        );
+    }
+}
+
+const SIGNED_PUBLIC_AT: usize = 12;
+const ONE_TIME_PUBLIC_AT: usize = FIRST_ONE_TIME_AT + 4;
+const ONE_TIME_PRIVATE_AT: usize = FIRST_ONE_TIME_AT + 4 + 33;
+const KYBER_SECRET_BODY_AT: usize = KYBER_SECRET_AT + 1;
+/// Where the Kyber secret key embeds the public key (FIPS 203: after the
+/// 1536 bytes of `dk_PKE`).
+const KYBER_EMBEDDED_PUBLIC_AT: usize = KYBER_SECRET_BODY_AT + 1536;
+
+/// `plaintext` with `bytes` written at `at`, sealed with the real key: the
+/// pair edits below are all real keys, so only the pairing is wrong.
+fn sealed_with(root_key: &RootKey, plaintext: &[u8], at: usize, bytes: &[u8]) -> Vec<u8> {
+    let mut edited = plaintext.to_vec();
+    edited[at..at + bytes.len()].copy_from_slice(bytes);
+    sealed_around(root_key, &edited)
+}
+
+fn malformed(result: Result<PrivatePrekeys, LocalProtectionError>) -> bool {
+    result.err() == Some(LocalProtectionError::Malformed)
+}
+
+/// PS-425: libsignal pairs any two valid keys, so a canonical plaintext whose
+/// private key belongs to another public key must be refused at open, for the
+/// signed and the one-time prekey. The control writes the key's own bytes back.
+#[test]
+fn a_curve_private_key_that_does_not_derive_its_public_key_is_refused() {
+    let root_key = RootKey::generate(None);
+    let (_, prekeys) = prekeys_holding(1);
+    let canonical = plaintext_of(&prekeys);
+    for (name, private_at) in [
+        ("signed", SIGNED_PRIVATE_AT),
+        ("one-time", ONE_TIME_PRIVATE_AT),
+    ] {
+        let own = canonical[private_at..private_at + 32].to_vec();
+        assert!(
+            open_it(
+                &root_key,
+                &sealed_with(&root_key, &canonical, private_at, &own)
+            )
+            .is_ok(),
+            "{name}: control"
+        );
+        let stranger = KeyPair::generate(&mut AbortingRng).private_key.serialize();
+        assert_ne!(stranger.as_slice(), own.as_slice());
+        assert!(
+            malformed(open_it(
+                &root_key,
+                &sealed_with(&root_key, &canonical, private_at, &stranger)
+            )),
+            "{name}: another real private key"
+        );
+    }
+}
+
+/// The same pair edit on the other half: a real, canonical public key from
+/// another pair in front of the unchanged private key.
+#[test]
+fn a_curve_public_key_that_the_private_key_does_not_derive_is_refused() {
+    let root_key = RootKey::generate(None);
+    let (_, prekeys) = prekeys_holding(1);
+    let canonical = plaintext_of(&prekeys);
+    for (name, public_at) in [
+        ("signed", SIGNED_PUBLIC_AT),
+        ("one-time", ONE_TIME_PUBLIC_AT),
+    ] {
+        let stranger = KeyPair::generate(&mut AbortingRng).public_key.serialize();
+        assert!(
+            malformed(open_it(
+                &root_key,
+                &sealed_with(&root_key, &canonical, public_at, &stranger)
+            )),
+            "{name}"
+        );
+    }
+}
+
+/// PS-425: the Kyber public key stored beside the secret key must be the one
+/// the secret key embeds. Real keys of another pair on either side, and one
+/// flipped bit on either side, are refused; the control opens.
+#[test]
+fn a_kyber_public_key_that_the_secret_key_does_not_embed_is_refused() {
+    let root_key = RootKey::generate(None);
+    let (_, prekeys) = prekeys_holding(1);
+    let canonical = plaintext_of(&prekeys);
+    let stranger = kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut AbortingRng);
+    let stranger_public = stranger.public_key.serialize();
+    let stranger_secret = stranger.secret_key.serialize();
+
+    let own_public = canonical[KYBER_PUBLIC_AT..KYBER_PUBLIC_AT + 1569].to_vec();
+    assert!(
+        open_it(
+            &root_key,
+            &sealed_with(&root_key, &canonical, KYBER_PUBLIC_AT, &own_public)
+        )
+        .is_ok(),
+        "control"
+    );
+    assert!(
+        malformed(open_it(
+            &root_key,
+            &sealed_with(&root_key, &canonical, KYBER_PUBLIC_AT, &stranger_public)
+        )),
+        "another pair's public key"
+    );
+    assert!(
+        malformed(open_it(
+            &root_key,
+            &sealed_with(&root_key, &canonical, KYBER_SECRET_AT, &stranger_secret)
+        )),
+        "another pair's secret key"
+    );
+    for (name, at) in [
+        ("stored public key", KYBER_PUBLIC_AT + 800),
+        ("embedded public key", KYBER_EMBEDDED_PUBLIC_AT + 800),
+        (
+            "first byte of the embedded public key",
+            KYBER_EMBEDDED_PUBLIC_AT,
+        ),
+        (
+            "last byte of the embedded public key",
+            KYBER_EMBEDDED_PUBLIC_AT + 1567,
+        ),
+    ] {
+        let mut edited = canonical.clone();
+        edited[at] ^= 1;
+        assert!(
+            malformed(open_it(&root_key, &sealed_around(&root_key, &edited))),
+            "{name}"
+        );
+    }
+}
+
+/// Documented limit (`secrets::codec` module doc): only the embedded public key
+/// is compared, so a changed `dk_PKE` byte or `z` opens. If a later card adds a
+/// decapsulation check, this test flips and says so.
+#[test]
+fn a_changed_kyber_decapsulation_half_is_not_detected_a_documented_limit() {
+    let root_key = RootKey::generate(None);
+    let (_, prekeys) = prekeys_holding(1);
+    let canonical = plaintext_of(&prekeys);
+    for at in [KYBER_SECRET_BODY_AT + 10, KYBER_SECRET_AT + 3168] {
+        let mut edited = canonical.clone();
+        edited[at] ^= 1;
+        assert!(
+            open_it(&root_key, &sealed_around(&root_key, &edited)).is_ok(),
+            "offset {at}"
         );
     }
 }

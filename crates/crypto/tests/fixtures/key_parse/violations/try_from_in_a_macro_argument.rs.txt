@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// try_from named by path inside a macro argument.
+fn other(bytes: &[u8]) {
+    assert!(PublicKey::try_from(bytes).is_ok());
+}

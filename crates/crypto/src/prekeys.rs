@@ -153,8 +153,18 @@ fn generate(
             .iter()
             .map(|(id, pair)| OneTimePrekeySecret::new(*id, pair))
             .collect::<Result<_, _>>()?,
-        signed: SignedPrekeySecret::new(signed_id, created, &signed_pair, &signed_signature)?,
-        kyber: KyberPrekeySecret::new(kyber_id, created, &kyber_pair, &kyber_signature)?,
+        signed: SignedPrekeySecret::new(
+            signed_id,
+            created,
+            &signed_pair,
+            &secrets::fixed_signature(&signed_signature)?,
+        )?,
+        kyber: KyberPrekeySecret::new(
+            kyber_id,
+            created,
+            &kyber_pair,
+            &secrets::fixed_signature(&kyber_signature)?,
+        )?,
     };
     Ok((public, private))
 }

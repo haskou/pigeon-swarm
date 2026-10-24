@@ -13,6 +13,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod source_scan;
+// Not declared in `source_scan/mod.rs` (outside this card's paths, PS-425).
+#[path = "source_scan/key_parse.rs"]
+mod key_parse;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1386,4 +1389,365 @@ fn each_refusal_of_the_prk_rule_says_why() {
     assert!(refusal("prk_discarded").contains("not bound as"));
     assert!(refusal("no_finalize_binding").contains("cannot be followed"));
     assert!(refusal("no_expand_call").contains("expand step cannot be found"));
+}
+
+// ---------------------------------------------------------------------------
+// PS-425: public key bytes are parsed in one place (`key_parse`).
+
+const KEY_PARSE_FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/key_parse");
+
+/// Ways to name `PublicKey::deserialize` outside `curve_key` and `bundle_wire`
+/// that the rule must report. Checked against the directory.
+const KEY_PARSE_VIOLATIONS: &[&str] = &[
+    "alias_of_an_alias",
+    "alias_used_in_a_macro",
+    "associated_type_alias",
+    "call_after_a_cfg_test_module",
+    "call_in_a_closure",
+    "call_in_a_const_initializer",
+    "call_in_a_macro_argument",
+    "call_in_a_macro_with_a_lifetime_and_literal",
+    "call_in_a_method",
+    "call_in_a_nested_function",
+    "call_in_a_nested_macro_group",
+    "call_in_a_trait_default",
+    "call_in_an_inline_module",
+    "call_under_cfg_all_test_and_another_flag",
+    "call_under_cfg_not_test",
+    "full_path_call",
+    "function_pointer_binding",
+    "kem_path_call",
+    "kem_try_from_call",
+    "passed_to_map",
+    "plain_call",
+    "qualified_full_path_in_angle_brackets",
+    "qualified_trait_call",
+    "qualified_type_call",
+    "raw_identifier_call",
+    "spaced_path_call",
+    "try_from_call",
+    "try_from_in_a_macro_argument",
+    "turbofish_call",
+    "type_alias_call",
+    "use_rename_call",
+    "use_rename_in_a_group",
+    "use_rename_of_self_in_a_group",
+    "use_rename_to_a_raw_identifier",
+];
+
+/// Shapes the rule accepts; `known_escape_*` are documented escapes.
+const KEY_PARSE_CLEAN: &[&str] = &[
+    "a_function_named_deserialize",
+    "an_alias_of_another_type",
+    "known_escape_from_public_and_private",
+    "known_escape_macro_built_path",
+    "known_escape_turbofish_in_a_macro",
+    "mentions_in_comments_and_strings",
+    "other_types_named_deserialize",
+    "other_types_named_try_from",
+    "string_inside_a_macro_argument",
+    "test_function_with_the_parser",
+    "test_impl_item_with_the_parser",
+    "test_module_with_the_parser",
+    "test_trait_item_with_the_parser",
+    "the_public_key_type_without_the_parser",
+];
+
+/// Sources the rule cannot judge: each must be an error, not a pass.
+const KEY_PARSE_REFUSED: &[&str] = &[
+    "does_not_parse",
+    "include_macro",
+    "include_macro_in_a_macro_argument",
+    "include_macro_inside_macro_rules",
+    "include_macro_with_a_path_in_a_function",
+    "module_with_a_path_attribute",
+    "path_attribute_on_a_nested_module",
+    "unclosed_macro_block",
+];
+
+fn key_parse_uses_of(path: &str, text: &str) -> Result<Vec<key_parse::Use>, String> {
+    key_parse::public_key_parse_uses(&[(path.to_owned(), text.to_owned())])
+}
+
+fn files(sources: &[(&str, &str)]) -> Vec<(String, String)> {
+    sources
+        .iter()
+        .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
+        .collect()
+}
+
+/// ADR 0001 section 2.9: the canonical-form checks live in `curve_key` and
+/// `bundle_wire`; a third caller of libsignal's parser would skip them.
+#[test]
+fn public_key_bytes_are_parsed_only_by_curve_key_and_bundle_wire() {
+    let sources: Vec<(String, String)> = rust_sources(Path::new(SRC))
+        .into_iter()
+        .map(|(path, text)| (relative_to_src(&path), text))
+        .collect();
+    let uses = key_parse::public_key_parse_uses(&sources).expect("the product source is judged");
+    let mut parsers: Vec<&str> = uses.iter().map(|(file, _)| file.as_str()).collect();
+    parsers.sort_unstable();
+    parsers.dedup();
+    assert_eq!(
+        parsers,
+        ["bundle_wire.rs", "curve_key.rs"],
+        "the rule sees both allowed parsers, so it is not vacuous"
+    );
+    assert_eq!(key_parse::outside_the_parser_modules(uses), []);
+}
+
+#[test]
+fn the_key_parse_fixture_manifests_equal_their_directories() {
+    assert_manifest_equals(KEY_PARSE_FIXTURES, "violations", KEY_PARSE_VIOLATIONS);
+    assert_manifest_equals(KEY_PARSE_FIXTURES, "clean", KEY_PARSE_CLEAN);
+    assert_manifest_equals(KEY_PARSE_FIXTURES, "refused", KEY_PARSE_REFUSED);
+}
+
+#[test]
+fn every_planted_way_to_name_the_public_key_parser_is_reported_in_its_function() {
+    for (name, text) in fixtures_in(KEY_PARSE_FIXTURES, "violations") {
+        let uses = key_parse_uses_of(&format!("{name}.rs"), &text)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(!uses.is_empty(), "{name}: not reported");
+        let function = if name == "call_in_a_const_initializer" {
+            ""
+        } else {
+            "other"
+        };
+        assert!(
+            uses.iter().all(|(_, found)| found == function),
+            "{name}: reported {uses:?}, expected the function `{function}`"
+        );
+    }
+}
+
+#[test]
+fn the_accepted_shapes_of_the_public_key_parser_rule_are_not_reported() {
+    for (name, text) in fixtures_in(KEY_PARSE_FIXTURES, "clean") {
+        let uses = key_parse_uses_of(&format!("{name}.rs"), &text)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(uses, [], "{name}");
+    }
+}
+
+#[test]
+fn a_source_the_public_key_parser_rule_cannot_judge_is_an_error_not_a_pass() {
+    for (name, text) in fixtures_in(KEY_PARSE_FIXTURES, "refused") {
+        let found = key_parse_uses_of(&format!("{name}.rs"), &text);
+        assert!(
+            found.is_err(),
+            "refused/{name}.rs.txt was judged: {found:?}"
+        );
+    }
+    assert!(key_parse::public_key_parse_uses(&[]).is_err(), "no files");
+}
+
+#[test]
+fn each_refusal_of_the_public_key_parser_rule_says_why() {
+    let refusal = |name: &str| {
+        let text = fixtures_in(KEY_PARSE_FIXTURES, "refused")
+            .into_iter()
+            .find(|(fixture, _)| fixture == name)
+            .expect("fixture exists")
+            .1;
+        key_parse_uses_of("x.rs", &text).expect_err("refused")
+    };
+    assert!(refusal("does_not_parse").contains("does not parse"));
+    assert!(refusal("unclosed_macro_block").contains("does not parse"));
+    assert!(refusal("module_with_a_path_attribute").contains("#[path]"));
+    assert!(refusal("path_attribute_on_a_nested_module").contains("#[path]"));
+    for name in [
+        "include_macro",
+        "include_macro_in_a_macro_argument",
+        "include_macro_inside_macro_rules",
+        "include_macro_with_a_path_in_a_function",
+    ] {
+        assert!(refusal(name).contains("include!"), "{name}");
+    }
+}
+
+const CALL: &str = "pub fn other() { let _ = PublicKey::deserialize(bytes); }";
+
+/// `#[cfg(test)] mod x;` next to another declaration of the same file (for
+/// example `#[cfg(not(test))] mod x;`) compiles `x.rs` in production, so the
+/// scan must not skip it as test code: it is an error.
+#[test]
+fn a_file_declared_as_cfg_test_and_as_product_code_is_an_error() {
+    let cases: [(&str, &[(&str, &str)]); 6] = [
+        (
+            "cfg(not(test)) after cfg(test)",
+            &[
+                ("lib.rs", "#[cfg(test)] mod x; #[cfg(not(test))] mod x;"),
+                ("x.rs", CALL),
+            ],
+        ),
+        (
+            "cfg(not(test)) before cfg(test)",
+            &[
+                ("lib.rs", "#[cfg(not(test))] mod x; #[cfg(test)] mod x;"),
+                ("x.rs", CALL),
+            ],
+        ),
+        (
+            "an undecorated declaration",
+            &[("lib.rs", "#[cfg(test)] mod x; mod x;"), ("x.rs", CALL)],
+        ),
+        (
+            "cfg(all(test, unix)) is not exactly cfg(test)",
+            &[
+                (
+                    "lib.rs",
+                    "#[cfg(test)] mod x; #[cfg(all(test, unix))] mod x;",
+                ),
+                ("x.rs", CALL),
+            ],
+        ),
+        (
+            "the mod.rs layout",
+            &[
+                ("lib.rs", "#[cfg(test)] mod x; #[cfg(not(test))] mod x;"),
+                ("x/mod.rs", CALL),
+            ],
+        ),
+        (
+            "an inline product module around a file below the test directory",
+            &[
+                ("lib.rs", "#[cfg(test)] mod x; mod x { mod y; }"),
+                ("x/y.rs", CALL),
+            ],
+        ),
+    ];
+    for (name, sources) in cases {
+        let error = key_parse::public_key_parse_uses(&files(sources))
+            .expect_err(&format!("{name} was judged"));
+        assert!(
+            error.contains("cfg(test) and as product"),
+            "{name}: {error}"
+        );
+    }
+}
+
+/// The error needs two declarations of the same file: a module of the same
+/// name in another directory, and a declaration inside a test file, stay what
+/// they are.
+#[test]
+fn a_cfg_test_file_declared_once_stays_test_code() {
+    let sources = files(&[
+        ("lib.rs", "#[cfg(test)] mod x; mod product;"),
+        ("x.rs", "mod nested;"),
+        ("x/nested.rs", CALL),
+        ("product.rs", "mod x;"),
+        ("product/x.rs", "pub fn f() {}"),
+    ]);
+    assert_eq!(key_parse::public_key_parse_uses(&sources), Ok(vec![]));
+}
+
+/// `include!` pulls a file in without a `mod` declaration, so the scan could
+/// not tell test code from product code: it is refused.
+#[test]
+fn an_include_macro_beside_a_cfg_test_module_is_an_error() {
+    let sources = files(&[
+        ("lib.rs", "#[cfg(test)] mod x; include!(\"x.rs\");"),
+        ("x.rs", CALL),
+    ]);
+    let error = key_parse::public_key_parse_uses(&sources).expect_err("refused");
+    assert!(error.contains("include!"), "{error}");
+}
+
+/// Other `include_*` macros embed data, not code, and stay allowed.
+#[test]
+fn include_str_and_include_bytes_are_not_include() {
+    let text = "static A: &str = include_str!(\"a.txt\"); static B: &[u8] = include_bytes!(\"b\");";
+    assert_eq!(key_parse_uses_of("x.rs", text), Ok(vec![]));
+}
+
+/// An `include!` in test code is test code: only product code is judged.
+#[test]
+fn an_include_macro_under_cfg_test_is_not_judged() {
+    let text = "#[cfg(test)] mod tests { fn t() { include!(\"x.rs\"); } }";
+    assert_eq!(key_parse_uses_of("x.rs", text), Ok(vec![]));
+}
+
+/// An alias declared in one file and used in another is still followed: the
+/// aliases are collected over the whole crate before the calls are matched.
+#[test]
+fn a_public_key_alias_declared_in_another_file_is_followed() {
+    let uses = key_parse::public_key_parse_uses(&files(&[
+        (
+            "a.rs",
+            "pub(crate) use libsignal_protocol::PublicKey as Curve;",
+        ),
+        ("b.rs", "fn other() { let _ = Curve::deserialize(r); }"),
+    ]))
+    .expect("judged");
+    assert_eq!(uses, [("b.rs".to_owned(), "other".to_owned())]);
+}
+
+/// `#[cfg(test)] mod tests;` loads a file that is test code, wherever the
+/// parent sits in the module tree, and the modules below that file with it. A
+/// module that is not cfg(test) stays in the scan.
+#[test]
+fn files_loaded_by_a_cfg_test_module_declaration_are_not_product_code() {
+    let call = "fn other() { let _ = PublicKey::deserialize(bytes); }";
+    let sources = files(&[
+        ("lib.rs", "#[cfg(test)] mod top_tests; mod product;"),
+        ("top_tests.rs", call),
+        ("product.rs", "#[cfg(test)] mod tests; mod helper;"),
+        ("product/tests.rs", "mod scope;"),
+        ("product/tests/scope.rs", call),
+        ("product/helper.rs", call),
+        ("group/mod.rs", "#[cfg(test)] mod tests;"),
+        ("group/tests/mod.rs", call),
+        ("inline.rs", "mod outer { #[cfg(test)] mod tests; }"),
+        ("inline/outer/tests.rs", call),
+    ]);
+    let uses = key_parse::public_key_parse_uses(&sources).expect("judged");
+    assert_eq!(uses, [("product/helper.rs".to_owned(), "other".to_owned())]);
+}
+
+#[test]
+fn only_curve_key_and_bundle_wire_may_name_the_public_key_parser() {
+    let uses: Vec<key_parse::Use> = [
+        "curve_key.rs",
+        "curve_key/canonical.rs",
+        "bundle_wire.rs",
+        "bundle_wire/kyber.rs",
+        "curve_key_helpers.rs",
+        "prekeys/curve_key.rs",
+        "bundle_wire_extra.rs",
+        "identity_store.rs",
+    ]
+    .iter()
+    .map(|file| ((*file).to_owned(), "f".to_owned()))
+    .collect();
+    let files_left: Vec<String> = key_parse::outside_the_parser_modules(uses)
+        .into_iter()
+        .map(|(file, _)| file)
+        .collect();
+    assert_eq!(
+        files_left,
+        [
+            "curve_key_helpers.rs",
+            "prekeys/curve_key.rs",
+            "bundle_wire_extra.rs",
+            "identity_store.rs"
+        ]
+    );
+}
+
+/// The normalising steps of the scan must not hide code: a cfg(test) on a
+/// neighbour does not skip the next item, and a `cfg(test)` word in a string
+/// or another attribute does not make an item test code.
+#[test]
+fn only_an_exact_cfg_test_attribute_skips_an_item() {
+    let sources = [
+        "#[cfg(test)] fn skipped() { PublicKey::deserialize(b); } fn other() { PublicKey::deserialize(b); }",
+        "#[doc = \"cfg(test)\"] fn other() { PublicKey::deserialize(b); }",
+        "#[cfg_attr(test, allow(dead_code))] fn other() { PublicKey::deserialize(b); }",
+        "#[cfg(feature = \"test\")] fn other() { PublicKey::deserialize(b); }",
+    ];
+    for source in sources {
+        let uses = key_parse_uses_of("x.rs", source).expect("judged");
+        assert_eq!(uses, [("x.rs".to_owned(), "other".to_owned())], "{source}");
+    }
 }

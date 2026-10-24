@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The same libsignal parser behind another function name: a known escape.
+fn other(bytes: &[u8]) {
+    let _ = KeyPair::from_public_and_private(bytes, bytes);
+}

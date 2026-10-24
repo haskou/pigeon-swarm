@@ -19,20 +19,33 @@
 //! allow-list (`bundle_wire::kyber_public_key`), a Curve25519 private key that
 //! is not clamped (libsignal serializes it clamped, so another bit pattern is
 //! a second encoding of the same key), and a Kyber secret key whose type byte
-//! is not Kyber1024. The decoder runs on bytes that already passed the AES-GCM tag,
-//! so these checks are the canonical-form rule of the handbook, not a defence
+//! is not Kyber1024. It also refuses a pair that does not belong together
+//! (PS-425): libsignal's `KeyPair::from_public_and_private` checks nothing, so
+//! each Curve25519 private key must derive the public key stored beside it, and
+//! the Kyber public key stored beside the secret key must equal the one the
+//! secret key embeds (the ML-KEM-1024 decapsulation key of FIPS 203 algorithm
+//! 16 is `dk_PKE (1536) ‖ ek (1568) ‖ H(ek) (32) ‖ z (32)`; libsignal at
+//! `b2a5c30` stores it after its one type byte). The Kyber check covers `ek`
+//! only: the rest of the secret key cannot be tied to the public key without
+//! running a decapsulation, so a corrupted `dk_PKE` or `z` is a documented
+//! limit. The decoder runs on bytes that already passed the AES-GCM tag, so
+//! these checks are the canonical-form rule of the handbook, not a defence
 //! against a forger.
 //!
 //! The encoders append to a [`Zeroizing`] buffer the caller reserved at full
 //! size, so nothing is copied by a reallocation; the decoders copy each private
 //! key into its wiped block at once.
 
-use libsignal_protocol::{KyberPreKeyId, PreKeyId, PublicKey, SignedPreKeyId, Timestamp, kem};
+use libsignal_protocol::{
+    KyberPreKeyId, PreKeyId, PrivateKey, PublicKey, SignedPreKeyId, Timestamp, kem,
+};
+use subtle::ConstantTimeEq as _;
 use zeroize::Zeroizing;
 
 use super::{
     KYBER_SERIALIZED_SECRET_KEY_LEN, KyberPrekeySecret, ONE_TIME_PRIVATE_KEY_LEN,
-    OneTimePrekeySecret, SIGNED_PRIVATE_KEY_LEN, Secret, SignedPrekeySecret, wiped_copy,
+    OneTimePrekeySecret, SIGNATURE_LEN, SIGNED_PRIVATE_KEY_LEN, Secret, SignedPrekeySecret,
+    wiped_copy,
 };
 use crate::{bundle_wire, prekeys::MAX_PREKEY_ID};
 
@@ -45,8 +58,20 @@ const CURVE_PUBLIC_KEY_LEN: usize = 33;
 /// A serialized Kyber1024 public key (type byte `0x08` and 1568 bytes; ADR 0014
 /// section 2.2).
 const KYBER_PUBLIC_KEY_LEN: usize = 1569;
-/// The `XEdDSA` signature of the identity key over a prekey's public key.
-const SIGNATURE_LEN: usize = 64;
+/// Length of the `dk_PKE` part of an ML-KEM-1024 decapsulation key (FIPS 203
+/// table 3: 384 bytes for each of the four polynomials).
+const KYBER_DK_PKE_LEN: usize = 384 * 4;
+/// Where the embedded encapsulation key starts in the serialized Kyber secret
+/// key: after the type byte and `dk_PKE`.
+const KYBER_EMBEDDED_PUBLIC_KEY_AT: usize = 1 + KYBER_DK_PKE_LEN;
+/// Length of the Kyber1024 public key without its type byte.
+const KYBER_PUBLIC_KEY_BODY_LEN: usize = KYBER_PUBLIC_KEY_LEN - 1;
+/// FIPS 203 table 3: `dk` is `dk_PKE ‖ ek ‖ H(ek) ‖ z`, the last two 32 bytes
+/// each. Ties the offsets above to the serialized length.
+const _: () = assert!(
+    KYBER_EMBEDDED_PUBLIC_KEY_AT + KYBER_PUBLIC_KEY_BODY_LEN + 32 + 32
+        == KYBER_SERIALIZED_SECRET_KEY_LEN
+);
 /// The type byte of a serialized Kyber1024 key (libsignal `kem.rs` at
 /// `b2a5c30`; ADR 0012 V8).
 const KYBER_1024_KEY_TYPE: u8 = 0x08;
@@ -121,19 +146,53 @@ impl<'bytes> Reader<'bytes> {
     }
 
     /// A serialized Curve25519 private key, copied into a wiped block. Only
-    /// the clamped form is accepted: libsignal serializes it clamped.
-    fn curve_private_key<const N: usize>(&mut self) -> Result<Secret<[u8; N]>, NotCanonical> {
+    /// the clamped form is accepted (libsignal serializes it clamped), and only
+    /// when it derives `public_key`, the key stored beside it.
+    fn curve_private_key<const N: usize>(
+        &mut self,
+        public_key: &PublicKey,
+    ) -> Result<Secret<[u8; N]>, NotCanonical> {
         let bytes = self.array::<N>()?;
         let (first, last) = (bytes[0], bytes[N - 1]);
         let clamped = first.trailing_zeros() >= 3 && last >> 6 == 0b01;
-        if !clamped {
+        if !clamped || !derives_public_key(bytes, public_key) {
             return Err(NotCanonical);
         }
         wiped_copy(bytes).map_err(|_| NotCanonical)
     }
 
-    fn signature(&mut self) -> Result<Vec<u8>, NotCanonical> {
-        Ok(self.array::<SIGNATURE_LEN>()?.to_vec())
+    fn signature(&mut self) -> Result<[u8; SIGNATURE_LEN], NotCanonical> {
+        Ok(*self.array::<SIGNATURE_LEN>()?)
+    }
+}
+
+/// Whether the Curve25519 private key `private_key` derives `public_key`,
+/// compared in constant time. libsignal's own `KeyPair::from_public_and_private`
+/// pairs any two valid encodings. The `PrivateKey` libsignal builds is a plain
+/// `Copy` value the crate cannot wipe, as at `to_record` (ADR 0001 section 3).
+fn derives_public_key(private_key: &[u8], public_key: &PublicKey) -> bool {
+    let Ok(private_key) = PrivateKey::deserialize(private_key) else {
+        return false;
+    };
+    let Ok(derived) = private_key.public_key() else {
+        return false;
+    };
+    derived.serialize().ct_eq(&public_key.serialize()).into()
+}
+
+/// Whether the Kyber secret key embeds exactly the public key stored beside it
+/// (`public_key` is the serialized form with its type byte), compared in
+/// constant time.
+fn kyber_secret_embeds_public_key(
+    secret_key: &[u8; KYBER_SERIALIZED_SECRET_KEY_LEN],
+    public_key: &[u8],
+) -> bool {
+    let embedded = secret_key.get(
+        KYBER_EMBEDDED_PUBLIC_KEY_AT..KYBER_EMBEDDED_PUBLIC_KEY_AT + KYBER_PUBLIC_KEY_BODY_LEN,
+    );
+    match (embedded, public_key.split_first()) {
+        (Some(embedded), Some((_type_byte, body))) => embedded.ct_eq(body).into(),
+        _ => false,
     }
 }
 
@@ -147,10 +206,12 @@ impl OneTimePrekeySecret {
 
     /// Reads one encoded one-time prekey.
     pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<Self, NotCanonical> {
+        let id = PreKeyId::from(reader.id()?);
+        let public_key = reader.curve_public_key()?;
         Ok(Self {
-            id: PreKeyId::from(reader.id()?),
-            public_key: reader.curve_public_key()?,
-            private_key: reader.curve_private_key::<ONE_TIME_PRIVATE_KEY_LEN>()?,
+            id,
+            private_key: reader.curve_private_key::<ONE_TIME_PRIVATE_KEY_LEN>(&public_key)?,
+            public_key,
         })
     }
 }
@@ -167,12 +228,16 @@ impl SignedPrekeySecret {
 
     /// Reads the encoded signed prekey.
     pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<Self, NotCanonical> {
+        let id = SignedPreKeyId::from(reader.id()?);
+        let created = reader.created()?;
+        let public_key = reader.curve_public_key()?;
+        let signature = reader.signature()?;
         Ok(Self {
-            id: SignedPreKeyId::from(reader.id()?),
-            created: reader.created()?,
-            public_key: reader.curve_public_key()?,
-            signature: reader.signature()?,
-            private_key: reader.curve_private_key::<SIGNED_PRIVATE_KEY_LEN>()?,
+            id,
+            created,
+            signature,
+            private_key: reader.curve_private_key::<SIGNED_PRIVATE_KEY_LEN>(&public_key)?,
+            public_key,
         })
     }
 }
@@ -194,7 +259,9 @@ impl KyberPrekeySecret {
         let public_key = reader.kyber_public_key()?;
         let signature = reader.signature()?;
         let secret = reader.array::<KYBER_SERIALIZED_SECRET_KEY_LEN>()?;
-        if secret[0] != KYBER_1024_KEY_TYPE {
+        if secret[0] != KYBER_1024_KEY_TYPE
+            || !kyber_secret_embeds_public_key(secret, &public_key.serialize())
+        {
             return Err(NotCanonical);
         }
         Ok(Self {
@@ -204,5 +271,86 @@ impl KyberPrekeySecret {
             signature,
             private_key: wiped_copy(secret).map_err(|_| NotCanonical)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use libsignal_protocol::KeyPair;
+
+    use super::*;
+    use crate::random::AbortingRng;
+
+    fn kyber_pair() -> kem::KeyPair {
+        kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut AbortingRng)
+    }
+
+    #[test]
+    fn a_private_key_derives_its_own_public_key_and_no_other() {
+        let pair = KeyPair::generate(&mut AbortingRng);
+        let other = KeyPair::generate(&mut AbortingRng);
+        let private = pair.private_key.serialize();
+        assert!(derives_public_key(&private, &pair.public_key));
+        assert!(!derives_public_key(&private, &other.public_key));
+    }
+
+    #[test]
+    fn a_private_key_of_the_wrong_length_derives_nothing() {
+        let pair = KeyPair::generate(&mut AbortingRng);
+        let private = pair.private_key.serialize();
+        assert!(!derives_public_key(&private[..31], &pair.public_key));
+        assert!(!derives_public_key(&[], &pair.public_key));
+    }
+
+    /// Pins the offsets against libsignal at `b2a5c30`: the serialized secret
+    /// key embeds the serialized public key (without its type byte) where the
+    /// FIPS 203 layout says it does, for freshly generated keys.
+    #[test]
+    fn the_kyber_secret_key_embeds_the_public_key_where_fips_203_puts_it() {
+        for _ in 0..3 {
+            let pair = kyber_pair();
+            let secret = pair.secret_key.serialize();
+            let public = pair.public_key.serialize();
+            assert_eq!(
+                &secret[KYBER_EMBEDDED_PUBLIC_KEY_AT
+                    ..KYBER_EMBEDDED_PUBLIC_KEY_AT + KYBER_PUBLIC_KEY_BODY_LEN],
+                &public[1..]
+            );
+        }
+    }
+
+    #[test]
+    fn a_kyber_secret_key_embeds_its_own_public_key_and_no_other() {
+        let pair = kyber_pair();
+        let other = kyber_pair();
+        let secret: [u8; KYBER_SERIALIZED_SECRET_KEY_LEN] = pair
+            .secret_key
+            .serialize()
+            .as_ref()
+            .try_into()
+            .expect("exact length");
+        assert!(kyber_secret_embeds_public_key(
+            &secret,
+            &pair.public_key.serialize()
+        ));
+        assert!(!kyber_secret_embeds_public_key(
+            &secret,
+            &other.public_key.serialize()
+        ));
+    }
+
+    #[test]
+    fn a_kyber_public_key_of_the_wrong_length_is_not_embedded() {
+        let pair = kyber_pair();
+        let secret: [u8; KYBER_SERIALIZED_SECRET_KEY_LEN] = pair
+            .secret_key
+            .serialize()
+            .as_ref()
+            .try_into()
+            .expect("exact length");
+        let public = pair.public_key.serialize();
+        assert!(!kyber_secret_embeds_public_key(&secret, &public[..1568]));
+        assert!(!kyber_secret_embeds_public_key(&secret, &[]));
+        assert!(!kyber_secret_embeds_public_key(&secret, &public[1..]));
     }
 }

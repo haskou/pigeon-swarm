@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The post-quantum key type parses through the same entry.
+fn other(bytes: &[u8]) {
+    let _ = kem::PublicKey::try_from(bytes);
+}

@@ -5,7 +5,7 @@
 //! the password is on standard input it is the first line; then comes the
 //! recovery seed line; everything after it is the message.
 
-use std::io::Read;
+use std::io::{BufRead, Read};
 
 use zeroize::Zeroizing;
 
@@ -45,6 +45,32 @@ pub fn read_first_line(reader: impl Read) -> Result<Zeroizing<Vec<u8>>, InputErr
         .unwrap_or(all.len());
     all.truncate(line_len);
     Ok(all)
+}
+
+/// Reads one line, the password, from `reader` (standard input before the seed
+/// question of `create-identity`), at most [`MAX_INPUT_BYTES`] bytes, into a
+/// buffer that is wiped when dropped and never grows. The line end is not part
+/// of the line. Only that line is consumed: what follows stays for the next
+/// read.
+///
+/// # Errors
+/// [`InputError::NoPasswordLine`] when the input ends before a newline;
+/// [`InputError::TooLarge`] when the line is over the limit;
+/// [`InputError::Read`] when the read fails.
+pub fn read_password_line(reader: &mut impl BufRead) -> Result<Zeroizing<Vec<u8>>, InputError> {
+    let mut line = Zeroizing::new(Vec::with_capacity(INPUT_CAPACITY));
+    (&mut *reader)
+        .take(u64::try_from(INPUT_CAPACITY).unwrap_or(u64::MAX))
+        .read_until(b'\n', &mut line)?;
+    if line.last() != Some(&b'\n') {
+        return Err(if line.len() > MAX_INPUT_BYTES {
+            InputError::TooLarge
+        } else {
+            InputError::NoPasswordLine
+        });
+    }
+    line.pop();
+    Ok(line)
 }
 
 /// Why standard input could not be used.
@@ -155,6 +181,39 @@ mod tests {
             address,
             "no reallocation, so no unwiped copy"
         );
+    }
+
+    #[test]
+    fn a_password_line_leaves_the_rest_of_the_input_for_the_next_read() {
+        let mut input = &b"the password\nabcd\n"[..];
+        let password = read_password_line(&mut input).unwrap();
+        assert_eq!(password.as_slice(), b"the password");
+        assert_eq!(input, b"abcd\n");
+    }
+
+    #[test]
+    fn a_password_line_read_alone_without_a_newline_is_refused() {
+        let error = read_password_line(&mut &b"no newline"[..]).err().unwrap();
+        assert!(matches!(error, InputError::NoPasswordLine));
+        let error = read_password_line(&mut &b""[..]).err().unwrap();
+        assert!(matches!(error, InputError::NoPasswordLine));
+    }
+
+    #[test]
+    fn a_password_line_over_the_limit_is_refused() {
+        let mut text = vec![b'x'; MAX_INPUT_BYTES + 10];
+        text.push(b'\n');
+        let error = read_password_line(&mut &text[..]).err().unwrap();
+        assert!(matches!(error, InputError::TooLarge));
+    }
+
+    #[test]
+    fn a_password_line_of_exactly_the_limit_is_kept_and_never_reallocates() {
+        let mut text = vec![b'x'; MAX_INPUT_BYTES];
+        text.push(b'\n');
+        let line = read_password_line(&mut &text[..]).unwrap();
+        assert_eq!(line.len(), MAX_INPUT_BYTES);
+        assert_eq!(line.capacity(), INPUT_CAPACITY);
     }
 
     #[test]

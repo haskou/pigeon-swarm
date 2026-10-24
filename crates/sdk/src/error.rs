@@ -6,6 +6,7 @@ use pigeon_core::{contact::ContactError, error::CoreError};
 use pigeon_crypto::error::{AlreadyDisplayed, ConfirmError, CryptoError};
 use pigeon_net::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox::ErrorCode;
+use pigeon_store::error::StoreError;
 
 /// Why a node connection or request failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -57,6 +58,9 @@ pub enum SdkError {
     /// A cryptographic operation of the mailbox key failed.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
+    /// The profile could not give or take its records.
+    #[error(transparent)]
+    Store(#[from] StoreError),
     /// The node connection failed.
     #[error(transparent)]
     Transport(#[from] TransportError),

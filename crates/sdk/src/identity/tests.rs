@@ -2,7 +2,11 @@
 //! Tests of the identity creation and publication use cases, over a directory
 //! double that replaces the transport only: seeds, keys and records are real.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    collections::BTreeSet,
+    fs::{File, OpenOptions},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use pigeon_core::registration::FIRST_VERSION;
 use pigeon_crypto::{
@@ -14,7 +18,9 @@ use pigeon_crypto::{
 use pigeon_net::directory::DirectoryRequest;
 
 use super::*;
-use crate::scripted::MemoryDirectory;
+use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
+
+use crate::scripted::{MemoryDirectory, ScriptedNode};
 
 struct TestClock;
 
@@ -32,18 +38,73 @@ fn request(prekeys: usize) -> PublishRequest {
     }
 }
 
-/// A confirmed identity: the test copies the displayed text only to answer the
-/// confirmation, which is what a user does with the screen.
-fn confirmed_identity() -> DeviceIdentity {
+const PASSWORD: &str = "identity test password";
+
+/// Serializes the 256 MiB Argon2 matrices across test processes (the same
+/// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
+fn exclusive_memory_lock() -> File {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
+        .unwrap();
+    file.lock().unwrap();
+    file
+}
+
+/// A confirmed identity with its profile in a temporary directory, and the
+/// seed text: the test copies the displayed text only to answer the
+/// confirmation, which is what a user does with the screen, and to open the
+/// profile again.
+struct Created {
+    directory: tempfile::TempDir,
+    seed: String,
+    identity: DeviceIdentity,
+}
+
+impl Created {
+    fn database_path(&self) -> std::path::PathBuf {
+        self.directory.path().join("profile.db")
+    }
+}
+
+fn created_identity() -> Created {
     let mut pending = begin_identity().unwrap();
     let group = pending.confirmation_group();
-    let answer = pending
-        .expose_for_display(|text| text[group * GROUP_LEN..(group + 1) * GROUP_LEN].to_owned())
+    let (answer, seed) = pending
+        .expose_for_display(|text| {
+            (
+                text[group * GROUP_LEN..(group + 1) * GROUP_LEN].to_owned(),
+                text.to_owned(),
+            )
+        })
         .unwrap();
-    match pending.confirm(&answer).unwrap() {
-        Confirmation::Confirmed(identity) => *identity,
-        Confirmation::WrongAnswer => panic!("the asked group was refused"),
+    let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
+        panic!("the asked group was refused");
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let _lock = exclusive_memory_lock();
+    let identity = confirmed
+        .open_profile(&directory.path().join("profile.db"), PASSWORD.as_bytes())
+        .unwrap();
+    Created {
+        directory,
+        seed,
+        identity,
     }
+}
+
+/// The ids of the one-time prekeys in the batch that `requests` carries.
+fn published_prekey_ids(requests: &[DirectoryRequest]) -> BTreeSet<u32> {
+    requests
+        .iter()
+        .filter_map(|request| match request {
+            DirectoryRequest::PublishPrekeys(batch) => Some(batch),
+            _ => None,
+        })
+        .flat_map(|batch| batch.one_time_prekeys.iter().map(|key| key.id))
+        .collect()
 }
 
 #[test]
@@ -75,21 +136,24 @@ fn a_wrong_group_discards_the_seed() {
 
 #[test]
 fn the_asked_group_confirms_the_seed() {
-    let identity = confirmed_identity();
+    let created = created_identity();
+    let identity = &created.identity;
     assert_eq!(identity.account_id().unwrap().len(), 32);
 }
 
 #[test]
 fn two_new_identities_are_two_accounts() {
+    let (first, second) = (created_identity(), created_identity());
     assert_ne!(
-        confirmed_identity().account_id().unwrap(),
-        confirmed_identity().account_id().unwrap()
+        first.identity.account_id().unwrap(),
+        second.identity.account_id().unwrap()
     );
 }
 
 #[tokio::test]
 async fn the_records_are_published_in_the_order_a_node_accepts_them() {
-    let identity = confirmed_identity();
+    let created = created_identity();
+    let identity = &created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     identity
         .publish_through(&mut directory, &request(5), &TestClock)
@@ -130,7 +194,8 @@ async fn the_records_are_published_in_the_order_a_node_accepts_them() {
 
 #[tokio::test]
 async fn what_is_published_verifies_under_the_keys_of_the_new_account() {
-    let identity = confirmed_identity();
+    let created = created_identity();
+    let identity = &created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let published = identity
         .publish_through(&mut directory, &request(5), &TestClock)
@@ -170,7 +235,8 @@ async fn what_is_published_verifies_under_the_keys_of_the_new_account() {
 
 #[tokio::test]
 async fn a_node_that_does_not_serve_the_records_back_is_an_error() {
-    let identity = confirmed_identity();
+    let created = created_identity();
+    let identity = &created.identity;
     let mut node = MemoryDirectory::default();
     node.serve_altered_records = true;
     let mut directory = DirectoryClient::new(node);
@@ -182,7 +248,8 @@ async fn a_node_that_does_not_serve_the_records_back_is_an_error() {
 
 #[tokio::test]
 async fn more_prekeys_than_one_batch_holds_publish_nothing() {
-    let identity = confirmed_identity();
+    let created = created_identity();
+    let identity = &created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let result = identity
         .publish_through(&mut directory, &request(101), &TestClock)
@@ -196,7 +263,8 @@ async fn more_prekeys_than_one_batch_holds_publish_nothing() {
 
 #[tokio::test]
 async fn an_empty_network_id_publishes_nothing() {
-    let identity = confirmed_identity();
+    let created = created_identity();
+    let identity = &created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let bad = PublishRequest {
         networks: vec![Vec::new()],
@@ -209,5 +277,110 @@ async fn an_empty_network_id_publishes_nothing() {
     assert_eq!(
         directory.into_node().requests,
         Vec::<DirectoryRequest>::new()
+    );
+}
+
+#[tokio::test]
+async fn the_published_device_key_and_registration_id_are_the_ones_the_profile_keeps() {
+    let created = created_identity();
+    let identity = &created.identity;
+    let mut directory = DirectoryClient::new(MemoryDirectory::default());
+    identity
+        .publish_through(&mut directory, &request(1), &TestClock)
+        .await
+        .unwrap();
+
+    let node = directory.into_node();
+    let [
+        DirectoryRequest::PublishRecord { record: doc, .. },
+        DirectoryRequest::PublishRecord { record: list, .. },
+        DirectoryRequest::PublishBundle(bundle),
+        ..,
+    ] = node.requests.as_slice()
+    else {
+        panic!("unexpected requests: {:?}", node.requests);
+    };
+    let doc = VerifiedIdentityDoc::verify(doc, &identity.account.account_id().unwrap(), None, None)
+        .unwrap();
+    let list = VerifiedDeviceList::verify(list, doc.keys(), None).unwrap();
+    let device = list
+        .active_device(pigeon_crypto::device::DeviceId::new(1).unwrap())
+        .unwrap();
+    let kept = identity.profile.device();
+    assert_eq!(*device.key(), kept.auth_key().public_key().unwrap());
+    assert_eq!(bundle.registration_id, kept.registration_id().get());
+}
+
+#[tokio::test]
+async fn the_ids_of_the_published_batch_are_used_ids_of_the_profile_after_a_restart() {
+    let created = created_identity();
+    let mut directory = DirectoryClient::new(MemoryDirectory::default());
+    created
+        .identity
+        .publish_through(&mut directory, &request(25), &TestClock)
+        .await
+        .unwrap();
+    let published = published_prekey_ids(&directory.into_node().requests);
+    assert_eq!(published.len(), 25);
+
+    // The profile is opened again from disk, the way the next run does.
+    let reopened = {
+        let _lock = exclusive_memory_lock();
+        Profile::open_or_create(
+            &created.database_path(),
+            PASSWORD.as_bytes(),
+            created.seed.as_bytes(),
+        )
+        .unwrap()
+    };
+    let used = reopened.used_prekey_ids().unwrap();
+    assert_eq!(used.len(), 25);
+    assert!(published.iter().all(|id| used.contains(*id)));
+}
+
+#[tokio::test]
+async fn the_ids_are_used_even_when_the_node_refuses_the_batch() {
+    let created = created_identity();
+    let refusing = ScriptedNode::answering(vec![
+        DirectoryResponse::PublishRecord { version: 1 },
+        DirectoryResponse::PublishRecord { version: 1 },
+        DirectoryResponse::PublishBundle { version: 1 },
+        DirectoryResponse::error(DirectoryErrorCode::Stale),
+    ]);
+    let mut directory = DirectoryClient::new(refusing);
+
+    let result = created
+        .identity
+        .publish_through(&mut directory, &request(10), &TestClock)
+        .await;
+
+    assert!(matches!(result, Err(SdkError::Transport(_))));
+    let sent = published_prekey_ids(&directory.into_node().requests);
+    let used = created.identity.profile.used_prekey_ids().unwrap();
+    assert_eq!(sent.len(), 10);
+    assert!(sent.iter().all(|id| used.contains(*id)));
+}
+
+#[tokio::test]
+async fn a_second_publication_keeps_the_ids_of_the_first_as_used() {
+    let created = created_identity();
+    let mut first = DirectoryClient::new(MemoryDirectory::default());
+    created
+        .identity
+        .publish_through(&mut first, &request(10), &TestClock)
+        .await
+        .unwrap();
+    let mut second = DirectoryClient::new(MemoryDirectory::default());
+    created
+        .identity
+        .publish_through(&mut second, &request(10), &TestClock)
+        .await
+        .unwrap();
+
+    assert_eq!(published_prekey_ids(&first.into_node().requests).len(), 10);
+    assert_eq!(published_prekey_ids(&second.into_node().requests).len(), 10);
+    assert_eq!(
+        created.identity.profile.used_prekey_ids().unwrap().len(),
+        20
     );
 }

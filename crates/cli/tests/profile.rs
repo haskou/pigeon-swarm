@@ -22,6 +22,7 @@ const SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwx
 const PASSWORD: &str = "PS392-PASSWORD-MARKER correct horse";
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+const OTHER_SEED: &str = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const MISSING_CARD: &str = "/nonexistent/ps392.card";
 
 /// Serializes the 256 MiB Argon2 matrices across test processes (the same
@@ -159,4 +160,66 @@ fn neither_the_password_nor_the_seed_is_written_to_the_profile_files() {
             );
         }
     }
+}
+
+#[test]
+fn the_seed_of_another_account_stops_the_command_before_the_network() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+    assert_reached_the_card(&send(&profile, None, &format!("{PASSWORD}\n{SEED}\nm")));
+
+    let output = send(&profile, None, &format!("{PASSWORD}\n{OTHER_SEED}\nm"));
+
+    let stderr = stderr_of(&output);
+    assert!(!output.status.success());
+    assert!(stderr.contains("another account"), "{stderr}");
+    assert!(
+        !stderr.contains(MISSING_CARD),
+        "the run must stop at the profile"
+    );
+    assert!(!stderr.contains(OTHER_SEED), "{stderr}");
+    assert_no_secret_in(&output);
+    // The refusal changed nothing: the profile still opens for its account.
+    assert_reached_the_card(&send(&profile, None, &format!("{PASSWORD}\n{SEED}\nm")));
+}
+
+#[test]
+fn create_identity_refuses_an_existing_profile_before_it_shows_a_seed() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+    assert_reached_the_card(&send(&profile, None, &format!("{PASSWORD}\n{SEED}\nm")));
+    let before: Vec<_> = ["profile.db", "profile.db.rootkey"]
+        .iter()
+        .map(|name| fs::read(directory.path().join(name)).unwrap())
+        .collect();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"))
+        .env_remove("SSLKEYLOGFILE")
+        .env("NO_COLOR", "1")
+        .args(["create-identity", "--profile"])
+        .arg(&profile)
+        .args(["--node", NODE_ADDRESS, "--network", "7075626c6963"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("cannot start pigeon-cli");
+    let mut pipe = child.stdin.take().unwrap();
+    pipe.write_all(format!("{PASSWORD}\n").as_bytes()).unwrap();
+    drop(pipe);
+    let output = child.wait_with_output().unwrap();
+
+    let stderr = stderr_of(&output);
+    assert!(!output.status.success());
+    assert!(stderr.contains("a profile already exists"), "{stderr}");
+    assert!(output.stdout.is_empty(), "no seed was shown");
+    assert!(!stderr.contains("Your recovery seed"), "{stderr}");
+    assert_no_secret_in(&output);
+    let after: Vec<_> = ["profile.db", "profile.db.rootkey"]
+        .iter()
+        .map(|name| fs::read(directory.path().join(name)).unwrap())
+        .collect();
+    assert_eq!(before, after, "the existing profile was not touched");
 }

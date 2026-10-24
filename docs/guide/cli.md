@@ -21,7 +21,9 @@ missing here or documented here without existing.
   (unless `--password-file` supplies the password), the 64-character recovery
   seed line, and the rest, which is the message (`send`) or the message that
   `receive` expects (`--expect-stdin`). `create-identity` makes its own seed and
-  reads no password or seed line (see below).
+  reads no seed line: its standard input is the password line (unless
+  `--password-file` supplies the password), then the one group you retype (see
+  below).
 - Standard input is limited to 300 KiB. Longer input is refused.
 - For `send` and `receive` the password and the seed are read before the
   command runs, so they always need a seed line, even when they only check
@@ -43,11 +45,14 @@ missing here or documented here without existing.
 
 ## The profile
 
-`send` and `receive` keep the state of this device in a profile, so that it is
-the same device on every run (spec section 3.2). A profile is two files:
+`create-identity`, `send` and `receive` keep the state of this device in a
+profile, so that it is the same device on every run (spec section 3.2).
+`create-identity` creates it. A profile is two files:
 
 - the database, at the path you give to `--profile`: an encrypted `SQLCipher`
-  file that holds the device's registration id and device authentication key;
+  file that holds the device's registration id and device authentication key,
+  the id of the account it belongs to, and the ids of the one-time prekeys the
+  device has published (it never draws one of them again);
 - the key file, next to it, named `<profile>.rootkey` (for `--profile
   alice.db` that is `alice.db.rootkey`): the database key, locked by the
   password. It holds no secret in the clear.
@@ -79,9 +84,13 @@ password with a character that Unicode 17 does not assign. The password is
 normalized (NFKC) before use, so the same text typed in another form still
 opens the profile.
 
-The recovery seed on standard input is still required on every run: the profile
-does not keep it. A new profile mixes the seed into its root key, and an old
-profile does not read it.
+The recovery seed on standard input is still required on every `send` and
+`receive` run: the profile does not keep it. A new profile mixes the seed into
+its root key, and every run checks that the seed is the one of the account the
+profile belongs to. A seed of another account stops the command before it
+touches the network, with the error `the profile belongs to another account than
+this seed`; the error does not repeat the seed. A profile made before this check
+existed is bound to the account of the first seed it is opened with.
 
 ## Running it through `./dev`
 
@@ -107,37 +116,49 @@ only reaches a node it can dial from inside that container (see
 ## `create-identity`
 
 Makes a new account, shows its recovery seed once, asks you to type one group of
-it back, and publishes the account on a node.
+it back, creates the profile of this device, and publishes the account on a
+node.
 
 | Flag | Required | Default | What it does |
 | --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile that keeps this device (see [The profile](#the-profile)). It must not exist yet: the command stops before it shows a seed if the key file or the database file is there. |
+| `--password-file <path>` | no | the first line of standard input | Read the profile password from the first line of this file instead of from standard input. |
 | `--node <multiaddr>` | yes | none | The node that takes the identity: an address ending in `/p2p/<peer-id>`, as the node prints it on its `LISTEN` lines. |
 | `--network <hex>` | yes | none | A network the account enters, written as the hexadecimal of its id (1 to 255 bytes). Repeat the flag to list several. The node takes a new account only if it lists a network that the node serves. |
 | `--one-time-prekeys <n>` | no | `100` | How many one-time prekeys to publish. One batch holds at most 100. |
 
 What happens, in this order:
 
-1. The command makes a seed and writes it to standard output as 16 numbered
+1. The command reads the password (the first line of standard input, or of
+   `--password-file`) and checks that the profile can be created: no profile at
+   that path, and a password that can be set. Otherwise it stops here, before any
+   seed exists.
+2. The command makes a seed and writes it to standard output as 16 numbered
    groups of four characters, four groups a line. This is the only time the
    seed is shown. Nothing keeps it: write it on paper at once. Anyone who has the
    seed controls the account, and nobody can recover it for you.
-2. It asks for one group, by its number, on standard error, and reads your
+3. It asks for one group, by its number, on standard error, and reads your
    answer from one line of standard input. Case, spaces and dashes do not matter.
    A wrong answer discards that seed and the command starts again with a new one.
-3. It signs the account's records and publishes them on the node, in the order
+4. It creates the profile, which takes about a second (Argon2id), and binds it to
+   the new account. The device key and the registration id in the published
+   records are the ones the profile keeps.
+5. It signs the account's records and publishes them on the node, in the order
    the node accepts them: the identity record (public key and networks), the
    device list (this device), the device bundle (signed prekey, post-quantum
    prekey) and the batch of one-time prekeys. It then reads the identity record
    and the device list back and checks that the node serves exactly what it was
-   given.
-4. It prints one line on standard output, `account-id <64 hexadecimal digits>`,
+   given. The ids of the one-time prekeys are written to the profile before they
+   are sent.
+6. It prints one line on standard output, `account-id <64 hexadecimal digits>`,
    and exits 0.
 
 ```sh
-./dev cargo run -q -p pigeon-cli -- create-identity --node "$NODE" --network 7075626c6963
+./dev cargo run -q -p pigeon-cli -- create-identity --profile alice.db --node "$NODE" --network 7075626c6963
 ```
 
-Standard input is the terminal (or whatever supplies the answer): the question
+Standard input is the terminal (or whatever supplies the answer): the password
+line comes first unless `--password-file` supplies it, then the question
 is on standard error and the seed is the only thing on standard output until
 the last line, so a script reads the groups from standard output and the number
 asked from standard error. Standard output holds the seed: do not send it to a
@@ -198,18 +219,20 @@ printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-c
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or the seed), an unreadable password file, a wrong or unusable password, a damaged profile, a bad seed, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a timeout, a payload that differs under `--expect-stdin`, or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or the seed), an unreadable password file, a wrong or unusable password, a damaged profile, a profile that belongs to another account than the seed, a profile that already exists (`create-identity`), a bad seed, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a timeout, a payload that differs under `--expect-stdin`, or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 
 ## What is not implemented yet
 
-- `create-identity` does not use the profile yet: the seed, the device key and
-  the private halves of the prekeys are gone when the command exits. The
-  published records are real and the node serves them, but nobody can open a
-  session with the published one-time prekeys, because their private halves
-  were not kept, and the device key in the published `DeviceList` is not the one
-  a profile of `send` and `receive` holds. To use the account again, you need
-  the seed. Keeping all of that in the profile is the next step.
+- `create-identity` does not keep the private halves of the prekeys it
+  publishes: they are gone when the command exits, so nobody can open a session
+  with the published one-time prekeys yet. The profile keeps the device key
+  (the one in the published `DeviceList`), the registration id, the account it
+  belongs to and the ids of the published prekeys, but not those private keys
+  yet.
+- If the node refuses the records after the profile was created, the profile
+  stays and belongs to the new account. Run `create-identity` again with a new
+  profile path; there is no command yet to publish an existing profile.
 - The question is read from the terminal with the answer visible; the answer is
   four characters of a seed you just wrote down.
 - Only the first device of an account is published. Linking more devices and

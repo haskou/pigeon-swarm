@@ -47,7 +47,8 @@ mod scripted;
 pub(crate) mod transport;
 
 pub use identity::{
-    Confirmation, DeviceIdentity, PendingIdentity, PublishRequest, Published, begin_identity,
+    Confirmation, ConfirmedIdentity, DeviceIdentity, PendingIdentity, PublishRequest, Published,
+    begin_identity,
 };
 pub use libp2p_node::Libp2pConnector;
 pub use messenger::{Messenger, Receiver};

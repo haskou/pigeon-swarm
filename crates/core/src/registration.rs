@@ -97,6 +97,11 @@ pub fn first_records(
 /// id bytes are `node_peer_id`. The batch verifies at that node only (ADR 0014
 /// section 2.6).
 ///
+/// `is_used` answers `true` for every one-time prekey id the device still holds
+/// or has published; no id for which it does is drawn (ADR 0014 section 2.6
+/// rule 4). The caller reads it from the profile's store
+/// (`pigeon_store::prekey_ids::UsedPrekeyIds`), because `core` has no storage.
+///
 /// # Errors
 /// [`CoreError::Directory`] for more keys than one batch holds, a node peer id
 /// that is empty or over 255 bytes, or a library that refuses to sign.
@@ -107,9 +112,10 @@ pub fn one_time_prekey_batch(
     node_peer_id: &[u8],
     sequence: u64,
     count: usize,
+    is_used: &dyn Fn(u32) -> bool,
 ) -> Result<PrekeyBatch, CoreError> {
     let account_id = account.account_id()?;
-    let (one_time_prekeys, secrets) = generate_one_time_prekeys(count, &|_| false)?;
+    let (one_time_prekeys, secrets) = generate_one_time_prekeys(count, is_used)?;
     let batch = sign_prekey_batch(
         device_key,
         node_peer_id,
@@ -130,11 +136,13 @@ mod tests {
 
     use pigeon_crypto::{
         device_bundle::VerifiedDeviceBundle,
+        error::DirectoryError,
         identity_records::{
             device_list::{RemoteDevice, VerifiedDeviceList},
             identity_doc::VerifiedIdentityDoc,
         },
         prekey_batch::VerifiedPrekeyBatch,
+        prekeys::MAX_PREKEY_ID,
         registration_id::RegistrationId,
     };
 
@@ -212,6 +220,7 @@ mod tests {
             NODE_PEER_ID,
             FIRST_VERSION,
             7,
+            &|_| false,
         )
         .unwrap();
 
@@ -235,10 +244,60 @@ mod tests {
             NODE_PEER_ID,
             FIRST_VERSION,
             1,
+            &|_| false,
         )
         .unwrap();
         let device = verified_device(&records, &account);
         assert!(VerifiedPrekeyBatch::verify_signature(&batch, b"another node", &device).is_err());
+    }
+
+    #[test]
+    fn a_prekey_batch_never_carries_an_id_the_device_marked_as_used() {
+        let account = account();
+        let device_key = DeviceAuthKey::generate().unwrap();
+        let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
+        // The lower half of the id range is used. A predicate that was ignored
+        // would put a full batch of 100 ids all in the upper half with odds
+        // 2^-100, so one id in the lower half fails this test.
+        let half = MAX_PREKEY_ID / 2;
+        let batch = one_time_prekey_batch(
+            &account,
+            &device_key,
+            &mut records.private_prekeys,
+            NODE_PEER_ID,
+            FIRST_VERSION,
+            100,
+            &|id| id <= half,
+        )
+        .unwrap();
+
+        let device = verified_device(&records, &account);
+        let verified = VerifiedPrekeyBatch::verify_signature(&batch, NODE_PEER_ID, &device)
+            .unwrap()
+            .check_key_forms()
+            .unwrap();
+        assert_eq!(verified.one_time_prekeys().len(), 100);
+        assert!(verified.one_time_prekeys().iter().all(|key| key.id > half));
+    }
+
+    #[test]
+    fn a_device_whose_free_ids_cannot_be_found_gets_no_batch_instead_of_a_reused_id() {
+        let account = account();
+        let device_key = DeviceAuthKey::generate().unwrap();
+        let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
+        let result = one_time_prekey_batch(
+            &account,
+            &device_key,
+            &mut records.private_prekeys,
+            NODE_PEER_ID,
+            FIRST_VERSION,
+            1,
+            &|_| true,
+        );
+        assert!(matches!(
+            result,
+            Err(CoreError::Directory(DirectoryError::PrekeyIdsExhausted))
+        ));
     }
 
     #[test]
@@ -253,6 +312,7 @@ mod tests {
             NODE_PEER_ID,
             FIRST_VERSION,
             101,
+            &|_| false,
         );
         assert!(matches!(result, Err(CoreError::Directory(_))));
     }

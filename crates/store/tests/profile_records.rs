@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The records a profile keeps about its account and its used one-time prekey
+//! ids (PS-411): the binding to one account, and the set of ids the device
+//! never draws twice (ADR 0014 section 2.6 rule 4).
+//!
+//! Every key comes from the real chain: `create_password_only` (Argon2id at
+//! 256 MiB), `create_database_key` and a real `SQLCipher` file. No doubles.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::fs::{File, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use pigeon_crypto::account::AccountId;
+use pigeon_crypto::kdf::UnlockBudget;
+use pigeon_crypto::local_protection::database_key::{
+    DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
+};
+use pigeon_crypto::local_protection::{
+    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
+};
+use pigeon_crypto::password::Password;
+use pigeon_crypto::prekeys::MAX_PREKEY_ID;
+use pigeon_crypto::seed::Seed;
+use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_store::account_binding::bind_or_check;
+use pigeon_store::database::Database;
+use pigeon_store::error::StoreError;
+use pigeon_store::prekey_ids::UsedPrekeyIds;
+
+const SEED_ONE: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED_TWO: &[u8] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const ACCOUNT_RECORD: &str = "account.id.v1";
+
+struct UnknownMemory;
+
+impl MemoryProbe for UnknownMemory {
+    fn read(&self) -> Option<MemInfo> {
+        None
+    }
+}
+
+struct CountingClock(AtomicU64);
+
+impl MonotonicClock for CountingClock {
+    fn now(&self) -> Duration {
+        Duration::from_millis(self.0.fetch_add(1, Ordering::SeqCst))
+    }
+}
+
+/// Serializes the 256 MiB Argon2 matrices across test processes (the same
+/// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
+fn exclusive_memory_lock() -> File {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
+        .unwrap();
+    file.lock().unwrap();
+    file
+}
+
+fn real_keys() -> (RootKey, DatabaseKey, WrappedDatabaseKey) {
+    let _lock = exclusive_memory_lock();
+    let password = Password::for_set("profile records test password").unwrap();
+    let (memory, clock, gate) = (
+        UnknownMemory,
+        CountingClock(AtomicU64::new(0)),
+        UpgradeGate::new(),
+    );
+    let environment = UnlockEnvironment {
+        password_rule: PasswordRule::Optional,
+        memory: &memory,
+        clock: &clock,
+        budget: UnlockBudget::DEFAULT,
+        upgrade_gate: &gate,
+    };
+    let (root_key, _) = create_password_only(&password, &environment).unwrap();
+    let (database_key, wrapped) = create_database_key(&root_key).unwrap();
+    (root_key, database_key, wrapped)
+}
+
+fn new_database() -> (
+    tempfile::TempDir,
+    PathBuf,
+    Database,
+    RootKey,
+    WrappedDatabaseKey,
+) {
+    let (root_key, key, wrapped) = real_keys();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profile.db");
+    let database = Database::create(&path, &key).unwrap();
+    (directory, path, database, root_key, wrapped)
+}
+
+fn reopen(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Database {
+    Database::open(path, &open_database_key(root_key, wrapped).unwrap()).unwrap()
+}
+
+fn account_of(seed: &[u8]) -> AccountId {
+    let identity = Seed::from_provisioning(seed).unwrap().identity().unwrap();
+    AccountId::of(&identity.public_key().unwrap())
+}
+
+#[test]
+fn a_profile_binds_to_the_account_of_its_first_open_and_accepts_it_again() {
+    let (_directory, path, database, root_key, wrapped) = new_database();
+    let account = account_of(SEED_ONE);
+
+    bind_or_check(&database, &account).unwrap();
+    drop(database);
+
+    let reopened = reopen(&path, &root_key, &wrapped);
+    bind_or_check(&reopened, &account).unwrap();
+}
+
+#[test]
+fn a_profile_refuses_the_account_of_another_seed_and_keeps_its_binding() {
+    let (_directory, _path, database, _root_key, _wrapped) = new_database();
+    bind_or_check(&database, &account_of(SEED_ONE)).unwrap();
+    let stored = database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec();
+
+    let error = bind_or_check(&database, &account_of(SEED_TWO))
+        .err()
+        .unwrap();
+
+    assert_eq!(error, StoreError::AccountMismatch);
+    assert_eq!(
+        database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec(),
+        stored
+    );
+    bind_or_check(&database, &account_of(SEED_ONE)).unwrap();
+}
+
+#[test]
+fn a_malformed_account_record_is_an_error_and_is_not_rewritten() {
+    let (_directory, _path, database, _root_key, _wrapped) = new_database();
+    database.put(ACCOUNT_RECORD, &[7; 31]).unwrap();
+
+    let error = bind_or_check(&database, &account_of(SEED_ONE))
+        .err()
+        .unwrap();
+
+    assert_eq!(error, StoreError::AccountRecordMalformed);
+    assert_eq!(
+        database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec(),
+        vec![7; 31]
+    );
+}
+
+#[test]
+fn a_new_profile_has_no_used_prekey_ids() {
+    let (_directory, _path, database, _root_key, _wrapped) = new_database();
+    let used = UsedPrekeyIds::load(&database).unwrap();
+    assert!(used.is_empty());
+    assert!(!used.contains(1));
+}
+
+#[test]
+fn recorded_prekey_ids_are_still_used_after_a_restart() {
+    let (_directory, path, database, root_key, wrapped) = new_database();
+    let mut used = UsedPrekeyIds::load(&database).unwrap();
+    used.record(&database, [1, 4_660, MAX_PREKEY_ID]).unwrap();
+    assert!(used.contains(4_660));
+    drop(database);
+
+    let reloaded = UsedPrekeyIds::load(&reopen(&path, &root_key, &wrapped)).unwrap();
+
+    assert_eq!(reloaded.len(), 3);
+    for id in [1, 4_660, MAX_PREKEY_ID] {
+        assert!(reloaded.contains(id), "id {id} was lost");
+    }
+    assert!(!reloaded.contains(2));
+}
+
+#[test]
+fn recording_an_id_twice_keeps_one_record() {
+    let (_directory, _path, database, _root_key, _wrapped) = new_database();
+    let mut used = UsedPrekeyIds::load(&database).unwrap();
+    used.record(&database, [9]).unwrap();
+    used.record(&database, [9, 10]).unwrap();
+    assert_eq!(UsedPrekeyIds::load(&database).unwrap().len(), 2);
+}
+
+#[test]
+fn two_handles_recording_ids_do_not_lose_each_others() {
+    let (_directory, path, first, root_key, wrapped) = new_database();
+    let second = reopen(&path, &root_key, &wrapped);
+    let mut from_first = UsedPrekeyIds::load(&first).unwrap();
+    let mut from_second = UsedPrekeyIds::load(&second).unwrap();
+
+    from_first.record(&first, [100, 101]).unwrap();
+    from_second.record(&second, [200]).unwrap();
+
+    let merged = UsedPrekeyIds::load(&first).unwrap();
+    assert_eq!(merged.len(), 3);
+    assert!([100, 101, 200].iter().all(|id| merged.contains(*id)));
+}
+
+#[test]
+fn an_id_outside_the_range_records_nothing() {
+    let (_directory, _path, database, _root_key, _wrapped) = new_database();
+    let mut used = UsedPrekeyIds::load(&database).unwrap();
+    for bad in [0, MAX_PREKEY_ID + 1, u32::MAX] {
+        let error = used.record(&database, [5, bad]).err().unwrap();
+        assert_eq!(error, StoreError::PrekeyIdOutOfRange);
+    }
+    assert!(used.is_empty());
+    assert!(UsedPrekeyIds::load(&database).unwrap().is_empty());
+}
+
+#[test]
+fn a_record_name_that_is_not_the_canonical_name_of_an_id_is_refused() {
+    for name in [
+        "prekey.used.v1.0000zz",  // not hexadecimal
+        "prekey.used.v1.000000",  // id 0
+        "prekey.used.v1.1000000", // seven digits, above the range
+        "prekey.used.v1.0000AB",  // upper case: a second name for 0xab
+        "prekey.used.v1.+000ab",  // a sign
+        "prekey.used.v1.ab",      // short form
+        "prekey.used.v1.",        // no digits
+    ] {
+        let (_directory, _path, database, _root_key, _wrapped) = new_database();
+        database.put(name, &[]).unwrap();
+        let error = UsedPrekeyIds::load(&database).err().unwrap();
+        assert_eq!(error, StoreError::PrekeyIdsMalformed, "name {name:?}");
+    }
+}

@@ -13,23 +13,32 @@
 # What happens:
 #   1. A node starts that allows new identities for the network "public" and
 #      no other.
-#   2. The CLI runs create-identity for "public". The flow plays the user: it
-#      reads the seed grid and the question, types the asked group back, and
-#      the CLI publishes the IdentityDoc, the DeviceList, the device bundle and
-#      100 one-time prekeys, then reads the two records back from the node.
+#   2. The CLI runs create-identity for "public", with a profile on its own
+#      volume (PS-411). The flow plays the user: it types a random password
+#      (the first line of standard input), reads the seed grid and the
+#      question, types the asked group back, and the CLI creates the profile,
+#      then publishes the IdentityDoc, the DeviceList, the device bundle and
+#      100 one-time prekeys, and reads the two records back from the node.
 #      Pass: exit 0, one grid on standard output, an account id, 100 prekeys
 #      stored, the same account id in the log.
-#   3. A second run asks for a network the node does not serve. Pass: exit
-#      non-zero and the refusal names NetworkNotListed.
-#   4. The canary scan: the seeds of both runs are in none of the node's disk,
-#      the node's logs and the CLI's standard error (the seed is on the CLI's
-#      standard output by design), after a control that finds planted copies.
+#   3. A second run asks for a network the node does not serve, with another
+#      profile. Pass: exit non-zero and the refusal names NetworkNotListed.
+#   4. The profile is bound to its account: `send` on the first profile with
+#      the second run's seed stops with "another account" before it reads the
+#      card, and with the first seed it gets as far as the card (PS-411).
+#   5. The canary scan: the seeds of both runs and the password are in none of
+#      the node's disk, the node's logs, the CLI's standard error and the
+#      profile files (the seed is on the CLI's standard output by design), and
+#      the password is not on its standard output either, after a control that
+#      finds planted copies.
 
 F01_PREFIX=pigeon-f01
 F01_NETWORK="$F01_PREFIX-net"
 F01_VOLUME="$F01_PREFIX-data"
 F01_NODE="$F01_PREFIX-node"
 F01_CLI="$F01_PREFIX-cli"
+F01_PROFILE_VOLUME="$F01_PREFIX-profile"
+F01_COLLECT="$F01_PREFIX-collect"
 F01_NODE_IMAGE="${E2E_IMAGE:-pigeon-node:e2e}"
 F01_CLI_IMAGE="${E2E_CLI_IMAGE:-pigeon-cli:e2e}"
 F01_PORT=4001
@@ -37,7 +46,22 @@ F01_PORT=4001
 # "elsewhere", which it does not.
 F01_SERVED_HEX=7075626c6963
 F01_OTHER_HEX=656c73657768657265
+# The profile password takes 256 MiB of Argon2 memory (ADR 0002), so the CLI
+# container gets more than the 256m the node runs in.
+F01_CLI_MEMORY=768m
+F01_PASSWORD=""
+# A card path that does not exist: a `send` that reaches it has passed the
+# profile and the account check.
+F01_MISSING_CARD=/nonexistent/f01.card
 F01_TMP=""
+
+# f01_random <character class> <length>: random characters from the operating
+# system source; dies when the result is shorter than asked.
+f01_random() {
+  fr_out=$(LC_ALL=C tr -dc "$1" </dev/urandom | head -c "$2")
+  [ "${#fr_out}" -eq "$2" ] || die "F01: could not draw $2 random characters"
+  printf '%s' "$fr_out"
+}
 
 # f01_listed <names text> <name>: the exact name is one line of the listing.
 f01_listed() {
@@ -76,22 +100,25 @@ f01_asked() {
   f01_asked_group "$(cat "$1/stderr")" >/dev/null
 }
 
-# f01_create <directory> <network hex>: one run of create-identity, driven like
-# a user would. Leaves stdout, stderr and the `docker logs` split in the
+# f01_create <directory> <network hex> <profile file>: one run of
+# create-identity, driven like a user would. The profile is <profile file> on
+# the profile volume. Leaves stdout, stderr and the `docker logs` split in the
 # directory; sets F01_RC to the exit code of the CLI (255 when it never asked).
 f01_create() {
-  fc_dir=$1; fc_network=$2
+  fc_dir=$1; fc_network=$2; fc_profile=$3
   mkdir -p "$fc_dir"
   : >"$fc_dir/stderr"
   mkfifo "$fc_dir/stdin" || die "F01: cannot make a fifo in $fc_dir (reason above)"
   docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --pids-limit 128 --memory 256m "$F01_CLI_IMAGE" \
-    create-identity --node "$F01_ADDR" --network "$fc_network" \
+    --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+    create-identity --profile "/profile/$fc_profile" --node "$F01_ADDR" --network "$fc_network" \
     <"$fc_dir/stdin" >"$fc_dir/stdout" 2>"$fc_dir/stderr" &
   fc_pid=$!
   # Opening the write end lets the container's standard input open.
   exec 3>"$fc_dir/stdin"
+  # The password is the first line of standard input, before the seed exists.
+  printf '%s\n' "$F01_PASSWORD" >&3
   F01_RC=255
   if f01_wait_for "the seed question of the CLI" 180 f01_asked "$fc_dir"; then
     fc_answer=$(f01_answer "$(cat "$fc_dir/stdout")" "$(cat "$fc_dir/stderr")") \
@@ -109,12 +136,49 @@ f01_create() {
   docker rm -f "$F01_CLI" >/dev/null || log "F01: could not remove $F01_CLI"
 }
 
-# f01_start_node: the network, the volume and the node; sets F01_ADDR.
+# f01_probe <directory> <seed>: `send` on the first profile with <seed> and the
+# right password, aimed at a card that does not exist. Leaves stdout and stderr
+# in the directory and sets F01_RC. It never reaches a node: the run ends at
+# the account check or at the missing card.
+f01_probe() {
+  fp_dir=$1; fp_seed=$2
+  mkdir -p "$fp_dir"
+  F01_RC=0
+  printf '%s\n%s\nprobe\n' "$F01_PASSWORD" "$fp_seed" \
+    | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
+      --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+      send --profile /profile/public.db --node "$F01_ADDR" --to "$F01_MISSING_CARD" \
+      >"$fp_dir/stdout" 2>"$fp_dir/stderr" || F01_RC=$?
+  docker rm -f "$F01_CLI" >/dev/null || log "F01: could not remove $F01_CLI"
+}
+
+# f01_collect_profiles <destination>: copies every file of the profile volume
+# through a created (never started) container of the CLI image, which carries
+# the same uid and mount point as the real CLI. Returns 1, with the docker
+# message on stderr, when a docker call fails.
+f01_collect_profiles() {
+  fcp_dest=$1
+  fcp_log="$F01_DIR/collect.log"
+  docker create --name "$F01_COLLECT" -v "$F01_PROFILE_VOLUME:/profile:ro" "$F01_CLI_IMAGE" >"$fcp_log" 2>&1 \
+    || { cat "$fcp_log" >&2; return 1; }
+  fcp_rc=0
+  docker cp "$F01_COLLECT:/profile/." "$fcp_dest" >>"$fcp_log" 2>&1 || fcp_rc=$?
+  # -v: the image declares /share as a volume, which the created container
+  # would leave behind as an anonymous one.
+  docker rm -v "$F01_COLLECT" >>"$fcp_log" 2>&1 || fcp_rc=$?
+  if [ "$fcp_rc" -ne 0 ]; then cat "$fcp_log" >&2; return 1; fi
+  return 0
+}
+
+# f01_start_node: the network, the volumes and the node; sets F01_ADDR.
 f01_start_node() {
   docker network create --internal "$F01_NETWORK" >"$F01_DIR/network-create.log" 2>&1 \
     || { cat "$F01_DIR/network-create.log" >&2; die "F01: cannot create the network"; }
   docker volume create "$F01_VOLUME" >"$F01_DIR/volume-create.log" 2>&1 \
     || { cat "$F01_DIR/volume-create.log" >&2; die "F01: cannot create the volume"; }
+  docker volume create "$F01_PROFILE_VOLUME" >"$F01_DIR/profile-volume-create.log" 2>&1 \
+    || { cat "$F01_DIR/profile-volume-create.log" >&2; die "F01: cannot create the profile volume"; }
   docker run -d --name "$F01_NODE" --network "$F01_NETWORK" -v "$F01_VOLUME:/data" \
     --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 256 --memory 256m \
@@ -164,21 +228,59 @@ f01_check_refused() {
   else pass "F01: a refused run prints no account id"; fi
 }
 
-# f01_run: steps 1-3, then collects what the scan reads.
+# f01_check_bound: the first profile belongs to the first run's account.
+# Needs both seeds.
+f01_check_bound() {
+  if [ -z "$F01_SEED_ONE" ] || [ -z "$F01_SEED_TWO" ]; then
+    fail "F01: a seed could not be read from standard output, the account check cannot run"
+    return 0
+  fi
+  f01_probe "$F01_DIR/probe-other-seed" "$F01_SEED_TWO"
+  cb_err=$(cat "$F01_DIR/probe-other-seed/stderr")
+  if [ "$F01_RC" -ne 0 ] && printf '%s\n' "$cb_err" | grep -q 'another account'; then
+    pass "F01: the profile refuses the seed of another account"
+  else fail "F01: the profile did not refuse another account's seed (exit $F01_RC, stderr: $F01_DIR/probe-other-seed/stderr)"; fi
+  if printf '%s\n' "$cb_err" | grep -q -F -- "$F01_MISSING_CARD"; then
+    fail "F01: the run with another account's seed went on to the card"
+  else pass "F01: the refusal comes before the card is read"; fi
+
+  f01_probe "$F01_DIR/probe-own-seed" "$F01_SEED_ONE"
+  cb_err=$(cat "$F01_DIR/probe-own-seed/stderr")
+  if [ "$F01_RC" -ne 0 ] && printf '%s\n' "$cb_err" | grep -q -F -- "$F01_MISSING_CARD"; then
+    pass "F01: the profile opens with its own seed and the run reaches the card"
+  else fail "F01: the run with the profile's own seed did not reach the card (exit $F01_RC, stderr: $F01_DIR/probe-own-seed/stderr)"; fi
+}
+
+# f01_check_profiles <directory>: both runs left a profile (two files with
+# content), so the scan of the profile files reads something.
+f01_check_profiles() {
+  for cp_name in public.db other.db; do
+    if ck_profile_files_ok "$1" "$cp_name"; then pass "F01: the profile volume holds $cp_name and $cp_name.rootkey"
+    else fail "F01: the profile volume lacks $cp_name or $cp_name.rootkey (a scan of it would prove nothing)"; fi
+  done
+}
+
+# f01_run: steps 1-4, then collects what the scan reads.
 f01_run() {
   f01_enabled || return 0
   F01_DIR="$ART/f01"
   mkdir -p "$F01_DIR"
   F01_TMP=$(mktemp -d "${TMPDIR:-/tmp}/e2e-f01.XXXXXX") || die "F01: mktemp failed (reason above)"
+  F01_PASSWORD=$(f01_random 'A-Za-z0-9' 24)
   f01_start_node
 
-  f01_create "$F01_DIR/run-public" "$F01_SERVED_HEX"
+  f01_create "$F01_DIR/run-public" "$F01_SERVED_HEX" public.db
   f01_check_created "$F01_DIR/run-public"
   F01_SEED_ONE=$F01_SEED
 
-  f01_create "$F01_DIR/run-other" "$F01_OTHER_HEX"
+  f01_create "$F01_DIR/run-other" "$F01_OTHER_HEX" other.db
   f01_check_refused "$F01_DIR/run-other"
   F01_SEED_TWO=$(f01_seed "$(cat "$F01_DIR/run-other/stdout")") || F01_SEED_TWO=""
+
+  f01_check_bound
+  mkdir -p "$F01_DIR/disk/profile"
+  if f01_collect_profiles "$F01_DIR/disk/profile"; then f01_check_profiles "$F01_DIR/disk/profile"
+  else fail "F01: cannot collect the profile volume"; fi
 
   docker logs "$F01_NODE" >"$F01_DIR/node.stdout" 2>"$F01_DIR/node.stderr" \
     || { cat "$F01_DIR/node.stderr" >&2; fail "F01: docker logs of the node failed"; }
@@ -187,8 +289,10 @@ f01_run() {
     || { cat "$F01_DIR/cp-node.log" >&2; fail "F01: cannot copy /data of the node"; }
 }
 
-# f01_scan: the canary. The seeds must be in none of the node's disk and logs
-# nor the CLI's standard error, after a control that finds planted copies.
+# f01_scan: the canary. The seeds and the password must be in none of the
+# node's disk and logs, the CLI's standard error and the profile files, and the
+# password not on the CLI's standard output, after a control that finds planted
+# copies.
 f01_scan() {
   f01_enabled || return 0
   [ -n "$F01_TMP" ] || return 0
@@ -197,28 +301,47 @@ f01_scan() {
     return 0
   fi
   canary_patterns_file "$F01_TMP/patterns" "$F01_SEED_ONE" "$F01_SEED_TWO" \
-    "$(f01_spaced_seed "$F01_SEED_ONE")" "$(f01_spaced_seed "$F01_SEED_TWO")" \
+    "$(f01_spaced_seed "$F01_SEED_ONE")" "$(f01_spaced_seed "$F01_SEED_TWO")" "$F01_PASSWORD" \
     || die "F01: cannot build the canary patterns (reason above)"
+  canary_patterns_file "$F01_TMP/password-patterns" "$F01_PASSWORD" \
+    || die "F01: cannot build the password patterns (reason above)"
 
   # The CLI's standard error: the files of both runs, without standard output.
-  mkdir -p "$F01_TMP/cli-stderr" "$F01_TMP/node-logs"
+  mkdir -p "$F01_TMP/cli-stderr" "$F01_TMP/cli-stdout" "$F01_TMP/node-logs"
   for run in run-public run-other; do
     cp "$F01_DIR/$run/stderr" "$F01_TMP/cli-stderr/$run.stderr"
     cp "$F01_DIR/$run/docker.stderr" "$F01_TMP/cli-stderr/$run.docker.stderr"
+    cp "$F01_DIR/$run/stdout" "$F01_TMP/cli-stdout/$run.stdout"
+    cp "$F01_DIR/$run/docker.stdout" "$F01_TMP/cli-stdout/$run.docker.stdout"
+  done
+  for run in probe-other-seed probe-own-seed; do
+    cp "$F01_DIR/$run/stderr" "$F01_TMP/cli-stderr/$run.stderr"
+    cp "$F01_DIR/$run/stdout" "$F01_TMP/cli-stdout/$run.stdout"
   done
   cp "$F01_DIR/node.stdout" "$F01_DIR/node.stderr" "$F01_TMP/node-logs/"
 
   # Control first: a planted copy in each place must be found.
-  mkdir -p "$F01_TMP/control/logs" "$F01_TMP/control/disk"
+  mkdir -p "$F01_TMP/control/logs" "$F01_TMP/control/disk" "$F01_TMP/control/password"
   printf 'log line %s\n' "$F01_SEED_ONE" >"$F01_TMP/control/logs/leaky.log"
   printf '%s' "$F01_SEED_TWO" | od -An -v -tx1 | tr -d ' \n' >"$F01_TMP/control/disk/leaky.db"
+  printf 'log line %s\n' "$F01_PASSWORD" >"$F01_TMP/control/password/leaky.log"
   for place in logs disk; do
     rc=0; canary_scan "$F01_TMP/patterns" "$F01_TMP/control/$place" >"$F01_DIR/control-$place.txt" 2>&1 || rc=$?
     if [ "$rc" -eq 1 ]; then pass "F01 canary control: the scan finds a planted seed in $place"
     else fail "F01 canary control: the scan returned $rc for a planted seed in $place (expected 1): it cannot be trusted"; fi
   done
 
-  for place in "cli-stderr:$F01_TMP/cli-stderr" "node-logs:$F01_TMP/node-logs" "node-disk:$F01_DIR/disk"; do
+  # The password patterns alone, on a file that holds nothing else.
+  rc=0; canary_scan "$F01_TMP/password-patterns" "$F01_TMP/control/password" >"$F01_DIR/control-password.txt" 2>&1 || rc=$?
+  if [ "$rc" -eq 1 ]; then pass "F01 canary control: the scan finds a planted password"
+  else fail "F01 canary control: the scan returned $rc for a planted password (expected 1): it cannot be trusted"; fi
+
+  # The seed is on the CLI's standard output by design, the password is not.
+  rc=0; canary_scan "$F01_TMP/password-patterns" "$F01_TMP/cli-stdout" >"$F01_DIR/scan-cli-stdout.txt" 2>"$F01_DIR/scan-cli-stdout.err" || rc=$?
+  if [ "$rc" -eq 0 ]; then pass "F01 canary: the password is not on the CLI's standard output ($(find "$F01_TMP/cli-stdout" -type f | wc -l | tr -d ' ') files scanned)"
+  else cat "$F01_DIR/scan-cli-stdout.txt" "$F01_DIR/scan-cli-stdout.err" >&2; fail "F01 canary: scan of the CLI standard output returned $rc (1 = the password was found in the files above)"; fi
+
+  for place in "cli-stderr:$F01_TMP/cli-stderr" "node-logs:$F01_TMP/node-logs" "disk:$F01_DIR/disk"; do
     name=${place%%:*}; path=${place#*:}
     rc=0; canary_scan "$F01_TMP/patterns" "$path" >"$F01_DIR/scan-$name.txt" 2>"$F01_DIR/scan-$name.err" || rc=$?
     if [ "$rc" -eq 0 ]; then pass "F01 canary: the seeds are not in $name ($(find "$path" -type f | wc -l | tr -d ' ') files scanned)"
@@ -230,11 +353,13 @@ f01_scan() {
 # before f01_run (called from the exit trap).
 f01_cleanup() {
   names=$(docker ps -a --format '{{.Names}}') || { log "F01 cleanup: cannot list containers (reason above)"; return 0; }
-  for c in "$F01_CLI" "$F01_NODE"; do
+  for c in "$F01_CLI" "$F01_COLLECT" "$F01_NODE"; do
     if f01_listed "$names" "$c"; then docker rm -f "$c" >/dev/null || log "F01 cleanup: could not remove $c"; fi
   done
   volumes=$(docker volume ls -q) || { log "F01 cleanup: cannot list volumes (reason above)"; return 0; }
-  if f01_listed "$volumes" "$F01_VOLUME"; then docker volume rm "$F01_VOLUME" >/dev/null || log "F01 cleanup: could not remove volume $F01_VOLUME"; fi
+  for v in "$F01_VOLUME" "$F01_PROFILE_VOLUME"; do
+    if f01_listed "$volumes" "$v"; then docker volume rm "$v" >/dev/null || log "F01 cleanup: could not remove volume $v"; fi
+  done
   networks=$(docker network ls --format '{{.Name}}') || { log "F01 cleanup: cannot list networks (reason above)"; return 0; }
   if f01_listed "$networks" "$F01_NETWORK"; then docker network rm "$F01_NETWORK" >/dev/null || log "F01 cleanup: could not remove network $F01_NETWORK"; fi
   if [ -n "$F01_TMP" ]; then rm -rf "$F01_TMP"; F01_TMP=""; fi

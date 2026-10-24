@@ -92,14 +92,22 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 }
 
 /// `create-identity`: the user part runs on the terminal before any network
-/// exists; the seed is gone from this process once the identity is confirmed
-/// and published.
+/// exists. The password is read and the profile checked first, so no seed is
+/// shown for a profile that cannot be made; the profile is created from the
+/// confirmed seed (Argon2id, before the async runtime exists), and the seed is
+/// gone from this process once the identity is published.
 fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::Error>> {
-    let identity = create::confirm_identity(
-        &mut std::io::stdin().lock(),
+    let mut stdin = std::io::stdin().lock();
+    let password = profile::new_profile_password(&args.profile, &mut stdin)?;
+    let confirmed = create::confirm_identity(
+        &mut stdin,
         &mut std::io::stdout().lock(),
         &mut std::io::stderr().lock(),
     )?;
+    let identity = confirmed
+        .open_profile(&args.profile.profile, &password)
+        .map_err(commands::CommandError::from)?;
+    tracing::info!("profile created");
     runtime()?.block_on(commands::publish_identity(args, &identity))?;
     Ok(())
 }

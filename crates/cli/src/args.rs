@@ -10,7 +10,7 @@ use crate::hex;
 
 /// `pigeon-cli`: headless Pigeon Swarm client (skeleton).
 ///
-/// `send` and `receive` keep a profile (`--profile`): an encrypted database and
+/// `create-identity`, `send` and `receive` keep a profile (`--profile`): an encrypted database and
 /// its key file, opened with the local password. The password is the first line
 /// of standard input, or the first line of `--password-file`; then comes the
 /// 64-character recovery seed; the rest of standard input is the message
@@ -38,9 +38,11 @@ pub enum Command {
     /// message and print it (or check it with `--expect-stdin`).
     Receive(ReceiveArgs),
     /// Create a new identity: make a seed, show it once, ask for one group of it
-    /// back, then publish the identity records and one-time prekeys on `--node`.
+    /// back, create the profile, then publish the identity records and one-time
+    /// prekeys on `--node`.
     ///
-    /// Takes nothing on standard input but the retyped group. The seed goes to
+    /// Takes nothing on standard input but the password line (unless
+    /// `--password-file` supplies it) and the retyped group. The seed goes to
     /// standard output once and is not kept: write it down.
     CreateIdentity(CreateIdentityArgs),
 }
@@ -103,6 +105,11 @@ pub struct ReceiveArgs {
 /// Arguments of `create-identity`.
 #[derive(Debug, Args)]
 pub struct CreateIdentityArgs {
+    /// The profile that keeps this device: it must not exist yet. The password
+    /// is the first line of standard input (before the seed question), or the
+    /// first line of `--password-file`.
+    #[command(flatten)]
+    pub profile: ProfileArgs,
     /// Node that takes the identity: a multiaddr ending in `/p2p/<peer-id>`.
     #[arg(long)]
     pub node: String,

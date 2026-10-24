@@ -149,10 +149,12 @@ pub async fn receive(
 /// `create-identity`, second half: publish the records and the one-time
 /// prekeys of a confirmed identity on the node.
 ///
-/// The private halves of the prekeys are dropped when the command ends:
-/// `create-identity` does not use the profile yet (PS-411), so the published
-/// one-time prekeys cannot be used to open a session. The account id is public and goes to standard
-/// output as one line.
+/// The profile of `identity` keeps the device key and the registration id the
+/// records carry, and the ids of the published one-time prekeys. The private
+/// halves of the prekeys are dropped when the command ends: the profile does
+/// not store them yet, so the published one-time prekeys cannot be used to open
+/// a session. The account id is public and goes to standard output as one
+/// line.
 ///
 /// # Errors
 /// [`CommandError`] for a node that cannot be reached, refuses a record or does

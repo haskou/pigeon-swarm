@@ -47,6 +47,22 @@ pub enum StoreError {
     /// caller may retry.
     #[error("the device state record disappeared while it was created")]
     DeviceStateVanished,
+    /// The profile is bound to another account than the seed derives (PS-411).
+    /// Neither id is in the error.
+    #[error("the profile belongs to another account")]
+    AccountMismatch,
+    /// The account record of the profile is not 32 bytes. Nothing is
+    /// rewritten over it: the profile keeps its binding until the user decides.
+    #[error("the account record of the profile is malformed")]
+    AccountRecordMalformed,
+    /// A record of the used one-time prekey ids has a name that is not the
+    /// canonical name of an id in range.
+    #[error("the used prekey id records are malformed")]
+    PrekeyIdsMalformed,
+    /// A one-time prekey id outside `1..=0xFFFFFF` (ADR 0014 section 2.6 rule
+    /// 4) was offered to be recorded.
+    #[error("a prekey id is outside the valid range")]
+    PrekeyIdOutOfRange,
     /// A wrap or key failed in the crypto facade.
     #[error(transparent)]
     Protection(#[from] LocalProtectionError),

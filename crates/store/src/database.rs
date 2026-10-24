@@ -156,6 +156,22 @@ impl Database {
         Ok(value.map(Zeroizing::new))
     }
 
+    /// The names of the records whose name starts with `prefix`, in name
+    /// order. Names are not secret.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`].
+    pub fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT name FROM records WHERE substr(name, 1, length(?1)) = ?1 ORDER BY name",
+        )?;
+        let names = statement
+            .query_map([prefix], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(names)
+    }
+
     /// Removes the value under `name` (overwritten with zeros on disk by
     /// `secure_delete`).
     ///

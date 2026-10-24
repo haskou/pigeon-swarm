@@ -208,3 +208,79 @@ fn a_missing_database_file_is_refused_and_not_silently_recreated() {
         ProfileError::Store(StoreError::DatabaseFile)
     ));
 }
+
+const OTHER_SEED: &[u8] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+
+#[test]
+fn a_profile_refuses_the_seed_of_another_account_without_echoing_it() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
+    let registration_id = first.device().registration_id();
+    drop(first);
+
+    let error = Profile::open_or_create(&path, PASSWORD.as_bytes(), OTHER_SEED)
+        .err()
+        .unwrap();
+
+    assert!(matches!(error, ProfileError::AccountMismatch));
+    let shown = format!("{error} {error:?}");
+    assert!(!shown.contains(std::str::from_utf8(OTHER_SEED).unwrap()));
+    assert!(!shown.contains(std::str::from_utf8(SEED).unwrap()));
+    assert!(!shown.contains(PASSWORD));
+    // The refusal changed nothing: the profile still opens for its account.
+    let again = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
+    assert_eq!(again.device().registration_id(), registration_id);
+}
+
+#[test]
+fn a_new_profile_can_be_checked_before_the_seed_is_shown() {
+    let directory = tempfile::tempdir().unwrap();
+
+    Profile::check_new(&database_path(&directory), PASSWORD.as_bytes()).unwrap();
+
+    assert_eq!(file_names(directory.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_new_profile_is_not_checked_over_an_existing_one() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
+
+    let error = Profile::check_new(&path, PASSWORD.as_bytes())
+        .err()
+        .unwrap();
+
+    assert!(matches!(error, ProfileError::AlreadyExists));
+}
+
+#[test]
+fn a_database_file_alone_stops_the_check_of_a_new_profile() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    std::fs::write(&path, b"someone else's file").unwrap();
+
+    let error = Profile::check_new(&path, PASSWORD.as_bytes())
+        .err()
+        .unwrap();
+
+    assert!(matches!(error, ProfileError::AlreadyExists));
+}
+
+#[test]
+fn a_password_that_cannot_be_set_stops_the_check_of_a_new_profile() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+
+    assert!(matches!(
+        Profile::check_new(&path, b"").err().unwrap(),
+        ProfileError::Password(PasswordError::Empty)
+    ));
+    assert!(matches!(
+        Profile::check_new(&path, &[0xff, 0xfe]).err().unwrap(),
+        ProfileError::PasswordEncoding
+    ));
+}

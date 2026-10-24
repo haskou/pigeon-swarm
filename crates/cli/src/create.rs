@@ -15,7 +15,8 @@
 use std::io::{BufRead, Write};
 
 use pigeon_sdk::{
-    Confirmation, DeviceIdentity, PendingIdentity, SEED_GROUP_COUNT, SEED_GROUP_LEN, begin_identity,
+    Confirmation, ConfirmedIdentity, PendingIdentity, SEED_GROUP_COUNT, SEED_GROUP_LEN,
+    begin_identity,
 };
 use zeroize::Zeroizing;
 
@@ -95,17 +96,17 @@ fn read_answer(input: &mut impl BufRead) -> std::io::Result<Option<Zeroizing<Vec
 }
 
 /// Makes seeds until the user retypes the asked group of one, then returns the
-/// identity of that seed.
+/// confirmed seed, which still needs its profile.
 ///
 /// # Errors
 /// [`CommandError::NoAnswer`] when the input ends before an answer,
 /// [`CommandError::Terminal`] when a stream fails, [`CommandError::Sdk`] when
-/// the seed or the device keys cannot be made.
+/// the seed cannot be made.
 pub fn confirm_identity(
     input: &mut impl BufRead,
     out: &mut impl Write,
     notes: &mut impl Write,
-) -> Result<DeviceIdentity, CommandError> {
+) -> Result<ConfirmedIdentity, CommandError> {
     loop {
         let mut pending = begin_identity()?;
         show_seed(&mut pending, out, notes)?;

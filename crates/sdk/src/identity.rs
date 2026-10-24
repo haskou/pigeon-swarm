@@ -17,9 +17,18 @@
 //!    them (ADR 0014 section 2.4). It then reads the two records back to check
 //!    that the node serves what it was given.
 //!
-//! This device keeps no profile yet, so nothing here is written to disk: the
-//! private halves of the prekeys are returned in [`Published`] for the caller
-//! to keep or drop (the profile card, PS-392, persists them).
+//! The identity lives in a profile (`crate::profile`, PS-392, PS-411): the
+//! confirmed seed is turned into a [`DeviceIdentity`] by
+//! [`ConfirmedIdentity::open_profile`], which creates the profile, so the device
+//! key and the registration id the records carry are the ones the profile keeps
+//! for `send` and `receive`, and the profile is bound to the account. The ids of
+//! the published one-time prekeys are written to the profile before they are
+//! sent and are never drawn again (ADR 0014 section 2.6 rule 4). The private
+//! halves of the published prekeys are still returned in [`Published`] for the
+//! caller to keep or drop: the profile does not store them yet (follow-up of
+//! PS-411, it needs a sealing API in `pigeon-crypto`).
+
+use std::path::Path;
 
 use pigeon_core::{
     account::Account,
@@ -30,10 +39,9 @@ use pigeon_core::{
 use pigeon_crypto::{
     clock::Clock,
     creation::{self, PendingSeed},
-    device_auth::DeviceAuthKey,
     error::ConfirmError,
     prekeys::PrivatePrekeys,
-    registration_id::RegistrationId,
+    seed::Seed,
 };
 use pigeon_net::directory::RecordKind;
 
@@ -41,6 +49,7 @@ use crate::{
     directory::DirectoryClient,
     error::SdkError,
     port::{DirectoryConnector, DirectoryNode},
+    profile::{Profile, ProfileError},
 };
 
 /// A seed that was made and not yet confirmed by the user.
@@ -60,9 +69,9 @@ pub fn begin_identity() -> Result<PendingIdentity, SdkError> {
 
 /// What the user's answer to the confirmation did.
 pub enum Confirmation {
-    /// The answer was the asked group: the seed is confirmed and the device
-    /// identity exists.
-    Confirmed(Box<DeviceIdentity>),
+    /// The answer was the asked group: the seed is confirmed and waits for a
+    /// profile ([`ConfirmedIdentity::open_profile`]).
+    Confirmed(Box<ConfirmedIdentity>),
     /// The answer was not the asked group. The seed is wiped; begin again.
     WrongAnswer,
 }
@@ -88,29 +97,52 @@ impl PendingIdentity {
     /// Checks the user's retyped group. A wrong answer consumes the seed.
     ///
     /// # Errors
-    /// [`SdkError::SeedConfirmation`] if the seed was never displayed;
-    /// [`SdkError::Crypto`] if the device keys cannot be made.
+    /// [`SdkError::SeedConfirmation`] if the seed was never displayed.
     pub fn confirm(self, answer: &str) -> Result<Confirmation, SdkError> {
         match self.seed.confirm(answer) {
-            Ok(seed) => {
-                let account = Account::from_confirmed_seed(seed, RegistrationId::generate())?;
-                let device_key = DeviceAuthKey::generate()?;
-                Ok(Confirmation::Confirmed(Box::new(DeviceIdentity {
-                    account,
-                    device_key,
-                })))
-            }
+            Ok(seed) => Ok(Confirmation::Confirmed(Box::new(ConfirmedIdentity {
+                seed,
+            }))),
             Err(ConfirmError::Mismatch) => Ok(Confirmation::WrongAnswer),
             Err(error) => Err(error.into()),
         }
     }
 }
 
+/// A seed the user confirmed, before it has a profile. No `Debug`, `Clone` or
+/// `Serialize`; the seed zeroizes on drop.
+pub struct ConfirmedIdentity {
+    seed: Seed,
+}
+
+impl ConfirmedIdentity {
+    /// Creates the profile at `database_path` under `password` and returns the
+    /// identity of its device: the registration id and the device key are the
+    /// profile's, and the profile is bound to this account.
+    ///
+    /// Use [`Profile::check_new`] first, before the seed is shown. Argon2id
+    /// runs for about a second and uses 256 MiB.
+    ///
+    /// # Errors
+    /// [`ProfileError`]; [`ProfileError::AccountMismatch`] when a profile is
+    /// already there and belongs to another account.
+    pub fn open_profile(
+        self,
+        database_path: &Path,
+        password: &[u8],
+    ) -> Result<DeviceIdentity, ProfileError> {
+        let profile = Profile::open_or_create_with_seed(database_path, password, &self.seed)?;
+        let account = Account::from_confirmed_seed(self.seed, profile.device().registration_id())?;
+        Ok(DeviceIdentity { account, profile })
+    }
+}
+
 /// The identity of this device: the account (seed, device id, registration id)
-/// and the device authentication key. No `Debug`, `Clone` or `Serialize`.
+/// and the profile that keeps its device key. No `Debug`, `Clone` or
+/// `Serialize`.
 pub struct DeviceIdentity {
     account: Account,
-    device_key: DeviceAuthKey,
+    profile: Profile,
 }
 
 /// Where and what to publish.
@@ -167,9 +199,11 @@ impl DeviceIdentity {
     /// prekeys through `directory`, then reads the two records back.
     ///
     /// # Errors
-    /// [`SdkError::Core`] if a record cannot be built, [`SdkError::Transport`]
-    /// if the node refuses or fails, [`SdkError::NotServedBack`] if a record
-    /// read back differs from the one published.
+    /// [`SdkError::Core`] if a record cannot be built, [`SdkError::Store`] if
+    /// the profile cannot give or take the used prekey ids,
+    /// [`SdkError::Transport`] if the node refuses or fails,
+    /// [`SdkError::NotServedBack`] if a record read back differs from the one
+    /// published.
     pub async fn publish_through<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
@@ -177,20 +211,28 @@ impl DeviceIdentity {
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
         let networks = network_ids(&request.networks)?;
+        let device_key = self.profile.device().auth_key();
         let FirstRecords {
             identity_doc,
             device_list,
             device_bundle,
             mut private_prekeys,
-        } = first_records(&self.account, &self.device_key, networks, clock)?;
+        } = first_records(&self.account, device_key, networks, clock)?;
+        let mut used = self.profile.used_prekey_ids()?;
         let batch = one_time_prekey_batch(
             &self.account,
-            &self.device_key,
+            device_key,
             &mut private_prekeys,
             &directory.node_peer_id(),
             FIRST_VERSION,
             request.one_time_prekeys,
+            &|id| used.contains(id),
         )?;
+        // Written before the batch is sent: an id recorded and never sent
+        // costs one of 2^24 values, an id sent and not recorded could be drawn
+        // again after a sender was served it (ADR 0014 section 2.6 rule 4).
+        self.profile
+            .record_used_prekey_ids(&mut used, batch.one_time_prekeys.iter().map(|key| key.id))?;
         let account_id = self.account_id()?;
 
         // The order of ADR 0014 section 2.4: the bundle and the prekeys are

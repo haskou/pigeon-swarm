@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The one-time prekey ids this device has used (ADR 0014 section 2.6 rule 4,
+//! PS-411): every id it published, which it either still holds or has served.
+//!
+//! The node ignores an id already in its pool and hands out each key once, so
+//! an id that comes back after it was served would make a second sender share
+//! a key with the first. The device therefore never draws an id twice: it
+//! passes [`UsedPrekeyIds::contains`] to
+//! `pigeon_crypto::prekey_batch::generate_one_time_prekeys` as `is_used`.
+//!
+//! One record per id, `prekey.used.v1.<id as 6 lowercase hex digits>`, with an
+//! empty value. A set of one record per id is written with
+//! [`Database::put_if_absent`] and never rewritten, so two handles that add
+//! ids at the same time cannot lose each other's ids (a single record holding
+//! the whole set would be read, changed and replaced). An id is public once
+//! published; the record sits inside the `SQLCipher` page encryption like every
+//! other. Ids are recorded **before** the batch that carries them is sent: an
+//! id recorded and never sent costs one of 2^24 values, an id sent and not
+//! recorded could come back.
+//!
+//! [`UsedPrekeyIds::load`] refuses a record whose name is not canonical (wrong
+//! length, upper-case or non-hex digits, an id outside `1..=MAX_PREKEY_ID`):
+//! one id has one name, and nothing is ignored silently.
+
+use std::collections::HashSet;
+
+use pigeon_crypto::prekeys::MAX_PREKEY_ID;
+
+use crate::database::Database;
+use crate::error::StoreError;
+
+/// Name prefix of every record of the set.
+const NAME_PREFIX: &str = "prekey.used.v1.";
+/// Hexadecimal digits of an id in a record name: 24 bits.
+const ID_DIGITS: usize = 6;
+
+/// The ids this device has used, as stored in its profile.
+#[derive(Debug, Default)]
+pub struct UsedPrekeyIds {
+    ids: HashSet<u32>,
+}
+
+impl UsedPrekeyIds {
+    /// Reads the set from `database`; empty for a profile that published
+    /// nothing yet.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::PrekeyIdsMalformed`] for a record name that is not the
+    /// canonical form of an id in range, [`StoreError::Sqlite`].
+    pub fn load(database: &Database) -> Result<Self, StoreError> {
+        let ids = database
+            .names_with_prefix(NAME_PREFIX)?
+            .iter()
+            .map(|name| parse_name(name))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { ids })
+    }
+
+    /// Whether `id` was used: the `is_used` predicate of
+    /// `generate_one_time_prekeys`.
+    #[must_use]
+    pub fn contains(&self, id: u32) -> bool {
+        self.ids.contains(&id)
+    }
+
+    /// How many ids are recorded.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    /// Whether no id is recorded.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    /// Records `ids` in `database` and in this set. An id already recorded is
+    /// left as it is.
+    ///
+    /// All ids are checked before the first is written, so an id out of range
+    /// records nothing. A database failure part-way leaves a subset recorded,
+    /// which is safe: a recorded id is only ever one that is not drawn again.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::PrekeyIdOutOfRange`] for an id outside `1..=MAX_PREKEY_ID`,
+    /// [`StoreError::Sqlite`].
+    pub fn record(
+        &mut self,
+        database: &Database,
+        ids: impl IntoIterator<Item = u32>,
+    ) -> Result<(), StoreError> {
+        let ids: Vec<u32> = ids.into_iter().collect();
+        if ids.iter().any(|id| !(1..=MAX_PREKEY_ID).contains(id)) {
+            return Err(StoreError::PrekeyIdOutOfRange);
+        }
+        for id in ids {
+            database.put_if_absent(&name_of(id), &[])?;
+            self.ids.insert(id);
+        }
+        Ok(())
+    }
+}
+
+/// The record name of `id`.
+fn name_of(id: u32) -> String {
+    format!("{NAME_PREFIX}{id:0ID_DIGITS$x}")
+}
+
+/// The id named by `name`, which must be the canonical name of an id in range.
+fn parse_name(name: &str) -> Result<u32, StoreError> {
+    let digits = name
+        .strip_prefix(NAME_PREFIX)
+        .ok_or(StoreError::PrekeyIdsMalformed)?;
+    let id = u32::from_str_radix(digits, 16).map_err(|_| StoreError::PrekeyIdsMalformed)?;
+    // `from_str_radix` accepts a sign, upper case and a short form; the name
+    // of an id is exactly one string.
+    if (1..=MAX_PREKEY_ID).contains(&id) && name_of(id) == name {
+        Ok(id)
+    } else {
+        Err(StoreError::PrekeyIdsMalformed)
+    }
+}

@@ -15,7 +15,12 @@
 //!    the database key that the root key opens;
 //! 3. the [`DeviceState`] is read from the database, or drawn and written on the
 //!    first use (spec §3.2): the registration id and the device authentication
-//!    key the [`Messenger`](crate::Messenger) registers mailboxes with.
+//!    key the [`Messenger`](crate::Messenger) registers mailboxes with;
+//! 4. the profile is bound to the account of the seed (PS-411): the first open
+//!    stores the account id, every open after it checks it. A seed of another
+//!    account is [`ProfileError::AccountMismatch`], before anything is sent to
+//!    a node, so the device key and the published prekeys of one account never
+//!    run under the identity of another.
 //!
 //! The password arrives as bytes and goes straight into the zeroizing
 //! `Password` type; this module never copies, logs or stores it. A wrong
@@ -27,8 +32,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pigeon_core::error::CoreError;
 use pigeon_crypto::{
-    error::{LocalProtectionError, PasswordError, SeedError},
+    account::AccountId,
+    error::{CryptoError, LocalProtectionError, PasswordError, SeedError},
     kdf::{RamPolicy, UnlockBudget},
     local_protection::{
         MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate,
@@ -41,10 +48,12 @@ use pigeon_crypto::{
 };
 use pigeon_platform::memory::SystemMemoryProbe;
 use pigeon_store::{
+    account_binding,
     database::Database,
     device_state::DeviceState,
     error::StoreError,
     key_files::{KeyFile, KeyFiles, PlatformFiles},
+    prekey_ids::UsedPrekeyIds,
 };
 
 /// Why a profile could not be opened or created. No variant carries the
@@ -64,6 +73,19 @@ pub enum ProfileError {
     /// The key wraps refused: a wrong password, or an edited key file.
     #[error(transparent)]
     Protection(#[from] LocalProtectionError),
+    /// The profile belongs to another account than the seed derives (PS-411).
+    /// Neither the seed nor either account id is in the error.
+    #[error("the profile belongs to another account than this seed")]
+    AccountMismatch,
+    /// A profile already exists at this path: a new one is not made over it.
+    #[error("a profile already exists at this path")]
+    AlreadyExists,
+    /// The account of the seed could not be derived.
+    #[error(transparent)]
+    Crypto(#[from] CryptoError),
+    /// The account could not be opened on the device.
+    #[error(transparent)]
+    Core(#[from] CoreError),
     /// The key file or the database could not be used.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -75,6 +97,7 @@ pub enum ProfileError {
 /// `Clone` or `Serialize`.
 pub struct Profile {
     device: Arc<DeviceState>,
+    database: Database,
 }
 
 impl Profile {
@@ -84,7 +107,8 @@ impl Profile {
     /// `password` is the typed text as bytes (UTF-8). A new profile applies the
     /// set-time checks of ADR 0002 section 2.2 to it; an existing one only
     /// derives from it. `seed_bytes` (64 characters of `[0-9a-z]`) hedges the
-    /// root key of a new profile; an existing profile does not read it.
+    /// root key of a new profile and, for every profile, names the account the
+    /// profile must belong to (the first open binds it).
     ///
     /// Argon2id runs for about a second and uses 256 MiB or more, so call this
     /// before the async runtime is busy, or on a blocking thread.
@@ -93,14 +117,25 @@ impl Profile {
     /// [`ProfileError::Protection`] with `WrongPasswordOrFactor` for a wrong
     /// password; [`ProfileError::Password`] and [`ProfileError::PasswordEncoding`]
     /// for a password that cannot be used; [`ProfileError::Seed`] for a seed
-    /// that is not canonical; [`ProfileError::Store`] for a missing or damaged
-    /// database or key file, or a database file without a key file.
+    /// that is not canonical; [`ProfileError::AccountMismatch`] when the
+    /// profile belongs to the account of another seed;
+    /// [`ProfileError::Store`] for a missing or damaged database or key file,
+    /// or a database file without a key file.
     pub fn open_or_create(
         database_path: &Path,
         password: &[u8],
         seed_bytes: &[u8],
     ) -> Result<Self, ProfileError> {
         let seed = Seed::from_provisioning(seed_bytes)?;
+        Self::open_or_create_with_seed(database_path, password, &seed)
+    }
+
+    /// As [`Profile::open_or_create`], for a seed that is already parsed.
+    pub(crate) fn open_or_create_with_seed(
+        database_path: &Path,
+        password: &[u8],
+        seed: &Seed,
+    ) -> Result<Self, ProfileError> {
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
         let files = KeyFiles::new(database_path, &PlatformFiles)?;
         let environment = Environment::new();
@@ -108,15 +143,63 @@ impl Profile {
             Ok((key_file, _locator)) => {
                 unlock(&files, &key_file, typed, database_path, &environment)?
             }
-            Err(StoreError::NoProfile) => {
-                create(&files, typed, &seed, database_path, &environment)?
-            }
+            Err(StoreError::NoProfile) => create(&files, typed, seed, database_path, &environment)?,
             Err(error) => return Err(error.into()),
         };
         let device = DeviceState::load_or_create(&database, &root_key)?;
+        bind_account(&database, seed)?;
         Ok(Self {
             device: Arc::new(device),
+            database,
         })
+    }
+
+    /// Checks, before anything is made, that a new profile can be created at
+    /// `database_path` with `password`: no profile or database file is there
+    /// yet and the password passes the set-time checks of ADR 0002 section 2.2.
+    ///
+    /// A client calls this before it shows a new seed, so the user does not
+    /// write down a seed that no profile can then hold. It derives no key.
+    ///
+    /// # Errors
+    /// [`ProfileError::AlreadyExists`] when a key file or a database file is
+    /// there; [`ProfileError::Password`] and [`ProfileError::PasswordEncoding`]
+    /// for a password that cannot be set; [`ProfileError::Store`] for a path
+    /// without a file name or an unreadable key file.
+    pub fn check_new(database_path: &Path, password: &[u8]) -> Result<(), ProfileError> {
+        let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
+        let files = KeyFiles::new(database_path, &PlatformFiles)?;
+        match files.read_for_unlock() {
+            Ok(_) => return Err(ProfileError::AlreadyExists),
+            Err(StoreError::NoProfile) => {}
+            Err(error) => return Err(error.into()),
+        }
+        if database_path.exists() {
+            return Err(ProfileError::AlreadyExists);
+        }
+        Password::for_set(typed)?;
+        Ok(())
+    }
+
+    /// The one-time prekey ids this device has used (ADR 0014 section 2.6
+    /// rule 4), read from the profile.
+    ///
+    /// # Errors
+    /// [`StoreError::PrekeyIdsMalformed`] and [`StoreError::Sqlite`].
+    pub(crate) fn used_prekey_ids(&self) -> Result<UsedPrekeyIds, StoreError> {
+        UsedPrekeyIds::load(&self.database)
+    }
+
+    /// Records `ids` as used in the profile, into `used` as well.
+    ///
+    /// # Errors
+    /// [`StoreError::PrekeyIdOutOfRange`] and [`StoreError::Sqlite`].
+    pub(crate) fn record_used_prekey_ids(
+        &self,
+        used: &mut UsedPrekeyIds,
+        ids: impl IntoIterator<Item = u32>,
+    ) -> Result<(), StoreError> {
+        used.record(&self.database, ids)
     }
 
     /// The state of this device: its registration id and authentication key.
@@ -124,6 +207,15 @@ impl Profile {
     pub const fn device(&self) -> &Arc<DeviceState> {
         &self.device
     }
+}
+
+/// Binds the profile to the account of `seed`, or checks the binding it has.
+fn bind_account(database: &Database, seed: &Seed) -> Result<(), ProfileError> {
+    let account_id = AccountId::of(&seed.identity()?.public_key()?);
+    account_binding::bind_or_check(database, &account_id).map_err(|error| match error {
+        StoreError::AccountMismatch => ProfileError::AccountMismatch,
+        other => other.into(),
+    })
 }
 
 /// Opens an existing profile: unlock, store a raised wrap, open the database.

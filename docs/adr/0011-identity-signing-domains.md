@@ -5,7 +5,9 @@
   governance-log operation are decisions of the producer on PS-090 (2026-10-23), taken because neither the spec nor
   any ADR fixed them; `pigeon.mls-binding.v1` comes from ADR 0006 §2.4. The ADR moves to Accepted when
   security-lead approves the card. The CB1 block of 2.6 (card PS-488) is **Accepted** (2026-10-24; independent security
-  review PS-490, spike PS-489; text changes of both applied by card PS-507).
+  review PS-490, spike PS-489; text changes of both applied by card PS-507). Section 2.7, the governance log's spine,
+  epochs and fork choice with finality (card PS-542), is **Proposed**: a custom construction awaiting review; its
+  finding G1 is resolved by design card PS-552 (option B, producer decision 2026-10-25).
 - Date: 2026-10-23
 - Author: CE-PS090 (crypto-engineer) · Reviewer: security-lead (card PS-090)
 - Spec: `docs/architecture/v1-design.md` §3.1 (identity records), §3.6.4 (`HandleEntry`), §4.2 and §4.6
@@ -62,7 +64,9 @@ encoding that Pigeon uses on the wire (ADR 0006, B7: the first byte `p`, `0x70`,
   valid, so a signature cannot be moved to another account, version or log: `account_id` and `version` for the
   identity records (`IdentityDoc`, `DeviceList`, `Profile`), `network_id` and the hash of the previous log entry for
   governance operations. The exact field lists are fixed by the design cards, PS-020 (identity records) and PS-042
-  (governance log).
+  (governance log). For the governance log, 2.7 makes "the previous log entry" precise: a spine entry binds the id of
+  the previous spine entry and lists the side entries it folds in, an admission binds the spine entry of its epoch,
+  and an administrator seal carries no position by design (its meaning does not depend on one).
 
 ### 2.2 Records and their domains
 
@@ -77,7 +81,7 @@ Registered (in the ADR 0001 [A4] table and in `IDENTITY_KEY_SIGNING_DOMAINS`). `
 | `IdentityDoc` | `pigeon.identity-doc.v1` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| identity_public_key (33) \|\| identity_pq_public_key (1952) \|\| u8 count \|\| count x (u8 len \|\| network_id)`, network ids strictly ascending (2.6) | spec §3.1; producer decision on PS-090; layout PS-020 |
 | `DeviceList` | `pigeon.device-list.v1` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| u16 count \|\| count x (auth_public_key (33) \|\| u8 device_id \|\| u8 state)`, state `0x01` listed or `0x02` revoked, keys strictly ascending (2.6) | spec §3.1, §3.2; producer decision on PS-090; layout PS-020 |
 | `Profile` | `pigeon.profile.v1` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| u16 len (BE) \|\| display_name \|\| thumbnail(avatar) \|\| thumbnail(banner) \|\| reference(avatar original) \|\| reference(banner original)`; thumbnail `0x00` or `u8 format \|\| u16 width \|\| u16 height \|\| u32 len (BE) \|\| image`; reference `0x00` or `u8 format \|\| sha256 (32) \|\| u32 byte_length (BE) \|\| u16 width \|\| u16 height`; format `0x01` PNG, `0x02` JPEG, `0x03` WebP (2.6) | spec §3.1; producer decision on PS-090; layout PS-020 |
-| Governance-log operation | `pigeon.governance-op.v1` | `domain \|\| u8 operation kind \|\| canonical operation bytes` (one domain for every operation: change administrators, admit or expel a node, rotate the key, change the policy; kinds and encoding fixed by PS-042) | spec §4.6; producer decision on PS-090 |
+| Governance-log operation | `pigeon.governance-op.v1` | `domain \|\| u8 operation kind \|\| canonical operation bytes` (one domain for every operation: change administrators, admit or expel a node, rotate the key, change the policy; kinds and encoding fixed by PS-042); layout in 2.7: `network_id` with a length byte, previous spine entry id, checkpoint list, and in spine approvals a `u16` round after the message | spec §4.6; producer decision on PS-090 |
 | MLS binding certificate | `pigeon.mls-binding.v1` | `domain \|\| 0x00 \|\| the 88 certificate bytes before the signature` | ADR 0006 §2.4 |
 <!-- identity-signing-domains:end -->
 
@@ -1061,6 +1065,569 @@ identity signature and no domain:
 
 So no domain is registered for it, and the identity key keeps signing only the messages of 2.2 and 2.3 (b).
 
+### 2.7 Governance log: spine, epochs and fork choice with finality (PS-542)
+
+Status: **Proposed** (2026-10-25, card PS-542, author SL-PS542, security lead; reviewer technical-director). Custom
+construction: spec §4.6 marks the governance log for external review, and this section needs it before Accepted.
+PS-042 builds it. Finding **G1**, at the end of this section, is resolved by design card PS-552 (option B: finality
+witnessed by member nodes, producer decision 2026-10-25), which PS-042 also builds.
+
+**Why the earlier rules fail.** ADR 0022 §2.8 item 3 put every governance entry on one hash chain, including the
+entries below majority (a threshold-1 admission and the *administrator sealed* entry); it held entries at older
+positions as candidate siblings, counted a sibling without the sealed administrator's approval, and broke ties by the
+lower entry hash. The independent review PS-528 (finding F1) showed that an eligible appender then undoes the last
+operation that needed the sealed administrator's vote:
+
+- **Exploit A.** One administrator `A`. `A` expels the thief's node `N`; the owner then seals `A` without handover.
+  With no administrator left, `N` is a valid appender: it wraps the public seal at the position before its own
+  expulsion. Counted without `A`, the expulsion has no approval left and loses; between the two seal branches the
+  lower entry hash wins, and that hash covers randomized signatures, so `N` grinds it by re-signing its own wrapper or
+  by minting more seals with `A`'s seed. `N` stays a member of a network that can never expel it again.
+- **Exploit B.** Administrators `A`, `B`, `C`. `A` and `C` expel `N`; `A` is sealed later. Malicious `B` wraps `A`'s
+  seal beside the expulsion; counted without `A`, the expulsion has one approval of three and loses. One
+  administrator undoes a majority decision.
+
+There are two causes. An entry below majority could take a position in the chain and so compete with a quorum-signed
+operation. And the tie-break was computed over bytes that a signer can vary for free: `XEdDSA` signatures carry 64
+random bytes and ML-DSA-65 signs in hedged mode, so every re-signature and every new seal is a new byte string.
+
+**Principle.** An entry below majority never takes a position in the chain. The operations that need a majority form
+the chain, called the **spine**. Admissions and seals are **side entries**: each belongs to the interval between two
+spine entries (an **epoch**) and is folded into the spine only by the next majority-signed entry, which lists it. So
+no side entry, arriving in any order at any node, can change the position or the validity of a spine entry, and
+nothing in the fork choice is computed over a signature.
+
+#### Terms
+
+- **State after a spine entry**: the administrator set (with the two pinned public keys of each administrator), the
+  policy and the members (spec §4.6).
+- **Spine entry**: an operation of a majority kind: change administrators, expel a node, rotate the key, change the
+  policy, and **checkpoint**, a new kind whose only effect is its checkpoint list (below). Its **height** is its
+  parent's plus one. The genesis entry (network creation; contents fixed by PS-042) has height 0.
+- **Epoch of a spine entry `P`**: the interval after `P` and before any child of `P`. `P` is the **anchor** of the
+  admissions made in it.
+- **Side entry**: an **admission** (every admission, whatever its threshold) or an **administrator seal**: the
+  `AccountSeal` record of ADR 0022 §2.1 itself, 3 412 canonical bytes, with no wrapper, no position and no appender.
+- **Entry id**: `SHA-256(signed message)`, over the signed message rebuilt by the verifier (2.1), never over a
+  signature. The signed message starts with the domain, so the id is separated from every other Pigeon hash input.
+- **Canonical head**: the last entry of the canonical spine (fork choice, below). **Open epoch**: the epoch of the
+  canonical head.
+
+#### Signed messages
+
+Every governance message is signed by administrators' identity keys under `pigeon.governance-op.v1`, dual (`XEdDSA`
+and ML-DSA-65 with the domain as context, ADR 0012 §2.8), and follows the kind-byte rules of 2.1:
+
+```text
+spine entry = "pigeon.governance-op.v1" || u8 kind || u8 len(network_id) || network_id
+              || previous spine entry id (32)
+              || u16 count (BE) || count x (u8 item kind || item key (32))      -- the checkpoint
+              || canonical operation bytes
+
+admission   = "pigeon.governance-op.v1" || u8 kind (admit) || u8 len(network_id) || network_id
+              || anchor: id of the spine entry of its epoch (32)
+              || canonical admission bytes
+```
+
+- The **checkpoint** lists the side entries of the parent's epoch that this spine entry folds in. Item kind `0x01` is
+  an admission, keyed by its entry id; item kind `0x02` is a seal, keyed by the sealed `account_id`. Items are strictly
+  ascending by (kind, key), with no duplicates; the verifier rebuilds the list and compares (2.1).
+- `network_id` carries a one-byte length (PS-528 F12), so one value has one encoding.
+- An **approval of an admission** is (approver `account_id`, `XEdDSA` signature, ML-DSA-65 signature) over the signed
+  message. An **approval of a spine entry** is (approver `account_id`, `u16 round`, `XEdDSA` signature, ML-DSA-65
+  signature) over `signed message || u16 round (BE)`: the round orders one approver's own votes at one height (fork
+  choice, R1 to R4) and is not part of the entry id. The verifier rebuilds these bytes too: the signed message has
+  exactly one length (2.1), so the two trailing bytes are unambiguous.
+- The approvals of an entry are a set keyed by approver: copies of one message received from different peers merge,
+  approvals of one spine message given in different rounds combine (validity counts distinct approvers), a second
+  approval by the same approver with other signature bytes is redundant, and neither the id nor the position of an
+  entry depends on which copies a node received.
+- Approvals verify only under the two public keys that the log pinned when it added that administrator (PS-528 F13),
+  and a seal verifies under the same pinned keys (ADR 0022 §2.1, "Which keys verify").
+- PS-042 fixes the kind values, the operation and admission bytes (an admission names the node's canonical
+  per-network PeerId, ADR 0003 §3.3 rule 6, and its owner account) and the genesis entry (previous id of 32 zero bytes,
+  empty checkpoint). No new signing domain is needed.
+
+#### Validity
+
+- **V1. State after a spine entry `E` with parent `P`**: start from the state after `P`; apply `E`'s checkpoint
+  (listed seals remove their administrators, then listed admissions add their nodes); then apply `E`'s operation.
+- **V2. A spine entry is valid** if and only if: its parent is a valid spine entry; every checkpoint item is a side
+  entry valid in `P`'s epoch, with the checkpoint's seals as that epoch's seal set (V4, V5, S2); no two listed
+  admissions name the same PeerId; its operation is valid in the state of V1 before the operation; and its approvals,
+  from distinct administrators of that state (an administrator whose seal the checkpoint lists does not count), meet
+  the threshold of its kind under the policy after `P`, counted over the administrators that remain after the
+  checkpoint. A spine entry is never judged again because of anything other than its ancestors and its own checkpoint.
+- **V3. The open epoch's seal set** is the set of valid seals a node holds whose account is an administrator after the
+  canonical head (the **pending** seals). A seal of an account that is not an administrator there is dropped.
+- **V4. An admission is valid in the epoch of `P`** if and only if it is **complete** and **not in conflict**.
+  *Complete*: its anchor is `P`'s id; its PeerId is canonical and not a member after `P`; and its approvals from
+  **eligible** administrators (administrators after `P` whose seal is not in the epoch's seal set) meet the admission
+  threshold of the policy after `P`. Re-admitting a PeerId that the log expelled, or a node whose owner account owned
+  an expelled node, needs approvals from more than half of the **eligible** administrators, whatever the admission
+  threshold (with administrators `{A, B, C}` and the seals of `A` and `C` in the epoch, `B` alone). *In conflict*:
+  another complete admission of that epoch, with a different entry id, names the same PeerId; both are then void,
+  whichever arrived first. Completeness is decided first and without the conflict rule, so an admission that is not
+  complete (unapproved, below its threshold, approved by a sealed key) never voids another one: a gated peer cannot
+  cancel an honest join by sending a forged or unapproved admission of the same PeerId.
+- **V5. A seal is valid in an epoch** if and only if it is canonical (ADR 0022 §2.1) and verifies under the pinned keys
+  of an administrator of that epoch's state. A seal carries no anchor: a seal that is not listed when an epoch closes
+  is pending in the next one, and it never expires.
+- **V6. Side entries of a closed epoch that its closing spine entry did not list are void.** They are never candidates
+  again. An admission must be approved again under the new anchor; a seal stays pending (V5).
+- **V7. Provisional state** (what the membership gate of ADR 0003 §3.3 and the screens use): the state after the
+  canonical head, then the open epoch's valid seals, then its valid admissions. Its side part is provisional: a side
+  entry can still be voided (V4, V6, S2) until a final spine entry lists it, and the gate re-check (ADR 0003 §3.3
+  rule 8) closes the connections of a node whose admission is voided. Its spine part is provisional too until the head
+  is final under PS-552: after an equivocation, a move (R3) or a stolen key, the order below can change the canonical
+  head, and with it the members and the key rotations applied. What the gate and the key rotations do on a branch that
+  loses is a requirement on PS-552 (below).
+
+#### Fork choice
+
+- **Side entries never compete with spine entries.** An admission belongs to the epoch of its anchor and a seal to
+  whichever epoch is open; neither occupies a height. The only choice is between spine entries with the same parent.
+- **Votes, rounds and progress** (client rules for PS-042 and for every administration surface: UI, CLI, SDK; no
+  timer, no clock):
+  - **R1. One vote per round.** An administrator approves spine messages only at its canonical head, at most one
+    message per (height, round), with rounds strictly increasing per height in its own record (R4); the round is a
+    `u16`, and a client never signs past 65 535 at one height. Its **latest vote** at a height is its approval with the
+    highest round.
+  - **R2. Versions.** A new version of the same operation, whose checkpoint is a superset of every version the
+    administrator approved before at that height, is approved in a higher round, automatically, while the
+    administrator knows no complete version of it.
+  - **R3. Moving a vote (the progress rule).** An administrator may approve a different message at a height where it
+    already voted, in a higher round, only while it knows no entry at that height that met its threshold. Moving to a
+    different operation needs its user's approval (consent is per operation); the client shows the split as soon as it
+    holds approvals for two different operations at its head height and none of them is complete, so that the
+    administrators can join one. A move is automatic only in two cases: a new version (R2), and leaving an automatic
+    checkpoint approval (S4) for the operation its user approves. The earlier approval is never withdrawn and stays
+    valid: a move gives progress, and the order below decides if both messages complete. Example: of `{A, B, C}`, `B`
+    votes `Q1`, `C` votes `Q2`, `A` abstains or is offline; `C`'s user joins `Q1` in a higher round and `Q1` completes
+    with `B`; if `A` later completes `Q2` with `C`'s earlier approval, `Q1` stays canonical because `C`'s latest vote is
+    `Q1` (O2).
+  - **R4. The vote record and the check before voting.** The client records its votes per network, height and round in
+    its account state, so that its devices share it, and before voting it asks its gateway node for approvals by its
+    account at that height, after syncing its account state. An approval that is in the record (another device of the
+    same account voted) is counted, and the client votes in a higher round, or not at all if one of them is for a
+    complete entry. **An approval by the account's own key that none of its devices recorded is a key-exposure
+    signal**: the client warns the user with the seed-exposure guidance (ADR 0022) and does **not** adopt it as a vote;
+    it keeps voting from its own record. Adopting it would let a thief that signs at round 65 535 at every height
+    silence the account for good. **An account in the closing state** (exposed, ADR 0022 §2.9; ADR 0023 §2.7;
+    **pending the user's decision on ADR 0023 Q3(c)**) counts only the votes in its own local record and ignores every
+    gateway-visible approval by its key that it did not make, choosing its round as one more than the highest round in
+    its local record. Otherwise a seed holder that approves a dummy proposal as that account at every new height would
+    stop the closing state from ever voting for its own replacement. The cost, a vote at a height where the seed holder
+    also voted, is an equivocation by a key that the log already cannot tell apart, and it needs no extra honest vote.
+  - **Consequence.** Two valid spine entries with the same parent and different operations exist only if some approver
+    approved both: an equivocation (same round), a move (R3), or one key used by two holders (a seed holder and the
+    user). Two complete versions of one operation (R2) need none of these.
+- **Height vote record** (persisted, relayed, synced). For every height (PS-552 fixes the pruning below the last
+  final entry), a node keeps, per approver, its highest round and the
+  approvals it made in that round, at most two (a second message in the same round is equivocation evidence), with
+  the messages they approve. It is bounded by two approvals per administrator per height. A node relays every approval
+  that changes this record, and sync ships the record, so every node computes O2 over the same approvals however many
+  siblings it keeps (bounds, below) and after a restart.
+- **Order between valid spine entries with the same parent.** A total order, computed from the log alone; the canonical
+  child is the greatest:
+  - **O1.** The greater height of the spine subtree below it. Honest administrators extend one branch only, so a
+    branch they extended wins.
+  - **O2.** More approvers whose **latest vote** at that height, in the height vote record, is this entry. An approver
+    with two different messages in its highest round counts for none of them. O2 is an ordering input only: it never
+    makes an entry invalid and never reaches back over O1.
+  - **O3.** For two versions of the same operation, the larger checkpoint.
+  - **O4.** The lexicographically smaller list of approver `account_id` values, sorted ascending.
+  - **O5.** The smaller signed message, compared as bytes.
+
+  Nothing in the order is computed over a signature, so re-signing changes nothing, and nothing in it is a free choice
+  of a single honest party. **O2, O4 and O5 are not a defence against a compromised key**, and nor is O1: a thief that
+  shares a key signs its own approval in a higher round, so that key's latest vote is the thief's (O2); an account id is
+  chosen when the account is created (an account can grind its id before it is ever added as an administrator); in a
+  one-administrator network the user and the seed holder share the key `A`, the seed holder chooses the O5 bytes (for
+  example the keys of the administrator its operation adds) and out-extends the user's branch (O1); in an odd network
+  of three or more it chooses which of two honest proposals completes, by completing only that one, or both in
+  different rounds. These cases are finding G1: PS-552 decides every conflicting quorum-signed pair (ADR 0023 §2.7).
+- **The lower-entry-hash rule of ADR 0022 §2.8 is dropped**, and nothing replaces it for side entries: they form a
+  set, so they need no order.
+- **Equivocation evidence.** A node that holds approvals by one administrator for two different messages in one round
+  at one height keeps both (height vote record) and shows them to the administrators, who can remove that
+  administrator by majority. The evidence never changes validity: discounting an equivocator's approvals in validity
+  would let a malicious administrator undo every operation it ever approved, simply by equivocating later. Its only
+  effect is the zero weight in O2.
+
+#### Finality
+
+**Property.** A spine entry that met its threshold is final against every side entry: no admission and no seal, at any
+node and in any order of arrival, can remove it from the canonical spine or invalidate it. The reasons, in order: a
+spine entry's validity depends only on its ancestors and on its own checkpoint, which its approvers signed (V2); a side
+entry takes no height, so it is never a sibling of a spine entry; a side entry of a closed epoch that was not listed is
+void (V6), so nothing can be added at an older position; and a seal acts only on the epochs still open (S2) and through
+later checkpoints (S3).
+
+**Between spine entries** the order decides, identically on every node. Two complete siblings with **different
+operations** need an approver in the intersection of their approver sets that approved both: an equivocation, a move
+(R3) or a shared stolen key. Two complete **versions of one operation** (R2) need none of these, and O3 prefers the
+larger checkpoint. While no approver equivocates or moves and no key is stolen, no conflicting spine entry exists and
+every quorum-signed operation is final outright. A move is the price of progress after a split vote; a conflict it
+causes is decided by the order (O2 favours latest votes) until PS-552 finality, which takes over every conflicting
+quorum-signed pair. Against a stolen key, finality cannot be reached from administrator signatures alone: finding G1.
+
+#### Administrator seals in governance
+
+- **S1. A seal is a side entry.** Anyone may hand a node a seal (relaying a public record adds no authority, ADR 0022
+  §2.3); there is no wrapper, no appender signature and no member-node signing key. The node checks the size (exactly
+  3 412 bytes), decodes and re-encodes, and looks up the account: if it is not an administrator after the canonical
+  head, or is already in the open epoch's seal set, the seal is dropped **before any signature work**. Only then are
+  both signatures verified, under the pinned keys. A node holds at most one seal per administrator; another seal of
+  the same account, with other random signature bytes, is dropped unverified.
+- **S2. In any epoch whose seal set holds `A`, `A`'s approvals of that epoch's admissions count for nothing.** An
+  admission that falls below its threshold without `A` is void. An epoch has no internal order, so this holds whether
+  the admission or the seal arrived first: the key's holder declared it retired (or stole it), and the log cannot tell
+  which approvals were signed before. Failing closed costs at most a re-approval by another administrator. This is what
+  stops a seed holder from admitting nodes of its own after the seal: there is no tip to race, because the seal applies
+  to the whole open epoch.
+- **S3. From the spine entry whose checkpoint lists the seal, `A` is not an administrator** (V1). Its approvals count
+  for nothing in that entry and in every later one.
+- **S4. Folding a seal into the spine, without spending a vote.** A proposer lists every valid pending seal it holds;
+  a client that learns a seal while its proposal is open publishes a new version with the seal listed (R2). An
+  administrator's client refuses to approve a checkpoint that omits a valid seal it holds. When it holds a pending seal
+  and **no proposal is open at its head**, it proposes a checkpoint operation itself and approves checkpoint proposals
+  without user action (a checkpoint adds no authority: every listed entry carries its own). Such an automatic approval
+  never blocks its user: when the user approves another operation at that height, the client moves its vote to it
+  automatically (R3), and that operation lists the seal. The threshold is counted after the checkpoint, so in a network
+  of `A` (sealed) and `B`, `B` alone folds the seal in (more than half of one). **One exemption** (ADR 0023 §2.7, for
+  PS-550; **pending the user's decision on ADR 0023 Q3(b)**): the closing state's own replacement of its own account may omit that account's seal, because retiring the
+  account is what the seal says; otherwise a seed holder that seals first stops the handover while it keeps S5 for
+  itself. The exemption helps only if the replacement is witnessed final (PS-552) before the seal is.
+- **S5. Until the seal is listed, `A`'s approval still counts in a spine entry whose checkpoint omits it.** If a seal
+  that a node merely holds counted against spine entries, a spine entry's validity would depend on what each node
+  happens to hold, which is exactly how Exploits A and B undo quorum-signed operations. So a holder of the sealed key
+  keeps its vote in spine entries approved by administrators who omit the seal. Honest administrators refuse that
+  (S4), so it matters only when the sealed key alone, or together with colluding administrators, meets the threshold:
+  finding G1.
+
+#### Admissions: threshold-1 and every other admission
+
+- **Every admission is a side entry**, also when the admission threshold is a majority: an admission conflicts with
+  nothing on the spine, so it needs no height.
+- **Two admissions of different nodes in one epoch both stand.** Admissions commute: the provisional state takes every
+  valid one, whatever the order of arrival.
+- **Two different admissions of the same PeerId in one epoch are both void** (V4). No winner is picked, so nobody can
+  choose which one stands; the administrators see the conflict and approve one admission in the next epoch. The same
+  admission (same entry id) approved by several administrators on different nodes is one entry whose approvals merge,
+  so a threshold-2 admission reaches its threshold from approvals that travelled separately.
+- **An admission never displaces or delays a spine entry.** An expulsion of `N` is a spine entry: if its checkpoint
+  lists `N`'s admission, `N` is admitted and then expelled; if not, `N`'s admission is void when the epoch closes (V6).
+  An admission anchored before the expulsion that arrives later is refused, because its anchor is not the canonical
+  head. Re-admitting an expelled PeerId, or a node of the same owner, needs a majority (V4), so a single administrator
+  cannot reverse a majority expulsion through the admission threshold.
+- **An admission is final when a final spine entry lists it** (final under PS-552). Until then it is provisional
+  (V7): S2 voids it if a seal of one of its needed approvers arrives in the same epoch; V6 voids it if the epoch closes
+  without it; and a race between versions of the closing operation can still make canonical a version that does not
+  list it (O2 comes before O3), which voids it in the same way. A proposer
+  lists every valid pending admission it holds. An approver's client re-signs an admission that was not listed, under
+  the new anchor and without user action, when the admission is still valid there and the closing operation does not
+  name that PeerId (the consent was to admit that node). PS-042 may also let administrators' clients propose a
+  checkpoint after admissions, to make them final early.
+- **What the threshold-1 policy still allows, by design** (spec §4.6): one administrator admits a new node, with a new
+  PeerId and a new owner account. That is the power the policy grants, not a reversal; it is attributable in the log
+  and removable by majority.
+
+#### Zero administrators
+
+When the open epoch's seal set holds every administrator (one administrator sealed without handover, or the last
+remaining ones), the provisional administrator set is empty. No admission can be valid, because no approver is
+eligible, and no spine entry that lists those seals can meet a threshold, because more than half of zero
+administrators is unreachable. The seals stay pending for ever and governance is frozen for everyone who does not hold
+a sealed key. Members keep working: the gate keeps the current members (spec §4.6; ADR 0022 Q6). A holder of a sealed
+key that alone met the threshold can still sign spine entries whose checkpoint omits its own seal (S5): finding G1.
+
+#### Bounds: what a node holds as candidates
+
+- **Spine.** Per height, the canonical entry and at most one competing entry (the greatest other sibling by the order),
+  each with its approvals, plus the height vote record (at most two approvals per administrator per height; the
+  2 x 65 536 figure in the checklist's DoS row is the relayed verification cost, not storage). Siblings exist only
+  after an equivocation, a move or as versions of one operation; any other complete sibling is verified, compared,
+  entered in the height vote record and dropped. **Incomplete spine messages** (below their threshold) are held only
+  at the head height and only as the messages that some administrator approved in its highest round (at most two per
+  administrator); a message with no approval by an administrator of the state after its checkpoint is dropped before it
+  is stored. One administrator therefore keeps at most two pending proposals alive at a time, however many it mints. A competing branch is kept while its subtree is at most one entry shorter than the
+  canonical one; a dropped branch that grows later, or a dropped sibling that becomes greater through the height vote
+  record (whose approvals keep its entry id), is fetched again by range sync from the fork point. A spine entry
+  whose parent the node does not hold, or holds neither on the canonical spine nor as a kept competitor, is refused
+  without signature work; it comes back through sync after its parent.
+- **Side entries.** Only those of the open epoch: admissions anchored at the canonical head, seals of its
+  administrators. Anything anchored elsewhere is refused before signature work (the anchor is compared first). When the
+  canonical head changes, the side entries of the old head's epoch are dropped; if that head becomes canonical again,
+  they are fetched by sync.
+- **Seals.** At most one per administrator after the canonical head.
+- **Admissions.** Per epoch, complete and incomplete together, at most `MAX_CHECKPOINT_ITEMS` minus the number of
+  administrators (room is kept for one seal per administrator); each with at most one approval per eligible
+  administrator; at most two complete ones per PeerId (the second proves the conflict, a third is dropped). An
+  admission with no eligible approval is dropped before it is stored, and the incomplete admissions that carry one
+  eligible administrator's approval are capped at that administrator's share, `floor((MAX_CHECKPOINT_ITEMS -
+  administrators) / administrators)`, so one administrator cannot fill the epoch with proposals that never complete. `MAX_CHECKPOINT_ITEMS` is the longest list for which the signed
+  message of the largest spine operation fits one control-plane message of 64 KiB (spec §4.3), with approvals sent
+  separately: `floor((65 536 - framing - 314 - largest operation bytes) / 33)`, where 314 bytes are the domain, the
+  kind, the longest `network_id` with its length byte, the previous id and the count. PS-042 fixes it as a named
+  constant with a compile-time check. A full epoch refuses further admissions until a spine entry closes it; an
+  administrator who fills epochs to block admissions is visible in the log and removable by majority.
+
+#### Custom-construction checklist
+
+| Item | Result |
+|---|---|
+| DoS cost before rejection | Cheap checks first for every entry: the 64 KiB cap before decoding (spec §4.3), canonical rebuild, `network_id`, then the anchor or parent against what the node holds (refused without signature work), PeerId and approver lookups, duplicate approvals dropped by (entry id, approver), and for spine approvals by (height, approver, round): an approval in a round below the approver's highest round at that height is not verified unless it completes an entry, so the height vote record costs at most 2 approvals per round x 65 536 rounds per administrator per height, relayed network-wide (PS-552 requirement 9 fixes from when record changes at a height are refused before verification); only then the dual verification, at most once per approver and entry. Seals: S1. Only members and the network's clients reach the governance protocol (ADR 0003 §3.3), and every connection is under the request rate of spec §4.5, so a sender of invalid approvals pays one dual verification per request at that rate |
+| Bypass paths | Governance entries travel only on the network's own gated control plane; bridges never carry them to another network (`network_id` is in every signed message); relays carry signalling only (spec §4.3). A seal that reaches a node by another path (directory protocol, bridge, the owner channel of ADR 0022 §2.7) enters the governance side set only through S1, under the log's pinned keys. Outbound side: a node's or an administrator client's own entries go through the same validator before they are stored or sent, with no local fast path; the CLI and SDK administration calls use the same core function |
+| Revocation and expiry timing | An expulsion acts when its spine entry is accepted and no side entry can undo it; the gate closes the expelled node's connections at once (ADR 0003 §3.3 rule 8), then the key rotation of spec §4.6 follows. A voided provisional admission closes that node's connections at the re-check. A seal acts on the open epoch's admissions on receipt (S2) and on spine approvals from its checkpoint (S3). Nothing depends on time: entries carry none and no rule reads a clock |
+| Bootstrap and stale-state recovery | A new member receives the canonical spine, the listed side entries of every closed epoch, the open epoch's side entries, the kept competitors and the height vote records (spec §4.6, joining step 3) and validates from genesis. A node that is behind refuses side entries with unknown anchors and catches up by range sync first; a node that held a losing sibling switches when it learns the greater one and recomputes its provisional state. A node that missed a key rotation follows ADR 0003 §3.4 unchanged. After a restart the node recomputes the canonical spine from what it persisted (spine, listed side sets, open side set, kept competitors, height vote records); an administrator's client keeps its votes per height and round in its account state |
+| Secrets in env, disk or logs | Governance entries hold public data only: operations, public keys, account ids, signatures, seals. The `pnet` key never enters an entry; it travels E2EE (spec §4.6). Logs name entry ids and heights, never key material |
+| Canonical form of hashed and signed inputs | Every signed message is rebuilt from decoded values and compared (2.1); `network_id` is length-prefixed; checkpoint items are strictly ascending; entry ids cover the rebuilt message only; the seal has one encoding (ADR 0022 §2.1); approvals are one per approver (per round for spine entries, the round signed after the message), and a re-signature is the same approval |
+
+#### Alternatives rejected
+
+- **One chain with sibling rules for entries below majority** (ADR 0022 §2.8 item 3): Exploits A and B.
+- **Applying a seal from each node's own knowledge to spine entries**: nodes that hold the seal and nodes that do not
+  would disagree on which spine entries are valid, and the network would split (ADR 0022 §2.8); a later seal would
+  invalidate earlier quorum-signed operations (S5).
+- **Discounting an equivocator's approvals in validity** ("a key in two conflicting siblings counts in neither"): a
+  malicious administrator would undo its own past votes, and every operation that needed them, by equivocating
+  afterwards; ADR 0023 §2.7 (rework r2) dropped the same rule for the shared-key case. Only the O2 weight is zero.
+- **Withdrawing a vote by a signed withdrawal**: a withdrawal by one administrator would invalidate an entry that
+  already met its threshold, an entry below majority displacing a quorum-signed one. A move (R3) leaves the earlier
+  approval valid instead.
+- **A timeout that releases votes**: the spec gives no value and the log has no trusted time; the move is
+  clock-free.
+- **Any tie-break over entry hashes that include signatures, or over seal bytes**: both are free to vary for a signer.
+- **A wrapper signed by an appender, with member nodes as appenders when no administrator remains**: it adds nothing
+  (a seal is self-authenticating and absorbing) and it made the expelled node of Exploit A an eligible author.
+
+#### Finding G1 (HIGH, resolved by design PS-552, option B): finality against a compromised administrator key needs witnesses outside the administrator set
+
+The finality property holds against every entry below majority. It does not hold against conflicting spine entries
+signed with a stolen key that was decisive, and no rule computed from administrator signatures alone can make it hold.
+
+- **Exploit G1-a, history rewrite.** Every private network starts with one administrator (spec §4.6), whose key alone
+  met every threshold at the first heights; the same holds at any height where one key, or one set of keys, met the
+  threshold without anyone else. Whoever later obtains that seed (the scenario of ADR 0022) signs a sibling of a spine
+  entry at such a height and continues that branch with the same key; on its own branch it can add administrators and
+  admit nodes of its own. Every authority on the honest branch after that height also derives from that key's votes,
+  so the two branches have the same shape, and a log-only rule that prefers the honest one prefers the thief's one when
+  the roles are swapped. Under the order above the thief makes its branch taller (O1); under any other log-only order
+  it wins through the remaining tie-breaks. Result on every node: the honest history after that height is replaced,
+  honest nodes are expelled, and the key is rotated to the thief's members.
+- **Exploit G1-b, the seal does not bind a decisive key.** In a one-administrator network sealed without handover, the
+  seed holder signs spine entries whose checkpoint omits the seal (S5), for example to add an administrator of its own
+  who then admits `N` again, and it can rewrite history as in G1-a. So the goal of Exploit A (`N` stays a member) stays
+  reachable for the seed holder, though no longer through the seal. The same holds for a sealed key that meets a
+  majority with colluding administrators.
+- **Why the log cannot decide.** The log "`Q` approved by `A`, then `A`'s seal" (honest: `A` acted, then its owner
+  sealed it) and the log "`A`'s seal, with `Q'` signed by `A`'s key beside it" (the thief racing the seal) carry the
+  same signatures in the same structure, and there is no trusted time. A rule that keeps `Q` keeps `Q'`; a rule that
+  drops `Q'` drops `Q`, which is Exploits A and B.
+- **The spec's claim** that "requiring a majority prevents two conflicting operations from being accepted at the same
+  time" (§4.6) holds only while every two majorities share an administrator who never approves twice at one height.
+  With three administrators of whom one equivocates, the majorities `{A, B}` and `{B, C}` both exist at one height.
+
+**Options** considered (producer decision 2026-10-25: **option B**, designed by card PS-552):
+
+| Option | What | Gives | Costs |
+|---|---|---|---|
+| A | Accept G1 as a residual for v1 | Nothing beyond this section | A stolen creator seed takes over and rewrites the network at any later time; the seal does not bind the seed holder of a sole administrator. The threat model and ADR 0022 §2.8 must say so |
+| B (recommended) | **Finality witnessed by member nodes.** Every member node attests its canonical head with its per-network node key, which no seed derives (a new node-key domain in ADR 0001 [A4]). A spine entry is final when more than half of the members of its parent's final state attest it or a descendant; no sibling of a final entry is ever canonical; the voters of each height are fixed by the final state below it, so a branch's own admissions cannot vote. A seal that more than half of the members attest (each attestation lists the seals the node holds) voids the sealed key's approvals in every entry that is not yet final | G1-a closed while more than half of the member nodes are honest and their node keys are not stolen, key material separate from the administrator seeds; G1-b closed under the same condition, so the zero-administrator freeze binds the seed holder too | A second custom construction: attestation and certificate formats, the rule against conflicting attestations and its liveness cost (a node that attested a losing sibling), one attestation stored per member; its own design card (about 3 points), a spike and an independent review; PS-042 grows by about 5 points; spec §4.6 text |
+| C | Local finality: a node never moves its head to a branch that forks below its own head (first seen wins) | Rewrites stop at each node | The choice depends on arrival order, which contradicts the card's criterion 1 and the premise of ADR 0022 §2.8: an equivocation splits the network into groups with different member sets |
+
+**Decision (producer, 2026-10-25): option B**, designed by card PS-552 before PS-042 is built (security first; no
+shortcut that a later version must redo). The rest of this section stands unchanged; PS-552 adds the attestations,
+the finality certificates and the seal witnessing on top of it, and narrows S5 to entries that are not yet final. Test
+1 f below is a refusal test.
+
+**Spec pointer.** The sentence of spec §4.6 "requiring a majority prevents two conflicting operations from being
+accepted at the same time" is true only under the condition stated above (every two majorities share an administrator
+who never approves twice at one height). Its correction, naming this section and PS-552, is the spec edit of card
+PS-545; this ADR does not change the spec.
+
+#### Answer to ADR 0023 §2.7 (requirements F4 on this card)
+
+| ADR 0023 requires of PS-542 | Answer here |
+|---|---|
+| No rule on shared keys (the "counts in neither" rule is dropped) | No validity rule on shared keys. Equivocation evidence never changes validity; the only effect of a same-round double vote is zero weight in O2, an ordering input that applies to every approver alike and never reaches back over O1 (fork choice, alternatives rejected) |
+| Keep the order; the replacement is final against a sibling *administrator sealed* entry | The order O1 to O5 stays, with O2 defined on the height vote record. A replacement that met its threshold is final against every seal and admission: seals are side entries and take no height (finality property) |
+| O4 and O5 are not a defence against a compromised key; PS-552 decides every conflicting quorum-signed pair | Stated under the order: O1, O4 and O5 are chooseable by a seed holder (n = 1 shares the key with the user; account ids are chosen at creation); PS-552 decides every conflicting quorum-signed pair |
+| The closing-state account counts only votes in its own local record | Pending the user's decision on ADR 0023 Q3(c). R4: the closing state ignores gateway-visible approvals by its key that it did not make and picks its round from its local record; test 18 (n = 2, the seed holder votes a dummy at every height) and its n = 3 variant with `C` offline |
+| S4 exemption for the closing state's own replacement, helpful only if the replacement is witnessed final before the seal | Pending the user's decision on ADR 0023 Q3(b). S4, last sentences; the narrowing of S5 by a witnessed seal is a requirement on PS-552 (below) |
+
+**Not aligned in ADR 0023 (follow-up of PS-525; not edited here).** ADR 0023 §2.5 item 2, §2.7 and its even-n test
+still say "vote once per height" and omit moves (R3). With moves, one compromised key can produce a conflicting quorum
+pair for any number of administrators. Example with two administrators: `B` moves from `Q1` to `Q2`; the thief completes
+`Q1` with `B`'s earlier approval and its copy of `A`; O2 is 1 to 1, O4 is equal, and O5 is chosen by the thief. The
+even-n property holds only without moves (test 19 here says "no move"); ADR 0023 must say so.
+
+#### Requirements on PS-552
+
+PS-552 designs finality witnessed by member nodes (G1, option B) on top of this section. It must:
+
+1. **Spine provisional state.** V7's spine part is provisional before finality and after an equivocation, a move or a
+   stolen key: state what the membership gate does when the canonical head moves to another branch (re-check against
+   the new members), and what happens to a key rotation applied on a branch that loses (which `pnet` key a node uses,
+   when it may discard the other, and that no key is handed to a node that is a member only on the losing branch).
+2. **O1 below finality.** A witnessed head wins against a taller branch that is not witnessed: O1 to O5 decide only
+   above the last final entry.
+3. **Witness-set inflation.** Nodes admitted with a stolen key before the theft is noticed (threshold-1 admissions)
+   must not let the thief reach a witness majority: fix the voters of each height by the final state below it, and
+   say whether admissions count as voters only once a final entry lists them.
+4. **n = 1, replacement against replacement** (ADR 0023 residual R1): the first replacement witnessed final wins in
+   both arrival orders; without witnesses the seed holder wins (this section).
+5. **Few member nodes.** Define the witness quorum with one or two member nodes, and when the thief owns some of them;
+   the thief's own nodes alone must never make a head final.
+6. **Progress rule against finality.** A move (R3) matters only above the last final entry; member nodes attest the
+   first valid sibling they see at a height, never two siblings at one height, and never choose by O4 or O5; a
+   witnessed head wins against a later sibling completed by a moved or stale vote, in both arrival orders.
+7. **Same key, two operations.** A witnessed head wins against a conflicting operation signed by the same key, in
+   both arrival orders (ADR 0023 §2.7).
+8. **Seals.** How a witnessed seal narrows S5 (the sealed key's approvals count for nothing in entries that are not
+   yet final), and the S4 exemption's caveat (the exemption is pending the user's decision on ADR 0023 Q3(b)): a seal
+   witnessed first beats a replacement that is not yet final.
+9. **Pruning.** When the height vote records, the kept competitors and the incomplete messages below the last final
+   entry may be dropped, what sync ships instead, and from when changes to the height vote record at a height are
+   refused before any signature verification (the record's cost bound is 2 approvals per round x 65 536 rounds per
+   administrator per height, relayed network-wide).
+
+#### Consequences for ADR 0022 §2.8 (applied by PS-550)
+
+1. Item 1: a seal affects governance only through the log, as a side entry (S1), not as a new operation kind.
+2. Item 2: the wrapper (`"pigeon.governance-op.v1" || kind || network_id || previous_entry_hash || seal`), the
+   appender, the member-node appender and its node-key domain are withdrawn. A seal carries no position.
+3. Item 3: withdrawn: append only at the tip, the re-append, the four rules ("never displaces by itself", "the sealed
+   administrator cannot outrun it", "sibling seals" with the lower entry hash, "no older position") and the paragraph
+   "What these rules do not claim". Replaced by a pointer to this section (S1 to S5, the order, the finality property),
+   with Exploits A and B stated together with their refusal.
+4. Item 4: the sealed administrator counts as removed from the spine entry whose checkpoint lists its seal (S3); before
+   that, its approvals of admissions count for nothing in every epoch whose seal set holds the seal (S2), and its
+   approvals of spine entries count only where the checkpoint omits the seal (S5, G1).
+5. Items 5 and 6: the zero-administrator state is the one of this section; the exception to "an operation without
+   quorum is rejected" and to "more than half to change administrators" is the seal side entry only (a checkpoint is an
+   ordinary majority operation).
+6. The one-administrator row "seal without handover", R4 and the share analysis: the freeze binds everyone except a seed
+   holder of the sole administrator, who keeps the power to sign spine entries and to rewrite history at heights where
+   its key alone met the threshold, until the finality witnessed by member nodes of PS-552 (G1 option B, decided) voids
+   its approvals in entries that are not yet final; hand over first remains the protection.
+7. R13, R16 and the timing note for R13 (S12b): replaced by S2, S3 and S5. The fork `T -> Q1` against `T -> E -> Q2`
+   cannot arise as such: `E` takes no height. Two complete siblings at one height need an equivocation, a move (R3) or
+   a stolen key; the order decides until PS-552 finality.
+8. Section 2.10 (governance cell) and the section 3 row "Member node of a private network": member nodes relay seals
+   and never author governance entries.
+9. Section 6, cards S6, S6a and S6b, and PS-042 criteria 5 and 6 (planning, by the producer): rewritten on this section;
+   PS-528 F12 applies to every governance message (all carry the length byte), F13 is required by this section.
+10. PS-550 criterion 2 ("appends the administrator-sealed entry"): there is no appender; the delivery path hands the
+    seal to nodes and administrators' clients, which fold it in under S4.
+
+#### Required tests for PS-042
+
+Each scenario runs on several simulated nodes, with the entries delivered in both orders (in every drawn permutation
+for the property tests), and asserts the same canonical head, the same provisional state and the same membership-gate
+set on every node.
+
+1. **Exploit A** (one administrator): spine `... -> P -> X`, where `X` expels `N`, approved by `A` alone; `A`'s owner
+   seals `A`; the seed holder mints 1 000 distinct valid seals of `A`.
+   - a. Any of the seals, before or after `X` arrives: `X` stays canonical, `N` is not a member, the provisional
+     administrator set is empty, one seal of `A` is held and at most one seal verification succeeds.
+   - b. A seal entry with a previous hash or a wrapper: refused by the decoder (no such kind).
+   - c. An admission of a **fresh** PeerId `N2` (not a member after `P`), anchored at `P`, approved by `A` before the
+     seal, delivered after `X`: refused because its anchor is not the canonical head (zero signature verifications); at
+     a node that received it before `X`, void when `X` arrives (`X` lists nothing). Only the anchor makes it invalid.
+   - d. An admission of `N2` anchored at `X` and approved with `A`'s key: void (S2), seal first and admission first.
+   - e. Re-signing every approval and re-minting every seal with fresh randomness changes no entry id, no head and no
+     state.
+   - f. G1 (option B, PS-552): a sibling of `X` signed with `A`'s key and extended by it is refused once `X` is final
+     (witnessed by more than half of the member nodes); the exact finality tests are fixed by PS-552.
+2. **Exploit B** (`A`, `B`, `C`; `A` and `C` expel `N` at `X`; `A` sealed afterwards):
+   - a. `B` hands the seal to every node, before and after `X`: `X` stays canonical, `N` stays expelled, the
+     provisional administrator set is `{B, C}`.
+   - b. `B`'s spine sibling of `X` at `P`, with a checkpoint listing `A`'s seal and any operation, approved by `B`:
+     invalid (one approval of two).
+   - c. `B` alone re-admits `N`, with the same PeerId or with a new PeerId of `N`'s owner account: void (a majority of
+     the eligible administrators is needed).
+   - d. `B`'s admission of a fresh PeerId anchored at `P`, delivered after `X`: refused or void, as in 1 c.
+   - e. A later spine entry approved by `B` and `C` whose checkpoint lists `A`'s seal: valid (a majority of two).
+3. **Versions** (PS-042 criterion 6 recast): an administrator that approved `Q1` at height `h` approves a
+   superset-checkpoint version of `Q1` in a higher round until a version is complete, and refuses one afterwards. With
+   an injected equivocation (`Q1` and `Q2` both complete at `h`, `Q2` listing a seal `E` that `Q1` omits), every node
+   picks the same entry by the order, in both orders of arrival; if `Q1` wins, `E` stays pending and the next
+   checkpoint lists it. The same test with a threshold-1 admission in place of `E`: not listed, it is void, and its
+   approver's client re-signs it under the new anchor.
+4. **Seal against a spine entry that needs the sealed vote** (ADR 0022 card S6b): `Q` approved by `A` and `B` of
+   `{A, B, C}`; with a checkpoint that omits `A`'s seal, `Q` is valid and the seal stays pending; with a checkpoint that
+   lists it, `A`'s approval does not count and `Q` is invalid; both orders of arrival; every node converges. An honest
+   client holding the seal refuses to approve the omitting version.
+5. **Voiding inside an epoch**: `A`'s admission and `A`'s seal in one epoch: void in both orders; listed together in a
+   checkpoint, they make that spine entry invalid.
+6. **Two administrators** (`A` sealed, `B` honest): `B` alone folds the seal in with a checkpoint operation; before
+   that, a spine entry needs both; the seed holder alone can neither sign a valid spine entry nor admit a node.
+7. **Zero administrators**: no admission is valid; no spine entry that lists the last seal is valid; the gate keeps the
+   members.
+8. **Admissions**: two PeerIds in one epoch both stand; two different complete admissions of one PeerId are both void
+   and a third is dropped; **an unapproved admission, one below its threshold and one approved only by a sealed key, of
+   the PeerId of an honest complete admission, in both orders: the honest one stands**; one admission whose approvals
+   arrive from two nodes reaches a threshold of 2; an admission not listed at the close of its epoch is void.
+9. **Convergence (property test)**: random sets of spine entries, equivocations, moves, versions, admissions, seals and
+   duplicated or re-signed approvals, delivered in random permutations to several nodes: identical canonical spine and
+   provisional state.
+10. **Bounds and cost**: the per-height sibling bound; at most two pending spine messages per administrator, however
+    many it mints; spine messages and admissions with no eligible approval dropped before storage; the per-administrator
+    share of incomplete admissions; the side caps (`MAX_CHECKPOINT_ITEMS`, one seal per administrator, two complete
+    admissions per PeerId); entries with unknown anchors or parents refused with zero signature verifications (counting
+    verifier); a duplicate seal costs no verification.
+11. **Canonical form**: non-canonical encodings, unsorted or duplicated checkpoint items, a `network_id` with a missing
+    or wrong length byte, an approval whose round bytes are missing or extra: refused; ids computed over rebuilt bytes
+    only and independent of the round.
+12. **No quorum** (PS-042 criterion 1): a spine operation of every kind without its threshold is refused; the seal is
+    the only governance input that needs no approval.
+13. **One vote per round** (R1, R4): the administrator client refuses a second message in a round, also from a second
+    device of the same account once the first approval is visible at the gateway, and votes again only in a higher
+    round under R2 or R3.
+14. **Split vote, no clock** (R3): `{A, B, C}` with account ids pinned so that `A` < `B` (O4 then prefers `Q2 = {A, C}`
+    over `Q1 = {B, C}`, so a metric that counts every approval, or exclusive approvers, picks `Q2` and fails), `B`
+    votes `Q1`, `C` votes `Q2`, `A` abstains (offline, or malicious and
+    silent): nothing completes and no timer fires; `C`'s user moves to `Q1`, `Q1` completes with `B` and `C`; then `A`
+    completes `Q2` with `C`'s earlier approval: `Q1` stays canonical on every node, both orders of arrival (O2). The same
+    with five administrators split 2-2-1. A client refuses to move once it knows a complete entry at that height.
+15. **S4 does not spend a vote**: `A` sealed in `{A, B, C}`; `B`'s client proposes and approves a checkpoint by itself;
+    `C`'s user proposes an expulsion that lists `A`'s seal; `B`'s user approves the expulsion, `B`'s vote moves
+    automatically, the expulsion completes with `B` and `C` (a majority of two), the checkpoint never completes, both
+    orders of arrival.
+16. **O2 is stable under the bound** (three siblings): administrators `A` < `B` < `C` < `D` < `E` (account ids
+    pinned); complete siblings `Y = {A, B, C}`, `X = {C, D, E}`, `Z = {B, C, D}` at one height, with rounds `A`: `Y` 0;
+    `B`: `Z` 0, `Y` 1; `C`: `Y` 0, `X` 1, `Z` 2; `D`: `Z` 0, `X` 1; `E`: `X` 0. Latest votes: `Y` {A, B}, `X` {D, E},
+    `Z` {C}; O2 ties `Y` and `X` at 2 and O4 picks `Y`; `X` is the kept competitor and `Z` is dropped. A node that holds
+    all three, a node that dropped `Z`, a node restarted from its store and a node bootstrapped by sync all pick `Y`. (A
+    node that computed O2 over its kept siblings only would see `C`'s latest vote as `X` and pick `X`.)
+17. **Ties decided at O5, re-signed**: one administrator, the user's replacement and the seed holder's conflicting
+    replacement, both approved by `A` alone **in the same round** at one height with no descendants (so O2 gives both
+    zero and O4 is equal, and O5 decides): every node picks the same one, in both
+    orders, after every approval is re-signed with fresh randomness (the residual of G1 is asserted: the choice is the
+    O5 byte order, which the seed holder can choose).
+18. **Closing state** (ADR 0023 §2.7; pending the user's decision on ADR 0023 Q3(a) and (c)): two administrators, `A` (the user in the closing state, and a seed holder) and
+    `B`; the seed holder approves a dummy proposal as `A` at every new height: the closing-state device still votes,
+    and the replacement approved by the user's `A` and `B` is valid, in both orders of arrival. The same with three
+    administrators and `C` offline.
+19. **The other tests of ADR 0023 §2.7 for this card**: one administrator, two conflicting replacements, both orders:
+    without witnesses the seed holder's branch wins once it extends it (with the user's replacement witnessed first it
+    stands: a PS-552 test); two administrators with the user's copy of `A` (pending the user's decision on ADR 0023
+    Q3(a)): a lone seed-holder operation is ignored, with
+    a seal before and after; three administrators, `B` approves `X`, `C` approves `Y`, `A` completes both: one stands, the
+    other is proposed again and accepted at the next height, both orders, every node at the same head; a late sibling
+    after the first was extended: the extended branch stays; property: with one compromised key, an even number of
+    administrators and no move, no conflicting quorum-signed pair exists; an honest administrator that equivocates
+    alone has no effect on entries it did not sign twice.
+
+Mutation controls: restore the lower-entry-hash rule (tests 17 and 1 e fail); let a held seal discount approvals in
+spine entries (test 2 a fails); remove S2 (test 1 d fails); accept side entries anchored at an older spine entry (test
+1 c fails); drop the majority rule for re-admission (test 2 c fails); count every approval instead of latest votes in
+O2 (test 14 fails); let incomplete admissions take part in the conflict rule (test 8 fails); let the closing state
+honour gateway-visible approvals (test 18 fails; pending the user's decision on ADR 0023 Q3(c)); compute O2 over the kept siblings instead of the height vote record
+(test 16 fails).
+
 ## 3. Consequences
 
 - A signature by the identity key names one purpose: one Pigeon record kind, or one libsignal message kind.
@@ -1068,6 +1635,9 @@ So no domain is registered for it, and the identity key keeps signing only the m
   the domain first.
 - PS-020 (identity records) and PS-042 (governance log) build their signed messages on these domains; PS-160 and
   the implementing cards define the domains in `pigeon-proto` and take them off `DESIGNED_NOT_YET_IN_CODE`.
+- The governance log (2.7) has no entry below majority on its chain: admissions and seals are side entries of an
+  epoch, folded in by the next majority-signed entry, so they can never displace a quorum-signed operation; the fork
+  choice uses no signature bytes.
 
 ## 4. Alternatives rejected
 
@@ -1086,6 +1656,9 @@ So no domain is registered for it, and the identity key keeps signing only the m
   off `DESIGNED_NOT_YET_IN_CODE` and write its real "Defined in" cell in the ADR 0001 [A4] table (PS-020 did it for
   `IdentityDoc`, `DeviceList` and `Profile`).
 - Membership certificate, join request, node administration actions: registered by their design cards (2.2).
+- Finding G1 of 2.7 (HIGH): finality against a stolen administrator key that was decisive at some height needs
+  witnesses outside the administrator set. Resolved by design card PS-552 (option B, finality witnessed by member
+  nodes, producer decision 2026-10-25), before PS-042 is built; the spec §4.6 correction is card PS-545.
 
 ## 6. References
 
@@ -1125,3 +1698,7 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-24 | PS-488 (decision, security lead SL-PS488; user decisions of 2026-10-24 on PS-477 Q2 and Q3) | **Overflow and the bound reply session CB1** (2.6). Q2 decided: a first-message frame that passes 16 KiB goes in the smallest bucket that holds it, never below 16 KiB (the interim refusal is withdrawn). Q3 decided: CB1 ships in v1, sessions are two-way once bound. Q4 recorded as decided by the user (ADR 0021, PS-486). **CB1 specified (status Proposed: custom construction, independent security review and spike before code):** binding statement; signed bytes `pigeon.session-binding.v1` (device auth key domain, ADR 0001 [A20]) `\|\|` initiator account, device id, device key `\|\|` responder account, device id, device key `\|\|` PQXDH base key, 190 bytes, fixed lengths, rebuilt by the verifier and never parsed; the 64-byte signature in the frame right after its version byte; initiator rules I1 to I4, verifier rules V1 to V5 (binding checked on every `PreKeySignalMessage`; `s >= L` and non-canonical base keys refused); record rules R1 to R4: **one libsignal record per device address** (replaces the separate send and receive records of PS-477), a provenance byte `0x01` bound-not-confirmed / `0x02` send-ready, one `DeviceList` fetch from a node before the first reply on a bound record; decrypt-then-bind steps 2, 3 and 5 changed (every `PreKeySignalMessage` opens on a copy of the record; a second open when the attached list changes the holder); replay, revocation, failure modes, per-actor before/after table, per-message cost, deniability-of-contact trade-off, alternatives, review checklist, required tests, spike and vectors. The PS-441 attribution of a stale first message is superseded: such a message is refused. No new randomness (ADR 0013 row 15) |
 | 2026-10-24 | PS-488 (review fixes TD-PS488-R, SL-PS488-r2; user decision 2026-10-24 on deniability) | CB1 I1 names the session-starting predicate `SessionRecord::get_kyber_ciphertext()` (PS-489 confirms); I2 and R4: a stale unacknowledged start (30 days, `SessionNotFound`) makes the record unusable and the send starts from a bundle; I3: seal on a copy, commit after the base-key check; I4: the two-step shape (binding, then encrypt, record unchanged between); stale PS-441 references marked superseded for first messages; one computed size set (records 8 906 bytes, about 8.7 KiB; 4 328 bytes of payload room) and the never-below-16-KiB reason with its test; R3 fetch counted per `0x01` record; plaintext release rule (borrowed `untrusted_plaintext` before bind, owned only from `bind`) and no store change before bind; PS-489 notes. **Deniability of contact: the user accepted the signature binding**; the responder discards the signature after verifying it; PS-490 weighs the MAC alternative (a swap is a new domain and frame version) |
 | 2026-10-24 | PS-507 (technical director; reviews PS-490 and spike PS-489) | **ADR 0021 applied and CB1 Accepted** (2.6). Every line that said the device authentication key is the mailbox key now follows ADR 0021 (baseline, reason 2 withdrawn, per-actor rows, one-connection paragraph, Q4, DoS and bypass bullets: two first-message paths, the linking provisioning exemption). CB1 status Accepted (independent review PS-490, spike PS-489). PS-489 findings: stale start refused before signing through the public `has_usable_sender_chain(now, NotStale)` (no mirrored constant; boundary test with an injected `now`), I1 predicate cannot see age, the replay sentence names the per-open Kyber store, V2 cost, simultaneous initiation under R2, the current state can move back (R1, R4). PS-490 findings: Goal seed sentence (F1), R4 covers grant-only and control messages (F2), provisioning exemption (F3), stale DoS and bypass bullets (F4), replay after record loss and delivery-order rollback LOW accepted (F5, F6), I2 and I4 (F7), `SessionBinding` type (F8), R3 node set (F10). Code requirements stay with PS-481, PS-482, PS-484 and PS-491 |
+| 2026-10-25 | PS-542 (design, security lead SL-PS542; status Proposed) | **Governance log: spine, epochs and fork choice with finality** (2.7; replaces the fork rules of ADR 0022 §2.8 item 3, PS-528 F1). Majority operations form the spine (previous spine id and a checkpoint list in the signed message, `network_id` length-prefixed, F12; keys pinned at administrator add, F13); every admission and every administrator seal is a side entry of an epoch, folded in by the next spine entry, void if left out (a seal stays pending); no side entry takes a height, so none can displace a quorum-signed operation; one vote per height; order between spine siblings with no signature bytes (the lower-entry-hash tie-break dropped); seal rules S1 to S5 (raw seal, no wrapper or appender; voiding of the sealed key's admission approvals in the epoch; removal from the listing checkpoint; client folding; the sealed vote still counts where a checkpoint omits it); admissions commute, conflicting ones are both void, re-admission of an expelled node needs a majority; zero administrators; candidate bounds; checklist; required tests for PS-042 (Exploit A, Exploit B, convergence) and mutation controls; consequences for ADR 0022 §2.8. **Finding G1 (HIGH, open, decision needed):** finality against a stolen key that was decisive at some height (every network's creator) cannot come from administrator signatures alone; options A (accept), B (finality witnessed by member nodes, recommended), C (local finality) |
+| 2026-10-25 | PS-542 (producer decision on G1) | G1 resolved by **option B**: finality witnessed by member-node keys, designed by card PS-552 before PS-042 is built; status line, 2.7 opening, G1 heading and decision, ADR 0022 consequence 6, test 1 f and section 5 updated; the spec §4.6 sentence on conflicting operations is pointed to its correction by card PS-545 |
+| 2026-10-25 | PS-542 (rework after technical-director review TD-PS542R: 1 HIGH, 5 MEDIUM, 3 LOW, 1 INFO; producer rulings) | 2.7: clock-free progress rule (R1 one vote per round, R2 versions, R3 moving a vote while nothing at the height is complete, R4 vote record, closing state counts only its own local votes, pending the user's decision on ADR 0023 Q3(c)); spine approvals sign a round after the message; S4 folds seals into open proposals and never spends a vote; O2 counts latest votes from a persisted, relayed height vote record; O4 and O5 stated as no defence against a compromised key; V4 conflict only between complete admissions, re-admission majority of the eligible administrators; bounds for pending spine messages and incomplete admissions; V7 spine part provisional before finality; admission final when a final entry lists it; finality text qualified for versions and moves; answer to ADR 0023 §2.7 F4; requirements on PS-552; tests 1 c and 2 d on a fresh PeerId, tests 14 to 19 and four new mutation controls; ADR 0022 consequences 7 and 10 |
+| 2026-10-25 | PS-542 (fix-before-QA list of the technical director's approval, r2) | 2.7: items waiting on the user marked pending (R4 closing state, ADR 0023 Q3(c); S4 exemption, Q3(b); test 18, Q3(a) and (c)); O2 added to the not-a-defence sentence; an own-key approval in no device record is a key-exposure warning, never an adopted vote (R4); tests 14, 16 and 17 pinned (account ids, the concrete triple and the dropped sibling, equal rounds); a sibling that becomes greater through the vote record is fetched again; the vote record's verification bound in the DoS row and in PS-552 requirement 9; 2.2 governance row points to 2.7; ADR 0023 misalignment on moves recorded for PS-525 |

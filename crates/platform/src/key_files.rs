@@ -216,6 +216,10 @@ fn sync_directory(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "same fallible signature as the unix version, so callers do not branch on the platform"
+)]
 fn sync_directory(_path: &Path) -> io::Result<()> {
     Ok(())
 }
@@ -238,6 +242,10 @@ fn restrict(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "same fallible signature as the unix version, so callers do not branch on the platform"
+)]
 fn restrict(_path: &Path) -> io::Result<()> {
     Ok(())
 }

@@ -33,9 +33,11 @@ doc:
 fmt:
     cargo fmt --all --check
 
-# Lints, warnings are errors.
+# Lints, warnings are errors. The second run lints the non-unix code paths of
+# `pigeon-platform` (cfg(not(unix)) is not compiled on the host target).
 clippy:
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
 
 # Unit and integration tests; an empty workspace passes.
 test:

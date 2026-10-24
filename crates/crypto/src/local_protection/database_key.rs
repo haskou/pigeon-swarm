@@ -38,8 +38,14 @@ use crate::secret::Secret;
 
 /// The purpose string at the start of the AAD (ADR 0001 section 2.3, amendment A9).
 const DATABASE_KEY_AAD: &[u8] = b"pigeon.store.sqlcipher.v1";
-/// The only format version of the wrapped database key.
+/// The newest format version of the wrapped database key: the one the writer
+/// writes and the highest the reader accepts (ADR 0012 AG4).
 const FORMAT_VERSION: u8 = 1;
+/// The floor of the reader: the lowest format version it accepts. It only goes
+/// up, by a decision-log row and a release note (ADR 0012 AG3). The
+/// coexistence window of v1 is `[1, 1]`.
+const MIN_FORMAT_VERSION: u8 = 1;
+const _: () = assert!(MIN_FORMAT_VERSION <= FORMAT_VERSION);
 /// Length of the database key (an AES-256 key for `SQLCipher`'s raw-key mode).
 const DATABASE_KEY_LEN: usize = ROOT_KEY_LEN;
 /// `PRAGMA key = "x'` before the 64 hex digits.
@@ -62,18 +68,24 @@ impl WrappedDatabaseKey {
     /// The exact length of the stored form.
     pub const LEN: usize = 1 + NONCE_LEN + SEALED_LEN;
 
-    /// Reads a stored wrapped key: exact length and known version.
+    /// Reads a stored wrapped key: a version inside the reader's window, then
+    /// the exact length. The version byte is read first, so a wrap of another
+    /// version gets the version error whatever its length, and reaches no
+    /// parser and no AEAD (ADR 0012 AG3 and AG4).
     ///
     /// # Errors
     ///
-    /// [`LocalProtectionError::Malformed`].
+    /// [`LocalProtectionError::FormatVersionBelowFloor`] or
+    /// [`LocalProtectionError::FormatVersionUnknown`] (checked first), and
+    /// [`LocalProtectionError::Malformed`] for an empty input or a wrong length.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, LocalProtectionError> {
+        let Some(&version) = bytes.first() else {
+            return Err(LocalProtectionError::Malformed);
+        };
+        check_version(version)?;
         let bytes: [u8; Self::LEN] = bytes
             .try_into()
             .map_err(|_| LocalProtectionError::Malformed)?;
-        if bytes[0] != FORMAT_VERSION {
-            return Err(LocalProtectionError::Malformed);
-        }
         Ok(Self(bytes))
     }
 
@@ -204,6 +216,18 @@ pub fn open_database_key(
     Ok(database_key)
 }
 
+/// The format version must lie in `[MIN_FORMAT_VERSION, FORMAT_VERSION]`
+/// (ADR 0012 AG3 and AG4). Checked first, on the one cleartext byte.
+const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
+    if version < MIN_FORMAT_VERSION {
+        Err(LocalProtectionError::FormatVersionBelowFloor)
+    } else if version > FORMAT_VERSION {
+        Err(LocalProtectionError::FormatVersionUnknown)
+    } else {
+        Ok(())
+    }
+}
+
 /// The AAD: purpose string, then the format version.
 fn aad() -> [u8; DATABASE_KEY_AAD.len() + 1] {
     let mut aad = [0_u8; DATABASE_KEY_AAD.len() + 1];
@@ -297,8 +321,69 @@ mod tests {
     fn malformed_wrapped_keys_are_refused() {
         assert!(WrappedDatabaseKey::from_bytes(&[]).is_err());
         assert!(WrappedDatabaseKey::from_bytes(&[1; 60]).is_err());
-        assert!(WrappedDatabaseKey::from_bytes(&[2; 61]).is_err());
         assert!(WrappedDatabaseKey::from_bytes(&[1; 62]).is_err());
+    }
+
+    fn version_error(bytes: &[u8]) -> Option<LocalProtectionError> {
+        WrappedDatabaseKey::from_bytes(bytes).err()
+    }
+
+    /// ADR 0012 AG3: a version below the floor is its own error, and the
+    /// version is checked before the length.
+    #[test]
+    fn a_version_below_the_floor_is_refused_with_its_own_error() {
+        let root_key = RootKey::generate(None);
+        let (_, wrapped) = create_database_key(&root_key).expect("create");
+        let mut below = wrapped.to_bytes();
+        below[0] = 0;
+        assert_eq!(
+            version_error(&below),
+            Some(LocalProtectionError::FormatVersionBelowFloor)
+        );
+        assert_eq!(
+            version_error(&[0]),
+            Some(LocalProtectionError::FormatVersionBelowFloor)
+        );
+        assert_eq!(
+            version_error(&[0; 4096]),
+            Some(LocalProtectionError::FormatVersionBelowFloor)
+        );
+    }
+
+    /// ADR 0012 AG4: a newer version is its own error, distinct from the floor
+    /// one, for every value above the newest, whatever the length.
+    #[test]
+    fn an_unknown_newer_version_is_refused_with_its_own_error() {
+        let root_key = RootKey::generate(None);
+        let (_, wrapped) = create_database_key(&root_key).expect("create");
+        for version in [FORMAT_VERSION + 1, 2, 0x80, 0xff] {
+            let mut newer = wrapped.to_bytes();
+            newer[0] = version;
+            assert_eq!(
+                version_error(&newer),
+                Some(LocalProtectionError::FormatVersionUnknown),
+                "version {version}"
+            );
+            assert_eq!(
+                version_error(&[version]),
+                Some(LocalProtectionError::FormatVersionUnknown)
+            );
+            assert_eq!(
+                version_error(&vec![version; 4096]),
+                Some(LocalProtectionError::FormatVersionUnknown)
+            );
+        }
+    }
+
+    /// The wrapped database key carries the version the writer writes, which is
+    /// inside the window, and an empty input is malformed (nothing to read).
+    #[test]
+    fn the_writer_writes_the_newest_version_and_empty_input_is_malformed() {
+        let root_key = RootKey::generate(None);
+        let (_, wrapped) = create_database_key(&root_key).expect("create");
+        assert_eq!(wrapped.to_bytes()[0], FORMAT_VERSION);
+        assert!(WrappedDatabaseKey::from_bytes(&wrapped.to_bytes()).is_ok());
+        assert_eq!(version_error(&[]), Some(LocalProtectionError::Malformed));
     }
 
     /// Review SL-R-PS021 finding 2: the marker is bound to the field type.

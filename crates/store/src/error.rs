@@ -14,9 +14,19 @@ pub enum StoreError {
     /// The profile already exists; creating it again would overwrite it.
     #[error("a profile already exists here")]
     AlreadyExists,
-    /// The `<db>.rootkey` file is malformed (length, version, or a wrap inside).
+    /// The `<db>.rootkey` file is malformed (length, or a wrap inside).
     #[error("the key file is malformed")]
     KeyFileMalformed,
+    /// The `<db>.rootkey` format version is below the reader's floor (ADR 0012
+    /// AG3): this build no longer reads it. Final; nothing was derived.
+    #[error("the key file has a format version this build no longer reads")]
+    KeyFileVersionBelowFloor,
+    /// The `<db>.rootkey` format version is newer than this build knows (ADR
+    /// 0012 AG4): the profile was written by a newer release. Final; nothing
+    /// was derived. Distinct from [`StoreError::KeyFileVersionBelowFloor`] so
+    /// the caller can tell the user to update rather than to restore.
+    #[error("the key file has a format version this build does not know")]
+    KeyFileVersionUnknown,
     /// The locator of the wrap's factor kind is missing, too large,
     /// truncated, of an unknown version or names another kind. ADR 0008
     /// section 2.10 classes this as key loss: the factor cannot be produced.

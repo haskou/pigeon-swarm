@@ -30,22 +30,31 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_platform::key_files::{self as platform_files, ReadError};
 
 use crate::error::StoreError;
 
-/// Format version of both files.
+mod locator;
+
+use locator::KINDS_WITH_A_LOCATOR;
+pub use locator::{LOCATOR_MAX_LEN, Locator};
+
+/// The newest format version of `<db>.rootkey`: the one the writer writes and
+/// the highest the reader accepts (ADR 0012 AG4).
 const FORMAT_VERSION: u8 = 1;
-/// Largest locator file (ADR 0008 section 2.10).
-pub const LOCATOR_MAX_LEN: usize = 4096;
+/// The floor of the key file reader: the lowest format version it accepts. It
+/// only goes up, by a decision-log row and a release note (ADR 0012 AG3). The
+/// coexistence window of v1 is `[1, 1]`. The locator file keeps the
+/// single-error classification of ADR 0008 section 2.10.
+const MIN_KEY_FILE_FORMAT_VERSION: u8 = 1;
+const _: () = assert!(MIN_KEY_FILE_FORMAT_VERSION <= FORMAT_VERSION);
 /// Largest key file: version, the longest wrapped root key, the database key.
 pub const KEY_FILE_MAX_LEN: usize = 1 + WrappedRootKey::MAX_LEN + WrappedDatabaseKey::LEN;
 /// The factor kind of tier T2 (`none`, ADR 0008 section 2.8): no locator.
 const KIND_NONE: u8 = 0x20;
-/// The kinds that have a locator (ADR 0008 section 2.8: T0 and T1).
-const KINDS_WITH_A_LOCATOR: [u8; 5] = [0x01, 0x02, 0x03, 0x04, 0x10];
 
 /// The content of `<db>.rootkey`.
 #[derive(Clone, PartialEq, Eq)]
@@ -64,20 +73,25 @@ impl KeyFile {
         bytes
     }
 
+    /// Strict read. The version byte is checked first, before the length and
+    /// before the wraps inside are parsed, so a file of another version gets
+    /// the version error for any size up to [`KEY_FILE_MAX_LEN`] and reaches no
+    /// KDF and no AEAD. A larger file never reaches this function: the bounded
+    /// read refuses it (`TooLarge`), so a newer file above the cap reports
+    /// [`StoreError::KeyFileMalformed`].
     fn decode(bytes: &[u8]) -> Result<Self, StoreError> {
-        let Some((&FORMAT_VERSION, rest)) = bytes.split_first() else {
+        let Some((&version, rest)) = bytes.split_first() else {
             return Err(StoreError::KeyFileMalformed);
         };
+        check_key_file_version(version)?;
         let split = rest
             .len()
             .checked_sub(WrappedDatabaseKey::LEN)
             .ok_or(StoreError::KeyFileMalformed)?;
         let (root_key, database_key) = rest.split_at(split);
         Ok(Self {
-            root_key: WrappedRootKey::from_bytes(root_key)
-                .map_err(|_| StoreError::KeyFileMalformed)?,
-            database_key: WrappedDatabaseKey::from_bytes(database_key)
-                .map_err(|_| StoreError::KeyFileMalformed)?,
+            root_key: WrappedRootKey::from_bytes(root_key).map_err(wrap_error)?,
+            database_key: WrappedDatabaseKey::from_bytes(database_key).map_err(wrap_error)?,
         })
     }
 
@@ -88,53 +102,26 @@ impl KeyFile {
     }
 }
 
-/// A factor locator (ADR 0008 section 2.10): the kind and the platform's
-/// bytes that find the hardware key or the credential-store item.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Locator {
-    kind: u8,
-    payload: Vec<u8>,
+/// The key file version must lie in `[MIN_KEY_FILE_FORMAT_VERSION,
+/// FORMAT_VERSION]` (ADR 0012 AG3 and AG4).
+const fn check_key_file_version(version: u8) -> Result<(), StoreError> {
+    if version < MIN_KEY_FILE_FORMAT_VERSION {
+        Err(StoreError::KeyFileVersionBelowFloor)
+    } else if version > FORMAT_VERSION {
+        Err(StoreError::KeyFileVersionUnknown)
+    } else {
+        Ok(())
+    }
 }
 
-impl Locator {
-    /// A locator of `kind` (T0 or T1) with the platform's `payload`.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::LocatorUnusable`] for a kind without a locator or a
-    /// payload that would pass the 4096-byte cap.
-    pub fn new(kind: u8, payload: Vec<u8>) -> Result<Self, StoreError> {
-        if !KINDS_WITH_A_LOCATOR.contains(&kind) || payload.len() + 2 > LOCATOR_MAX_LEN {
-            return Err(StoreError::LocatorUnusable);
-        }
-        Ok(Self { kind, payload })
-    }
-
-    /// The factor kind id.
-    #[must_use]
-    pub const fn kind(&self) -> u8 {
-        self.kind
-    }
-
-    /// The platform's bytes.
-    #[must_use]
-    pub fn payload(&self) -> &[u8] {
-        &self.payload
-    }
-
-    fn encode(&self) -> Vec<u8> {
-        let mut bytes = vec![FORMAT_VERSION, self.kind];
-        bytes.extend_from_slice(&self.payload);
-        bytes
-    }
-
-    fn decode(expected_kind: u8, bytes: &[u8]) -> Result<Self, StoreError> {
-        match bytes {
-            [FORMAT_VERSION, kind, payload @ ..] if *kind == expected_kind => {
-                Self::new(*kind, payload.to_vec())
-            }
-            _ => Err(StoreError::LocatorUnusable),
-        }
+/// A fault inside a wrap of the key file: the wraps' own version errors keep
+/// their identity (a wrap written by a newer release is not "malformed"); any
+/// other fault is a malformed key file.
+fn wrap_error(error: LocalProtectionError) -> StoreError {
+    match error {
+        LocalProtectionError::FormatVersionBelowFloor
+        | LocalProtectionError::FormatVersionUnknown => StoreError::Protection(error),
+        _ => StoreError::KeyFileMalformed,
     }
 }
 
@@ -264,7 +251,7 @@ impl<'a> KeyFiles<'a> {
         }
         if let Some(locator) = locator {
             self.files
-                .write_atomically(&self.locator_path(locator.kind), &locator.encode())?;
+                .write_atomically(&self.locator_path(locator.kind()), &locator.encode())?;
         }
         self.files
             .create_new_atomically(&self.key_file_path(), &key_file.encode())
@@ -280,6 +267,10 @@ impl<'a> KeyFiles<'a> {
     /// # Errors
     ///
     /// [`StoreError::NoProfile`], [`StoreError::KeyFileMalformed`],
+    /// [`StoreError::KeyFileVersionBelowFloor`],
+    /// [`StoreError::KeyFileVersionUnknown`] (checked first, for files up to
+    /// [`KEY_FILE_MAX_LEN`]; a larger file is `KeyFileMalformed`), the version
+    /// errors of the wraps inside (as [`StoreError::Protection`]),
     /// [`StoreError::LocatorUnusable`] (key loss) or [`StoreError::Io`].
     pub fn read_for_unlock(&self) -> Result<(KeyFile, Option<Locator>), StoreError> {
         let key_file = match self
@@ -360,7 +351,7 @@ impl<'a> KeyFiles<'a> {
         check_pair(&key_file, new_locator)?;
         if let Some(locator) = new_locator {
             self.files
-                .write_atomically(&self.locator_path(locator.kind), &locator.encode())?;
+                .write_atomically(&self.locator_path(locator.kind()), &locator.encode())?;
         }
         self.files
             .write_atomically(&self.key_file_path(), &key_file.encode())?;
@@ -394,7 +385,7 @@ fn check_pair(key_file: &KeyFile, locator: Option<&Locator>) -> Result<(), Store
     let kind = key_file.factor_kind();
     let agree = match locator {
         None => kind == KIND_NONE,
-        Some(locator) => locator.kind == kind,
+        Some(locator) => locator.kind() == kind,
     };
     if agree {
         Ok(())

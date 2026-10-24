@@ -15,6 +15,7 @@ use std::cell::Cell;
 use std::io;
 use std::path::Path;
 
+use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_platform::key_files::{ReadError, is_owner_only};
@@ -146,13 +147,133 @@ fn an_unusable_locator_is_key_loss_and_nothing_is_deleted() {
 fn a_malformed_key_file_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
-    for content in [Vec::new(), vec![2; 156], vec![1; 10], vec![1; 157]] {
+    for content in [Vec::new(), vec![1; 10], vec![1; 157]] {
         std::fs::write(files.key_file_path(), &content).unwrap();
         assert_eq!(
             files.read_for_unlock().err(),
             Some(StoreError::KeyFileMalformed)
         );
     }
+}
+
+/// A profile with a valid key file of `kind`, and the stored bytes.
+fn stored_key_file(kind: u8) -> (tempfile::TempDir, Vec<u8>, std::path::PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
+    let locator = (kind != 0x20).then(|| locator(kind));
+    files.create(&key_file(kind), locator.as_ref()).unwrap();
+    let path = files.key_file_path();
+    let bytes = std::fs::read(&path).unwrap();
+    (directory, bytes, path)
+}
+
+/// Replaces the key file with `bytes` and returns what the reader says.
+fn read_error_with(bytes: &[u8], path: &Path) -> Option<StoreError> {
+    std::fs::write(path, bytes).unwrap();
+    let directory = path.parent().unwrap();
+    KeyFiles::new(&directory.join("profile.db"), &PlatformFiles)
+        .unwrap()
+        .read_for_unlock()
+        .err()
+}
+
+/// ADR 0012 AG3: a key file version below the floor has its own
+/// error, and the version is read before the length and before any wrap.
+#[test]
+fn a_key_file_version_below_the_floor_is_refused_with_its_own_error() {
+    let (_directory, bytes, path) = stored_key_file(0x20);
+    let mut below = bytes.clone();
+    below[0] = 0;
+    assert_eq!(
+        read_error_with(&below, &path),
+        Some(StoreError::KeyFileVersionBelowFloor)
+    );
+    assert_eq!(
+        read_error_with(&[0], &path),
+        Some(StoreError::KeyFileVersionBelowFloor)
+    );
+    let huge = vec![0; pigeon_store::key_files::KEY_FILE_MAX_LEN];
+    assert_eq!(
+        read_error_with(&huge, &path),
+        Some(StoreError::KeyFileVersionBelowFloor)
+    );
+}
+
+/// ADR 0012 AG4: a newer key file version has its own error,
+/// distinct from the floor one, for any length up to `KEY_FILE_MAX_LEN`.
+#[test]
+fn an_unknown_newer_key_file_version_is_refused_with_its_own_error() {
+    let (_directory, bytes, path) = stored_key_file(0x20);
+    for version in [2_u8, 3, 0x80, 0xff] {
+        let mut newer = bytes.clone();
+        newer[0] = version;
+        assert_eq!(
+            read_error_with(&newer, &path),
+            Some(StoreError::KeyFileVersionUnknown),
+            "version {version}"
+        );
+        assert_eq!(
+            read_error_with(&[version], &path),
+            Some(StoreError::KeyFileVersionUnknown)
+        );
+        let huge = vec![version; pigeon_store::key_files::KEY_FILE_MAX_LEN];
+        assert_eq!(
+            read_error_with(&huge, &path),
+            Some(StoreError::KeyFileVersionUnknown)
+        );
+    }
+}
+
+/// A file above `KEY_FILE_MAX_LEN` is refused by the bounded read before its
+/// version can be read, so a larger newer file reports malformed.
+#[test]
+fn a_newer_key_file_above_the_size_cap_reports_malformed() {
+    let (_directory, _bytes, path) = stored_key_file(0x20);
+    let huge = vec![2; pigeon_store::key_files::KEY_FILE_MAX_LEN + 1];
+    assert_eq!(
+        read_error_with(&huge, &path),
+        Some(StoreError::KeyFileMalformed)
+    );
+}
+
+/// The wraps inside keep their own version errors: a root key or database key
+/// of another version is not "malformed" (ADR 0012 AG3/AG4).
+#[test]
+fn a_wrap_inside_the_key_file_keeps_its_own_version_error() {
+    let (_directory, bytes, path) = stored_key_file(0x20);
+    let database_key_at = bytes.len() - WrappedDatabaseKey::LEN;
+    for (offset, version, expected) in [
+        (1, 0, LocalProtectionError::FormatVersionBelowFloor),
+        (1, 2, LocalProtectionError::FormatVersionUnknown),
+        (
+            database_key_at,
+            0,
+            LocalProtectionError::FormatVersionBelowFloor,
+        ),
+        (
+            database_key_at,
+            2,
+            LocalProtectionError::FormatVersionUnknown,
+        ),
+    ] {
+        let mut edited = bytes.clone();
+        edited[offset] = version;
+        assert_eq!(
+            read_error_with(&edited, &path),
+            Some(StoreError::Protection(expected)),
+            "offset {offset} version {version}"
+        );
+    }
+}
+
+/// A key file of the current version still reads (the control of the tests
+/// above: only the version byte differs).
+#[test]
+fn the_current_key_file_version_reads() {
+    let (directory, bytes, path) = stored_key_file(0x20);
+    assert_eq!(bytes[0], 1);
+    assert_eq!(read_error_with(&bytes, &path), None);
+    drop(directory);
 }
 
 #[test]

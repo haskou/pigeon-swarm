@@ -227,14 +227,17 @@ pub enum LocalProtectionError {
     /// bits. Final; nothing was derived.
     #[error("the wrapped root key is malformed")]
     Malformed,
-    /// The wrap's format version is below the reader's floor (ADR 0012 AG3,
-    /// row V4): this build no longer reads it. Final; nothing was derived.
-    #[error("the wrapped root key has a format version this build no longer reads")]
+    /// The format version of a stored wrap is below the reader's floor (ADR
+    /// 0012 AG3): this build no longer reads it. Raised for the wrapped root
+    /// key (row V4) and for the wrapped database key. Final; nothing
+    /// was derived or opened.
+    #[error("the stored wrap has a format version this build no longer reads")]
     FormatVersionBelowFloor,
-    /// The wrap's format version is newer than this build knows (ADR 0012 AG4,
-    /// row V4): the data was written by a newer release. Final; nothing was
-    /// derived.
-    #[error("the wrapped root key has a format version this build does not know")]
+    /// The format version of a stored wrap is newer than this build knows (ADR
+    /// 0012 AG4): the data was written by a newer release. Raised for the
+    /// wrapped root key (row V4) and for the wrapped database key.
+    /// Final; nothing was derived or opened.
+    #[error("the stored wrap has a format version this build does not know")]
     FormatVersionUnknown,
     /// The (mode, kind) pair is not allowed here (ADR 0008 section 2.9 rule 1),
     /// for example a no-password wrap read or written where the password is

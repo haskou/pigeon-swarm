@@ -193,7 +193,9 @@ sibling devices get the owner's grant with the linking provisioning (2.7) and, o
 
 **How a grantee gets it.** A **write grant** is a payload record (a new kind of the payload envelope seam, spec §8 seam
 1): a version byte, `u8 len(network_id) || network_id`, the mailbox id (32), the private write key (32) and the
-registration version (u64), at most 329 bytes. It travels in two ways:
+registration version (u64), at most 329 bytes. The version byte is `1` (the first and only layout; a receiver refuses
+any other value), and the network id is 1 to 255 bytes (the length byte caps it at 255; an empty network id is
+refused). It travels in two ways:
 
 1. **Inside every message** the owner device sends on a session to that device, for the network of that session's
    mailbox; it sits inside the padding of the 4 KiB bucket.
@@ -528,7 +530,9 @@ listed here and registered by a follow-up card, which marks each "not yet in cod
 | `pigeon.random.mailbox-id.v1` | 27 | HKDF info | **Withdrawn** (2.9); stays registered so no other card takes it |
 
 The two confirm domains (by `MK`, and by the device key for intro blobs) are PS-162's to register (2.11). The grant
-record and the challenge purposes are not signed strings and need no registry row.
+record and the challenge purposes are not signed strings and need no registry row. The grant record has no string at
+all, only its version byte, which is `1`, and its network id, which is 1 to 255 bytes with the empty id refused (2.5);
+`crates/crypto/src/write_grant.rs` (`WRITE_GRANT_VERSION`, `WriteGrantError::EmptyNetworkId`) holds both.
 
 Checked for the registry rules (ADR 0001 [A4]): the four new signing domains are prefix-free against each other and
 against every registered or proposed domain (`pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1`,

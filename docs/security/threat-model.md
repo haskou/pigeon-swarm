@@ -21,9 +21,14 @@ in [`docs/adr/`](../adr/).
 
 These are the 14 rows of [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn), in its order. The last row (squatter) is shortened here; the others keep the spec's content.
 
-- **Gateway node.** Can learn or do: Your IP, which mailboxes you request, when, padded sizes. Cannot: Content, keys,
-  password, the identity behind each mailbox.
-- **Swarm node.** Can learn or do: That a mailbox exists and its padded volume. Cannot: Content, who it belongs to.
+- **Gateway node.** Can learn or do: Your IP, which mailboxes you request, when, padded sizes. For a mailbox whose
+  registration it holds: the device and the account behind it, because the mailbox key is the device authentication key
+  listed in the public `DeviceList` ([spec §3.2](../architecture/v1-design.md#32-devices), §4.5), and so
+  that device's reads across connections and IP changes. For every blob: the sender's account and device id, from the
+  envelope header in clear. Cannot: Content, keys, password.
+- **Swarm node.** Can learn or do: That a mailbox exists and its padded volume; for every stored blob, the sender's
+  account and device id (envelope header); the recipient device and account once it holds the mailbox key
+  (registrations are local to the node today). Cannot: Content.
 - **Node serving or forwarding a record or bundle fetch.** Can learn or do: The raw `account_id` (and device id) asked
   for, the time and the requester's IP, so who looks up whom; a bundle fetch also says that this address is about to
   open a session with that device. For a publisher, its IP and when it published. Cannot: Who the requester is as an
@@ -67,6 +72,12 @@ These are the 14 rows of [spec §4.8](../architecture/v1-design.md#48-what-each-
 - **Squatter or impersonator.** Can learn or do: Reuse a name; appear as plain `alice` where the client has not seen the
   real owner; fill the slots of a name key. Cannot: Take over an `AccountId`, forge an entry, pass the safety-number
   check.
+
+The sender's signed records travel inside the encrypted first message, not in a fetch (user decision 2026-10-24).
+Nothing a mailbox node or an observer learns changes, and the receive-time record fetch disappears. The per-actor
+before and after view is in [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn)
+(second table) and [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md). Whether v1 keeps the mailbox key equal to
+the device authentication key is an open question for the user (ADR 0011 §2.6, Q4).
 
 Not protected in v1: hiding who sends to whom, hiding the IP from the gateway, and resistance to a global observer
 ([spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn), closing paragraph). Anyone who shares two

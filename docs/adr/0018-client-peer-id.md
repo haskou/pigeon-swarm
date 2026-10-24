@@ -142,12 +142,14 @@ only when the IP changes or is shared, and when nodes collude.
 |---|---|---|---|---|
 | on the same connection (a `Get`, a signal `Listen` and a directory fetch multiplexed) | linked | linked | linked | linked |
 | at one node, on a later connection of the same run (idle close after 60 s, network change, node restart) | IP and timing only | **linked** | **linked** | **linked** |
-| at one node, after the client's IP changed (Wi-Fi to mobile, VPN on or off) | not linked | **linked** | **linked** | **linked** |
+| at one node, after the client's IP changed (Wi-Fi to mobile, VPN on or off) | not linked by the `PeerId`; **mailbox reads are still linked by the stable mailbox key** (see below) | **linked** | **linked** | **linked** |
 | at one node, in a later run (app restart, another day) | not linked | not linked | **linked** | **linked** |
 | at two nodes that compare notes (colluding, or one operator running both) | IP only | **linked** while the process lives | IP only | **linked** |
 | at nodes of two different networks (the identity is in both, spec §4.4) | IP only | **linked** | IP only | **linked**; spec §4.2 gives every private network its own node `PeerId` so the same node cannot be correlated, and D hands them one client `PeerId` |
 | from two accounts hosted by one process (a bot runner, the CLI) | not linked | **linked** | not linked if the device secret is per account | **linked** unless one key per account |
 | from two devices of one account | not linked | not linked | not linked | not linked (the key is device-local) |
+
+The "not linked" cells count only what the `PeerId` links. They do not count the mailbox key (spec §3.2, §4.5, §4.8 as corrected by PS-477 and PS-485): a mailbox is registered and read with the device authentication key, which the public `DeviceList` lists, so a node that holds the registration recognises that device's reads on any connection and after any IP change, and knows the account behind it, in every option and also with option A. This covers mailbox reads only; signal listens and directory fetches carry no such key. The `PeerId` option therefore cannot give unlinkable mailbox reads at the node that holds the registration; it only decides whether the other traffic is linked too (4.2). A fresh random key per mailbox would change this and is user question Q4 of ADR 0011 §2.6.
 
 A, B and D never carry the account. C does not either, as long as its secret is not derived from the seed or any
 account key (section 2). None of the four puts an `AccountId` in the handshake.
@@ -304,3 +306,4 @@ Proposed sentence for spec §4.3, under "Node address and authentication", and a
 |---|---|---|
 | 2026-10-24 | PS-344 | ADR written; status Proposed |
 | 2026-10-24 | PS-344 (rework) | Challenge redemption binding kept on the `PeerId` (1.1, 3.2, 5, O5); client endpoint admits any `PeerId` (1, O8); 1-RTT wording and rustls defaults (4.3); prefixes scarcer, not unforgeable (3.2, 5); one-swarm-per-connection invariant (3.1, O2); label and card-id hygiene |
+| 2026-10-24 | PS-485 | **4.1 note on the mailbox key (documentation, no decision changed; technical-director).** The "not linked" cells of 4.1, in particular "after the client's IP changed" for option A, counted only the `PeerId`. The stable mailbox key (the device authentication key, listed in the public `DeviceList`, spec §3.2) links a device's mailbox reads and names its account at the node that holds the registration, in every option (spec §4.8 as corrected by PS-477). The cell and a note under the table now say so. Already noted in ADR 0011 §2.6 ("follow-up"). |

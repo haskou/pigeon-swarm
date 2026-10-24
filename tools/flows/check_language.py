@@ -53,7 +53,7 @@ URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
 
 # Only files with these extensions are scanned; every other file (images, fonts, ...) is skipped and
 # counted in the summary. A file with one of these extensions that is not valid UTF-8 is a read error.
-TEXT_EXTENSIONS = (".md", ".rs", ".toml", ".yaml", ".yml", ".txt", ".html", ".css", ".svg", ".py", ".sh",
+TEXT_EXTENSIONS = (".md", ".markdown", ".rs", ".toml", ".yaml", ".yml", ".txt", ".html", ".css", ".svg", ".py", ".sh",
                    ".json", ".mjs", ".astro", ".lock", ".webmanifest", ".vectorcraft")
 # Binary formats that carry no prose (`.svg` is XML text and is scanned). A file in scope whose extension is in
 # neither list fails the check, so a new text format cannot slip through unscanned.
@@ -97,6 +97,9 @@ def scope_files(root, scope):
         elif path.is_dir():
             for current, dirs, names in os.walk(path, onerror=fail):
                 dirs.sort()
+                for name in dirs:  # os.walk lists a symlinked folder but never enters it: it would go unscanned
+                    if (Path(current) / name).is_symlink():
+                        raise ScanError("symlinked folder is not scanned: %s" % (Path(current) / name).relative_to(root).as_posix())
                 files.extend(Path(current) / name for name in sorted(names))
         else:
             raise ScanError("scope entry not found: %s" % entry)

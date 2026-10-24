@@ -278,6 +278,43 @@ class RootDocumentsAndDesignCase(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("SECURITY.md:5", out)
 
+    def test_spanish_in_a_nested_docs_folder_fails(self):
+        self.plant("spanish_nested_guide.md", "docs/guide/cli.md")
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("docs/guide/cli.md:5", out)
+
+    def test_spanish_in_every_depth_of_docs_fails(self):
+        for place in ("docs/security/x.md", "docs/a/b/c/deep.md"):
+            with self.subTest(place=place):
+                path = self.root / place
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("La semilla es secreta.\n", encoding="utf-8")
+                code, out = run(self.root)
+                self.assertEqual(code, 1, out)
+                self.assertIn("%s:1" % place, out)
+                path.unlink()
+
+    def test_spanish_in_a_markdown_extension_file_fails(self):
+        for name in ("long.markdown", "upper.MD", "upper.MARKDOWN"):
+            with self.subTest(name=name):
+                path = self.root / "docs" / "guide" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("La semilla es secreta.\n", encoding="utf-8")
+                code, out = run(self.root)
+                self.assertEqual(code, 1, out)
+                self.assertIn("docs/guide/%s:1" % name, out)
+                path.unlink()
+
+    def test_symlinked_folder_in_the_scope_is_usage_error(self):
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "x.md").write_text("La semilla es secreta.\n", encoding="utf-8")
+        (self.root / "docs" / "linked").symlink_to(elsewhere, target_is_directory=True)
+        code, out = run(self.root)
+        self.assertEqual(code, 2, out)
+        self.assertIn("symlinked folder is not scanned: docs/linked", out)
+
     def test_spanish_text_in_design_fails(self):
         self.plant("spanish_design_notes.md", "design/notes.md")
         code, out = run(self.root)

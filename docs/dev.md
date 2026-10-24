@@ -295,7 +295,7 @@ no remote or cloud backend is configured and nothing is sent anywhere.
   `tools/dev/sccache-selftest.sh` fails when it gains either). A control that
   runs through `./dev` with a throwaway `DEV_VOL_TARGET` sets `DEV_SCCACHE=0`:
   `DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-<card>-mut ./dev cargo test ...`.
-- **Measured (PS-513, Docker VM with 6 CPUs, `cargo test --locked -p
+- **Measured (Docker VM with 6 CPUs, `cargo test --locked -p
   pigeon-crypto` into an empty target volume each time).** Empty cache, other
   builds running: 531 s. Empty cache, quiet: 187 s and 242 s; without the cache
   (`DEV_SCCACHE=0`): 260 s. Warm cache: 116 s and 182 s, with 840 of 840 Rust

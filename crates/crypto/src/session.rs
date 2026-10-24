@@ -15,10 +15,9 @@
 use std::sync::Arc;
 
 use libsignal_protocol::{
-    CiphertextMessage, GenericSignedPreKey, InMemKyberPreKeyStore, InMemPreKeyStore,
-    InMemSessionStore, InMemSignedPreKeyStore, KyberPreKeyStore, PreKeyStore, ProtocolAddress,
-    SignalProtocolError, SignedPreKeyStore, message_decrypt, message_encrypt,
-    process_prekey_bundle,
+    CiphertextMessage, InMemKyberPreKeyStore, InMemPreKeyStore, InMemSessionStore,
+    InMemSignedPreKeyStore, KyberPreKeyStore, PreKeyStore, ProtocolAddress, SignalProtocolError,
+    SignedPreKeyStore, message_decrypt, message_encrypt, process_prekey_bundle,
 };
 use pigeon_proto::directory::OneTimePrekey;
 use rand09::{CryptoRng, Rng};
@@ -340,16 +339,20 @@ impl Session {
             let record = secret.to_record()?;
             run_ready(session.pre_keys.save_pre_key(secret.id(), &record))?.map_err(internal)?;
         }
-        let signed_id = signed.id().map_err(internal)?;
+        let signed_record = signed.to_record()?;
         run_ready(
             session
                 .signed_pre_keys
-                .save_signed_pre_key(signed_id, &signed),
+                .save_signed_pre_key(signed.id(), &signed_record),
         )?
         .map_err(internal)?;
-        let kyber_id = kyber.id().map_err(internal)?;
-        run_ready(session.kyber_pre_keys.save_kyber_pre_key(kyber_id, &kyber))?
-            .map_err(internal)?;
+        let kyber_record = kyber.to_record()?;
+        run_ready(
+            session
+                .kyber_pre_keys
+                .save_kyber_pre_key(kyber.id(), &kyber_record),
+        )?
+        .map_err(internal)?;
         Ok(session)
     }
 

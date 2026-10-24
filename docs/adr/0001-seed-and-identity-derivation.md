@@ -872,19 +872,26 @@ Negative / residual risks:
   (§3.4.4) is the backstop. **[A1]** `mlock` (rule 11) covers only our own heap buffers.
 - **[A1]** libsignal-internal copies of decrypted plaintext (including the provisioning message that
   carries the seed) and of key material around `message_decrypt` are outside our control (rule 5).
-- **[A15]** libsignal prekey records at `b2a5c30` are not wiped. Our side is: the one-time private
-  keys are kept in `OneTimePrekeySecret` (a `Secret<[u8; 32]>` heap block, wiped on drop) from
-  `generate_one_time_prekeys` / `generate_prekeys` until `Session::accept`, and are not written anywhere.
-  What is residual: (a) `KeyPair` and `PrivateKey` are `Copy` and the key bytes pass through
-  stack copies while a pair is generated and again when the record is rebuilt; (b) `PreKeyRecord`
-  (also `Clone` and `Debug`) holds the private key in a plain `Vec<u8>` of its `PreKeyRecordStructure`,
-  and `Session::accept` builds one per key (a local `PreKeyRecord`, dropped unwiped after
-  `InMemPreKeyStore::save_pre_key` clones it) and puts the clone in `InMemPreKeyStore` (a
-  `HashMap<PreKeyId, PreKeyRecord>`), whose `get_pre_key` clones it and whose `remove_pre_key` drops it
-  unwiped, so an accepted session holds unwiped one-time keys for its lifetime; (c) `SignedPreKeyRecord` and `KyberPreKeyRecord` (inside
-  `PrivatePrekeys` itself, and the copies in `InMemSignedPreKeyStore` / `InMemKyberPreKeyStore`) are
-  the same plain-`Vec<u8>` records, with no wrapper on our side. Process hardening (§3.4.4) is the
-  backstop.
+- **[A15]** libsignal prekey records at `b2a5c30` are not wiped. Our side is: the one-time, signed and
+  Kyber private keys are kept in `OneTimePrekeySecret` and `SignedPrekeySecret` (each a
+  `Secret<[u8; 32]>` heap block) and `KyberPrekeySecret` (a `Secret<[u8; 3169]>` block: the key-type byte
+  and the 3168-byte ML-KEM-1024 secret key, as `kem::Key::serialize` writes it), all wiped on drop, from
+  `generate_one_time_prekeys` / `generate_static_prekeys` / `generate_prekeys` until `Session::accept`,
+  and are not written anywhere (the public key, id, creation time and signature kept beside them are not
+  secret). Type-binding tests in `prekeys.rs` fail to compile if a holder goes back to a libsignal record.
+  What is residual: (a) `KeyPair` and `PrivateKey` are `Copy`, `kem::KeyPair` holds its secret key in a
+  plain `Box<[u8]>`, and the key bytes pass through stack and heap copies while a pair is generated
+  (the `KeyPair` values in `generate` are dropped unwiped at its end) and again when a record is rebuilt;
+  (b) at accept, `Session::accept` builds one `PreKeyRecord` per one-time key, one `SignedPreKeyRecord`
+  and one `KyberPreKeyRecord` (all `Clone` and `Debug`, each holding the private key in a plain
+  `Vec<u8>` of its `...RecordStructure`); the local record is dropped unwiped after `InMemPreKeyStore::
+  save_pre_key` (and the signed and Kyber equivalents) clones it, and the clone sits in `InMemPreKeyStore`
+  / `InMemSignedPreKeyStore` / `InMemKyberPreKeyStore` (`HashMap`s), whose `get_*` methods clone it and
+  whose `remove_pre_key` drops it unwiped, so an accepted session holds unwiped signed and Kyber keys, and
+  unwiped one-time keys until they are removed, for its lifetime; (c) whenever libsignal decapsulates, it
+  calls `KyberPreKeyRecord::key_pair()`, which runs `kem::KeyPair::from_public_and_private` and so makes
+  another plain `Box<[u8]>` copy of the secret key (`SecretKey::try_from`). Process
+  hardening (§3.4.4) is the backstop.
 - **[A1]** The one-time display (2.5) hands a `&str` to client code; a closure that copies or logs it,
   and the text kept by the UI framework while it is on screen, are outside this crate's control and
   are a code-review point of the client card.
@@ -1258,8 +1265,8 @@ are designed, not yet in code (`DESIGNED_NOT_YET_IN_CODE`); PS-309 defines them 
 ### 2026-10-24 — A15 (card PS-332, CE-PS332)
 
 Changes are marked `[A15]` in the text (section 3, one bullet). Residual-risk note only: no label, vector or format
-changes.
+changes. Card PS-366 (CE-PS366) extended the same bullet to the signed and Kyber prekeys.
 
 | Point | Resolution | Where |
 |---|---|---|
-| libsignal's prekey records (`PreKeyRecord`, `SignedPreKeyRecord`, `KyberPreKeyRecord`) and its `Copy` key types are not wiped, and `Session::accept` copies them into the in-memory stores | One-time private keys are held in `OneTimePrekeySecret` (wiped) until accept; the libsignal-side copies are listed as residual risks with their type names; process hardening is the backstop | 3 [A15] |
+| libsignal's prekey records (`PreKeyRecord`, `SignedPreKeyRecord`, `KyberPreKeyRecord`) and its `Copy` key types are not wiped, and `Session::accept` copies them into the in-memory stores | One-time, signed and Kyber private keys are held in `OneTimePrekeySecret`, `SignedPrekeySecret` and `KyberPrekeySecret` (wiped) until accept (PS-366 added the last two); the libsignal-side copies are listed as residual risks with their type names; process hardening is the backstop | 3 [A15] |

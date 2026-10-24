@@ -20,7 +20,7 @@ use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     identity_records::device_list::RemoteDevice,
     prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys_with_registration_id},
-    session::Session,
+    session::{Session, first_message_one_time_prekey_id},
 };
 use zeroize::Zeroizing;
 
@@ -108,6 +108,29 @@ impl Inbox {
             account_id: AccountId::of(&envelope.sender_identity),
             device_id: envelope.sender_device,
         })
+    }
+
+    /// Reads the one-time prekey id a first message names, without decrypting
+    /// it. `Some(id)` when the sender spent a one-time prekey, `None` when the
+    /// first message was sent without one.
+    ///
+    /// The envelope is decoded as in [`Inbox::peek_sender`].
+    ///
+    /// The id is an unauthenticated claim until the open succeeds: anyone who
+    /// can write to the mailbox can put any id in a blob. A caller must remove
+    /// the prekey with that id only after [`Inbox::open_from_device`] succeeded
+    /// on a fresh accept (a first message that started a session), never on
+    /// the claim alone, or a forged blob would burn a prekey that a real
+    /// sender still needs (PS-433 R1).
+    ///
+    /// # Errors
+    /// [`CoreError::Envelope`] when the blob is not a valid envelope;
+    /// [`CoreError::Crypto`] (`MalformedMessage`) when the ciphertext does not
+    /// parse or is not a first message, and `MessageTooLarge` past the
+    /// ciphertext limit.
+    pub fn first_message_prekey_id(blob: &[u8]) -> Result<Option<u32>, CoreError> {
+        let envelope = Envelope::decode(blob)?;
+        Ok(first_message_one_time_prekey_id(&envelope.ciphertext)?)
     }
 
     /// Opens one mailbox blob from `sender`, a device taken from the sender's

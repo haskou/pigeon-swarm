@@ -212,8 +212,8 @@ impl IdentityDocStore for SqliteIdentityDocStore {
         let mut connection = self.database.writer();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // The records that depend on the document go first and in the same
-        // transaction: a failure of any delete keeps all of them.
-        admitted::forget(&transaction, account_id)?;
+        // transaction: a failure of any delete keeps all of them. The place of
+        // the account is freed by the delete of its document (a trigger).
         bundle::delete_account(&transaction, account_id)?;
         device_list::delete_row(&transaction, account_id)?;
         versioned::delete(&transaction, RecordTable::Profile, account_id)?;

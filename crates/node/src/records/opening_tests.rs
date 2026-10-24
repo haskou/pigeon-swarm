@@ -26,9 +26,13 @@ use super::identity_doc::SqliteIdentityDocStore;
 use super::profile::SqliteProfileStore;
 
 /// The tables and triggers of the file, in the order they were created.
-const EXPECTED_SCHEMA: [(&str, &str); 16] = [
+const EXPECTED_SCHEMA: [(&str, &str); 20] = [
     ("table", "identity_docs"),
     ("table", "admitted_identities"),
+    ("table", "admitted_identity_counter"),
+    ("trigger", "admitted_identities_count_up"),
+    ("trigger", "admitted_identities_count_down"),
+    ("trigger", "identity_docs_free_the_admitted_place"),
     ("table", "profiles"),
     ("table", "device_lists"),
     ("trigger", "device_lists_need_an_identity_doc"),

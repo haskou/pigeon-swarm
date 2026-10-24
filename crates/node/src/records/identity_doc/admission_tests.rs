@@ -7,7 +7,9 @@
 use super::{AdmissionRefusal, IdentityDocStore as _};
 use crate::records::RecordPublishOutcome;
 use crate::records::device_list::AccountKeyLookup as _;
-use crate::records::fixtures::{Directory, Signature, doc_with_bad_signature, open_admission};
+use crate::records::fixtures::{
+    Account, Directory, SEED_CAROL, Signature, doc_with_bad_signature, open_admission,
+};
 
 const SERVED: &str = "public";
 
@@ -25,6 +27,27 @@ fn admitted_count(node: &Directory) -> i64 {
         .query_row("SELECT count(*) FROM admitted_identities", [], |row| {
             row.get(0)
         })
+        .unwrap()
+}
+
+/// The counter row that the quota is read from (PS-390).
+fn counter_row(node: &Directory) -> i64 {
+    node.raw()
+        .query_row(
+            "SELECT admitted FROM admitted_identity_counter",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn counter_rows(node: &Directory) -> i64 {
+    node.raw()
+        .query_row(
+            "SELECT count(*) FROM admitted_identity_counter",
+            [],
+            |row| row.get(0),
+        )
         .unwrap()
 }
 
@@ -251,4 +274,239 @@ fn a_forged_first_document_is_invalid_not_admitted_and_not_counted() {
     );
     assert_eq!(admitted_count(&node), 0);
     assert_eq!(node.docs.fetch(&node.alice.account_bytes()).unwrap(), None);
+}
+
+#[test]
+fn the_counter_row_equals_the_admitted_rows_after_admits_removals_and_retries() {
+    let node = Directory::with_admission(open_admission(2, &[SERVED]));
+    let carol = Account::of(SEED_CAROL);
+    let alice_doc = node.alice.doc(1, &[SERVED]);
+    let check = |step: &str| {
+        assert_eq!(counter_row(&node), admitted_count(&node), "{step}");
+        assert_eq!(counter_rows(&node), 1, "{step}");
+    };
+    check("empty");
+
+    let _ = node.docs.publish_from_client(&alice_doc).unwrap();
+    check("alice admitted");
+    let _ = node.docs.publish_from_client(&alice_doc).unwrap();
+    check("alice retried");
+    let _ = node
+        .docs
+        .publish_from_client(&node.alice.doc(2, &[SERVED]))
+        .unwrap();
+    check("alice updated");
+    let _ = node
+        .docs
+        .publish_from_client(&node.bob.doc(1, &[SERVED]))
+        .unwrap();
+    check("bob admitted");
+    let refused_outcome = node
+        .docs
+        .publish_from_client(&carol.doc(1, &[SERVED]))
+        .unwrap();
+    assert_eq!(refused_outcome, refused(AdmissionRefusal::QuotaExceeded));
+    check("carol refused");
+    let _ = node.docs.publish(&carol.doc(1, &[SERVED])).unwrap();
+    check("carol replicated");
+    assert!(
+        node.docs
+            .remove_account(&node.alice.account_bytes())
+            .unwrap()
+    );
+    check("alice removed");
+    assert!(
+        !node
+            .docs
+            .remove_account(&node.alice.account_bytes())
+            .unwrap()
+    );
+    check("alice removed twice");
+    assert!(node.docs.remove_account(&carol.account_bytes()).unwrap());
+    check("carol removed");
+    let _ = node
+        .docs
+        .publish_from_client(&node.alice.doc(1, &[SERVED]))
+        .unwrap();
+    check("alice re-added");
+    assert_eq!(counter_row(&node), 2);
+}
+
+#[test]
+fn deleting_a_document_row_directly_frees_its_place_and_the_counter() {
+    let node = Directory::with_admission(open_admission(2, &[SERVED]));
+    let _ = node
+        .docs
+        .publish_from_client(&node.alice.doc(1, &[SERVED]))
+        .unwrap();
+    let _ = node
+        .docs
+        .publish_from_client(&node.bob.doc(1, &[SERVED]))
+        .unwrap();
+    assert_eq!(counter_row(&node), 2);
+
+    // A purge that does not go through `remove_account`.
+    let deleted = node
+        .raw()
+        .execute(
+            "DELETE FROM identity_docs WHERE account_id = ?1",
+            [node.alice.account_bytes().as_slice()],
+        )
+        .unwrap();
+
+    assert_eq!(deleted, 1);
+    assert_eq!(
+        node.rows("admitted_identities", &node.alice.account_bytes()),
+        0
+    );
+    assert_eq!(
+        node.rows("admitted_identities", &node.bob.account_bytes()),
+        1
+    );
+    assert_eq!((admitted_count(&node), counter_row(&node)), (1, 1));
+}
+
+#[test]
+fn deleting_a_replicated_document_row_leaves_the_counter_alone() {
+    let node = Directory::with_admission(open_admission(2, &[SERVED]));
+    let _ = node
+        .docs
+        .publish_from_client(&node.alice.doc(1, &[SERVED]))
+        .unwrap();
+    let _ = node.docs.publish(&node.bob.doc(1, &[SERVED])).unwrap();
+
+    let _ = node
+        .raw()
+        .execute(
+            "DELETE FROM identity_docs WHERE account_id = ?1",
+            [node.bob.account_bytes().as_slice()],
+        )
+        .unwrap();
+
+    assert_eq!((admitted_count(&node), counter_row(&node)), (1, 1));
+}
+
+#[test]
+fn a_removed_account_that_is_added_again_on_a_full_node_takes_its_place_back_and_a_third_is_refused()
+ {
+    let node = open_node();
+    let carol = Account::of(SEED_CAROL);
+    let _ = node
+        .docs
+        .publish_from_client(&node.alice.doc(1, &[SERVED]))
+        .unwrap();
+    let _ = node
+        .docs
+        .publish_from_client(&node.bob.doc(1, &[SERVED]))
+        .unwrap();
+    assert!(
+        node.docs
+            .remove_account(&node.alice.account_bytes())
+            .unwrap()
+    );
+    assert_eq!(counter_row(&node), 1);
+
+    let again = node
+        .docs
+        .publish_from_client(&node.alice.doc(1, &[SERVED]))
+        .unwrap();
+    let third = node
+        .docs
+        .publish_from_client(&carol.doc(1, &[SERVED]))
+        .unwrap();
+
+    assert_eq!(again, RecordPublishOutcome::Accepted { version: 1 });
+    assert_eq!(third, refused(AdmissionRefusal::QuotaExceeded));
+    assert_eq!(carol_stored(&node, &carol), None);
+    assert_eq!((admitted_count(&node), counter_row(&node)), (2, 2));
+}
+
+#[test]
+fn a_removed_account_is_gated_again_when_its_place_was_taken_meanwhile() {
+    let node = open_node();
+    let carol = Account::of(SEED_CAROL);
+    let _ = node
+        .docs
+        .publish_from_client(&node.alice.doc(1, &[SERVED]))
+        .unwrap();
+    let _ = node
+        .docs
+        .publish_from_client(&node.bob.doc(1, &[SERVED]))
+        .unwrap();
+    assert!(
+        node.docs
+            .remove_account(&node.alice.account_bytes())
+            .unwrap()
+    );
+    let _ = node
+        .docs
+        .publish_from_client(&carol.doc(1, &[SERVED]))
+        .unwrap();
+
+    let again = node
+        .docs
+        .publish_from_client(&node.alice.doc(1, &[SERVED]))
+        .unwrap();
+
+    assert_eq!(again, refused(AdmissionRefusal::QuotaExceeded));
+    assert_eq!(node.docs.fetch(&node.alice.account_bytes()).unwrap(), None);
+    assert_eq!((admitted_count(&node), counter_row(&node)), (2, 2));
+}
+
+#[test]
+fn a_file_with_admitted_rows_and_no_counter_gets_the_counter_seeded_on_open() {
+    let node = open_node();
+    let _ = node
+        .docs
+        .publish_from_client(&node.alice.doc(1, &[SERVED]))
+        .unwrap();
+    let _ = node
+        .docs
+        .publish_from_client(&node.bob.doc(1, &[SERVED]))
+        .unwrap();
+    // The file as PS-371 left it: the rows, without the counter or its triggers.
+    node.raw()
+        .execute_batch(
+            "DROP TRIGGER admitted_identities_count_up;
+             DROP TRIGGER admitted_identities_count_down;
+             DROP TRIGGER identity_docs_free_the_admitted_place;
+             DROP TABLE admitted_identity_counter;",
+        )
+        .unwrap();
+
+    let reopened = super::SqliteIdentityDocStore::open_with_admission(
+        &node.path,
+        open_admission(2, &[SERVED]),
+    )
+    .unwrap();
+
+    assert_eq!((admitted_count(&node), counter_row(&node)), (2, 2));
+    let carol = Account::of(SEED_CAROL);
+    assert_eq!(
+        reopened
+            .publish_from_client(&carol.doc(1, &[SERVED]))
+            .unwrap(),
+        refused(AdmissionRefusal::QuotaExceeded)
+    );
+}
+
+#[test]
+fn the_quota_is_read_from_the_counter_row_and_not_counted_from_the_table() {
+    let node = Directory::with_admission(open_admission(1, &[SERVED]));
+    // A counter that says full, over a table that is empty: only a count read
+    // from the counter row refuses, and it refuses before any signature check.
+    let _ = node
+        .raw()
+        .execute("UPDATE admitted_identity_counter SET admitted = 1", [])
+        .unwrap();
+    let forged = doc_with_bad_signature(&node.alice.doc(1, &[SERVED]), Signature::PostQuantum);
+
+    let outcome = node.docs.publish_from_client(&forged).unwrap();
+
+    assert_eq!(outcome, refused(AdmissionRefusal::QuotaExceeded));
+    assert_eq!(admitted_count(&node), 0);
+}
+
+fn carol_stored(node: &Directory, carol: &Account) -> Option<Vec<u8>> {
+    node.docs.fetch(&carol.account_bytes()).unwrap()
 }

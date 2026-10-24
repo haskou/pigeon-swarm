@@ -101,8 +101,10 @@ connection) can see that a signal arrived; whoever also sees the sender's connec
     client endpoints (2.8.3). Which members offer the service is in their rendezvous record (2.8.3).
   - *Public network:* the closest nodes come from a Kademlia lookup of the key, and **the nodes on the lookup path see
     the derived key** and the IP that asks. They cannot invert it to `signal_id`, but a stable key lets them tell that
-    the sender's and the recipient's lookups are about the same id. No field of the public rendezvous
-    record names the service; a node's Identify protocol list does (2.8.4).
+    the sender's and the recipient's lookups are about the same id. A client runs no Kademlia and no Identify
+    (ADR 0018 §1.1), so the lookup runs in the client's gateway and the path sees the gateway's IP, not the client's
+    (2.8.4). No field of the public rendezvous record names the service; a node's Identify protocol list does, read by
+    the gateway (2.8.4).
 - No `AccountId`, no `device_id`, no mailbox id and no sender field appear in any request. The sender is not named
   anywhere outside the encrypted payload; the node sees only the connection (2.5).
 
@@ -203,14 +205,16 @@ so **a claim can never be checked from outside**. The design therefore does not 
 **2.8.2 The rule, the same in both kinds of network.**
 
 1. Take the candidate list: the nodes ordered by distance to `SHA-256("pigeon.signal-key.v1" || signal_id)` (2.3) that
-   the client knows: in a private network every serving node the gateway returns for the key (2.8.3); in the public network the result of the
-   Kademlia lookup (its size is a `crates/net` setting, 20 in the libp2p default, not re-checked here).
-2. Drop a node **only on an explicit "service absent"** (for a client in a private network: the gateway's answer omits it, 2.8.3; in the public network the Identify list, with the caveat of 2.8.4): its record or its Identify list does not carry the protocol,
+   the client knows: in both kinds of network the serving nodes the client's gateway returns for the key (2.8.3 private, 2.8.4 public);
+   in the public network they come from the gateway's Kademlia lookup (its size is a `crates/net` setting, 20 in the
+   libp2p default, not re-checked here).
+2. Drop a node **only on an explicit "service absent"** (for a client: the gateway's answer omits it, 2.8.3 and 2.8.4; the gateway decides from the node's record in a private network and from its Identify list in the public one): its record or its Identify list does not carry the protocol,
    or protocol negotiation with it says the protocol is not supported. **A dial failure or a timeout drops nothing**:
    it is local to this client (its NAT, its route), so the other side can not know it, and a node dropped for it would
    be exactly the node the other side still uses. A node whose claim is not known yet stays in the list. The client
-   learns claims lazily, one connection at a time, walking down the list until it has enough nodes (the lookup returns
-   up to 20, the client connects to a few); a node found absent when connecting is skipped and the walk goes on.
+   learns claims lazily, one connection at a time, walking down the list until it has enough nodes (the gateway returns
+   up to 8, the client connects to a few); a node found absent when connecting is skipped and the walk goes on. In the
+   public network the same lazy walk happens one step earlier, inside the gateway, over the lookup's 20 (2.8.4).
 3. The **recipient** takes the first `signal_nodes` (3) of what is left and listens on one of them, drawn at random at
    every poll (the poll cost of 2.6 is unchanged). The **sender** sends to the first `signal_nodes + signal_slack`
    (proposed `signal_slack` = 2, so 5), in parallel.
@@ -234,10 +238,11 @@ grows accordingly). `signal_slack` = 0 gives up the cover for the sender-extra c
 where the governance policy requires every member to serve and the member list is fresh (2.8.3). It never helps the
 recipient-extra case. All of this is a decision, not a measurement.
 
-*Enough serving nodes in the public candidate list.* If a fraction `f` of the 20 candidates serve, the chance that
+*Enough serving nodes in the public candidate list.* If a fraction `f` of the 20 candidates serve **and list a client
+endpoint** (the gateway returns only those, 2.8.4), the chance that
 fewer than 3 serve is 9.1e-2 at f = 0.25, 2.0e-4 at 0.5 and 1.6e-9 at 0.75; fewer than 5 (what the sender wants):
 4.1e-1, 5.9e-3 and 3.9e-7 (binomial, computed with independent nodes, not measured; the real fraction is unknown
-until nodes ship). So the public option below needs the service to be on in **most** nodes.
+until nodes ship). So the public option below needs the service, and a client endpoint, to be on in **most** nodes.
 
 **2.8.3 Private network: capabilities in the rendezvous record, read by the gateway (ADR 0010 §2.3.1, §2.3.2).**
 
@@ -275,6 +280,10 @@ until nodes ship). So the public option below needs the service to be on in **mo
   that a liar can put its own nodes first. The gateway also orders only what it can read of the slots (ADR 0010 O1, O3). Identify is not used by
   the client (its swarm runs none, ADR 0018 §1.1): an absent service shows at protocol negotiation, which is the explicit
   "service absent" of 2.8.2 step 2.
+- *The client never uses its gateway as a signal node (proposed).* One connection per node (ADR 0018 §3.1 item 2)
+  would put `Send` and `Listen` on the gateway connection, and the gateway would read `signal_id`. The gateway leaves
+  itself out of its answer, and the client drops any entry whose `/p2p` is the gateway's `PeerId`; 8 entries are
+  returned for 5 needed, so this costs no candidate. The price and the residual are in 2.8.4.
 - *Reachability (O7, answered by ADR 0010 §2.3.1).* A client reaches only nodes with a client-facing listener (QUIC or
   WebRTC-direct). `client_addresses` lists them, and a node with the service on but an empty `client_addresses` is not
   returned. The client connects to the returned addresses with a fresh key for each connection (ADR 0018).
@@ -286,18 +295,126 @@ until nodes ship). So the public option below needs the service to be on in **mo
   signal (then the capability is a promise of the policy, and `signal_slack` can be 0 in practice). That edits the
   governance policy; proposed as an option only.
 
-**2.8.4 Public network: three options.**
+**2.8.4 Public network: the gateway resolves, as in a private one (corrected by the card for O6; proposed, needs decision).**
+Two questions, kept apart: *who* runs the lookup and reads the serving flag for a client, and *which* mechanism marks a
+node as serving. The first version of this section had the client connect to the lookup's candidates and read Identify;
+that is not possible, because the client swarm runs `request_response` only: no Kademlia and no Identify, and ADR 0018
+§3.3 requires an amendment for any other behaviour. Nor can a client hold a routing table.
+
+*Who resolves for a client.*
+
+| | 1. The gateway resolves (recommended) | 2. The client runs a short Kademlia client query | 3. The gateway forwards the signals |
+|---|---|---|---|
+| How | The public node the client is connected to answers one client-protocol request, **the same request as 2.8.3**: given the derived key of 2.3 it runs the Kademlia lookup, walks down the result in order, reads each candidate's Identify list, and returns at most 8 client endpoints of the nearest nodes that list `/pigeon/signal/0` | The client adds Kademlia in client mode to its swarm for the length of the query, follows the nodes the query names, then connects to the candidates. Identify is not needed: absence shows at protocol negotiation (2.8.2 step 2) | The client sends `Send` and `Listen` to its gateway, which sends them on (ADR 0010 §2.3.2 item 3) |
+| Who learns the derived key | The gateway; the path nodes see the **gateway's** IP and `PeerId`, not the client's, and one gateway serves many clients | Every node the query contacts (a lookup contacts many, not one), each with the client's IP | The gateway learns `signal_id` itself |
+| Lying party | The gateway can **deny** (empty or dead list) or **observe** (return itself or colluding nodes, which then see `signal_id`, IP and timing, 2.5). It needs no membership here, only nodes with a proof-of-work `PeerId` (spec §4.4), so observing is as cheap as in a private network. The client cannot check the order | No single party: a node on the path can mislead the lookup (the usual Kademlia eclipse), and the attacker must be on the path, not be the one gateway | Drop, delay, read every signal's metadata |
+| Cost | One request per derived key, cached by the gateway and by the client. The gateway pays one lookup and up to 20 candidate connections per uncached key (abuse bound below). **Latency of an uncached first resolve:** the sender waits for it before the first `Send`. Spike S8 measured, on Amino with 7 bootstrap entries, a read up to its first result at p95 6.2 s (alpha 3) and a full DHT walk at p95 16.7 to 22.4 s, the walk's floor being the 10 s connection timeout on unreachable servers. A resolve needs the closest set, so it is nearer to the walk than to the read; the gateway answers as soon as it has 8 positives, but our own network was not measured. The calls spike (O2) measures it. The recipient asks at start-up, off the call path, and the cache hides the cost afterwards | Several sequential rounds, each with a new connection, before the first `Listen` (rounds and handshakes not measured; the calls spike, O2, should). A browser dials only WebRTC-direct (spec §4.3, client to gateway), so its lookup works only through contacts that listen on it | One connection per client; all clients of a gateway share one source prefix (2.6) |
+| Fits "the 3 closest" | Yes, the DHT's own order, as far as the gateway's lookup converges. Two clients behind different gateways get the same nodes while their lookups agree | Yes, the same | Yes, the gateway computes it |
+| Amends | No ADR: one request type in the client protocol, the card of 2.8.7; ADR 0010 §2.3.2's request is extended to this network | ADR 0018 §3.3 (the behaviour set) and its one-key-per-connection rule (§3.1): a Kademlia query dials many peers from one swarm, so either every hop shares one key (they link) or the behaviour does not fit | 2.2 and 5.3, and the per-prefix limits of 2.6 |
+
+**Recommended (proposed, needs decision): 1.** It keeps the client swarm as ADR 0018 §3.3 fixes it, uses the same
+request as the private network (one client implementation, one thing to test), and reveals the derived key to one party
+that already knows the client's IP, where option 2 shows the key and the IP to every path node. Option 2's real gain is
+that no single gateway can place observers; it costs a new behaviour, one handshake per hop and, in a browser, a
+lookup that only works through WebRTC-direct contacts. It is the answer to a lying gateway only if the user later wants
+that, as an opt-in client setting (a separate card, not proposed here). Option 3 stays the fallback of ADR 0010
+§2.3.2 for both networks.
+
+*What the gateway does (proposed).* It runs the lookup for the derived key (result size a `crates/net` setting, 20 in
+the libp2p default). It walks down the result in order, reads the Identify list of each candidate it is connected to
+(it connects when it is not), and stops at 8 positives or when the 20 are used. It returns a node only if its list
+carries `/pigeon/signal/0` and its listen addresses hold a client endpoint; the **lazy "unknown stays" rule of 2.8.2
+step 2 therefore applies inside the gateway**, and the client sees only positives (it still drops a node that refuses
+the protocol at negotiation). Entries are in the product shape of ADR 0010 §2.3.1 (QUIC-v1, or WebRTC-direct with one
+`certhash`, `/p2p` in Ed25519 identity form, canonical bytes, no `/p2p-circuit`, no TCP), taken from the node's
+self-reported Identify addresses, which the gateway filters and never rewrites; it returns nothing else about the node.
+The answer is cached by derived key for a proposed 300 s (a validated setting with a range check), and a pushed Identify
+change (detail (b) below) drops the entry early. A browser needs entries it can dial: the request names the transport
+kinds wanted (the request card defines the field; the same need exists in 2.8.3).
+
+*What the gateway learns (proposed).* For each query: the derived key, the time and the client's IP and `PeerId`
+(which it already knows); not `signal_id` **as long as it is not itself a signal node of this client (next bullet)**.
+**The derived key is stable for a `signal_id` until that id rotates (2.3), so the gateway links every ask for it.**
+A recipient re-asks about every cache lifetime while it listens (300 s proposed), a caller asks when it calls, from
+whatever IP it has then. Over time a gateway that sees one key therefore learns the **online periods** of the
+recipient, the **frequency of calls** to that one pseudonymous target, and it links a caller across IP changes by the
+key. It can not tell a listener starting from a call by one query, but it can by the pattern, and it can not name the
+contacts. **The only mitigation is the rotation of `signal_id`** (2.3; its period is the call ADR's, O1): a rotated id
+is a new key and the history starts again. Asking a second gateway does not hide the key: it **spreads the key to more
+parties**, each of which sees a part of the pattern (hence one gateway by default, below). If one gateway serves both
+parties, it sees the same key from two IPs and links them as contacts (the call pattern, the same exposure as in 2.8.3).
+It does not see the later `Send` or `Listen`, which go to the signal nodes over other connections with a fresh key
+(ADR 0018).
+
+*The client never uses its gateway as a signal node (proposed).* ADR 0018 §3.1 item 2 allows one connection per node,
+shared by all protocols. A public gateway is a DHT server and can be among the closest nodes for the key, or can return
+itself (observe). If the client used it as a signal node, `Send` and `Listen` would run on the gateway connection, the
+gateway would read `signal_id`, tie it to the derived key and to the client's `PeerId` and mailbox traffic. So the
+gateway leaves itself out of its own answer, and the client refuses and drops any returned entry whose `/p2p` is the
+gateway's `PeerId`, and takes the next one (up to 8 are returned for 5 needed, so one fewer costs nothing). The same
+rule holds in a private network (2.8.3). The price is the recipient-extra case of 2.8.2: if the sender's gateway is
+among the recipient's first 3, the recipient listens on a node the sender never uses; the loss is bounded at 1/3 per poll
+and happens only when a gateway is among a key's closest 3 (rare in a network with many gateways); the covers listed
+in 2.8.2 apply. **Residual:** a
+gateway can still return other identities that it controls (observe, below); the rule closes the connection reuse, not
+collusion.
+
+*What the client checks, and what a liar can do.* The client applies the checks of 2.8.3 to the answer (shape, address
+class, at most 8 entries, Ed25519 `/p2p` identity, no two entries with one `PeerId`) and treats it as untrusted. In the
+public network the client and the gateway also **accept only globally routable addresses** in a returned entry
+(proposed; the list is under "What the gateway dials"): ADR 0010 §2.3.1 allows private ranges because a private
+network can be LAN-only, and a public node has no reason to list them, so the LAN-dial residual of 2.8.3 does not apply
+here. Deny and observe are as in 2.8.3 and the table. Two differences from
+the private case help: a second gateway is cheap (any public node is a candidate, spec §4.3.1), and an **empty or dead
+answer is not final**: the client asks one more gateway before 2.7 step 2. The two-gateway rule of 2.8.3 applies as
+written (union for the sender's fan-out, intersection for the recipient). Proposed default: one gateway; a second
+only after an empty or dead answer, or as a client setting, because each extra gateway also learns the key.
+
+*What the gateway dials (proposed).* The client chooses the key, so it can pick one near a victim's node id, and the
+candidate addresses come from the DHT and from Identify, which nodes with proof-of-work `PeerId`s control. The gateway
+would then dial where an attacker points it. So `crates/net` applies an address filter **before every dial of the
+gateway**, the lookup's and the candidates' alike. In the public network it dials only globally routable addresses:
+it refuses the class of ADR 0010 §2.3.1 (port 0, unspecified, loopback, multicast, IPv4 broadcast, link-local,
+IPv4-mapped IPv6) and, in addition, RFC 1918, ULA, CGNAT `100.64.0.0/10`, the documentation ranges (`192.0.2.0/24`,
+`198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`), 6to4 (`2002::/16`) and Teredo (`2001::/32`), and in general any
+range the IANA special-purpose registries do not mark globally reachable (a list of ranges in code, with a negative
+test per range and a planted-bad control). The same filter decides which Identify addresses may be returned. Dials are
+bounded **per target**: at most one attempt per candidate per resolve, and at most `resolve_dials_per_target_per_hour`
+attempts at one node and `resolve_dials_per_prefix_per_hour` at one prefix (IPv4 /24, IPv6 /48; to be set) over all
+resolves, so a chosen key can not turn the gateway into a flood at a victim.
+
+*What it costs the gateway, and why there is no enumeration concern (proposed).* In the public network serving nodes
+are public already (spec §9, ADR 0010 §2.2), so the answer exposes nothing new, and the admitted-account binding and the
+disclosure budget of ADR 0010 §2.3.2 (a), (b) are not needed. What remains is **amplification**: a client chooses the
+key freely, so each request can cost a fresh lookup and up to 20 connections and a cache does not help. Limits in the
+style of 2.6 (validated configuration; the node refuses to start with a zero or out-of-range value; values proposed,
+needs decision):
+
+| Setting | Proposed default | What it bounds |
+|---|---|---|
+| `resolve_keys_per_connection_per_day` | to be set | Distinct derived keys one connection may ask. **Fairness only:** a fresh connection and `PeerId` cost nothing (ADR 0018 §3.2), so it does not stop an attacker |
+| `resolve_keys_per_prefix_per_day` | to be set | Distinct derived keys from one source prefix (IPv4 /32, IPv6 /56). **The real bound.** Residual (ADR 0018 §3.2): an IPv6 attacker holds many /56 and an IPv4 one many addresses, so the bound is on the attacker's prefixes, not zero |
+| `max_concurrent_resolves` | to be set from a connection and socket estimate (a resolve holds up to 20 connections) | Resolves in flight on the node; at the limit the answer is an explicit "busy" (a client treats it as "try another gateway", never as "no nodes"). One resolve in flight per connection |
+| `resolve_dials_per_target_per_hour` | to be set | Dial attempts by resolves at one node (by `PeerId` and by address), over all resolves, so a chosen key can not flood a victim |
+| `resolve_dials_per_prefix_per_hour` | to be set | Dial attempts by resolves at one prefix (IPv4 /24, IPv6 /48) over all resolves and targets |
+| `resolve_cache_seconds` | 300 | How long an answer is kept by derived key; a pushed Identify change drops it early (detail (b)) |
+| `resolve_cache_entries` | to be set from a memory estimate (one entry is a 32-byte key and at most 8 entries of at most 128 bytes, about 1.1 KiB) | Answers kept. At the limit the least recently used entry is evicted **and counted**, with a rate-limited log line when the eviction rate passes a to-be-set threshold, so a flood of distinct keys shows up and never evicts silently |
+| `resolve_timeout_seconds` | to be set from the calls spike (S8 above) | A resolve that has not found 8 positives by then answers with what it has |
+
+A cached key costs nothing. **Within these caps the gateway is a free lookup proxy for an attacker:** the lookups it
+runs for him reach the DHT from the gateway's IP and not from his, so the path nodes can not attribute them; the caps
+bound how many, per prefix, and are the only protection against the use.
+
+*Which mechanism marks a node as serving.* Now read by the gateway, not by the client:
 
 | | A. Identify protocol list (recommended) | B. DHT provider record | C. Mandatory for all |
 |---|---|---|---|
-| How the client learns | Connects to the candidates of the lookup in order, as many as it needs (a few of the 20, not all), and reads each one's protocol list in Identify; claims are learned lazily, so an unconnected candidate stays "unknown" (2.8.2) | `GET_PROVIDERS` on a well-known key, e.g. SHA-256 multihash of `pigeon.signal-providers.v1` (proposed) | No discovery; every node of the candidate list is assumed to serve |
-| Extra cost | None: Identify runs on every connection; the list is bounded by the library at 4096 bytes per message (`libp2p-identify` 0.48.0 `protocol.rs`, `MAX_MESSAGE_SIZE_BYTES`) | One DHT lookup per refresh; every serving node republishes within the record validity (ADR 0010 uses 48 h); Amino drops non-public addresses (S8-4), irrelevant for our own DHT | None |
+| How the gateway learns | Reads each candidate's protocol list in Identify, in lookup order, lazily (above) | `GET_PROVIDERS` on a well-known key, e.g. SHA-256 multihash of `pigeon.signal-providers.v1` (proposed) | No discovery; every node of the candidate list is assumed to serve |
+| Extra cost | None for the node: Identify runs on every connection; the list is bounded by the library at 4096 bytes per message (`libp2p-identify` 0.48.0 `protocol.rs`, `MAX_MESSAGE_SIZE_BYTES`). The gateway's extra connections are bounded above | One DHT lookup per refresh; every serving node republishes within the record validity (ADR 0010 uses 48 h); Amino drops non-public addresses (S8-4), irrelevant for our own DHT | None |
 | Spam | A node can claim without serving: same as a liar (2.8.5) | Provider records are unsigned and unauthenticated (S8-3): anyone adds junk providers, so the list must be capped and probed (ADR 0010 §2.2, O4) | None |
 | Agreement on "closest" | Good: the ordered candidates are the DHT's own, the serving flag is a filter | **Bad:** a provider list is a flat sample, not ordered by the signal key, and different servers return different subsets, so two clients can not agree on "the 3 closest serving"; it needs the per-key lookup of A anyway | Same as the DHT's own |
 | Node that does not want it | Turns `signal_service` off: removed from the list by the filter, no harm | Does not publish | **Has no way out**: it is a dead node in someone's closest 3, unnoticed until the dial fails (it fails fast, 2.8.1) |
-| Intent leak | None beyond the lookup of 2.3 | The lookup of the well-known key says "this IP looks for signal nodes"; harmless if done on a timer at start-up and cached, a call-time marker if done on demand | None |
-
-*Caveat for a client:* the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1), so the lookup and the Identify reads of this section would run in the gateway, as the private network's resolve of 2.8.3 does; open as the follow-up in O6 (card PS-361).
+| Intent leak | None beyond the lookup of 2.3 | The lookup of the well-known key says "this gateway IP looks for signal nodes"; harmless on a timer at start-up and cached, a call-time marker if done on demand | None |
 
 *Recommended (proposed, needs decision): A, with the service on by default in the node's validated configuration
 and a version floor: from the node release that ships `/pigeon/signal/0`, a node that is a DHT server turns it on
@@ -306,11 +423,11 @@ way out) is replaced by the Identify filter. B is rejected: it can not give an o
 point of this section, and it adds a publish load and a spam list for the same information Identify already carries
 for free.
 
-Two details of A. (a) A client must not publish call-related protocols in its **own** Identify list: a client lists
-only what a client needs, so that a node cannot tell from Identify that this IP is about to make calls; the signal
-client side is outbound only. (b) A node's list changes when the owner flips `signal_service`; libp2p pushes the change
-(`ProtocolsChange` in `libp2p-identify` `handler.rs`), so a long-lived connection learns it, and a stale cached claim is
-at worst one more miss, which the cases of 2.8.2 cover.
+Two details of A. (a) A client runs no Identify (ADR 0018 §3.3), so it publishes no protocol list at all and a node
+can not tell from Identify that this IP is about to make calls; the signal client side is outbound only. (b) A node's
+list changes when the owner flips `signal_service`; libp2p pushes the change (`ProtocolsChange` in `libp2p-identify`
+`handler.rs`), so the gateway's long-lived connection learns it, and a stale cached claim is at worst one more miss,
+which the cases of 2.8.2 cover. All of this is read, not run; nothing in it is measured.
 
 **2.8.5 A node that claims the service and drops signals.** From outside it can not be told from an honest node (2.8.1).
 Check, for one liar among the 3 closest and a sender that sends to all of them (2.8.2): the **sender's** side is not
@@ -326,22 +443,26 @@ per poll is m/3. Options, to decide: (i) accept it and let 2.7 step 2 cover the 
 call); (ii) listen on 2 of the 3 nodes (`signal_listen_nodes` = 2, proposed default 1), which makes one liar harmless
 and doubles the poll cost of 2.6 (4 tokens per 25 s). All three nodes lying, or a node that denies a service it has,
 is the same as having no service: 2.7. An attacker can not place nodes next to a given `signal_id` ahead of time, because
-the key is derived from a hash of a fresh public key that only the contacts know (2.3) **as far as the client's gateway is honest**: in a private network the gateway of 2.8.3 chooses the nodes the client talks to and can return nodes it controls once it knows the derived key, so against a lying gateway this protection does not hold; the public network's PeerId
+the key is derived from a hash of a fresh public key that only the contacts know (2.3) **as far as the client's gateway is honest**: in either kind of network the gateway (2.8.3, 2.8.4) chooses the nodes the client talks to and can return nodes it controls once it knows the derived key, so against a lying gateway this protection does not hold; the public network's PeerId
 proof of work (spec §4.4) bounds mass Sybils, and in a private network the membership certificates do.
 
-**2.8.6 Privacy of asking.** Public, option A: no extra request reveals the intent to call. The lookup of 2.3 happens
-in any case and is the same for a mailbox or a record; Identify is exchanged on every connection. The only cost is the
-list of nodes the sender dials, and 2.3 already says the lookup path sees the derived key. Private: the client asks its
-gateway, which therefore learns the derived key of 2.3 (not `signal_id`) and already knows the client's IP; the record
-stays unreadable to non-members and only the returned `client_addresses` leave the gateway (2.8.3). Option B would add a
-well-known-key lookup (table above). In both networks the **claims themselves are not secret**: any public node tells
-the world it serves, and any member tells the other members, which is fine since nodes are public by definition in the
-public network (spec §9, ADR 0010 §2.2) and members see each other in a private one.
+**2.8.6 Privacy of asking.** In both networks the client asks its gateway, which therefore learns the derived key of 2.3
+(not `signal_id`) and already knows the client's IP. Private: the record stays unreadable to non-members and only the
+returned `client_addresses` leave the gateway (2.8.3). Public, option A: the lookup of 2.3 runs in the gateway, so the
+nodes on its path see the derived key and the **gateway's** IP, not the client's; Identify is exchanged on the gateway's
+connections, and the client's connections to the returned nodes carry no Identify (ADR 0018 §3.3). The new fact is the
+request itself (what the gateway learns, 2.8.4): because the derived key is stable until `signal_id` rotates, the
+gateway sees the recipient's online periods, the call frequency to one pseudonymous target and links a caller across IP
+changes, and rotation is the only mitigation; a second gateway spreads the key to more parties. The client also never
+takes its gateway as a signal node, so the gateway does not learn `signal_id` (2.8.4). Option B would add a well-known-key lookup (table in 2.8.4). In both
+networks the **claims themselves are not secret**: any public node tells the world it serves, and any member tells the
+other members, which is fine since nodes are public by definition in the public network (spec §9, ADR 0010 §2.2) and
+members see each other in a private one.
 
 **2.8.7 What this needs outside this file (proposed, not done here).** (1) ADR 0010 §2.3.1 defines `capabilities` and `client_addresses` (O7) and §2.3.2 the gateway request (O6); a spec §4.8 sentence
 for the gateway row is proposed there, and the request itself is a card of the client protocol. (2) Spec §4.8 or the node configuration reference: `signal_slack`,
 `signal_listen_nodes`, the lookup result size, all in the validated configuration with a range check like the other
-limits (2.6). (3) The release that ships the protocol sets the default-on and version floor of 2.8.4. (4) The calls
+limits (2.6). (3) The release that ships the protocol sets the default-on and version floor of 2.8.4. (3a) The client-protocol request of 2.8.3 is one request for both networks and carries the wanted transport kinds; ADR 0010 §2.3.2's "Same question in the public network" bullet still says the public case is out of that card, and should point to 2.8.4; the gateway settings of 2.8.4 (cache time, resolve caps) go in the same configuration reference as `signal_slack`. (4) The calls
 spike (O2) measures the real serving fraction and the miss rate with liars on a local network of containers; no figure
 in this section is measured.
 
@@ -362,9 +483,13 @@ Costs, to record:
   signal from this IP to this `signal_id` at this time", and the number and spacing of signals shows roughly how long
   a call lasted. Nothing in v1 hides this.
 - The `signal_nodes` (3 by default; 3 plus `signal_slack`, so 5, for the sender of 2.8.2) all see a ring, even though only one of them may hold the poll. In the public
-  network the nodes on the lookup path of 2.3 see the derived key.
-- In a private network the client's gateway sees the derived key of every signal-node query, and the client learns the
-  client endpoints of a few members (2.8.3; needs user decision).
+  network the nodes on the gateway's lookup path of 2.3 see the derived key and the gateway's IP.
+- The client's gateway sees the derived key of every signal-node query, in both kinds of network (2.8.3, 2.8.4). The
+  key is stable until `signal_id` rotates, so over time the gateway learns the recipient's online periods and the call
+  frequency to one pseudonymous target, and links a caller across IP changes; rotation (2.3) is the only mitigation,
+  and a second gateway spreads the key to more parties. In a
+  private network the client also learns the client endpoints of a few members (needs user decision); in the public
+  network the endpoints are public already.
 - Timing: a listener's connection shows the poll ending when a signal arrives, and the sender's and the listener's
   connections can be matched by time by anyone who sees both (2.1).
 - IP-level linking of the listener's signal poll to its other traffic on the same node (2.5). How strong this link is
@@ -390,8 +515,8 @@ Costs, to record:
 | O3 | The listen key construction (hash of a fresh public key as the id, `XEdDSA` proof under `pigeon.signal-listen.v1`, no registration) is a custom construction; the security lead reviews it and the registry entry | security-lead |
 | O4 | The client's own `PeerId` towards nodes must not be derived from the `AccountId` or be stable across accounts, or "no `AccountId` outside the payload" fails at the transport; the spec does not say what the client's `PeerId` is | technical-director |
 | O5 | All numbers and names marked proposed above; the freshness window, resend interval and ring timeout are the call ADR's, from the calls spike | technical-director, security-lead |
-| O6 | Service discovery: how a client knows which nodes offer the signal service. **Proposed answer in 2.8** (capabilities in the private record, read for the client by its member gateway (2.8.3, ADR 0010 §2.3.2; the exposure of members' client endpoints needs user decision); Identify list in the public network; a filter with `signal_slack`). **Follow-up:** the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1), so the public-network lookup and Identify reads of 2.8.4 would also have to run in the gateway; not decided here | technical-director, with ADR 0010's owner; the user |
-| O7 | A client reaches only nodes with a client-facing listener (ADR 0003 §3.1). **Proposed answer: the separate field `client_addresses`, ADR 0010 §2.3.1** (values proposed, decided in PS-188) | technical-director, with ADR 0010's owner |
+| O6 | Service discovery: how a client knows which nodes offer the signal service. **Proposed answer in 2.8**: in both kinds of network the client's gateway resolves, because the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1). Private: capabilities in the rendezvous record, read by the member gateway (2.8.3, ADR 0010 §2.3.2; the exposure of members' client endpoints needs user decision). Public: the gateway runs the lookup and the Identify filter and returns up to 8 client endpoints (2.8.4; a client-side Kademlia query was compared and is not recommended); in both, a filter with `signal_slack`. What the gateway learns: the derived key per query, not `signal_id`; a lying gateway can deny or place observers. The values (cache time, resolve caps, default-on) are proposed. **Remaining:** the user decision on the private exposure, and the client-protocol request card | technical-director, with ADR 0010's owner; the user |
+| O7 | A client reaches only nodes with a client-facing listener (ADR 0003 §3.1). **Proposed answer: the separate field `client_addresses`, ADR 0010 §2.3.1** (values proposed, to be fixed with the envelope caps of ADR 0010 §2.3.1) | technical-director, with ADR 0010's owner |
 
 If accepted, the implementation is a separate card after the call ADR: `pigeon-proto` message types and limits,
 `pigeon-node` handler and configuration, with the usual negative controls (a stranger's `Listen` is refused, a
@@ -435,3 +560,5 @@ If accepted, the implementation is a separate card after the call ADR: `pigeon-p
 | 2026-10-24 | PS-345 (rework) | 2.8.2: a node is dropped only on an explicit "absent", never on a dial failure; table of the sender-extra, recipient-extra and both cases with the 1/3-per-poll bound for the case slack can not cover; 2.8.4: claims are learned lazily from a few candidates; 2.8.5: the resend must follow the recipient's next poll start |
 | 2026-10-24 | PS-359 | 2.8.3 corrected: a client never holds the `pnet` key and cannot read the sealed record; the member gateway returns the nearest serving nodes' `client_addresses` (proposed, ADR 0010 §2.3.2; the exposure needs user decision), with the alternative of forwarding through the gateway; 2.3, 2.8.2 step 1, 2.8.6, 2.8.7 and section 3 follow; 2.8.2 binomial for fewer than 5 serving nodes corrected to 4.1e-1 (0.4148); O6 and O7 updated, public-network follow-up added |
 | 2026-10-24 | PS-359 (rework) | 2.8.3: a lying gateway can observe as well as deny (new power, not only denial); client-side checks and the LAN residual; the two-gateway union defined; 2.8.5 holds for a lying gateway only as far as the gateway is honest; 2.8.2 step 2 and 2.8.4 point to the gateway and to the O6 follow-up (PS-361) |
+| 2026-10-24 | PS-361 | 2.8.4 corrected: the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1), so the gateway resolves signal nodes in the public network too (same request as 2.8.3), with a table against a client-side Kademlia query (not recommended) and the forwarding fallback; what the gateway learns, what a lying gateway can do, amplification bounds instead of the enumeration budget, private ranges refused in the public network; the A/B/C table now describes what the gateway reads; 2.3, 2.8.2, 2.8.5, 2.8.6, 2.8.7, section 3 and O6 follow; values proposed |
+| 2026-10-24 | PS-361 (rework) | 2.8.4: the derived key is stable per `signal_id`, so the gateway links asks over time (rotation is the only mitigation; a second gateway spreads the key); the client never uses its gateway as a signal node (also 2.8.3); address filter before every gateway dial (globally routable only, CGNAT, documentation, 6to4, Teredo added) with per-target bounds; amplification limits table (values to be set), per-connection counters are fairness only, cache cap with counted eviction, the gateway as a lookup proxy; S8 latency under Cost; 2.8.6 and section 3 follow |

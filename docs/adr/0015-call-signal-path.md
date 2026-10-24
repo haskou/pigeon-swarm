@@ -97,11 +97,11 @@ connection) can see that a signal arrived; whoever also sees the sender's connec
   to **all** of them in parallel. So the redundancy is paid by the caller, only during a call. Two views of the node
   set can differ during churn; then a signal is missed and 2.7 applies.
   - *Private network:* the member list is exact (spec §4.4) and the closest nodes are computed locally; there is no
-    lookup. Which members offer the service is in their rendezvous record or a governed capability (O6).
+    lookup. Which members offer the service is in their rendezvous record (2.8.3).
   - *Public network:* the closest nodes come from a Kademlia lookup of the key, and **the nodes on the lookup path see
     the derived key** and the IP that asks. They cannot invert it to `signal_id`, but a stable key lets them tell that
     the sender's and the recipient's lookups are about the same id. No field of the public rendezvous
-    record names the service yet (O6).
+    record names the service; a node's Identify protocol list does (2.8.4).
 - No `AccountId`, no `device_id`, no mailbox id and no sender field appear in any request. The sender is not named
   anywhere outside the encrypted payload; the node sees only the connection (2.5).
 
@@ -185,6 +185,137 @@ acknowledgement:
 Only the ring needs this fallback. A hang-up or a candidate that does not arrive is covered by the call's own timeouts
 (the call ADR).
 
+### 2.8 Finding signal nodes (answers O6; all proposed, needs decision)
+
+This is a section of this ADR and not a new ADR: the question is the address half of 2.3 ("closest among the nodes that
+offer the service"), it changes nothing in the other ADRs except one field proposed for ADR 0010 (2.8.3), and the
+reviewers are the same.
+
+**2.8.1 "Offers the service".** A node offers the signal service when it registers `/pigeon/signal/0` as an inbound
+protocol, which it does only if `signal_service` is on (2.6). A node with it off does not register the protocol, so a
+stream to it fails at protocol negotiation at once (no timeout), and its Identify list omits it (read in
+`libp2p-request-response` 0.30.0 `handler.rs`, where `listen_protocol` offers only the inbound protocols, and in
+`libp2p-identify` 0.48.0 `handler.rs`, where the advertised list is the swarm's supported protocols; read, not run).
+A claim is a hint. The only proof is that `Send` is answered, and `Accepted` is the same whether anybody listens (2.1),
+so **a claim can never be checked from outside**. The design therefore does not rely on claims being true (2.8.5).
+
+**2.8.2 The rule, the same in both kinds of network.**
+
+1. Take the candidate list: the nodes ordered by distance to `SHA-256("pigeon.signal-key.v1" || signal_id)` (2.3) that
+   the client knows: in a private network every member it has a record for; in the public network the result of the
+   Kademlia lookup (its size is a `crates/net` setting, 20 in the libp2p default, not re-checked here).
+2. Drop a node **only on an explicit "service absent"**: its record or its Identify list does not carry the protocol,
+   or protocol negotiation with it says the protocol is not supported. **A dial failure or a timeout drops nothing**:
+   it is local to this client (its NAT, its route), so the other side can not know it, and a node dropped for it would
+   be exactly the node the other side still uses. A node whose claim is not known yet stays in the list. The client
+   learns claims lazily, one connection at a time, walking down the list until it has enough nodes (the lookup returns
+   up to 20, the client connects to a few); a node found absent when connecting is skipped and the walk goes on.
+3. The **recipient** takes the first `signal_nodes` (3) of what is left and listens on one of them, drawn at random at
+   every poll (the poll cost of 2.6 is unchanged). The **sender** sends to the first `signal_nodes + signal_slack`
+   (proposed `signal_slack` = 2, so 5), in parallel.
+4. If the list holds fewer nodes than that, use all of them; if it holds none, there is no live path and 2.7 step 2
+   (the stored missed-call message) applies at once, without waiting for an acknowledgement.
+
+*The two lists differ, and the direction matters.* They differ by churn (a node joined or left), by a node that
+switched `signal_service`, by a lookup that returned a slightly different set, and by what each client has learned
+so far. A ring is delivered when the node the recipient listens on is in the set the sender sends to:
+
+| Case | Example | Effect | What covers it |
+|---|---|---|---|
+| Sender-extra: the sender keeps a node the recipient dropped | The recipient already learned the node is absent; the sender has not | The sender sends to a node nobody listens on; no loss | `signal_slack`: the sender's first `3 + signal_slack` still contain the recipient's 3 while the lists differ by at most `signal_slack` such nodes in that range |
+| Recipient-extra, node explicitly absent | The recipient has not yet learned that the node is absent; the sender has | The recipient's first `Listen` there fails at negotiation at once; it learns, draws again in the same round | Nothing is lost; one extra round trip. (Not a case if the recipient never tried that node) |
+| Recipient-extra, node the sender can not use | The node is unreachable from the sender only (its route or NAT), or it switched the service on after the sender last read its list | The recipient listens there with probability 1/3 per poll per such node and the sender never sends to it: **the ring is missed for that poll, at any `signal_slack`** | The recipient's draw at every poll (the next poll is 2/3 elsewhere); a resend that comes after the next poll has started (2.8.5); the stored missed-call message of 2.7 |
+| Both | Some of each | The loss per poll is the number of recipient-extra nodes among the recipient's first 3, divided by 3 | The same three |
+
+So the slack covers one direction only; the other one is bounded (1/3 per poll per node) and handled by the recipient
+and by 2.7, not by the sender. The price of the slack: **5 nodes see a ring instead of 3** (the cost list of section 3
+grows accordingly). `signal_slack` = 0 gives up the cover for the sender-extra case; it fits only a private network
+where the governance policy requires every member to serve and the member list is fresh (2.8.3). It never helps the
+recipient-extra case. All of this is a decision, not a measurement.
+
+*Enough serving nodes in the public candidate list.* If a fraction `f` of the 20 candidates serve, the chance that
+fewer than 3 serve is 9.1e-2 at f = 0.25, 2.0e-4 at 0.5 and 1.6e-9 at 0.75; fewer than 5 (what the sender wants):
+4.2e-1, 5.9e-3 and 3.9e-7 (binomial, computed with independent nodes, not measured; the real fraction is unknown
+until nodes ship). So the public option below needs the service to be on in **most** nodes.
+
+**2.8.3 Private network: capabilities in the rendezvous record (ADR 0010 §2.3).**
+
+- The signed envelope `{peer_id, addresses, capabilities, issued_at, ttl}` already has a `capabilities` field, but
+  ADR 0010 does not say what is in it. **Proposed, needs decision (for ADR 0010's owner, not edited here):**
+  `capabilities` is a list of **libp2p protocol id strings the node serves**, at most 16 entries of at most 64 bytes
+  each, sorted and without duplicates, checked in the inner-envelope checks of blocker R4 before any use. A node with
+  the service on lists `"/pigeon/signal/0"`. Using the protocol id and not a second token means one registry (ADR 0001
+  §2.3 [A4] style) and the same string in the record and in Identify.
+- The envelope is signed by the node's key and sealed with the network key, so a non-member can neither read nor forge
+  it. A member cannot forge another member's capabilities; an insider can overwrite a slot (ADR 0010 O3), which can
+  hide or inject a claim for a whole record but is the same failure as a liar (2.8.5).
+- A client reads the K slots it already reads to find members (ADR 0010 §2.3), so **discovery costs no extra
+  lookup**. The record is only a hint to pick whom to dial; once connected, Identify (private networks run it after
+  the gate, ADR 0003 F8) confirms or corrects it, and a correction wins.
+- *Reachability.* A client is not a member and never holds the `pnet` key (ADR 0003 §3.1); it reaches only nodes with
+  a client-facing listener (QUIC or WebRTC-direct). A signal node is useful to a client only if its record also lists
+  such an address, and the record does not say which address is client-facing. **Open point O7.**
+- *Optional policy:* a private network's governance policy (spec §4.6) could require every member to serve the
+  signal (then the capability is a promise of the policy, and `signal_slack` can be 0 in practice). That edits the
+  governance policy; proposed as an option only.
+
+**2.8.4 Public network: three options.**
+
+| | A. Identify protocol list (recommended) | B. DHT provider record | C. Mandatory for all |
+|---|---|---|---|
+| How the client learns | Connects to the candidates of the lookup in order, as many as it needs (a few of the 20, not all), and reads each one's protocol list in Identify; claims are learned lazily, so an unconnected candidate stays "unknown" (2.8.2) | `GET_PROVIDERS` on a well-known key, e.g. SHA-256 multihash of `pigeon.signal-providers.v1` (proposed) | No discovery; every node of the candidate list is assumed to serve |
+| Extra cost | None: Identify runs on every connection; the list is bounded by the library at 4096 bytes per message (`libp2p-identify` 0.48.0 `protocol.rs`, `MAX_MESSAGE_SIZE_BYTES`) | One DHT lookup per refresh; every serving node republishes within the record validity (ADR 0010 uses 48 h); Amino drops non-public addresses (S8-4), irrelevant for our own DHT | None |
+| Spam | A node can claim without serving: same as a liar (2.8.5) | Provider records are unsigned and unauthenticated (S8-3): anyone adds junk providers, so the list must be capped and probed (ADR 0010 §2.2, O4) | None |
+| Agreement on "closest" | Good: the ordered candidates are the DHT's own, the serving flag is a filter | **Bad:** a provider list is a flat sample, not ordered by the signal key, and different servers return different subsets, so two clients can not agree on "the 3 closest serving"; it needs the per-key lookup of A anyway | Same as the DHT's own |
+| Node that does not want it | Turns `signal_service` off: removed from the list by the filter, no harm | Does not publish | **Has no way out**: it is a dead node in someone's closest 3, unnoticed until the dial fails (it fails fast, 2.8.1) |
+| Intent leak | None beyond the lookup of 2.3 | The lookup of the well-known key says "this IP looks for signal nodes"; harmless if done on a timer at start-up and cached, a call-time marker if done on demand | None |
+
+*Recommended (proposed, needs decision): A, with the service on by default in the node's validated configuration
+and a version floor: from the node release that ships `/pigeon/signal/0`, a node that is a DHT server turns it on
+unless its owner sets `signal_service` off.* C's good part (a high `f`) comes from the default, and its bad part (no
+way out) is replaced by the Identify filter. B is rejected: it can not give an ordered, shared serving set, which is the
+point of this section, and it adds a publish load and a spam list for the same information Identify already carries
+for free.
+
+Two details of A. (a) A client must not publish call-related protocols in its **own** Identify list: a client lists
+only what a client needs, so that a node cannot tell from Identify that this IP is about to make calls; the signal
+client side is outbound only. (b) A node's list changes when the owner flips `signal_service`; libp2p pushes the change
+(`ProtocolsChange` in `libp2p-identify` `handler.rs`), so a long-lived connection learns it, and a stale cached claim is
+at worst one more miss, which the cases of 2.8.2 cover.
+
+**2.8.5 A node that claims the service and drops signals.** From outside it can not be told from an honest node (2.8.1).
+Check, for one liar among the 3 closest and a sender that sends to all of them (2.8.2): the **sender's** side is not
+hurt, because the ring reaches the honest two. The **recipient's** side is: it listens on one node chosen at random, so
+with probability 1/3 per poll it listens on the liar (it may accept the `Listen` and hold it, or answer empty), and the
+ring is lost for that poll. So "one liar degrades but does not block" holds **only with two conditions**: the recipient
+draws a new node at every poll (so the next poll has 2/3 to be honest), and a resend comes **after the recipient's next
+poll has started** (a resend inside the same poll meets the same listener). The sender can not see when a poll starts,
+so its resend interval must be at least one poll (25 s default, 2.6) plus the renewal time of the two requests, and the
+ring must stay valid long enough to allow a second chance; both numbers are the call ADR's, and a ring timeout shorter
+than that gives one chance only. With m liars among the 3, the loss
+per poll is m/3. Options, to decide: (i) accept it and let 2.7 step 2 cover the miss (a missed-call message, not a lost
+call); (ii) listen on 2 of the 3 nodes (`signal_listen_nodes` = 2, proposed default 1), which makes one liar harmless
+and doubles the poll cost of 2.6 (4 tokens per 25 s). All three nodes lying, or a node that denies a service it has,
+is the same as having no service: 2.7. An attacker can not place nodes next to a given `signal_id` ahead of time, because
+the key is derived from a hash of a fresh public key that only the contacts know (2.3); the public network's PeerId
+proof of work (spec §4.4) bounds mass Sybils, and in a private network the membership certificates do.
+
+**2.8.6 Privacy of asking.** Public, option A: no extra request reveals the intent to call. The lookup of 2.3 happens
+in any case and is the same for a mailbox or a record; Identify is exchanged on every connection. The only cost is the
+list of nodes the sender dials, and 2.3 already says the lookup path sees the derived key. Private: reading the
+slots is what a member does to join; the capability rides in it, so asking reveals nothing, and the record is
+unreadable to non-members. Option B would add a
+well-known-key lookup (table above). In both networks the **claims themselves are not secret**: any public node tells
+the world it serves, and any member tells the other members, which is fine since nodes are public by definition in the
+public network (spec §9, ADR 0010 §2.2) and members see each other in a private one.
+
+**2.8.7 What this needs outside this file (proposed, not done here).** (1) ADR 0010 §2.3: define `capabilities` as in
+2.8.3 and say which address is client-facing (O7). (2) Spec §4.8 or the node configuration reference: `signal_slack`,
+`signal_listen_nodes`, the lookup result size, all in the validated configuration with a range check like the other
+limits (2.6). (3) The release that ships the protocol sets the default-on and version floor of 2.8.4. (4) The calls
+spike (O2) measures the real serving fraction and the miss rate with liars on a local network of containers; no figure
+in this section is measured.
+
 ## 3. What the threat model gains and loses
 
 Gains, against the obvious alternative of sending every signal through the mailbox:
@@ -201,7 +332,7 @@ Costs, to record:
 - **The protocol id tells a node that this is a call attempt**, which a mailbox `Put` does not. A node sees "a call
   signal from this IP to this `signal_id` at this time", and the number and spacing of signals shows roughly how long
   a call lasted. Nothing in v1 hides this.
-- The `signal_nodes` (3 by default) all see a ring, even though only one of them may hold the poll. In the public
+- The `signal_nodes` (3 by default; 3 plus `signal_slack`, so 5, for the sender of 2.8.2) all see a ring, even though only one of them may hold the poll. In the public
   network the nodes on the lookup path of 2.3 see the derived key.
 - Timing: a listener's connection shows the poll ending when a signal arrives, and the sender's and the listener's
   connections can be matched by time by anyone who sees both (2.1).
@@ -228,7 +359,8 @@ Costs, to record:
 | O3 | The listen key construction (hash of a fresh public key as the id, `XEdDSA` proof under `pigeon.signal-listen.v1`, no registration) is a custom construction; the security lead reviews it and the registry entry | security-lead |
 | O4 | The client's own `PeerId` towards nodes must not be derived from the `AccountId` or be stable across accounts, or "no `AccountId` outside the payload" fails at the transport; the spec does not say what the client's `PeerId` is | technical-director |
 | O5 | All numbers and names marked proposed above; the freshness window, resend interval and ring timeout are the call ADR's, from the calls spike | technical-director, security-lead |
-| O6 | Service discovery: how a client knows which nodes offer the signal service. A private network can carry it in the rendezvous record's capabilities (ADR 0010 §2.3); the public network has no field for it and the Kademlia routing table does not say. Until decided, the public network cannot compute the `signal_nodes` | network-engineer, with ADR 0010's owner |
+| O6 | Service discovery: how a client knows which nodes offer the signal service. **Proposed answer in 2.8** (capabilities in the private record, Identify list in the public network, a filter with `signal_slack`); needs decision, and a field definition in ADR 0010 | technical-director, with ADR 0010's owner |
+| O7 | A client reaches only nodes with a client-facing listener (ADR 0003 §3.1), and the rendezvous record does not say which address that is; a signal node must be reachable by a client (2.8.3) | technical-director, with ADR 0010's owner |
 
 If accepted, the implementation is a separate card after the call ADR: `pigeon-proto` message types and limits,
 `pigeon-node` handler and configuration, with the usual negative controls (a stranger's `Listen` is refused, a
@@ -252,7 +384,7 @@ If accepted, the implementation is a separate card after the call ADR: `pigeon-p
 ## 6. Sources
 
 - Spec §1 (2026-10-24 rows), §3.1, §3.2, §4.3, §4.4, §4.5, §4.8, §8 (seam 4).
-- ADR 0001 §2.3 [A4], §2.9; ADR 0009 §2.1, §2.2; ADR 0010 §2.3; ADR 0011 §2.6; ADR 0014 §2.1, §2.3, §2.7, §2.11.
+- ADR 0001 §2.3 [A4], §2.9; ADR 0009 §2.1, §2.2; ADR 0003 §3.1, F8; ADR 0010 §2.2, §2.3; ADR 0011 §2.6; ADR 0014 §2.1, §2.3, §2.7, §2.11.
 - `crates/proto/proto/mailbox.proto`, `crates/proto/src/limits.rs`, `crates/proto/src/mailbox.rs` (`PROTOCOL_NAME`).
 
 ## 7. Compliance with the card
@@ -268,3 +400,5 @@ If accepted, the implementation is a separate card after the call ADR: `pigeon-p
 |---|---|---|
 | 2026-10-24 | PS-315 | ADR written; status Proposed |
 | 2026-10-24 | PS-315 (rework) | `signal_id` is now the hash of a fresh listen key, not the mailbox id (2.3, 5.2); one placement, no registration; discovery gap O6; fallback, timing and poll-cost wording corrected; card ids removed from prose |
+| 2026-10-24 | PS-345 | New 2.8 "Finding signal nodes" (private: `capabilities` in the rendezvous record; public: Identify protocol list, provider record and mandatory service compared; selection rule with slack; liars; privacy); O6 now points to it; O7 added; proposed, needs decision |
+| 2026-10-24 | PS-345 (rework) | 2.8.2: a node is dropped only on an explicit "absent", never on a dial failure; table of the sender-extra, recipient-extra and both cases with the 1/3-per-poll bound for the case slack can not cover; 2.8.4: claims are learned lazily from a few candidates; 2.8.5: the resend must follow the recipient's next poll start |

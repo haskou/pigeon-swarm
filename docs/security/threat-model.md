@@ -22,13 +22,16 @@ in [`docs/adr/`](../adr/).
 These are the 14 rows of [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn), in its order. The last row (squatter) is shortened here; the others keep the spec's content.
 
 - **Gateway node.** Can learn or do: Your IP, which mailboxes you request, when, padded sizes. For a mailbox whose
-  registration it holds: the device and the account behind it, because the mailbox key is the device authentication key
-  listed in the public `DeviceList` ([spec §3.2](../architecture/v1-design.md#32-devices), §4.5), and so
-  that device's reads across connections and IP changes. For every blob: the sender's account and device id, from the
-  envelope header in clear. Cannot: Content, keys, password.
-- **Swarm node.** Can learn or do: That a mailbox exists and its padded volume; for every stored blob, the sender's
-  account and device id (envelope header); the recipient device and account once it holds the mailbox key
-  (registrations are local to the node today). Cannot: Content.
+  registration it holds: its mailbox key and write key, which are random and appear in no record, so not the device
+  or the account behind it ([ADR 0021 §2.1](../adr/0021-mailbox-write-permission.md#21-keys-and-identifiers)). It
+  can still tie a mailbox to your account by the IP and timing of your account-named requests from the same address
+  (the IP is not hidden in v1); the client never sends its own-mailbox requests and account-named requests on one
+  connection ([ADR 0021 §2.13](../adr/0021-mailbox-write-permission.md#213-connections-the-two-connection-rule-amends-adr-0018-31-item-2)).
+  For every blob: the sender's account and device id, from the envelope header in clear. Cannot: Content, keys,
+  password; the device or account behind a mailbox from any key or record.
+- **Swarm node.** Can learn or do: That a mailbox exists and its padded volume; its two random public keys; for every
+  stored blob, the sender's account and device id (envelope header). It verifies reads and writes with the mailbox's
+  keys. Cannot: Content; the recipient device or account from any key or record.
 - **Node serving or forwarding a record or bundle fetch.** Can learn or do: The raw `account_id` (and device id) asked
   for, the time and the requester's IP, so who looks up whom; a bundle fetch also says that this address is about to
   open a session with that device. For a publisher, its IP and when it published. Cannot: Who the requester is as an
@@ -76,8 +79,14 @@ These are the 14 rows of [spec §4.8](../architecture/v1-design.md#48-what-each-
 The sender's signed records travel inside the encrypted first message, not in a fetch (user decision 2026-10-24).
 Nothing a mailbox node or an observer learns changes, and the receive-time record fetch disappears. The per-actor
 before and after view is in [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn)
-(second table) and [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md). Whether v1 keeps the mailbox key equal to
-the device authentication key is an open question for the user (ADR 0011 §2.6, Q4).
+(second table) and [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md).
+
+The mailbox key is not the device authentication key (user decision 2026-10-24): each mailbox has its own random key,
+in no record, and its own write key. Only holders of the write key, which the owner gives inside an end-to-end
+encrypted session to the correspondents it accepts, can store a blob in the mailbox; a stranger's first message goes
+to the device's intro queue, one blob per single-use ticket that the node issues under a rate limit. The per-actor
+before and after view, the stable-key linkage and the residuals are in
+[ADR 0021](../adr/0021-mailbox-write-permission.md) (Proposed; a custom construction that the security lead reviews).
 
 Not protected in v1: hiding who sends to whom, hiding the IP from the gateway, and resistance to a global observer
 ([spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn), closing paragraph). Anyone who shares two
@@ -239,15 +248,20 @@ history writes against a revoked device. No history object is sent to a node bef
   ([spec §3.1, merging](../architecture/v1-design.md#31-identity); [ADR 0011 §2.6, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
   If the device was unlocked when it was lost, or its password is known, this protection does not apply, because the
   device holds the seed.
-- **Mailbox access on honest nodes.** A device authentication key registers and reads mailboxes by signing a challenge
-  ([spec §3.2](../architecture/v1-design.md#32-devices);
-  [spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)). The goal is that a revoked device can no longer
-  read them, but **the spec does not yet define this**: no section says that a node refuses a revoked key, or how. The
-  flow that revokes a device says only that contacts stop accepting it (F07). Whatever is defined later can hold only on
-  a node that is honest, and only from the moment that node holds a list that revokes the key (the window below). **Open
-  point:** the spec does not say how a node ends the registration of a revoked key. A mailbox id is not tied to the
-  identity ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)), so a node cannot look up a mailbox's
-  owner in the `DeviceList` by itself. Until a section says how, this page states the goal and no guarantee.
+- **Mailbox access on honest nodes.** A mailbox is registered and read with its own random mailbox key, which only the
+  device that made it holds, never with the device authentication key
+  ([ADR 0021 §2.1](../adr/0021-mailbox-write-permission.md#21-keys-and-identifiers);
+  [spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)). A node therefore does not know which device a
+  mailbox belongs to and does **not** refuse a revoked device's reads of its own mailboxes. This page claims no such
+  protection, and none is lost: a locked device cannot sign a read (the key is inside SQLCipher), and an unlocked one
+  holds the seed (above). What revocation does: contacts stop encrypting to the revoked device (F07), so its mailbox
+  holds only what contacts sent before they learned the revocation, which was encrypted to that device anyway; the
+  revoked device receives no new write key from anyone, its own devices included (received write keys are
+  account-wide and travel only to active devices, at linking and, from Phase 2, by own-device sync), but a write key it
+  already holds is **not** replaced on revocation alone (a locked device cannot use it; an unlocked one holds the seed), only at the granting device's next
+  replacement, for example when the user blocks a contact or resets the mailbox; and the node purges the revoked key's
+  intro queue and refuses its intro reads from the moment it holds a list that revokes the key (the window below)
+  ([ADR 0021 §2.6](../adr/0021-mailbox-write-permission.md#26-revocation-of-the-permission)).
 
 **The remedy is a new account.** When the seed may be in the wrong hands, the only thing that stops the holder is a
 new identity ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery), "rotating the identity amounts to creating a new account"). The planned
@@ -351,6 +365,30 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
 - *Closes it:* a validated per-connection cap on inbound request streams, set below the library default, and the spec
   text that says requests are decoded before the rate check. Planned; this page is updated when the fix lands. The debug
   line that logs each dropped request can also be flooded, so it is to be aggregated.
+
+**Intro queue flood.**
+
+- *Attacker:* anyone who knows an account can ask for intro tickets and write first messages to its devices. An
+  attacker with many source prefixes can use up a device's per-target intro limit (for up to an hour), fill its intro
+  queue (until the device reads it), or fill the node's intro storage budget, for example through queues of devices of
+  its own that never read, so that real strangers, and contacts that lost their write key and fall back to this path,
+  cannot reach any device through that node. That fill lasts at most 30 days per blob, the intro expiry, and needs at
+  least 60 source prefixes (each holds at most 1/64 of the budget over all queues; the linking reserve is excluded and takes 4); a node restart clears the in-memory prefix accounting once;
+  keeping it full needs steady writing within the limits below. The node
+  cannot refuse a blocked sender on this path without learning who the sender is, which sealed sender will hide
+  ([ADR 0021 §2.7](../adr/0021-mailbox-write-permission.md#27-a-strangers-first-message-the-intro-queue), section 4).
+- *Bound today:* one blob per single-use ticket, and only `ReserveIntro` makes tickets; tickets only within 10 per hour
+  with a burst of 5 per requester prefix and per target device, 200 per hour per target device (user decision
+  2026-10-24), and 100 per hour with a burst of 20 per requester prefix over all targets (user decision 2026-10-24); a
+  queue cap of `max_blobs_per_mailbox` blobs and 1/64 of the intro budget in bytes; a share of 1/64 of the budget per source prefix over all queues, released only on confirm or expiry (never on read) and kept in node memory only, never the prefix on disk (user decision 2026-10-24); a storage budget for intro blobs
+  that is separate from the mailbox quota, one sixteenth of the network quota by default, a validated node setting
+  (user decision 2026-10-24); unread intro blobs expire after 30 days (user decision 2026-10-24; contact mailboxes keep
+  no time-based expiry); and a linking reserve inside the budget (1/16 by default, user decision 2026-10-24) that strangers' queues cannot consume, so the flood
+  does not block linking a device; at most 2 live temporary linking bundles per source prefix per node. Contacts that hold a valid write key are not
+  affected in storage: their writes draw on the mailbox quota, which intro writes never touch. They still share the
+  node-wide connection limits with everyone (the handshake pool and the connection totals above).
+- *Closes it:* nothing closes the class while prefixes are cheap (see IPv6 grouping above); the user's client drops
+  what it does not want.
 
 **QUIC Initial flood.**
 
@@ -523,4 +561,7 @@ safety number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devi
 The spec lists the constructions that are ours although built from standard primitives: identity derivation from the
 seed, the password and factor combination, the governance log, the MLS and libsignal credential binding, `DeviceList`
 merging, the membership gate, the hardware factor derivations and the sealed rendezvous record
-([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify)).
+([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify)). The mailbox access control (the
+self-certifying mailbox id, the registration record, the write proof, the write grants and the intro tickets) is one
+more, proposed in [ADR 0021](../adr/0021-mailbox-write-permission.md) and named in the storage-abuse risk of
+spec §9.

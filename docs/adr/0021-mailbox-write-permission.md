@@ -1,0 +1,844 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# ADR 0021 — A mailbox key separate from the device key, and a cryptographic write permission
+
+- Status: **Proposed** (2026-10-24). Two user decisions of 2026-10-24 bind it (section 1.1); the user also decided
+  questions Q1 to Q3 and the producer Q4 and Q5 (section 7). Everything else is a decision of the technical director
+  on PS-486 for the security lead to confirm or change. The whole access-control
+  scheme of section 2 is a **custom construction (CW1)** built only from `XEdDSA` (libsignal) and SHA-256 (RustCrypto
+  `sha2`, ADR 0001 rule 9): it needs the security lead's review before any code. The values marked "open" in section 7
+  are questions for the producer; this ADR invents none of them.
+- Date: 2026-10-24
+- Author: TD-PS486 (technical-director) · Reviewer: security-lead
+- Spec: `docs/architecture/v1-design.md` §3.2 (device authentication key, linking), §4.4 (swarms), §4.5 (mailboxes,
+  quotas, request limits, one-time prekey limit), §4.8 (what each actor can learn), §7.3 (attacks that must fail), §8
+  (seams for Phase 2, sealed sender), §9 (storage abuse)
+- Inputs: ADR 0011 §2.6 (sender records inside the first message; a stranger's first message reaches the recipient
+  with no prior contact; the bound reply session CB1; Q4), ADR 0014 §2.4, §2.6, §2.7, §2.10, §2.11 (linking order and
+  O3, custody of one-time prekeys, their rate limit, what a node learns), ADR 0015 §2.3 (the listen key: the same
+  self-certifying pattern), ADR 0018 §3.1, §4.1 and §5 (client `PeerId`, one connection per node, linkage table,
+  redemption binding), ADR 0013 §3.2 and §3.3 (hedged randomness), ADR 0001 §2.3 [A4] (registry of `pigeon.` strings
+  and the rules of signing domains), ADR 0012 AG rules and V10 (versions, protocol ids),
+  `docs/security/threat-model.md` §2.1, §2.6, §2.9
+- Supersedes: the state recorded by PS-485 (spec §1 row "The mailbox key names the device", spec §4.8 gateway and
+  swarm rows, ADR 0014 §2.11, ADR 0018 §4.1 note): those describe the code of today, which this ADR replaces.
+- Non-goals: sealed sender (Phase 2, spec §8); hiding the client's IP address (spec §4.8, not protected in v1); the
+  wire of the read-and-confirm protocol (PS-162), the replication of mailbox state between swarm nodes (PS-124 and the
+  swarm card) and the temporary bundle of linking (PS-024, ADR 0014 O3), for which this ADR states only the
+  requirements; any code.
+
+## 1. Context
+
+### 1.1 The two user decisions (2026-10-24)
+
+1. **PS-486, option B.** Design a cryptographic write permission that the node checks before it stores a blob. v1
+   must not ship "the mailbox id is the write capability".
+2. **PS-477 Q4.** The mailbox key must not be the device authentication key that the public `DeviceList` lists. A
+   node must not be able to link a mailbox to an account by itself.
+
+The user's priority order for this design: security, then usability and speed, then maintainability. It must not need
+a large redo in Phase 2 (no "v1 now, rework later").
+
+### 1.2 What the code and the documents do today
+
+- **Read and register.** A mailbox is registered and read with the device authentication key
+  (`crates/sdk/src/mailbox_auth.rs`, `crates/sdk/src/messenger.rs`, PS-392 made it the only option). The key is in the
+  public `DeviceList`, so a node that holds the registration and the list knows the device and the account behind the
+  mailbox and recognises that device's reads across connections and IP changes (spec §4.8 as corrected by PS-477 and
+  PS-485). The `Register` proof is node-bound (`pigeon.mailbox-register.v1`), registrations are local to one node
+  (`crates/node/src/service.rs`, "A registration is never replicated").
+- **Write.** `Put` carries a mailbox id, a blob and a `replica` flag that the sender sets, nothing else
+  (`crates/proto/proto/mailbox.proto`). The node checks the size, the per-mailbox blob cap and the global quota
+  (`crates/node/src/store.rs`) and the per-connection request rate. **Anyone who knows a mailbox id can write to it.**
+  Spec §4.5 says "writing requires a permission that is only given to contacts, inside an E2EE session", and no such
+  permission exists.
+- **Challenges.** The node's challenge book (`crates/node/src/challenge.rs`, `ChallengeBook::issue` and `redeem`)
+  keys an open challenge by mailbox id and requesting `PeerId`, with no purpose.
+- **How a sender finds a mailbox.** In the skeleton, a public contact card carries the node address, the mailbox id
+  and the bundle (`crates/core/src/contact.rs`, "Nothing in it is secret"); it travels out of band. Nothing else in
+  the design says how a stranger finds where to write.
+- **What every blob shows.** The envelope header is in clear: version, the sender's identity key and device id
+  (`crates/core/src/envelope.rs`). Sealed sender is Phase 2. The padding is inside the encryption
+  (`crates/core/src/padding.rs`): the stored blob is a little shorter than its bucket and its length also depends on
+  the message type; an outer pad to the exact bucket is PS-033 criterion 3.
+- **The pattern already chosen elsewhere.** ADR 0015 §2.3 gives signalling a fresh listen key that is no key of the
+  identity and names `signal_id` as the hash of that key, so no node can link it to an account by looking at records.
+
+### 1.3 The constraint that shapes the design
+
+Whatever lets an arbitrary stranger reach a device from its `AccountId` also lets a node, acting as a stranger, link
+that `AccountId` to the place it reaches. So no single place can be both reachable by strangers and unlinkable from
+the account. The design therefore splits delivery in two:
+
+- **Contact mailboxes**: where every accepted correspondent writes and where the device reads. Not reachable from the
+  `AccountId`; named and keyed by values that appear in no public record.
+- **The intro queue**: where a stranger's first messages go (and, as a fallback, a contact that lost its grant).
+  Reachable from the `AccountId` and the device id by design, at the node that already holds the device's one-time
+  prekeys and already learns, from each bundle fetch, who is about to contact that device (ADR 0014 §2.11). It adds
+  no new link, and it has a storage budget of its own so that it cannot take the contact mailboxes' space.
+
+## 2. Decision
+
+### 2.1 Keys and identifiers
+
+| Item | What it is | Made by, from | Lifetime |
+|---|---|---|---|
+| **Mailbox key** `MK` | A libsignal `KeyPair` (`XEdDSA`), one per mailbox. Never the device authentication key, the identity key or any key in a record; never signed by, or derived from, any of them or the seed | The device, hedged randomness (2.9) | As long as the mailbox |
+| **Mailbox id** | `SHA-256("pigeon.mailbox-id.v1" \|\| MK_public (33))`, 32 bytes, computed only from a validated canonical key (33 bytes, type byte `0x05`, canonical encoding; the canonical-form rule of the handbook) | Derived | As the key |
+| **Write key** `WK` | A libsignal `KeyPair` (`XEdDSA`), one per mailbox and per registration version | The owner device, hedged randomness (2.9) | Until rotated (2.6) |
+| **Registration record** | The binding of a mailbox id to its read key and its current write key, signed by `MK` (2.3) | The owner device | Replaced by a higher version |
+| **Write grant** | The mailbox id, the network, the private write key and the registration version, sent inside an E2EE session (2.5) | The owner device | Until the next rotation |
+| **Intro ticket** | A 32-byte single-use nonce with the purpose "intro ticket", issued only by `ReserveIntro` after the intro limiter (2.7) | The node that holds the device's intro queue, the challenge-nonce generator (ADR 0013 row 12) | The read-challenge time to live |
+
+- **One mailbox per (device, network).** A device registers one mailbox in each network it is in, each with its own
+  `MK` and `WK`. No key and no id repeats across mailboxes, devices or networks, so no node can link two mailboxes by a
+  key. Bridge nodes never copy mailboxes (spec §4.7).
+- **The device authentication key keeps its other jobs** (bundles, prekey batches, the bound reply session of ADR
+  0011 §2.6, the intro-queue read of 2.7) and is never a mailbox key again. The domains it signed for mailboxes
+  (`pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1`) are retired (2.10).
+- **Self-certifying id.** Because the id is the hash of the key, only the holder of `MK` can register that id. A party
+  that learns a mailbox id (a contact, a node operator) cannot register it first elsewhere with its own key: squatting
+  is closed by construction, with no first-writer rule to coordinate between nodes (this answers PS-124 criterion 3).
+- **Logging.** A mailbox id, `MK_public`, `WK_public`, an intro queue key and a ticket are never written to a log line
+  at info level or above (the rule ADR 0014 §2.10 sets for account ids and swarm keys). Private halves and grants are
+  never logged at any level.
+
+### 2.2 Who holds, sees or can decrypt each value
+
+| Value | Secret held by | Seen in clear by | Never seen by |
+|---|---|---|---|
+| `MK` private half | The owning device only, inside SQLCipher (spec §3.4 invariant 2). Not sent at linking: a new device makes its own mailboxes | Nobody else | Nodes, contacts, the account's other devices |
+| `MK` public half, mailbox id | — | Every node that holds the registration (the node it was registered at and the swarm replicas, PS-124); the mailbox id also by every grantee and by every node a `Put` or `Get` passes through | Any public record; network observers (the transport is encrypted) |
+| `WK` private half | The owner device and every grantee device (2.5), inside their SQLCipher; it travels only inside an E2EE session | Nobody else | Nodes |
+| `WK` public half | — | Nodes that hold the registration | Any public record |
+| Write proof (timestamp, signature) | — | Nodes that store the blob (it is stored with it) | Observers |
+| Write grant | Inside the E2EE payload | The session peer only | Nodes, observers, the history, the UI, SDK events and the Node binding (2.5) |
+| Intro ticket | Bearer, single use, bound to one connection | The issuing node and the requester | Other nodes |
+| Intro blob | Content end to end encrypted | The custodian node: the target account and device (in the request), the size, the time, the requester's IP; in v1 also the sender in the clear envelope header | — |
+| Device authentication key | Device | Everyone (public `DeviceList`) | — (it is no longer a mailbox key) |
+
+The new secret types (`MailboxKey`, `MailboxWriteKey` in `pigeon-crypto`) follow spec §3.4: no `Serialize`, `Debug`
+or `Display`, zeroized on drop, `trybuild` tests. `MailboxWriteKey` leaves the device only through an explicit function
+that puts it into a payload that the libsignal session then encrypts (spec §1, "Secret exits"); `MailboxKey` has no
+exit at all.
+
+### 2.3 Registration (replaces the node-bound proof of possession)
+
+The registration record is self-certifying, like the identity records of ADR 0014 §2.4: whoever holds a valid one may
+submit it, any node verifies it, and it can be replicated. Signed by `MK` with `XEdDSA`:
+
+```text
+pigeon.mailbox-keys.v1 || mailbox_public_key (33) || u64 version (BE) || write_public_key (33)
+```
+
+96 signed bytes, every field fixed length, so one value has one encoding. On the wire the record is
+`mailbox_public_key`, `version`, `write_public_key` and the 64-byte signature (138 bytes of content). A node accepts a
+record when, in this order: the size cap; the canonical protobuf re-encoding; both keys canonical; the mailbox id
+computed from `mailbox_public_key`; the version above the node's floor for that id, or equal with identical bytes
+(idempotent); the signature under `mailbox_public_key` (canonical scalar, `s < L`, as ADR 0014 amendment PS-310 (g));
+then, for a record of an id the node does not hold that arrives **without replica treatment** (2.5, "Replica
+treatment"; this is what "client-submitted" means), the owner's admission policy and `max_mailboxes` (spec §4.5,
+unchanged). A record with replica treatment skips the admission switch and is bounded by the per-network quota of
+spec §4.4 (as records are, ADR 0014 O6).
+
+- **The version floor outlives the registration.** If a registration is ever removed (garbage collection, O3), the
+  node keeps a tombstone row (mailbox id, highest version), as ADR 0014 §2.6 keeps floor rows after a purge
+  (amendment PS-369). Without it, a replayed older record would register the mailbox again with an older write key,
+  for example the one rotated away from a blocked contact. Requirement on O3.
+- **The owner spreads a new version.** After a rotation the owner device submits version + 1 only on its class U
+  connections (2.13), to the nodes it reads that mailbox from, and replication (PS-124) carries it to the other
+  holders. Submitting it to every node it reaches would let each of them see the owner's address register that
+  mailbox. The old write key stops working at once where the device reads, and elsewhere
+  within the replication delay (the rotation race of section 4).
+- The node-bound challenge of today's `Register` is dropped: freshness comes from the version floor, and a replayed
+  record only registers the same mailbox again, which replication does anyway. Nothing in the record names a device
+  or an account.
+
+### 2.4 Reading
+
+Unchanged in shape, with the mailbox key as signer and a new domain. The reader asks the node for a challenge with
+the purpose "mailbox read" and the mailbox id as subject, then signs with `MK`:
+
+```text
+pigeon.mailbox-read.v1 || u8 len(node_peer_id) || node_peer_id || mailbox_id (32) || nonce (32)
+```
+
+The layout is the one of `pigeon.mailbox-get.v1` (node-bound, one-time nonce, the challenge limits of spec §4.5
+unchanged, redemption bound to the authenticated `PeerId`, ADR 0018 §5). Any node that holds the registration verifies
+it, because the registration carries `MK_public`; that is how "any node of the swarm can verify the signature" (spec
+§4.5) holds once PS-124 replicates the record. The read-and-confirm of PS-162 is signed by `MK` too (2.8, 2.11).
+
+**Every challenge has a purpose.** Each open entry of the node's challenge store carries one of three purposes, and a
+redemption matches the purpose, the subject, the nonce and the authenticated `PeerId`, and the entry must not have
+expired:
+
+| Purpose | Subject | Issued by | Redeemed by |
+|---|---|---|---|
+| mailbox read | mailbox id | `Challenge` | `Get`, mailbox confirm |
+| intro read | intro queue key | `Challenge` | `ReadIntro`, intro confirm |
+| intro ticket | intro queue key | `ReserveIntro` only, after the intro limiter (2.7) | `PutIntro` only |
+
+A `Challenge` request names the purpose "mailbox read" or "intro read"; one that names "intro ticket" is refused, so
+an intro ticket can never be had without passing the limiter, and a read nonce can never admit an intro write (and the
+reverse). The proofs already differ by domain; the purpose tag closes the paths that verify no signature.
+
+### 2.5 The write permission of a mailbox
+
+**Who holds it.** The holders of the private write key: the owner device and the active devices of every grantee
+account. The owner device grants to every active device of an **accepted correspondent**: an account the user (or
+the bot's logic) chose to talk to, by starting the conversation, by replying to a message request, or by adding the
+contact. A received grant is an **account-wide secret** of the grantee account (below, "Received grants are
+account-wide"), so a device that joins that account holds it without any message from the owner. The owner's own
+sibling devices get the owner's grant with the linking provisioning (2.7) and, once it exists, with own-device sync
+(Phase 2). A stranger whose first message was never answered never holds it.
+
+**How a grantee gets it.** A **write grant** is a payload record (a new kind of the payload envelope seam, spec §8 seam
+1): a version byte, `u8 len(network_id) || network_id`, the mailbox id (32), the private write key (32) and the
+registration version (u64), at most 329 bytes. It travels in two ways:
+
+1. **Inside every message** the owner device sends on a session to that device, for the network of that session's
+   mailbox; it sits inside the padding of the 4 KiB bucket.
+2. **As a grant-only control message** (a payload with only the grant record, padded to the 4 KiB bucket), sent by
+   the owner device, and only to devices of accepted correspondents:
+   - at each rotation (2.6), to every active device of every remaining grantee account, as its verified
+     `DeviceList` stands at the rotation;
+   - when this device learns that a correspondent is accepted (the user accepted here, or the linking provisioning
+     or, from Phase 2, an own-device sync record says so), to every active device of that correspondent's verified
+     `DeviceList` that holds no grant of the current version from this device. A newly linked device does this once
+     for its own mailbox, by a normal `Put` into each correspondent's mailbox with the grants it received at linking;
+   - in answer to a message from an accepted correspondent's device that arrived through the intro queue (the
+     correspondent had no valid grant, 2.7, "A contact that lost its grant").
+
+   A correspondent that gains a device needs **no** grant-only message from this device: the new device received the
+   account's grants with the linking provisioning. A device that never sends a user message to a correspondent
+   therefore still grants, and a grantee that was idle at a rotation still gets the new key. A device that sees a new
+   active device in an accepted correspondent's `DeviceList` and holds no grant from it yet keeps its messages for that
+   device in the outbox until its next read, as in 2.6 ("In flight"), and uses the intro path only if no grant came.
+
+**Received grants are account-wide.** A grant received by one device belongs to the whole account: any active
+device of the account may write with it. Two carriers move it between the account's own devices, both under the
+rules below (stripped from the payload, stored in SQLCipher, never logged):
+
+1. **The linking provisioning** (spec §3.2 step 2, which already carries the seed) carries every grant the existing
+   device holds, its own and the received ones, each with its sender device address, network and registration
+   version. About 700 grants fit beside the seed in one 256 KiB intro blob; an account with more sends the rest, after
+   linking step 4, as ordinary own-device messages by `Put` into the new device's mailbox, whose grant the new device's
+   linking answer (step 3) carries.
+2. **Own-device sync** (Phase 2): a grant received later by one device is copied to the account's other active
+   devices. Until then, every device of a grantee account receives a rotated grant directly, since grant-only
+   messages go to every active device of the account (above).
+
+A grant carried this way is accepted only from an own device: inside a provisioning that passed the linking checks of
+spec §3.2, or on a bound session with a device that the account's verified `DeviceList` lists as active. Joining a
+device therefore costs its correspondents no intro write and no grant-only message.
+It costs the new device one grant-only message by `Put` per correspondent device (for its own mailbox) and the
+sessions it needs anyway to send.
+
+**Rules for sending and accepting a grant.**
+
+- A grant is sent only on a session that is bound (CB1, ADR 0011 §2.6) or that this device started from a verified
+  bundle (the provenance rule), so it reaches the device the `DeviceList` names and nobody else.
+- A grant is accepted only from a message that passed decrypt-then-bind (ADR 0011 §2.6) on such a session; its
+  network must be one that the sender's verified `IdentityDoc` lists and that the receiver is in. It is stored per
+  (sender device address, network) in SQLCipher and replaces a stored grant of a lower registration version; a lower
+  version than the stored one is ignored.
+- The grant record is taken out of the payload before the payload reaches the history, the UI, an SDK event or the
+  Node binding; it is parsed straight into `MailboxWriteKey` and never logged.
+
+**What the node checks on every `Put`.** The `Put` carries a timestamp and a signature by `WK`:
+
+```text
+pigeon.mailbox-put.v1 || mailbox_id (32) || u64 timestamp_ms (BE) || SHA-256(blob) (32)
+```
+
+93 signed bytes; `timestamp_ms` is milliseconds since the Unix epoch on the sender's clock; the digest is computed by
+`pigeon-crypto` (only `crypto` names a hash, ADR 0004). The proof is not bound to a node, so the node that first takes
+the blob and every replica verify the same proof. Order, cheap before expensive, and nothing stored before the proof
+verified:
+
+1. **Replica flag.** A request that carries the `replica` flag on a connection without replica treatment (below) is
+   refused (`INVALID`) before anything else.
+2. Size cap before decoding, and the blob size: exactly a padding bucket (4, 16, 64 or 256 KiB) once the outer pad of
+   PS-033 criterion 3 exists; until then the node checks the cap only, because `padding.rs` leaves the stored blob a
+   little shorter than its bucket.
+3. Canonical decode.
+4. Timestamp bounds: refused when `timestamp_ms` is more than `W` in the future, and, without replica treatment, more
+   than `W` in the past. `W` is the replay window, 300 s (user decision 2026-10-24, Q2). This answer reveals the node's clock and nothing
+   about any mailbox, so it may carry the node's time for the client to correct its offset.
+5. The registration of the mailbox id. An unknown id is answered exactly like a bad proof (`DENIED`).
+6. The digest of the blob, then the `XEdDSA` signature under the **current** write key of the registration
+   (canonical scalar). A superseded write key is refused (`DENIED`).
+7. Only now, the replay checks (2.8): without replica treatment, a timestamp below the mailbox's confirm floor is
+   `DENIED`; a digest in the mailbox's confirmed set is `DENIED`; a digest of a blob the mailbox holds is answered as
+   applied and stores nothing (the sender's own retry).
+8. The per-mailbox blob cap and the quota (spec §4.5: explicit refusal, nothing deleted), then the store. The proof
+   (timestamp and signature, 72 bytes) is stored with the blob, so a replica can verify it later.
+
+Steps 5 to 7 give the same **answer** to everyone who does not hold the write key, so the answer does not tell a
+prober whether a mailbox exists or where its floor is. The **timing** differs: an unknown id costs a lookup, a known
+one a hash and a signature check, so a prober who measures response times can tell whether an id is registered at
+that node. Learning that a random 256-bit id exists gives nothing unless the prober already knows the id; the
+implementation does not try to equalise the time.
+
+**Replica treatment.** A `Put` or a `Register` gets replica treatment (no lower timestamp bound, no confirm floor, no
+admission switch, not forwarded again) only on a connection whose authenticated node `PeerId` is:
+
+- in this node's configured peers (`--peer`, spec §4.5); or
+- in a private network, a member node on the node-to-node endpoint, which the membership gate already authenticates
+  (spec §4.2; ADR 0018 O8 keeps clients off that endpoint); or
+- in the public network, a peer that the swarm card admits as a holder of that mailbox's key. Until the swarm card
+  defines that, the public network has only configured peers.
+
+A client never gets it, whatever it sends: a client cannot drop the lower timestamp bound, replay a proof it saw
+as a gateway, or register past a closed admission switch by setting the flag. Tests in spec §7.3.
+
+**Size per write.** 8 bytes of timestamp and 64 of signature, about 76 bytes with protobuf framing, on every `Put`;
+the same 72 bytes stored per blob, plus a 32-byte digest index entry while the blob is stored or in the confirmed set.
+
+### 2.6 Revocation of the permission
+
+| Event | What happens | Effect at the node |
+|---|---|---|
+| **Blocking a contact** | The blocking device drops the contact's messages (client side, at once), makes a new write key, signs registration version + 1, submits it to its class U nodes (2.3) and sends a grant-only message to every remaining grantee device (2.5) | From the moment a node holds version + 1, the blocked contact's `Put`s are `DENIED` there; it can only knock at the intro queue (2.7), where the recipient's client drops it |
+| **A grantee leaks the write key**, or the user asks to reset the mailbox | As blocking (the client sees, in v1 from the clear header, writes from senders it never granted) | As blocking |
+| **A device is revoked**, the account's own or a correspondent's | **No automatic rotation.** The revoked device gets no later grant (grants go only to active devices of a verified `DeviceList`), so it is excluded at the next rotation. Received grants are account-wide (2.5): until then it keeps the ones it holds, usable only while unlocked (below) | The revoked device's own mailboxes stay registered: the node cannot tell whose they are and does not need to (below). Its intro queue is purged and its intro reads are refused from the moment the node holds a list that revokes its key (ADR 0014 §2.6) |
+
+Why revocation needs no rotation and no node-side refusal: revocation protects against a device that is gone and still
+locked (`docs/security/threat-model.md` §2.6). A locked device cannot sign a read proof or a write proof (`MK` and the
+write keys it holds are inside SQLCipher). An unlocked one holds the seed of its account and has full authority anyway:
+it could add itself back to its `DeviceList` and be granted again as an active device. A blob in its own mailbox was
+encrypted to that device by a contact who had not yet learned the revocation, so refusing the read at the node would
+only hide a ciphertext the device can decrypt, during a window that ends when contacts learn the revocation (F07). The
+protection that matters, unchanged, is that contacts stop encrypting to a revoked device. Abandoned mailboxes (revoked
+or lost devices) keep their blobs up to the per-mailbox cap; garbage collection of mailboxes nobody reads is open point
+O3.
+
+**Cost of a rotation**: one registration write per mailbox of the rotating device, submitted to its class U nodes
+(replication does the rest), plus one grant-only message (4 KiB bucket) per remaining grantee device. The record names nothing, so a rotation tells
+a node only that some grantee was removed.
+
+**In flight.** A grantee that writes with the old key after a rotation gets `DENIED`, keeps the message in its outbox,
+reads its own mailbox (where the grant-only message arrives) and retries; if no new grant arrives by its next read, it
+sends the message through the intro path (2.7), which the owner answers with a grant. There is no grace period: a grace
+would also serve the blocked contact.
+
+### 2.7 A stranger's first message: the intro queue
+
+**Where.** Each device has one intro queue per custodian node: a node that holds the device's one-time prekey pool,
+that is, a node to which the active device key has published a prekey batch (ADR 0014 §2.6 rule 1). Its key is
+`SHA-256("pigeon.intro-queue-key.v1" || account_id (32) || u8 device_id)`. The queue is account-linked by design
+(1.3) and is never replicated, like the pool: a ticket exists only at the node that issued it, so a replica could not
+check it. How a stranger reaches a custodian node is ADR 0014 open point O1 (the swarm card); the queue follows the
+pool.
+
+**Storage of its own.** Intro blobs are counted against an **intro storage budget** per network, separate from the
+mailbox quota and never drawn from it: a validated, configurable node setting, default one sixteenth of the network
+quota (user decision 2026-10-24, Q6). Inside it:
+
+- **Per queue.** Each intro queue holds at most `max_blobs_per_mailbox` blobs (Q4) and at most 1/64 of the intro
+  budget in bytes (with a 1 GiB quota: 1 MiB, that is 64 first messages of 16 KiB or 4 of 256 KiB).
+- **Per source prefix (user decision 2026-10-24, Q11).** One source prefix (ADR 0014 §2.7, "Requester") may hold at
+  most 1/64 of the intro budget at once, in bytes of intro blobs that it wrote and that are not yet confirmed, over every queue of the node,
+  temporary linking queues included. The bytes are released only when the blob is confirmed or expires, never when it is read: a read does not delete the blob (spec §4.5), so a prefix that wrote into a queue of its own and read it without confirming would otherwise refill its share without limit. Without this
+  cap one prefix could fill the budget by itself through queues of devices of its own that never read (the per-queue
+  cap alone bounds one queue, not the number of queues). The node keeps the link from a prefix to its blobs **in
+  memory only**, in a table of prefix to bytes and of blob to prefix and size; if an implementation prefers a
+  persisted form it may store only a temporary node-local tag (a keyed hash under a random key that lives in memory
+  and is dropped at restart), never the prefix on disk, so a stolen disk shows no blob-to-source link (ADR 0014 §2.7).
+  A restart starts the accounting at zero: the budget, the per-queue cap and the 30-day expiry still hold, and an
+  attacker gains one fresh allowance per restart (section 4). A prefix that is at its cap is refused with the
+  explicit "full" error of `PutIntro` (below) and nothing is deleted.
+- **Linking reserve.** A slice of the budget, default 1/16 of it (user decision 2026-10-24, Q10; a validated,
+  configurable node setting), is reserved for temporary linking queues (below): only their blobs draw on it, and they draw on nothing else, so strangers'
+  queues can never consume it and linking can never consume the rest. With a 1 GiB quota it is 4 MiB: four
+  provisioning blobs of 256 KiB. The per-prefix cap above applies to blobs in the reserve too (one prefix counts once
+  over both slices). Filling the rest of the budget therefore takes at least 60 source prefixes
+  (the reserve, 1/16 of 64, is excluded) and filling the reserve takes at least 4.
+- **Validation floor.** Setting validation refuses an intro budget below 64 x 256 KiB (16 MiB), so that the per-queue
+  and the per-prefix cap, `max(budget / 64, 256 KiB)`, always admit one blob of the largest bucket; and a linking
+  reserve below 4 x 256 KiB (1 MiB, which is 1/16 of that minimum budget), so that a few provisioning blobs fit. The
+  default derived from a network quota under 256 MiB falls under the floor: the operator sets the budget explicitly
+  or the node refuses to start.
+- **Expiry.** An unread intro blob expires 30 days after the node stored it (user decision 2026-10-24, Q9) and is
+  deleted with its index entry. The value matches libsignal's `MAX_UNACKNOWLEDGED_SESSION_AGE` (30 days, see ADR 0011): a session start left
+  unanswered for 30 days is unusable anyway. This applies to intro queues only. Contact delivery mailboxes keep "no
+  time-based expiry for messages": that spec §4.5 rule covers delivery mailboxes only (producer ruling, 2026-10-24),
+  and an intro queue is not one.
+
+When the budget, the reserve, the queue or the source prefix's share is full, `PutIntro` is refused with an explicit
+error and nothing is deleted early (spec §4.5). A flood of intro writes can therefore fill only the intro budget, and
+only from at least 60 source prefixes, for at most 30 days per blob unless the attacker keeps writing; it never refuses a contact's `Put` for lack of space, and strangers' queues never
+take the space of a linking provisioning.
+
+**Permission: a node-issued, single-use ticket.**
+
+1. `ReserveIntro(account_id, device_id)` on the custodian. The node issues a ticket only when the **intro limiter**
+   allows it. Three buckets are checked before any is charged: per requester per target device; per target device over
+   all requesters; and per requester over all target devices. The first two are 10 per hour with a burst of 5, and
+   200 per hour (user decision 2026-10-24, Q1), in buckets of their own; the third is 100 per hour with a burst of 20
+   (user decision 2026-10-24, Q7), a validated node setting. The requester is the source
+   prefix of the connection (ADR 0014 §2.7, "Requester"), never the `PeerId`. The ticket is an entry of the challenge
+   store with the purpose "intro ticket" (2.4): 32 bytes from the challenge-nonce generator (ADR 0013 row 12), bound to
+   the requester's authenticated `PeerId` (ADR 0018 §5), to the intro queue key, valid for the read-challenge time to
+   live (default 30 s, spec §4.5) and counted in the store's limits. When the limiter refuses, when this node is not a
+   custodian of that device, when the device or account is unknown and when the key is revoked, the answer is the same:
+   no ticket, same shape. It reveals no more than the one-time prekey answer of ADR 0014 §2.11, except that a requester
+   can tell that it, or the target's budget, is over a limit.
+2. `PutIntro(account_id, device_id, ticket, blob)` on the same connection. The node checks: the replica flag is absent
+   (an intro write never has replica treatment); size cap; canonical decode; the blob at least the 16 KiB bucket (exactly
+   16, 64 or 256 KiB once PS-033 criterion 3 pads to the bucket; until then, longer than the 4 KiB bucket); the ticket:
+   an entry with the purpose "intro ticket", the same `PeerId`, the same queue key, not expired; it consumes the ticket,
+   checks that the device's active key is still the one that made this node a custodian, applies in this order the queue
+   caps (blobs and bytes), the source prefix's share (1/64 of the intro budget, over all queues) and the intro budget
+   (for a temporary linking queue, the linking reserve), and stores. No signature is verified: the ticket is a lookup.
+3. `ReadIntro(account_id, device_id, auth_proof, challenge_nonce)` by the device, after a challenge with the purpose
+   "intro read" for the queue key, with an `XEdDSA` proof by the **device authentication key** that is the active
+   holder of `device_id` in the node's join of the `DeviceList`s (ADR 0014 §2.4):
+
+   ```text
+   pigeon.intro-read.v1 || u8 len(node_peer_id) || node_peer_id || account_id (32) || u8 device_id || nonce (32)
+   ```
+
+   The device key is the right key here because the queue is already named by the account: using it links nothing
+   new, and it lets the node refuse a revoked key and purge its queue (2.6). Confirming intro blobs follows PS-162
+   (2.11).
+
+**Padding of intro blobs.** A first message is at least the 16 KiB bucket (spec §4.5). Every other message sent
+through an intro queue (a contact that lost its grant, the linking provisioning below) is padded to at least the 16
+KiB bucket too, so the custodian cannot tell a stranger's first message from a known correspondent's fallback by its
+size.
+
+**Why this is the stranger's permission.** Anybody who knows an `AccountId` can be a stranger, so a stranger's
+permission cannot rest on a secret it lacks; it rests on a scarce, rate-limited issuance that is checked before any
+byte is stored and that is spent by one write. It is not "the id is the capability": knowing the account and device
+gives a ticket only within the limits, and a ticket admits one blob into the intro queue, never into a contact mailbox.
+
+**After the first message.** The recipient decrypts, verifies the records (decrypt-then-bind, ADR 0011 §2.6) and
+shows a message request. If the user accepts, the device sends a grant-only message to every active device of the
+sender (2.5) and the sender becomes a correspondent who writes to the contact mailbox; a reply on the bound session
+carries the grant as well. The sender's own first message carries the sender's grant, since the sender chose the
+recipient, so the reply can go straight to the sender's contact mailbox. Until the recipient accepts, every further
+message from the stranger needs a new ticket. A blocked or unaccepted sender stays on the intro path, bounded by the
+limiter; the client drops what it does not want (by the clear sender header in v1, after decryption once sealed sender
+exists). The node cannot enforce a block on the intro path without learning the sender, which sealed sender will hide;
+this residual is stated in section 4.
+
+**A contact that lost its grant.** A correspondent's device with no valid grant (never received one, or `DENIED`
+after a rotation and no new grant by its next read) sends through the intro queue with a ticket, padded as above. The
+owner device answers a message that passes decrypt-then-bind from an accepted correspondent's device with a grant-only
+message (2.5). A blocked contact gets no answer.
+
+**Linking a device (flow F06; requirement on PS-024 and ADR 0014 O3).** The new device has only a temporary identity
+and no `DeviceList`, and the QR or text code holds no secret (user decision 2026-10-23, spec §3.2). The path keeps
+that decision:
+
+1. When the new device publishes its temporary bundle at the node of the QR (how is ADR 0014 O3, PS-024), that
+   publication also opens a **temporary intro queue** at that node, keyed by the same rule with the temporary
+   `AccountId` and device id, and bound to the device authentication key that the temporary bundle carries and signs
+   with (in place of a `DeviceList` join). The node accepts the temporary bundle, and with it the queue's key binding,
+   only when it is signed under the identity key whose hash is the temporary `AccountId` (ADR 0001 §2.9), so nobody
+   can open or bind a temporary queue for an `AccountId` whose key it does not hold (requirement on PS-024 and ADR 0014
+   O3). The queue lives as long as the temporary bundle (the 2 minutes of the QR plus a grace the linking card fixes)
+   and is deleted with it. Its blobs draw on the linking reserve only, with the per-queue caps.
+2. After scan, check, confirm and the password or presence gate, the existing device takes a ticket with
+   `ReserveIntro` under the same limiter and purpose rules, and puts the provisioning message (a libsignal message to
+   the temporary identity, padded to at least 16 KiB) with `PutIntro`. Everything it needs to find the queue (the node
+   address, the temporary `AccountId`) is public in the code; nothing secret is added.
+3. The provisioning carries the existing device's write grant and every grant the account received (2.5, "Received
+   grants are account-wide"), so the new device writes its answers of linking step 3 to the existing device's
+   mailbox, as an own device, and writes to every correspondent with a normal `Put`.
+4. The new device reads the temporary queue with `ReadIntro`, proven by the temporary bundle's device key.
+
+Residual: anyone who sees the QR can also write into the temporary queue for its 2 minutes, within the limiter; the
+new device accepts only a provisioning that passes the linking checks (spec §3.2), so spam can only delay linking,
+and the user starts again with a new QR. An attacker that publishes temporary bundles of its own and fills their
+queues can hold the linking reserve of one node for as long as it keeps publishing and writing (each queue dies with
+its bundle). Four source prefixes at their share of 1/64 hold all of a default reserve (1/16 of the budget); the
+intro limiter bounds their rate, PS-024 allows at most 2 live temporary bundles per source prefix per node and
+rate-limits the publication of temporary bundles per requester prefix (requirements), and the user can show a QR for
+another node.
+
+### 2.8 Replay window and confirm floor
+
+- **At the edge.** A `Put` without replica treatment must carry a timestamp within `W` of the node's clock (2.5
+  step 4). A proof is therefore usable from a client connection only for `W` after it was made; only the nodes that saw
+  it could replay it (the transport is encrypted), and they meet the checks below.
+- **Duplicates.** A node refuses to store a second blob with the same digest in the same mailbox while the first is
+  stored (answered as applied).
+- **Confirm time and floor (requirement for PS-162).** The confirm, signed by `MK`, carries `confirm_ts`, the reading
+  device's clock in milliseconds, inside the signed bytes. A node refuses a confirm with `confirm_ts` more than `W` in
+  its future. Each accepted confirm moves the mailbox's floor to `max(floor, confirm_ts - 2 W)`. Since
+  `confirm_ts <= confirm_node_time + W`, the floor is at most `confirm_node_time - W`, and every later `Put` without
+  replica treatment carries a timestamp of at least `now - W >= confirm_node_time - W`: **no fresh client write is ever
+  below the floor**, whatever the clocks of the reader and the node. The floor applies to `Put`s without replica
+  treatment only.
+- **Confirmed set.** A node keeps the digest of each confirmed blob until both (a) the floor has passed the blob's
+  timestamp and (b) the **repair horizon** `H` has passed since the confirm (7 days, user decision 2026-10-24, Q8,
+  until the swarm card fixes its repair period). A `Put` whose digest is in the set is refused, with or without
+  replica treatment. So a confirmed blob cannot be stored again from a client connection at all, nor by replication
+  within `H`.
+- **Cap of the confirmed set.** Per mailbox the set holds at most `max_blobs_per_mailbox` entries; when it is full,
+  the oldest entry is dropped first, and the set's bytes count against the per-network quota (spec §4.4). A reader
+  that confirms many blobs fast therefore cannot grow node state without bound. An entry dropped before `H` only
+  reopens the late-duplicate case below for that blob (client writes are refused by the floor once it has passed the
+  blob's timestamp).
+- **Late replicas.** A replica `Put` is never refused by the floor: an unconfirmed blob that reaches a node late (a
+  partition, a repair after an outage) is stored, so replication lag loses nothing. A confirmed blob that reaches a node
+  by replication more than `H` after its confirm is stored again; the reading device sees a duplicate (libsignal
+  refuses a used message key and the client drops a digest it already processed), confirms it again, and the per-
+  mailbox cap bounds the cost. Senders keep their rule: a message without an encrypted acknowledgement is sent again.
+- **Future timestamps.** Refused beyond `now + W` everywhere, so a writer cannot place a blob above every future floor.
+- **Bounds.** The floor is 8 bytes per mailbox; the confirmed set holds about 40 bytes per blob confirmed in the last
+  `max(3 W, H)`, at most `max_blobs_per_mailbox` entries per mailbox (about 400 KB at 10 000).
+- **Intro tickets** are single use and live for the challenge time to live; there is nothing to replay.
+- **Registration records** are version-bound with a floor that outlives the registration (2.3).
+
+### 2.9 Randomness
+
+New values, for the ADR 0013 §3.3 inventory (follow-up registry card, section 8):
+
+| Value | Length | Rule | `S` / `X` | Domain | `context` |
+|---|---|---|---|---|---|
+| Mailbox key `MK` | 32 | Hedged when a profile is unlocked; OS only otherwise (as row 9, the device authentication key) | `HK` / — | `pigeon.random.mailbox-key.v1` | u64 BE process start time (ms) ‖ u64 BE process counter (a value made many times, §3.2) |
+| Write key `WK` | 32 | Same | `HK` / — | `pigeon.random.mailbox-write-key.v1` | the same |
+
+Row 10 (the mailbox id, `pigeon.random.mailbox-id.v1`, not yet in code, PS-239) is withdrawn: the id is no longer
+drawn, it is derived from `MK_public`. The intro ticket uses row 12 (the challenge nonce) unchanged. The `Put`
+timestamp and `confirm_ts` are read from the clock port, not drawn.
+
+### 2.10 Strings for the registry (follow-up registry card)
+
+PS-488 holds `crates/proto/src/signing_domains.rs`, ADR 0001 and ADR 0013 at the time of this ADR, so the strings are
+listed here and registered by a follow-up card, which marks each "not yet in code" until its implementing card.
+
+| String | Bytes | Kind | Use |
+|---|---|---|---|
+| `pigeon.mailbox-id.v1` | 20 | hash prefix | Mailbox id = `SHA-256(prefix \|\| MK_public (33))` (2.1) |
+| `pigeon.intro-queue-key.v1` | 25 | hash prefix | Intro queue key and challenge subject = `SHA-256(prefix \|\| account_id (32) \|\| u8 device_id)` (2.7), also for the temporary identity of linking |
+| `pigeon.mailbox-keys.v1` | 22 | signing domain (**mailbox key**, new key kind) | Registration record (2.3) |
+| `pigeon.mailbox-read.v1` | 22 | signing domain (mailbox key) | Read proof (2.4) |
+| `pigeon.mailbox-put.v1` | 21 | signing domain (**mailbox write key**, new key kind) | Write proof (2.5) |
+| `pigeon.intro-read.v1` | 20 | signing domain (device auth key) | Intro-queue read proof (2.7), by the active device key or, for linking, the temporary bundle's device key |
+| `pigeon.random.mailbox-key.v1` | 28 | HKDF info | Hedged `MK` (2.9) |
+| `pigeon.random.mailbox-write-key.v1` | 34 | HKDF info | Hedged `WK` (2.9) |
+| `pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1` | 21, 26 | signing domain (device auth key) | **Retired**: stay registered (old signatures exist), never signed again |
+| `pigeon.random.mailbox-id.v1` | 27 | HKDF info | **Withdrawn** (2.9); stays registered so no other card takes it |
+
+The two confirm domains (by `MK`, and by the device key for intro blobs) are PS-162's to register (2.11). The grant
+record and the challenge purposes are not signed strings and need no registry row.
+
+Checked for the registry rules (ADR 0001 [A4]): the four new signing domains are prefix-free against each other and
+against every registered or proposed domain (`pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1`,
+`pigeon.device-bundle.v1`, `pigeon.prekey-batch.v1`, `pigeon.handle-entry.v1`, `pigeon.identity-doc.v1`,
+`pigeon.device-list.v1`, `pigeon.profile.v1`, `pigeon.governance-op.v1`, `pigeon.mls-binding.v1`,
+`pigeon.rendezvous-envelope.v1`, and the proposed `pigeon.session-binding.v1` and `pigeon.signal-listen.v1`); every
+string is distinct from every other; all start with `p` (`0x70`), never a libsignal key-type byte. The two new key
+kinds get their own lists (`MAILBOX_KEY_SIGNING_DOMAINS`, `MAILBOX_WRITE_KEY_SIGNING_DOMAINS`) with the rules of the
+device auth key (each key signs only its registered domains; prefix-free against every other list), as [A19] did for
+the node network key. ADR 0012 §2.2 gets rows for the new domains, the two hash prefixes and the protocol id of 2.12.
+
+### 2.11 Requirements this ADR places on other cards
+
+- **PS-162 (read and confirm).** The confirm of a mailbox is signed by `MK`, not by the device key, carries
+  `confirm_ts` inside the signed bytes, is refused beyond `now + W`, and moves the floor and the confirmed set of 2.8;
+  it is self-certifying (not node-bound) so replicas can apply it. The confirm of intro blobs is signed by the device
+  key under the node's join (or, for a temporary queue, the temporary bundle's key). Both are new domains that PS-162
+  registers.
+- **PS-124 (replication of registrations).** Replicates the registration record of 2.3 with its version floor, on
+  connections with replica treatment (2.5). A conflicting key for one id cannot exist (2.1); the conflict to handle is
+  between versions (higher wins, floor).
+- **The swarm card.** Defines which public-network peers get replica treatment for a mailbox key (2.5); replicates
+  blobs with their stored proofs; a replica applies 2.5 without the lower timestamp bound and without the floor, with
+  the confirmed set and the repair horizon `H` of 2.8. A blob signed by a write key that the replica already knows as
+  superseded is refused there and stays on the nodes that took it before the rotation (residual, section 4).
+- **PS-024 (linking) and ADR 0014 O3.** The temporary bundle's publication opens the temporary intro queue and fixes
+  its key binding and lifetime (2.7, "Linking a device"); the node accepts the temporary bundle and the queue binding
+  only under the identity key whose hash is the temporary `AccountId`; publication of temporary bundles is
+  rate-limited per requester prefix, with at most 2 live temporary bundles per source prefix per node (user decision
+  2026-10-24, Q10); temporary queues draw on the linking reserve only, and their blobs count in the writing prefix's
+  share (2.7). The provisioning carries the
+  existing device's grant and every received grant of the account, and an account with more than fit in one blob
+  sends the rest to the new device's mailbox after linking step 4 (2.5, "Received grants are account-wide"); the new
+  device then sends its own grant to each correspondent device by `Put` (2.5).
+- **Node intro card (`ReserveIntro`, `PutIntro`, `ReadIntro`, intro confirm).** Implements the intro storage of 2.7:
+  the budget with its validation floor, the per-queue byte cap, the per-source-prefix share of 1/64 of the budget
+  over all queues (kept in memory only, released on confirm or expiry, never on read), the linking reserve, the 30-day expiry
+  and the three-bucket limiter. Tests that must fail the write (spec §7.3): a queue over its byte cap; a prefix over
+  its share through many queues; the share counted across the linking reserve and the normal slice; a share released
+  by confirm and by expiry (and a write accepted again), and after a read without a confirm the share stays held and a write over the share is refused; no prefix in any file of the node's data directory
+  after a run of intro writes (scan); the reserve refused to strangers' queues and the rest refused to linking
+  queues; a budget below 64 x 256 KiB and a reserve below 4 x 256 KiB refused by setting validation; a budget full at
+  its limit leaves a contact `Put` unaffected.
+- **Own-device sync (Phase 2 card).** Copies a grant received by one device to the account's other active devices,
+  under the accept, strip, SQLCipher and no-logging rules of 2.5.
+- **O3 (garbage collection).** Keeps the version tombstone of a removed registration (2.3).
+- **PS-033.** Its criterion 2 becomes the write checks of 2.5 and 2.7 (new text in the PS-486 hand-back); its
+  criterion 3 (the outer pad to the exact bucket) makes the bucket checks of 2.5 and 2.7 exact.
+
+### 2.12 Wire and migration
+
+- **Protocol.** These changes alter the meaning of `Register`, `Get` and `Put`, so they are a new protocol id,
+  `/pigeon/mailbox/1` (package `pigeon.mailbox.v1`), by ADR 0012 V10 ("a new package version and protocol id for any
+  change of meaning"). It keeps one request and one response per stream and the limits of `pigeon-proto`. It adds
+  `ReserveIntro`, `PutIntro` and `ReadIntro`; `ChallengeRequest` takes a purpose ("mailbox read" or "intro read") and a
+  32-byte subject (a mailbox id or an intro queue key); `KEY_CONFLICT` disappears (an id cannot have two keys); a
+  timestamp refusal carries the node's time. The intro requests ride on the mailbox protocol, not on
+  `/pigeon/directory/0`, because a first message above the 16 KiB bucket (64 or 256 KiB, spec §4.5) does not fit the
+  directory's 64 KiB message cap. Blobs above 64 KiB move to the data plane with PS-031, intro blobs included.
+- **Migration of existing registrations.** v1 is a greenfield (spec §0: no data migration, no compatibility with
+  current formats) and nothing is released, so there is no live data to carry. `/pigeon/mailbox/0` is removed, not run
+  side by side. The node's mailbox registry gets a new schema; a node that opens a database with the old schema
+  drops the old registrations and their blobs (all registered with device keys, development data only) and logs it
+  once at warn level. Clients register a new mailbox per network with a fresh `MK` and `WK` at their next start, and
+  the skeleton's contact card stops carrying a mailbox id: it carries the `AccountId` (and node addresses), and the
+  first message goes through the intro path. PS-392's rule ("a messenger can register only the key its `DeviceList`
+  lists") is reversed: a messenger can register only a fresh mailbox key, never the device key (guard follow-up,
+  section 8).
+
+### 2.13 Connections: the two-connection rule (amends ADR 0018 §3.1 item 2)
+
+ADR 0018 §3.1 item 2 made one connection per node carry every protocol, and §4.2 showed that a connection links all
+its requests. With the device key out of the mailbox, the connection would become the strongest link left. So:
+
+- **Class U (own, unnamed):** requests that prove possession of a key only this device holds and that name no account:
+  `Register`, `Challenge` with the purpose "mailbox read", `Get` and confirm of the device's **own** mailboxes, and
+  signal `Listen` (ADR 0015 §2.3).
+- **Class N (named or outbound):** everything else: directory requests, `ReserveIntro`, `PutIntro`, `Challenge` with
+  the purpose "intro read" (its subject is derived from the account), `ReadIntro` and intro confirm, `Put` into other
+  mailboxes (in v1 the clear envelope header names the sender), signal `Send`.
+- **Rule.** A client never sends class U and class N requests on the same connection. Each connection has its own
+  fresh `PeerId` (ADR 0018 option A). A client that holds mailboxes in several networks uses separate connections per
+  network anyway (each network is its own libp2p instance, spec §4.2).
+- **Default (user decision 2026-10-24, Q3).** When at least two nodes of the network are reachable, the client sends
+  class U and class N to different nodes, so that no single node sees both from one address; it uses one node for both
+  only when one node is reachable.
+- **Cost.** At most two connections per node per device instead of one. Each counts towards the per-prefix share of
+  16 (spec §4.5); class N connections are short-lived (opened for a request, closed when idle). A household of many
+  devices behind one IPv4 address uses twice the slots it used before (Q5).
+
+### 2.14 Cost per write on the node
+
+Symbols: `B` the blob size (up to 4 096, 16 384, 65 536 or 262 144 bytes); `t_dec(B)` the bounded read and protobuf
+decode; `t_reg` one registration lookup; `t_sha(B)` SHA-256 over the blob; `t_xv` one `XEdDSA` verification
+(libsignal); `t_dup` one digest-set lookup; `t_q` the quota check (the intro budget for intro writes); `t_w(n)` one
+transactional write of `n` bytes; `t_tk` one ticket lookup and removal in the challenge store; `t_pq` the queue caps and the source prefix share (one
+in-memory lookup, 2.7); `t_rl` the three intro buckets.
+
+| Operation | Accepted | Refused at the cheapest point |
+|---|---|---|
+| Contact `Put` (edge or replica) | `t_dec(B) + t_reg + t_sha(B) + t_xv + t_dup + t_q + t_w(B + 72 + 32)` | replica flag without treatment, size: the bounded read only; timestamp: `t_dec(B)`; unknown id: `t_dec(B) + t_reg`; bad or superseded key: `t_dec(B) + t_reg + t_sha(B) + t_xv` |
+| `ReserveIntro` | `t_dec + t_rl + t_tk` (insert, one nonce draw) | over a limit or not a custodian: `t_dec + t_rl` |
+| `PutIntro` | `t_dec(B) + t_tk + t_pq + t_q + t_w(B)` (no signature) | bad ticket or wrong purpose: `t_dec(B) + t_tk`; queue cap or source prefix share: `t_dec(B) + t_tk + t_pq` |
+| Registration | `t_dec + 2 x key form + SHA-256(33) + t_xv + t_w(146)` | stale version: before the signature |
+| Read (`Get`, `ReadIntro`) | unchanged from today: one `t_xv` per read plus the challenge | |
+
+Against today's `Put` (`t_dec(B) + t_q + t_w(B)`), an accepted write adds one SHA-256 over the blob and one `XEdDSA`
+verification; a refused write without the key costs at most the same and **stores nothing** (today it stores up to
+256 KiB). Worst case per connection: the request rate (10 per second) times the most expensive refusal, so per node
+`512 x 10 x (t_dec(262 144) + t_sha(262 144) + t_xv)` per second at the connection limits. No timing is invented here:
+the node card measures `t_sha(262 144)` and `t_xv` on the CI machine and records them with this formula (section 8).
+
+## 3. What each actor learns, before and after
+
+"Before" is the code and the spec as PS-485 left them (mailbox key = device authentication key; no write check).
+"After" is this ADR, in v1, with the clear envelope header that sealed sender removes in Phase 2.
+
+| Actor | Before | After |
+|---|---|---|
+| **Gateway node** (serves the client's connections) | IP, mailboxes requested, times, padded sizes; for a mailbox whose registration it holds: the device and the account behind it (the key is in the public `DeviceList`), and that device's reads across connections and IP changes; for every blob the sender's account and device (clear header) | IP, mailbox ids, times, padded sizes; for a mailbox it holds: two random public keys that appear in no record, so **not** the device or the account. Reads of one mailbox are linked to each other (it is the same mailbox), not to a device. It can still link a mailbox to an account by the **IP and timing** of class N traffic from the same address (not protected in v1, spec §4.8), and by the clear sender header of the blobs the device writes (class N). Two connections never carry U and N together (2.13) |
+| **Swarm node** (holds replicas) | That a mailbox exists, its padded volume, the sender of every blob (clear header); the recipient device and account once it holds the key | That a mailbox exists, its volume, its two random public keys, the sender of every blob (clear header, v1); **not** the recipient device or account. It verifies writes and reads with the keys of the replicated record |
+| **Custodian node** (holds the pool and the intro queue) | The bundle fetches: who (IP) is about to contact which device (ADR 0014 §2.11) | The same, plus the intro writes to that device (size, time, requester IP; v1 also the sender from the clear header) and the device's intro reads. The intro queue is account-linked by design and adds no link to any contact mailbox |
+| **Network observer** | IPs, timing, padded sizes | The same; the write proof is inside the encrypted transport and of fixed size. A client may show two connections to one node instead of one |
+| **Contact** (an accepted correspondent's device, holds a grant) | Writes to the mailbox id; nothing stops anyone else from writing there too | Holds the write key of each mailbox of the owner's devices in that network and the mailbox id, so it knows which mailbox is whose (inherent: it writes there). It can leak the key (spam until the owner rotates) and can tell a node which mailbox is the owner's (collusion; out of the node's reach "by itself"). Without a valid grant it falls back to the intro path and is answered with a grant (2.7) |
+| **Stranger** (knows the `AccountId`) | If it learns a mailbox id (from a contact card, from a node), writes without limit up to the quota | Cannot write to any contact mailbox. Reaches each device only through the intro queue at a custodian, one blob per single-use ticket, within the intro limits (Q1, Q7) and the intro budget (Q6) |
+| **Blocked contact** | Keeps writing to the mailbox for ever; the client drops its messages | `DENIED` at every node that holds the rotated registration; only the intro path is left, rate-limited, and the client drops what arrives there. From many source prefixes it can use up the target's intro budget (section 4), not the contact mailboxes' space |
+| **Revoked device** (own or a correspondent's) | Holds the device key that registers and reads; the node could refuse its reads once it holds the revoking list (never specified, threat model §2.6) | Reads only its own mailboxes (blobs encrypted to itself by contacts that had not learned the revocation); its intro reads are refused and its queue purged once the node holds the revoking list; any write key it already holds stays valid until the granting device's next rotation, and it gets no new grant (2.6) |
+
+### 3.1 Stable-key linkage across mailboxes and IP changes (supersedes the ADR 0018 §4.1 note)
+
+| Two events … | Before | After |
+|---|---|---|
+| Reads of one mailbox, before and after the client's IP changed | Linked, and tied to the device and account | Linked to each other (same mailbox id), tied to no device or account |
+| Reads of two mailboxes of one device (two networks) | Linked by the shared device key at a node that serves both | Not linked by any key (separate `MK` per network); a node in both networks still sees the IP (spec §9 accepts that whoever shares two networks correlates them) |
+| A mailbox and the account, at a node that holds the registration and the `DeviceList` | Linked by the key | **Not linked by any key or record.** Linked only by IP and timing of class N traffic from the same address, or by a request on the same connection (forbidden for an honest client, 2.13) |
+| A mailbox and the device's intro queue | Linked by the device key | Not linked by any key; IP and timing as above |
+| Two connections to one node of one run | IP and timing (ADR 0018 option A) | Unchanged |
+
+## 4. Consequences
+
+Positive:
+- Both user decisions hold: the mailbox key is in no record and is not the device key, and every stored blob passed a
+  cryptographic permission check, or a single-use ticket from a rate-limited issuer, before it was stored.
+- Squatting a mailbox id is impossible by construction, without coordination between nodes.
+- Stranger traffic cannot write into contact mailboxes, and its storage is a separate budget: a flood of intro writes
+  cannot make a contact's `Put` fail for lack of space.
+- **Phase 2 needs no redo of this design.** The write proof and the intro ticket name no sender, so sealed sender
+  removes the clear envelope header and nothing here changes. Per-contact mailboxes or periodic mailbox rotation, if a
+  later phase wants them, are new grants of the same kind (a new mailbox id and write key), not a new protocol.
+  Own-device sync only copies received grants, which are already account-wide secrets that the linking provisioning
+  carries in v1 (2.5); it adds a carrier, not a protocol. A device that joins an account costs its correspondents
+  nothing.
+- The node's work for an unauthorised write drops from storing up to 256 KiB to a hash and a signature check.
+
+Negative / accepted:
+- **IP and timing still link** a mailbox to its owner's account at a node that also sees the owner's class N traffic
+  from the same address; v1 does not hide the IP (spec §4.8). The two-connection rule removes the certain link on one
+  connection, and separate nodes per class (Q3) remove it at one node when two nodes are reachable; nodes that compare
+  notes, or a network with one reachable node, still link by IP and timing.
+- **The clear sender header** (v1) lets a node that holds several mailboxes guess owners by who writes where and
+  when (traffic analysis); sealed sender in Phase 2 removes it.
+- **Blocking is not enforced on the intro path** by the node; the client drops. A blocked sender can also make a new
+  identity. The intro limits bound both.
+- **Intro denial of service.** An attacker with many source prefixes can use up a target device's per-target intro
+  limit, so that real strangers, and contacts that lost their grant, cannot reach that device through that node for
+  up to an hour. It can also fill the node's intro storage budget, for example by writing into queues of devices of
+  its own that never read: each such blob stays at most 30 days (2.7, "Expiry"), each queue holds at most 1/64 of the
+  budget and each source prefix at most 1/64 of it over all queues (2.7, Q11), so a fill needs at least 60 source
+  prefixes (the linking reserve is excluded), each writing 1/64 of the budget within the intro limiter, and keeping it
+  full needs steady writing from them. A node restart clears the in-memory prefix accounting, so an attacker gains one
+  extra allowance per restart, still bounded by the budget and the 30-day expiry. While
+  the budget is full, no stranger reaches any device through that node; linking is not affected (its reserve), and
+  the owner can raise the budget. Contacts that hold a valid grant are not affected in storage: their `Put`s draw on the mailbox quota, which intro writes never touch. They
+  still share the node-wide connection limits with everyone (threat model §2.9). The same class of residual as the
+  one-time prekey limit (ADR 0014 §2.7).
+- **A grantee that spams cannot be singled out.** All grantees of a mailbox share one write key, so garbage written by
+  one of them with a forged clear header (and, under sealed sender, any garbage) cannot be attributed; a rotation gives
+  the new key to every remaining grantee, the spammer included unless the owner identifies it. Bound: the per-mailbox
+  blob cap. The alternative, one write key per grantee, would give nodes a stable pseudonym per sender (section 5);
+  per-contact mailboxes are the later remedy.
+- **Rotation race.** A blob signed by a write key that a replica already knows as superseded is refused there and is
+  kept only by the nodes that took it before the rotation; the sender's encrypted acknowledgements detect a loss.
+- **Late duplicates.** A confirmed blob that reaches a node by replication more than `H` after its confirm is stored
+  again and read as a duplicate (2.8); bounded by the per-mailbox cap.
+- **No network binding.** Neither the registration record nor the write proof names a network, so a node that is in
+  two networks could copy a registration and its blobs from one into the other. It gains no read or write power; it is
+  storage abuse, bounded by the target network's quota.
+- **A write key is shared by all grantees of a mailbox**, so removing one grantee means rotating for all (2.6).
+- **Two connections per node per device** (2.13, Q5).
+- **Intro custody follows the pool**: if the custodian node is gone, unread intro blobs are lost with it, as its
+  one-time prekeys are; senders resend through another custodian.
+- **Unread intro blobs expire after 30 days** (2.7): a message request, or a lost-grant fallback, that its device
+  leaves unread that long is gone; its session start would be unusable by then anyway (libsignal), and the sender's
+  missing acknowledgement shows it. Contact mailboxes keep no time-based expiry.
+- **Abandoned mailboxes** (a lost device) keep their blobs up to the per-mailbox cap (O3).
+
+## 5. Alternatives rejected
+
+1. **Keep the device key as the mailbox key (PS-477 Q4 option a).** Rejected by the user. Its one benefit, a node
+   refusing a revoked device's reads, protects nothing in the threat model (2.6).
+2. **A fresh mailbox key and no write permission (Q4 option b alone).** Leaves "the id is the capability", rejected by
+   the user (PS-486 option B).
+3. **A bearer token (a hash stored at the node, the token in each `Put`, as Signal's unidentified-access key).** Every
+   node that sees a `Put` learns the token and can then write to the mailbox through every other node. A signature
+   key gives nodes nothing they can write with.
+4. **A symmetric MAC key per mailbox.** The node needs the key to verify, so it can forge writes at replicas; same
+   flaw as 3.
+5. **One write key per grantee.** Blocking becomes one removal, but each write names a stable per-sender pseudonym, so
+   a node can count a device's correspondents and follow each one's writes over time, which undoes part of sealed
+   sender in Phase 2; the registration grows with the contact list.
+6. **One mailbox per contact.** Unlinkable writers and exact revocation, but a device polls one mailbox per contact:
+   with the request rate of 10 per second per connection, 300 contacts take a minute per poll. A later phase can do it
+   with grants (section 4).
+7. **Anonymous credentials (libsignal `zkgroup`, group send endorsements).** Not fixed by any ADR, and they need an
+   issuer holding secret parameters, which a decentralised network of nodes does not have.
+8. **The intro queue on `/pigeon/directory/0`.** The 64 KiB message cap does not fit a first message in the 64 or
+   256 KiB bucket (2.12).
+9. **The one-time prekey as the stranger's permission** (a first message admitted only with a prekey the node handed
+   out). At the prekey limit, or with an empty pool, the stranger could not deliver at all; the user's decision is that
+   PQXDH still works there (spec §4.5). The intro ticket has its own limiter.
+10. **A pointer to the intro queue or the mailbox in a public record.** It would give every reader the link this ADR
+    removes, and spec §3.1 keeps pointers out of the `IdentityDoc`.
+11. **Proof of work for strangers.** Unmeasurable cost on phones and in the browser, and it does not bound an attacker
+    with hardware; the source-prefix limiter matches the one-time prekey limit.
+12. **A node-side refusal of a revoked device's own mailboxes through a shared "close" key.** A new secret shared
+    among the account's devices and a sync channel v1 does not have, for no protection in the threat model (2.6).
+13. **Intro tickets as plain challenge nonces.** Without a purpose tag any read challenge for the public queue key
+    would admit an intro write and skip the limiter (2.4).
+14. **A write secret in the linking QR or text code.** It would change the user decision of 2026-10-23 that the code
+    holds no secret; the temporary intro queue needs none (2.7).
+
+## 6. Review checklist for the security lead (CW1)
+
+- **DoS cost before rejection.** 2.5 order: no signature before the replica-flag, size, timestamp and registration
+  checks; intro writes verify nothing and are bounded by single-use tickets from a three-bucket limiter and by a
+  separate storage budget; registration verifies one signature after the floor.
+- **Canonical form.** Mailbox key before hashing; the record, the write proof, the read proofs: fixed-length fields;
+  `s < L` on every `XEdDSA` signature verified by a node.
+- **Bypass paths.** `Put` is the only way into a contact mailbox, `PutIntro` the only way into an intro queue; only
+  `ReserveIntro` makes an intro ticket (purpose tag); replica treatment only for authenticated swarm nodes; bridges
+  never copy mailboxes or intro queues.
+- **Revocation timing.** A block takes effect at a node when it holds the new version; a revoked intro reader when the
+  node holds the revoking list (ADR 0014 §2.4 window).
+- **Replay.** Edge window, confirm floor on client writes only, confirmed set over `max(3 W, H)`, version floors that
+  outlive registrations, single-use tickets.
+- **Secrets.** `MK` never leaves the device; `WK` leaves only inside an E2EE payload and is stripped before anything
+  above the core sees the payload; nothing of either is logged; the intro ticket is a bearer value held in memory and
+  never logged.
+- **Linkage.** No key or id repeats across mailboxes; nothing in a record names the device; the two-connection rule.
+
+## 7. Open values and questions for the producer
+
+| # | Question | Recommendation |
+|---|---|---|
+| Q1 | The intro limiter values per requester prefix per target device and per target device over all requesters | **Decided by the user, 2026-10-24:** 10 per hour with a burst of 5 per requester per target device, and 200 per hour per target device, in buckets separate from the one-time prekey limiter (the same values, reused). At the limit a stranger cannot deliver through that node, where the prekey limit only degrades. It caps **bots** (flow F23): a bot device receives at most 200 first contacts per hour at each custodian node, so a public bot needs more custodian nodes |
+| Q2 | The replay window `W` | **Decided by the user, 2026-10-24: 300 s**, the upper bound of a read challenge's validity (spec §1, read challenge limits). A validated node setting |
+| Q3 | Should a client send class U and class N to different nodes when the network has two reachable nodes (2.13)? | **Decided by the user, 2026-10-24: yes.** By default the client sends class U and class N to different nodes when two are reachable, and to the same node only when one is reachable |
+| Q4 | The intro queue cap per device | **Decided by the producer, 2026-10-24:** the node's existing `max_blobs_per_mailbox`, inside the intro storage budget of Q6 (no new setting); a device-side "accept message requests" switch is a Phase 2 UX question. **Added in the second security review (producer, 2026-10-24):** each queue also holds at most 1/64 of the intro budget in bytes (2.7) |
+| Q5 | The per-prefix connection share (16) with two connections per device | **Decided by the producer, 2026-10-24:** no change in v1; recorded as a residual for households and offices behind one address |
+| Q6 | The intro storage budget per network | **Decided by the user, 2026-10-24:** a validated, configurable node setting, default one sixteenth of the network quota (with a 1 GiB quota, 64 MiB: 4 096 first messages of 16 KiB or 256 of 256 KiB) |
+| Q7 | The per-requester limit over all target devices | **Decided by the user, 2026-10-24:** 100 per hour with a burst of 20 per source prefix, a validated node setting. Bots that open many conversations (F23) are the users this limits |
+| Q8 | The repair horizon `H` of the confirmed set (2.8) | **Decided by the user, 2026-10-24:** 7 days, until the swarm card fixes its repair period, which should replace it; the cost is about 40 bytes per blob confirmed in that time, capped per mailbox (2.8) |
+| Q9 | Do unread intro blobs expire? | **Decided by the user, 2026-10-24:** yes, 30 days after the node stored them, aligned with libsignal's `MAX_UNACKNOWLEDGED_SESSION_AGE`. Contact delivery mailboxes keep no time-based expiry: the spec §4.5 rule covers delivery mailboxes only (producer ruling, 2026-10-24) |
+| Q10 | The linking reserve inside the intro budget (2.7) | **Decided by the user, 2026-10-24:** 1/16 of the intro budget, a validated, configurable node setting, never below 4 x 256 KiB (with a 1 GiB quota, 4 MiB: 16 provisioning blobs of 256 KiB; the validation floor, 1 MiB, holds 4); and a PS-024 requirement of at most 2 live temporary bundles per source prefix per node. Temporary queues live minutes, so concurrent linkings at one node are few; an attacker who wants to hold the reserve must keep publishing temporary bundles from at least 4 source prefixes and writing within the limiter |
+| Q11 | A cap per source prefix inside the intro budget (2.7) | **Decided by the user, 2026-10-24 (option a):** each source prefix may hold at most 1/64 of the intro budget at once, in bytes of intro blobs it wrote that are not yet confirmed, released only on confirm or expiry, never on read; the node keeps the prefix-to-blob link in memory only (or as a temporary node-local tag), never the prefix on disk; the cap also covers temporary linking queues. A fill of the budget then needs at least 60 source prefixes. The validation floor: a budget of at least 64 x 256 KiB and a linking reserve of at least 4 x 256 KiB (recommended 4 blobs) |
+
+## 8. Follow-up cards (proposed in the PS-486 hand-back)
+
+Registry (new strings, ADR 0013 rows, ADR 0012 rows); crypto (the two key types, the id, the record, the proofs,
+frozen vectors); proto (`/pigeon/mailbox/1`); node (challenge purposes, write check with the measured cost of 2.14,
+replica treatment, registration and floor, confirmed set with its cap, intro queue with its budget, per-queue byte cap,
+linking reserve, 30-day expiry and limiter, removal of `/pigeon/mailbox/0` and
+the old registry); store (own mailbox keys and account-wide received grants); sdk and core (registration and read path with the two
+connection classes, grants and grant-only messages, send path with the intro fallback, block and rotation); linking
+(the temporary intro queue with its key binding and publication limit, every grant in the provisioning, inside
+PS-024); own-device sync of received grants (Phase 2); a guard that no mailbox is ever registered or read with the device key;
+e2e attacks of spec §7.3; the documentation outside this card's paths. Points, owners and dependencies are in the
+hand-back.
+
+| # | Open point | Owner |
+|---|---|---|
+| O1 | How a stranger reaches a custodian node (ADR 0014 O1) | network-engineer, swarm card |
+| O2 | Replication of blobs with their proofs, of the confirm floor and of the confirmed set; replica treatment in the public network (2.5, 2.11) | network-engineer, swarm card; PS-162 |
+| O3 | Garbage collection of mailboxes nobody reads (spec §4.5 has no time-based expiry for messages), keeping the version tombstone of 2.3 | producer, with the user |
+
+## 9. Sources
+
+- Spec `docs/architecture/v1-design.md` §0, §1, §3.1, §3.2, §3.4, §4.2, §4.4, §4.5, §4.7, §4.8, §7.3, §8, §9.
+- ADR 0001 §2.3 [A4], [A19]; ADR 0004; ADR 0011 §2.6; ADR 0012 AG rules, V10; ADR 0013 §3.2, §3.3; ADR 0014 §2.4 to
+  §2.11, O3; ADR 0015 §2.3; ADR 0018 §3.1, §4, §5, O8; `docs/security/threat-model.md` §2.1, §2.6, §2.9.
+- Code read: `crates/proto/proto/mailbox.proto`, `crates/proto/src/challenge.rs`, `crates/proto/src/limits.rs`,
+  `crates/node/src/auth.rs`, `crates/node/src/challenge.rs`, `crates/node/src/registration.rs`,
+  `crates/node/src/service.rs`, `crates/node/src/store.rs`, `crates/sdk/src/mailbox_auth.rs`,
+  `crates/sdk/src/messenger.rs`, `crates/core/src/contact.rs`, `crates/core/src/envelope.rs`,
+  `crates/core/src/padding.rs`.
+- libsignal `MAX_UNACKNOWLEDGED_SESSION_AGE` (30 days), as cited in ADR 0011, for the intro expiry (2.7, Q9).
+- Signal's sealed sender and unidentified-access key, for the bearer-token alternative:
+  https://signal.org/blog/sealed-sender/
+
+## 10. Compliance with the card
+
+1. A mailbox key that is not the device key and is in no record (2.1, 2.2); a write permission checked before storing:
+   holders (2.5), a stranger's first message (2.7), revocation (2.6), size (2.5), domains and labels (2.10), replay
+   window (2.8); per-actor table (3) and cost formula (2.14); ADR 0014, ADR 0018 §4.1 and the threat model amended.
+2. Spec §4.5, §4.8, §7.3 and §9 lines and the decision-log row edited; new strings and randomness listed (2.9, 2.10).
+3. Follow-up cards, PS-124 and PS-162 review: section 8, 2.11 and the hand-back.
+
+## 11. Amendments
+
+| Date | Card | Change |
+|---|---|---|
+| 2026-10-24 | PS-486 | ADR written; status Proposed |
+| 2026-10-24 | PS-486 (rework, security-lead review) | H1: every challenge-store entry has a purpose (mailbox read, intro read, intro ticket) matched at redemption; only `ReserveIntro` issues tickets, after the limiter (2.4, 2.7). M2: a separate intro storage budget and a per-requester limit over all targets; the "contacts unaffected" claims narrowed to storage (2.7, 4, Q6, Q7). M3: grant-only control messages at rotation, at acceptance, for new devices and in answer to an intro fallback; padding of every intro blob to at least 16 KiB (2.5, 2.6, 2.7). M4: `confirm_ts` inside the signed confirm, floor `confirm_ts - 2 W` on client writes only, confirmed set over the repair horizon `H` for replicas; the invariant restated (2.8, Q8). M5: replica treatment only for authenticated swarm nodes; a client's replica flag refused; "client-submitted" defined (2.3, 2.5). M6: the linking path through a temporary intro queue, with no secret in the code (2.7, 2.11). L1 grant send and accept rules, stripping, no logging (2.5); L2 no automatic rotation on any device revocation, aligned in 2.6, 3 and the threat model; L3 the version floor outlives the registration (2.3); L4 unattributable grantee spam (4); L5 timing differs (2.5); L6 the intro-read challenge is class N (2.13). Logging rule, owner spreads v + 1, no network binding (2.1, 2.3, 4). Bucket checks aligned with `padding.rs` (2.5, 2.7) |
+| 2026-10-24 | PS-486 (rework) | **Decisions recorded.** User, 2026-10-24: Q1 intro limiter 10 per hour with a burst of 5 per requester per target device and 200 per hour per target device, in separate buckets (bots of flow F23 are capped by it); Q2 `W` = 300 s; Q3 class U and class N go to different nodes by default when two are reachable, to one node only when one is reachable. Producer, 2026-10-24, within existing values: Q4 the intro queue cap is `max_blobs_per_mailbox`; Q5 no change to the per-prefix share of 16, kept as a residual. Q6 (intro storage budget), Q7 (per-requester limit over all targets) and Q8 (repair horizon) stay open with a recommendation each |
+| 2026-10-24 | PS-486 (rework, second security-lead review) | **Decisions recorded.** User, 2026-10-24: Q6 intro budget one sixteenth of the network quota, a validated, configurable node setting; Q7 per-requester limit over all targets 100 per hour with a burst of 20; Q8 repair horizon `H` 7 days; Q9 unread intro blobs expire after 30 days (libsignal `MAX_UNACKNOWLEDGED_SESSION_AGE`). Producer ruling: the spec §4.5 no-expiry rule covers contact delivery mailboxes only. **Fixes.** M1: per-queue byte cap of 1/64 of the intro budget, a linking reserve strangers cannot consume (Q10 open, 1/16 recommended), 30-day expiry; residuals in 2.7 and 4 bounded. M2: received grants are account-wide secrets carried by the linking provisioning (v1) and own-device sync (Phase 2); no grant-only message from correspondents when a device joins; the Phase 2 claim and 2.6, 2.11 aligned (2.5, 2.7). L-a confirmed set capped at `max_blobs_per_mailbox` entries per mailbox, oldest dropped first, counted in the quota (2.8). L-b a new registration version goes only to class U connections, replication does the rest (2.3, 2.6). L-c the temporary bundle and its queue binding are accepted only under the key whose hash is the temporary `AccountId` (2.7, 2.11) |
+| 2026-10-24 | PS-486 (rework r4, security-lead r3) | **Decisions recorded.** User, 2026-10-24: Q10 linking reserve 1/16 of the intro budget, a validated, configurable node setting, plus a PS-024 requirement of at most 2 live temporary bundles per source prefix per node; Q11 each source prefix may hold at most 1/64 of the intro budget at once (bytes of intro blobs it wrote that are not yet confirmed, released only on confirm or expiry, never on read), the prefix link kept in memory only or as a temporary node-local tag and never the prefix on disk, the cap also covering temporary linking queues. **Fixes.** M (prefix share): 2.7 "Storage of its own" and the `PutIntro` check order, 2.11 node intro card with its required tests, 2.14 cost, 4 residual (a fill needs at least 60 source prefixes, the linking reserve excluded, not 64 queues), Q10, Q11. L (validation floor): an intro budget below 64 x 256 KiB and a linking reserve below 4 x 256 KiB are refused by setting validation (2.7) |
+| 2026-10-24 | PS-486 (rework r5, security-lead r4) | M: the per-source-prefix share is released only on confirm or expiry, never on read, because a read does not delete the blob (spec §4.5); otherwise a prefix could write into its own queue, read it without confirming and refill its share without limit. Aligned in 2.7, 2.11 (new node intro test: after a read without a confirm the share stays held and a write over the share is refused), Q11, the threat model 2.9 and the spec decision row |

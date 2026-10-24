@@ -75,6 +75,9 @@ meaning and what validation refuses.
 | `--replicate` | `PIGEON_REPLICATE` | off | Forward every accepted `Put` to all `--peer`s. |
 | `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | Let identities register new mailboxes here. Needs `--max-mailboxes`. A node without it only serves mailboxes it already has. |
 | `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. |
+| `--allow-new-identities` | `PIGEON_ALLOW_NEW_IDENTITIES` | off | Let a client bring a new identity into a network through this node. Needs `--max-identities` and `--served-network`. Identities that reach the node by replication or from a bridge are not affected. |
+| `--max-identities <n>` | `PIGEON_MAX_IDENTITIES` | none | Most identities that entered through this node; over it, a new identity gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-identities`. There is no default: the owner chooses. |
+| `--served-network <hex>` | `PIGEON_SERVED_NETWORKS` | none | A network this node serves, written as the hexadecimal of its id (1 to 255 bytes). A new identity is taken only if it lists one of them. Repeat the flag, or comma-separate in the variable. Needed with `--allow-new-identities`, and only valid with it. |
 | `--max-total-bytes <n>` | `PIGEON_MAX_TOTAL_BYTES` | 1073741824 (1 GiB) | Most blob bytes stored in total. Greater than zero. |
 | `--max-blobs-per-mailbox <n>` | `PIGEON_MAX_BLOBS_PER_MAILBOX` | 10000 | Most blobs in one mailbox. Greater than zero. |
 | `--redial-secs <n>` | `PIGEON_REDIAL_SECS` | 5 | Seconds between attempts to reconnect to peers that are down. Greater than zero. |

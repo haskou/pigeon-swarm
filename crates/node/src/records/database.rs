@@ -103,10 +103,12 @@ fn connect(path: &Path) -> Result<Connection, RecordStoreError> {
 }
 
 /// Every table and trigger, in the one order of the file: the `IdentityDoc` that
-/// the others are guarded by, the `Profile`, the `DeviceList` with the triggers
+/// the others are guarded by with the count of identities admitted through this
+/// node (PS-371), the `Profile`, the `DeviceList` with the triggers
 /// of both, then the bundle and prekey tables with their own.
 fn create_schema(connection: &Connection) -> Result<(), RecordStoreError> {
     RecordTable::IdentityDoc.create(connection)?;
+    super::identity_doc::create_admitted_table(connection)?;
     RecordTable::Profile.create(connection)?;
     device_list::create_table(connection)?;
     for table in GUARDED_TABLES {

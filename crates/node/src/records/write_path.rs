@@ -94,6 +94,7 @@ pub(super) fn publish<P: Publication>(
         Decided::Answer(answer) => return Ok(answer),
         Decided::Write(change) => change,
     };
+    super::probe::decided();
     let mut writer = database.writer();
     let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(answer) = publication.guard(&transaction)? {

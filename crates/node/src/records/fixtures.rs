@@ -22,7 +22,7 @@ use rusqlite::Connection;
 
 use super::RecordStoreError;
 use super::device_list::{DevicePurge, PurgeScope, SqliteDeviceListStore};
-use super::identity_doc::SqliteIdentityDocStore;
+use super::identity_doc::{IdentityAdmission, ServedNetworks, SqliteIdentityDocStore};
 use super::profile::SqliteProfileStore;
 
 /// Two canonical test seeds (the vectors of ADR 0001 section 2.4); strings,
@@ -93,6 +93,22 @@ impl Account {
         self.signer().device_list(version, devices).unwrap()
     }
 }
+
+/// An admission policy that takes up to `max_identities` identities that list
+/// one of the `served` networks.
+pub(super) fn open_admission(max_identities: u64, served: &[&str]) -> IdentityAdmission {
+    let networks = served
+        .iter()
+        .map(|name| NetworkId::new(name.as_bytes().to_vec()).unwrap());
+    IdentityAdmission::Open {
+        max_identities: std::num::NonZeroU64::new(max_identities).unwrap(),
+        served_networks: ServedNetworks::new(networks).unwrap(),
+    }
+}
+
+/// A third account, for the tests that need more than Alice and Bob.
+pub(super) const SEED_CAROL: &[u8; 64] =
+    b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
 
 /// A fresh device authentication key (real key, OS random).
 pub(super) fn new_key() -> DeviceAuthPublicKey {
@@ -195,9 +211,14 @@ pub(super) struct Directory {
 
 impl Directory {
     pub(super) fn new() -> Self {
+        Self::with_admission(IdentityAdmission::Closed)
+    }
+
+    /// As [`new`](Self::new), for a node with an admission policy.
+    pub(super) fn with_admission(admission: IdentityAdmission) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("directory.db");
-        let docs = Arc::new(SqliteIdentityDocStore::open(&path).unwrap());
+        let docs = Arc::new(SqliteIdentityDocStore::open_with_admission(&path, admission).unwrap());
         Self {
             alice: Account::of(SEED_ALICE),
             bob: Account::of(SEED_BOB),

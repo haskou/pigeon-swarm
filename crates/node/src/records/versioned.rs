@@ -15,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 
 use crate::records::RecordStoreError;
 use crate::records::device_list::RecordFormat;
+use crate::records::identity_doc::AdmissionRefusal;
 
 /// What the node answers to a published `IdentityDoc` or `Profile` (ADR 0014
 /// section 2.2). Each variant is one wire answer.
@@ -48,6 +49,10 @@ pub enum RecordPublishOutcome {
     /// `UNKNOWN_ACCOUNT`: a `Profile` for an account without a stored
     /// `IdentityDoc`. An `IdentityDoc` is never answered with this.
     UnknownAccount,
+    /// A first `IdentityDoc` that a client submitted is not admitted
+    /// (`REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, or a network this node does not
+    /// serve). Only `publish_from_client` of the `IdentityDoc` store answers it.
+    Refused(AdmissionRefusal),
 }
 
 /// The two public records that live in a [`RecordTable`].

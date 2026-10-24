@@ -15,9 +15,13 @@ use std::{
 use clap::{Parser, Subcommand};
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 
+mod connection_limits;
+mod identity_admission;
+
+pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
+
 use crate::{
     challenge::ChallengeLimits,
-    connection_gate::{GateLimits, PrefixLengthError, PrefixLengths},
     records::prekeys::{PrekeyLimits, PrekeyLimitsError},
     registration::AdmissionPolicy,
     request_limiter::RequestRate,
@@ -196,6 +200,10 @@ pub struct Config {
     #[arg(long, env = "PIGEON_MAX_MAILBOXES")]
     pub max_mailboxes: Option<u64>,
 
+    /// Who may bring a new identity in through this node (PS-371).
+    #[command(flatten)]
+    pub identity_admission: IdentityAdmissionArgs,
+
     /// One-time prekeys one requester (source prefix) may take per hour from
     /// one device (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60.
     #[arg(long, env = "PIGEON_PREKEY_REQUESTER_PER_HOUR", default_value_t = 10)]
@@ -307,6 +315,7 @@ impl Config {
             }
             _ => {}
         }
+        self.identity_admission.validate()?;
         self.prekey_limits().map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
@@ -317,54 +326,6 @@ impl Config {
             );
         }
         Ok(())
-    }
-
-    /// Rejects connection limits that cannot work: a zero count, a share that
-    /// exceeds the total it is part of, or a prefix length out of range.
-    fn validate_connection_limits(&self) -> Result<(), String> {
-        let counts = [
-            ("--max-incoming-connections", self.max_incoming_connections),
-            ("--max-pending-incoming", self.max_pending_incoming),
-            ("--max-connections-per-peer", self.max_connections_per_peer),
-            ("--max-incoming-per-prefix", self.max_incoming_per_prefix),
-        ];
-        for (flag, value) in counts {
-            if value == 0 {
-                return Err(format!("{flag} must be greater than zero"));
-            }
-        }
-        if self.max_connections_per_peer > self.max_incoming_connections {
-            return Err(
-                "--max-connections-per-peer must not exceed --max-incoming-connections".to_owned(),
-            );
-        }
-        if self.max_incoming_per_prefix > self.max_incoming_connections {
-            return Err(
-                "--max-incoming-per-prefix must not exceed --max-incoming-connections".to_owned(),
-            );
-        }
-        self.prefix_lengths()
-            .map_err(|err| format!("--ipv4-prefix-bits / --ipv6-prefix-bits: {err}"))?;
-        Ok(())
-    }
-
-    fn prefix_lengths(&self) -> Result<PrefixLengths, PrefixLengthError> {
-        PrefixLengths::new(self.ipv4_prefix_bits, self.ipv6_prefix_bits)
-    }
-
-    /// The limits of the connection gate.
-    ///
-    /// # Errors
-    /// [`PrefixLengthError`] when a prefix length is out of range;
-    /// [`Config::validate`] refuses such a configuration before this is called.
-    pub fn gate_limits(&self) -> Result<GateLimits, PrefixLengthError> {
-        Ok(GateLimits {
-            max_pending_incoming: self.max_pending_incoming,
-            max_established_incoming: self.max_incoming_connections,
-            max_established_per_peer: self.max_connections_per_peer,
-            max_incoming_per_prefix: self.max_incoming_per_prefix,
-            prefixes: self.prefix_lengths()?,
-        })
     }
 
     /// The request rate of one connection.
@@ -451,6 +412,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connection_gate::PrefixLengths;
 
     fn peer_id_text() -> String {
         PeerId::random().to_string()

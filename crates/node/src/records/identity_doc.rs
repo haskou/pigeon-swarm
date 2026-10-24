@@ -27,13 +27,26 @@
 //! `DeviceList`s (which cost no signature work, section 2.4) would cost one
 //! each.
 //!
-//! Admission of a first document that a client submits (`REGISTRATION_CLOSED`,
-//! `QUOTA_EXCEEDED`, the network this node serves) is a policy of the network
-//! protocol card (PS-353); it can tell a first document with
-//! [`AccountKeyLookup::account_keys`](super::device_list::AccountKeyLookup::account_keys).
+//! **Admission of a first document that a client submits** (PS-371:
+//! `REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, the network this node serves) is
+//! [`IdentityDocStore::publish_from_client`], which applies the node's
+//! [`IdentityAdmission`]; [`IdentityDocStore::publish`] is the intake of records
+//! that were admitted elsewhere (replication, bridges) and applies none of it.
+//! "First" is an account without a stored document, which is what
+//! [`AccountKeyLookup::account_keys`](super::device_list::AccountKeyLookup::account_keys)
+//! answers `None` for; the store decides it on the row it reads inside its write
+//! transaction, where the count against `max_identities` is made too, so two
+//! first documents cannot both take the last place.
 
+mod admission;
+mod admitted;
 mod pinned;
 mod sqlite;
+
+#[cfg(test)]
+mod admission_race_tests;
+#[cfg(test)]
+mod admission_tests;
 
 #[cfg(test)]
 mod key_check_tests;
@@ -52,6 +65,8 @@ use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, Signed};
 use super::RecordStoreError;
 use super::versioned::{Header, RecordPublishOutcome};
 
+pub use admission::{AdmissionRefusal, IdentityAdmission, NoServedNetwork, ServedNetworks};
+pub(super) use admitted::create_table as create_admitted_table;
 pub(super) use pinned::{KeyCheck, check_keys};
 pub use sqlite::SqliteIdentityDocStore;
 
@@ -64,6 +79,18 @@ pub trait IdentityDocStore: Send + Sync {
     /// [`RecordStoreError`] when the database fails or the account's stored
     /// document is not valid (its writes are refused). Nothing was changed.
     fn publish(&self, record: &[u8]) -> Result<RecordPublishOutcome, RecordStoreError>;
+
+    /// As [`publish`](Self::publish), for a document that **a client submitted
+    /// to this node**: a first document of an unknown account is also subject to
+    /// the node's [`IdentityAdmission`] (`REGISTRATION_CLOSED`,
+    /// `QUOTA_EXCEEDED`, the network this node serves; ADR 0014 section 2.4).
+    /// An update of a known account is taken whatever networks it lists, so that
+    /// a leave is learned. The policy is the store's own, never an argument: no
+    /// request can choose the intake that skips it.
+    ///
+    /// # Errors
+    /// As [`publish`](Self::publish). A refusal is an outcome, not an error.
+    fn publish_from_client(&self, record: &[u8]) -> Result<RecordPublishOutcome, RecordStoreError>;
 
     /// The stored bytes of the highest accepted document, unchanged
     /// (`FetchRecord`).

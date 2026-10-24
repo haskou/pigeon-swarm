@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The identities that entered through this node (card PS-371): one row per
+//! account whose first `IdentityDoc` a client submitted and the admission policy
+//! took. `max_identities` counts these rows and nothing else, so a record that
+//! arrived by replication or by a bridge is never counted (ADR 0014 O6).
+//!
+//! Every function takes the connection of the caller's open transaction: the
+//! count, the check against the quota and the insert of a new row happen under
+//! one `BEGIN IMMEDIATE`, so two first documents cannot both take the last place.
+
+use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
+use rusqlite::Connection;
+
+use crate::records::RecordStoreError;
+
+/// Creates the table if it is missing.
+pub(in crate::records) fn create_table(connection: &Connection) -> Result<(), RecordStoreError> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS admitted_identities (
+            account_id BLOB PRIMARY KEY CHECK (length(account_id) = 32)
+        ) WITHOUT ROWID;",
+    )?;
+    Ok(())
+}
+
+/// How many identities entered through this node.
+pub(super) fn count(connection: &Connection) -> Result<u64, RecordStoreError> {
+    let admitted: i64 =
+        connection.query_row("SELECT count(*) FROM admitted_identities", [], |row| {
+            row.get(0)
+        })?;
+    u64::try_from(admitted).map_err(|_| RecordStoreError::InconsistentRow)
+}
+
+/// Whether the account has a stored `IdentityDoc`, whoever brought it in: the
+/// test for a first document, read in the transaction that stores it.
+pub(super) fn has_document(
+    connection: &Connection,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+) -> Result<bool, RecordStoreError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM identity_docs WHERE account_id = ?1)",
+        [account_id.as_slice()],
+        |row| row.get(0),
+    )?)
+}
+
+/// Counts the account as one that entered through this node.
+pub(super) fn record(
+    connection: &Connection,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+) -> Result<(), RecordStoreError> {
+    connection.execute(
+        "INSERT OR IGNORE INTO admitted_identities (account_id) VALUES (?1)",
+        [account_id.as_slice()],
+    )?;
+    Ok(())
+}
+
+/// Frees the place of a removed account.
+pub(super) fn forget(
+    connection: &Connection,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+) -> Result<(), RecordStoreError> {
+    connection.execute(
+        "DELETE FROM admitted_identities WHERE account_id = ?1",
+        [account_id.as_slice()],
+    )?;
+    Ok(())
+}

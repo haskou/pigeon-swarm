@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn derive_from_pieces<const L: usize>(r: &[u8; 32], domain: &[u8], ikm_pieces: &[&[u8]], context: &[&[u8]], output: &mut [u8; L]) {
+    let mut extract = HkdfExtract::<Sha256>::new(Some(&r[..]));
+    for piece in ikm_pieces {
+        extract.input_ikm(piece);
+    }
+    let (mut prk, expander) = extract.finalize();
+    prk[..1].zeroize();
+    let mut info: Vec<&[u8]> = Vec::new();
+    info.push(domain);
+    let _cannot_fail = expander.expand_multi_info(&info, output);
+}

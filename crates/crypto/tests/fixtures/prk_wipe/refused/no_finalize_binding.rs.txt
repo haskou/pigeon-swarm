@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+fn derive_from_pieces() {
+    let prk = [0_u8; 32];
+}

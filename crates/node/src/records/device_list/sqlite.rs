@@ -40,6 +40,28 @@ CREATE TABLE IF NOT EXISTS device_lists (
 ) WITHOUT ROWID;
 ";
 
+/// Creates the `device_lists` table if it is missing. The `IdentityDoc` store
+/// calls it so that removing an account can delete the row whichever store was
+/// opened first.
+pub(in crate::records) fn create_table(connection: &Connection) -> Result<(), RecordStoreError> {
+    connection.execute_batch(SCHEMA)?;
+    Ok(())
+}
+
+/// Deletes the list, the join and the floor of `account_id` through
+/// `connection`, which belongs to the caller's open transaction: the removal of
+/// an account (PS-352) commits or rolls back with the `IdentityDoc` it removes.
+pub(in crate::records) fn delete_row(
+    connection: &Connection,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+) -> Result<bool, RecordStoreError> {
+    let deleted = connection.execute(
+        "DELETE FROM device_lists WHERE account_id = ?1",
+        [account_id.as_slice()],
+    )?;
+    Ok(deleted > 0)
+}
+
 /// The node's `DeviceList` store on a `SQLite` file.
 pub struct SqliteDeviceListStore {
     keys: Arc<dyn AccountKeyLookup>,
@@ -77,7 +99,7 @@ impl SqliteDeviceListStore {
         // `journal_mode` returns a row, so it cannot go through `execute_batch`.
         connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
         connection.execute_batch("PRAGMA synchronous = FULL;")?;
-        connection.execute_batch(SCHEMA)?;
+        create_table(&connection)?;
         Ok(Self {
             keys,
             purge,

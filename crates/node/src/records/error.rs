@@ -25,6 +25,13 @@ pub enum RecordStoreError {
     /// [`RecordStoreError::CorruptJoin`].
     #[error("a stored device list row is inconsistent; its writes are refused")]
     InconsistentRow,
+    /// A stored `IdentityDoc` or `Profile` row does not decode, does not verify
+    /// (`IdentityDoc`), belongs to another account or has a format that is not a
+    /// format. Writes of the account are refused (fail closed): the row is never
+    /// repaired from the next record, which would drop the floor (ADR 0014
+    /// section 2.10, "a floor that is dropped ... is a rollback hole").
+    #[error("a stored identity record is not valid; its writes are refused")]
+    CorruptRecord,
     /// The decision code reached a state that the checks before it exclude.
     /// Refused rather than guessed.
     #[error("the device list decision reached an impossible state")]

@@ -52,3 +52,4 @@ mod test_support;
 pub use format::RecordFormat;
 pub use ports::{AccountKeyLookup, DeviceListStore, DevicePurge, PublishOutcome, PurgeScope};
 pub use sqlite::SqliteDeviceListStore;
+pub(in crate::records) use sqlite::{create_table, delete_row};

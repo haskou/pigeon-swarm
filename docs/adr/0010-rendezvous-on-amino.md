@@ -145,8 +145,8 @@ can be checked as a whole (disjoint from `addresses`, one canonical order) witho
 Space: at most `1 + 8 x (1 + 128)` = **1 033 bytes**. With `capabilities` that is 2 074 bytes; PS-188 fixes the cap of
 `addresses` and the total envelope size so that the sealed value stays within 10 240 bytes with the other fields.
 
-**What a reader acting for a client does with a record.** This applies once O6 is decided (card PS-359): a client
-cannot open the record itself, so the reader is whoever O6 names. It uses `client_addresses` and ignores `addresses`.
+**What a reader acting for a client does with a record.** A client cannot open the record itself, so the reader is
+the member gateway of 2.3.2 (O6, card PS-359; proposed, needs decision). It uses `client_addresses` and ignores `addresses`.
 A record with an empty `client_addresses` is **skipped for client use**: the reader never falls back to
 `addresses`, never guesses a port and never rewrites an address. A node that lists `/pigeon/signal/0` but has no
 `client_addresses` is not a signal node for clients (ADR 0015 §2.8.3, reachability). If no record has a client-facing address, the client's layer is
@@ -178,6 +178,80 @@ valid. Two negative tests are required by name: an entry with a non-minimal vari
 written with a redundant continuation byte) gives `ClientAddressNotCanonical`, and the same address listed twice in
 two byte forms never reaches the sort check as two entries.
 
+### 2.3.2 Who reads the record for a client (answers O6; proposed, needs decision)
+
+Added by PS-359. A client is not a network member and never holds the `pnet` key (ADR 0003 §3.1, §3.7; ADR 0018 §1),
+so it cannot derive the AEAD key and **cannot open the sealed record**. Spec §4.3.1 item 4 says of the record: "Only
+members can find and read it, and their nodes cannot be enumerated from outside the network by reading the records".
+That property is about reading the records, which stays true; a gateway answer is **another way to enumerate** that the
+sentence does not cover, so it is the user's decision (below), not something the spec text already allows. ADR 0015
+§2.8.3 said the client "reads the K slots it already reads"; it does not, and that text is corrected. The client's
+need is small: for a given signal key, the client endpoints of the nearest nodes that serve `/pigeon/signal/0` (ADR 0015
+§2.3, §2.8.2). Four ways to give it that:
+
+| | 1. Member gateway resolves (recommended) | 2. Invitation and peer cache | 3. Gateway forwards the signals | 4. Recipient names its nodes |
+|---|---|---|---|---|
+| How | The gateway the client already talks to reads the slots as a member and answers one new client-protocol request: given the derived key, return up to a few `client_addresses` entries of the nearest records whose `capabilities` list the service. Nothing else of the record leaves the gateway | Invitation (spec §4.3.1 item 2) and the client's peer cache carry client endpoints of a few nodes | The client sends `Send` and `Listen` to its gateway, which sends them to the nearest signal nodes over the member network and relays the answers | The recipient picks nodes it reached and tells each contact, inside the E2EE session, with the `signal_id` (ADR 0015 O1) |
+| A non-member learns | For each query, the client endpoint (IP, port, `PeerId`, `certhash`) of a few members, and that these IPs are in **this** network. By repeating queries with other keys, a non-member who reaches any gateway can list every member that runs a client endpoint. A port scan finds a Pigeon listener but not its network | Only what the inviter chose to list; no new exposure | Nothing new: the client sees only its gateway | Nothing, unless a contact is not trusted (then the named nodes) |
+| A malicious gateway can | **Deny** calls (empty list, dead nodes): no new power, it already sees the client's IP and mailbox traffic and can drop all of it. **Observe, which is new power:** it chooses which nodes receive the client's `Listen` and `Send`, so it can return itself or colluding members (any member can be one) for a `signal_id` of its choice. Those nodes see `signal_id`, the IP, the `PeerId` and the timing (ADR 0015 §2.5), and with both parties behind gateways of one attacker they see the call pattern. Today the gateway sees only the derived key, never `signal_id`. The client cannot check the answer: it holds no trust root for members, and a member can sign any record (O3) | The inviter is checked by the signature on the invitation; a gateway cannot change the list | Drop, delay, or read the metadata of every signal (`signal_id`, time); the payload stays E2EE. Same power as for mailboxes | Not involved in choosing |
+| Cost | One request type, a read the gateway already does to know its members, one cached answer per key. The client connects to up to 5 nodes with a fresh key each (ADR 0018); in a browser each is a WebRTC-direct connection (measure in the calls spike, ADR 0015 O2) | Nothing new to build, but the list is small and stale: nodes leave, addresses change | Amends ADR 0015 §2.2 ("no node-to-node forwarding") and its alternative 5.3; signal nodes see the gateway's IP, so every client of a gateway shares one source prefix in the per-prefix limits (the problem ADR 0014 O1 already names); the gateway holds one long poll per listening client | Every change of node needs a message to every contact; a stale list means a missed ring (ADR 0015 §2.7) |
+| Fits "the 3 closest" (ADR 0015 §2.3, §2.8.2) | **Yes, as far as the gateway can read.** The gateway orders the records it has read; a slot holds one record, so the order is complete only as far as K slots, the per-member slot choice and the insider overwrite allow (O1, O3). Sender and recipient get the same nearest nodes while their gateways have the same view | **No.** A client with a few nodes cannot compute the closest among all members; sender and recipient hold different lists and rings are missed | Yes (the gateway computes it), but the client never sees the list | Replaces the rule: no closest-node set at all |
+
+**Recommended: 1, bounded as follows (all proposed, needs decision).** It is the only one that keeps ADR 0015's rule and
+its client-side send as they are. Item 2 stays what it is, the way a client finds its **first** gateway (spec §4.3.1
+items 1 and 2); it cannot give the nearest set. Item 3 has the least exposure **for non-members** and one connection per client, which suits
+a browser, but the gateway then learns `signal_id` itself (not only the derived key), the ring times and which client
+listens, which is more than item 1 gives it. It is the alternative to take if the user refuses the exposure of item 1 or the calls spike shows that
+several connections from a browser cost too much; it needs ADR 0015 §2.2 and §5.3 amended and is a separate card. Item 4
+is a different design of ADR 0015 §2.3 and is not proposed here.
+
+- **What the gateway returns.** Only `client_addresses` entries, filtered by the gateway itself: it drops a record whose
+  `capabilities` lack `/pigeon/signal/0` or whose `client_addresses` is empty (2.3.1), so the client learns
+  `capabilities` only as "in the list". At most **8** entries per answer (proposed; `signal_nodes + signal_slack` is 5,
+  and the rest cover a node found absent at negotiation, ADR 0015 §2.8.2). Never `addresses`, never `issued_at`, never
+  a record that failed the R4 checks.
+- **What it is allowed to answer, and why a per-request limit is not enough.** The attacker chooses the key and the
+  answer is the 8 nearest, so enumeration is cheap. A walk that always asks just past the last answer needs about N/8 to
+  N/4 queries for N members; random keys (author's simulation, uniform ids, 8 nearest) took about 59 queries for N = 100
+  and about 1 200 for N = 1 000, the same order as (N/8)·H_N (about 65 and 940); estimates, not measurements of a product. A per-prefix limit does not stop this: prefixes are scarcer but not
+  unforgeable (ADR 0018 §3.2), and an IPv6 attacker has many. Without (a) below, enumeration of a network of hundreds of
+  members costs hundreds of requests. Proposed set (needs decision):
+  (a) bind the query budget to the **admitted account** when the network's policy requires an invitation (spec §4.6),
+  not to the prefix; (b) a gateway-wide budget of **distinct `client_addresses` disclosed per window to callers that are
+  not admitted**, after which the gateway answers only from the set it has already disclosed; (c) a cap on distinct
+  derived keys per connection and per prefix per day. The values are for the implementing card. Whether (a) applies, that
+  is, whether only admitted accounts are answered, is **part of the user decision** below.
+- **What the client does with the answer (it is untrusted).** It re-applies the shape rule and the address class of
+  2.3.1 to every returned entry (product shape, canonical bytes, refused classes, not relayed), refuses an answer with
+  more than 8 entries, and refuses an entry whose `/p2p` id is not the Ed25519 identity form. **Residual:** private
+  ranges stay allowed in 2.3.1 (a private network can be LAN-only), so a lying gateway can still make the client dial
+  RFC 1918 or LAN addresses, at most 8 QUIC or WebRTC-direct dials with a fresh key each. A client setting that
+  forbids private ranges outside LAN-only networks would close it; proposed, needs decision.
+- **Order and completeness.** The gateway can only order what it can read (O1, O3); the client cannot check the order, so
+  a lying gateway can put its own nodes first. ADR 0015 §2.8.5 relies on this and is qualified there.
+
+- **What the gateway learns.** The derived key `SHA-256("pigeon.signal-key.v1" || signal_id)` for each query, as a
+  node on a public lookup path does (ADR 0015 §2.3); not `signal_id`. It already knows the client's IP.
+- **What each actor sees, before and after (option 1, honest gateway; the lying gateway is in the table above).**
+
+| Actor | Before | After |
+|---|---|---|
+| Gateway | The client's IP and mailbox traffic; for a signal-node query nothing | Also the derived key of each signal-node query; not `signal_id`, not the ring times |
+| Client (and anyone who connects) | Its own gateway | Also the client endpoints of up to 8 members per query, and that those IPs are in this network |
+| Signal node | A `Send` or `Listen` for a `signal_id` from a client IP and fresh `PeerId` | The same; it is chosen by the gateway, not by the client's own computation |
+| Other members | Not visible to clients | Their client endpoints are visible to clients, if they set `client_addresses` and the service on |
+| Lying gateway with colluding members | Could drop the client's traffic | Also place observers on a chosen `signal_id` (table above) |
+
+- **Needs user decision (it changes what a client, and so what anyone who can connect, sees):** that a gateway in a
+  private network tells its clients the client endpoints of other members; and whether it tells only admitted accounts,
+  with the query budget bound to the account (a).
+  Proposed sentences for spec §4.8 (not edited here): *Gateway of a private network: also learns the derived key of
+  every signal-node query; it tells the client, for that key, the client endpoint (address, `PeerId`) of up to 8 members
+  that serve signalling. A non-member who is served this learns that those IPs are in the network.*
+- **Same question in the public network.** The client swarm runs no Kademlia and no Identify (ADR 0018 §1.1), so the
+  lookup of ADR 0015 §2.8.4 cannot be run by the client either; the gateway would run it. Out of this card; recorded as a
+  follow-up in ADR 0015 O6.
+
 ### 2.4 Open points (neither the spec, the user nor a spike decided them)
 
 | # | Point | Where it is decided |
@@ -187,7 +261,7 @@ two byte forms never reaches the sort check as two entries.
 | O3 | Mitigation of the **insider overwrite**: every member derives the same signing keys, so any member can overwrite a slot or bump its sequence number. K slots and a later membership certificate (spec §4.6) limit it; they do not remove it | security-lead review of 2.3 |
 | O4 | Probing policy and caps for public providers (2.2) | PS-030 |
 | O5 | The public publication test (S8b): `ADD_PROVIDER` on a random key read from a second process at 0, 5 and 30 minutes; a sealed IPNS record under a throwaway name; how many of about 20 servers reject a custom-key `PUT_VALUE`. About 100 small RPCs to 20 to 40 servers whose operators see the testing host's IP. **Needs the user's approval; not run.** | the user |
-| O6 | **A client cannot open the sealed record.** The record is sealed under a key from the PSK, and a client never holds the PSK (ADR 0003 §3.1, §3.7). ADR 0015 §2.8.3 says a client "reads the K slots it already reads"; a client does not read them. Candidates (not decided here): a gateway node that is a member reads the slots and returns only `client_addresses` and the capabilities the client asked for, over the client protocol; or the invitation and the peer cache carry the client addresses. The first shows a client the IPs of other members' client endpoints, so it **exposes the members' client endpoints to non-members**; the second needs no read. Until decided, 2.3.1 defines what the record says, not who reads it. Card PS-359 decides it | technical-director and security-lead, with ADR 0015's owner |
+| O6 | **A client cannot open the sealed record.** The record is sealed under a key from the PSK, and a client never holds the PSK (ADR 0003 §3.1, §3.7). ADR 0015 §2.8.3 said a client "reads the K slots it already reads"; that is corrected. **Proposed answer in 2.3.2 (PS-359): a member gateway reads the slots and returns only the `client_addresses` of the nearest nodes that serve the signal service, over the client protocol.** It exposes those members' client endpoints, and their membership of this network, to every client the gateway answers, which the spec's "cannot be enumerated from outside the network by reading the records" (§4.3.1 item 4) does not cover, because this is a second way to enumerate; a lying gateway can also place observers next to a chosen `signal_id`; **needs user decision**, with the second decision of whether only admitted accounts are answered (the query budget bound to the account, 2.3.2). The invitation and the peer cache stay the way to find a first gateway but cannot give the nearest set; forwarding signals through the gateway is the fallback if the user refuses (2.3.2) | technical-director and security-lead, with ADR 0015's owner; the user for the exposure |
 | O7 | The values of 2.3.1 (16 x 64 for `capabilities`, 8 x 128 for `client_addresses`, the ASCII alphabet, the separate field instead of a flag, "no fallback to `addresses`", the blob version byte as the only version, the product shape, the refused address classes) | technical-director and security-lead (PS-188) |
 
 ### 2.5 Interface and settings for `crates/net`
@@ -258,6 +332,7 @@ Negative / accepted:
 
 - Criterion 1, item "rendezvous": sections 2.1 to 2.6.
 - PS-356: section 2.3.1 (the fields), the R4 row in 2.3 and O6 and O7 in 2.4.
+- PS-359: section 2.3.2 (who reads the record for a client), the reader paragraph of 2.3.1 and O6 in 2.4.
 - Criterion 2: the §4.3.1 item 4 text, the §9 risk bullets, the decision-log row and the S8 row of spec §8.
 
 ## 8. Reproduce
@@ -278,3 +353,5 @@ objects are named `pigeon-ps008-*`): `spikes/s8/run.sh 'cargo build --release --
 | 2026-10-23 | PS-018 (rework) | Status Proposed as a whole; blockers R1 to R7 listed as required before Accepted (card PS-188); the bare label `pigeon.rendezvous.v1` has no role, the `/name/` label has no vector yet; the S8 facts are renumbered S8-1 to S8-7 so they do not clash with the blockers R1 to R7 |
 | 2026-10-24 | PS-356 | New 2.3.1: `capabilities` defined (sorted, de-duplicated, at most 16 entries of at most 64 bytes), the client-facing address as a separate field `client_addresses` (ADR 0015 O7), the R4 checks with typed errors, the canonical-form rules and the format-version answer; R4 row points to it; O6 (a client cannot open the sealed record) and O7 (the proposed values) added; all proposed, needs decision |
 | 2026-10-24 | PS-356 (rework) | 2.3.1: `client_addresses` entries are canonical (two product shapes, one `certhash`, Ed25519 identity `/p2p`, decode and re-encode to identical bytes, `ClientAddressNotCanonical`), address-class refusals (`ClientAddressNotRoutable`), `Disjoint` defined on the canonical form with `/p2p` stripped, the 128-byte cap justified against the 101-byte profile, the relay rule cited to spec §4.3, the reader-for-a-client wording tied to O6 (card PS-359); O6 notes that the gateway candidate exposes members' client endpoints to non-members |
+| 2026-10-24 | PS-359 | New 2.3.2: four ways a client without the PSK can learn `client_addresses` and the serving nodes compared (what a non-member learns, what a lying gateway can do, cost, fit with the 3-closest rule); recommended: the member gateway answers a bounded query with `client_addresses` only; exposure of members' client endpoints to clients needs user decision; O6 answered and the reader paragraph of 2.3.1 names the gateway; proposed |
+| 2026-10-24 | PS-359 (rework) | 2.3.2: a lying gateway can observe, not only deny; before/after table per actor; client-side checks on the answer and the LAN-address residual; enumeration cost stated (simulated) and a mitigation set (a) to (c), with the admitted-account binding in the user decision; item 3 exposure qualified; gateway order depends on O1 and O3 |

@@ -70,12 +70,20 @@ pub enum StoreError {
     /// Nothing is rewritten over the record.
     #[error("the sealed private prekeys do not open for this device")]
     PrivatePrekeysDoNotOpen,
-    /// The profile already holds private prekeys, and the set it holds cannot
-    /// be extended or replaced yet: a second publication would need the new
-    /// one-time prekeys merged into the held set, and replacing the set would
-    /// lose private keys that senders may already use (PS-421).
-    #[error("the profile already holds private prekeys and cannot take a second set")]
+    /// `keep` found a set already held and refused a second one (PS-421). A
+    /// held set changes through `replace`, a compare-and-swap (PS-450).
+    #[error("the profile already holds private prekeys")]
     PrivatePrekeysAlreadyHeld,
+    /// The stored private prekeys are no longer the record the caller read:
+    /// another handle or process replaced it in between, or it is gone. Nothing
+    /// was written; read it again and decide again (PS-450).
+    #[error("the stored private prekeys changed since they were read")]
+    PrivatePrekeysChanged,
+    /// The set offered to replace the stored one was made for another
+    /// registration id or device id than the caller named. Nothing was written
+    /// (PS-450).
+    #[error("the private prekeys offered are not for this device")]
+    PrivatePrekeysNotForThisDevice,
     /// Holding the one-time prekeys of another publication would put the
     /// device above the cap of 100 held private one-time prekeys (spec section
     /// 4.5, ADR 0014 section 2.8). What to evict is not decided; nothing is
@@ -100,6 +108,23 @@ pub enum StoreError {
     /// decide again (PS-446).
     #[error("the stored contact changed since it was read")]
     ContactChanged,
+    /// A node peer id of zero bytes or longer than the cap was offered for a
+    /// batch sequence (PS-450). The id is not in the error.
+    #[error("the node peer id has an invalid length")]
+    NodePeerIdInvalid,
+    /// A stored batch sequence record is not exactly what the store writes
+    /// (format byte, length). Nothing is rewritten over it (PS-450).
+    #[error("the batch sequence record is malformed")]
+    BatchSequenceMalformed,
+    /// A batch sequence at or below the highest one already sent to the node
+    /// was offered (PS-450).
+    #[error("the batch sequence is not above the highest sent")]
+    BatchSequenceNotHigher,
+    /// The stored batch sequence is no longer the one the caller read: another
+    /// handle or process wrote it in between. Nothing was written; read it
+    /// again and decide again (PS-450).
+    #[error("the stored batch sequence changed since it was read")]
+    BatchSequenceChanged,
     /// A wrap or key failed in the crypto facade.
     #[error(transparent)]
     Protection(#[from] LocalProtectionError),

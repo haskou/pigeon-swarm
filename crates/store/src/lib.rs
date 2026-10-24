@@ -19,7 +19,10 @@
 //! - [`prekey_ids`]: the one-time prekey ids the device has used, so none is
 //!   drawn twice (ADR 0014 section 2.6 rule 4, PS-411).
 //! - [`private_prekeys`]: the private halves of the published prekeys, sealed
-//!   under the root key in one record next to the device state (PS-421).
+//!   under the root key in one record next to the device state (PS-421), replaced
+//!   with a compare-and-swap (PS-450).
+//! - [`batch_sequence`]: the highest prekey batch sequence sent to each node,
+//!   which only goes up (PS-450).
 //! - [`contacts`]: for each contact, the key it is pinned to and the signed
 //!   `IdentityDoc` and `DeviceList` bytes last accepted, replaced with a
 //!   compare-and-swap (PS-446).
@@ -28,6 +31,7 @@
 //! `pigeon-crypto`, file durability from `pigeon-platform`.
 
 pub mod account_binding;
+pub mod batch_sequence;
 pub mod contacts;
 pub mod database;
 pub mod device_state;

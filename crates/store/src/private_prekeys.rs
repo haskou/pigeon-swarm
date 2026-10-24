@@ -8,15 +8,20 @@
 //! an edited id, does not open. Without these keys nobody could open a session
 //! with a published one-time prekey.
 //!
-//! **Write once, never replace.** The record is written with
-//! [`Database::put_if_absent`], not [`Database::put`]. The held set also
-//! carries private keys that senders may already be using, and the crypto
-//! facade has no way yet to merge the new one-time prekeys of a second
-//! publication into a held set. Replacing the record would drop the old private
-//! keys without a trace, and two processes that both replace it would lose each
-//! other's keys. So a second set is refused with
-//! [`StoreError::PrivatePrekeysAlreadyHeld`] and the first one stays intact. A
-//! `put` can replace the record once a merge exists in `pigeon-crypto`.
+//! **Replacing is a compare-and-swap.** [`keep`] writes the first set with
+//! [`Database::put_if_absent`] and refuses a second one. A set that changes
+//! (a spent one-time prekey removed, PS-433) goes through [`replace`]: the
+//! caller reads the record with [`load_with_seal`], which returns the open set
+//! together with the exact sealed bytes it came from, changes the set, and
+//! hands those bytes back as `expected_sealed`. The new set is written only if
+//! the stored bytes are still exactly that, in one
+//! `UPDATE ... WHERE value = <expected>` statement
+//! ([`Database::replace_if`]). Two handles that read the same record and each
+//! remove another key cannot both win: the loser gets
+//! [`StoreError::PrivatePrekeysChanged`], nothing is written, and it reads
+//! again, so it never drops the private keys the winner kept. A sealed record
+//! has a fresh nonce on every seal, so the comparison is on the stored bytes,
+//! not on a re-sealed copy.
 //!
 //! **The cap.** A device holds at most [`MAX_HELD_ONE_TIME_PREKEYS`] private
 //! one-time prekeys (spec §4.5). [`ensure_room`] refuses a publication that
@@ -36,6 +41,7 @@ use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, PrivatePrekeys};
 use pigeon_crypto::registration_id::RegistrationId;
+use zeroize::Zeroizing;
 
 use crate::database::Database;
 use crate::error::StoreError;
@@ -58,15 +64,54 @@ pub fn load(
     registration_id: RegistrationId,
     device_id: DeviceId,
 ) -> Result<Option<PrivatePrekeys>, StoreError> {
+    Ok(load_with_seal(database, root_key, registration_id, device_id)?.map(|held| held.prekeys))
+}
+
+/// The private prekeys read from the record, with the exact sealed bytes they
+/// were read from. No `Debug`, `Clone` or `Serialize`: the set zeroizes on drop
+/// (the sealed bytes are ciphertext, wiped as well).
+pub struct HeldPrekeys {
+    /// The opened set.
+    pub prekeys: PrivatePrekeys,
+    /// The stored bytes, what [`replace`] takes as `expected_sealed`.
+    pub sealed: Zeroizing<Vec<u8>>,
+}
+
+/// The private prekeys the profile holds, with the exact sealed bytes they were
+/// read from, or `None` when it holds none. The bytes are what [`replace`]
+/// takes as `expected_sealed`; they are read once, so the set and the bytes
+/// always belong together.
+///
+/// # Errors
+///
+/// The same as [`load`].
+pub fn load_with_seal(
+    database: &Database,
+    root_key: &RootKey,
+    registration_id: RegistrationId,
+    device_id: DeviceId,
+) -> Result<Option<HeldPrekeys>, StoreError> {
     let Some(sealed) = database.get(RECORD_NAME)? else {
         return Ok(None);
     };
-    PrivatePrekeys::open(root_key, &sealed, registration_id, device_id)
-        .map(Some)
-        .map_err(|error| match error {
+    let prekeys = open_sealed(root_key, &sealed, registration_id, device_id)?;
+    Ok(Some(HeldPrekeys { prekeys, sealed }))
+}
+
+/// Opens `sealed` for the device; an id mismatch is
+/// [`StoreError::PrivatePrekeysDoNotOpen`].
+fn open_sealed(
+    root_key: &RootKey,
+    sealed: &[u8],
+    registration_id: RegistrationId,
+    device_id: DeviceId,
+) -> Result<PrivatePrekeys, StoreError> {
+    PrivatePrekeys::open(root_key, sealed, registration_id, device_id).map_err(
+        |error| match error {
             LocalProtectionError::WrongPasswordOrFactor => StoreError::PrivatePrekeysDoNotOpen,
             other => other.into(),
-        })
+        },
+    )
 }
 
 /// Seals `prekeys` under `root_key` and writes them as the profile's set,
@@ -87,6 +132,43 @@ pub fn keep(
         Ok(())
     } else {
         Err(StoreError::PrivatePrekeysAlreadyHeld)
+    }
+}
+
+/// Seals `new_set` under `root_key` and writes it as the profile's set, only
+/// if the stored record is still exactly `expected_sealed` (the bytes
+/// [`load_with_seal`] returned), in one statement.
+///
+/// The sealed `new_set` is opened again for `registration_id` and `device_id`
+/// before anything is written, so a set made for another device cannot replace
+/// the record and lock the real one out. The cap on held one-time prekeys is
+/// the one `PrivatePrekeys::seal` enforces; [`ensure_room`] still applies to a
+/// caller that adds a publication.
+///
+/// # Errors
+///
+/// [`StoreError::PrivatePrekeysNotForThisDevice`] when `new_set` was made for
+/// other ids; [`StoreError::Protection`] when it cannot be sealed (more than
+/// the cap, a repeated id); [`StoreError::PrivatePrekeysChanged`] when the
+/// stored record is no longer `expected_sealed`, or is gone (read again and
+/// decide again; nothing was written); [`StoreError::Sqlite`].
+pub fn replace(
+    database: &Database,
+    root_key: &RootKey,
+    registration_id: RegistrationId,
+    device_id: DeviceId,
+    expected_sealed: &[u8],
+    new_set: &PrivatePrekeys,
+) -> Result<(), StoreError> {
+    let sealed = Zeroizing::new(new_set.seal(root_key)?);
+    open_sealed(root_key, &sealed, registration_id, device_id).map_err(|error| match error {
+        StoreError::PrivatePrekeysDoNotOpen => StoreError::PrivatePrekeysNotForThisDevice,
+        other => other,
+    })?;
+    if database.replace_if(RECORD_NAME, expected_sealed, &sealed)? {
+        Ok(())
+    } else {
+        Err(StoreError::PrivatePrekeysChanged)
     }
 }
 

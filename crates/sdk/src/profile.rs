@@ -26,7 +26,7 @@
 //!
 //! The key files go through the store's `FileSystem` port and the memory
 //! reading and the clock through the crypto crate's ports, so a test can make
-//! a write fail or force a raise ([`Profile::open_in`]).
+//! a write fail or force a raise (`Profile::open_in`).
 //!
 //! The password arrives as bytes and goes straight into the zeroizing
 //! `Password` type; this module never copies, logs or stores it. A wrong

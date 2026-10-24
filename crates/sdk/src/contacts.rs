@@ -11,7 +11,8 @@
 //!   under the keys of that `IdentityDoc`. The versions come from the verified
 //!   records, never from the stored numbers; a stored number that disagrees
 //!   means the record was edited.
-//! - **Accepted by the same rules `resolve_peer` applies.** `accept` takes
+//! - **Accepted by the same rules `resolve_peer` applies** (the very functions,
+//!   not a copy: `peer::verify_identity_doc` and `peer::verify_device_list`). `accept` takes
 //!   bytes a node served and decides against the stored contact: older is
 //!   refused, the same bytes again are accepted, other bytes at the stored
 //!   version are an equivocation (when both signatures verify), newer replace
@@ -29,13 +30,9 @@ use std::fmt;
 
 use pigeon_crypto::{
     account::AccountId,
-    error::RecordError,
     identity_pq::IdentityPqPublicKey,
-    identity_records::{
-        AccountKeys, device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
-    },
+    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_store::{
     contacts::{ContactRecord, SignedRecord},
     error::StoreError,
@@ -43,7 +40,7 @@ use pigeon_store::{
 
 use crate::{
     error::SdkError,
-    peer::{HeldDeviceList, HeldIdentityDoc, PeerPins},
+    peer::{HeldDeviceList, HeldIdentityDoc, PeerPins, verify_device_list, verify_identity_doc},
 };
 
 /// A contact whose records were verified: public data.
@@ -178,8 +175,15 @@ pub(crate) fn accept(
     identity_doc_bytes: &[u8],
     device_list_bytes: &[u8],
 ) -> Result<StoredContact, SdkError> {
-    let identity_doc = accept_identity_doc(held, account_id, identity_doc_bytes)?;
-    let device_list = accept_device_list(held, identity_doc.keys(), device_list_bytes)?;
+    // The one copy of the version rules is the one `resolve_peer` applies.
+    let pins = held.map(StoredContact::pins).unwrap_or_default();
+    let identity_doc = verify_identity_doc(
+        identity_doc_bytes,
+        account_id,
+        pins.identity_pq,
+        pins.identity_doc,
+    )?;
+    let device_list = verify_device_list(device_list_bytes, identity_doc.keys(), pins.device_list)?;
     Ok(StoredContact {
         account_id: *account_id,
         identity_pq: identity_doc.keys().identity_pq_public_key().clone(),
@@ -188,58 +192,4 @@ pub(crate) fn accept(
         device_list,
         device_list_bytes: device_list_bytes.to_vec(),
     })
-}
-
-/// The same rule as `resolve_peer` applies to a served `IdentityDoc`.
-fn accept_identity_doc(
-    held: Option<&StoredContact>,
-    account_id: &AccountId,
-    bytes: &[u8],
-) -> Result<VerifiedIdentityDoc, SdkError> {
-    let pinned = held.map(|contact| &contact.identity_pq);
-    let verify =
-        |known_version| VerifiedIdentityDoc::verify(bytes, account_id, pinned, known_version);
-    let Some(held) = held else {
-        return Ok(verify(None)?);
-    };
-    match verify(Some(held.identity_doc.version())) {
-        Err(RecordError::NotNewer { received, known }) if received == known => {
-            let signed_again = verify(None)?;
-            same_bytes_or_equivocation(bytes, &held.identity_doc_bytes, RecordKind::IdentityDoc)?;
-            Ok(signed_again)
-        }
-        other => Ok(other?),
-    }
-}
-
-/// The same rule as `resolve_peer` applies to a served `DeviceList`.
-fn accept_device_list(
-    held: Option<&StoredContact>,
-    keys: &AccountKeys,
-    bytes: &[u8],
-) -> Result<VerifiedDeviceList, SdkError> {
-    let Some(held) = held else {
-        return Ok(VerifiedDeviceList::verify(bytes, keys, None)?);
-    };
-    match VerifiedDeviceList::verify(bytes, keys, Some(&held.device_list)) {
-        Err(RecordError::NotNewer { received, known }) if received == known => {
-            VerifiedDeviceList::verify(bytes, keys, None)?;
-            same_bytes_or_equivocation(bytes, &held.device_list_bytes, RecordKind::DeviceList)?;
-            Ok(held.device_list.clone())
-        }
-        other => Ok(other?),
-    }
-}
-
-/// A record at the held version must be the held record.
-fn same_bytes_or_equivocation(
-    served: &[u8],
-    held: &[u8],
-    kind: RecordKind,
-) -> Result<(), SdkError> {
-    if served == held {
-        Ok(())
-    } else {
-        Err(SdkError::PeerEquivocation { kind })
-    }
 }

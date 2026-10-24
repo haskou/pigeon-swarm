@@ -65,7 +65,7 @@ impl<'held> HeldDeviceList<'held> {
 }
 
 /// Verifies a served `IdentityDoc` against the one held, if any.
-pub(super) fn verify_identity_doc(
+pub(crate) fn verify_identity_doc(
     bytes: &[u8],
     account_id: &AccountId,
     pinned_pq: Option<&IdentityPqPublicKey>,
@@ -87,7 +87,7 @@ pub(super) fn verify_identity_doc(
 }
 
 /// Verifies a served `DeviceList` against the one held, if any.
-pub(super) fn verify_device_list(
+pub(crate) fn verify_device_list(
     bytes: &[u8],
     keys: &AccountKeys,
     held: Option<HeldDeviceList<'_>>,

@@ -49,6 +49,7 @@ use crate::{directory::DirectoryClient, error::SdkError, port::DirectoryNode};
 mod held;
 
 pub use held::{HeldDeviceList, HeldIdentityDoc};
+pub(crate) use held::{verify_device_list, verify_identity_doc};
 
 /// What the caller already holds about a peer and wants enforced.
 #[derive(Debug, Clone, Copy, Default)]
@@ -68,7 +69,9 @@ pub struct PeerPins<'pinned> {
 #[derive(Clone)]
 pub struct ResolvedPeer {
     identity_doc: VerifiedIdentityDoc,
+    identity_doc_bytes: Vec<u8>,
     device_list: VerifiedDeviceList,
+    device_list_bytes: Vec<u8>,
     bundle: VerifiedDeviceBundle,
     one_time_prekey: Option<OneTimePrekey>,
 }
@@ -111,6 +114,22 @@ impl ResolvedPeer {
     #[must_use]
     pub const fn device_list(&self) -> &VerifiedDeviceList {
         &self.device_list
+    }
+
+    /// The signed bytes of the `IdentityDoc` that [`Self::identity_doc`] was
+    /// verified from: public data, to hand to `Profile::accept_contact` so the
+    /// contact keeps exactly the record that was checked.
+    #[must_use]
+    pub fn identity_doc_bytes(&self) -> &[u8] {
+        &self.identity_doc_bytes
+    }
+
+    /// The signed bytes of the `DeviceList` that [`Self::device_list`] was
+    /// verified from (the list itself may also carry revocations learned from
+    /// the held one): public data, to hand to `Profile::accept_contact`.
+    #[must_use]
+    pub fn device_list_bytes(&self) -> &[u8] {
+        &self.device_list_bytes
     }
 }
 
@@ -158,7 +177,9 @@ pub async fn resolve_peer<N: DirectoryNode>(
     drop(bundle.public_bundle(fetched.one_time_prekey.as_ref())?);
     Ok(ResolvedPeer {
         identity_doc,
+        identity_doc_bytes: doc_bytes,
         device_list,
+        device_list_bytes: list_bytes,
         bundle,
         one_time_prekey: fetched.one_time_prekey,
     })

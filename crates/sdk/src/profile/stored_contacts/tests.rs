@@ -17,7 +17,7 @@ use pigeon_net::directory::RecordKind;
 use pigeon_store::{contacts, error::StoreError};
 
 use self::fixture::{ALICE_SEED, BOB_SEED, OTHER, PUBLIC, Person};
-use crate::{error::SdkError, profile::Profile};
+use crate::{error::SdkError, peer::PeerPins, profile::Profile};
 
 const OWNER_SEED: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
 const PASSWORD: &str = "contacts test password";
@@ -385,6 +385,38 @@ async fn a_newer_pair_of_records_resolves_and_is_then_accepted() {
 
     assert_eq!(peer.identity_doc().version(), 2);
     assert_eq!(held(&profile, &alice).identity_doc().version(), 2);
+}
+
+#[tokio::test]
+async fn the_bytes_a_resolved_peer_hands_back_are_accepted_and_stored_as_the_contact() {
+    let (_disk, profile) = Disk::new();
+    let alice = alice();
+    let (doc, list) = signed_records(&alice, 1, 1);
+
+    let peer = alice
+        .served(&doc, &list)
+        .resolve_with(&alice.account_id(), 1, &PeerPins::default())
+        .await
+        .unwrap();
+    let accepted = profile
+        .accept_contact(
+            &alice.account_id(),
+            peer.identity_doc_bytes(),
+            peer.device_list_bytes(),
+        )
+        .unwrap();
+
+    assert_eq!(peer.identity_doc_bytes(), doc);
+    assert_eq!(peer.device_list_bytes(), list);
+    assert_eq!(accepted.identity_doc().version(), 1);
+    assert_eq!(
+        accepted.identity_pq(),
+        peer.account_keys().identity_pq_public_key()
+    );
+    let stored = held(&profile, &alice);
+    assert_eq!(stored.identity_doc().version(), 1);
+    assert_eq!(stored.device_list().version(), 1);
+    assert_eq!(stored.pins().identity_pq, Some(accepted.identity_pq()));
 }
 
 // Equivocation

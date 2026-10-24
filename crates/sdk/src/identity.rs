@@ -195,7 +195,7 @@ impl DeviceIdentity {
     /// fork, PS-478).
     ///
     /// # Errors
-    /// [`SdkError::PeerRecord`] when a stored record no longer verifies;
+    /// [`SdkError::OwnRecordInvalid`] when a stored record no longer verifies;
     /// [`SdkError::Store`] for a stored record the store cannot read.
     pub fn published_records(&self) -> Result<Option<PublishedRecords>, SdkError> {
         self.profile.published_records(&self.account.account_id()?)
@@ -228,8 +228,8 @@ impl DeviceIdentity {
     /// would go above the cap of held one-time prekeys (`HeldPrekeysOverCap`),
     /// or already holds own records that these would fork or go back from
     /// (`OwnRecordsNotNewer`) or that another handle wrote in between
-    /// (`OwnRecordsChanged`), [`SdkError::PeerRecord`] if a record just signed
-    /// does not verify for the account before it is stored (PS-478),
+    /// (`OwnRecordsChanged`), [`SdkError::OwnRecordInvalid`] if a record just
+    /// signed does not verify for the account before it is stored (PS-478),
     /// [`SdkError::Transport`] if the node refuses or fails,
     /// [`SdkError::NotServedBack`] if a record read back differs from the one
     /// published.

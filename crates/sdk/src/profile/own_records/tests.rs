@@ -305,7 +305,7 @@ fn records_of_another_account_are_refused_and_nothing_is_stored() {
     let wrong_account = keep(&profile, &alice, &bob.identity_doc(1), &bob.device_list(1));
     assert_eq!(
         wrong_account.err(),
-        Some(SdkError::PeerRecord(RecordError::WrongAccount))
+        Some(SdkError::OwnRecordInvalid(RecordError::WrongAccount))
     );
     // Bob's account named on Alice's profile.
     let wrong_profile = keep(&profile, &bob, &bob.identity_doc(1), &bob.device_list(1));
@@ -339,7 +339,7 @@ fn a_device_list_that_does_not_verify_under_the_identity_doc_is_refused() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::PeerRecord(RecordError::WrongAccount))
+        Some(SdkError::OwnRecordInvalid(RecordError::WrongAccount))
     );
     assert!(
         profile
@@ -369,7 +369,7 @@ fn a_newer_identity_doc_with_another_post_quantum_key_is_refused() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::PeerRecord(RecordError::PinnedKeyChanged))
+        Some(SdkError::OwnRecordInvalid(RecordError::PinnedKeyChanged))
     );
     assert_eq!(held(&profile, &alice).identity_doc().version(), 1);
 }
@@ -401,7 +401,33 @@ fn a_stored_record_whose_signature_was_edited_no_longer_verifies() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::PeerRecord(RecordError::InvalidSignature))
+        Some(SdkError::OwnRecordInvalid(RecordError::InvalidSignature))
+    );
+}
+
+#[test]
+fn a_stored_record_that_no_longer_verifies_is_refused_when_new_records_are_kept() {
+    let (_disk, profile) = Disk::new(ALICE_SEED);
+    let alice = alice();
+    let (doc, list) = (alice.identity_doc(1), alice.device_list(1));
+    let mut edited = doc.clone();
+    let final_byte = edited.len() - 1;
+    edited[final_byte] ^= 1;
+    plant(
+        &profile,
+        &OwnRecords::new(signed(1, &edited), signed(1, &list)),
+    );
+
+    let result = keep(
+        &profile,
+        &alice,
+        &alice.identity_doc(2),
+        &alice.device_list(2),
+    );
+
+    assert_eq!(
+        result.err(),
+        Some(SdkError::OwnRecordInvalid(RecordError::InvalidSignature))
     );
 }
 

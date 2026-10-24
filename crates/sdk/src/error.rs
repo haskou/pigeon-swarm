@@ -64,6 +64,17 @@ pub enum SdkError {
     /// its verifier.
     #[error(transparent)]
     PeerRecord(#[from] RecordError),
+    /// A record of this account's own, stored by the profile or just signed
+    /// for it, was refused by the verifier receivers apply. It has its own
+    /// variant, apart from [`SdkError::PeerRecord`], because the failure is
+    /// ours and not a peer's: the bytes are ones this device signed, so a
+    /// failure means the stored copy is corrupted or was tampered with, or the
+    /// local signer built a record that receivers would refuse. A caller must
+    /// not treat it as a peer misbehaving (no contact to flag, nothing to
+    /// retry against another node). It carries only the verifier's reason,
+    /// never record bytes or keys.
+    #[error("a record of this account's own does not verify: {0}")]
+    OwnRecordInvalid(RecordError),
     /// The node served, for the version a contact already holds, a record
     /// other than the held one, and its signatures verify: two records signed
     /// for one version (ADR 0014 section 2.9).

@@ -16,8 +16,9 @@
 //! (`VerifiedIdentityDoc::verify`, `VerifiedDeviceList::verify`) before it
 //! stores them and again whenever it reads them, and takes the versions from
 //! the verified bytes, never from the stored numbers. A record that does not
-//! verify is reported as [`SdkError::PeerRecord`]: the error type is the
-//! verifier's, whoever the record is about.
+//! verify is reported as [`SdkError::OwnRecordInvalid`], not as
+//! [`SdkError::PeerRecord`]: the bytes are ones this device signed, so a
+//! failure is local corruption or tampering, not a peer misbehaving.
 
 use pigeon_crypto::{
     account::AccountId,
@@ -79,8 +80,10 @@ impl PublishedRecords {
         pinned_pq: Option<&IdentityPqPublicKey>,
     ) -> Result<Self, SdkError> {
         let identity_doc =
-            VerifiedIdentityDoc::verify(identity_doc_bytes, account_id, pinned_pq, None)?;
-        let device_list = VerifiedDeviceList::verify(device_list_bytes, identity_doc.keys(), None)?;
+            VerifiedIdentityDoc::verify(identity_doc_bytes, account_id, pinned_pq, None)
+                .map_err(SdkError::OwnRecordInvalid)?;
+        let device_list = VerifiedDeviceList::verify(device_list_bytes, identity_doc.keys(), None)
+            .map_err(SdkError::OwnRecordInvalid)?;
         Ok(Self {
             identity_doc,
             identity_doc_bytes: identity_doc_bytes.to_vec(),
@@ -126,7 +129,7 @@ impl Profile {
     /// [`SdkError::Store`] with `AccountMismatch` when the profile belongs to
     /// another account, `OwnRecordsMalformed` for a stored record the store
     /// cannot read or whose versions are not those of its records;
-    /// [`SdkError::PeerRecord`] when a stored record no longer verifies.
+    /// [`SdkError::OwnRecordInvalid`] when a stored record no longer verifies.
     pub fn published_records(
         &self,
         account_id: &AccountId,
@@ -145,7 +148,7 @@ impl Profile {
     /// version.
     ///
     /// # Errors
-    /// [`SdkError::PeerRecord`] when a record does not verify for the account
+    /// [`SdkError::OwnRecordInvalid`] when a record does not verify for the account
     /// (or carries another ML-DSA-65 key than the one already published);
     /// [`SdkError::Store`] with `AccountMismatch` for a profile of another
     /// account, `OwnRecordsNotNewer` when the records would fork or go back,

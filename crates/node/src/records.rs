@@ -49,6 +49,8 @@ mod overtaken_tests;
 mod race_tests;
 #[cfg(test)]
 mod starvation_tests;
+#[cfg(test)]
+mod write_statement_tests;
 
 pub use error::RecordStoreError;
 pub use refusal::Refusal;

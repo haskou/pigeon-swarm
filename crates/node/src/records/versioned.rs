@@ -159,6 +159,12 @@ pub(super) fn fetch(
 }
 
 /// Inserts or replaces the row of `account_id`.
+///
+/// This is an upsert (`ON CONFLICT DO UPDATE`), never `INSERT OR REPLACE`: that
+/// statement deletes the old row without firing the `AFTER DELETE` trigger of
+/// `identity_docs` (`recursive_triggers` is off), which would skip freeing the
+/// admitted place. `write_statement_tests` fails the build if any store uses it
+/// (PS-390 review).
 pub(super) fn write(
     connection: &Connection,
     table: RecordTable,

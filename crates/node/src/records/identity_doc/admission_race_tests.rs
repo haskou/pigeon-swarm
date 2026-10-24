@@ -22,6 +22,17 @@ fn admitted_count(node: &Directory) -> i64 {
         .unwrap()
 }
 
+/// The exact counter row that the quota is read from (PS-390), not the table.
+fn admitted_counter_row(node: &Directory) -> i64 {
+    node.raw()
+        .query_row(
+            "SELECT admitted FROM admitted_identity_counter WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
 fn stored_documents(node: &Directory) -> i64 {
     node.raw()
         .query_row("SELECT count(*) FROM identity_docs", [], |row| row.get(0))
@@ -105,6 +116,9 @@ fn concurrent_first_documents_fill_exactly_max_identities() {
         assert_eq!((accepted, over_quota), (2, 1), "{outcomes:?}");
         assert_eq!(stored_documents(&node), 2);
         assert_eq!(admitted_count(&node), 2);
+        // The quota is decided on the counter row, so it must equal the table
+        // it counts after every interleaving (PS-390 review).
+        assert_eq!(admitted_counter_row(&node), admitted_count(&node));
     }
 }
 

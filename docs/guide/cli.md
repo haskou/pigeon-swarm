@@ -25,6 +25,18 @@ missing here or documented here without existing.
   `--password-file` supplies the password), then the one group you retype (see
   below).
 - Standard input is limited to 300 KiB. Longer input is refused.
+- Standard input is read straight from the descriptor, one byte at a time, not
+  through the buffer of the Rust standard library, so no copy of the password
+  or of the answer is left in a buffer that nothing wipes. The program wipes its
+  own buffers, and the password line as soon as the profile is open. What it
+  cannot reach: the pipe or terminal buffers of the operating system, and the
+  scrollback or recording of your terminal program.
+- `send` and `receive` read standard input to the end, so they are for scripts
+  and pipes. If standard input is a terminal, a password on it is refused
+  (`standard input is a terminal, so the password would be shown as it is
+  typed`): use `--password-file`, or pipe the lines in. A seed typed on a
+  terminal after `--password-file` is accepted with a warning, because it is
+  shown as you type it.
 - For `send` and `receive` the password and the seed are read before the
   command runs, so they always need a seed line, even when they only check
   something.
@@ -71,12 +83,19 @@ an error; delete the key file too to start a new profile.
 Where the password comes from:
 
 - By default, the first line of standard input. The line end is not part of the
-  password. This is an interim: the terminal shows what you type, so use it only
-  from a script until the no-echo prompt exists.
+  password. For `send` and `receive` this is for pipes and scripts: on a
+  terminal it is refused (see above). `create-identity` is the command with a
+  prompt: on a terminal it asks for the password twice, without echo, and stops
+  with `the two passwords are not the same` if they differ; from a pipe or a
+  file it reads one line, as a script would send it.
 - With `--password-file <path>`, the first line of that file; standard input then
-  starts with the seed line. Use a file with owner-only access, or a descriptor
-  the caller opens, for example `--password-file /dev/fd/3` with `3<<<"$PASSWORD"`
-  in the shell. The password is never taken from an argument or from the
+  starts with the seed line. The file must be readable by its owner only (mode
+  `600` or `400` on Unix): a file that the group or others can read is refused
+  with `the password file <path> can be read by other users` before it is read.
+  The check is on the open file, so a descriptor the caller opens works too, for
+  example `--password-file /dev/fd/3` with `3<<<"$PASSWORD"` in the shell. On
+  Windows the profile folder's access rights are the protection and the mode is
+  not checked. The password is never taken from an argument or from the
   environment, because both are visible to other programs.
 
 A password is 1 to 1024 bytes of UTF-8 text. A new profile also refuses a
@@ -129,8 +148,9 @@ node.
 
 What happens, in this order:
 
-1. The command reads the password (the first line of standard input, or of
-   `--password-file`) and checks that the profile can be created: no profile at
+1. The command reads the password (asked twice and not shown when standard
+   input is a terminal; one line of standard input when it is a pipe; or the
+   first line of `--password-file`) and checks that the profile can be created: no profile at
    that path, and a password that can be set. Otherwise it stops here, before any
    seed exists.
 2. The command makes a seed and writes it to standard output as 16 numbered
@@ -138,7 +158,9 @@ What happens, in this order:
    seed is shown. Nothing keeps it: write it on paper at once. Anyone who has the
    seed controls the account, and nobody can recover it for you.
 3. It asks for one group, by its number, on standard error, and reads your
-   answer from one line of standard input. Case, spaces and dashes do not matter.
+   answer from one line of standard input. On a terminal the answer is not shown
+   as you type it; from a pipe it is read as it is. Case, spaces and dashes do
+   not matter.
    A wrong answer discards that seed and the command starts again with a new one.
 4. It creates the profile, which takes about a second (Argon2id), and binds it to
    the new account. The device key and the registration id in the published
@@ -158,11 +180,28 @@ What happens, in this order:
 ```
 
 Standard input is the terminal (or whatever supplies the answer): the password
-line comes first unless `--password-file` supplies it, then the question
+comes first unless `--password-file` supplies it, then the question
 is on standard error and the seed is the only thing on standard output until
 the last line, so a script reads the groups from standard output and the number
 asked from standard error. Standard output holds the seed: do not send it to a
 file, a log or a shared terminal.
+
+### Typing without echo
+
+The password and the answer are read with the echo of the terminal turned off,
+and put back when the line ends, when you cancel with `Ctrl-C` (the program
+reads it as a key at the prompt; it does not stop the process), and when the
+read fails. The program does the line editing itself: Backspace and Delete erase
+a character, `Ctrl-U` the whole line, `Ctrl-D` ends an empty line as end of
+input. Anything typed before the prompt appeared is discarded.
+
+Not covered: if the process is killed without a chance to run (`kill -9`, a
+termination signal sent from outside, a power cut) while it waits at a prompt,
+the terminal stays without echo. The shell usually restores it before the next
+prompt; `stty sane` does it by hand. On Windows a terminal cannot be read
+without echo yet (the safe API for it is not in the project), so the password
+and the answer are refused on a Windows console; pipe them in or use
+`--password-file`.
 
 The node must be set to accept new identities and to serve the network you name
 (see [running a node](node.md)). Otherwise the node refuses with
@@ -219,7 +258,7 @@ printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-c
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or the seed), an unreadable password file, a wrong or unusable password, a damaged profile, a profile that belongs to another account than the seed, a profile that already exists (`create-identity`), a bad seed, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a timeout, a payload that differs under `--expect-stdin`, or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send` or `receive`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that belongs to another account than the seed, a profile that already exists (`create-identity`), a bad seed, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a timeout, a payload that differs under `--expect-stdin`, or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 
 ## What is not implemented yet
@@ -233,8 +272,6 @@ printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-c
 - If the node refuses the records after the profile was created, the profile
   stays and belongs to the new account. Run `create-identity` again with a new
   profile path; there is no command yet to publish an existing profile.
-- The question is read from the terminal with the answer visible; the answer is
-  four characters of a seed you just wrote down.
 - Only the first device of an account is published. Linking more devices and
   publishing a profile (display name and pictures) are not in the CLI yet.
 - There is no directory lookup: the contact card is the only way to find
@@ -248,8 +285,8 @@ printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-c
 - `send` and `receive` keep a profile, but it holds only the registration id and
   the device authentication key. The seed is the only identity, and it has to be
   supplied on every run.
-- The password is read from standard input or a file, never from a prompt
-  without echo.
+- Only `create-identity` has a prompt. `send` and `receive` take the password
+  from a pipe or a file, never from a terminal.
 - The node must accept new mailboxes (`--allow-new-mailboxes` with
   `--max-mailboxes`), because `send` and `receive` register an inbox.
 - There is no configuration file and no bot runner yet.

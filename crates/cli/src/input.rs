@@ -1,25 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Secrets come in through standard input (or, for the password, a file).
 //!
-//! Standard input is read once, into a buffer that is wiped when dropped. When
-//! the password is on standard input it is the first line; then comes the
-//! recovery seed line; everything after it is the message.
+//! Standard input is read straight from its descriptor, never through the
+//! `BufReader` of `std` (PS-408, `pigeon_platform::terminal`), into a buffer
+//! that is wiped when dropped. When the password is on standard input it is the
+//! first line; then comes the recovery seed line; everything after it is the
+//! message.
 //!
 //! What is wiped, and when (PS-417): the password line is overwritten in that
 //! buffer as soon as the profile is open ([`Input::wipe_password`]), not when
 //! the buffer is dropped at the end of the run, which for `receive` can be
 //! hours later. The seed and the message stay until the buffer is dropped: the
-//! command needs them. What this module cannot wipe: the buffer of the
-//! standard library behind `Stdin`, which no API reaches. [`read_input`] asks
-//! it for far more than its 8 KiB, which the current implementation serves
-//! straight from the file descriptor into our buffer, but that is a property of
-//! `std`, not a promise. [`read_password_line`], used by `create-identity`
-//! where the terminal must stay interactive, goes through that buffer and
-//! leaves a copy in it. The kernel's pipe or terminal buffers are out of reach
-//! too.
+//! command needs them. `create-identity` reads the password line by line from
+//! the same unbuffered source ([`read_password_line`]); it stops at the end of
+//! the line, so nothing of the answer that follows is consumed. What this
+//! module cannot wipe: the kernel's pipe or terminal buffers, and the one-byte
+//! slot and the registers that the read passes each byte through.
+//!
+//! A terminal is not a place for these secrets: `send` and `receive` read their
+//! standard input to the end, so what is typed would be shown. A password on a
+//! terminal is refused ([`InputError::PasswordOnTerminal`]); a seed on a
+//! terminal is read with a warning. `create-identity` is the command with a
+//! prompt, and it reads without echo.
 
-use std::io::{BufRead, Read};
+use std::io::Read;
 
+use pigeon_platform::terminal::{Echo, LineEnd, SecretLines, TerminalError};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Most bytes read from standard input: the seed line plus the largest
@@ -60,30 +66,26 @@ pub fn read_first_line(reader: impl Read) -> Result<Zeroizing<Vec<u8>>, InputErr
     Ok(all)
 }
 
-/// Reads one line, the password, from `reader` (standard input before the seed
+/// Reads one line, the password, from `source` (standard input before the seed
 /// question of `create-identity`), at most [`MAX_INPUT_BYTES`] bytes, into a
 /// buffer that is wiped when dropped and never grows. The line end is not part
 /// of the line. Only that line is consumed: what follows stays for the next
-/// read.
+/// read. With [`Echo::Hidden`] a terminal does not show what is typed.
 ///
 /// # Errors
 /// [`InputError::NoPasswordLine`] when the input ends before a newline;
 /// [`InputError::TooLarge`] when the line is over the limit;
-/// [`InputError::Read`] when the read fails.
-pub fn read_password_line(reader: &mut impl BufRead) -> Result<Zeroizing<Vec<u8>>, InputError> {
+/// [`InputError::Terminal`] when the read fails or is cancelled.
+pub fn read_password_line(
+    source: &mut impl SecretLines,
+    echo: Echo,
+) -> Result<Zeroizing<Vec<u8>>, InputError> {
     let mut line = Zeroizing::new(Vec::with_capacity(INPUT_CAPACITY));
-    (&mut *reader)
-        .take(u64::try_from(INPUT_CAPACITY).unwrap_or(u64::MAX))
-        .read_until(b'\n', &mut line)?;
-    if line.last() != Some(&b'\n') {
-        return Err(if line.len() > MAX_INPUT_BYTES {
-            InputError::TooLarge
-        } else {
-            InputError::NoPasswordLine
-        });
+    match source.read_line(&mut line, MAX_INPUT_BYTES, echo)? {
+        LineEnd::Newline => Ok(line),
+        LineEnd::TooLong => Err(InputError::TooLarge),
+        LineEnd::EndOfInput => Err(InputError::NoPasswordLine),
     }
-    line.pop();
-    Ok(line)
 }
 
 /// Why standard input could not be used.
@@ -92,6 +94,15 @@ pub enum InputError {
     /// Reading failed.
     #[error("cannot read standard input: {0}")]
     Read(#[from] std::io::Error),
+    /// The terminal could not be read, or the user cancelled.
+    #[error(transparent)]
+    Terminal(#[from] TerminalError),
+    /// The password would have been typed on a terminal that shows it.
+    #[error(
+        "standard input is a terminal, so the password would be shown as it is typed; \
+         pipe it in, or use --password-file"
+    )]
+    PasswordOnTerminal,
     /// More than [`MAX_INPUT_BYTES`] arrived.
     #[error("standard input is larger than {MAX_INPUT_BYTES} bytes")]
     TooLarge,
@@ -147,6 +158,26 @@ impl Input {
     }
 }
 
+/// Reads and splits the standard input `source`, after the checks of a
+/// terminal: a password on a terminal is refused, a seed on a terminal is read
+/// with a warning that it is shown. See [`read_input`] for the split.
+///
+/// # Errors
+/// [`InputError::PasswordOnTerminal`] for a password on a terminal, otherwise
+/// the errors of [`read_input`].
+pub fn read_stdin(
+    source: impl Read + SecretLines,
+    password_first: bool,
+) -> Result<Input, InputError> {
+    if source.is_terminal() {
+        if password_first {
+            return Err(InputError::PasswordOnTerminal);
+        }
+        tracing::warn!("standard input is a terminal: the seed is shown as it is typed");
+    }
+    read_input(source, password_first)
+}
+
 /// Reads and splits `reader` (standard input in production). With
 /// `password_first` the first line is the password and the second the seed;
 /// without it the first line is the seed.
@@ -184,6 +215,7 @@ fn line_len(buffer: &[u8], start: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripted::Scripted;
 
     #[test]
     fn the_buffer_is_never_reallocated_while_reading() {
@@ -208,17 +240,29 @@ mod tests {
 
     #[test]
     fn a_password_line_leaves_the_rest_of_the_input_for_the_next_read() {
-        let mut input = &b"the password\nabcd\n"[..];
-        let password = read_password_line(&mut input).unwrap();
+        let mut input = Scripted::piped(b"the password\nabcd\n");
+        let password = read_password_line(&mut input, Echo::Hidden).unwrap();
         assert_eq!(password.as_slice(), b"the password");
-        assert_eq!(input, b"abcd\n");
+        assert_eq!(input.rest(), b"abcd\n");
+    }
+
+    #[test]
+    fn a_password_line_is_asked_for_with_the_echo_the_caller_chose() {
+        let mut input = Scripted::piped(b"a\nb\n");
+        read_password_line(&mut input, Echo::Hidden).unwrap();
+        read_password_line(&mut input, Echo::Shown).unwrap();
+        assert_eq!(input.echoes, [Echo::Hidden, Echo::Shown]);
     }
 
     #[test]
     fn a_password_line_read_alone_without_a_newline_is_refused() {
-        let error = read_password_line(&mut &b"no newline"[..]).err().unwrap();
+        let error = read_password_line(&mut Scripted::piped(b"no newline"), Echo::Hidden)
+            .err()
+            .unwrap();
         assert!(matches!(error, InputError::NoPasswordLine));
-        let error = read_password_line(&mut &b""[..]).err().unwrap();
+        let error = read_password_line(&mut Scripted::piped(b""), Echo::Hidden)
+            .err()
+            .unwrap();
         assert!(matches!(error, InputError::NoPasswordLine));
     }
 
@@ -226,7 +270,9 @@ mod tests {
     fn a_password_line_over_the_limit_is_refused() {
         let mut text = vec![b'x'; MAX_INPUT_BYTES + 10];
         text.push(b'\n');
-        let error = read_password_line(&mut &text[..]).err().unwrap();
+        let error = read_password_line(&mut Scripted::piped(&text), Echo::Hidden)
+            .err()
+            .unwrap();
         assert!(matches!(error, InputError::TooLarge));
     }
 
@@ -234,9 +280,57 @@ mod tests {
     fn a_password_line_of_exactly_the_limit_is_kept_and_never_reallocates() {
         let mut text = vec![b'x'; MAX_INPUT_BYTES];
         text.push(b'\n');
-        let line = read_password_line(&mut &text[..]).unwrap();
+        let line = read_password_line(&mut Scripted::piped(&text), Echo::Hidden).unwrap();
         assert_eq!(line.len(), MAX_INPUT_BYTES);
         assert_eq!(line.capacity(), INPUT_CAPACITY);
+    }
+
+    #[test]
+    fn a_cancelled_password_prompt_is_a_terminal_error() {
+        struct Cancelling;
+        impl SecretLines for Cancelling {
+            fn is_terminal(&self) -> bool {
+                true
+            }
+            fn read_line(
+                &mut self,
+                _: &mut Vec<u8>,
+                _: usize,
+                _: Echo,
+            ) -> Result<LineEnd, TerminalError> {
+                Err(TerminalError::Cancelled)
+            }
+        }
+        let error = read_password_line(&mut Cancelling, Echo::Hidden)
+            .err()
+            .unwrap();
+        assert!(matches!(
+            error,
+            InputError::Terminal(TerminalError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn a_password_on_a_terminal_is_refused_before_anything_is_read() {
+        let result = read_stdin(Scripted::terminal(b"the password\nseed\n"), true);
+        assert!(matches!(result, Err(InputError::PasswordOnTerminal)));
+        let shown = InputError::PasswordOnTerminal.to_string();
+        assert!(shown.contains("--password-file"), "{shown}");
+    }
+
+    #[test]
+    fn a_seed_on_a_terminal_is_read_when_the_password_comes_from_a_file() {
+        let input = read_stdin(Scripted::terminal(b"seedline\nmessage"), false).unwrap();
+        assert_eq!(input.seed(), b"seedline");
+        assert_eq!(input.message(), b"message");
+    }
+
+    #[test]
+    fn a_pipe_is_read_whole_with_the_password_first() {
+        let input = read_stdin(Scripted::piped(b"the password\nseedline\nmessage"), true).unwrap();
+        assert_eq!(input.password(), Some(&b"the password"[..]));
+        assert_eq!(input.seed(), b"seedline");
+        assert_eq!(input.message(), b"message");
     }
 
     #[test]

@@ -3173,6 +3173,8 @@ dependencies = [
  "js-sys",
  "rustix 1.1.5",
  "tempfile",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]

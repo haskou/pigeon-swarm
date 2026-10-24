@@ -107,13 +107,46 @@ fn the_password_can_come_from_a_file_instead_of_standard_input() {
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("profile.db");
     let password_file = directory.path().join("password");
-    fs::write(&password_file, format!("{PASSWORD}\n")).unwrap();
+    write_password_file(&password_file, 0o600);
     let stdin = format!("{SEED}\nthe message");
 
     assert_reached_the_card(&send(&profile, Some(&password_file), &stdin));
     // The same profile opens with the password typed on standard input.
     let typed = format!("{PASSWORD}\n{stdin}");
     assert_reached_the_card(&send(&profile, None, &typed));
+}
+
+/// Writes `PASSWORD` to `path` with the given mode.
+fn write_password_file(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::write(path, format!("{PASSWORD}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn a_password_file_that_others_can_read_stops_the_command_before_the_profile() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+    for mode in [0o644, 0o640, 0o604] {
+        let password_file = directory.path().join("password");
+        write_password_file(&password_file, mode);
+
+        let output = send(&profile, Some(&password_file), &format!("{SEED}\nm"));
+
+        let stderr = stderr_of(&output);
+        assert!(!output.status.success(), "mode {mode:o}");
+        assert!(stderr.contains("can be read by other users"), "{stderr}");
+        assert!(stderr.contains("chmod 600"), "{stderr}");
+        assert!(
+            !stderr.contains(MISSING_CARD),
+            "the run must stop at the password file"
+        );
+        assert_no_secret_in(&output);
+        assert!(
+            !profile.exists(),
+            "no profile is made from a password that others could read"
+        );
+    }
 }
 
 #[test]

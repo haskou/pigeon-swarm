@@ -58,6 +58,8 @@ pub struct ProfileArgs {
     /// Read the local password from the first line of this file instead of
     /// from standard input. A path such as `/dev/fd/3` reads a descriptor the
     /// caller opened.
+    /// The file must be readable by its owner only (mode 600); one that the
+    /// group or others can read is refused.
     #[arg(long)]
     pub password_file: Option<PathBuf>,
 }

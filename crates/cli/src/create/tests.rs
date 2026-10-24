@@ -2,9 +2,12 @@
 //! Tests of the terminal side of `create-identity`. A scripted user reads what
 //! the program wrote and answers like a person with the paper copy would.
 
-use std::{cell::RefCell, io::Read, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
+
+use pigeon_platform::terminal::TerminalError;
 
 use super::*;
+use crate::scripted::Scripted;
 
 /// A stream the test can read back while the program holds it.
 #[derive(Clone, Default)]
@@ -34,8 +37,9 @@ struct ScriptedUser {
     notes: Shared,
     answers_left: usize,
     wrong_first: bool,
-    pending: Vec<u8>,
     asked: usize,
+    terminal: bool,
+    echoes: Vec<Echo>,
 }
 
 impl ScriptedUser {
@@ -45,8 +49,9 @@ impl ScriptedUser {
             notes: notes.clone(),
             answers_left: answers,
             wrong_first,
-            pending: Vec::new(),
             asked: 0,
+            terminal: false,
+            echoes: Vec::new(),
         }
     }
 
@@ -67,29 +72,30 @@ impl ScriptedUser {
     }
 }
 
-impl Read for ScriptedUser {
-    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-        unreachable!("the program reads through BufRead only")
+impl SecretLines for ScriptedUser {
+    fn is_terminal(&self) -> bool {
+        self.terminal
     }
-}
 
-impl BufRead for ScriptedUser {
-    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
-        if self.pending.is_empty() && self.answers_left > 0 {
-            self.answers_left -= 1;
-            let answer = if self.wrong_first && self.asked == 0 {
-                "!!!!".to_owned()
-            } else {
-                self.correct_answer()
-            };
-            self.asked += 1;
-            self.pending = format!("{answer}\n").into_bytes();
+    fn read_line(
+        &mut self,
+        line: &mut Vec<u8>,
+        _max_len: usize,
+        echo: Echo,
+    ) -> Result<LineEnd, TerminalError> {
+        self.echoes.push(echo);
+        if self.answers_left == 0 {
+            return Ok(LineEnd::EndOfInput);
         }
-        Ok(&self.pending)
-    }
-
-    fn consume(&mut self, amount: usize) {
-        self.pending.drain(..amount);
+        self.answers_left -= 1;
+        let answer = if self.wrong_first && self.asked == 0 {
+            "!!!!".to_owned()
+        } else {
+            self.correct_answer()
+        };
+        self.asked += 1;
+        line.extend_from_slice(answer.as_bytes());
+        Ok(LineEnd::Newline)
     }
 }
 
@@ -153,32 +159,107 @@ fn a_wrong_answer_discards_the_seed_and_shows_a_new_one() {
 fn the_end_of_input_before_an_answer_is_an_error() {
     let out = Shared::default();
     let notes = Shared::default();
-    let result = confirm_identity(&mut &b""[..], &mut out.clone(), &mut notes.clone());
+    let result = confirm_identity(
+        &mut Scripted::piped(b""),
+        &mut out.clone(),
+        &mut notes.clone(),
+    );
     assert!(matches!(result, Err(CommandError::NoAnswer)));
 }
 
 #[test]
-fn an_answer_line_loses_its_line_end() {
-    let answer = read_answer(&mut &b"abcd\r\n"[..]).unwrap().unwrap();
+fn the_answer_is_always_asked_for_without_echo() {
+    let out = Shared::default();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 2, true);
+
+    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+
+    assert_eq!(user.echoes, [Echo::Hidden, Echo::Hidden]);
+}
+
+#[test]
+fn on_a_terminal_the_prompt_line_is_ended_because_the_enter_key_is_not_shown() {
+    let out = Shared::default();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 1, false);
+    user.terminal = true;
+
+    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+
+    assert!(
+        notes.text().contains("press Enter: \nConfirmed."),
+        "{:?}",
+        notes.text()
+    );
+}
+
+#[test]
+fn when_input_is_not_a_terminal_no_line_end_is_added_to_the_prompt() {
+    let out = Shared::default();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 1, false);
+
+    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+
+    assert!(
+        notes.text().contains("press Enter: Confirmed."),
+        "{:?}",
+        notes.text()
+    );
+}
+
+#[test]
+fn a_cancelled_prompt_is_a_prompt_error() {
+    struct Cancelling;
+    impl SecretLines for Cancelling {
+        fn is_terminal(&self) -> bool {
+            true
+        }
+        fn read_line(
+            &mut self,
+            _: &mut Vec<u8>,
+            _: usize,
+            _: Echo,
+        ) -> Result<LineEnd, TerminalError> {
+            Err(TerminalError::Cancelled)
+        }
+    }
+    let result = confirm_identity(
+        &mut Cancelling,
+        &mut Shared::default(),
+        &mut Shared::default(),
+    );
+    assert!(matches!(
+        result,
+        Err(CommandError::Prompt(TerminalError::Cancelled))
+    ));
+}
+
+#[test]
+fn an_answer_line_loses_its_carriage_return() {
+    let answer = read_answer(&mut Scripted::piped(b"abcd\r\n"))
+        .unwrap()
+        .unwrap();
     assert_eq!(answer.as_slice(), b"abcd");
 }
 
 #[test]
 fn a_last_line_without_a_newline_is_an_answer() {
-    let answer = read_answer(&mut &b"abcd"[..]).unwrap().unwrap();
+    let answer = read_answer(&mut Scripted::piped(b"abcd")).unwrap().unwrap();
     assert_eq!(answer.as_slice(), b"abcd");
 }
 
 #[test]
 fn an_empty_input_has_no_answer() {
-    assert!(read_answer(&mut &b""[..]).unwrap().is_none());
+    assert!(read_answer(&mut Scripted::piped(b"")).unwrap().is_none());
 }
 
 #[test]
 fn a_line_over_the_limit_is_a_wrong_answer_and_is_read_to_its_end() {
     let mut text = vec![b'a'; MAX_ANSWER_BYTES * 3];
     text.extend_from_slice(b"\nnext\n");
-    let mut input = &text[..];
+    let mut input = Scripted::piped(&text);
     let first = read_answer(&mut input).unwrap().unwrap();
     assert!(first.is_empty());
     let second = read_answer(&mut input).unwrap().unwrap();
@@ -189,6 +270,14 @@ fn a_line_over_the_limit_is_a_wrong_answer_and_is_read_to_its_end() {
 fn a_line_of_exactly_the_limit_is_kept() {
     let mut text = vec![b'a'; MAX_ANSWER_BYTES];
     text.push(b'\n');
-    let answer = read_answer(&mut &text[..]).unwrap().unwrap();
+    let answer = read_answer(&mut Scripted::piped(&text)).unwrap().unwrap();
+    assert_eq!(answer.len(), MAX_ANSWER_BYTES);
+}
+
+#[test]
+fn a_line_of_exactly_the_limit_before_a_carriage_return_is_kept() {
+    let mut text = vec![b'a'; MAX_ANSWER_BYTES];
+    text.extend_from_slice(b"\r\n");
+    let answer = read_answer(&mut Scripted::piped(&text)).unwrap().unwrap();
     assert_eq!(answer.len(), MAX_ANSWER_BYTES);
 }

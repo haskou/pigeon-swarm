@@ -7,7 +7,8 @@
 //! KDF ([`memory`], ADR 0002 sections 2.4 and 2.5) and the owner-only, atomic
 //! key files next to the database ([`key_files`], ADR 0008 section 2.10) and the
 //! platform capabilities of the key protection ([`capability`], ADR 0008
-//! section 2.9 rule 1). Real logic for the other adapters
+//! section 2.9 rule 1) and the unbuffered, optionally echo-free reading of
+//! secret lines from standard input ([`terminal`], PS-408). Real logic for the other adapters
 //! lands in later cards.
 
 pub mod capability;
@@ -16,6 +17,7 @@ mod hardening;
 pub mod key_files;
 mod key_log;
 pub mod memory;
+pub mod terminal;
 
 pub use hardening::{HardenError, Hardening, harden_process};
 pub use key_log::{KEY_LOG_ENV, KeyLogEnvSet, refuse_key_log_env};

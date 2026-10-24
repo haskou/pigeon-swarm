@@ -142,7 +142,19 @@ pub fn remove(path: &Path) -> io::Result<()> {
 ///
 /// The file's metadata cannot be read.
 pub fn is_owner_only(path: &Path) -> io::Result<bool> {
-    owner_only(path)
+    fs::metadata(path).map(|metadata| metadata_is_owner_only(&metadata))
+}
+
+/// Like [`is_owner_only`], for a file that is already open: the answer is
+/// about that file, not about whatever the path names a moment later (PS-408,
+/// the password file of the CLI).
+///
+/// # Errors
+///
+/// The file's metadata cannot be read.
+pub fn file_is_owner_only(file: &File) -> io::Result<bool> {
+    file.metadata()
+        .map(|metadata| metadata_is_owner_only(&metadata))
 }
 
 /// Sets `path` back to owner-only (0600 on unix; nothing elsewhere). Called
@@ -209,14 +221,14 @@ fn sync_directory(_path: &Path) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn owner_only(path: &Path) -> io::Result<bool> {
+fn metadata_is_owner_only(metadata: &fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
-    Ok(fs::metadata(path)?.permissions().mode() & GROUP_AND_OTHER_BITS == NO_BITS)
+    metadata.permissions().mode() & GROUP_AND_OTHER_BITS == NO_BITS
 }
 
 #[cfg(not(unix))]
-fn owner_only(path: &Path) -> io::Result<bool> {
-    fs::metadata(path).map(|_| true)
+fn metadata_is_owner_only(_metadata: &fs::Metadata) -> bool {
+    true
 }
 
 #[cfg(unix)]
@@ -267,6 +279,24 @@ mod tests {
         assert!(!is_owner_only(&path).expect("mode"));
         restrict_to_owner(&path).expect("restrict");
         assert!(is_owner_only(&path).expect("mode"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_open_file_reports_its_own_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("password");
+        fs::write(&path, b"x").expect("write");
+        for (mode, owner_only) in [(0o600, true), (0o400, true), (0o640, false), (0o604, false)] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod");
+            let file = File::open(&path).expect("open");
+            assert_eq!(
+                file_is_owner_only(&file).expect("mode"),
+                owner_only,
+                "{mode:o}"
+            );
+        }
     }
 
     #[test]

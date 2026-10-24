@@ -55,6 +55,22 @@ pub enum CommandError {
     /// The password was expected on standard input and is not there.
     #[error("no password was read")]
     NoPassword,
+    /// The terminal could not be read during `create-identity`, or the user
+    /// cancelled.
+    #[error(transparent)]
+    Prompt(#[from] pigeon_platform::terminal::TerminalError),
+    /// The two entries of the new password differ.
+    #[error("the two passwords are not the same; nothing was created")]
+    PasswordMismatch,
+    /// The password file can be read by other users.
+    #[error(
+        "the password file {path} can be read by other users; \
+         restrict it to its owner (chmod 600) and try again"
+    )]
+    PasswordFileNotPrivate {
+        /// The file.
+        path: String,
+    },
 }
 
 /// The messenger of this run, on the device of the profile.

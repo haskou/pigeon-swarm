@@ -6,19 +6,22 @@
 //! The seed is written to the output stream (standard output in production)
 //! straight from the borrowed text, in groups, and never to the log. This
 //! program makes no second copy of it, but the standard library does: the
-//! standard output `LineWriter` and the standard input `BufReader` keep copies
-//! of the bytes that pass through them, and nothing wipes those. Follow-up card
-//! PS-409 removes them. What is said to the user (the instructions, the
-//! question) goes to the other stream (standard error), so the output of a run
-//! that is piped holds the seed and nothing else.
+//! standard output `LineWriter` keeps a copy of the bytes that pass through it,
+//! and nothing wipes that (follow-up card PS-409). The answer is not shown as
+//! it is typed and goes through no buffer of `std`: it is read without echo
+//! straight from standard input (PS-408, `pigeon_platform::terminal`). What is
+//! said to the user (the instructions, the question) goes to the other stream
+//! (standard error), so the output of a run that is piped holds the seed and
+//! nothing else.
 
-use std::io::{BufRead, Write};
+use std::io::Write;
 
+use pigeon_platform::terminal::{Echo, LineEnd, SecretLines};
 use pigeon_sdk::{
     Confirmation, ConfirmedIdentity, PendingIdentity, SEED_GROUP_COUNT, SEED_GROUP_LEN,
     begin_identity,
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::commands::CommandError;
 
@@ -63,34 +66,26 @@ fn write_groups(out: &mut impl Write, seed: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Reads one answer line, without its line end. `None` at the end of input.
-/// A line over [`MAX_ANSWER_BYTES`] is read to its end and returned empty, so
-/// it counts as a wrong answer and the rest of it is not left for the next read.
-fn read_answer(input: &mut impl BufRead) -> std::io::Result<Option<Zeroizing<Vec<u8>>>> {
-    let mut line = Zeroizing::new(Vec::with_capacity(MAX_ANSWER_BYTES + 2));
-    loop {
-        let buffer = input.fill_buf()?;
-        if buffer.is_empty() {
-            return Ok((!line.is_empty()).then_some(line));
-        }
-        let (used, ended) = match buffer.iter().position(|byte| *byte == b'\n') {
-            Some(newline) => (newline + 1, true),
-            None => (buffer.len(), false),
-        };
-        if line.len() <= MAX_ANSWER_BYTES {
-            let room = MAX_ANSWER_BYTES + 1 - line.len();
-            line.extend_from_slice(&buffer[..used.min(room)]);
-        }
-        input.consume(used);
-        if ended {
-            break;
-        }
+/// Reads one answer line, without its line end and without echo. `None` at the
+/// end of input. A line over [`MAX_ANSWER_BYTES`] is read to its end and
+/// returned empty, so it counts as a wrong answer and the rest of it is not
+/// left for the next read.
+fn read_answer(input: &mut impl SecretLines) -> Result<Option<Zeroizing<Vec<u8>>>, CommandError> {
+    // Room for the carriage return of a line that ends in CR LF.
+    let limit = MAX_ANSWER_BYTES + 1;
+    let mut line = Zeroizing::new(Vec::with_capacity(limit));
+    let end = input.read_line(&mut line, limit, Echo::Hidden)?;
+    if end == LineEnd::TooLong {
+        return Ok(Some(line));
     }
-    while matches!(line.last(), Some(b'\n' | b'\r')) {
+    if end == LineEnd::EndOfInput && line.is_empty() {
+        return Ok(None);
+    }
+    if line.last() == Some(&b'\r') {
         line.pop();
     }
     if line.len() > MAX_ANSWER_BYTES {
-        line.clear();
+        line.zeroize();
     }
     Ok(Some(line))
 }
@@ -100,10 +95,11 @@ fn read_answer(input: &mut impl BufRead) -> std::io::Result<Option<Zeroizing<Vec
 ///
 /// # Errors
 /// [`CommandError::NoAnswer`] when the input ends before an answer,
-/// [`CommandError::Terminal`] when a stream fails, [`CommandError::Sdk`] when
-/// the seed cannot be made.
+/// [`CommandError::Terminal`] when a stream fails, [`CommandError::Prompt`]
+/// when the answer cannot be read or the user cancels, [`CommandError::Sdk`]
+/// when the seed cannot be made.
 pub fn confirm_identity(
-    input: &mut impl BufRead,
+    input: &mut impl SecretLines,
     out: &mut impl Write,
     notes: &mut impl Write,
 ) -> Result<ConfirmedIdentity, CommandError> {
@@ -118,7 +114,12 @@ pub fn confirm_identity(
             group + 1
         )?;
         notes.flush()?;
-        let answer = read_answer(input)?.ok_or(CommandError::NoAnswer)?;
+        let answer = read_answer(input);
+        if input.is_terminal() {
+            // The user could not see their own Enter, so end the prompt line.
+            writeln!(notes)?;
+        }
+        let answer = answer?.ok_or(CommandError::NoAnswer)?;
         // Not UTF-8 is not an answer: the empty text is a wrong one.
         let answer = std::str::from_utf8(&answer).unwrap_or_default();
         match pending.confirm(answer)? {

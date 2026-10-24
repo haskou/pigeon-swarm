@@ -29,6 +29,12 @@ fn cli() -> Command {
 }
 
 /// A `receive` that blocks on standard input, which the test keeps open.
+/// Makes `path` readable by its owner only, as a password file must be (PS-408).
+fn restrict_to_owner(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 fn blocked_on_stdin() -> Child {
     let mut command = cli();
     command
@@ -175,6 +181,7 @@ fn standard_input_without_a_seed_line_stops_the_command() {
     let directory = tempfile::tempdir().unwrap();
     let password_file = directory.path().join("password");
     fs::write(&password_file, b"a password\n").unwrap();
+    restrict_to_owner(&password_file);
     let mut child = cli()
         .args(["send", "--profile", "/nonexistent/profile.db"])
         .arg("--password-file")

@@ -16,12 +16,14 @@ mod hex;
 mod input;
 mod logging;
 mod profile;
+#[cfg(test)]
+mod scripted;
 mod startup;
 
 use std::process::ExitCode;
 
 use clap::Parser as _;
-use pigeon_platform::Hardening;
+use pigeon_platform::{Hardening, terminal::UnbufferedStdin};
 
 use crate::{
     args::{Cli, Command, CreateIdentityArgs, ProfileArgs},
@@ -80,9 +82,11 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Standard input, split into the password line (unless `--password-file`
-/// supplies the password), the seed line and the rest.
-fn read_input(profile: &ProfileArgs) -> Result<Input, input::InputError> {
-    input::read_input(std::io::stdin().lock(), profile.password_file.is_none())
+/// supplies the password), the seed line and the rest. Read unbuffered, and
+/// refused when the password would be typed on a terminal.
+fn read_input(profile: &ProfileArgs) -> Result<Input, Box<dyn std::error::Error>> {
+    let stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
+    Ok(input::read_stdin(stdin, profile.password_file.is_none())?)
 }
 
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
@@ -97,13 +101,11 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 /// confirmed seed (Argon2id, before the async runtime exists), and the seed is
 /// gone from this process once the identity is published.
 fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::Error>> {
-    let mut stdin = std::io::stdin().lock();
-    let password = profile::new_profile_password(&args.profile, &mut stdin)?;
-    let confirmed = create::confirm_identity(
-        &mut stdin,
-        &mut std::io::stdout().lock(),
-        &mut std::io::stderr().lock(),
-    )?;
+    let mut stdin = UnbufferedStdin::new().map_err(commands::CommandError::Terminal)?;
+    let mut notes = std::io::stderr().lock();
+    let password = profile::new_profile_password(&args.profile, &mut stdin, &mut notes)?;
+    let confirmed =
+        create::confirm_identity(&mut stdin, &mut std::io::stdout().lock(), &mut notes)?;
     let identity = confirmed
         .open_profile(&args.profile.profile, &password)
         .map_err(commands::CommandError::from)?;

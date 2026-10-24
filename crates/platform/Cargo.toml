@@ -17,12 +17,18 @@ workspace = true
 # `[dev-dependencies]` only, never in a product build.
 test-support = []
 
+# `terminal` (PS-408) wipes the lines it reads and reports typed errors.
+[dependencies]
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
 # `rustix` wraps `setrlimit` (unix) and `prctl(PR_SET_DUMPABLE)` (Linux and
 # Android) safely, so this crate keeps `unsafe_code = "forbid"`. Only unix has
 # resource limits; the other targets compile `harden_process` as a documented
-# no-op.
+# no-op. The `termios` feature (no new crate: it only turns on a module of the
+# same `rustix`) turns the echo of a terminal off for `terminal` (PS-408).
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true }
+rustix = { workspace = true, features = ["termios"] }
 
 # The browser has no system clock that `std` can read (`SystemTime::now` panics
 # on `wasm32-unknown-unknown`), so `clock::SystemClock` reads JavaScript
@@ -33,3 +39,8 @@ js-sys = { workspace = true }
 # Temporary cgroup v2 trees for the memory-probe tests (PS-021).
 [dev-dependencies]
 tempfile = { workspace = true }
+
+# A pseudo-terminal pair, so the tests of `terminal` run against a real
+# terminal device (PS-408).
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["termios", "pty"] }

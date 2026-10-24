@@ -3,12 +3,17 @@
 //! created by `create-identity`.
 //!
 //! The password comes from the first line of `--password-file` or, when that
-//! flag is absent, from the first line of standard input (an interim until the
-//! no-echo prompt of PS-408). It goes to the `sdk` as bytes in a buffer that is
-//! wiped when dropped, and is never logged.
+//! flag is absent, from the first line of standard input. `create-identity`
+//! asks for it twice, without echo, when standard input is a terminal (PS-408).
+//! It goes to the `sdk` as bytes in a buffer that is wiped when dropped, and is
+//! never logged.
 
-use std::{fs::File, io::BufRead, path::Path, sync::Arc};
+use std::{fs::File, io::Write, path::Path, sync::Arc};
 
+use pigeon_platform::{
+    key_files::file_is_owner_only,
+    terminal::{Echo, SecretLines},
+};
 use pigeon_sdk::{DeviceState, Profile};
 use zeroize::Zeroizing;
 
@@ -53,32 +58,80 @@ pub fn open_device(
 }
 
 /// The password of the profile that `create-identity` makes: the first line of
-/// `--password-file` or, without that flag, the first line of `stdin`, read
+/// `--password-file` or, without that flag, the password typed at a prompt, read
 /// before the seed is made. Then the profile is checked: it must not exist and
 /// the password must be one that can be set, so the user is not shown a seed
 /// that no profile can then hold.
 ///
+/// On a terminal the prompt is asked twice, without echo, and the two entries
+/// must match. When standard input is a pipe or a file the password is one line
+/// of it, as in a script: asking twice would only repeat the same line.
+///
 /// # Errors
-/// [`CommandError::File`] and [`CommandError::Input`] when the password cannot
-/// be read; [`CommandError::Profile`] when the profile exists or the password
-/// cannot be set.
+/// [`CommandError::File`], [`CommandError::PasswordFileNotPrivate`] and
+/// [`CommandError::Input`] when the password cannot be read;
+/// [`CommandError::Prompt`] when the terminal fails or the user cancels;
+/// [`CommandError::PasswordMismatch`] when the two entries differ;
+/// [`CommandError::Profile`] when the profile exists or the password cannot be
+/// set.
 pub fn new_profile_password(
     args: &ProfileArgs,
-    stdin: &mut impl BufRead,
+    stdin: &mut impl SecretLines,
+    notes: &mut impl Write,
 ) -> Result<Zeroizing<Vec<u8>>, CommandError> {
     let password = match &args.password_file {
         Some(path) => read_password_file(path)?,
-        None => read_password_line(stdin)?,
+        None => ask_new_password(stdin, notes)?,
     };
     Profile::check_new(&args.profile, &password)?;
     Ok(password)
 }
 
-fn read_password_file(path: &Path) -> Result<zeroize::Zeroizing<Vec<u8>>, CommandError> {
-    let file = File::open(path).map_err(|source| CommandError::File {
+/// Asks for the password of a new profile (see [`new_profile_password`]).
+fn ask_new_password(
+    stdin: &mut impl SecretLines,
+    notes: &mut impl Write,
+) -> Result<Zeroizing<Vec<u8>>, CommandError> {
+    if !stdin.is_terminal() {
+        return Ok(read_password_line(stdin, Echo::Hidden)?);
+    }
+    let password = prompt(stdin, notes, "Profile password: ")?;
+    let again = prompt(stdin, notes, "Repeat the password: ")?;
+    if password.as_slice() != again.as_slice() {
+        return Err(CommandError::PasswordMismatch);
+    }
+    Ok(password)
+}
+
+/// Writes `question` and reads the answer without echo, then ends the line the
+/// user could not see end.
+fn prompt(
+    stdin: &mut impl SecretLines,
+    notes: &mut impl Write,
+    question: &str,
+) -> Result<Zeroizing<Vec<u8>>, CommandError> {
+    notes.write_all(question.as_bytes())?;
+    notes.flush()?;
+    let answer = read_password_line(stdin, Echo::Hidden);
+    notes.write_all(b"\n")?;
+    Ok(answer?)
+}
+
+/// Reads the first line of the password file. A file that group or others can
+/// read is refused: the check is on the open file, not on the path. The file is
+/// not opened for anything else, and a descriptor such as `/dev/fd/3` that the
+/// caller opened passes when it is owner-only.
+fn read_password_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, CommandError> {
+    let file_error = |source| CommandError::File {
         path: path.display().to_string(),
         source,
-    })?;
+    };
+    let file = File::open(path).map_err(file_error)?;
+    if !file_is_owner_only(&file).map_err(file_error)? {
+        return Err(CommandError::PasswordFileNotPrivate {
+            path: path.display().to_string(),
+        });
+    }
     Ok(read_first_line(file)?)
 }
 
@@ -90,7 +143,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::input::read_input;
+    use crate::{input::read_input, scripted::Scripted};
 
     const SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
     const PASSWORD: &str = "unit test password";
@@ -124,7 +177,10 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         let password_file = directory.path().join("password");
-        std::fs::write(&password_file, format!("{PASSWORD}\nignored second line\n")).unwrap();
+        private_file(
+            &password_file,
+            &format!("{PASSWORD}\nignored second line\n"),
+        );
 
         let typed = open_device(
             &args(&directory, None),
@@ -176,29 +232,153 @@ mod tests {
         assert_eq!(input.password(), None);
     }
 
+    /// A password file the way a careful user makes it: owner-only.
+    fn private_file(path: &Path, text: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    fn new_password(
+        args: &ProfileArgs,
+        stdin: &mut Scripted,
+        notes: &mut Vec<u8>,
+    ) -> Result<Zeroizing<Vec<u8>>, CommandError> {
+        new_profile_password(args, stdin, notes)
+    }
+
     #[test]
     fn the_password_of_a_new_profile_comes_from_standard_input_before_the_seed_question() {
         let directory = tempfile::tempdir().unwrap();
-        let mut stdin = &b"the new password\nabcd\n"[..];
+        let mut stdin = Scripted::piped(b"the new password\nabcd\n");
 
-        let password = new_profile_password(&args(&directory, None), &mut stdin).unwrap();
+        let password = new_password(&args(&directory, None), &mut stdin, &mut Vec::new()).unwrap();
 
         assert_eq!(password.as_slice(), b"the new password");
-        assert_eq!(stdin, b"abcd\n", "the group answer is left unread");
+        assert_eq!(stdin.rest(), b"abcd\n", "the group answer is left unread");
+        assert_eq!(stdin.echoes, [Echo::Hidden], "one line from a pipe");
+    }
+
+    #[test]
+    fn on_a_terminal_the_password_is_asked_twice_without_echo() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut stdin = Scripted::terminal(b"the new password\nthe new password\nabcd\n");
+        let mut notes = Vec::new();
+
+        let password = new_password(&args(&directory, None), &mut stdin, &mut notes).unwrap();
+
+        assert_eq!(password.as_slice(), b"the new password");
+        assert_eq!(stdin.echoes, [Echo::Hidden, Echo::Hidden]);
+        assert_eq!(stdin.rest(), b"abcd\n");
+        let shown = String::from_utf8(notes).unwrap();
+        assert_eq!(shown, "Profile password: \nRepeat the password: \n");
+    }
+
+    #[test]
+    fn two_different_entries_on_a_terminal_are_refused_and_never_echoed() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut stdin = Scripted::terminal(b"first PS408-ONE\nsecond PS408-TWO\nabcd\n");
+        let mut notes = Vec::new();
+
+        let error = new_password(&args(&directory, None), &mut stdin, &mut notes)
+            .err()
+            .unwrap();
+
+        assert!(matches!(error, CommandError::PasswordMismatch));
+        let shown = format!("{error}{}", String::from_utf8(notes).unwrap());
+        assert!(!shown.contains("PS408"), "{shown}");
+    }
+
+    #[test]
+    fn a_password_that_ends_the_input_early_on_a_terminal_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut stdin = Scripted::terminal(b"only one\n");
+
+        let error = new_password(&args(&directory, None), &mut stdin, &mut Vec::new())
+            .err()
+            .unwrap();
+
+        assert!(matches!(
+            error,
+            CommandError::Input(crate::input::InputError::NoPasswordLine)
+        ));
     }
 
     #[test]
     fn the_password_of_a_new_profile_can_come_from_a_file() {
         let directory = tempfile::tempdir().unwrap();
         let password_file = directory.path().join("password");
-        std::fs::write(&password_file, "from the file\nsecond line\n").unwrap();
-        let mut stdin = &b"abcd\n"[..];
+        private_file(&password_file, "from the file\nsecond line\n");
+        let mut stdin = Scripted::terminal(b"abcd\n");
 
-        let password =
-            new_profile_password(&args(&directory, Some(password_file)), &mut stdin).unwrap();
+        let password = new_password(
+            &args(&directory, Some(password_file)),
+            &mut stdin,
+            &mut Vec::new(),
+        )
+        .unwrap();
 
         assert_eq!(password.as_slice(), b"from the file");
-        assert_eq!(stdin, b"abcd\n", "standard input is not read");
+        assert_eq!(stdin.rest(), b"abcd\n", "standard input is not read");
+        assert_eq!(stdin.echoes, []);
+    }
+
+    #[test]
+    fn a_password_file_that_group_or_others_can_read_is_refused_without_reading_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().unwrap();
+        let password_file = directory.path().join("password");
+        for mode in [0o640, 0o604, 0o644, 0o660, 0o666, 0o610] {
+            std::fs::write(&password_file, "PS408-FILE-PASSWORD\n").unwrap();
+            std::fs::set_permissions(&password_file, std::fs::Permissions::from_mode(mode))
+                .unwrap();
+
+            let error = new_password(
+                &args(&directory, Some(password_file.clone())),
+                &mut Scripted::piped(b""),
+                &mut Vec::new(),
+            )
+            .err()
+            .unwrap();
+            let opened = open_device(
+                &args(&directory, Some(password_file.clone())),
+                &mut from_stdin(&format!("{SEED}\nm"), false),
+            )
+            .err()
+            .unwrap();
+
+            for error in [error, opened] {
+                assert!(
+                    matches!(error, CommandError::PasswordFileNotPrivate { .. }),
+                    "mode {mode:o}: {error}"
+                );
+                let shown = error.to_string();
+                assert!(shown.contains(&password_file.display().to_string()));
+                assert!(shown.contains("chmod 600"), "{shown}");
+                assert!(!shown.contains("PS408-FILE"), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_owner_only_password_file_is_accepted_whatever_its_owner_bits() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().unwrap();
+        let password_file = directory.path().join("password");
+        for mode in [0o600, 0o400] {
+            private_file(&password_file, "from the file\n");
+            std::fs::set_permissions(&password_file, std::fs::Permissions::from_mode(mode))
+                .unwrap();
+
+            let password = new_password(
+                &args(&directory, Some(password_file.clone())),
+                &mut Scripted::piped(b""),
+                &mut Vec::new(),
+            )
+            .unwrap();
+
+            assert_eq!(password.as_slice(), b"from the file", "mode {mode:o}");
+        }
     }
 
     #[test]
@@ -211,9 +391,13 @@ mod tests {
         )
         .unwrap();
 
-        let error = new_profile_password(&args(&directory, None), &mut &b"another password\n"[..])
-            .err()
-            .unwrap();
+        let error = new_password(
+            &args(&directory, None),
+            &mut Scripted::piped(b"another password\n"),
+            &mut Vec::new(),
+        )
+        .err()
+        .unwrap();
 
         assert!(matches!(
             error,

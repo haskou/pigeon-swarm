@@ -16,3 +16,14 @@ workspace = true
 # are added here, and only here, by the cards of ADR 0017 F2 and F3; the
 # architecture guard refuses them in every other crate (`Rule::CodecDependency`).
 [dependencies]
+# ADR 0017 section 2.2: the WebP decoder of the received path, pinned exactly
+# (IC10). `#![forbid(unsafe_code)]`; its two dependencies are `byteorder-lite`
+# and `quick-error`. It is only ever given bytes the strict container check of
+# `webp::validate` accepted (IC4), after the IC2 size check.
+image-webp = { version = "=0.2.4", default-features = false }
+thiserror.workspace = true
+
+[dev-dependencies]
+# Property tests of the validator: arbitrary and mutated bytes never panic and
+# a mutated invalid input is never accepted (card PS-337; ADR 0017 section 7).
+proptest = { version = "1.7", default-features = false, features = ["std"] }

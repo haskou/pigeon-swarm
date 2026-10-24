@@ -12,8 +12,8 @@ Only Docker is needed on the host (arm64 and amd64 both work).
 ./dev just --version
 ./dev cargo build --locked
 ./dev cargo nextest run
-./dev just ci                    # from PS-010 onward
-./dev reuse lint
+./dev just ci                    # the full local gate
+./dev just reuse                 # license headers (do not run plain `reuse lint`)
 ./dev bash                       # interactive shell (TTY allocated automatically)
 ```
 
@@ -57,7 +57,7 @@ What `./dev <cmd...>` does:
   background and poll, instead of blocking a terminal or tool call with a
   timeout: `./dev cargo build --locked > /tmp/build.log 2>&1 &`, then
   `tail /tmp/build.log` (with the Bash tool, use `run_in_background`). Use a
-  per-card `DEV_VOL_TARGET` so parallel builds do not wait on one lock.
+  separate `DEV_VOL_TARGET` per task so parallel builds do not wait on one lock.
 - `PATH` includes `/usr/local/cargo/bin` in plain and login shells
   (`./dev bash -lc 'cargo --version'` works).
 - Passes through `RUST_BACKTRACE`, `RUST_LOG`, `CARGO_TERM_COLOR` when set.
@@ -75,11 +75,11 @@ Volume names (override per call, for parallel work or throwaway tests):
 | `DEV_VOL_GIT` | `pigeon-cargo-git` | `/usr/local/cargo/git` |
 | `DEV_IMAGE_REPO` | `pigeon-dev` | image repository name (not a volume) |
 
-Convention: one target volume per card, so parallel builds do not fight over
-one `/target` lock: `DEV_VOL_TARGET=pigeon-target-ps071 ./dev cargo build`.
+Convention: one target volume per task or branch, so parallel builds do not fight over
+one `/target` lock: `DEV_VOL_TARGET=pigeon-target-feature-x ./dev cargo build`.
 Share the registry and git volumes (they only cache downloads). The overrides
-also apply to `@clean`, so `DEV_VOL_TARGET=pigeon-target-ps071 ./dev @clean`
-removes only that card's volume.
+also apply to `@clean`, so `DEV_VOL_TARGET=pigeon-target-feature-x ./dev @clean`
+removes only that task's volume.
 
 Options (environment variables):
 
@@ -113,13 +113,12 @@ stage alone while iterating:
 | `./dev just shellcheck` | Shell lint: the pinned `shellcheck` over `dev` and every shell script under `e2e/` and `tools/` (see "Shell lint" below); the stage's own tests, with planted bad scripts, run first |
 | `./dev just reuse` | REUSE 3.3 compliance of the repository (`tools/guards/reuse-lint.sh`: scope list, negative controls; `e2e/artifacts` and `e2e/.cache` are left out) |
 | `./dev just wasm` | Crypto on the web target (ADR 0005 gate G1): `cargo test --target wasm32-unknown-unknown -p pigeon-crypto` on Node 22 or later and in headless Chromium, with real libsignal cryptography. Runs in a derived image that `./dev` selects by itself (see "The wasm stage" below); the checks' own tests run first |
-| `./dev just flows` | Flow registry `docs/flows.yaml` against `e2e/` (spec section 7.4), no generated output in the tree, Markdown and HTML links resolve (`site/*.html`: local `href`/`src` targets exist, `#fragments` match an `id`; external `<a href="https://...">` links are allowed, never fetched), no Spanish or unknown file types in README, docs and `site/` (`site/` is a required scope), `site/check_site.py` static checks; the checkers' unit tests run first |
-| `just clean-clone-ci` | Host only (needs git and Docker): copies the files `git ls-files --cached --others --exclude-standard` lists (tracked plus untracked-not-ignored, so it works before the first commit) into `/tmp/pigeon-clean-clone.XXXXXX`, runs `./dev just ci` there, removes the clone and exits with the CI exit code. Catches a CI that only passes because of ignored or studio-only files. Without `just` on the host: `bash tools/dev/clean-clone-ci.sh`. Inside `./dev` git cannot see the worktree, so the script stops with an explicit message instead of copying everything. `CLEAN_CLONE_KEEP=1` keeps the clone; the cargo volumes are shared with the working tree unless `DEV_VOL_TARGET` says otherwise. Its self-test (host, git only): `bash tools/dev/clean-clone-ci-selftest.sh` |
+| `./dev just flows` | Flow registry `docs/flows.yaml` against `e2e/` (spec section 7.4), no generated output in the tree, Markdown and HTML links resolve (`site/*.html`: local `href`/`src` targets exist, `#fragments` match an `id`; external `<a href="https://...">` links are allowed, never fetched), no Spanish or unknown file types in README, CONTRIBUTING, SECURITY, docs, `design/` and `site/` (`site/` is a required scope; `.figcraft` and images are binary), no internal card ids in README, CONTRIBUTING, SECURITY and the top-level `docs/*.md` (`check_card_ids.py`), `site/check_site.py` static checks; the checkers' unit tests run first |
+| `just clean-clone-ci` | Host only (needs git and Docker): copies the files `git ls-files --cached --others --exclude-standard` lists (tracked plus untracked-not-ignored, so it works before the first commit) into `/tmp/pigeon-clean-clone.XXXXXX`, runs `./dev just ci` there, removes the clone and exits with the CI exit code. Catches a CI that only passes because of ignored or untracked files. Without `just` on the host: `bash tools/dev/clean-clone-ci.sh`. Inside `./dev` git cannot see the worktree, so the script stops with an explicit message instead of copying everything. `CLEAN_CLONE_KEEP=1` keeps the clone; the cargo volumes are shared with the working tree unless `DEV_VOL_TARGET` says otherwise. Its self-test (host, git only): `bash tools/dev/clean-clone-ci-selftest.sh` |
 | `just public-api <package>` | Host only (needs Docker). Prints the public API of one crate, one item per line, sorted, for a before/after diff of a refactor: `just public-api pigeon-crypto > before.txt`, refactor, `just public-api pigeon-crypto > after.txt`, `diff before.txt after.txt` (empty = same API). Uses `cargo-public-api` 0.52.0 and `nightly-2026-10-01` (rustdoc JSON is nightly-only), both pinned in `tools/refactor/Dockerfile`, a derived image built on first use on top of the `./dev` image (main image untouched; first build takes several minutes). Build output goes to its own volume `pigeon-target-refactor`. Without `just`: `bash tools/refactor/public-api.sh <package>`. `PUBLIC_API_ARGS` overrides the default `--omit blanket-impls,auto-trait-impls` |
 | `just loc [--strict] [--limit N] [dir ...]` | Non-test lines per Rust file under `crates/` and `apps/`, largest first; files over 400 are marked `OVER 400` (`--strict` exits 1 on them). Blank lines and test code (`#[cfg(test)]` items, files they declare, `tests/` and `benches/` directories) are not counted; comments are. A parse problem or an empty scan is an error, never a zero. Tests run in `just flows` (`tools/refactor/test_loc.py`) |
-| `just flows-board` | Studio-only (needs `./kw` and the board). Same registry check with the live board. Host only: the board server (http://127.0.0.1:4748) is not reachable from `./dev`. Without `just` on the host: `./kw list --json \| python3 -B tools/flows/check_flows.py --kw-json -` |
 
-## The wasm stage (PS-068)
+## The wasm stage
 
 `just ci` ends with the stage `wasm` (`./dev just wasm` runs it alone). It checks
 that `pigeon-crypto` works on `wasm32-unknown-unknown`, the target of the web
@@ -168,33 +167,6 @@ everyone's image, so these recipes run in a derived image,
   `./dev cargo tree --target wasm32-unknown-unknown -p pigeon-crypto -i getrandom@<version>`.
 - Docker-free self-test of the checks, with planted-bug controls:
   `bash tools/dev/wasm/selftest.sh` (also run by `just wasm` and `just ci-selftest`).
-
-## Studio-only folders (not in git)
-
-The project is built by an agent studio whose working material lives next to the
-product code on disk but is not part of the repository. `.gitignore` excludes it:
-
-| Path | What it is |
-| --- | --- |
-| `.studio/`, `.claude/`, `AGENTS.md`, `CLAUDE.md` | Role definitions, exported agent files and the studio handbook |
-| `planning/` | Task backlog and the live board state |
-| `kw`, `kw.cmd`, `studio`, `studio.cmd`, `tools/kanban/`, `tools/studio/` | Board command line, launcher and the board server |
-| `internal/` | Spike reports, retrospectives, gates, plans |
-| `spikes/` | Throwaway spike code; never imported by product crates |
-
-A clean clone has none of them and `./dev just ci` passes there. The checks that
-look at studio material adapt:
-
-- `tools/flows/check_studio_paths.py` prints `SKIP` and passes when none of its
-  studio files exist. If some exist and others are missing, or any is broken, it fails.
-- `check_links.py` and `check_language.py` skip `internal/` with a printed note when
-  it is absent, and scan it in full when it is present.
-- `tools/guards/reuse-lint.sh` leaves `internal/` and `spikes/` out of the REUSE
-  scope, as it does the other studio entries.
-
-Product documentation under `docs/` must stand alone: it never links to
-`internal/` or `spikes/`. Where an ADR cites a spike, it names the spike and says
-the report is studio-internal.
 
 ## What is in the image
 
@@ -276,8 +248,8 @@ carries `# shellcheck shell=sh` (or `bash`) on line 2.
   `# shellcheck disable=SC2086 # why`. A `disable=` before the first command of a
   file would silence the whole file, so the stage refuses it.
 - Not scanned, by exact path: `tools/flows/fixtures`, `tools/guards/fixtures`
-  (test data for other checkers), `tools/kanban`, `tools/studio` (studio tooling,
-  the list of `tools/guards/reuse-lint.sh`), `e2e/artifacts`, `e2e/.cache`
+  (test data for other checkers), the maintainer-only tool folders that are not shipped in this repository (the list
+  of `tools/guards/reuse-lint.sh`), `e2e/artifacts`, `e2e/.cache`
   (generated), and `node_modules` and `target` anywhere. A script anywhere else
   is scanned and fails the stage.
 - An empty scan fails (no script found is not a pass), and so does a missing
@@ -321,7 +293,7 @@ Dockerfile/entrypoint hashes, other platforms), and docker refuses to remove
 one a container is using. It refuses to remove a volume that a running
 container uses (docker reports it in use). The registry/git volumes are shared
 with anything else that mounts them; cleaning them only costs a re-download.
-While other agents work, do not run `@clean --volumes` or `@clean --all`
+While other builds are running, do not run `@clean --volumes` or `@clean --all`
 against the default volumes; use the cold-start recipe below with throwaway
 names.
 
@@ -359,7 +331,7 @@ time ../../../dev cargo build --locked   # cold: downloads and compiles
 time ../../../dev cargo build --locked   # warm: must be much faster
 ```
 
-## Docker from ./dev, node image and e2e (PS-013)
+## Docker from ./dev, node image and e2e
 
 The `./dev` image has no Docker CLI and, by default, no Docker socket. The node
 image and the multi-node e2e harness need Docker (`Dockerfile`, `.dockerignore`,
@@ -398,7 +370,7 @@ image hash) are untouched.
 **Risk: the Docker socket is root-equivalent.** Any process in that `./dev`
 container can start privileged containers, mount any host path and read every
 volume of the Docker VM. Use the passthrough only for `just e2e` on your own
-machine, never with untrusted code or in a shared agent session; the compile,
+machine, never with untrusted code or in a shared session; the compile,
 lint and test recipes need none of it. The e2e `tcpdump` sidecar also runs in
 the VM's network namespace with `NET_RAW` (+ `SETUID`/`SETGID`; no `NET_ADMIN`).
 

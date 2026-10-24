@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# Log hygiene of the node (PS-143)
+# Log hygiene of the node
 
 The node writes its log to stderr. `RUST_LOG` is the operator's knob, and an
 operator who is debugging will set `RUST_LOG=trace`. This document records what
@@ -47,7 +47,7 @@ target at `DEBUG` (or drops it) whatever `RUST_LOG` says.
 | `pigeon-proto`, `pigeon-crypto` (linked into the node) | `Debug` of `Request`/`Response` redacts payloads; `DeviceAuthKey` has no `Debug`/`Display` | Not applicable | Safe. Not changed here. |
 
 Not applicable to the node: `libsignal` (only the CLI and the client link it;
-the CLI caps it, `crates/cli/src/logging.rs`, PS-016).
+the CLI caps it, `crates/cli/src/logging.rs`).
 
 ### The `log` bridge
 
@@ -107,7 +107,7 @@ keeps its yamux assertion adapted to that cap.
   the test asserts the run did produce `TRACE` lines, so it cannot pass on an
   empty log; with the cap removed it fails on `quinn_proto` lines carrying the
   stateless-reset tokens, and with the `log` bridge installed and no `yamux` cap it fails on
-  `yamux::` lines (both checked when the card was written).
+  `yamux::` lines (both checked when this document was written).
 
 The private signing key is not among the planted values: the node never receives
 it, and `DeviceAuthKey` offers no way to read it. The proofs and the public data
@@ -120,5 +120,5 @@ that the node does receive are.
 - Do not enable the `rusqlite` `trace` feature, or add a log handler to SQLite,
   without redoing the `rusqlite` row.
 - A shared helper for the CLI and the node (both build the same two-filter
-  subscriber) is a later card; until then `crates/cli/src/logging.rs` and
+  subscriber) is future work; until then `crates/cli/src/logging.rs` and
   `crates/node/src/logging.rs` must stay in step.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Checks that every relative link in README.md, docs/, site/ and internal/ points at an existing path.
+"""Checks that every relative link in README.md, CONTRIBUTING.md, SECURITY.md, docs/, site/ and internal/ points at an existing path.
 
 Scope (`internal/` is skipped when absent, see OPTIONAL_SCOPE; `site/` is required): Markdown files and HTML files.
 HTML (PS-153): every `href`/`src`/`poster`/`data` of every element; a local target must exist and a `#fragment` must match an
@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SCOPE = ("README.md", "docs", "site", "internal")
+DEFAULT_SCOPE = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs", "site", "internal")
 # Default-scope entries that exist only in the studio checkout (`internal/` is not in git, PS-150). When the
 # default scope is used and such a folder is absent, it is skipped and the skip is printed. A folder that is
 # present is scanned in full, and an explicit scope is never relaxed. `site/` is versioned and required (PS-153).

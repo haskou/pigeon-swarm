@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Fails when Spanish text, or a file of unknown type, is left in README.md, docs/, site/ or internal/ (everything in the repository is English).
+"""Fails when Spanish text, or a file of unknown type, is left in README.md, CONTRIBUTING.md, SECURITY.md, docs/, design/, site/ or internal/ (everything in the repository is English).
 
 The spec and the studio material were Spanish until card PS-089; quotes of the old Spanish spec kept
 turning up in English documents. This check flags, in every file of the scope (code spans and code blocks
@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SCOPE = ("README.md", "docs", "internal", "site")
+DEFAULT_SCOPE = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs", "design", "internal", "site")
 # Default-scope entries that may be absent: `internal/` exists only in the studio checkout (not in git, PS-150).
 # Skipped, with a printed note, only when the default scope is used and the folder is absent; a present folder
 # is scanned in full and an explicit scope is never relaxed. `site/` (the landing page, versioned) is required (PS-153).
@@ -53,14 +53,19 @@ URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
 
 # Only files with these extensions are scanned; every other file (images, fonts, ...) is skipped and
 # counted in the summary. A file with one of these extensions that is not valid UTF-8 is a read error.
-TEXT_EXTENSIONS = (".md", ".rs", ".toml", ".yaml", ".yml", ".txt", ".html", ".css", ".svg", ".py", ".sh")
+TEXT_EXTENSIONS = (".md", ".rs", ".toml", ".yaml", ".yml", ".txt", ".html", ".css", ".svg", ".py", ".sh",
+                   ".json", ".mjs", ".astro", ".lock", ".webmanifest", ".vectorcraft")
 # Binary formats that carry no prose (`.svg` is XML text and is scanned). A file in scope whose extension is in
 # neither list fails the check, so a new text format cannot slip through unscanned.
-BINARY_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico")
+# `.figcraft` is a zip archive (design/, PS-204); its readable source is the `.script.json` next to it, which is scanned.
+BINARY_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".figcraft")
+# File names (not extensions) that are skipped like binaries: macOS folder metadata, ignored by `.gitignore`.
+BINARY_NAMES = (".DS_Store",)
 
 # Relative path -> why it may contain Spanish.
 ALLOWED_FILES = {
     "internal/translation-check-v1-design.md": "side-by-side check of the PS-089 translation; quotes the Spanish original",
+    "design/client/_build/contrast.py": "the luminance variables `la` and `lb` spell the Spanish article `la`; renaming them is outside PS-204's paths",
 }
 
 
@@ -96,7 +101,8 @@ def scope_files(root, scope):
         else:
             raise ScanError("scope entry not found: %s" % entry)
     text_files = [path for path in files if path.suffix.lower() in TEXT_EXTENSIONS]
-    unknown = [path for path in files if path.suffix.lower() not in TEXT_EXTENSIONS + BINARY_EXTENSIONS]
+    unknown = [path for path in files if path.suffix.lower() not in TEXT_EXTENSIONS + BINARY_EXTENSIONS
+               and path.name not in BINARY_NAMES]
     return text_files, len(files) - len(text_files) - len(unknown), unknown
 
 

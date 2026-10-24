@@ -4,11 +4,14 @@
 import contextlib
 import io
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
 import check_links
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "root_scope"
 
 
 def run(root, *scope):
@@ -28,6 +31,8 @@ class LinkCase(unittest.TestCase):
         (self.root / "site" / "index.html").write_text('<a href="#top">top</a>\n', encoding="utf-8")
         (self.root / "docs" / "adr" / "0001.md").write_text("# ADR\n", encoding="utf-8")
         (self.root / "README.md").write_text("[adr](docs/adr/0001.md)\n", encoding="utf-8")
+        (self.root / "CONTRIBUTING.md").write_text("[adr](docs/adr/0001.md)\n", encoding="utf-8")
+        (self.root / "SECURITY.md").write_text("[adr](docs/adr/0001.md)\n", encoding="utf-8")
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -43,7 +48,7 @@ class PassingCase(LinkCase):
         self.write("internal/README.md", "[spec](../docs/adr/0001.md#context) [dir](../docs/adr/) ![img](../README.md)\n")
         code, out = run(self.root)
         self.assertEqual(code, 0, out)
-        self.assertIn("5 links: PASS", out)
+        self.assertIn("7 links: PASS", out)
 
     def test_urls_anchors_and_code_are_skipped(self):
         self.write("docs/a.md", "[web](https://example.org/x) [mail](mailto:a@b.c) [top](#top)\n"
@@ -187,7 +192,7 @@ class HtmlCase(LinkCase):
         self.page('<a href="#a">a</a><a id="a"></a>')
         code, out = run(self.root)
         self.assertEqual(code, 0, out)
-        self.assertIn("2 links: PASS", out)  # README 1 + the one href of the rewritten index.html
+        self.assertIn("4 links: PASS", out)  # README, CONTRIBUTING and SECURITY 1 each + the one href of the rewritten index.html
 
     def test_missing_srcset_candidate_fails_and_resolving_ones_pass(self):
         self.write("site/a.png", "")
@@ -293,6 +298,54 @@ class UsageCase(LinkCase):
         code, out = run(self.root, "empty")
         self.assertEqual(code, 2, out)
         self.assertIn("refusing to pass on nothing", out)
+
+
+
+class RootDocumentsCase(unittest.TestCase):
+    """CONTRIBUTING.md and SECURITY.md are in the default scope (PS-204); fixtures: fixtures/root_scope/."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        shutil.copytree(FIXTURES / "clean", self.root, dirs_exist_ok=True)
+        (self.root / "site").mkdir()
+        (self.root / "site" / "index.html").write_text("<p>Hello</p>\n", encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def plant(self, fixture, target):
+        shutil.copy(FIXTURES / "negative" / fixture, self.root / target)
+
+    def test_default_scope_lists_both_root_documents(self):
+        self.assertIn("CONTRIBUTING.md", check_links.DEFAULT_SCOPE)
+        self.assertIn("SECURITY.md", check_links.DEFAULT_SCOPE)
+        self.assertFalse(set(("CONTRIBUTING.md", "SECURITY.md")) & set(check_links.OPTIONAL_SCOPE))
+
+    def test_clean_fixture_tree_passes(self):
+        code, out = run(self.root)
+        self.assertEqual(code, 0, out)
+
+    def test_broken_link_in_contributing_fails(self):
+        self.plant("broken_link_contributing.md", "CONTRIBUTING.md")
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("CONTRIBUTING.md:5: docs/no-such-guide.md", out)
+
+    def test_broken_link_in_security_fails(self):
+        self.plant("broken_link_security.md", "SECURITY.md")
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("SECURITY.md:5: docs/no-such-policy.md", out)
+
+    def test_missing_root_document_is_usage_error(self):
+        for name in ("CONTRIBUTING.md", "SECURITY.md"):
+            with self.subTest(name=name):
+                (self.root / name).rename(self.root / (name + ".moved"))
+                code, out = run(self.root)
+                self.assertEqual(code, 2, out)
+                self.assertIn("scope entry not found: " + name, out)
+                (self.root / (name + ".moved")).rename(self.root / name)
 
 
 if __name__ == "__main__":

@@ -47,7 +47,7 @@ wasm:
     bash tools/dev/wasm/selftest.sh
     bash tools/dev/wasm/wasm-test.sh
 
-# Flow registry (spec section 7.4), no generated output in the tree, Markdown and HTML links resolve (site/ included), no Spanish left in docs, landing-page static checks.
+# Flow registry (spec section 7.4), no generated output in the tree, Markdown and HTML links resolve (site/ included), no Spanish left in docs and design, no card ids in public docs, landing-page static checks.
 # Checkers' own tests first, so a broken checker cannot pass. Closed milestones
 # come from `closed:` in docs/flows.yaml (the board is not reachable from ./dev).
 flows:
@@ -56,6 +56,7 @@ flows:
     python3 -B tools/flows/check_generated.py
     python3 -B tools/flows/check_links.py
     python3 -B tools/flows/check_language.py
+    python3 -B tools/flows/check_card_ids.py
     python3 -B tools/flows/check_studio_paths.py
     python3 -B site/check_site.py
     python3 -B -m unittest discover -s tools/refactor

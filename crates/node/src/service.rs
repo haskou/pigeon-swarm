@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mailbox rules of `/pigeon/mailbox/0`, independent of the network: what
-//! to answer to a [`Request`], and which accepted `Put`s must be replicated.
+//! to answer to a [`Request`].
 //!
-//! This protocol no longer registers anything. The `Register` of ADR 0021
+//! This protocol no longer registers anything and no longer accepts a `Put`:
+//! a `/0` `Put` carries no write proof and is refused without touching the
+//! store (ADR 0021 sections 2.5, 2.6 and 2.12), so nothing can reach the
+//! mailboxes that `/1` serves except through a verified write.
+//! Registration: The `Register` of ADR 0021
 //! section 2.3 (a record signed by the mailbox key) is a request of
 //! `/pigeon/mailbox/1`, answered by
 //! [`RegistrationService`](crate::registration::RegistrationService); a `/0`
@@ -18,7 +22,7 @@ use pigeon_proto::mailbox::{
 
 use crate::{
     auth::{AuthDecision, GetAuthRequest, MailboxAuth},
-    store::{MailboxStore, PutOutcome},
+    store::MailboxStore,
 };
 
 /// The answer to one request plus the follow-up work it implies.
@@ -27,8 +31,8 @@ pub struct Handled {
     /// What to send back to the requester.
     pub response: Response,
     /// A blob that was accepted from a client and should be replicated to the
-    /// configured peers. `None` for replicas (no forwarding loops), for Gets
-    /// and for rejected writes.
+    /// configured peers. Always `None` while `/0` `Put` is refused; kept for
+    /// the verified write path that replaces it.
     pub replicate: Option<Put>,
 }
 
@@ -99,20 +103,14 @@ impl MailboxService {
         }
     }
 
-    fn put(&self, put: Put) -> Handled {
-        match self.store.put(&put.mailbox_id, &put.blob) {
-            Ok(PutOutcome::Stored) => Handled {
-                response: Response::Put,
-                replicate: (!put.replica).then_some(put),
-            },
-            Ok(PutOutcome::QuotaExceeded) => {
-                Handled::answer(Response::Error(ErrorCode::QuotaExceeded))
-            }
-            Err(err) => {
-                tracing::error!(%err, "put failed");
-                Handled::answer(Response::Error(ErrorCode::Internal))
-            }
-        }
+    /// A `/0` `Put` is refused without touching the store (ADR 0021 sections
+    /// 2.5, 2.6 and 2.12). It carries no write proof, and `/1` `Get` serves the
+    /// same store: accepting it would let anyone who knows a mailbox id write
+    /// into a mailbox the owner reads, bypassing the write grant and its
+    /// revocation. Nothing is stored and nothing is replicated.
+    #[allow(clippy::unused_self)]
+    fn put(&self, _put: Put) -> Handled {
+        Handled::answer(Response::Error(ErrorCode::Denied))
     }
 }
 
@@ -191,10 +189,7 @@ mod tests {
     fn get_is_denied_without_an_auth_implementation() {
         let svc = service(Arc::new(DenyAll), 10);
         let peer = PeerId::random();
-        assert_eq!(
-            svc.handle(&peer, put(b"secret", false)).response,
-            Response::Put
-        );
+        svc.store.put(&id(), b"secret").unwrap();
         // Whatever the proof, DenyAll rejects; an unknown mailbox answers the same.
         for proof in [&b""[..], b"valid-looking", &[0; 64]] {
             assert_eq!(
@@ -270,8 +265,8 @@ mod tests {
     fn get_is_served_when_the_port_allows() {
         let svc = service(Arc::new(AllowProof(b"good")), 10);
         let peer = PeerId::random();
-        let _ = svc.handle(&peer, put(b"one", false));
-        let _ = svc.handle(&peer, put(b"two", false));
+        svc.store.put(&id(), b"one").unwrap();
+        svc.store.put(&id(), b"two").unwrap();
         assert_eq!(
             svc.handle(&peer, get(b"good")).response,
             Response::Get {
@@ -311,31 +306,26 @@ mod tests {
     }
 
     #[test]
-    fn client_puts_are_replicated_but_replicas_are_not() {
+    fn a_v0_put_is_denied_and_not_replicated_whatever_its_replica_flag() {
         let svc = service(Arc::new(DenyAll), 10);
         let peer = PeerId::random();
-        let handled = svc.handle(&peer, put(b"x", false));
-        assert_eq!(handled.response, Response::Put);
-        assert_eq!(
-            handled.replicate,
-            Some(Put {
-                mailbox_id: id(),
-                blob: b"x".to_vec(),
-                replica: false
-            })
-        );
-        let handled = svc.handle(&peer, put(b"y", true));
-        assert_eq!(handled.response, Response::Put);
-        assert_eq!(handled.replicate, None);
+        for replica in [false, true] {
+            let handled = svc.handle(&peer, put(b"x", replica));
+            assert_eq!(handled.response, Response::Error(ErrorCode::Denied));
+            assert_eq!(handled.replicate, None);
+        }
     }
 
     #[test]
-    fn put_over_quota_is_rejected_explicitly_and_not_replicated() {
-        let svc = service(Arc::new(DenyAll), 1);
+    fn a_v0_put_stores_nothing_so_a_get_the_port_allows_finds_no_blob() {
+        let svc = service(Arc::new(AllowProof(b"good")), 10);
         let peer = PeerId::random();
-        assert_eq!(svc.handle(&peer, put(b"a", false)).response, Response::Put);
-        let handled = svc.handle(&peer, put(b"b", false));
-        assert_eq!(handled.response, Response::Error(ErrorCode::QuotaExceeded));
-        assert_eq!(handled.replicate, None);
+        let _ = svc.handle(&peer, put(b"planted", false));
+        let _ = svc.handle(&peer, put(b"planted", true));
+        assert_eq!(svc.store.blob_count(&id()).unwrap(), 0);
+        assert_eq!(
+            svc.handle(&peer, get(b"good")).response,
+            Response::Get { blobs: vec![] }
+        );
     }
 }

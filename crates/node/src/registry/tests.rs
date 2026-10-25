@@ -6,13 +6,16 @@
 
 use std::num::NonZeroU64;
 
+use libp2p::PeerId;
 use pigeon_crypto::{
     error::MailboxRegistrationError,
     mailbox_key::MailboxKey,
+    mailbox_read_proof::MailboxReadProof,
     mailbox_registration::MailboxRegistration,
     mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
 };
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::challenge::ChallengeNonce;
 
 use super::*;
 
@@ -48,6 +51,14 @@ impl Owner {
     /// so two calls with one version are different bytes.
     pub(crate) fn record(&self, version: u64) -> MailboxRegistration {
         self.record_for(version, &fresh_write_public_key())
+    }
+
+    /// The read proof of `ADR 0021 section 2.4` for the node `node_peer` and
+    /// the challenge `nonce`, as the owner device signs it.
+    pub(crate) fn read_proof(&self, node_peer: &PeerId, nonce: &ChallengeNonce) -> [u8; 64] {
+        *MailboxReadProof::sign(&self.mailbox_key, &node_peer.to_bytes(), nonce)
+            .unwrap()
+            .as_bytes()
     }
 
     /// A record at `version` for the given write key.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The node: one `libp2p` swarm (TCP and QUIC, Noise, Yamux) with the mailbox
-//! and directory request-response protocols, `identify` and `ping`.
+//! (`/pigeon/mailbox/0` and `/1`) and directory request-response protocols,
+//! `identify` and `ping`.
 //!
 //! Public network only (PS-015); private networks are under ADR PS-073.
 
@@ -26,11 +27,13 @@ use crate::{
     auth::MailboxAuth,
     config::{Config, PeerAddr},
     directory::{DirectoryService, Requester},
+    mailbox_v1::MailboxV1Service,
     service::MailboxService,
     store::MailboxStore,
 };
 
 mod directory_jobs;
+mod mailbox_v1_events;
 mod request_policy;
 mod swarm;
 
@@ -75,6 +78,8 @@ pub struct Node {
     request_policy: RequestPolicy,
     /// The directory service, when this node serves one (PS-353).
     directory: DirectoryJobs,
+    /// The `/pigeon/mailbox/1` service, when this node serves one (PS-527).
+    mailbox_v1: Option<MailboxV1Service>,
     /// Outstanding replica `Put`s, to log how they ended.
     pending_replicas: HashMap<OutboundRequestId, PeerId>,
     connected: HashSet<PeerId>,
@@ -129,6 +134,7 @@ impl Node {
             redial_interval: config.redial_interval(),
             request_policy: RequestPolicy::new(config, &gate_limits),
             directory: DirectoryJobs::none(),
+            mailbox_v1: None,
             pending_replicas: HashMap::new(),
             connected: HashSet::new(),
         })
@@ -140,6 +146,15 @@ impl Node {
     #[must_use]
     pub fn serving_directory(mut self, service: DirectoryService) -> Self {
         self.directory.serve(service);
+        self
+    }
+
+    /// Serves `/pigeon/mailbox/1` with `service`. Without this the node answers
+    /// nothing on that protocol: a request is dropped before any store access
+    /// or signature check, like a request over the rate limit.
+    #[must_use]
+    pub fn serving_mailbox_v1(mut self, service: MailboxV1Service) -> Self {
+        self.mailbox_v1 = Some(service);
         self
     }
 
@@ -243,6 +258,9 @@ impl Node {
                 tracing::debug!(?peer_id, %error, "outgoing connection failed");
             }
             SwarmEvent::Behaviour(BehaviourEvent::Mailbox(event)) => self.on_mailbox_event(event),
+            SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(event)) => {
+                self.on_mailbox_v1_event(event);
+            }
             SwarmEvent::Behaviour(BehaviourEvent::Directory(event)) => {
                 self.on_directory_event(event);
             }

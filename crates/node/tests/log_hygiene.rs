@@ -8,9 +8,12 @@
 //! a register and a get that carry planted proofs over TCP (noise + yamux) and
 //! over QUIC (quinn). The `/pigeon/mailbox/0` register and get are denied
 //! since PS-498, which is the point: a refused request must not print what it
-//! carried either. The test plants known values in that traffic and searches
-//! the node's whole output for them in every rendering a `Debug` or `Display`
-//! could use.
+//! carried either. Since PS-527 the same traffic also runs on
+//! `/pigeon/mailbox/1`: a registered record (mailbox key, write key and
+//! signature), a refused record, a read challenge and a served `Get` with its
+//! proof and its blob. The test plants known values in that traffic and
+//! searches the node's whole output for them in every rendering a `Debug` or
+//! `Display` could use.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -21,11 +24,23 @@ mod common;
 
 use std::fmt::Write as _;
 
-use common::{NodeProcess, TestClient, random_mailbox};
+use common::{
+    NodeProcess, TestClient,
+    mailbox_owner::{Owner, register_request},
+    random_mailbox,
+};
 use libp2p::Multiaddr;
+use pigeon_node::store::{MailboxStore as _, SqliteMailboxStore, StoreLimits};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox::{ErrorCode, Get, MailboxId, Put, Register, Request, Response},
+    mailbox_v1 as v1,
+};
+
+/// Room for the one blob that each served mailbox holds.
+const LIMITS: StoreLimits = StoreLimits {
+    max_total_bytes: 1 << 20,
+    max_blobs_per_mailbox: 10,
 };
 
 /// Printable on purpose: a blob that is logged as text is found as text.
@@ -122,9 +137,10 @@ fn planted_proof(first: u8) -> Vec<u8> {
 }
 
 /// Sends a put, a register and a get that carry planted values over `addr`,
-/// and returns what was planted on the wire. The register and the get are
-/// denied; the put is stored.
-async fn serve_one_mailbox(addr: &Multiaddr) -> Vec<Planted> {
+/// and returns what was planted on the wire. The `/0` put, register and get are
+/// all denied; the `/1` mailbox of `owner` holds [`BLOB_MARKER`] in the node's
+/// database (placed before the start) and serves it.
+async fn serve_one_mailbox(addr: &Multiaddr, owner: &Owner) -> Vec<Planted> {
     let mut client = TestClient::new();
     let node = client.connect(addr).await;
     let mailbox = random_mailbox();
@@ -145,7 +161,9 @@ async fn serve_one_mailbox(addr: &Multiaddr) -> Vec<Planted> {
         blob: BLOB_MARKER.to_vec(),
         replica: false,
     });
-    assert_eq!(client.request(node, put).await.unwrap(), Response::Put);
+    // A `/0` put carries no write proof: it is denied, and its blob still must
+    // not be printed.
+    assert_eq!(client.request(node, put).await.unwrap(), denied);
 
     let get_nonce = ChallengeNonce::new([0xA7; 32]);
     let get_proof = planted_proof(0x13);
@@ -156,8 +174,7 @@ async fn serve_one_mailbox(addr: &Multiaddr) -> Vec<Planted> {
     });
     assert_eq!(client.request(node, get).await.unwrap(), denied);
 
-    let nonce_bytes = |nonce: &ChallengeNonce| nonce.as_bytes().to_vec();
-    vec![
+    let mut planted = vec![
         Planted {
             label: "blob",
             bytes: BLOB_MARKER.to_vec(),
@@ -176,18 +193,81 @@ async fn serve_one_mailbox(addr: &Multiaddr) -> Vec<Planted> {
         },
         Planted {
             label: "register nonce",
-            bytes: nonce_bytes(&register_nonce),
+            bytes: register_nonce.as_bytes().to_vec(),
         },
         Planted {
             label: "get nonce",
-            bytes: nonce_bytes(&get_nonce),
+            bytes: get_nonce.as_bytes().to_vec(),
         },
+    ];
+    planted.extend(serve_one_v1_mailbox(&mut client, node, owner).await);
+    planted
+}
+
+/// A registered record, a refused record, a read challenge and a served `Get`
+/// on `/pigeon/mailbox/1`, and the values they carried.
+async fn serve_one_v1_mailbox(
+    client: &mut TestClient,
+    node: libp2p::PeerId,
+    owner: &Owner,
+) -> Vec<Planted> {
+    let record = owner.record(1);
+    let refused = owner.record(1);
+    assert_eq!(
+        client
+            .request_v1(node, register_request(&record))
+            .await
+            .unwrap(),
+        v1::Response::Register
+    );
+    // The same version with other bytes is refused, with the one answer.
+    assert_eq!(
+        client
+            .request_v1(node, register_request(&refused))
+            .await
+            .unwrap(),
+        v1::Response::Error(v1::ErrorCode::Denied)
+    );
+    let nonce = client.challenge_v1(node, owner.id()).await;
+    // Signing is randomized: build the `Get` once and plant the proof it carries.
+    let get = owner.get(&node, nonce);
+    let v1::Request::Get(sent) = &get else {
+        unreachable!("`Owner::get` builds a `Get`");
+    };
+    let proof = sent.auth_proof;
+    assert_eq!(
+        client.request_v1(node, get).await.unwrap(),
+        v1::Response::Get {
+            blobs: vec![BLOB_MARKER.to_vec()]
+        }
+    );
+    let bytes = |label, bytes: &[u8]| Planted {
+        label,
+        bytes: bytes.to_vec(),
+    };
+    vec![
+        bytes("v1 mailbox id", owner.id().as_bytes()),
+        bytes("v1 mailbox key", &record.mailbox_public_key().serialize()),
+        bytes("v1 write key", &record.write_public_key().serialize()),
+        bytes("v1 record signature", record.signature().as_bytes()),
+        bytes("v1 refused signature", refused.signature().as_bytes()),
+        bytes("v1 read nonce", nonce.as_bytes()),
+        bytes("v1 read proof", &proof),
     ]
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces() {
     let dir = tempfile::tempdir().unwrap();
+    // A `/1` `Put` is not served yet and a `/0` one is denied, so the blobs go
+    // into the database file before the node starts.
+    let (tcp_owner, quic_owner) = (Owner::new(), Owner::new());
+    {
+        let store = SqliteMailboxStore::open(&dir.path().join("mailboxes.db"), LIMITS).unwrap();
+        for owner in [&tcp_owner, &quic_owner] {
+            store.put(&owner.id(), BLOB_MARKER).unwrap();
+        }
+    }
     let mut node = NodeProcess::spawn_with_log(
         dir.path(),
         &[
@@ -204,8 +284,8 @@ async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces
     let tcp = node.listen_addr("/tcp/");
     let quic = node.listen_addr("/quic-v1");
 
-    let mut planted = serve_one_mailbox(&tcp).await;
-    planted.extend(serve_one_mailbox(&quic).await);
+    let mut planted = serve_one_mailbox(&tcp, &tcp_owner).await;
+    planted.extend(serve_one_mailbox(&quic, &quic_owner).await);
 
     let (stdout, stderr) = node.stop_and_collect_output();
     let output = format!("{stdout}\n{stderr}");

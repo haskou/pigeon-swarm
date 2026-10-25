@@ -3,8 +3,10 @@
 
 `pigeon-node` is the node of the public network. Today it keeps mailboxes:
 clients store end-to-end encrypted blobs in them for their owners. Registering
-and reading a mailbox are moving to a new protocol, `/pigeon/mailbox/1` (see
-[Mailbox registrations and upgrading](#mailbox-registrations-and-upgrading)).
+and reading a mailbox are served on a new protocol, `/pigeon/mailbox/1` (see
+[Mailbox registrations and upgrading](#mailbox-registrations-and-upgrading));
+writing to a mailbox is not served yet: `/pigeon/mailbox/0` denies every write,
+and writes reach `/pigeon/mailbox/1` only as signed writes in a later change.
 The node never sees plaintext. Swarm storage,
 private networks and governance are not part of it yet.
 
@@ -78,7 +80,7 @@ meaning and what validation refuses.
 | `--listen <multiaddr>` | `PIGEON_LISTEN` | TCP and QUIC on any interface, port 0 | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. |
 | `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. |
 | `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created when missing. |
-| `--replicate` | `PIGEON_REPLICATE` | off | Forward every accepted `Put` to all `--peer`s. |
+| `--replicate` | `PIGEON_REPLICATE` | off | Forward every accepted `Put` to all `--peer`s. No `Put` is accepted today (`/pigeon/mailbox/0` denies every one and `/1` does not serve it yet), so nothing is forwarded until the signed write is served. |
 | `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | Let identities register new mailboxes here. Needs `--max-mailboxes`. A node without it only serves mailboxes it already has. |
 | `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. |
 | `--allow-new-identities` | `PIGEON_ALLOW_NEW_IDENTITIES` | off | Let a client bring a new identity into a network through this node. Needs `--max-identities` and `--served-network`. Identities that reach the node by replication or from a bridge are not affected. |
@@ -129,14 +131,45 @@ it had, so an old record cannot bring the mailbox back.
 does not hold yet; a valid new version of a mailbox it holds is not
 counted against them.
 
+`/pigeon/mailbox/1` serves two requests today:
+
+- `Register` takes the record. A node without `--allow-new-mailboxes` answers
+  `REGISTRATION_CLOSED`; a node that holds `--max-mailboxes` answers
+  `QUOTA_EXCEEDED` and removes nothing. Registering the exact record again
+  answers success.
+- `Get` reads a mailbox. The reader first asks for a challenge, then signs it
+  with the mailbox key, bound to this node's peer id. A challenge is good for
+  one try, for the peer it was issued to and for `--challenge-ttl-secs`;
+  `--max-challenges` and `--max-challenges-per-peer` bound how many are open.
+  Reading does not delete the blobs.
+
+Every other request of that protocol is answered `DENIED` until it is served.
+
+**One answer for every refusal.** A record refused for any reason (a version at
+or below the floor, a removed registration, the held version with other bytes,
+a signature that does not verify) is answered `DENIED`, and so is a `Get` for a
+mailbox the node does not hold, with a bad proof, or with a challenge that is
+unknown, spent, expired or issued to another peer. The node does not say which
+of the reasons it was, because the answer would tell anyone who knows a
+mailbox public key which mailbox keys the node holds or once held. An owner that gets
+`DENIED` for its current record rotates by signing the next version (the highest
+version it ever used plus one) and sending that; it never has to learn the
+node's floor. The mailbox quota and the closed switch have codes of their own, but the node
+answers them only to a request that carries a record with a valid signature
+under the mailbox key, so only the holder of a validly signed record sees them.
+
 The mailbox database has a schema number. A node that opens a database written
 by `/pigeon/mailbox/0` (schema 0, mailboxes registered with a device key) drops
 those registrations and the blobs of those mailboxes, and logs one warning with
 the counts. This happens once: the next start finds schema 2 and logs nothing.
 A database with any other schema number is refused at start and left as it is.
 
-Until the `/pigeon/mailbox/1` protocol is served, `Register` and `Get` on
-`/pigeon/mailbox/0` are always denied; `Put` and replication work as before.
+`Register`, `Get` and `Put` on `/pigeon/mailbox/0` are always denied, and a
+denied `Put` is neither stored nor forwarded. A `Put` there carries no write
+proof, and `/1` reads the same mailboxes: accepting it would let anyone who
+knows a mailbox id fill a mailbox its owner reads, past the write grant and its
+revocation (ADR 0021 sections 2.5, 2.6 and 2.12). Blobs reach a mailbox only
+through a signed write once `/1` serves it.
 
 ## Logs
 

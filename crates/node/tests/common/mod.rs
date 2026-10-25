@@ -27,9 +27,12 @@ use pigeon_node::{
 use pigeon_proto::{
     challenge::{ChallengeNonce, ChallengeRequest},
     mailbox::{MailboxId, Request, Response},
+    mailbox_v1 as v1,
 };
 
+pub mod mailbox_owner;
 pub mod records;
+pub mod served;
 
 pub const WAIT: Duration = Duration::from_secs(30);
 
@@ -181,6 +184,62 @@ impl TestClient {
 }
 
 impl TestClient {
+    /// Sends one request on `/pigeon/mailbox/1` and waits for its response.
+    pub async fn request_v1(
+        &mut self,
+        peer: PeerId,
+        request: v1::Request,
+    ) -> Result<v1::Response, OutboundFailure> {
+        let id = self
+            .swarm
+            .behaviour_mut()
+            .mailbox_v1
+            .send_request(&peer, request);
+        tokio::time::timeout(WAIT, async {
+            loop {
+                match self.swarm.select_next_some().await {
+                    SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(
+                        request_response::Event::Message {
+                            message:
+                                request_response::Message::Response {
+                                    request_id,
+                                    response,
+                                },
+                            ..
+                        },
+                    )) if request_id == id => return Ok(response),
+                    SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(
+                        request_response::Event::OutboundFailure {
+                            request_id, error, ..
+                        },
+                    )) if request_id == id => return Err(error),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for a response")
+    }
+
+    /// Asks `node` for a challenge to read `mailbox` on `/pigeon/mailbox/1`.
+    pub async fn challenge_v1(&mut self, node: PeerId, mailbox: MailboxId) -> ChallengeNonce {
+        let request = v1::Request::Challenge(v1::ChallengeRequest::MailboxRead(mailbox));
+        match self.request_v1(node, request).await.unwrap() {
+            v1::Response::Challenge { nonce } => nonce,
+            other => panic!("expected a challenge, got {other:?}"),
+        }
+    }
+
+    /// The honest read of `owner` at `node`: challenge, proof signed for the
+    /// peer id the handshake authenticated, get.
+    pub async fn read_v1(&mut self, node: PeerId, owner: &mailbox_owner::Owner) -> v1::Response {
+        let nonce = self.challenge_v1(node, owner.id()).await;
+        let node = self.authenticated_peer(node);
+        self.request_v1(node, owner.get(&node, nonce))
+            .await
+            .unwrap()
+    }
+
     /// Sends one request on `/pigeon/directory/0` and waits for its response.
     pub async fn directory_request(
         &mut self,

@@ -21,7 +21,7 @@ use pigeon_node::{
     auth::{AuthDecision, DenyAll, GetAuthRequest, MailboxAuth},
     config::{Config, parse_peer_addr},
     node::{Node, NodeEvent},
-    store::{MailboxStore, MemoryMailboxStore, StoreLimits},
+    store::{MailboxStore, MemoryMailboxStore, PutOutcome, StoreLimits},
 };
 use pigeon_proto::{
     challenge::ChallengeNonce,
@@ -99,7 +99,61 @@ async fn start(
     )
 }
 
-async fn replicated_and_served(listen: &str) {
+fn get(mailbox: MailboxId, auth_proof: &[u8]) -> Request {
+    Request::Get(Get {
+        mailbox_id: mailbox,
+        auth_proof: auth_proof.to_vec(),
+        challenge_nonce: ChallengeNonce::new([1; 32]),
+    })
+}
+
+fn denied() -> Response {
+    Response::Error(ErrorCode::Denied)
+}
+
+/// Blobs held by the store of B are served through its `MailboxAuth` port, only
+/// with the right proof; A, which rejects every `Get`, serves none.
+async fn served_through_the_auth_port(listen: &str) {
+    let proof = b"proof-of-test".to_vec();
+    let (node_b, _events_b) = start(listen, None, Arc::new(AllowProof(proof.clone()))).await;
+    let (node_a, _events_a) = start(listen, None, Arc::new(DenyAll)).await;
+    let mailbox = random_mailbox();
+    let blobs: Vec<Vec<u8>> = vec![vec![1; 100], vec![2; 5000], vec![3; 65536]];
+    for blob in &blobs {
+        assert_eq!(
+            node_b.store.put(&mailbox, blob).unwrap(),
+            PutOutcome::Stored
+        );
+        assert_eq!(
+            node_a.store.put(&mailbox, blob).unwrap(),
+            PutOutcome::Stored
+        );
+    }
+
+    let mut client = TestClient::new();
+    let to_a = client.connect(&node_a.addr).await;
+    assert_eq!(
+        client.request(to_a, get(mailbox, &proof)).await.unwrap(),
+        denied()
+    );
+    let to_b = client.connect(&node_b.addr).await;
+    assert_eq!(to_b, peer_of(&node_b.addr));
+    assert_eq!(
+        client.request(to_b, get(mailbox, &proof)).await.unwrap(),
+        Response::Get { blobs }
+    );
+    assert_eq!(
+        client.request(to_b, get(mailbox, b"wrong")).await.unwrap(),
+        denied()
+    );
+    // Reading is non-destructive.
+    assert_eq!(node_b.store.blob_count(&mailbox).unwrap(), 3);
+}
+
+/// A `Put` carries no write proof, so the node denies it, stores nothing and
+/// replicates nothing, whether it comes as a client write or as a replica
+/// (ADR 0021 sections 2.5, 2.6 and 2.12).
+async fn put_is_denied_and_nothing_is_replicated(listen: &str) {
     let proof = b"proof-of-test".to_vec();
     let (node_b, _events_b) = start(listen, None, Arc::new(AllowProof(proof.clone()))).await;
     let peer_b = parse_peer_addr(&node_b.addr.to_string()).unwrap();
@@ -117,69 +171,50 @@ async fn replicated_and_served(listen: &str) {
     }
 
     let mailbox = random_mailbox();
-    let blobs: Vec<Vec<u8>> = vec![vec![1; 100], vec![2; 5000], vec![3; 65536]];
     let mut client = TestClient::new();
     let to_a = client.connect(&node_a.addr).await;
-    for blob in &blobs {
+    let to_b = client.connect(&node_b.addr).await;
+    for (node, replica) in [(to_a, false), (to_a, true), (to_b, false), (to_b, true)] {
         let put = Request::Put(Put {
             mailbox_id: mailbox,
-            blob: blob.clone(),
-            replica: false,
+            blob: vec![1; 100],
+            replica,
         });
-        assert_eq!(client.request(to_a, put).await.unwrap(), Response::Put);
+        assert_eq!(client.request(node, put).await.unwrap(), denied());
     }
-
-    // A rejects every Get (DenyAll), even with the proof B would accept.
-    let get = |auth_proof: &[u8]| {
-        Request::Get(Get {
-            mailbox_id: mailbox,
-            auth_proof: auth_proof.to_vec(),
-            challenge_nonce: ChallengeNonce::new([1; 32]),
-        })
-    };
+    // Give a replica the time it would need to arrive.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(node_a.store.blob_count(&mailbox).unwrap(), 0);
+    assert_eq!(node_b.store.blob_count(&mailbox).unwrap(), 0);
+    // The right proof on B reads an empty mailbox: the `Put`s left no blob.
     assert_eq!(
-        client.request(to_a, get(&proof)).await.unwrap(),
-        Response::Error(ErrorCode::Denied)
+        client.request(to_b, get(mailbox, &proof)).await.unwrap(),
+        Response::Get { blobs: vec![] }
     );
-
-    // B received the replicas; wait until all three are there.
-    let deadline = tokio::time::Instant::now() + WAIT;
-    while node_b.store.blob_count(&mailbox).unwrap() < 3 {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "replicas did not arrive"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-
-    // B serves them through its MailboxAuth port, only with the right proof.
-    let to_b = client.connect(&node_b.addr).await;
-    assert_eq!(to_b, peer_of(&node_b.addr));
-    assert_eq!(
-        client.request(to_b, get(&proof)).await.unwrap(),
-        Response::Get { blobs }
-    );
-    assert_eq!(
-        client.request(to_b, get(b"wrong")).await.unwrap(),
-        Response::Error(ErrorCode::Denied)
-    );
-    // Reading is non-destructive and A never forwards replicas back to B.
-    assert_eq!(node_b.store.blob_count(&mailbox).unwrap(), 3);
-    assert_eq!(node_a.store.blob_count(&mailbox).unwrap(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn blobs_are_replicated_and_served_over_tcp() {
-    replicated_and_served("/ip4/127.0.0.1/tcp/0").await;
+async fn blobs_are_served_through_the_auth_port_over_tcp() {
+    served_through_the_auth_port("/ip4/127.0.0.1/tcp/0").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn blobs_are_replicated_and_served_over_quic() {
-    replicated_and_served("/ip4/127.0.0.1/udp/0/quic-v1").await;
+async fn blobs_are_served_through_the_auth_port_over_quic() {
+    served_through_the_auth_port("/ip4/127.0.0.1/udp/0/quic-v1").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn quota_is_enforced_over_the_network_and_nothing_is_deleted() {
+async fn a_v0_put_is_denied_and_nothing_is_replicated_over_tcp() {
+    put_is_denied_and_nothing_is_replicated("/ip4/127.0.0.1/tcp/0").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_v0_put_is_denied_and_nothing_is_replicated_over_quic() {
+    put_is_denied_and_nothing_is_replicated("/ip4/127.0.0.1/udp/0/quic-v1").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_v0_put_into_a_full_mailbox_is_denied_and_nothing_is_deleted() {
     let mut config = Config::try_parse_from([
         "pigeon-node",
         "--listen",
@@ -207,18 +242,23 @@ async fn quota_is_enforced_over_the_network_and_nothing_is_deleted() {
     let mailbox = random_mailbox();
     let mut client = TestClient::new();
     let peer = client.connect(&addr).await;
-    let put = |blob: u8| {
-        Request::Put(Put {
+    for blob in [1, 2] {
+        assert_eq!(
+            store.put(&mailbox, &[blob; 10]).unwrap(),
+            PutOutcome::Stored
+        );
+    }
+    for blob in [3, 4] {
+        let put = Request::Put(Put {
             mailbox_id: mailbox,
             blob: vec![blob; 10],
             replica: false,
-        })
-    };
-    assert_eq!(client.request(peer, put(1)).await.unwrap(), Response::Put);
-    assert_eq!(client.request(peer, put(2)).await.unwrap(), Response::Put);
-    assert_eq!(
-        client.request(peer, put(3)).await.unwrap(),
-        Response::Error(ErrorCode::QuotaExceeded)
-    );
+        });
+        assert_eq!(client.request(peer, put).await.unwrap(), denied());
+    }
     assert_eq!(store.blob_count(&mailbox).unwrap(), 2);
+    assert_eq!(
+        store.get(&mailbox, 10, 1 << 20).unwrap(),
+        vec![vec![1; 10], vec![2; 10]]
+    );
 }

@@ -138,7 +138,12 @@ computed from `mailbox_public_key`; the version above the node's floor for that 
 then, for a record of an id the node does not hold that arrives **without replica treatment** (2.5, "Replica
 treatment"; this is what "client-submitted" means), the owner's admission policy and `max_mailboxes` (spec §4.5,
 unchanged). A record with replica treatment skips the admission switch and is bounded by the per-network quota of
-spec §4.4 (as records are, ADR 0014 O6).
+spec §4.4 (as records are, ADR 0014 O6). Every refusal of the record itself (a version at or below the floor, a
+tombstone, the held version with other bytes, a signature that does not verify) has the one answer `DENIED`, so a
+prober that knows only `mailbox_public_key` cannot learn from the code whether the node holds or held that mailbox;
+the distinct codes `REGISTRATION_CLOSED` and `QUOTA_EXCEEDED` come only after the signature check, so only a holder of a
+validly signed record (the owner, or a node that holds the registration) can observe them (security-lead ruling,
+PS-527).
 
 - **The version floor outlives the registration.** If a registration is ever removed (garbage collection, O3), the
   node keeps a tombstone row (mailbox id, highest version), as ADR 0014 §2.6 keeps floor rows after a purge

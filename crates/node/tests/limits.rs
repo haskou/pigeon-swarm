@@ -22,9 +22,9 @@ use pigeon_node::{
     auth::DenyAll,
     config::Config,
     node::{Node, NodeEvent},
-    store::{MailboxStore as _, MemoryMailboxStore, StoreLimits},
+    store::{MemoryMailboxStore, StoreLimits},
 };
-use pigeon_proto::mailbox::{Put, Request, Response};
+use pigeon_proto::mailbox::{ErrorCode, Put, Request, Response};
 use tokio::sync::{mpsc, oneshot};
 
 const STORE_LIMITS: StoreLimits = StoreLimits {
@@ -35,7 +35,6 @@ const STORE_LIMITS: StoreLimits = StoreLimits {
 /// A running node; dropping it stops the node.
 struct Served {
     addr: Multiaddr,
-    store: Arc<MemoryMailboxStore>,
     _stop: oneshot::Sender<()>,
 }
 
@@ -71,17 +70,11 @@ async fn serve_as(
             break addr;
         }
     };
-    (
-        Served {
-            addr,
-            store,
-            _stop: stop,
-        },
-        report,
-    )
+    (Served { addr, _stop: stop }, report)
 }
 
-/// A `Put`, which any peer may send and needs no proof.
+/// A `Put`, which any peer may send and needs no proof; the node denies it
+/// (ADR 0021 section 2.12), which still costs one request of the bucket.
 fn put() -> Request {
     Request::Put(Put {
         mailbox_id: random_mailbox(),
@@ -90,16 +83,18 @@ fn put() -> Request {
     })
 }
 
+/// The one answer to a `/0` `Put`.
+fn denied() -> Response {
+    Response::Error(ErrorCode::Denied)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connection_over_its_request_rate_is_not_served_and_others_are() {
     let node = serve(&["--requests-per-second", "1", "--request-burst", "3"]).await;
     let mut greedy = TestClient::new();
     let greedy_peer = greedy.connect(&node.addr).await;
     for _ in 0..3 {
-        assert_eq!(
-            greedy.request(greedy_peer, put()).await.unwrap(),
-            Response::Put
-        );
+        assert_eq!(greedy.request(greedy_peer, put()).await.unwrap(), denied());
     }
     // The fourth request in the same instant finds the bucket empty: the node
     // ends the stream without an answer.
@@ -108,14 +103,11 @@ async fn a_connection_over_its_request_rate_is_not_served_and_others_are() {
     // Another connection has a bucket of its own.
     let mut calm = TestClient::new();
     let calm_peer = calm.connect(&node.addr).await;
-    assert_eq!(calm.request(calm_peer, put()).await.unwrap(), Response::Put);
+    assert_eq!(calm.request(calm_peer, put()).await.unwrap(), denied());
 
     // One second later the greedy connection has earned a request back.
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    assert_eq!(
-        greedy.request(greedy_peer, put()).await.unwrap(),
-        Response::Put
-    );
+    assert_eq!(greedy.request(greedy_peer, put()).await.unwrap(), denied());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -133,10 +125,7 @@ async fn a_source_prefix_over_its_share_is_refused_while_a_member_keeps_being_se
         assert!(!stranger.try_connect(&node.addr).await);
     }
     // The member that was already connected is served as before.
-    assert_eq!(
-        member.request(member_peer, put()).await.unwrap(),
-        Response::Put
-    );
+    assert_eq!(member.request(member_peer, put()).await.unwrap(), denied());
 
     // When a connection closes, its slot is free again.
     drop(second);
@@ -178,7 +167,7 @@ async fn a_third_connection_is_refused_when_the_incoming_per_peer_and_per_prefix
     let third_served =
         third.try_connect(&node.addr).await && third.request(peer, put()).await.is_ok();
     assert!(!third_served, "a third incoming connection was served");
-    assert_eq!(first.request(peer, put()).await.unwrap(), Response::Put);
+    assert_eq!(first.request(peer, put()).await.unwrap(), denied());
 }
 
 /// One slot, a burst of 5 and 1 request per second: a client that reconnects as
@@ -214,7 +203,11 @@ async fn reconnecting_does_not_bring_back_the_burst() {
         }
         assert!(connected, "could not reconnect");
         for _ in 0..BURST {
-            if matches!(client.request(peer, put()).await, Ok(Response::Put)) {
+            if client
+                .request(peer, put())
+                .await
+                .is_ok_and(|answer| answer == denied())
+            {
                 served += 1;
             }
         }
@@ -235,11 +228,11 @@ async fn reconnecting_does_not_bring_back_the_burst() {
     );
 }
 
-/// Starts B, which lists `a_identity` (or does not), and A, which lists B and
-/// replicates to it; returns A, B and the number of blobs put into A.
-async fn replicate_sixty_blobs(b_lists_a: bool) -> (u64, u64) {
-    const CLIENTS: usize = 4;
-    const PUTS_EACH: usize = 15;
+/// Starts B, which lists the identity of A (or does not), and sends it 60
+/// requests on one connection as A; returns how many B answered. B denies a
+/// `/0` `Put`, but it answers it: a request that was rate limited gets no answer.
+async fn requests_answered_for_sixty(b_lists_a: bool) -> usize {
+    const REQUESTS: usize = 60;
     let a_keypair = Keypair::generate_ed25519();
     let a_peer = a_keypair.public().to_peer_id();
     // B lists A at an address nobody listens on: the listing is what matters,
@@ -251,61 +244,31 @@ async fn replicate_sixty_blobs(b_lists_a: bool) -> (u64, u64) {
         vec![]
     };
     let (b, _b_events) = serve_as(&b_args, Keypair::generate_ed25519()).await;
-    let b_listing = b.addr.to_string();
-    let (a, mut a_events) = serve_as(&["--peer", &b_listing, "--replicate"], a_keypair).await;
-    loop {
-        let event = tokio::time::timeout(WAIT, a_events.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        if matches!(event, NodeEvent::PeerConnected(_)) {
-            break;
+    let mut as_a = TestClient::with_keypair(a_keypair);
+    let b_peer = as_a.connect(&b.addr).await;
+    let mut answered = 0;
+    for _ in 0..REQUESTS {
+        if as_a.request(b_peer, put()).await.is_ok() {
+            answered += 1;
         }
     }
-    let a_peer = common::peer_of(&a.addr);
-    let mut mailboxes = Vec::new();
-    // The clients stay connected together: a client that left would hand its
-    // used-up bucket to the next one from the same address.
-    let mut clients = Vec::new();
-    for _ in 0..CLIENTS {
-        // Each client stays inside A's burst; together they are 3 bursts of B's.
-        let mut client = TestClient::new();
-        client.connect(&a.addr).await;
-        for _ in 0..PUTS_EACH {
-            let mailbox = random_mailbox();
-            let put = Request::Put(Put {
-                mailbox_id: mailbox,
-                blob: vec![1; 10],
-                replica: false,
-            });
-            assert_eq!(client.request(a_peer, put).await.unwrap(), Response::Put);
-            mailboxes.push(mailbox);
-        }
-        clients.push(client);
-    }
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let count = |served: &Served| -> u64 {
-        mailboxes
-            .iter()
-            .map(|mailbox| served.store.blob_count(mailbox).unwrap())
-            .sum()
-    };
-    (count(&a), count(&b))
+    answered
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn replicas_from_a_configured_peer_are_not_rate_limited() {
-    let (at_a, at_b) = replicate_sixty_blobs(true).await;
-    assert_eq!(at_a, 60);
-    assert_eq!(at_b, 60, "a replica was lost on the way to B");
+async fn requests_from_a_configured_peer_are_not_rate_limited() {
+    assert_eq!(
+        requests_answered_for_sixty(true).await,
+        60,
+        "a request of the listed peer was dropped"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn replicas_are_rate_limited_when_the_receiver_does_not_list_the_sender() {
-    let (at_a, at_b) = replicate_sixty_blobs(false).await;
-    assert_eq!(at_a, 60);
+async fn requests_are_rate_limited_when_the_receiver_does_not_list_the_sender() {
+    let answered = requests_answered_for_sixty(false).await;
     assert!(
-        at_b < 60,
-        "B kept {at_b} of 60 replicas: the exemption must come from the listing"
+        answered < 60,
+        "B answered {answered} of 60: the exemption must come from the listing"
     );
 }

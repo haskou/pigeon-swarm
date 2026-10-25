@@ -28,7 +28,7 @@ use pigeon_node::{
     node::{Node, NodeEvent},
     store::{MemoryMailboxStore, StoreLimits},
 };
-use pigeon_proto::mailbox::{Put, Request, Response};
+use pigeon_proto::mailbox::{ErrorCode as MailboxErrorCode, Put, Request, Response};
 use tokio::sync::{mpsc, oneshot};
 
 const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";
@@ -305,6 +305,11 @@ async fn serve_both(extra_args: &[&str]) -> Served {
     }
 }
 
+/// The answer to a `/0` `Put`, which costs a request of the bucket and nothing else.
+fn denied_put() -> Response {
+    Response::Error(MailboxErrorCode::Denied)
+}
+
 fn put() -> Request {
     Request::Put(Put {
         mailbox_id: random_mailbox(),
@@ -321,8 +326,8 @@ async fn directory_and_mailbox_requests_spend_one_bucket_per_connection() {
     let peer = client.connect(&node.addr).await;
 
     // Two mailbox requests and one directory request use the burst of three.
-    assert_eq!(client.request(peer, put()).await.unwrap(), Response::Put);
-    assert_eq!(client.request(peer, put()).await.unwrap(), Response::Put);
+    assert_eq!(client.request(peer, put()).await.unwrap(), denied_put());
+    assert_eq!(client.request(peer, put()).await.unwrap(), denied_put());
     let answer = client
         .directory_request(peer, fetch(RecordKind::Profile, &alice))
         .await

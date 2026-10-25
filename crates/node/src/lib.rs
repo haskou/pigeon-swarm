@@ -8,8 +8,9 @@
 //! [`registry`] now holds the mailbox-key-signed registration record of ADR 0021
 //! section 2.3 with its version floor and tombstone, and [`registration`] is the
 //! `Register` rule of `/pigeon/mailbox/1` under the owner's admission policy.
-//! The one-time [`challenge`] book stays; a `/0` `Get` is denied until the read
-//! under the mailbox key lands.
+//! The one-time [`challenge`] book stays. PS-527 serves `Register` and `Get` on
+//! `/pigeon/mailbox/1` ([`codec_v1`], [`mailbox_v1`], and [`read_auth`] for the
+//! read proof under the mailbox key); a `/0` `Register` and `Get` stay denied.
 //! PS-143 adds [`logging`]: the node's log filter, with the audited dependency
 //! caps that `RUST_LOG` cannot raise.
 //! PS-309 adds the directory [`records`] stores, starting with the `DeviceList`.
@@ -20,14 +21,17 @@
 pub mod auth;
 pub mod challenge;
 pub mod codec;
+pub mod codec_v1;
 pub mod config;
 pub mod connection_gate;
 pub mod directory;
 pub mod health;
 pub mod intro;
 pub mod logging;
+pub mod mailbox_v1;
 pub mod node;
 pub mod nonce_source;
+pub mod read_auth;
 pub mod records;
 pub mod registration;
 pub mod registry;

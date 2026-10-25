@@ -5,10 +5,11 @@
 //! (spec §4.5: reading needs a signature over a challenge, by the mailbox's
 //! registered key). The port also issues the challenge, because only the
 //! implementation knows how it will check the answer. [`DenyAll`] rejects every
-//! `Get` and is the only implementation: the device-key reader of PS-082 had no
-//! key left to check once the v0 registry was dropped (PS-498, ADR 0021 section
-//! 2.12), and the reader under the mailbox key (`pigeon.mailbox-read.v1`,
-//! ADR 0021 section 2.4) needs the read proof of `pigeon-crypto` first.
+//! `Get` and serves `/pigeon/mailbox/0`, which has no key left to check since
+//! the v0 registry was dropped (PS-498, ADR 0021 section 2.12).
+//! [`MailboxReadAuth`](crate::read_auth::MailboxReadAuth) is the reader of
+//! `/pigeon/mailbox/1`, under the mailbox key (`pigeon.mailbox-read.v1`,
+//! ADR 0021 section 2.4).
 
 use std::fmt;
 

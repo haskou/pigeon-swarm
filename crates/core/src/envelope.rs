@@ -9,6 +9,11 @@
 //! fails to decrypt instead of impersonating anyone.
 //!
 //! Layout: version byte, 33-byte identity key, device id byte, ciphertext.
+//!
+//! The header is the same for both paths and stays version 1 (PS-482): a
+//! device-bound session-starting message carries the sender's records and the
+//! session binding inside its padded plaintext, never in this clear header
+//! (`crate::frame`, ADR 0011 section 2.6), so nodes learn nothing new from it.
 
 use pigeon_crypto::{device::DeviceId, identity::IdentityPublicKey, session::MAX_CIPHERTEXT_BYTES};
 
@@ -96,90 +101,4 @@ impl Envelope {
 }
 
 #[cfg(test)]
-mod tests {
-    use pigeon_crypto::seed::Seed;
-
-    use super::*;
-
-    fn identity_key() -> IdentityPublicKey {
-        Seed::from_provisioning(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01")
-            .unwrap()
-            .identity()
-            .unwrap()
-            .public_key()
-            .unwrap()
-    }
-
-    fn envelope() -> Envelope {
-        Envelope {
-            sender_identity: identity_key(),
-            sender_device: DeviceId::new(3).unwrap(),
-            ciphertext: vec![9, 8, 7],
-        }
-    }
-
-    #[test]
-    fn the_identity_key_length_matches_the_crypto_crate() {
-        assert_eq!(identity_key().serialize().len(), IDENTITY_KEY_BYTES);
-    }
-
-    #[test]
-    fn an_envelope_survives_encoding() {
-        let decoded = Envelope::decode(&envelope().encode()).unwrap();
-        assert_eq!(decoded.sender_identity, identity_key());
-        assert_eq!(decoded.sender_device.get(), 3);
-        assert_eq!(decoded.ciphertext, [9, 8, 7]);
-    }
-
-    #[test]
-    fn every_truncation_of_the_header_is_refused() {
-        let bytes = envelope().encode();
-        for length in 0..=ENVELOPE_HEADER_BYTES {
-            assert_eq!(
-                Envelope::decode(&bytes[..length]).err(),
-                Some(EnvelopeError::Truncated),
-                "length {length}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_unknown_version_is_refused() {
-        let mut bytes = envelope().encode();
-        bytes[0] = 2;
-        assert_eq!(
-            Envelope::decode(&bytes).err(),
-            Some(EnvelopeError::UnknownVersion)
-        );
-    }
-
-    #[test]
-    fn a_non_canonical_identity_key_is_refused() {
-        let mut bytes = envelope().encode();
-        bytes[1] = 0x06;
-        assert_eq!(
-            Envelope::decode(&bytes).err(),
-            Some(EnvelopeError::InvalidIdentityKey)
-        );
-    }
-
-    #[test]
-    fn a_device_id_outside_the_range_is_refused() {
-        let mut bytes = envelope().encode();
-        bytes[ENVELOPE_HEADER_BYTES - 1] = 0;
-        assert_eq!(
-            Envelope::decode(&bytes).err(),
-            Some(EnvelopeError::InvalidDeviceId)
-        );
-    }
-
-    #[test]
-    fn a_ciphertext_past_the_session_limit_is_refused() {
-        let mut bytes = envelope().encode();
-        bytes.resize(ENVELOPE_HEADER_BYTES + MAX_CIPHERTEXT_BYTES + 1, 0);
-        assert_eq!(
-            Envelope::decode(&bytes).err(),
-            Some(EnvelopeError::CiphertextTooLarge)
-        );
-    }
-}
+mod tests;

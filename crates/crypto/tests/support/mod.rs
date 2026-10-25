@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::DeviceAuthKey;
+use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use pigeon_crypto::error::{CryptoError, DirectoryError};
 use pigeon_crypto::identity::IdentityPrivateKey;
@@ -23,6 +23,10 @@ use pigeon_crypto::prekeys::{
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::Session;
+use pigeon_crypto::session::binding::{BindingError, SessionBinding};
+use pigeon_crypto::session::first_message::{
+    BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
+};
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
@@ -220,4 +224,94 @@ impl Peer {
     ) -> Result<Session, CryptoError> {
         Session::accept_from_device(&self.identity, prekeys, &initiator.contact, clock())
     }
+
+    /// The first message of `session`, which this peer started: the CB1
+    /// binding followed by `payload`, the shape of core's frame without the
+    /// records (ADR 0011 section 2.6, I4). A plain `Session::encrypt` refuses a
+    /// session-starting state, so this is the only way to send one.
+    pub fn seal_first(&self, session: &mut Session, payload: &[u8]) -> Vec<u8> {
+        seal_first_with(session, &self.device_key, &self.list, payload)
+    }
+
+    /// This peer, holding `held` sessions and `prekeys`, opens a session-starting
+    /// message from `initiator` and binds it (the honest receiver of ADR 0011
+    /// section 2.6, steps 3 and 5). The plaintext of the result starts with the
+    /// 64 binding bytes; [`payload_of`] cuts them.
+    pub fn open_first(
+        &self,
+        initiator: &Self,
+        prekeys: &PrivatePrekeys,
+        held: &Vec<Session>,
+        ciphertext: &[u8],
+    ) -> Result<BoundFirstMessage, BindingError> {
+        open_first_with(
+            &self.identity,
+            self.device_key.public_key().expect("public key"),
+            prekeys,
+            &initiator.contact,
+            held,
+            ciphertext,
+        )
+    }
+
+    /// Alice-side `self` starts a session with `responder`, seals `payload` as
+    /// the first message and the responder opens and binds it. Returns the
+    /// initiator's session, the responder's bound session and the payload the
+    /// responder read.
+    pub fn first_exchange(
+        &self,
+        responder: &Self,
+        published: &Published,
+        payload: &[u8],
+    ) -> (Session, Session, Vec<u8>) {
+        let mut initiator_session = self.initiate_to(responder, published).expect("initiate");
+        let first = self.seal_first(&mut initiator_session, payload);
+        let bound = responder
+            .open_first(self, &published.private, &Vec::new(), &first)
+            .expect("the honest first message binds");
+        let read = payload_of(&bound).to_vec();
+        (initiator_session, bound.session, read)
+    }
+}
+
+/// The payload of a bound first message: its plaintext without the 64 binding
+/// bytes the test frame starts with.
+pub fn payload_of(bound: &BoundFirstMessage) -> &[u8] {
+    &bound.plaintext[64..]
+}
+
+/// As [`Peer::seal_first`], for a caller that holds the pieces itself: the
+/// sending device's key and its account's own held `DeviceList`.
+pub fn seal_first_with(
+    session: &mut Session,
+    device_key: &DeviceAuthKey,
+    own_devices: &VerifiedDeviceList,
+    payload: &[u8],
+) -> Vec<u8> {
+    let pending = session
+        .session_binding(device_key, own_devices)
+        .expect("binding for a session-starting state");
+    let mut frame = pending.binding().as_bytes().to_vec();
+    frame.extend_from_slice(payload);
+    pending.seal(&frame).expect("seal")
+}
+
+/// As [`Peer::open_first`], for a caller that holds the pieces itself.
+pub fn open_first_with(
+    identity: &IdentityPrivateKey,
+    device_key: DeviceAuthPublicKey,
+    prekeys: &PrivatePrekeys,
+    initiator: &RemoteDevice,
+    held: &Vec<Session>,
+    ciphertext: &[u8],
+) -> Result<BoundFirstMessage, BindingError> {
+    let unbound = UnboundFirstMessage::open(
+        ReceiverDevice::new(identity, device_key, prekeys),
+        &ProvisionalSender::held(initiator),
+        held as &dyn HeldSessions,
+        ciphertext,
+        clock(),
+    )?;
+    let binding = SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64])?;
+    unbound.bind(initiator, &binding)
 }

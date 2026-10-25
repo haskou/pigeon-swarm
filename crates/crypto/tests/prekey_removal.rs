@@ -20,7 +20,7 @@ use pigeon_crypto::prekey_batch::generate_one_time_prekeys;
 use pigeon_crypto::prekeys::PrivatePrekeys;
 use pigeon_crypto::session::first_message_one_time_prekey_id;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
-use support::{Peer, SEED_V1, SEED_V2};
+use support::{Peer, SEED_V1, SEED_V2, payload_of};
 
 struct NoReading;
 
@@ -68,21 +68,18 @@ fn a_removed_spent_prekey_stays_removed_in_the_resealed_record_and_cannot_open_a
     let sealed = published.private.seal(&root_key).unwrap();
 
     let mut alice_session = alice.initiate_to(&bob, &published).unwrap();
-    let first = alice_session.encrypt(b"hello bob").unwrap();
+    let first = alice.seal_first(&mut alice_session, b"hello bob");
 
     // 1. Read the id, 2. open, 3. remove and reseal, 4. hand out the plaintext.
     let spent = first_message_one_time_prekey_id(&first).unwrap().unwrap();
     let open = |sealed: &[u8]| {
         PrivatePrekeys::open(&root_key, sealed, registration_id, bob.device_id).unwrap()
     };
-    let accept = |prekeys: &PrivatePrekeys| bob.accept_from(&alice, prekeys).unwrap();
+    let accept = |prekeys: &PrivatePrekeys| bob.open_first(&alice, prekeys, &Vec::new(), &first);
     let mut on_disk = open(&sealed);
     assert!(on_disk.one_time_prekey_ids().contains(&spent));
-    let mut bob_session = accept(&open(&sealed));
-    assert_eq!(
-        bob_session.decrypt(&first).unwrap().as_slice(),
-        b"hello bob"
-    );
+    let opened = accept(&open(&sealed)).unwrap();
+    assert_eq!(payload_of(&opened), b"hello bob");
 
     assert!(on_disk.remove_one_time_prekey(spent));
     let resealed = on_disk.seal(&root_key).unwrap();
@@ -91,8 +88,7 @@ fn a_removed_spent_prekey_stays_removed_in_the_resealed_record_and_cannot_open_a
     assert_eq!(open(&resealed).one_time_prekey_ids().len(), 3);
 
     // A replay of the first message finds no prekey left to open it.
-    let mut replay = accept(&open(&resealed));
-    assert!(replay.decrypt(&first).is_err());
+    assert!(accept(&open(&resealed)).is_err());
     // The removal is idempotent on the sealed record's set.
     assert!(!on_disk.remove_one_time_prekey(spent));
 }

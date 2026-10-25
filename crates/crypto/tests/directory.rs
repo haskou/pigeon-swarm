@@ -28,8 +28,9 @@ use pigeon_crypto::prekeys::{PrivatePrekeys, generate_static_prekeys_with_regist
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::Session;
+use pigeon_crypto::session::binding::BindingError;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey, PrekeyBatch};
-use support::{SEED_V1, SEED_V2, clock};
+use support::{SEED_V1, SEED_V2, clock, open_first_with, payload_of, seal_first_with};
 
 /// The node's libp2p peer id bytes (any 1 to 255 bytes; the batch binds them).
 const NODE_PEER_ID: &[u8] = b"\x00\x24\x08\x01\x12\x20pigeon-node-for-the-directory-test";
@@ -77,12 +78,38 @@ impl Account {
             .expect("signed")
     }
 
+    /// The account's own held `DeviceList`, which a sending device is checked
+    /// against before it signs a binding (ADR 0011 section 2.6, I2).
+    fn own_list(&self) -> VerifiedDeviceList {
+        VerifiedDeviceList::verify(&self.device_list(), &self.keys(), None).expect("verifies")
+    }
+
     /// The account's device 1 as a contact sees it.
     fn as_contact(&self) -> RemoteDevice {
-        VerifiedDeviceList::verify(&self.device_list(), &self.keys(), None)
-            .expect("verifies")
-            .active_device(device(1))
-            .expect("active")
+        self.own_list().active_device(device(1)).expect("active")
+    }
+
+    /// This device seals the first message of `session`, with the CB1 binding.
+    fn seal_first(&self, session: &mut Session, payload: &[u8]) -> Vec<u8> {
+        seal_first_with(session, &self.device_key, &self.own_list(), payload)
+    }
+
+    /// This device opens a session-starting message from `initiator`, holding
+    /// `held` sessions and `prekeys`, and binds it.
+    fn open_first(
+        &self,
+        initiator: &Self,
+        prekeys: &PrivatePrekeys,
+        ciphertext: &[u8],
+    ) -> Result<pigeon_crypto::session::first_message::BoundFirstMessage, BindingError> {
+        open_first_with(
+            &self.identity,
+            self.device_key.public_key().expect("public"),
+            prekeys,
+            &initiator.as_contact(),
+            &Vec::new(),
+            ciphertext,
+        )
     }
 }
 
@@ -173,18 +200,12 @@ fn session_round_trip(
         clock(),
     )
     .expect("initiate");
-    let mut bob_session = Session::accept_from_device(
-        &bob.identity,
-        &published.private,
-        &alice.as_contact(),
-        clock(),
-    )
-    .expect("accept");
-    let first = alice_session.encrypt(b"hello bob").expect("encrypt");
-    assert_eq!(
-        &*bob_session.decrypt(&first).expect("decrypts"),
-        b"hello bob"
-    );
+    let first = alice.seal_first(&mut alice_session, b"hello bob");
+    let bound = bob
+        .open_first(alice, &published.private, &first)
+        .expect("opens and binds");
+    assert_eq!(payload_of(&bound), b"hello bob");
+    let mut bob_session = bound.session;
     let reply = bob_session.encrypt(b"hello alice").expect("encrypt");
     assert_eq!(
         &*alice_session.decrypt(&reply).expect("decrypts"),
@@ -252,17 +273,10 @@ fn the_first_message_uses_the_one_time_prekey_it_names() {
         clock(),
     )
     .expect("initiate");
-    let mut bob_session = Session::accept_from_device(
-        &bob.identity,
-        &published.private,
-        &alice.as_contact(),
-        clock(),
-    )
-    .expect("accept");
-    let first = alice_session.encrypt(b"hello bob").expect("encrypt");
+    let first = alice.seal_first(&mut alice_session, b"hello bob");
     assert_eq!(
-        bob_session.decrypt(&first).err(),
-        Some(CryptoError::DecryptionFailed)
+        bob.open_first(&alice, &published.private, &first).err(),
+        Some(BindingError::Crypto(CryptoError::DecryptionFailed))
     );
 }
 

@@ -122,12 +122,11 @@ fn prekeys_read_back_from_the_store_accept_a_real_session() {
         Some(&offer.one_time),
         clock(),
     );
-    let mut acceptor = acceptor_peer.accept_from(&initiator_peer, &opened, clock());
-    let first = initiator.encrypt(b"after a restart").expect("encrypt");
-    assert_eq!(
-        &*acceptor.decrypt(&first).expect("decrypt"),
-        b"after a restart"
-    );
+    let first = initiator_peer.seal_first(&mut initiator, b"after a restart");
+    let bound = acceptor_peer
+        .open_first(&initiator_peer, &opened, &Vec::new(), &first, clock())
+        .expect("open and bind");
+    assert_eq!(&bound.plaintext[64..], b"after a restart");
 }
 
 #[test]

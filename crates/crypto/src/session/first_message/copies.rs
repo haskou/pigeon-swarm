@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use libsignal_protocol::{
-    CiphertextMessage, IdentityKeyStore, PreKeySignalMessage, ProtocolAddress, SessionRecord,
-    SessionStore,
+    CiphertextMessage, IdentityKeyStore, PreKeySignalMessage, PreKeyStore, ProtocolAddress,
+    SessionRecord, SessionStore, SignalProtocolError,
 };
 use zeroize::Zeroizing;
 
@@ -52,6 +52,18 @@ pub(super) fn open_on_copies(
 }
 
 impl Session {
+    /// Whether opening a message left the one-time prekey `id` out of this
+    /// session's copy of the prekey store: libsignal removes a one-time prekey
+    /// exactly when the open started a state with it, so this is what the open
+    /// really spent (PS-455). A state the held record already had uses none.
+    pub(super) fn has_spent_one_time_prekey(&self, id: u32) -> Result<bool, CryptoError> {
+        match run_ready(self.pre_keys.get_pre_key(id.into()))? {
+            Ok(_) => Ok(false),
+            Err(SignalProtocolError::InvalidPreKeyId) => Ok(true),
+            Err(other) => Err(map_protocol_error(&other)),
+        }
+    }
+
     /// Copies what `held` knows about the remote device into this fresh session:
     /// the record (through its own export, so nothing is shared), the pinned
     /// identity and the facts of a session started here.

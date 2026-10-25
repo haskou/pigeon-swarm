@@ -6,7 +6,8 @@
 //!   `pigeon_crypto::local_protection::database_key::DatabaseKey` and the fixed
 //!   pragma policy of PS-021 (memory security, secure delete, rollback journal,
 //!   temporary data in memory, no `SQLCipher` log). All local state lives here
-//!   (spec §3.3 "Everything in `SQLCipher`").
+//!   (spec §3.3 "Everything in `SQLCipher`"). `Database::transaction` commits
+//!   several record writes together or none (PS-482).
 //! - [`key_files`]: the files next to the database that are needed to open it
 //!   and therefore cannot be inside it: `<db>.rootkey` (the wrapped root key and
 //!   the wrapped database key) and one `<db>.locator-<kind hex>` per factor kind

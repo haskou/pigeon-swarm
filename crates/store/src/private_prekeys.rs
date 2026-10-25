@@ -43,7 +43,7 @@ use pigeon_crypto::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, PrivatePrekeys};
 use pigeon_crypto::registration_id::RegistrationId;
 use zeroize::Zeroizing;
 
-use crate::database::Database;
+use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::StoreError;
 
 /// The name of the record in the database.
@@ -160,12 +160,56 @@ pub fn replace(
     expected_sealed: &[u8],
     new_set: &PrivatePrekeys,
 ) -> Result<(), StoreError> {
+    replace_with(
+        database,
+        root_key,
+        registration_id,
+        device_id,
+        expected_sealed,
+        new_set,
+    )
+}
+
+/// As [`replace`], inside a [`Transaction`]: the write is stored with the other
+/// writes of the transaction or not at all. A lost compare-and-swap is the same
+/// [`StoreError::PrivatePrekeysChanged`], which the caller returns from its
+/// closure to roll the transaction back.
+///
+/// # Errors
+///
+/// As [`replace`].
+pub fn replace_in(
+    transaction: &Transaction<'_>,
+    root_key: &RootKey,
+    registration_id: RegistrationId,
+    device_id: DeviceId,
+    expected_sealed: &[u8],
+    new_set: &PrivatePrekeys,
+) -> Result<(), StoreError> {
+    replace_with(
+        transaction,
+        root_key,
+        registration_id,
+        device_id,
+        expected_sealed,
+        new_set,
+    )
+}
+
+fn replace_with(
+    writer: &impl RecordWriter,
+    root_key: &RootKey,
+    registration_id: RegistrationId,
+    device_id: DeviceId,
+    expected_sealed: &[u8],
+    new_set: &PrivatePrekeys,
+) -> Result<(), StoreError> {
     let sealed = Zeroizing::new(new_set.seal(root_key)?);
     open_sealed(root_key, &sealed, registration_id, device_id).map_err(|error| match error {
         StoreError::PrivatePrekeysDoNotOpen => StoreError::PrivatePrekeysNotForThisDevice,
         other => other,
     })?;
-    if database.replace_if(RECORD_NAME, expected_sealed, &sealed)? {
+    if writer.replace_if(RECORD_NAME, expected_sealed, &sealed)? {
         Ok(())
     } else {
         Err(StoreError::PrivatePrekeysChanged)

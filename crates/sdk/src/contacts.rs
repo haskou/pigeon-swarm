@@ -53,7 +53,9 @@ use pigeon_crypto::{
     account::AccountId,
     error::RecordError,
     identity_pq::IdentityPqPublicKey,
-    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
+    identity_records::{
+        AccountKeys, device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
+    },
 };
 use pigeon_store::{
     contacts::{ContactRecord, SignedRecord},
@@ -207,6 +209,23 @@ impl StoredContact {
     }
 }
 
+/// Where the records an acceptance decides on come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// Served by a node: a record older than the held one is refused (ADR
+    /// 0014 section 2.9), unless it teaches a revocation.
+    Served,
+    /// Attached by the sender to its first message (ADR 0011 section 2.6, "The
+    /// first-message frame"). The sender's view can be older than the
+    /// contact's, because another device of the account may have published
+    /// since, so a record older than the held one is not a refusal: the held
+    /// record stays, and what the older list revokes is learned as before. An
+    /// older record is still verified, both signatures, before the held one
+    /// stands in for it. A newer record is joined, the same bytes cost one verification, and a
+    /// fork is reported.
+    Attached,
+}
+
 /// The device list a contact holds after an acceptance: the list itself and
 /// the bytes it is stored with.
 struct AcceptedList {
@@ -240,6 +259,28 @@ pub(crate) fn accept(
     identity_doc_bytes: &[u8],
     device_list_bytes: &[u8],
 ) -> Result<Acceptance, SdkError> {
+    accept_from(
+        Source::Served,
+        held,
+        account_id,
+        identity_doc_bytes,
+        device_list_bytes,
+    )
+}
+
+/// As [`accept`], for records from `source`.
+///
+/// # Errors
+///
+/// As [`accept`]; records attached by the sender are not refused for being
+/// older than the held ones (see [`Source::Attached`]).
+pub(crate) fn accept_from(
+    source: Source,
+    held: Option<&StoredContact>,
+    account_id: &AccountId,
+    identity_doc_bytes: &[u8],
+    device_list_bytes: &[u8],
+) -> Result<Acceptance, SdkError> {
     // The one copy of the version rules is the one `resolve_peer` applies.
     let pins = held.map(StoredContact::pins).unwrap_or_default();
     let identity_doc = verify_identity_doc(
@@ -247,7 +288,20 @@ pub(crate) fn accept(
         account_id,
         pins.identity_pq,
         pins.identity_doc,
-    )?;
+    );
+    let (identity_doc, identity_doc_bytes) = match (identity_doc, held) {
+        (Ok(doc), _) => (doc, identity_doc_bytes.to_vec()),
+        (Err(SdkError::PeerRecord(RecordError::NotNewer { received, known })), Some(held))
+            if source == Source::Attached && received < known =>
+        {
+            // The version check runs before the signatures, so the attached
+            // record has not been verified yet; every record of the frame
+            // runs the full order (ADR 0011 section 2.6).
+            VerifiedIdentityDoc::verify(identity_doc_bytes, account_id, pins.identity_pq, None)?;
+            (held.identity_doc.clone(), held.identity_doc_bytes.clone())
+        }
+        (Err(refused), _) => return Err(refused),
+    };
     let keys = identity_doc.keys();
     let (accepted, equivocation) = match (
         verify_device_list(device_list_bytes, keys, pins.device_list),
@@ -265,7 +319,7 @@ pub(crate) fn accept(
         {
             let refused = SdkError::PeerRecord(RecordError::NotNewer { received, known });
             (
-                learn_from_older_list(held, device_list_bytes, keys, refused)?,
+                older_list(source, held, device_list_bytes, keys, refused)?,
                 None,
             )
         }
@@ -279,7 +333,7 @@ pub(crate) fn accept(
         account_id: *account_id,
         identity_pq: keys.identity_pq_public_key().clone(),
         identity_doc,
-        identity_doc_bytes: identity_doc_bytes.to_vec(),
+        identity_doc_bytes,
         device_list: accepted.list,
         device_list_bytes: accepted.bytes,
     };
@@ -287,4 +341,29 @@ pub(crate) fn accept(
         contact,
         equivocation,
     })
+}
+
+/// The list after a list older than the held one: what it teaches is learned;
+/// when it teaches nothing, records served by a node are refused with `refused`
+/// and records attached to a first message leave the held list as it is, once
+/// their signatures verify.
+fn older_list(
+    source: Source,
+    held: &StoredContact,
+    bytes: &[u8],
+    keys: &AccountKeys,
+    refused: SdkError,
+) -> Result<AcceptedList, SdkError> {
+    match learn_from_older_list(held, bytes, keys, refused) {
+        Err(SdkError::PeerRecord(RecordError::NotNewer { .. })) if source == Source::Attached => {
+            // A list that teaches nothing returned before any signature was
+            // checked: verify the attached one before the held one stands in.
+            VerifiedDeviceList::verify(bytes, keys, None)?;
+            Ok(AcceptedList {
+                list: held.device_list.clone(),
+                bytes: held.device_list_bytes.clone(),
+            })
+        }
+        other => other,
+    }
 }

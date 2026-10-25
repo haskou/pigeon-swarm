@@ -130,6 +130,10 @@ pub enum CryptoError {
     /// The injected clock reports a time before the Unix epoch.
     #[error("the clock is before the Unix epoch")]
     ClockBeforeEpoch,
+    /// A device-bound session was asked to seal a session-starting message
+    /// without the CB1 binding or open one without `bind` (ADR 0011 2.6, I1, V5).
+    #[error("a session-starting message needs the session binding")]
+    BindingRequired,
     /// Any other failure inside libsignal or the system random source.
     #[error("an internal cryptographic operation failed")]
     Internal,

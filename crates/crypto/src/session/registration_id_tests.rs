@@ -43,9 +43,10 @@ fn registration_id(value: u32) -> RegistrationId {
     RegistrationId::new(value).expect("valid registration id")
 }
 
-/// The registration id inside the session-starting message `session` sends.
-fn announced_registration_id(session: &mut Session) -> u32 {
-    let first = session.encrypt(b"hello").expect("encrypt");
+/// The registration id inside the session-starting message `session`, which
+/// `sender` started, sends.
+fn announced_registration_id(session: &mut Session, sender: &DevicePeer) -> u32 {
+    let first = sender.seal_first(session, b"hello");
     match framing::unframe(&first).expect("frames") {
         CiphertextMessage::PreKeySignalMessage(message) => message.registration_id(),
         _ => panic!("the first message of a session is a session-starting message"),
@@ -117,13 +118,16 @@ fn every_session_a_device_starts_announces_its_registration_id() {
         )
         .expect("prekeys");
         let mut session = alice.initiate_to(alice_registration_id, peer, &public, None, clock());
-        assert_eq!(announced_registration_id(&mut session), 1234);
+        assert_eq!(announced_registration_id(&mut session, &alice), 1234);
     }
 }
 
 #[test]
 fn a_device_bound_session_announces_the_registration_id_too() {
-    let alice = account(b"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn");
+    let alice = DevicePeer::of(
+        b"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+        1,
+    );
     let bob = account(b"oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo");
     let bob_key = DeviceAuthKey::generate().expect("key");
     let mut devices = DeviceSet::new();
@@ -146,7 +150,7 @@ fn a_device_bound_session_announces_the_registration_id_too() {
         VerifiedDeviceBundle::verify(&wire, signer.keys(), &bob_device).expect("verifies");
 
     let mut session = Session::initiate_to_device_with_registration_id(
-        &alice.identity,
+        &alice.account.identity,
         device(1),
         registration_id(9001),
         &bob_device,
@@ -155,5 +159,5 @@ fn a_device_bound_session_announces_the_registration_id_too() {
         clock(),
     )
     .expect("initiate");
-    assert_eq!(announced_registration_id(&mut session), 9001);
+    assert_eq!(announced_registration_id(&mut session, &alice), 9001);
 }

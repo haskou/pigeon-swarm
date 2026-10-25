@@ -119,23 +119,21 @@ fn a_spent_prekey_that_was_removed_no_longer_opens_the_first_message() {
         Some(&offer.one_time),
         clock(),
     );
-    let first = alice_session.encrypt(b"hello bob").expect("encrypt");
+    let first = alice_peer.seal_first(&mut alice_session, b"hello bob");
 
     let spent = first_message_one_time_prekey_id(&first)
         .expect("a first message")
         .expect("it names a one-time prekey");
     assert!(held.one_time_prekey_ids().contains(&spent));
 
-    let accept = |prekeys: &PrivatePrekeys| bob_peer.accept_from(&alice_peer, prekeys, clock());
+    let accept = |prekeys: &PrivatePrekeys| {
+        bob_peer.open_first(&alice_peer, prekeys, &Vec::new(), &first, clock())
+    };
     // Control: the set as it was opens the message.
-    let mut control = accept(&through_the_sealed_encoding(&held));
-    assert_eq!(
-        control.decrypt(&first).expect("opens").as_slice(),
-        b"hello bob"
-    );
+    let control = accept(&through_the_sealed_encoding(&held)).expect("opens");
+    assert_eq!(&control.plaintext[64..], b"hello bob");
 
     assert!(held.remove_one_time_prekey(spent));
     assert_eq!(held.one_time_prekey_ids().len(), 3);
-    let mut replay = accept(&through_the_sealed_encoding(&held));
-    assert!(replay.decrypt(&first).is_err());
+    assert!(accept(&through_the_sealed_encoding(&held)).is_err());
 }

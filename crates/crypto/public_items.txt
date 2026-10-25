@@ -595,6 +595,7 @@ fn session::first_message::UnboundFirstMessage<'a>::bind(self,remote:&RemoteDevi
 fn session::first_message::UnboundFirstMessage<'a>::open(receiver:ReceiverDevice<'a>,sender:&ProvisionalSender,held:&'a dyn HeldSessions,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,CryptoError> in impl<'a>
 fn session::first_message::UnboundFirstMessage<'a>::untrusted_plaintext(&self)->&[u8] in impl<'a>
 fn session::first_message_one_time_prekey_id(ciphertext:&[u8])->Result<Option<u32>,CryptoError>
+fn session::starts_session(ciphertext:&[u8])->Result<bool,CryptoError>
 fn write_grant::WriteGrant::append_to(&self,payload:&mut SecretPayload)->Result<(),SecretPayloadError>
 fn write_grant::WriteGrant::check_registration(&self,registration:&MailboxRegistration)->Result<(),WriteGrantError>
 fn write_grant::WriteGrant::encoded_len(&self)->usize
@@ -741,6 +742,7 @@ trait-item session::first_message::HeldSessions::fn held_session(&self,device:&R
 use clock::Clock=pigeon_platform::clock::Clock
 variant error::ConfirmError::Mismatch
 variant error::ConfirmError::NotDisplayed
+variant error::CryptoError::BindingRequired
 variant error::CryptoError::ClockBeforeEpoch
 variant error::CryptoError::DecryptionFailed
 variant error::CryptoError::DuplicateMessage

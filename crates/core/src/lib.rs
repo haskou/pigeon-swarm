@@ -9,11 +9,13 @@
 //! - [`account`]: the identity of a device, derived from the recovery seed;
 //! - [`contact`]: the public card a device hands out so others can write to it;
 //! - [`envelope`]: what travels inside a mailbox blob next to the ciphertext;
+//! - [`frame`]: what a session-starting message carries inside its padded
+//!   plaintext: the session binding and the sender's signed records;
 //! - [`registration`]: the records and prekeys a new device publishes (F01);
 //! - [`padding`]: the padded plaintext sizes behind the blob buckets of spec section 4.5;
 //! - [`outbound`] and [`inbox`]: the sending and the receiving state machines.
 //!
-//! Module graph, without cycles: [`padding`], [`envelope`], [`contact`] ←
+//! Module graph, without cycles: [`padding`], [`envelope`], [`frame`], [`contact`] ←
 //! [`error`] ← [`account`] ← [`outbound`], [`inbox`].
 
 #![deny(missing_docs)]
@@ -22,6 +24,7 @@ pub mod account;
 pub mod contact;
 pub mod envelope;
 pub mod error;
+pub mod frame;
 pub mod inbox;
 pub mod outbound;
 pub mod padding;

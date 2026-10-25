@@ -14,6 +14,13 @@
 //!   every mailbox (spec §3.2);
 //! - [`profile`]: the profile of a device on disk, opened with the local password
 //!   (spec §3.3), which yields its `DeviceState`;
+//!   `Profile::inbox` yields a `ProfileInbox`, whose `open` (PS-482, replacing
+//!   `open_from_device`) opens every blob of the device-bound path: a first
+//!   message carries the sender's signed records and its session binding, `open`
+//!   verifies them with no node lookup, stores the sender as a contact and spends
+//!   the one-time prekey in one database transaction, and only then returns the
+//!   plaintext (ADR 0011 section 2.6). `ReceiveError` gained `Records` and
+//!   `NoActiveHolder` for that;
 //! - [`port`]: the traits the use cases need from a node connection (mailbox
 //!   and directory);
 //! - `transport`: one authenticated `libp2p` connection, shared by the adapters;

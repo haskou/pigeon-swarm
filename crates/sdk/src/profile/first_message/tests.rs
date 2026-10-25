@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A first message to a real profile (PS-433): a `SQLCipher` file, Argon2id at
-//! its production cost, real libsignal sessions and real signed prekey
-//! batches. The only double is the hook that makes another handle write in the
-//! gap between reading the held record and replacing it.
+//! A first message to a real profile (PS-433, PS-482): a `SQLCipher` file,
+//! Argon2id at its production cost, real libsignal sessions, real signed
+//! records and prekey batches. The only doubles are the hooks that make another
+//! handle write in the gap between reading a record and replacing it.
 
 use std::{
     fs::{File, OpenOptions},
@@ -12,26 +12,38 @@ use std::{
 
 use pigeon_core::{
     envelope::Envelope,
-    outbound::OutboundConversation,
+    outbound::{OutboundConversation, SendingDevice},
     registration::{
         FIRST_VERSION, FirstRecords, first_records, network_ids, one_time_prekey_batch,
     },
 };
 use pigeon_crypto::{
+    account::AccountId,
     device_auth::DeviceAuthKey,
     device_bundle::VerifiedDeviceBundle,
-    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
+    identity_records::{
+        RecordSigner,
+        device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList},
+        identity_doc::VerifiedIdentityDoc,
+    },
     registration_id::RegistrationId,
-    session::first_message_one_time_prekey_id,
+    session::binding::BindingError,
 };
 use pigeon_proto::directory::OneTimePrekey;
 
 use super::*;
 
+mod attached_records;
+mod contact_changed;
+
 thread_local! {
     /// What runs between reading the held record and replacing it (see
     /// `before_swap`); empty unless a test sets it.
     static BEFORE_SWAP: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+    /// What runs between reading a contact and storing the one the records make
+    /// (see `before_contact_store`); empty unless a test sets it.
+    static BEFORE_CONTACT_STORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -44,8 +56,21 @@ pub(super) fn run_before_swap_hook() {
     });
 }
 
+/// Runs the contact hook of this test, if it set one.
+pub(super) fn run_before_contact_store_hook() {
+    BEFORE_CONTACT_STORE.with_borrow_mut(|hook| {
+        if let Some(hook) = hook {
+            hook();
+        }
+    });
+}
+
 fn set_before_swap(hook: impl FnMut() + 'static) {
     BEFORE_SWAP.set(Some(Box::new(hook)));
+}
+
+fn set_before_contact_store(hook: impl FnMut() + 'static) {
+    BEFORE_CONTACT_STORE.set(Some(Box::new(hook)));
 }
 
 const PASSWORD: &str = "first message test password";
@@ -86,6 +111,9 @@ struct Device {
     account: Account,
     remote: RemoteDevice,
     bundle: VerifiedDeviceBundle,
+    doc_bytes: Vec<u8>,
+    list_bytes: Vec<u8>,
+    own_list: VerifiedDeviceList,
 }
 
 fn verified_device(account: Account, records: &FirstRecords) -> Device {
@@ -96,19 +124,27 @@ fn verified_device(account: Account, records: &FirstRecords) -> Device {
         None,
     )
     .unwrap();
-    let list = VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).unwrap();
-    let remote = list.active_device(account.device_id()).unwrap();
+    let own_list = VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).unwrap();
+    let remote = own_list.active_device(account.device_id()).unwrap();
     let bundle = VerifiedDeviceBundle::verify(&records.device_bundle, doc.keys(), &remote).unwrap();
     Device {
         account,
         remote,
         bundle,
+        doc_bytes: records.identity_doc.clone(),
+        list_bytes: records.device_list.clone(),
+        own_list,
     }
 }
 
-/// A sender: an account with a device key of its own. It needs only its
-/// `RemoteDevice`, which the receiver takes from the sender's `DeviceList`.
-fn sender(word: &str) -> Device {
+/// A sender: a device with a device key of its own, which signs the bindings of
+/// its first messages and is listed in the records it attaches.
+struct Sender {
+    device: Device,
+    key: DeviceAuthKey,
+}
+
+fn sender(word: &str) -> Sender {
     let account = Account::from_seed_bytes(&seed_of(word), RegistrationId::generate()).unwrap();
     let key = DeviceAuthKey::generate().unwrap();
     let records = first_records(
@@ -118,7 +154,32 @@ fn sender(word: &str) -> Device {
         &TestClock,
     )
     .unwrap();
-    verified_device(account, &records)
+    Sender {
+        device: verified_device(account, &records),
+        key,
+    }
+}
+
+impl Sender {
+    fn account_id(&self) -> AccountId {
+        self.device.account.account_id().unwrap()
+    }
+
+    fn sending(&self) -> SendingDevice<'_> {
+        SendingDevice::new(
+            &self.key,
+            &self.device.own_list,
+            &self.device.doc_bytes,
+            &self.device.list_bytes,
+        )
+        .unwrap()
+    }
+
+    fn seal(&self, conversation: &mut OutboundConversation, text: &[u8]) -> Vec<u8> {
+        conversation
+            .seal_from_device(text, &self.sending())
+            .unwrap()
+    }
 }
 
 /// The receiver: a real profile that holds the private prekeys of `batch_size`
@@ -156,19 +217,24 @@ impl Receiver {
 
     /// A first message from `from` that names the one-time prekey at `index`
     /// of the published batch.
-    fn first_message_from(&self, from: &Device, index: usize, text: &[u8]) -> Vec<u8> {
-        self.conversation(from, index).seal(text).unwrap()
+    fn first_message_from(&self, from: &Sender, index: usize, text: &[u8]) -> Vec<u8> {
+        from.seal(&mut self.conversation(from, index), text)
     }
 
-    fn conversation(&self, from: &Device, index: usize) -> OutboundConversation {
+    fn conversation(&self, from: &Sender, index: usize) -> OutboundConversation {
         OutboundConversation::start_to_device(
-            &from.account,
+            &from.device.account,
             &self.device.remote,
             &self.device.bundle,
             self.one_time_prekeys.get(index),
             clock(),
         )
         .unwrap()
+    }
+
+    /// The contact the profile stored for `sender`, if any.
+    fn contact_of(&self, sender: &Sender) -> Option<StoredContact> {
+        self.profile.contact(&sender.account_id()).unwrap()
     }
 }
 
@@ -258,7 +324,8 @@ fn with_rewritten_prekey_id(blob: &[u8], new_id: u32) -> Vec<u8> {
     let mut rewritten = ciphertext[..3].to_vec();
     rewritten.extend_from_slice(&varint);
     rewritten.extend_from_slice(&ciphertext[3 + old_varint_len..]);
-    let rewritten_id = first_message_one_time_prekey_id(&rewritten).unwrap();
+    let rewritten_id =
+        pigeon_crypto::session::first_message_one_time_prekey_id(&rewritten).unwrap();
     assert_eq!(rewritten_id, Some(new_id));
     Envelope {
         ciphertext: rewritten,
@@ -274,9 +341,7 @@ fn a_first_message_opens_with_the_prekeys_the_profile_holds() {
     let first = bob.first_message_from(&alice, 0, b"hello bob");
     let mut inbox = bob.profile.inbox(clock());
 
-    let plaintext = inbox
-        .open_from_device(&bob.device.account, &first, &alice.remote)
-        .unwrap();
+    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"hello bob");
 }
@@ -291,7 +356,7 @@ fn the_spent_one_time_prekey_leaves_the_stored_record_and_the_others_stay() {
 
     bob.profile
         .inbox(clock())
-        .open_from_device(&bob.device.account, &first, &alice.remote)
+        .open(&bob.device.account, &first)
         .unwrap();
 
     assert_eq!(
@@ -307,14 +372,11 @@ fn a_spent_prekey_cannot_be_spent_again_after_a_restart() {
     let first = bob.first_message_from(&alice, 0, b"once");
     bob.profile
         .inbox(clock())
-        .open_from_device(&bob.device.account, &first, &alice.remote)
+        .open(&bob.device.account, &first)
         .unwrap();
 
     let restarted = bob.restarted();
-    let replay =
-        restarted
-            .inbox(clock())
-            .open_from_device(&bob.device.account, &first, &alice.remote);
+    let replay = restarted.inbox(clock()).open(&bob.device.account, &first);
 
     assert!(matches!(
         replay,
@@ -330,16 +392,13 @@ fn a_second_sender_naming_the_spent_prekey_is_refused_in_the_run_and_after_a_res
     let from_alice = bob.first_message_from(&alice, 0, b"from alice");
     let from_carol = bob.first_message_from(&carol, 0, b"from carol");
     let mut inbox = bob.profile.inbox(clock());
-    inbox
-        .open_from_device(&bob.device.account, &from_alice, &alice.remote)
-        .unwrap();
+    inbox.open(&bob.device.account, &from_alice).unwrap();
 
-    let same_run = inbox.open_from_device(&bob.device.account, &from_carol, &carol.remote);
+    let same_run = inbox.open(&bob.device.account, &from_carol);
     let restarted = bob.restarted();
-    let after_restart =
-        restarted
-            .inbox(clock())
-            .open_from_device(&bob.device.account, &from_carol, &carol.remote);
+    let after_restart = restarted
+        .inbox(clock())
+        .open(&bob.device.account, &from_carol);
 
     assert!(matches!(
         same_run,
@@ -350,6 +409,10 @@ fn a_second_sender_naming_the_spent_prekey_is_refused_in_the_run_and_after_a_res
         Err(ReceiveError::Core(CoreError::Crypto(_)))
     ));
     assert_eq!(bob.held_ids().len(), 2);
+    assert!(
+        bob.contact_of(&carol).is_none(),
+        "a refused sender is no contact"
+    );
 }
 
 #[test]
@@ -362,15 +425,13 @@ fn a_stale_inbox_that_accepts_a_spent_prekey_hands_out_no_plaintext() {
     // The second handle builds its inbox while the prekey is still held.
     let second_handle = bob.restarted();
     let mut stale = second_handle.inbox(clock());
-    stale
-        .open_from_device(&bob.device.account, &from_dave, &dave.remote)
-        .unwrap();
+    stale.open(&bob.device.account, &from_dave).unwrap();
     bob.profile
         .inbox(clock())
-        .open_from_device(&bob.device.account, &from_alice, &alice.remote)
+        .open(&bob.device.account, &from_alice)
         .unwrap();
 
-    let result = stale.open_from_device(&bob.device.account, &from_carol, &carol.remote);
+    let result = stale.open(&bob.device.account, &from_carol);
 
     assert!(matches!(result, Err(ReceiveError::PrekeyAlreadySpent)));
     let published = bob.published_ids();
@@ -383,18 +444,15 @@ fn message_two_with_a_rewritten_wrapper_id_burns_no_other_prekey() {
     let alice = sender("alice");
     let published = bob.published_ids();
     let mut conversation = bob.conversation(&alice, 0);
-    let first = conversation.seal(b"first").unwrap();
-    let second = conversation.seal(b"second").unwrap();
+    let first = alice.seal(&mut conversation, b"first");
+    let second = alice.seal(&mut conversation, b"second");
     let rewritten = with_rewritten_prekey_id(&second, published[1]);
     let mut inbox = bob.profile.inbox(clock());
-    inbox
-        .open_from_device(&bob.device.account, &first, &alice.remote)
-        .unwrap();
+    inbox.open(&bob.device.account, &first).unwrap();
     let held_after_first = sorted(bob.held_ids());
 
-    let plaintext = inbox
-        .open_from_device(&bob.device.account, &rewritten, &alice.remote)
-        .unwrap();
+    // Message two is session-starting too: it binds again, as a held contact's.
+    let plaintext = inbox.open(&bob.device.account, &rewritten).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"second");
     assert_eq!(sorted(bob.held_ids()), held_after_first);
@@ -410,16 +468,15 @@ fn a_fresh_first_message_with_a_rewritten_id_is_refused_and_burns_nothing() {
     let rewritten = with_rewritten_prekey_id(&first, published[1]);
     let mut inbox = bob.profile.inbox(clock());
 
-    let refused = inbox.open_from_device(&bob.device.account, &rewritten, &alice.remote);
+    let refused = inbox.open(&bob.device.account, &rewritten);
 
     assert!(matches!(
         refused,
         Err(ReceiveError::Core(CoreError::Crypto(_)))
     ));
     assert_eq!(sorted(bob.held_ids()), sorted(published));
-    let opened = inbox
-        .open_from_device(&bob.device.account, &first, &alice.remote)
-        .unwrap();
+    assert!(bob.contact_of(&alice).is_none());
+    let opened = inbox.open(&bob.device.account, &first).unwrap();
     assert_eq!(opened.as_slice(), b"first");
 }
 
@@ -429,26 +486,23 @@ fn a_blob_that_does_not_open_changes_no_record_and_keeps_other_sessions() {
     let (alice, mallory) = (sender("alice"), sender("mallory"));
     let published = bob.published_ids();
     let mut conversation = bob.conversation(&alice, 0);
-    let first = conversation.seal(b"first").unwrap();
-    let second = conversation.seal(b"second").unwrap();
+    let first = alice.seal(&mut conversation, b"first");
+    let second = alice.seal(&mut conversation, b"second");
     let mut garbled = bob.first_message_from(&mallory, 1, b"garbled");
     let last = garbled.len() - 1;
     garbled[last] ^= 0x01;
     let mut inbox = bob.profile.inbox(clock());
-    inbox
-        .open_from_device(&bob.device.account, &first, &alice.remote)
-        .unwrap();
+    inbox.open(&bob.device.account, &first).unwrap();
     let held_after_first = sorted(bob.held_ids());
 
-    let refused = inbox.open_from_device(&bob.device.account, &garbled, &mallory.remote);
+    let refused = inbox.open(&bob.device.account, &garbled);
 
     assert!(matches!(refused, Err(ReceiveError::Core(_))));
     assert_eq!(sorted(bob.held_ids()), held_after_first);
     assert!(held_after_first.contains(&published[1]));
+    assert!(bob.contact_of(&mallory).is_none());
     // Alice's session survived the garbage.
-    let opened = inbox
-        .open_from_device(&bob.device.account, &second, &alice.remote)
-        .unwrap();
+    let opened = inbox.open(&bob.device.account, &second).unwrap();
     assert_eq!(opened.as_slice(), b"second");
 }
 
@@ -467,9 +521,20 @@ fn a_profile_without_private_prekeys_refuses_a_first_message() {
     };
     let account = Account::from_seed_bytes(&seed, profile.device().registration_id()).unwrap();
     let alice = sender("alice");
+    let first = alice.seal(
+        &mut OutboundConversation::start_to_device(
+            &alice.device.account,
+            &alice.device.remote,
+            &alice.device.bundle,
+            None,
+            clock(),
+        )
+        .unwrap(),
+        b"to nobody",
+    );
     let mut inbox = profile.inbox(clock());
 
-    let result = inbox.open_from_device(&account, b"any blob", &alice.remote);
+    let result = inbox.open(&account, &first);
 
     assert!(matches!(result, Err(ReceiveError::NoHeldPrekeys)));
 }
@@ -514,9 +579,7 @@ fn a_lost_swap_retries_from_the_record_that_won_and_loses_no_key() {
         }
     });
 
-    let plaintext = inbox
-        .open_from_device(&bob.device.account, &first, &alice.remote)
-        .unwrap();
+    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"first");
     // The spent first one and the one the other handle removed are gone; the
@@ -535,10 +598,354 @@ fn a_swap_that_keeps_losing_hands_out_no_plaintext_and_keeps_the_prekey() {
     let mut inbox = bob.profile.inbox(clock());
     set_before_swap(move || other_handle_removes_the_last_id(&other));
 
-    let result = inbox.open_from_device(&bob.device.account, &first, &alice.remote);
+    let result = inbox.open(&bob.device.account, &first);
 
     assert!(matches!(result, Err(ReceiveError::Contended)));
     let held = bob.held_ids();
     assert!(held.contains(&published[0]));
     assert_eq!(held.len(), 5 - OPEN_ATTEMPTS);
+    // The transaction rolled back with the lost prekey swap: the contact the
+    // records made was not stored either (nothing of the open is left).
+    assert!(bob.contact_of(&alice).is_none());
+}
+
+// PS-482: the contact, the records and the binding.
+
+#[test]
+fn a_first_message_stores_its_sender_as_a_contact_from_the_records_it_carries() {
+    let bob = receiver(3);
+    let alice = sender("alice");
+    assert!(bob.contact_of(&alice).is_none());
+    let first = bob.first_message_from(&alice, 0, b"hello");
+
+    bob.profile
+        .inbox(clock())
+        .open(&bob.device.account, &first)
+        .unwrap();
+
+    let contact = bob.contact_of(&alice).expect("stored with the message");
+    assert_eq!(contact.identity_doc().version(), FIRST_VERSION);
+    assert_eq!(contact.device_list().version(), FIRST_VERSION);
+    assert_eq!(
+        contact
+            .device_list()
+            .active_device(alice.device.remote.device_id()),
+        Some(alice.device.remote)
+    );
+    // Stored for good: a restart reads the same contact.
+    assert!(
+        bob.restarted()
+            .contact(&alice.account_id())
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn the_contact_and_the_spent_prekey_are_stored_together_before_the_plaintext_is_handed_out() {
+    let bob = receiver(3);
+    let alice = sender("alice");
+    let first = bob.first_message_from(&alice, 0, b"hello");
+    let alice_id = alice.account_id();
+    let published = bob.published_ids();
+    let observer = bob.restarted();
+    let seen_at_the_swap = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let seen = std::rc::Rc::clone(&seen_at_the_swap);
+    // At the moment of the swap neither record is stored yet: both are written
+    // by the one transaction that follows, and the plaintext has not left.
+    set_before_swap(move || {
+        *seen.borrow_mut() = Some((
+            observer.contact(&alice_id).unwrap().is_some(),
+            observer.held_one_time_prekey_ids().unwrap().len(),
+        ));
+    });
+
+    let plaintext = bob
+        .profile
+        .inbox(clock())
+        .open(&bob.device.account, &first)
+        .unwrap();
+
+    assert_eq!(plaintext.as_slice(), b"hello");
+    assert_eq!(*seen_at_the_swap.borrow(), Some((false, published.len())));
+    // After the open both are stored.
+    assert!(bob.contact_of(&alice).is_some());
+    assert_eq!(bob.held_ids().len(), published.len() - 1);
+}
+
+#[test]
+fn a_prekey_message_from_a_held_contact_goes_through_the_binding_again() {
+    let bob = receiver(3);
+    let alice = sender("alice");
+    let mut conversation = bob.conversation(&alice, 0);
+    let first = alice.seal(&mut conversation, b"first");
+    let second = alice.seal(&mut conversation, b"second");
+    let mut inbox = bob.profile.inbox(clock());
+    inbox.open(&bob.device.account, &first).unwrap();
+    assert!(bob.contact_of(&alice).is_some());
+
+    let plaintext = inbox.open(&bob.device.account, &second).unwrap();
+
+    assert_eq!(plaintext.as_slice(), b"second");
+}
+
+#[test]
+fn a_prekey_message_from_a_held_contact_with_a_binding_of_another_key_is_refused() {
+    let bob = receiver(3);
+    let alice = sender("alice");
+    // The same account on the same device id under another device key: what a
+    // revoked earlier holder, or a sibling that claims the id, can sign.
+    let impostor = sender("alice");
+    let first = bob.first_message_from(&alice, 0, b"first");
+    let mut inbox = bob.profile.inbox(clock());
+    inbox.open(&bob.device.account, &first).unwrap();
+    let held_ids = bob.held_ids();
+    let from_impostor = bob.first_message_from(&impostor, 1, b"from the other key");
+
+    let refused = inbox.open(&bob.device.account, &from_impostor);
+
+    // The impostor's records are a fork of the held list (both signed for
+    // version 1, other bytes): the message is refused before it binds.
+    assert!(matches!(
+        refused,
+        Err(ReceiveError::Records(SdkError::PeerEquivocation { .. }))
+    ));
+    assert_eq!(sorted(bob.held_ids()), sorted(held_ids));
+}
+
+/// The `DeviceList` version 2 of the account behind `alice`, in which the key
+/// of `alice` is revoked and `new_key` holds the same device id.
+fn list_after_the_id_was_reused(alice: &Sender, new_key: &DeviceAuthKey) -> Vec<u8> {
+    let identity = alice.device.account.identity().unwrap();
+    let identity_pq = alice.device.account.identity_pq().unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let mut devices = DeviceSet::new();
+    devices
+        .add(
+            alice.device.account.device_id(),
+            alice.key.public_key().unwrap(),
+        )
+        .unwrap();
+    devices.revoke(&alice.key.public_key().unwrap()).unwrap();
+    devices
+        .add(
+            alice.device.account.device_id(),
+            new_key.public_key().unwrap(),
+        )
+        .unwrap();
+    signer.device_list(FIRST_VERSION + 1, &devices).unwrap()
+}
+
+#[test]
+fn a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused_and_stores_nothing() {
+    let bob = receiver(3);
+    let old_alice = sender("alice");
+    let new_key = DeviceAuthKey::generate().unwrap();
+    let version_two = list_after_the_id_was_reused(&old_alice, &new_key);
+    // Bob already learned the reuse: the contact holds version 2.
+    bob.profile
+        .accept_contact(
+            &old_alice.account_id(),
+            &old_alice.device.doc_bytes,
+            &version_two,
+        )
+        .unwrap();
+    let held_before = bob.contact_of(&old_alice).unwrap();
+    let published = bob.published_ids();
+    // The revoked holder seals with its own key and attaches its own, older,
+    // records: the sender's view is stale, and the held list decides.
+    let first = bob.first_message_from(&old_alice, 0, b"from the revoked holder");
+    let mut inbox = bob.profile.inbox(clock());
+
+    let refused = inbox.open(&bob.device.account, &first);
+
+    assert!(matches!(
+        refused,
+        Err(ReceiveError::Core(CoreError::Binding(
+            BindingError::Invalid
+        )))
+    ));
+    assert_eq!(sorted(bob.held_ids()), sorted(published));
+    let after = bob.contact_of(&old_alice).unwrap();
+    assert_eq!(
+        after.device_list().version(),
+        held_before.device_list().version()
+    );
+}
+
+#[test]
+fn a_first_message_whose_records_are_older_than_the_held_ones_binds_to_the_held_holder() {
+    let bob = receiver(3);
+    let alice = sender("alice");
+    // Another device of the account published version 2 and added device 2;
+    // this device still attaches version 1.
+    let identity = alice.device.account.identity().unwrap();
+    let identity_pq = alice.device.account.identity_pq().unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let mut devices = DeviceSet::new();
+    devices
+        .add(
+            alice.device.account.device_id(),
+            alice.key.public_key().unwrap(),
+        )
+        .unwrap();
+    devices
+        .add(
+            pigeon_crypto::device::DeviceId::new(2).unwrap(),
+            DeviceAuthKey::generate().unwrap().public_key().unwrap(),
+        )
+        .unwrap();
+    let version_two = signer.device_list(FIRST_VERSION + 1, &devices).unwrap();
+    bob.profile
+        .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &version_two)
+        .unwrap();
+    let first = bob.first_message_from(&alice, 0, b"from a stale view");
+    let mut inbox = bob.profile.inbox(clock());
+
+    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
+
+    assert_eq!(plaintext.as_slice(), b"from a stale view");
+    // The held version 2 stayed; the stale list taught nothing.
+    assert_eq!(
+        bob.contact_of(&alice).unwrap().device_list().version(),
+        FIRST_VERSION + 1
+    );
+}
+
+#[test]
+fn a_sender_with_no_active_device_in_the_list_in_effect_is_refused() {
+    let bob = receiver(3);
+    let alice = sender("alice");
+    // Bob's held list revokes Alice's only device at version 2 and lists no
+    // other holder of the id.
+    let identity = alice.device.account.identity().unwrap();
+    let identity_pq = alice.device.account.identity_pq().unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let mut devices = DeviceSet::new();
+    devices
+        .add(
+            alice.device.account.device_id(),
+            alice.key.public_key().unwrap(),
+        )
+        .unwrap();
+    devices.revoke(&alice.key.public_key().unwrap()).unwrap();
+    let version_two = signer.device_list(FIRST_VERSION + 1, &devices).unwrap();
+    bob.profile
+        .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &version_two)
+        .unwrap();
+    let published = bob.published_ids();
+    let first = bob.first_message_from(&alice, 0, b"from a revoked device");
+    let mut inbox = bob.profile.inbox(clock());
+
+    let refused = inbox.open(&bob.device.account, &first);
+
+    assert!(matches!(refused, Err(ReceiveError::NoActiveHolder)));
+    assert_eq!(sorted(bob.held_ids()), sorted(published));
+}
+
+#[test]
+fn another_handle_writing_the_contact_in_between_makes_the_open_decide_again() {
+    let bob = receiver(3);
+    let alice = sender("alice");
+    let first = bob.first_message_from(&alice, 0, b"first");
+    let other = bob.restarted();
+    let alice_id = alice.account_id();
+    let (doc, list) = (
+        alice.device.doc_bytes.clone(),
+        alice.device.list_bytes.clone(),
+    );
+    let mut fired = false;
+    set_before_contact_store(move || {
+        if !fired {
+            fired = true;
+            other.accept_contact(&alice_id, &doc, &list).unwrap();
+        }
+    });
+
+    let plaintext = bob
+        .profile
+        .inbox(clock())
+        .open(&bob.device.account, &first)
+        .unwrap();
+
+    // The second round read the contact the other handle wrote, found the same
+    // records and stored nothing new; the message opened.
+    assert_eq!(plaintext.as_slice(), b"first");
+    assert!(bob.contact_of(&alice).is_some());
+    // The lost round spent no prekey: only the one the open used is gone.
+    assert_eq!(
+        sorted(bob.held_ids()),
+        sorted(without(&bob.published_ids(), &bob.published_ids()[..1]))
+    );
+}
+
+#[test]
+fn a_blob_that_parses_as_neither_kind_of_message_is_refused_before_any_contact_is_read() {
+    let bob = receiver(3);
+    let alice = sender("alice");
+    let envelope = Envelope {
+        sender_identity: alice
+            .device
+            .account
+            .identity()
+            .unwrap()
+            .public_key()
+            .unwrap(),
+        sender_device: alice.device.account.device_id(),
+        ciphertext: vec![2, 0, 0, 0],
+    }
+    .encode();
+    let mut inbox = bob.profile.inbox(clock());
+
+    let result = inbox.open(&bob.device.account, &envelope);
+
+    // A tag-2 message does not parse as a session message: the core refuses it
+    // before any contact is looked up.
+    assert!(matches!(result, Err(ReceiveError::Core(_))));
+}
+
+#[test]
+fn a_list_that_forks_the_held_one_and_revokes_the_senders_key_refuses_the_message_and_stores_nothing()
+ {
+    let bob = receiver(3);
+    let mut alice = sender("alice");
+    let first = bob.first_message_from(&alice, 0, b"first");
+    bob.profile
+        .inbox(clock())
+        .open(&bob.device.account, &first)
+        .unwrap();
+    let held_before = bob.contact_of(&alice).unwrap();
+    // The account signed another list for the version Bob holds, in which the
+    // key of this very device is revoked. The device attaches it all the same.
+    let identity = alice.device.account.identity().unwrap();
+    let identity_pq = alice.device.account.identity_pq().unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let mut devices = DeviceSet::new();
+    let key = alice.key.public_key().unwrap();
+    devices.add(alice.device.account.device_id(), key).unwrap();
+    devices.revoke(&key).unwrap();
+    alice.device.list_bytes = signer.device_list(FIRST_VERSION, &devices).unwrap();
+    let published = sorted(bob.held_ids());
+    let second = bob.first_message_from(&alice, 1, b"second");
+
+    let refused = bob
+        .profile
+        .inbox(clock())
+        .open(&bob.device.account, &second);
+
+    assert!(matches!(
+        refused,
+        Err(ReceiveError::Records(SdkError::PeerEquivocation { .. }))
+    ));
+    assert_eq!(sorted(bob.held_ids()), published, "no prekey spent");
+    let after = bob.contact_of(&alice).unwrap();
+    assert_eq!(
+        after
+            .device_list()
+            .active_device(alice.device.remote.device_id()),
+        held_before
+            .device_list()
+            .active_device(alice.device.remote.device_id()),
+        "the revocation the fork taught is not stored by a refused message"
+    );
 }

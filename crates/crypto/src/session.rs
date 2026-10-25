@@ -11,15 +11,26 @@
 //! All state is in memory, in stores implemented privately over libsignal's
 //! store traits; persisting a session is the store card. No libsignal type
 //! appears in this module's public signatures.
+//!
+//! **The guard and its one exemption (ADR 0011 section 2.6, I1 and V5).** A
+//! device-bound session ([`Session::initiate_to_device_with_registration_id`],
+//! [`Session::accept_from_device`], and the session `bind` returns) refuses
+//! [`Session::encrypt`] on a session-starting state and [`Session::decrypt`] of a
+//! `PreKeySignalMessage` with [`CryptoError::BindingRequired`]: such a message is
+//! sealed with `session_binding` and opened with `UnboundFirstMessage` and
+//! `bind`. The two account-only constructors ([`Session::accept`] and
+//! [`Session::initiate_with_registration_id`]) are exempt, because they have no
+//! device key to sign or verify a binding with and the linking flow opens its
+//! provisioning message through one of them. They are the only way around the
+//! guard (a test pins that), and they go away with the removal slice of PS-438.
 
 use std::sync::Arc;
 
 use libsignal_protocol::{
     CiphertextMessage, InMemKyberPreKeyStore, InMemPreKeyStore, InMemSessionStore,
-    InMemSignedPreKeyStore, ProtocolAddress, SignalProtocolError, message_decrypt, message_encrypt,
+    InMemSignedPreKeyStore, ProtocolAddress, message_encrypt,
 };
 use pigeon_proto::directory::OneTimePrekey;
-use rand09::{CryptoRng, Rng};
 use zeroize::Zeroizing;
 
 use crate::account::AccountId;
@@ -36,7 +47,9 @@ use crate::prekeys::{PrivatePrekeys, PublicBundle};
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
 use crate::registration_id::RegistrationId;
+use addressing::Addressing;
 use binding::Initiation;
+use decrypt::decrypt_wrapped;
 
 /// The largest stored mailbox blob of `docs/architecture/v1-design.md` §4.5
 /// ("Everything is padded to fixed sizes: 4, 16, 64 or 256 KiB"). The buckets
@@ -94,6 +107,8 @@ pub struct Session {
     /// Set only by [`Session::initiate_to_device_with_registration_id`]: whom
     /// this device started the session with (CB1 rule I1).
     initiation: Option<Initiation>,
+    /// Whether the plain `encrypt` and `decrypt` enforce CB1 (see [`Addressing`]).
+    addressing: Addressing,
 }
 
 impl Session {
@@ -114,9 +129,10 @@ impl Session {
     ///
     /// **No session binding.** A first message opened through this session
     /// skips rules V1 to V5 of ADR 0011 section 2.6: nothing proves which device
-    /// started the state. First messages go through
-    /// `session::first_message::UnboundFirstMessage` until PS-482 moves the
-    /// callers over and closes this bypass.
+    /// started the state. This account-only form is exempt from the
+    /// refusal of [`Session::decrypt`] (it has no device key to bind with, and
+    /// the linking flow opens its provisioning message through it) until the
+    /// removal slice of PS-438 drops it.
     ///
     /// # Errors
     ///
@@ -129,7 +145,7 @@ impl Session {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
         let remote = protocol_address(remote_account, remote_device)?;
-        Self::accept_at(own, prekeys, remote, clock)
+        Ok(Self::accept_at(own, prekeys, remote, clock)?.account_only())
     }
 
     /// Prepares the responder side for a first message from the device
@@ -137,8 +153,9 @@ impl Session {
     /// [`Session::accept`]. `remote` comes from the sender's verified
     /// `DeviceList`.
     ///
-    /// **No session binding**, as [`Session::accept`]: first messages go through
-    /// `session::first_message::UnboundFirstMessage` (PS-482 closes the bypass).
+    /// First messages go through `session::first_message::UnboundFirstMessage`;
+    /// the session this returns refuses a `PreKeySignalMessage` in
+    /// [`Session::decrypt`] ([`CryptoError::BindingRequired`]).
     ///
     /// # Errors
     ///
@@ -189,7 +206,7 @@ impl Session {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
         let remote_address = protocol_address(remote_account, remote.device_id())?;
-        Self::initiate_at(
+        let session = Self::initiate_at(
             own,
             own_device_id,
             registration_id,
@@ -197,7 +214,8 @@ impl Session {
             remote_address,
             remote,
             clock,
-        )
+        )?;
+        Ok(session.account_only())
     }
 
     /// Starts a session with the device `remote` names (PQXDH, initiator
@@ -272,20 +290,24 @@ impl Session {
     /// the initiator's messages are session-starting messages that repeat the
     /// key agreement material.
     ///
-    /// **No session binding (rules I1 to I4 of ADR 0011 section 2.6 are
-    /// skipped).** A session-starting message sealed here carries no proof of
-    /// the initiating device. First messages go through
-    /// [`Session::session_binding`] and `PendingBinding::seal`; PS-482 moves
-    /// the callers over and closes this bypass.
+    /// A device-bound session whose current state is still session-starting
+    /// does not seal here: such a message must carry the CB1 binding (rules I1
+    /// to I4 of ADR 0011 section 2.6), so it goes through
+    /// [`Session::session_binding`] and `PendingBinding::seal`. Once the state
+    /// has decrypted a reply, and for a state the peer started, this is the
+    /// call. The account-only form (see [`Session::accept`]) is exempt.
     ///
     /// # Errors
     ///
     /// [`CryptoError::MessageTooLarge`] past [`MAX_PLAINTEXT_BYTES`];
+    /// [`CryptoError::BindingRequired`] for a session-starting state of a
+    /// device-bound session (nothing is encrypted);
     /// [`CryptoError::Internal`] if libsignal fails.
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
         if plaintext.len() > MAX_PLAINTEXT_BYTES {
             return Err(CryptoError::MessageTooLarge);
         }
+        self.refuse_unbound_start()?;
         let mut rng = AbortingRng;
         let now = self.clock.now();
         let message = run_ready(message_encrypt(
@@ -307,16 +329,18 @@ impl Session {
     /// A failed decryption leaves the session usable; a replayed message is
     /// refused.
     ///
-    /// **No session binding (rule V5 of ADR 0011 section 2.6 is skipped).** A
-    /// `PreKeySignalMessage` opened here can start or replace a state without a
-    /// verified binding. First messages go through
-    /// `session::first_message::UnboundFirstMessage`; PS-482 moves the callers
-    /// over and closes this bypass.
+    /// A device-bound session refuses a `PreKeySignalMessage` here, also one
+    /// that continues a known state: it could start or replace a state without
+    /// a verified binding (rule V5 of ADR 0011 section 2.6). Every such
+    /// message goes through `session::first_message::UnboundFirstMessage` and
+    /// `bind`. The account-only form (see [`Session::accept`]) is exempt.
     ///
     /// # Errors
     ///
     /// [`CryptoError::MessageTooLarge`] past [`MAX_CIPHERTEXT_BYTES`];
     /// [`CryptoError::MalformedMessage`] if it does not parse;
+    /// [`CryptoError::BindingRequired`] for a `PreKeySignalMessage` on a
+    /// device-bound session (the session is untouched);
     /// [`CryptoError::DuplicateMessage`] for a replay;
     /// [`CryptoError::UntrustedIdentity`] if the sender's identity changed;
     /// [`CryptoError::DecryptionFailed`] if it does not authenticate.
@@ -325,18 +349,42 @@ impl Session {
             return Err(CryptoError::MessageTooLarge);
         }
         let message = framing::unframe(ciphertext)?;
+        self.refuse_unbound_prekey(&message)?;
         let mut rng = AbortingRng;
         run_ready(decrypt_wrapped(&message, self, &mut rng))?
             .map_err(|error| map_protocol_error(&error))
     }
 }
 
+/// Whether a framed ciphertext is a session-starting message (a
+/// `PreKeySignalMessage`), read without decrypting.
+///
+/// The receiver routes on it: a session-starting message goes through
+/// `first_message::UnboundFirstMessage` and `bind` whoever sent it, any other
+/// message through the session of its sender (ADR 0011 section 2.6, V5). The
+/// bytes go through the same `framing::unframe` as [`Session::decrypt`].
+///
+/// # Errors
+///
+/// [`CryptoError::MessageTooLarge`] past [`MAX_CIPHERTEXT_BYTES`], checked
+/// before anything is parsed; [`CryptoError::MalformedMessage`] if the bytes do
+/// not parse.
+pub fn starts_session(ciphertext: &[u8]) -> Result<bool, CryptoError> {
+    if ciphertext.len() > MAX_CIPHERTEXT_BYTES {
+        return Err(CryptoError::MessageTooLarge);
+    }
+    Ok(matches!(
+        framing::unframe(ciphertext)?,
+        CiphertextMessage::PreKeySignalMessage(_)
+    ))
+}
+
 /// The one-time prekey id a first message names, read without decrypting.
 ///
-/// A first message is the framed ciphertext [`Session::encrypt`] hands out
-/// while the key agreement is still pending. The receive flow reads the id
+/// A first message is the framed ciphertext a session seals while the key
+/// agreement is still pending. The receive flow reads the id
 /// before opening it, then drops the spent prekey with
-/// [`PrivatePrekeys::remove_one_time_prekey`]: libsignal does not report which
+/// `PrivatePrekeys::remove_one_time_prekey`: libsignal does not report which
 /// one it used. `None` means the sender used no one-time prekey (ADR 0014
 /// section 2.6, "Without a one-time prekey").
 ///
@@ -362,37 +410,16 @@ pub fn first_message_one_time_prekey_id(ciphertext: &[u8]) -> Result<Option<u32>
     }
 }
 
-/// Runs libsignal's decrypt and wraps the plaintext in `Zeroizing` in the same
-/// expression (ADR 0001 section 2.7 rule 5).
-///
-/// `rustfmt` is skipped on purpose: it would move `message_decrypt(` to its own
-/// line, and `tests/source_rules.rs` checks that `Zeroizing::new(` is on the
-/// same line as every call.
-#[rustfmt::skip]
-async fn decrypt_wrapped(
-    message: &CiphertextMessage,
-    session: &mut Session,
-    rng: &mut (impl Rng + CryptoRng),
-) -> Result<Zeroizing<Vec<u8>>, SignalProtocolError> {
-    Ok(Zeroizing::new(message_decrypt(
-        message,
-        &session.remote,
-        &session.local,
-        &mut session.sessions,
-        &mut session.identity,
-        &mut session.pre_keys,
-        &session.signed_pre_keys,
-        &mut session.kyber_pre_keys,
-        rng,
-    ).await?))
-}
-
+mod addressing;
 pub mod binding;
+mod decrypt;
 pub mod first_message;
 mod handshake;
 
 #[cfg(test)]
 mod fixture;
+#[cfg(test)]
+mod guard_tests;
 #[cfg(test)]
 mod registration_id_tests;
 #[cfg(test)]

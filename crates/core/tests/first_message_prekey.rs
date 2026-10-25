@@ -1,138 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! PS-445: the receiver reads the one-time prekey id a first message names
-//! before opening it. Real libsignal sessions and real signed prekey batches;
-//! the id read is compared with the id the published batch handed out.
+//! before opening it. PS-163 and PS-455: what an open spends is what it really
+//! used, never what the wire names. Real libsignal sessions and real signed
+//! prekey batches; the id read is compared with the id the published batch
+//! handed out. Reworked by PS-482: the device-bound path goes through the
+//! framed first message and `bind`; the account-addressed `Inbox::open` is the
+//! envelope-v1 path that stays until the removal slice.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::{
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+mod support;
 
 use pigeon_core::{
     account::Account,
+    contact::ContactCard,
     envelope::{Envelope, EnvelopeError},
     error::CoreError,
-    inbox::Inbox,
     outbound::OutboundConversation,
-    registration::{FIRST_VERSION, first_records, network_ids, one_time_prekey_batch},
 };
 use pigeon_crypto::{
-    clock::Clock,
-    device_auth::DeviceAuthKey,
-    device_bundle::VerifiedDeviceBundle,
     error::CryptoError,
-    identity_records::{
-        device_list::{RemoteDevice, VerifiedDeviceList},
-        identity_doc::VerifiedIdentityDoc,
-    },
-    prekeys::{PrivatePrekeys, generate_prekeys_with_registration_id},
+    prekeys::generate_prekeys_with_registration_id,
     registration_id::RegistrationId,
     session::{Session, first_message_one_time_prekey_id},
 };
-use pigeon_proto::directory::OneTimePrekey;
+use pigeon_proto::mailbox::MailboxId;
+use support::{
+    ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, TestClock, claimed_prekey_id, clock,
+    open_first, peer, peer_holding,
+};
 
-const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
-const MALLORY_SEED: &[u8; 64] = b"mallorymallorymallorymallorymallorymallorymallorymallorymallory0";
-const NODE_PEER_ID: &[u8] = b"a node peer id";
-
-struct TestClock;
-
-impl Clock for TestClock {
-    fn now(&self) -> SystemTime {
-        UNIX_EPOCH + Duration::from_hours(500_000)
-    }
-}
-
-fn clock() -> Arc<dyn Clock> {
-    Arc::new(TestClock)
-}
-
-/// The one-time prekey id a blob claims on the wire, read before any open.
-/// The id is not authenticated (PS-433 R1): tests use it to name the prekey a
-/// first message was built for, never as proof of what an open spent.
-fn claimed_prekey_id(blob: &[u8]) -> Option<u32> {
-    first_message_one_time_prekey_id(&Envelope::decode(blob).unwrap().ciphertext).unwrap()
-}
-
-/// One device with its published records as a verifier reads them.
-struct Peer {
-    account: Account,
-    remote: RemoteDevice,
-    bundle: VerifiedDeviceBundle,
-    one_time_prekey: Option<OneTimePrekey>,
-    /// The ids of every one-time prekey of the signed batch the device holds.
-    one_time_prekey_ids: Vec<u32>,
-    private_prekeys: PrivatePrekeys,
-}
-
-/// Publishes the first records of `seed` under a fresh device key and verifies
-/// them. With `with_one_time_prekey` the node also hands out one one-time
-/// prekey of a signed batch.
-fn peer(seed: &[u8; 64], with_one_time_prekey: bool) -> Peer {
-    peer_holding(seed, usize::from(with_one_time_prekey))
-}
-
-/// Like [`peer`], with a signed batch of `batch_size` one-time prekeys held;
-/// the node hands out the first one.
-fn peer_holding(seed: &[u8; 64], batch_size: usize) -> Peer {
-    let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
-    let device_key = DeviceAuthKey::generate().unwrap();
-    let networks = network_ids(&[b"public".to_vec()]).unwrap();
-    let mut records = first_records(&account, &device_key, networks, &TestClock).unwrap();
-    let batch = (batch_size > 0).then(|| {
-        one_time_prekey_batch(
-            &account,
-            &device_key,
-            &mut records.private_prekeys,
-            NODE_PEER_ID,
-            FIRST_VERSION,
-            batch_size,
-            &|_| false,
-        )
-        .unwrap()
-    });
-    let one_time_prekey = batch.as_ref().map(|batch| batch.one_time_prekeys[0]);
-    let one_time_prekey_ids = batch.map_or_else(Vec::new, |batch| {
-        batch
-            .one_time_prekeys
-            .iter()
-            .map(|prekey| prekey.id)
-            .collect()
-    });
-    let doc = VerifiedIdentityDoc::verify(
-        &records.identity_doc,
-        &account.account_id().unwrap(),
-        None,
-        None,
+/// An account-only conversation (envelope v1) from `sender` to the published
+/// prekeys of `recipient`: the path `Inbox::open` serves.
+fn start_account_only(sender: &Account, recipient: &Peer) -> OutboundConversation {
+    let card = ContactCard::new(
+        "/ip4/10.0.0.2/tcp/4001/p2p/12D3KooWExample".to_owned(),
+        MailboxId::new([7; 32]),
+        recipient
+            .bundle
+            .public_bundle(recipient.one_time_prekey.as_ref())
+            .unwrap(),
     )
     .unwrap();
-    let list = VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).unwrap();
-    let remote = list.active_device(account.device_id()).unwrap();
-    let bundle = VerifiedDeviceBundle::verify(&records.device_bundle, doc.keys(), &remote).unwrap();
-    Peer {
-        account,
-        remote,
-        bundle,
-        one_time_prekey,
-        one_time_prekey_ids,
-        private_prekeys: records.private_prekeys,
-    }
-}
-
-fn start(sender: &Account, recipient: &Peer) -> OutboundConversation {
-    OutboundConversation::start_to_device(
-        sender,
-        &recipient.remote,
-        &recipient.bundle,
-        recipient.one_time_prekey.as_ref(),
-        clock(),
-    )
-    .unwrap()
+    OutboundConversation::start(sender, &card, clock()).unwrap()
 }
 
 #[test]
@@ -140,7 +52,7 @@ fn a_first_message_names_the_one_time_prekey_it_spends() {
     let alice = peer(ALICE_SEED, false);
     let bob = peer(BOB_SEED, true);
     let handed_out = bob.one_time_prekey.unwrap().id;
-    let first = start(&alice.account, &bob).seal(b"first").unwrap();
+    let first = alice.first_message_to(&bob, b"first");
 
     let id = claimed_prekey_id(&first);
 
@@ -151,7 +63,7 @@ fn a_first_message_names_the_one_time_prekey_it_spends() {
 fn a_first_message_without_a_one_time_prekey_names_none() {
     let alice = peer(ALICE_SEED, false);
     let bob = peer(BOB_SEED, false);
-    let first = start(&alice.account, &bob).seal(b"first").unwrap();
+    let first = alice.first_message_to(&bob, b"first");
 
     let id = claimed_prekey_id(&first);
 
@@ -160,8 +72,9 @@ fn a_first_message_without_a_one_time_prekey_names_none() {
 
 /// A blob that carries a ratchet message: Alice starts a session with Bob,
 /// Bob opens the first message and replies, and the reply (Bob to Alice) is
-/// wrapped in an envelope. Real libsignal sessions; only the envelope around
-/// the ciphertext is built by hand, because `Inbox` never sends.
+/// wrapped in an envelope. Real libsignal sessions on the account-only form
+/// (envelope v1); only the envelope around the ciphertext is built by hand,
+/// because `Inbox` never sends.
 fn ratchet_blob() -> Vec<u8> {
     let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let bob = Account::from_seed_bytes(BOB_SEED, RegistrationId::generate()).unwrap();
@@ -224,8 +137,10 @@ fn envelope_decode_refuses_a_truncated_blob() {
 #[test]
 fn open_keeps_the_held_set_after_first_blobs_that_do_not_open() {
     let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, true);
-    let first = start(&alice.account, &bob).seal(b"the real one").unwrap();
+    let mut bob = peer(BOB_SEED, true);
+    let first = start_account_only(&alice.account, &bob)
+        .seal(b"the real one")
+        .unwrap();
     let envelope = Envelope::decode(&first).unwrap();
     let last = envelope.ciphertext.len() - 1;
     let broken = |ciphertext: Vec<u8>| {
@@ -245,7 +160,7 @@ fn open_keeps_the_held_set_after_first_blobs_that_do_not_open() {
         broken(flipped),
         broken(mac_flipped),
     ];
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let mut inbox = bob.inbox();
     let held_before = inbox.held_prekeys().one_time_prekey_ids();
 
     for attempt in &attempts {
@@ -261,12 +176,19 @@ fn open_keeps_the_held_set_after_first_blobs_that_do_not_open() {
 fn open_keeps_the_held_set_after_a_forged_first_message_in_the_name_of_a_contact() {
     let alice = peer(ALICE_SEED, false);
     let mallory = peer(MALLORY_SEED, false);
-    let bob = peer(BOB_SEED, true);
-    let real = start(&alice.account, &bob).seal(b"from alice").unwrap();
-    let mut forged = Envelope::decode(&start(&mallory.account, &bob).seal(b"x").unwrap()).unwrap();
+    let mut bob = peer(BOB_SEED, true);
+    let real = start_account_only(&alice.account, &bob)
+        .seal(b"from alice")
+        .unwrap();
+    let mut forged = Envelope::decode(
+        &start_account_only(&mallory.account, &bob)
+            .seal(b"x")
+            .unwrap(),
+    )
+    .unwrap();
     forged.sender_identity = alice.account.identity().unwrap().public_key().unwrap();
     forged.sender_device = alice.account.device_id();
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let mut inbox = bob.inbox();
     let held_before = inbox.held_prekeys().one_time_prekey_ids();
 
     let result = inbox.open(&bob.account, &forged.encode());
@@ -283,9 +205,11 @@ fn open_keeps_the_held_set_after_a_forged_first_message_in_the_name_of_a_contact
 #[test]
 fn open_refuses_a_replayed_first_message_with_a_typed_error_and_no_second_plaintext() {
     let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, true);
-    let first = start(&alice.account, &bob).seal(b"once").unwrap();
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let mut bob = peer(BOB_SEED, true);
+    let first = start_account_only(&alice.account, &bob)
+        .seal(b"once")
+        .unwrap();
+    let mut inbox = bob.inbox();
     inbox.open(&bob.account, &first).unwrap();
 
     let replay = inbox.open(&bob.account, &first);
@@ -299,10 +223,12 @@ fn open_refuses_a_replayed_first_message_with_a_typed_error_and_no_second_plaint
 #[test]
 fn open_refuses_a_first_message_whose_one_time_prekey_was_spent_earlier() {
     let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, true);
-    let first = start(&alice.account, &bob).seal(b"once").unwrap();
+    let mut bob = peer(BOB_SEED, true);
+    let first = start_account_only(&alice.account, &bob)
+        .seal(b"once")
+        .unwrap();
     let spent = claimed_prekey_id(&first).unwrap();
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let mut inbox = bob.inbox();
     assert!(inbox.remove_spent_one_time_prekey(spent));
 
     let result = inbox.open(&bob.account, &first);
@@ -343,12 +269,23 @@ fn with_rewritten_prekey_id(ciphertext: &[u8], new_id: u32) -> Vec<u8> {
     rewritten
 }
 
-/// Message 2 of a conversation that has had no reply yet: it still carries the
-/// first-message wrapper, so it names a one-time prekey on the wire.
-fn second_message_naming_the_prekey(alice: &Peer, bob: &Peer) -> (Vec<u8>, Vec<u8>) {
-    let mut conversation = start(&alice.account, bob);
-    let first = conversation.seal(b"first").unwrap();
-    let second = conversation.seal(b"second").unwrap();
+/// The same bytes with the id of `blob` rewritten to `new_id`.
+fn rewrite_envelope_prekey_id(blob: &[u8], new_id: u32) -> Vec<u8> {
+    let envelope = Envelope::decode(blob).unwrap();
+    Envelope {
+        ciphertext: with_rewritten_prekey_id(&envelope.ciphertext, new_id),
+        ..envelope
+    }
+    .encode()
+}
+
+/// Message 1 and message 2 of a device-bound conversation that has had no
+/// reply yet: both are session-starting, so message 2 still names the
+/// one-time prekey on the wire.
+fn two_messages_naming_the_prekey(alice: &Peer, bob: &Peer) -> (Vec<u8>, Vec<u8>) {
+    let mut conversation = support::start(&alice.account, bob);
+    let first = alice.seal(&mut conversation, b"first");
+    let second = alice.seal(&mut conversation, b"second");
     assert_eq!(
         claimed_prekey_id(&second),
         bob.one_time_prekey.map(|prekey| prekey.id),
@@ -357,27 +294,15 @@ fn second_message_naming_the_prekey(alice: &Peer, bob: &Peer) -> (Vec<u8>, Vec<u
     (first, second)
 }
 
-/// The same bytes with the id of `second` rewritten to `new_id`.
-fn rewrite_envelope_prekey_id(second: &[u8], new_id: u32) -> Vec<u8> {
-    let envelope = Envelope::decode(second).unwrap();
-    Envelope {
-        ciphertext: with_rewritten_prekey_id(&envelope.ciphertext, new_id),
-        ..envelope
-    }
-    .encode()
-}
-
 #[test]
-fn open_from_device_reports_the_one_time_prekey_a_fresh_accept_spent() {
+fn the_first_message_reports_the_one_time_prekey_a_fresh_accept_spent() {
     let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, true);
+    let mut bob = peer(BOB_SEED, true);
     let handed_out = bob.one_time_prekey.unwrap().id;
-    let first = start(&alice.account, &bob).seal(b"first").unwrap();
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let first = alice.first_message_to(&bob, b"first");
+    let mut inbox = bob.inbox();
 
-    let opened = inbox
-        .open_from_device(&bob.account, &first, &alice.remote)
-        .unwrap();
+    let opened = open_first(&bob, &mut inbox, &first, None).unwrap();
 
     assert_eq!(opened.plaintext.as_slice(), b"first");
     assert_eq!(opened.spent_one_time_prekey, Some(handed_out));
@@ -386,10 +311,12 @@ fn open_from_device_reports_the_one_time_prekey_a_fresh_accept_spent() {
 #[test]
 fn open_reports_the_one_time_prekey_a_fresh_accept_spent() {
     let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, true);
+    let mut bob = peer(BOB_SEED, true);
     let handed_out = bob.one_time_prekey.unwrap().id;
-    let first = start(&alice.account, &bob).seal(b"first").unwrap();
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let first = start_account_only(&alice.account, &bob)
+        .seal(b"first")
+        .unwrap();
+    let mut inbox = bob.inbox();
 
     let opened = inbox.open(&bob.account, &first).unwrap();
 
@@ -398,15 +325,13 @@ fn open_reports_the_one_time_prekey_a_fresh_accept_spent() {
 }
 
 #[test]
-fn open_from_device_reports_no_prekey_for_a_fresh_accept_without_one() {
+fn the_first_message_reports_no_prekey_for_a_fresh_accept_without_one() {
     let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, false);
-    let first = start(&alice.account, &bob).seal(b"first").unwrap();
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let mut bob = peer(BOB_SEED, false);
+    let first = alice.first_message_to(&bob, b"first");
+    let mut inbox = bob.inbox();
 
-    let opened = inbox
-        .open_from_device(&bob.account, &first, &alice.remote)
-        .unwrap();
+    let opened = open_first(&bob, &mut inbox, &first, None).unwrap();
 
     assert_eq!(opened.plaintext.as_slice(), b"first");
     assert_eq!(opened.spent_one_time_prekey, None);
@@ -415,9 +340,11 @@ fn open_from_device_reports_no_prekey_for_a_fresh_accept_without_one() {
 #[test]
 fn open_reports_no_prekey_for_a_fresh_accept_without_one() {
     let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, false);
-    let first = start(&alice.account, &bob).seal(b"first").unwrap();
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let mut bob = peer(BOB_SEED, false);
+    let first = start_account_only(&alice.account, &bob)
+        .seal(b"first")
+        .unwrap();
+    let mut inbox = bob.inbox();
 
     let opened = inbox.open(&bob.account, &first).unwrap();
 
@@ -426,18 +353,16 @@ fn open_reports_no_prekey_for_a_fresh_accept_without_one() {
 }
 
 #[test]
-fn open_from_device_reports_no_prekey_for_message_2_although_its_wrapper_names_one() {
+fn message_2_reports_no_prekey_although_its_wrapper_names_one() {
     let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, true);
-    let (first, second) = second_message_naming_the_prekey(&alice, &bob);
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
-    inbox
-        .open_from_device(&bob.account, &first, &alice.remote)
-        .unwrap();
+    let mut bob = peer(BOB_SEED, true);
+    let (first, second) = two_messages_naming_the_prekey(&alice, &bob);
+    let mut inbox = bob.inbox();
+    open_first(&bob, &mut inbox, &first, None).unwrap();
 
-    let opened = inbox
-        .open_from_device(&bob.account, &second, &alice.remote)
-        .unwrap();
+    // Message 2 is session-starting, so it binds again (V5), as a message of a
+    // held contact: it continues the state message 1 made and spends nothing.
+    let opened = open_first(&bob, &mut inbox, &second, Some(&alice.remote)).unwrap();
 
     assert_eq!(opened.plaintext.as_slice(), b"second");
     assert_eq!(opened.spent_one_time_prekey, None);
@@ -446,9 +371,16 @@ fn open_from_device_reports_no_prekey_for_message_2_although_its_wrapper_names_o
 #[test]
 fn open_reports_no_prekey_for_message_2_although_its_wrapper_names_one() {
     let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, true);
-    let (first, second) = second_message_naming_the_prekey(&alice, &bob);
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let mut bob = peer(BOB_SEED, true);
+    let mut conversation = start_account_only(&alice.account, &bob);
+    let first = conversation.seal(b"first").unwrap();
+    let second = conversation.seal(b"second").unwrap();
+    assert_eq!(
+        claimed_prekey_id(&second),
+        bob.one_time_prekey.map(|prekey| prekey.id),
+        "message 2 carries the first-message wrapper"
+    );
+    let mut inbox = bob.inbox();
     inbox.open(&bob.account, &first).unwrap();
 
     let opened = inbox.open(&bob.account, &second).unwrap();
@@ -458,32 +390,10 @@ fn open_reports_no_prekey_for_message_2_although_its_wrapper_names_one() {
 }
 
 #[test]
-fn open_from_device_reports_no_prekey_for_message_2_whose_wrapper_id_was_rewritten() {
+fn message_2_reports_no_prekey_when_its_wrapper_id_was_rewritten_to_a_held_one() {
     let alice = peer(ALICE_SEED, false);
-    let bob = peer_holding(BOB_SEED, 2);
-    let (first, second) = second_message_naming_the_prekey(&alice, &bob);
-    let other_held = bob.one_time_prekey_ids[1];
-    let rewritten = rewrite_envelope_prekey_id(&second, other_held);
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
-    let held_before = inbox.held_prekeys().one_time_prekey_ids();
-    inbox
-        .open_from_device(&bob.account, &first, &alice.remote)
-        .unwrap();
-
-    let opened = inbox
-        .open_from_device(&bob.account, &rewritten, &alice.remote)
-        .unwrap();
-
-    assert_eq!(opened.plaintext.as_slice(), b"second");
-    assert_eq!(opened.spent_one_time_prekey, None);
-    assert_eq!(inbox.held_prekeys().one_time_prekey_ids(), held_before);
-}
-
-#[test]
-fn open_reports_no_prekey_for_message_2_whose_wrapper_id_was_rewritten() {
-    let alice = peer(ALICE_SEED, false);
-    let bob = peer_holding(BOB_SEED, 2);
-    let (first, second) = second_message_naming_the_prekey(&alice, &bob);
+    let mut bob = peer_holding(BOB_SEED, 2);
+    let (first, second) = two_messages_naming_the_prekey(&alice, &bob);
     let other_held = bob.one_time_prekey_ids[1];
     let rewritten = rewrite_envelope_prekey_id(&second, other_held);
     assert_eq!(
@@ -491,7 +401,47 @@ fn open_reports_no_prekey_for_message_2_whose_wrapper_id_was_rewritten() {
         Some(other_held),
         "the rewrite names a prekey the device really holds"
     );
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let mut inbox = bob.inbox();
+    let held_before = inbox.held_prekeys().one_time_prekey_ids();
+    open_first(&bob, &mut inbox, &first, None).unwrap();
+
+    let opened = open_first(&bob, &mut inbox, &rewritten, Some(&alice.remote)).unwrap();
+
+    assert_eq!(opened.plaintext.as_slice(), b"second");
+    assert_eq!(opened.spent_one_time_prekey, None);
+    assert_eq!(inbox.held_prekeys().one_time_prekey_ids(), held_before);
+}
+
+#[test]
+fn message_2_reports_no_prekey_when_its_wrapper_id_names_one_the_device_never_held() {
+    let alice = peer(ALICE_SEED, false);
+    let mut bob = peer_holding(BOB_SEED, 1);
+    let (first, second) = two_messages_naming_the_prekey(&alice, &bob);
+    let rewritten = rewrite_envelope_prekey_id(&second, 0x00FF_FFF0);
+    let mut inbox = bob.inbox();
+    open_first(&bob, &mut inbox, &first, None).unwrap();
+
+    let opened = open_first(&bob, &mut inbox, &rewritten, Some(&alice.remote)).unwrap();
+
+    assert_eq!(opened.plaintext.as_slice(), b"second");
+    assert_eq!(opened.spent_one_time_prekey, None);
+}
+
+#[test]
+fn open_reports_no_prekey_for_message_2_whose_wrapper_id_was_rewritten() {
+    let alice = peer(ALICE_SEED, false);
+    let mut bob = peer_holding(BOB_SEED, 2);
+    let mut conversation = start_account_only(&alice.account, &bob);
+    let first = conversation.seal(b"first").unwrap();
+    let second = conversation.seal(b"second").unwrap();
+    let other_held = bob.one_time_prekey_ids[1];
+    let rewritten = rewrite_envelope_prekey_id(&second, other_held);
+    assert_eq!(
+        claimed_prekey_id(&rewritten),
+        Some(other_held),
+        "the rewrite names a prekey the device really holds"
+    );
+    let mut inbox = bob.inbox();
     inbox.open(&bob.account, &first).unwrap();
 
     let opened = inbox.open(&bob.account, &rewritten).unwrap();
@@ -503,9 +453,11 @@ fn open_reports_no_prekey_for_message_2_whose_wrapper_id_was_rewritten() {
 #[test]
 fn the_debug_form_of_an_outcome_leaves_the_plaintext_out() {
     let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, false);
-    let first = start(&alice.account, &bob).seal(b"PS455-CANARY").unwrap();
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let mut bob = peer(BOB_SEED, false);
+    let first = start_account_only(&alice.account, &bob)
+        .seal(b"PS455-CANARY")
+        .unwrap();
+    let mut inbox = bob.inbox();
 
     let opened = inbox.open(&bob.account, &first).unwrap();
 
@@ -516,10 +468,16 @@ fn the_debug_form_of_an_outcome_leaves_the_plaintext_out() {
 
 /// A fresh first message from Alice to a Bob who holds two one-time prekeys,
 /// with the wrapper id rewritten to the one Alice did not use.
-fn fresh_first_message_with_rewritten_id() -> (Peer, Peer, Vec<u8>, Vec<u8>) {
+fn fresh_first_message_with_rewritten_id(account_only: bool) -> (Peer, Peer, Vec<u8>, Vec<u8>) {
     let alice = peer(ALICE_SEED, false);
     let bob = peer_holding(BOB_SEED, 2);
-    let first = start(&alice.account, &bob).seal(b"first").unwrap();
+    let first = if account_only {
+        start_account_only(&alice.account, &bob)
+            .seal(b"first")
+            .unwrap()
+    } else {
+        alice.first_message_to(&bob, b"first")
+    };
     let other_held = bob.one_time_prekey_ids[1];
     let rewritten = rewrite_envelope_prekey_id(&first, other_held);
     assert_eq!(
@@ -531,18 +489,16 @@ fn fresh_first_message_with_rewritten_id() -> (Peer, Peer, Vec<u8>, Vec<u8>) {
 }
 
 #[test]
-fn open_from_device_refuses_a_fresh_first_message_whose_wrapper_id_was_rewritten() {
-    let (alice, bob, first, rewritten) = fresh_first_message_with_rewritten_id();
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+fn the_first_message_path_refuses_a_fresh_first_message_whose_wrapper_id_was_rewritten() {
+    let (alice, mut bob, first, rewritten) = fresh_first_message_with_rewritten_id(false);
+    let mut inbox = bob.inbox();
     let held_before = inbox.held_prekeys().one_time_prekey_ids();
 
-    let result = inbox.open_from_device(&bob.account, &rewritten, &alice.remote);
+    let result = open_first(&bob, &mut inbox, &rewritten, Some(&alice.remote));
 
-    assert!(matches!(result, Err(CoreError::Crypto(_))));
+    assert!(matches!(result, Err(Refused::Core(CoreError::Crypto(_)))));
     assert_eq!(inbox.held_prekeys().one_time_prekey_ids(), held_before);
-    let opened = inbox
-        .open_from_device(&bob.account, &first, &alice.remote)
-        .unwrap();
+    let opened = open_first(&bob, &mut inbox, &first, Some(&alice.remote)).unwrap();
     assert_eq!(
         opened.spent_one_time_prekey,
         Some(bob.one_time_prekey_ids[0])
@@ -551,8 +507,8 @@ fn open_from_device_refuses_a_fresh_first_message_whose_wrapper_id_was_rewritten
 
 #[test]
 fn open_refuses_a_fresh_first_message_whose_wrapper_id_was_rewritten() {
-    let (_alice, bob, first, rewritten) = fresh_first_message_with_rewritten_id();
-    let mut inbox = Inbox::with_prekeys(bob.private_prekeys, clock());
+    let (_alice, mut bob, first, rewritten) = fresh_first_message_with_rewritten_id(true);
+    let mut inbox = bob.inbox();
     let held_before = inbox.held_prekeys().one_time_prekey_ids();
 
     let result = inbox.open(&bob.account, &rewritten);

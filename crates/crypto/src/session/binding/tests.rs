@@ -264,12 +264,12 @@ fn a_stale_session_start_is_refused_before_any_signature() {
 
     // The boundary of libsignal, read through its public predicate.
     moving.set_millis(START_MILLIS + THIRTY_DAYS_MILLIS);
-    assert!(
-        session
-            .session_binding(&alice.device_key, &alice.list)
-            .is_ok()
-    );
+    let pending = session
+        .session_binding(&alice.device_key, &alice.list)
+        .expect("usable at the boundary");
     moving.set_millis(START_MILLIS + THIRTY_DAYS_MILLIS + 1000);
+    // The seal agrees with step one: libsignal itself refuses the stale start.
+    assert!(pending.seal(b"late").is_err());
     // The device key and the list are valid, and the state is still
     // session-starting: only the age refuses, and nothing was signed.
     assert_eq!(
@@ -278,8 +278,6 @@ fn a_stale_session_start_is_refused_before_any_signature() {
             .err(),
         Some(BindingError::StaleStart)
     );
-    // The seal that follows agrees: libsignal itself refuses the stale start.
-    assert!(session.encrypt(b"late").is_err());
 }
 
 #[test]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-163: `Session::accept_from_device` borrows the held prekeys. A first message that
+//! Card PS-163: opening a first message borrows the held prekeys. A first message that
 //! does not open (garbled, truncated, bit-flipped) must leave the same held set
 //! able to open the legitimate first message afterwards. Real PQXDH sessions and
 //! real libsignal parsing through the public API; no mocks.
@@ -9,8 +9,10 @@
 mod support;
 
 use pigeon_crypto::prekeys::PrivatePrekeys;
-use pigeon_crypto::session::{Session, first_message_one_time_prekey_id};
-use support::{Peer, SEED_V1, SEED_V2};
+use pigeon_crypto::session::binding::BindingError;
+use pigeon_crypto::session::first_message::BoundFirstMessage;
+use pigeon_crypto::session::first_message_one_time_prekey_id;
+use support::{Peer, SEED_V1, SEED_V2, payload_of};
 
 /// Bob's held prekeys and the first message Alice sends to the bundle they
 /// belong to.
@@ -26,7 +28,7 @@ fn fixture() -> Fixture {
     let bob = Peer::of(SEED_V2, 2);
     let published = bob.publish(true);
     let mut alice_session = alice.initiate_to(&bob, &published).expect("initiate");
-    let first = alice_session.encrypt(b"hello bob").expect("encrypts");
+    let first = alice.seal_first(&mut alice_session, b"hello bob");
     Fixture {
         alice,
         bob,
@@ -36,11 +38,10 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    /// A fresh responder session over the one held set, as the inbox builds it.
-    fn accept(&self) -> Session {
+    /// Opens and binds `ciphertext` over the one held set, as the inbox does.
+    fn open(&self, ciphertext: &[u8]) -> Result<BoundFirstMessage, BindingError> {
         self.bob
-            .accept_from(&self.alice, &self.held)
-            .expect("accept")
+            .open_first(&self.alice, &self.held, &Vec::new(), ciphertext)
     }
 }
 
@@ -78,15 +79,12 @@ fn the_held_set_still_opens_the_first_message_after_a_garbled_truncated_and_bit_
     ];
 
     for (name, attempt) in &attempts {
-        assert!(
-            fixture.accept().decrypt(attempt).is_err(),
-            "{name} must not open"
-        );
+        assert!(fixture.open(attempt).is_err(), "{name} must not open");
         assert_eq!(fixture.held.one_time_prekey_ids(), ids_before, "{name}");
     }
 
-    let opened = fixture.accept().decrypt(&fixture.first).unwrap();
-    assert_eq!(opened.as_slice(), b"hello bob");
+    let opened = fixture.open(&fixture.first).unwrap();
+    assert_eq!(payload_of(&opened), b"hello bob");
 }
 
 #[test]
@@ -94,8 +92,8 @@ fn accepting_does_not_consume_the_set_even_when_the_first_message_opens() {
     let fixture = fixture();
     let ids_before = fixture.held.one_time_prekey_ids();
 
-    let opened = fixture.accept().decrypt(&fixture.first).unwrap();
+    let opened = fixture.open(&fixture.first).unwrap();
 
-    assert_eq!(opened.as_slice(), b"hello bob");
+    assert_eq!(payload_of(&opened), b"hello bob");
     assert_eq!(fixture.held.one_time_prekey_ids(), ids_before);
 }

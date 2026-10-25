@@ -2,9 +2,14 @@
 //! The error of the domain layer. No variant carries a key, a seed or a
 //! plaintext (handbook security rules).
 
-use pigeon_crypto::error::{CryptoError, DirectoryError, RecordError, SeedError};
+use pigeon_crypto::{
+    error::{CryptoError, DirectoryError, RecordError, SeedError},
+    session::binding::BindingError,
+};
 
-use crate::{contact::ContactError, envelope::EnvelopeError, padding::PaddingError};
+use crate::{
+    contact::ContactError, envelope::EnvelopeError, frame::FrameError, padding::PaddingError,
+};
 
 /// Everything the domain logic can fail with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -34,4 +39,19 @@ pub enum CoreError {
     /// opened it for.
     #[error("the envelope does not come from the device it was opened for")]
     SenderMismatch,
+    /// The first-message frame inside the padded plaintext is not valid.
+    #[error(transparent)]
+    Frame(#[from] FrameError),
+    /// The session binding of a first message was refused, or none could be
+    /// made (ADR 0011 section 2.6, CB1).
+    #[error(transparent)]
+    Binding(#[from] BindingError),
+    /// A message that is not a first message arrived from a device this inbox
+    /// holds no session with. Only a first message starts a session.
+    #[error("there is no session with the sending device")]
+    NoSession,
+    /// A call that needs a device-bound conversation was made on an
+    /// account-only one, which has no device key to bind with.
+    #[error("the conversation is not bound to a device")]
+    NotDeviceBound,
 }

@@ -21,6 +21,10 @@ use crate::prekeys::{PrivatePrekeys, PublicBundle, generate_static_prekeys_with_
 use crate::registration_id::RegistrationId;
 use crate::seed::Seed;
 use crate::session::Session;
+use crate::session::binding::{BindingError, SessionBinding};
+use crate::session::first_message::{
+    BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
+};
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
 pub(crate) const SEED_V1: &[u8; 64] =
@@ -94,6 +98,9 @@ pub(crate) struct DevicePeer {
     device_key: DeviceAuthKey,
     keys: AccountKeys,
     contact: RemoteDevice,
+    /// The account's own held `DeviceList`, which a sending device is checked
+    /// against before it signs a binding (ADR 0011 section 2.6, I2).
+    list: VerifiedDeviceList,
 }
 
 impl DevicePeer {
@@ -103,12 +110,15 @@ impl DevicePeer {
         let device_key = DeviceAuthKey::generate().expect("random");
         let devices = set_of(&[(device_id, &device_key)]);
         let keys = account.keys();
-        let contact = account.active_device(&devices, device_id);
+        let list = VerifiedDeviceList::verify(&account.device_list(1, &devices), &keys, None)
+            .expect("verifies");
+        let contact = list.active_device(device(device_id)).expect("active");
         Self {
             account,
             device_key,
             keys,
             contact,
+            list,
         }
     }
 
@@ -141,15 +151,38 @@ impl DevicePeer {
         .expect("initiate")
     }
 
-    /// This device prepares to receive the first message of `initiator`.
-    pub(crate) fn accept_from(
+    /// The first message of `session`, which this device started: the CB1
+    /// binding followed by `payload`, the shape of core's frame without the
+    /// records. A plain `Session::encrypt` refuses a session-starting state.
+    pub(crate) fn seal_first(&self, session: &mut Session, payload: &[u8]) -> Vec<u8> {
+        let pending = session
+            .session_binding(&self.device_key, &self.list)
+            .expect("binding for a session-starting state");
+        let mut frame = pending.binding().as_bytes().to_vec();
+        frame.extend_from_slice(payload);
+        pending.seal(&frame).expect("seal")
+    }
+
+    /// This device, holding `prekeys` and `held` sessions, opens a
+    /// session-starting message from `initiator` and binds it. The plaintext
+    /// of the result starts with the 64 binding bytes.
+    pub(crate) fn open_first(
         &self,
         initiator: &Self,
         prekeys: &PrivatePrekeys,
+        held: &Vec<Session>,
+        ciphertext: &[u8],
         clock: Arc<dyn Clock>,
-    ) -> Session {
-        Session::accept_from_device(&self.account.identity, prekeys, &initiator.contact, clock)
-            .expect("accept")
+    ) -> Result<BoundFirstMessage, BindingError> {
+        let unbound = UnboundFirstMessage::open(
+            ReceiverDevice::new(&self.account.identity, public(&self.device_key), prekeys),
+            &ProvisionalSender::held(&initiator.contact),
+            held as &dyn HeldSessions,
+            ciphertext,
+            clock,
+        )?;
+        let binding = SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64])?;
+        unbound.bind(&initiator.contact, &binding)
     }
 }
 

@@ -27,6 +27,11 @@ use zeroize::Zeroizing;
 
 use crate::error::StoreError;
 
+mod transaction;
+
+pub(crate) use self::transaction::RecordWriter;
+pub use self::transaction::Transaction;
+
 /// `SQLCipher`'s process-wide memory wiping, applied before any key.
 const MEMORY_SECURITY: (&str, &str, &str) = ("cipher_memory_security", "ON", "1");
 
@@ -134,11 +139,7 @@ impl Database {
     ///
     /// [`StoreError::Sqlite`].
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-        let inserted = self.connection.execute(
-            "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
-            (name, value),
-        )?;
-        Ok(inserted == 1)
+        put_if_absent_on(&self.connection, name, value)
     }
 
     /// Replaces the value under `name` by `value` only if the stored value is
@@ -159,11 +160,7 @@ impl Database {
         expected: &[u8],
         value: &[u8],
     ) -> Result<bool, StoreError> {
-        let replaced = self.connection.execute(
-            "UPDATE records SET value = ?3 WHERE name = ?1 AND value = ?2",
-            (name, expected, value),
-        )?;
-        Ok(replaced == 1)
+        replace_if_on(&self.connection, name, expected, value)
     }
 
     /// The value under `name`, in a zeroizing buffer (records may be secrets).
@@ -217,6 +214,31 @@ impl Database {
     pub fn pragma(&self, pragma: &'static str) -> Result<String, StoreError> {
         read_pragma(&self.connection, pragma)
     }
+}
+
+/// The statement of [`Database::put_if_absent`], on any connection state (also
+/// inside a [`Transaction`]).
+fn put_if_absent_on(connection: &Connection, name: &str, value: &[u8]) -> Result<bool, StoreError> {
+    let inserted = connection.execute(
+        "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
+        (name, value),
+    )?;
+    Ok(inserted == 1)
+}
+
+/// The statement of [`Database::replace_if`], on any connection state (also
+/// inside a [`Transaction`]).
+fn replace_if_on(
+    connection: &Connection,
+    name: &str,
+    expected: &[u8],
+    value: &[u8],
+) -> Result<bool, StoreError> {
+    let replaced = connection.execute(
+        "UPDATE records SET value = ?3 WHERE name = ?1 AND value = ?2",
+        (name, expected, value),
+    )?;
+    Ok(replaced == 1)
 }
 
 /// Proof that `SQLCipher`'s process-wide memory security is on; the key step

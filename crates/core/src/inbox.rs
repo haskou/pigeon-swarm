@@ -15,10 +15,19 @@
 //! whose first message names the same one-time id also opens. The inbox does
 //! not enforce single use; the caller's remove-then-reseal step does.
 //!
-//! Two ways to open, side by side until the callers move (PS-438): [`Inbox::open`]
-//! names the sender by account and device id only; [`Inbox::peek_sender`] plus
-//! [`Inbox::open_from_device`] bind the session to the device key of a
-//! verified `DeviceList` (decision S2).
+//! Two ways to open, side by side until the removal slice of PS-438:
+//! [`Inbox::open`] names the sender by account and device id only (envelope v1,
+//! no binding); the device-bound path binds the session to the device key of
+//! the sender's `DeviceList` (decision S2) and is split by the kind of message
+//! (ADR 0011 section 2.6, V5):
+//!
+//! - [`Inbox::starts_session`] tells a `PreKeySignalMessage` from any other
+//!   message without decrypting. **Every** `PreKeySignalMessage`, also from a
+//!   contact the device already holds, goes through [`Inbox::begin_first_message`]
+//!   and `PendingFirstMessage::bind`, and its session is kept by
+//!   [`Inbox::commit_first_message`] once the caller stored what must be stored.
+//! - Any other message goes through [`Inbox::open_established`], on the session
+//!   a bound first message made.
 
 use std::{collections::HashMap, fmt, sync::Arc};
 
@@ -27,19 +36,24 @@ use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
+    error::CryptoError,
     identity_records::device_list::RemoteDevice,
     prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys_with_registration_id},
-    session::{Session, first_message_one_time_prekey_id},
+    session::{self, Session, first_message::HeldSessions, first_message_one_time_prekey_id},
 };
 use zeroize::Zeroizing;
 
 use crate::{account::Account, envelope::Envelope, error::CoreError, padding};
 
+mod first_message;
+
+pub use self::first_message::{BoundMessage, PendingFirstMessage};
+
 /// What a mailbox blob claims about its sender, before anything is decrypted.
 ///
 /// Both fields are claims: the caller looks the account up (the sender's
 /// verified `DeviceList`, `active_device`) and hands the resulting
-/// [`RemoteDevice`] to [`Inbox::open_from_device`], which refuses a blob that
+/// [`RemoteDevice`] to [`PendingFirstMessage::bind`], which refuses a blob that
 /// does not match it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClaimedSender {
@@ -85,6 +99,16 @@ impl fmt::Debug for OpenOutcome {
 /// holder of a reused device id never finds the session of the old one.
 type DeviceSessionKey = (AccountId, DeviceId, DeviceAuthPublicKey);
 
+/// The device-bound sessions of an inbox, as the first-message open reads them.
+struct DeviceSessions(HashMap<DeviceSessionKey, Session>);
+
+impl HeldSessions for DeviceSessions {
+    fn held_session(&self, device: &RemoteDevice) -> Result<Option<&Session>, CryptoError> {
+        let key = (*device.account_id(), device.device_id(), *device.key());
+        Ok(self.0.get(&key))
+    }
+}
+
 /// Sessions with the senders that wrote to this device, plus the prekeys still
 /// waiting for a first message.
 ///
@@ -93,7 +117,7 @@ pub struct Inbox {
     /// The held set. Never moved out by an open: see the module documentation.
     prekeys: PrivatePrekeys,
     sessions: HashMap<(AccountId, DeviceId), Session>,
-    device_sessions: HashMap<DeviceSessionKey, Session>,
+    device_sessions: DeviceSessions,
     clock: Arc<dyn Clock>,
 }
 
@@ -118,7 +142,7 @@ impl Inbox {
         let inbox = Self {
             prekeys,
             sessions: HashMap::new(),
-            device_sessions: HashMap::new(),
+            device_sessions: DeviceSessions(HashMap::new()),
             clock,
         };
         Ok((inbox, bundle))
@@ -126,13 +150,13 @@ impl Inbox {
 
     /// An inbox that accepts first messages with `prekeys`, the private halves
     /// of the bundle the device published in the directory (the profile keeps
-    /// them sealed). It is meant for [`Inbox::open_from_device`].
+    /// them sealed). It is meant for [`Inbox::begin_first_message`].
     #[must_use]
     pub fn with_prekeys(prekeys: PrivatePrekeys, clock: Arc<dyn Clock>) -> Self {
         Self {
             prekeys,
             sessions: HashMap::new(),
-            device_sessions: HashMap::new(),
+            device_sessions: DeviceSessions(HashMap::new()),
             clock,
         }
     }
@@ -156,8 +180,9 @@ impl Inbox {
 
     /// Reads who the blob claims to come from, without decrypting it.
     ///
-    /// The caller verifies the account's `DeviceList` and passes the active
-    /// device to [`Inbox::open_from_device`].
+    /// The caller looks the account up (its held `DeviceList`) and passes the
+    /// holder of the device id to [`Inbox::begin_first_message`] or
+    /// [`Inbox::open_established`].
     ///
     /// # Errors
     /// [`CoreError::Envelope`] when the blob is not a valid envelope.
@@ -169,21 +194,32 @@ impl Inbox {
         })
     }
 
-    /// Opens one mailbox blob from `sender`, a device taken from the sender's
-    /// verified `DeviceList` (decision S2). The session is bound to that
-    /// device's key; the first message completes the key agreement with the
-    /// private prekeys given to [`Inbox::with_prekeys`].
+    /// Whether the blob carries a session-starting message (a
+    /// `PreKeySignalMessage`), read without decrypting. The caller routes on it
+    /// (see the module documentation).
     ///
-    /// A first message that does not open leaves the held prekeys as they
-    /// were, whatever the cause (see [`Inbox::open`]). The outcome says which
-    /// one-time prekey a fresh accept spent (see [`OpenOutcome`]).
+    /// # Errors
+    /// [`CoreError::Envelope`] when the blob is not a valid envelope;
+    /// [`CoreError::Crypto`] when the ciphertext does not parse or is too large.
+    pub fn starts_session(blob: &[u8]) -> Result<bool, CoreError> {
+        let envelope = Envelope::decode(blob)?;
+        Ok(session::starts_session(&envelope.ciphertext)?)
+    }
+
+    /// Opens a message that is not a first message, on the session that a
+    /// bound first message made with `sender`, a device of the sender's
+    /// verified `DeviceList`. It cannot start a session: a `PreKeySignalMessage`
+    /// is refused here ([`CryptoError::BindingRequired`]) and goes through
+    /// [`Inbox::begin_first_message`].
     ///
     /// # Errors
     /// [`CoreError::SenderMismatch`] when the envelope names another account or
-    /// device id than `sender`; otherwise as [`Inbox::open`].
-    pub fn open_from_device(
+    /// device id than `sender`; [`CoreError::NoSession`] when this inbox holds
+    /// no session with `sender`; [`CoreError::Crypto`] for a message that does
+    /// not authenticate, a replay or a `PreKeySignalMessage`;
+    /// [`CoreError::Padding`] for a plaintext that is not padded.
+    pub fn open_established(
         &mut self,
-        account: &Account,
         blob: &[u8],
         sender: &RemoteDevice,
     ) -> Result<OpenOutcome, CoreError> {
@@ -194,26 +230,15 @@ impl Inbox {
             return Err(CoreError::SenderMismatch);
         }
         let key = (*sender.account_id(), sender.device_id(), *sender.key());
-        if let Some(session) = self.device_sessions.get_mut(&key) {
-            let padded = session.decrypt(&envelope.ciphertext)?;
-            return Ok(OpenOutcome {
-                plaintext: remove_padding(&padded)?,
-                spent_one_time_prekey: None,
-            });
-        }
-        let mut session = Session::accept_from_device(
-            &account.identity()?,
-            &self.prekeys,
-            sender,
-            Arc::clone(&self.clock),
-        )?;
+        let session = self
+            .device_sessions
+            .0
+            .get_mut(&key)
+            .ok_or(CoreError::NoSession)?;
         let padded = session.decrypt(&envelope.ciphertext)?;
-        let plaintext = remove_padding(&padded)?;
-        let spent_one_time_prekey = first_message_one_time_prekey_id(&envelope.ciphertext)?;
-        self.device_sessions.insert(key, session);
         Ok(OpenOutcome {
-            plaintext,
-            spent_one_time_prekey,
+            plaintext: remove_padding(&padded)?,
+            spent_one_time_prekey: None,
         })
     }
 
@@ -264,3 +289,6 @@ impl Inbox {
 fn remove_padding(padded: &[u8]) -> Result<Zeroizing<Vec<u8>>, CoreError> {
     Ok(Zeroizing::new(padding::unpad(padded)?.to_vec()))
 }
+
+#[cfg(test)]
+mod tests;

@@ -19,8 +19,9 @@
 //! Layout of a padded plaintext: one version byte, the payload length as a
 //! 4-byte big-endian integer, the payload, then zero bytes up to the padded
 //! size. The reader insists on the canonical form (a known size, a known
-//! version, a length that fits, zero padding), so one payload has exactly one
-//! padded encoding.
+//! version, a length that fits, zero padding, and the smallest padded size that
+//! holds the payload above the floor of the message kind), so one payload has
+//! exactly one padded encoding.
 
 use pigeon_crypto::session::MAX_PLAINTEXT_BYTES;
 
@@ -34,6 +35,13 @@ pub const BUCKET_BYTES: [usize; 4] = [4 * 1024, 16 * 1024, 64 * 1024, 256 * 1024
 /// session-starting message (about 2.4 KiB, mostly the Kyber1024 ciphertext);
 /// the last is the largest plaintext `pigeon-crypto` accepts.
 pub const PADDED_PLAINTEXT_BYTES: [usize; 4] = [1024, 13 * 1024, 61 * 1024, MAX_PLAINTEXT_BYTES];
+
+/// The smallest padded plaintext a session-starting message may use: the one of
+/// the 16 KiB bucket (ADR 0011 section 2.6, user decision of 2026-10-24 on
+/// PS-477 Q2: a frame goes in the smallest bucket that holds it, never below
+/// 16 KiB). A frame with real records is larger than the 1 KiB size by itself;
+/// the floor makes the rule hold by construction, not by that coincidence.
+pub const SESSION_START_PADDED_BYTES: usize = PADDED_PLAINTEXT_BYTES[1];
 
 /// Version of the padding layout; the first byte of every padded plaintext.
 const PADDING_VERSION: u8 = 1;
@@ -63,6 +71,14 @@ pub enum PaddingError {
     /// The bytes after the payload are not all zero.
     #[error("the padding bytes are not all zero")]
     NonZeroPadding,
+    /// The padded size is larger than the smallest one that holds the payload
+    /// (above the floor of the message kind), so the payload would have two
+    /// encodings.
+    #[error("the plaintext is not in the smallest padded size that holds its payload")]
+    NonMinimalSize,
+    /// A session-starting plaintext is smaller than the 16 KiB bucket allows.
+    #[error("a session-starting plaintext is below the 16 KiB bucket")]
+    BelowSessionStartBucket,
 }
 
 /// Pads `payload` to the smallest padded size that holds it. The result is a
@@ -71,12 +87,26 @@ pub enum PaddingError {
 /// # Errors
 /// [`PaddingError::PayloadTooLarge`] past [`MAX_PAYLOAD_BYTES`].
 pub fn pad(payload: &[u8]) -> Result<Vec<u8>, PaddingError> {
-    let needed = payload.len() + HEADER_BYTES;
-    let size = PADDED_PLAINTEXT_BYTES
-        .iter()
-        .copied()
-        .find(|size| *size >= needed)
+    pad_to_at_least(payload, 0)
+}
+
+/// Pads the frame of a session-starting message to the smallest padded size
+/// that holds it and is at least [`SESSION_START_PADDED_BYTES`]. The result is a
+/// plaintext secret: the caller wraps it in `Zeroizing`.
+///
+/// # Errors
+/// [`PaddingError::PayloadTooLarge`] past [`MAX_PAYLOAD_BYTES`].
+pub fn pad_session_start(frame: &[u8]) -> Result<Vec<u8>, PaddingError> {
+    pad_to_at_least(frame, SESSION_START_PADDED_BYTES)
+}
+
+/// The smallest padded size that holds `payload` and is at least `floor`.
+fn pad_to_at_least(payload: &[u8], floor: usize) -> Result<Vec<u8>, PaddingError> {
+    let needed = payload
+        .len()
+        .checked_add(HEADER_BYTES)
         .ok_or(PaddingError::PayloadTooLarge)?;
+    let size = smallest_size(needed, floor).ok_or(PaddingError::PayloadTooLarge)?;
     let length = u32::try_from(payload.len()).map_err(|_| PaddingError::PayloadTooLarge)?;
     let mut padded = Vec::with_capacity(size);
     padded.push(PADDING_VERSION);
@@ -92,6 +122,12 @@ pub fn pad(payload: &[u8]) -> Result<Vec<u8>, PaddingError> {
 /// A [`PaddingError`] unless the plaintext is in the canonical form described
 /// in the module documentation.
 pub fn unpad(padded: &[u8]) -> Result<&[u8], PaddingError> {
+    unpad_above(padded, 0)
+}
+
+/// [`unpad`] for a plaintext whose size must be the smallest padded size that
+/// holds the payload and is at least `floor` (what `pad_to_at_least` writes).
+fn unpad_above(padded: &[u8], floor: usize) -> Result<&[u8], PaddingError> {
     if !PADDED_PLAINTEXT_BYTES.contains(&padded.len()) {
         return Err(PaddingError::NotAPaddedSize);
     }
@@ -107,7 +143,34 @@ pub fn unpad(padded: &[u8]) -> Result<&[u8], PaddingError> {
     if padding.iter().any(|byte| *byte != 0) {
         return Err(PaddingError::NonZeroPadding);
     }
+    // One payload, one encoding: the writer picks the smallest size, so a
+    // larger one is a second encoding of the same payload.
+    if smallest_size(HEADER_BYTES + length, floor) != Some(padded.len()) {
+        return Err(PaddingError::NonMinimalSize);
+    }
     Ok(payload)
+}
+
+/// The smallest padded size of at least `needed` bytes and at least `floor`.
+fn smallest_size(needed: usize, floor: usize) -> Option<usize> {
+    PADDED_PLAINTEXT_BYTES
+        .iter()
+        .copied()
+        .find(|size| *size >= needed && *size >= floor)
+}
+
+/// As [`unpad`], for the plaintext of a session-starting message: it must be
+/// at least [`SESSION_START_PADDED_BYTES`] long, the rule [`pad_session_start`]
+/// writes by.
+///
+/// # Errors
+/// [`PaddingError::BelowSessionStartBucket`] for a smaller padded size, and the
+/// errors of [`unpad`], with the smallest size taken above that floor.
+pub fn unpad_session_start(padded: &[u8]) -> Result<&[u8], PaddingError> {
+    if PADDED_PLAINTEXT_BYTES.contains(&padded.len()) && padded.len() < SESSION_START_PADDED_BYTES {
+        return Err(PaddingError::BelowSessionStartBucket);
+    }
+    unpad_above(padded, SESSION_START_PADDED_BYTES)
 }
 
 #[cfg(test)]
@@ -168,6 +231,91 @@ mod tests {
         let mut padded = pad(b"x").unwrap();
         padded[1..5].copy_from_slice(&u32::MAX.to_be_bytes());
         assert_eq!(unpad(&padded), Err(PaddingError::LengthOutOfRange));
+    }
+
+    #[test]
+    fn a_session_start_never_pads_below_the_16_kib_bucket() {
+        let padded = pad_session_start(b"short").unwrap();
+        assert_eq!(padded.len(), SESSION_START_PADDED_BYTES);
+        assert_eq!(unpad_session_start(&padded).unwrap(), b"short");
+        // The control: the plain call picks the smallest size.
+        assert_eq!(pad(b"short").unwrap().len(), PADDED_PLAINTEXT_BYTES[0]);
+    }
+
+    #[test]
+    fn a_session_start_goes_in_the_smallest_bucket_that_holds_it_above_the_floor() {
+        for (index, size) in PADDED_PLAINTEXT_BYTES.iter().enumerate().skip(1) {
+            let fits = vec![7_u8; size - HEADER_BYTES];
+            assert_eq!(
+                pad_session_start(&fits).unwrap().len(),
+                *size,
+                "edge {index}"
+            );
+            if let Some(next) = PADDED_PLAINTEXT_BYTES.get(index + 1) {
+                let one_more = vec![7_u8; size - HEADER_BYTES + 1];
+                assert_eq!(pad_session_start(&one_more).unwrap().len(), *next);
+            }
+        }
+        let too_big = vec![0_u8; MAX_PAYLOAD_BYTES + 1];
+        assert_eq!(
+            pad_session_start(&too_big),
+            Err(PaddingError::PayloadTooLarge)
+        );
+    }
+
+    #[test]
+    fn a_session_start_plaintext_in_the_smallest_size_is_refused() {
+        let small = pad(b"short").unwrap();
+        assert_eq!(small.len(), PADDED_PLAINTEXT_BYTES[0]);
+        assert_eq!(
+            unpad_session_start(&small),
+            Err(PaddingError::BelowSessionStartBucket)
+        );
+        // Other malformed sizes keep their own error.
+        assert_eq!(unpad_session_start(&[]), Err(PaddingError::NotAPaddedSize));
+    }
+
+    /// `payload` padded to `size`, a valid layout in a larger bucket than the
+    /// writer would pick.
+    fn padded_to(payload: &[u8], size: usize) -> Vec<u8> {
+        let mut padded = vec![PADDING_VERSION];
+        padded.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_be_bytes());
+        padded.extend_from_slice(payload);
+        padded.resize(size, 0);
+        padded
+    }
+
+    #[test]
+    fn a_bucket_larger_than_the_payload_needs_is_refused() {
+        for larger in &PADDED_PLAINTEXT_BYTES[1..] {
+            let padded = padded_to(b"short", *larger);
+            assert_eq!(unpad(&padded), Err(PaddingError::NonMinimalSize));
+        }
+        // The control: the smallest size holds the same payload.
+        assert_eq!(
+            unpad(&padded_to(b"short", PADDED_PLAINTEXT_BYTES[0])).unwrap(),
+            b"short"
+        );
+    }
+
+    #[test]
+    fn a_payload_one_byte_past_a_size_is_accepted_in_the_next_size_only() {
+        let payload = vec![7_u8; PADDED_PLAINTEXT_BYTES[1] - HEADER_BYTES + 1];
+        assert_eq!(unpad(&pad(&payload).unwrap()).unwrap(), payload.as_slice());
+        let larger = padded_to(&payload, PADDED_PLAINTEXT_BYTES[3]);
+        assert_eq!(unpad(&larger), Err(PaddingError::NonMinimalSize));
+    }
+
+    #[test]
+    fn a_session_start_in_a_bucket_above_the_smallest_one_above_the_floor_is_refused() {
+        let larger = padded_to(b"short", PADDED_PLAINTEXT_BYTES[2]);
+        assert_eq!(
+            unpad_session_start(&larger),
+            Err(PaddingError::NonMinimalSize)
+        );
+        // The floor itself is the smallest size for a short frame.
+        let at_floor = padded_to(b"short", SESSION_START_PADDED_BYTES);
+        assert_eq!(unpad_session_start(&at_floor).unwrap(), b"short");
     }
 
     #[test]

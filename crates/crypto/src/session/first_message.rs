@@ -183,9 +183,15 @@ pub struct BoundFirstMessage {
     pub plaintext: Zeroizing<Vec<u8>>,
     /// The session for the bound device, with the sender's state current.
     pub session: Session,
-    /// The one-time prekey id the message used, to be removed from the held
-    /// set with `PrivatePrekeys::remove_one_time_prekey`; `None` when it used
-    /// none.
+    /// The one-time prekey id this open really spent, to be removed from the
+    /// held set with `PrivatePrekeys::remove_one_time_prekey`.
+    ///
+    /// Read from what libsignal did on the copy of the prekey store, never
+    /// from the id on the wire: the id of a `PreKeySignalMessage` is not
+    /// authenticated, and a message that continues a state the held record
+    /// already has (message 2 before the first reply) uses no prekey at all
+    /// whatever id its wrapper names. `None` in that case, and when the message
+    /// used no one-time prekey.
     pub spent_one_time_prekey_id: Option<u32>,
 }
 
@@ -196,7 +202,7 @@ impl<'a> UnboundFirstMessage<'a> {
     /// `held` is read for the record of the provisional holder (an empty record
     /// when it holds none, [`HeldSessions::held_session`] is `Ok(None)`), so a
     /// repeated session-starting message finds its own state. A lookup that
-    /// fails fails the open before anything is decrypted. Every
+    /// fails makes the open fail before anything is decrypted. Every
     /// `PreKeySignalMessage` goes through here, also one from a held contact: it
     /// may start a new state in a held record, and only a verified binding may
     /// put one there.
@@ -310,8 +316,17 @@ impl<'a> UnboundFirstMessage<'a> {
             self.message.base_key(),
         )?;
         let address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
-        let spent_one_time_prekey_id = self.message.pre_key_id().map(u32::from);
+        // Only a prekey the receiver holds can be spent by this open.
+        let named_prekey_id = self
+            .message
+            .pre_key_id()
+            .map(u32::from)
+            .filter(|id| self.receiver.prekeys.one_time_prekey_ids().contains(id));
         let (mut session, plaintext) = self.opened_for(remote, address.clone())?;
+        let spent_one_time_prekey_id = match named_prekey_id {
+            Some(id) if session.has_spent_one_time_prekey(id)? => Some(id),
+            _ => None,
+        };
         session.rebind_to(address)?;
         Ok(BoundFirstMessage {
             plaintext,

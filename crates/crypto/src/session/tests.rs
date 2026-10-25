@@ -52,6 +52,48 @@ fn verified_list(bob: &Account, version: u64, devices: &DeviceSet) -> VerifiedDe
     VerifiedDeviceList::verify(&bytes, signer.keys(), None).expect("verifies")
 }
 
+/// The first message of `session`, started by the device that holds
+/// `device_key` in `own_devices`: the CB1 binding then `payload`. A plain
+/// `Session::encrypt` refuses a session-starting state.
+fn seal_first(
+    session: &mut Session,
+    device_key: &DeviceAuthKey,
+    own_devices: &VerifiedDeviceList,
+    payload: &[u8],
+) -> Vec<u8> {
+    let pending = session
+        .session_binding(device_key, own_devices)
+        .expect("binding");
+    let mut frame = pending.binding().as_bytes().to_vec();
+    frame.extend_from_slice(payload);
+    pending.seal(&frame).expect("seal")
+}
+
+/// The receiver `owner`, whose device holds `device_key` and `prekeys`, opens
+/// and binds a first message from `initiator`.
+fn open_first(
+    owner: &Account,
+    device_key: &DeviceAuthKey,
+    prekeys: &PrivatePrekeys,
+    initiator: &RemoteDevice,
+    held: &Vec<Session>,
+    ciphertext: &[u8],
+) -> Result<first_message::BoundFirstMessage, binding::BindingError> {
+    let unbound = first_message::UnboundFirstMessage::open(
+        first_message::ReceiverDevice::new(
+            &owner.identity,
+            device_key.public_key().expect("public"),
+            prekeys,
+        ),
+        &first_message::ProvisionalSender::held(initiator),
+        held as &dyn first_message::HeldSessions,
+        ciphertext,
+        clock(),
+    )?;
+    let binding = binding::SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64])?;
+    unbound.bind(initiator, &binding)
+}
+
 /// A set with `keys` added under their ids.
 fn set_of(keys: &[(u8, &DeviceAuthKey)]) -> DeviceSet {
     let mut set = DeviceSet::new();
@@ -110,7 +152,6 @@ fn a_session_with_the_revoked_holder_of_an_id_is_never_used_for_the_new_holder()
         clock(),
     )
     .expect("initiate");
-    assert!(session.encrypt(b"to the old device").is_ok());
 
     let mut after = before.clone();
     after
@@ -265,9 +306,8 @@ fn a_device_bound_session_exchanges_messages_both_ways() {
     let bob_device = verified_list(&bob, 1, &set_of(&[(2, &bob_key)]))
         .active_device(device(2))
         .expect("active");
-    let alice_device = verified_list(&alice, 1, &set_of(&[(1, &alice_key)]))
-        .active_device(device(1))
-        .expect("active");
+    let alice_list = verified_list(&alice, 1, &set_of(&[(1, &alice_key)]));
+    let alice_device = alice_list.active_device(device(1)).expect("active");
 
     let (bundle, private) = verified_bundle(&bob, &bob_key, &bob_device);
     let mut alice_side = Session::initiate_to_device_with_registration_id(
@@ -280,10 +320,11 @@ fn a_device_bound_session_exchanges_messages_both_ways() {
         clock(),
     )
     .expect("initiate");
-    let mut bob_side = Session::accept_from_device(&bob.identity, &private, &alice_device, clock())
-        .expect("accept");
-    let first = alice_side.encrypt(b"hello").expect("encrypt");
-    assert_eq!(&**bob_side.decrypt(&first).expect("decrypt"), b"hello");
+    let first = seal_first(&mut alice_side, &alice_key, &alice_list, b"hello");
+    let bound = open_first(&bob, &bob_key, &private, &alice_device, &Vec::new(), &first)
+        .expect("opens and binds");
+    assert_eq!(&bound.plaintext[64..], b"hello");
+    let mut bob_side = bound.session;
     let reply = bob_side.encrypt(b"hi").expect("encrypt");
     assert_eq!(&**alice_side.decrypt(&reply).expect("decrypt"), b"hi");
 }
@@ -298,9 +339,8 @@ fn a_device_bound_accept_keeps_the_held_set_after_first_messages_that_do_not_ope
     let bob_device = verified_list(&bob, 1, &set_of(&[(2, &bob_key)]))
         .active_device(device(2))
         .expect("active");
-    let alice_device = verified_list(&alice, 1, &set_of(&[(1, &alice_key)]))
-        .active_device(device(1))
-        .expect("active");
+    let alice_list = verified_list(&alice, 1, &set_of(&[(1, &alice_key)]));
+    let alice_device = alice_list.active_device(device(1)).expect("active");
     let (bundle, private) = verified_bundle(&bob, &bob_key, &bob_device);
     let mut alice_side = Session::initiate_to_device_with_registration_id(
         &alice.identity,
@@ -312,11 +352,17 @@ fn a_device_bound_accept_keeps_the_held_set_after_first_messages_that_do_not_ope
         clock(),
     )
     .expect("initiate");
-    let first = alice_side.encrypt(b"hello").expect("encrypt");
+    let first = seal_first(&mut alice_side, &alice_key, &alice_list, b"hello");
     let ids_before = private.one_time_prekey_ids();
-    let accept = || {
-        Session::accept_from_device(&bob.identity, &private, &alice_device, clock())
-            .expect("accept")
+    let open = |ciphertext: &[u8]| {
+        open_first(
+            &bob,
+            &bob_key,
+            &private,
+            &alice_device,
+            &Vec::new(),
+            ciphertext,
+        )
     };
     let mut flipped = first.clone();
     flipped[first.len() / 2] ^= 0x01;
@@ -330,9 +376,9 @@ fn a_device_bound_accept_keeps_the_held_set_after_first_messages_that_do_not_ope
     ];
 
     for attempt in &attempts {
-        assert!(accept().decrypt(attempt).is_err());
+        assert!(open(attempt).is_err());
         assert_eq!(private.one_time_prekey_ids(), ids_before);
     }
 
-    assert_eq!(&**accept().decrypt(&first).expect("decrypt"), b"hello");
+    assert_eq!(&open(&first).expect("opens").plaintext[64..], b"hello");
 }

@@ -10,7 +10,7 @@ use libsignal_protocol::{
     KyberPreKeyStore, PreKeyStore, ProtocolAddress, SignedPreKeyStore, process_prekey_bundle,
 };
 
-use super::{Session, map_protocol_error, protocol_address};
+use super::{Addressing, Session, map_protocol_error, protocol_address};
 use crate::account::AccountId;
 use crate::clock::Clock;
 use crate::device::DeviceId;
@@ -114,6 +114,8 @@ impl Session {
             signed_pre_keys: InMemSignedPreKeyStore::new(),
             kyber_pre_keys: InMemKyberPreKeyStore::new(),
             initiation: None,
+            // Fail closed: only the account-only constructors opt out.
+            addressing: Addressing::DeviceBound,
         }
     }
 }

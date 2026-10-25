@@ -291,10 +291,7 @@ fn established() -> (Session, Session) {
     let alice = Peer::of(SEED_V1, 1);
     let bob = Peer::of(SEED_V2, 2);
     let published = bob.publish(true);
-    let mut at_alice = alice.initiate_to(&bob, &published).expect("initiate");
-    let mut at_bob = bob.accept_from(&alice, &published.private).expect("accept");
-    let first = at_alice.encrypt(b"hello").expect("first");
-    at_bob.decrypt(&first).expect("bob opens");
+    let (mut at_alice, mut at_bob, _) = alice.first_exchange(&bob, &published, b"hello");
     let reply = at_bob.encrypt(b"hello back").expect("reply");
     at_alice.decrypt(&reply).expect("alice opens");
     (at_alice, at_bob)

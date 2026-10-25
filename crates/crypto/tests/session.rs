@@ -12,11 +12,12 @@ mod support;
 use pigeon_crypto::error::{CryptoError, DirectoryError};
 use pigeon_crypto::prekeys::{PublicBundle, generate_prekeys_with_registration_id};
 use pigeon_crypto::registration_id::RegistrationId;
+use pigeon_crypto::session::binding::BindingError;
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
 };
 use pigeon_proto::directory::DeviceBundle;
-use support::{Peer, SEED_V1, SEED_V2, SEED_V3, clock};
+use support::{Peer, Published, SEED_V1, SEED_V2, SEED_V3, clock, payload_of};
 
 /// Framing tags of `framing.rs`: a ratchet message and a session-starting message.
 const TAG_RATCHET_MESSAGE: u8 = 2;
@@ -26,38 +27,74 @@ const TAG_SESSION_STARTING_MESSAGE: u8 = 3;
 /// signed device bundle already carried to Alice as bytes and verified for his
 /// device in his `DeviceList`.
 struct Pair {
+    alice_peer: Peer,
+    bob_peer: Peer,
+    published: Published,
     alice: Session,
-    bob: Session,
 }
 
 fn pair() -> Pair {
-    let alice = Peer::of(SEED_V1, 1);
-    let bob = Peer::of(SEED_V2, 2);
-    let published = bob.publish(true);
+    let alice_peer = Peer::of(SEED_V1, 1);
+    let bob_peer = Peer::of(SEED_V2, 2);
+    let published = bob_peer.publish(true);
+    let alice = alice_peer
+        .initiate_to(&bob_peer, &published)
+        .expect("initiate");
     Pair {
-        alice: alice.initiate_to(&bob, &published).expect("initiate"),
-        bob: bob.accept_from(&alice, &published.private).expect("accept"),
+        alice_peer,
+        bob_peer,
+        published,
+        alice,
+    }
+}
+
+impl Pair {
+    /// Alice seals `payload` as a session-starting message (with the CB1
+    /// binding, the only way to send one).
+    fn first(&mut self, payload: &[u8]) -> Vec<u8> {
+        self.alice_peer.seal_first(&mut self.alice, payload)
+    }
+
+    /// Bob opens and binds a session-starting message, holding `held`. Returns
+    /// his session and what he read.
+    fn open(&self, held: &Vec<Session>, ciphertext: &[u8]) -> (Session, Vec<u8>) {
+        let bound = self
+            .bob_peer
+            .open_first(&self.alice_peer, &self.published.private, held, ciphertext)
+            .expect("the first message binds");
+        let read = payload_of(&bound).to_vec();
+        (bound.session, read)
+    }
+
+    /// Alice sends `payload` first and Bob opens it with nothing held.
+    fn first_exchange(&mut self, payload: &[u8]) -> (Vec<u8>, Session, Vec<u8>) {
+        let ciphertext = self.first(payload);
+        let (bob, read) = self.open(&Vec::new(), &ciphertext);
+        (ciphertext, bob, read)
     }
 }
 
 #[test]
 fn alice_and_bob_establish_a_pqxdh_session_and_exchange_three_messages_each_way() {
-    let Pair { mut alice, mut bob } = pair();
+    let mut pair = pair();
     let to_bob = [&b"hello bob"[..], b"second from alice", b"third from alice"];
     let to_alice = [&b"hello alice"[..], b"second from bob", b"third from bob"];
+    let (first, mut bob, _) = pair.first_exchange(to_bob[0]);
+    assert_eq!(first[0], TAG_SESSION_STARTING_MESSAGE);
+    let mut alice = pair.alice;
 
     for round in 0..3 {
-        let ciphertext = alice.encrypt(to_bob[round]).expect("alice encrypts");
-        let expected_tag = if round == 0 {
-            TAG_SESSION_STARTING_MESSAGE
-        } else {
-            TAG_RATCHET_MESSAGE
-        };
-        assert_eq!(ciphertext[0], expected_tag, "alice's message {round}");
-        assert_eq!(
-            &*bob.decrypt(&ciphertext).expect("bob decrypts"),
-            to_bob[round]
-        );
+        if round > 0 {
+            let ciphertext = alice.encrypt(to_bob[round]).expect("alice encrypts");
+            assert_eq!(
+                ciphertext[0], TAG_RATCHET_MESSAGE,
+                "alice's message {round}"
+            );
+            assert_eq!(
+                &*bob.decrypt(&ciphertext).expect("bob decrypts"),
+                to_bob[round]
+            );
+        }
 
         let reply = bob.encrypt(to_alice[round]).expect("bob encrypts");
         assert_eq!(reply[0], TAG_RATCHET_MESSAGE, "bob's message {round}");
@@ -70,9 +107,9 @@ fn alice_and_bob_establish_a_pqxdh_session_and_exchange_three_messages_each_way(
 
 #[test]
 fn the_ciphertext_does_not_contain_the_plaintext() {
-    let Pair { mut alice, .. } = pair();
+    let mut pair = pair();
     let plaintext = b"a distinctive canary plaintext for the scan";
-    let ciphertext = alice.encrypt(plaintext).expect("encrypts");
+    let ciphertext = pair.first(plaintext);
     assert!(
         !ciphertext
             .windows(plaintext.len())
@@ -83,32 +120,35 @@ fn the_ciphertext_does_not_contain_the_plaintext() {
 
 #[test]
 fn several_messages_before_any_reply_all_decrypt_and_out_of_order_too() {
-    let Pair { mut alice, mut bob } = pair();
-    let first = alice.encrypt(b"one").expect("encrypts");
-    let second = alice.encrypt(b"two").expect("encrypts");
-    let third = alice.encrypt(b"three").expect("encrypts");
+    let mut pair = pair();
+    let first = pair.first(b"one");
+    let second = pair.first(b"two");
+    let third = pair.first(b"three");
 
-    // Every message sent before a reply starts a session; arrival order is free.
-    assert_eq!(&*bob.decrypt(&second).expect("second first"), b"two");
-    assert_eq!(&*bob.decrypt(&first).expect("then the first"), b"one");
-    assert_eq!(&*bob.decrypt(&third).expect("then the third"), b"three");
+    // Every message sent before a reply is session-starting, carries its own
+    // binding and goes through bind (V5); arrival order is free.
+    let mut held = Vec::new();
+    for (ciphertext, expected) in [(&second, &b"two"[..]), (&first, b"one"), (&third, b"three")] {
+        let (bob, read) = pair.open(&held, ciphertext);
+        assert_eq!(read, expected);
+        held = vec![bob];
+    }
 }
 
 #[test]
 fn an_empty_plaintext_round_trips() {
-    let Pair { mut alice, mut bob } = pair();
-    let ciphertext = alice.encrypt(&[]).expect("encrypts");
-    assert!(bob.decrypt(&ciphertext).expect("decrypts").is_empty());
+    let mut pair = pair();
+    let (_, _, read) = pair.first_exchange(&[]);
+    assert_eq!(read, Vec::<u8>::new());
 }
 
 #[test]
 fn a_replayed_ciphertext_is_refused() {
-    let Pair { mut alice, mut bob } = pair();
-    let first = alice.encrypt(b"once").expect("encrypts");
-    bob.decrypt(&first).expect("first delivery");
+    let mut pair = pair();
+    let (_, mut bob, _) = pair.first_exchange(b"once");
     let reply = bob.encrypt(b"ack").expect("encrypts");
-    alice.decrypt(&reply).expect("alice decrypts");
-    let second = alice.encrypt(b"twice").expect("encrypts");
+    pair.alice.decrypt(&reply).expect("alice decrypts");
+    let second = pair.alice.encrypt(b"twice").expect("encrypts");
     bob.decrypt(&second).expect("ratchet message");
 
     assert_eq!(
@@ -119,13 +159,12 @@ fn a_replayed_ciphertext_is_refused() {
 
 #[test]
 fn a_tampered_ciphertext_is_refused_and_the_session_keeps_working() {
-    let Pair { mut alice, mut bob } = pair();
-    let opening = alice.encrypt(b"opening").expect("encrypts");
-    bob.decrypt(&opening).expect("opening");
+    let mut pair = pair();
+    let (_, mut bob, _) = pair.first_exchange(b"opening");
     let reply = bob.encrypt(b"reply").expect("encrypts");
-    alice.decrypt(&reply).expect("alice decrypts");
+    pair.alice.decrypt(&reply).expect("alice decrypts");
 
-    let message = alice.encrypt(b"authentic").expect("encrypts");
+    let message = pair.alice.encrypt(b"authentic").expect("encrypts");
     let mut tampered = message.clone();
     let last = tampered.len() - 1;
     tampered[last] ^= 0x01; // inside the MAC
@@ -138,7 +177,8 @@ fn a_tampered_ciphertext_is_refused_and_the_session_keeps_working() {
 
 #[test]
 fn garbage_empty_and_unknown_tag_inputs_are_malformed() {
-    let Pair { mut bob, .. } = pair();
+    let mut pair = pair();
+    let (_, mut bob, _) = pair.first_exchange(b"opening");
     for (name, input) in [
         ("empty", Vec::new()),
         ("unknown tag", vec![9, 1, 2, 3]),
@@ -161,9 +201,10 @@ fn garbage_empty_and_unknown_tag_inputs_are_malformed() {
 
 #[test]
 fn oversized_plaintext_and_ciphertext_are_refused_before_any_work() {
-    let Pair { mut alice, mut bob } = pair();
+    let mut pair = pair();
+    let (_, mut bob, _) = pair.first_exchange(b"opening");
     assert_eq!(
-        alice.encrypt(&vec![0; MAX_PLAINTEXT_BYTES + 1]).err(),
+        bob.encrypt(&vec![0; MAX_PLAINTEXT_BYTES + 1]).err(),
         Some(CryptoError::MessageTooLarge)
     );
     assert_eq!(
@@ -190,9 +231,11 @@ fn the_derivation_of_the_plaintext_limit_is_the_largest_blob_minus_the_overhead(
 
 #[test]
 fn the_largest_plaintext_fits_the_largest_blob_after_a_session_starting_message() {
-    let Pair { mut alice, mut bob } = pair();
-    let plaintext = vec![0x5a; MAX_PLAINTEXT_BYTES];
-    let ciphertext = alice.encrypt(&plaintext).expect("encrypts at the limit");
+    let mut pair = pair();
+    // The test frame is the 64 binding bytes then the payload, so the payload
+    // that makes the plaintext the largest one is 64 bytes shorter.
+    let plaintext = vec![0x5a; MAX_PLAINTEXT_BYTES - 64];
+    let ciphertext = pair.first(&plaintext);
 
     assert_eq!(ciphertext[0], TAG_SESSION_STARTING_MESSAGE);
     assert!(
@@ -200,28 +243,28 @@ fn the_largest_plaintext_fits_the_largest_blob_after_a_session_starting_message(
         "a session-starting message of {} bytes must fit the {MAX_CIPHERTEXT_BYTES}-byte blob",
         ciphertext.len()
     );
-    let overhead = ciphertext.len() - plaintext.len();
+    let overhead = ciphertext.len() - MAX_PLAINTEXT_BYTES;
     assert!(
         overhead + PADDING_HEADER_ROOM_BYTES <= CIPHERTEXT_OVERHEAD_BYTES,
         "first-message overhead {overhead} leaves too little of the reserve for the padding header"
     );
-    assert_eq!(
-        &*bob.decrypt(&ciphertext).expect("decrypts"),
-        &plaintext[..]
-    );
+    let (_, read) = pair.open(&Vec::new(), &ciphertext);
+    assert_eq!(read, plaintext);
 }
 
 #[test]
 fn the_largest_plaintext_fits_the_largest_blob_after_a_normal_ratchet_message() {
-    let Pair { mut alice, mut bob } = pair();
+    let mut pair = pair();
     // Complete the handshake in both directions so that Alice sends ratchet messages.
-    let opening = alice.encrypt(b"opening").expect("encrypts");
-    bob.decrypt(&opening).expect("bob decrypts");
+    let (_, mut bob, _) = pair.first_exchange(b"opening");
     let reply = bob.encrypt(b"reply").expect("encrypts");
-    alice.decrypt(&reply).expect("alice decrypts");
+    pair.alice.decrypt(&reply).expect("alice decrypts");
 
     let plaintext = vec![0xa5; MAX_PLAINTEXT_BYTES];
-    let ciphertext = alice.encrypt(&plaintext).expect("encrypts at the limit");
+    let ciphertext = pair
+        .alice
+        .encrypt(&plaintext)
+        .expect("encrypts at the limit");
 
     assert_eq!(ciphertext[0], TAG_RATCHET_MESSAGE);
     assert!(
@@ -384,13 +427,13 @@ fn a_session_starting_message_from_another_identity_than_expected_is_refused() {
 
     // Mallory starts a session with Bob's bundle...
     let mut mallory_session = mallory.initiate_to(&bob, &published).expect("initiate");
-    let forged = mallory_session.encrypt(b"I am alice").expect("encrypts");
-    // ...but Bob's envelope says the sender is Alice.
-    let mut bob_session = bob.accept_from(&alice, &published.private).expect("accept");
+    let forged = mallory.seal_first(&mut mallory_session, b"I am alice");
 
+    // ...but Bob's envelope says the sender is Alice.
     assert_eq!(
-        bob_session.decrypt(&forged).err(),
-        Some(CryptoError::UntrustedIdentity)
+        bob.open_first(&alice, &published.private, &Vec::new(), &forged)
+            .err(),
+        Some(BindingError::Crypto(CryptoError::UntrustedIdentity))
     );
 }
 
@@ -400,14 +443,16 @@ fn a_one_time_prekey_starts_only_one_session() {
     let bob = Peer::of(SEED_V2, 2);
     let published = bob.publish(true);
     let mut alice_session = alice.initiate_to(&bob, &published).expect("ok");
-    let mut bob_session = bob.accept_from(&alice, &published.private).expect("accept");
 
-    let first = alice_session.encrypt(b"first").expect("encrypts");
-    bob_session.decrypt(&first).expect("first delivery");
-    // The same session-starting bytes again: the one-time prekey is gone and the
-    // message is a replay.
+    let first = alice.seal_first(&mut alice_session, b"first");
+    let bound = bob
+        .open_first(&alice, &published.private, &Vec::new(), &first)
+        .expect("first delivery");
+    // The same session-starting bytes again, opened on the record the first
+    // delivery made: the message is a replay.
     assert_eq!(
-        bob_session.decrypt(&first).err(),
-        Some(CryptoError::DuplicateMessage)
+        bob.open_first(&alice, &published.private, &vec![bound.session], &first)
+            .err(),
+        Some(BindingError::Crypto(CryptoError::DuplicateMessage))
     );
 }

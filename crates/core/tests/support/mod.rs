@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Devices and the honest receiver shared by the integration tests of the
+//! device-bound path (PS-305, PS-163, PS-482). Real libsignal sessions, real
+//! signed records, real signatures; no doubles. Each test file uses a different
+//! subset, hence the `dead_code` allowance.
+#![allow(dead_code, reason = "each integration test uses a different subset")]
+// Integration tests are separate crates, so the `allow-*-in-tests` keys of
+// `clippy.toml` do not reach their helper functions (PS-111).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use pigeon_core::{
+    account::Account,
+    envelope::Envelope,
+    error::CoreError,
+    inbox::{Inbox, OpenOutcome},
+    outbound::{OutboundConversation, SendingDevice},
+    registration::{FIRST_VERSION, first_records, network_ids, one_time_prekey_batch},
+};
+use pigeon_crypto::{
+    clock::Clock,
+    device_auth::DeviceAuthKey,
+    device_bundle::VerifiedDeviceBundle,
+    error::RecordError,
+    identity_records::{
+        device_list::{RemoteDevice, VerifiedDeviceList},
+        identity_doc::VerifiedIdentityDoc,
+    },
+    prekeys::PrivatePrekeys,
+    registration_id::RegistrationId,
+    session::first_message_one_time_prekey_id,
+};
+use pigeon_proto::directory::OneTimePrekey;
+
+pub const ALICE_SEED: &[u8; 64] =
+    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+pub const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
+pub const MALLORY_SEED: &[u8; 64] =
+    b"mallorymallorymallorymallorymallorymallorymallorymallorymallory0";
+pub const NODE_PEER_ID: &[u8] = b"a node peer id";
+
+pub struct TestClock;
+
+impl Clock for TestClock {
+    fn now(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_hours(500_000)
+    }
+}
+
+pub fn clock() -> Arc<dyn Clock> {
+    Arc::new(TestClock)
+}
+
+/// The one-time prekey id a blob claims on the wire, read before any open.
+/// The id is not authenticated (PS-433 R1): tests use it to name the prekey a
+/// first message was built for, never as proof of what an open spent.
+pub fn claimed_prekey_id(blob: &[u8]) -> Option<u32> {
+    first_message_one_time_prekey_id(&Envelope::decode(blob).unwrap().ciphertext).unwrap()
+}
+
+/// One device with its published records as a verifier reads them, and the
+/// keys and bytes it needs to send a first message.
+pub struct Peer {
+    pub account: Account,
+    pub device_key: DeviceAuthKey,
+    /// The signed `IdentityDoc` bytes the device published.
+    pub identity_doc: Vec<u8>,
+    /// The signed `DeviceList` bytes the device published.
+    pub device_list: Vec<u8>,
+    /// The account's own held `DeviceList`, as a sender is checked against it.
+    pub own_list: VerifiedDeviceList,
+    pub remote: RemoteDevice,
+    pub bundle: VerifiedDeviceBundle,
+    pub one_time_prekey: Option<OneTimePrekey>,
+    /// The ids of every one-time prekey of the signed batch the device holds.
+    pub one_time_prekey_ids: Vec<u32>,
+    /// The private halves of the published prekeys; [`Peer::inbox`] moves them
+    /// into the inbox.
+    private_prekeys: Option<PrivatePrekeys>,
+}
+
+/// Publishes the first records of `seed` under a fresh device key and verifies
+/// them. With `with_one_time_prekey` the node also hands out one one-time
+/// prekey of a signed batch.
+pub fn peer(seed: &[u8; 64], with_one_time_prekey: bool) -> Peer {
+    peer_holding(seed, usize::from(with_one_time_prekey))
+}
+
+/// Like [`peer`], with a signed batch of `batch_size` one-time prekeys held;
+/// the node hands out the first one.
+pub fn peer_holding(seed: &[u8; 64], batch_size: usize) -> Peer {
+    let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
+    let device_key = DeviceAuthKey::generate().unwrap();
+    let networks = network_ids(&[b"public".to_vec()]).unwrap();
+    let mut records = first_records(&account, &device_key, networks, &TestClock).unwrap();
+    let batch = (batch_size > 0).then(|| {
+        one_time_prekey_batch(
+            &account,
+            &device_key,
+            &mut records.private_prekeys,
+            NODE_PEER_ID,
+            FIRST_VERSION,
+            batch_size,
+            &|_| false,
+        )
+        .unwrap()
+    });
+    let one_time_prekey = batch.as_ref().map(|batch| batch.one_time_prekeys[0]);
+    let one_time_prekey_ids = batch.map_or_else(Vec::new, |batch| {
+        batch
+            .one_time_prekeys
+            .iter()
+            .map(|prekey| prekey.id)
+            .collect()
+    });
+    let doc = VerifiedIdentityDoc::verify(
+        &records.identity_doc,
+        &account.account_id().unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    let own_list = VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).unwrap();
+    let remote = own_list.active_device(account.device_id()).unwrap();
+    let bundle = VerifiedDeviceBundle::verify(&records.device_bundle, doc.keys(), &remote).unwrap();
+    Peer {
+        account,
+        device_key,
+        identity_doc: records.identity_doc,
+        device_list: records.device_list,
+        own_list,
+        remote,
+        bundle,
+        one_time_prekey,
+        one_time_prekey_ids,
+        private_prekeys: Some(records.private_prekeys),
+    }
+}
+
+/// `sender` starts a device-bound conversation with `recipient`.
+pub fn start(sender: &Account, recipient: &Peer) -> OutboundConversation {
+    OutboundConversation::start_to_device(
+        sender,
+        &recipient.remote,
+        &recipient.bundle,
+        recipient.one_time_prekey.as_ref(),
+        clock(),
+    )
+    .unwrap()
+}
+
+impl Peer {
+    /// The inbox of this device over its private prekeys. Once: the prekeys
+    /// move into it.
+    pub fn inbox(&mut self) -> Inbox {
+        let prekeys = self
+            .private_prekeys
+            .take()
+            .expect("the prekeys were not moved yet");
+        Inbox::with_prekeys(prekeys, clock())
+    }
+
+    /// This device as a sender: its key, its own list and the exact records it
+    /// published.
+    pub fn sending(&self) -> SendingDevice<'_> {
+        SendingDevice::new(
+            &self.device_key,
+            &self.own_list,
+            &self.identity_doc,
+            &self.device_list,
+        )
+        .unwrap()
+    }
+
+    /// Seals `payload` on `conversation` with the binding and the records.
+    pub fn seal(&self, conversation: &mut OutboundConversation, payload: &[u8]) -> Vec<u8> {
+        conversation
+            .seal_from_device(payload, &self.sending())
+            .unwrap()
+    }
+
+    /// A device-bound conversation of this device with `recipient`, and its
+    /// first message carrying `payload`.
+    pub fn first_message_to(&self, recipient: &Peer, payload: &[u8]) -> Vec<u8> {
+        let mut conversation = start(&self.account, recipient);
+        self.seal(&mut conversation, payload)
+    }
+}
+
+/// Why the honest receiver refused a blob.
+#[derive(Debug)]
+pub enum Refused {
+    /// Core refused it: it does not open, its frame is invalid, or it does not
+    /// bind.
+    Core(CoreError),
+    /// A record the sender attached does not verify.
+    Record(RecordError),
+    /// The attached list names no active holder of the claimed device id.
+    NoActiveHolder,
+}
+
+impl From<CoreError> for Refused {
+    fn from(error: CoreError) -> Self {
+        Self::Core(error)
+    }
+}
+
+impl From<RecordError> for Refused {
+    fn from(error: RecordError) -> Self {
+        Self::Record(error)
+    }
+}
+
+/// What the SDK does with a session-starting blob, without a profile: open it,
+/// verify the records it carries with no node lookup (`provisional` is the
+/// holder the device list held before this message names, if any), take
+/// `active_device`, bind, and keep the session. It does not remove the spent
+/// one-time prekey: the caller of a real inbox does, in its commit.
+pub fn open_first(
+    receiver: &Peer,
+    inbox: &mut Inbox,
+    blob: &[u8],
+    provisional: Option<&RemoteDevice>,
+) -> Result<OpenOutcome, Refused> {
+    let identity = receiver.account.identity().map_err(CoreError::from)?;
+    let device_key = receiver.device_key.public_key().map_err(CoreError::from)?;
+    let pending = inbox.begin_first_message(&identity, device_key, blob, provisional)?;
+    let claimed = *pending.claimed_sender();
+    let doc = VerifiedIdentityDoc::verify(pending.identity_doc(), &claimed.account_id, None, None)?;
+    let list = VerifiedDeviceList::verify(pending.device_list(), doc.keys(), None)?;
+    let remote = list
+        .active_device(claimed.device_id)
+        .ok_or(Refused::NoActiveHolder)?;
+    let bound = pending.bind(&remote)?;
+    Ok(inbox.commit_first_message(bound))
+}
+
+/// A device that is not the one `peer` holds, under the same seed and id: the
+/// id was reused.
+pub fn reused_id(seed: &[u8; 64]) -> Peer {
+    peer(seed, false)
+}
+
+/// As [`open_first`], for a receiver whose joined device list already names the
+/// holder of the claimed id: `holder` is both the provisional holder and the
+/// device the message is bound to. The attached records are not read, which is
+/// what happens when the held list is newer than the attached one and decides
+/// who holds the id (ADR 0011 section 2.6, step 4).
+pub fn open_first_as_holder(
+    receiver: &Peer,
+    inbox: &mut Inbox,
+    blob: &[u8],
+    holder: &RemoteDevice,
+) -> Result<OpenOutcome, CoreError> {
+    let identity = receiver.account.identity()?;
+    let device_key = receiver.device_key.public_key()?;
+    let pending = inbox.begin_first_message(&identity, device_key, blob, Some(holder))?;
+    let bound = pending.bind(holder)?;
+    Ok(inbox.commit_first_message(bound))
+}

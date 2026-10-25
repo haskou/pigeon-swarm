@@ -70,7 +70,7 @@ use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 
 use self::revoked::RevokedKeys;
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
-use crate::database::Database;
+use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::StoreError;
 
 /// The prefix of a record name; the account id in hex follows.
@@ -265,12 +265,38 @@ pub fn replace(
     expected: Option<&ContactRecord>,
     new: &ContactRecord,
 ) -> Result<(), StoreError> {
+    replace_with(database, account_id, expected, new)
+}
+
+/// As [`replace`], inside a [`Transaction`]: the write is stored with the other
+/// writes of the transaction or not at all. A lost compare-and-swap is the same
+/// [`StoreError::ContactChanged`], which the caller returns from its closure to
+/// roll the transaction back.
+///
+/// # Errors
+///
+/// As [`replace`].
+pub fn replace_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+    expected: Option<&ContactRecord>,
+    new: &ContactRecord,
+) -> Result<(), StoreError> {
+    replace_with(transaction, account_id, expected, new)
+}
+
+fn replace_with(
+    writer: &impl RecordWriter,
+    account_id: &AccountId,
+    expected: Option<&ContactRecord>,
+    new: &ContactRecord,
+) -> Result<(), StoreError> {
     let name = record_name(account_id);
     let written = match expected {
-        None => database.put_if_absent(&name, &new.encode())?,
+        None => writer.put_if_absent(&name, &new.encode())?,
         Some(expected) => {
             expected.is_followed_by(new)?;
-            database.replace_if(&name, &expected.encode(), &new.encode())?
+            writer.replace_if(&name, &expected.encode(), &new.encode())?
         }
     };
     if written {

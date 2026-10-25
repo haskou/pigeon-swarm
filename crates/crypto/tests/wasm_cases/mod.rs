@@ -44,20 +44,9 @@ fn alice_and_bob_exchange_messages_over_a_pqxdh_session() {
     let bob_peer = Peer::of(SEED_V2, 2);
     let published = bob_peer.publish(true);
 
-    let mut alice = alice_peer
-        .initiate_to(&bob_peer, &published)
-        .expect("initiate");
-    let mut bob = bob_peer
-        .accept_from(&alice_peer, &published.private)
-        .expect("accept");
-
-    let to_bob = alice
-        .encrypt(b"hello bob, from wasm")
-        .expect("alice encrypts");
-    assert_eq!(
-        &*bob.decrypt(&to_bob).expect("bob decrypts"),
-        b"hello bob, from wasm"
-    );
+    let (mut alice, mut bob, read) =
+        alice_peer.first_exchange(&bob_peer, &published, b"hello bob, from wasm");
+    assert_eq!(read, b"hello bob, from wasm");
     let to_alice = bob
         .encrypt(b"hello alice, from wasm")
         .expect("bob encrypts");

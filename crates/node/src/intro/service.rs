@@ -26,7 +26,11 @@ use std::{
 };
 
 use libp2p::PeerId;
-use pigeon_crypto::{clock::Clock, device_auth::DeviceAuthPublicKey};
+use pigeon_crypto::{
+    clock::Clock,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    error::CryptoError,
+};
 use pigeon_proto::mailbox_v1::{IntroQueueKey, IntroTicket, limits::ACCOUNT_ID_BYTES};
 
 use super::{
@@ -92,6 +96,17 @@ pub enum ReadOutcome {
     Denied,
 }
 
+/// The intro service could not be built.
+#[derive(Debug, thiserror::Error)]
+pub enum IntroSetupError {
+    /// The stored blobs could not be read or the linking rows deleted.
+    #[error(transparent)]
+    Store(#[from] IntroStoreError),
+    /// The stand-in read key could not be made (no randomness). Carries no key.
+    #[error("cannot generate the stand-in intro read key: {0}")]
+    StandInKey(#[from] CryptoError),
+}
+
 struct State {
     store: IntroStore,
     ledger: Ledger,
@@ -108,6 +123,12 @@ pub struct IntroService {
     devices: Arc<dyn IntroDevices>,
     queue_keys: Arc<dyn IntroQueueKeys>,
     verifier: Arc<dyn IntroReadVerifier>,
+    /// Verified against when a `ReadIntro` names a queue this node has no
+    /// owner key for (no linking binding and no custodian key), so that case
+    /// costs the same signature check as a bound queue with a bad proof (ADR
+    /// 0021 sections 2.4 and 2.7, no disclosure of custodianship). Its private
+    /// half was dropped at creation, so nothing can ever sign for it.
+    stand_in_key: DeviceAuthPublicKey,
     state: Mutex<State>,
 }
 
@@ -140,12 +161,14 @@ impl IntroService {
     /// security-lead review, finding 1).
     ///
     /// # Errors
-    /// [`IntroStoreError`] when the stored blobs cannot be read or deleted.
+    /// [`IntroSetupError`] when the stored blobs cannot be read or deleted, or
+    /// the stand-in read key cannot be made.
     pub fn new(
         limits: IntroLimits,
         store: IntroStore,
         ports: IntroPorts,
-    ) -> Result<Self, IntroStoreError> {
+    ) -> Result<Self, IntroSetupError> {
+        let stand_in_key = DeviceAuthKey::generate()?.public_key()?;
         store.delete_all_linking()?;
         let mut ledger = Ledger::new(limits);
         for blob in store.usage()? {
@@ -158,6 +181,7 @@ impl IntroService {
             devices: ports.devices,
             queue_keys: ports.queue_keys,
             verifier: ports.verifier,
+            stand_in_key,
             state: Mutex::new(State {
                 store,
                 ledger,

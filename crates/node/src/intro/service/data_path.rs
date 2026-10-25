@@ -119,17 +119,21 @@ impl IntroService {
         }
         let now = self.now();
         let mut state = lock(&self.state);
-        let Some(key) = self.queue_owner(&state, &queue, &request.account_id, request.device_id)
-        else {
-            return Ok(ReadOutcome::Denied);
-        };
-        if !self.verifier.verifies(
-            &key,
+        let owner = self.queue_owner(&state, &queue, &request.account_id, request.device_id);
+        // A queue with no owner key is verified against the stand-in key, so it
+        // costs the signature check of a bad proof and its `DENIED` cannot be
+        // told from one (ADR 0021 sections 2.4 and 2.7).
+        let proof_is_valid = self.verifier.verifies(
+            owner.as_ref().unwrap_or(&self.stand_in_key),
             &request.account_id,
             request.device_id,
             &request.challenge_nonce,
             &request.auth_proof,
-        ) {
+        );
+        // `black_box` makes the verify result observable on every path, so a
+        // release build cannot sink the stand-in verify when the key is absent.
+        let proof_is_valid = std::hint::black_box(proof_is_valid);
+        if owner.is_none() || !proof_is_valid {
             return Ok(ReadOutcome::Denied);
         }
         self.expire_locked(&mut state, now)?;

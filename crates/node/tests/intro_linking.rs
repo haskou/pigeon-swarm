@@ -15,7 +15,10 @@
 
 mod common;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use common::{
     intro_node::{
@@ -35,7 +38,7 @@ use pigeon_node::{
     intro::{
         IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore, ReadOutcome,
         adapters::{CryptoIntroQueueKeys, CryptoIntroReadVerifier},
-        ports::{IntroDevices, IntroPortError, IntroReadVerifier as _},
+        ports::{IntroDevices, IntroPortError, IntroReadVerifier},
     },
 };
 use pigeon_platform::clock::ManualClock;
@@ -44,6 +47,7 @@ use pigeon_proto::{
     mailbox_v1::{
         ChallengePurpose, ChallengeRequest, ErrorCode, IntroQueueKey, IntroTicket, ReadIntro,
         Request, Response,
+        limits::{ACCOUNT_ID_BYTES, SIGNATURE_BYTES},
     },
 };
 
@@ -507,6 +511,239 @@ fn a_failing_custodian_lookup_denies_a_read_whose_proof_is_valid() {
         service.read(&request, &reader).unwrap(),
         ReadOutcome::Denied
     );
+}
+
+// Constant work (SL-PS582 F2, PS-584): a queue with no owner key costs the same
+// signature check as a bound queue with a bad proof.
+
+/// No device has this node as custodian: only a linking binding names a key.
+struct NoCustodians;
+
+impl IntroDevices for NoCustodians {
+    fn custodian_key(
+        &self,
+        _account_id: &[u8; ACCOUNT_ID_BYTES],
+        _device_id: u8,
+    ) -> Result<Option<DeviceAuthPublicKey>, IntroPortError> {
+        Ok(None)
+    }
+}
+
+/// The real verifier, which also records the key of every call it makes.
+struct CountingVerifier {
+    real: CryptoIntroReadVerifier,
+    keys_asked: Mutex<Vec<DeviceAuthPublicKey>>,
+}
+
+impl CountingVerifier {
+    fn asked(&self) -> Vec<DeviceAuthPublicKey> {
+        self.keys_asked.lock().unwrap().clone()
+    }
+}
+
+impl IntroReadVerifier for CountingVerifier {
+    fn verifies(
+        &self,
+        key: &DeviceAuthPublicKey,
+        account_id: &[u8; ACCOUNT_ID_BYTES],
+        device_id: u8,
+        nonce: &ChallengeNonce,
+        proof: &[u8; SIGNATURE_BYTES],
+    ) -> bool {
+        self.keys_asked.lock().unwrap().push(*key);
+        self.real.verifies(key, account_id, device_id, nonce, proof)
+    }
+}
+
+/// A verifier that accepts every proof: a stand-in verify must never admit.
+struct AcceptsEverything;
+
+impl IntroReadVerifier for AcceptsEverything {
+    fn verifies(
+        &self,
+        _key: &DeviceAuthPublicKey,
+        _account_id: &[u8; ACCOUNT_ID_BYTES],
+        _device_id: u8,
+        _nonce: &ChallengeNonce,
+        _proof: &[u8; SIGNATURE_BYTES],
+    ) -> bool {
+        true
+    }
+}
+
+/// A service with no custodian, over `verifier`, and its challenge book.
+fn service_without_custodians(
+    verifier: Arc<dyn IntroReadVerifier>,
+) -> (IntroService, Arc<ChallengeBook>) {
+    let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
+    let book = Arc::new(
+        ChallengeBook::new(
+            ChallengeLimits {
+                ttl: Duration::from_secs(30),
+                max_outstanding: 100,
+                max_per_peer: 100,
+            },
+            clock.clone(),
+        )
+        .unwrap(),
+    );
+    let service = IntroService::new(
+        IntroLimits::new(IntroSettings {
+            budget_bytes: 16 * 1024 * 1024,
+            linking_reserve_bytes: 1024 * 1024,
+            max_blobs_per_queue: 100,
+            expiry_days: 30,
+            requester_per_hour: 60,
+            requester_burst: 20,
+            target_per_hour: 1_000,
+            prefix_per_hour: 1_000,
+            prefix_burst: 100,
+        })
+        .unwrap(),
+        IntroStore::open_in_memory().unwrap(),
+        IntroPorts {
+            challenges: book.clone(),
+            devices: Arc::new(NoCustodians),
+            queue_keys: Arc::new(CryptoIntroQueueKeys),
+            verifier,
+            clock,
+        },
+    )
+    .unwrap();
+    (service, book)
+}
+
+/// A `ReadIntro` of (`account`, `DEVICE_ID`) by `reader` on a fresh challenge,
+/// signed by `signer` for `peer`, the node the proof names.
+fn read_request_signed(
+    book: &ChallengeBook,
+    reader: &PeerId,
+    peer: &PeerId,
+    account: &Account,
+    signer: &Device,
+) -> ReadIntro {
+    let queue = intro_queue_key(&account.id(), DEVICE_ID);
+    let nonce = book
+        .issue(ChallengePurpose::IntroRead, queue.as_bytes(), reader)
+        .unwrap();
+    ReadIntro {
+        account_id: account.id(),
+        device_id: DEVICE_ID,
+        auth_proof: account.intro_read_proof(signer, DEVICE_ID, peer, &nonce),
+        challenge_nonce: nonce,
+    }
+}
+
+fn counting_service() -> (
+    IntroService,
+    Arc<ChallengeBook>,
+    Arc<CountingVerifier>,
+    PeerId,
+) {
+    let peer = PeerId::random();
+    let verifier = Arc::new(CountingVerifier {
+        real: CryptoIntroReadVerifier::new(&peer),
+        keys_asked: Mutex::new(Vec::new()),
+    });
+    let (service, book) = service_without_custodians(verifier.clone());
+    (service, book, verifier, peer)
+}
+
+#[test]
+fn an_unbound_queue_pays_the_same_verify_as_a_bound_queue_with_a_bad_proof() {
+    let (service, book, verifier, peer) = counting_service();
+    let (bound, unbound) = (Temporary::new(Account::alice()), Account::bob());
+    service.open_linking_queue(&bound.account.id(), DEVICE_ID, bound.device.public_key());
+    let reader = PeerId::random();
+    let impostor = Device::new(DEVICE_ID);
+
+    // Bound queue, proof of a key that is not the bound one.
+    let bad = read_request_signed(&book, &reader, &peer, &bound.account, &impostor);
+    assert_eq!(service.read(&bad, &reader).unwrap(), ReadOutcome::Denied);
+    let after_bound = verifier.asked();
+    assert_eq!(after_bound, [bound.device.public_key()]);
+
+    // Unbound queue, proof of any key: one verify as well, against a key that
+    // is not the bound one, and the same answer.
+    let unknown = read_request_signed(&book, &reader, &peer, &unbound, &impostor);
+    assert_eq!(
+        service.read(&unknown, &reader).unwrap(),
+        ReadOutcome::Denied
+    );
+    let after_unbound = verifier.asked();
+    assert_eq!(after_unbound.len(), after_bound.len() + 1);
+    let stand_in = after_unbound[1];
+    assert_ne!(stand_in, bound.device.public_key());
+    assert_ne!(stand_in, impostor.public_key());
+}
+
+#[test]
+fn the_stand_in_key_is_one_key_for_every_unbound_queue() {
+    // One fixed key per service: a per-request key would be a different
+    // (cheaper or dearer) path than the bound one, and would leak nothing less.
+    let (service, book, verifier, peer) = counting_service();
+    let reader = PeerId::random();
+    for account in [Account::alice(), Account::bob()] {
+        let signer = Device::new(DEVICE_ID);
+        let request = read_request_signed(&book, &reader, &peer, &account, &signer);
+        assert_eq!(
+            service.read(&request, &reader).unwrap(),
+            ReadOutcome::Denied
+        );
+    }
+    let asked = verifier.asked();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0], asked[1]);
+}
+
+#[test]
+fn an_unbound_queue_is_denied_even_when_the_verifier_accepts_every_proof() {
+    // Fail closed: the stand-in verify is paid and its result never admits.
+    let (service, book) = service_without_custodians(Arc::new(AcceptsEverything));
+    let reader = PeerId::random();
+    let request = read_request_signed(
+        &book,
+        &reader,
+        &PeerId::random(),
+        &Account::alice(),
+        &Device::new(DEVICE_ID),
+    );
+    assert_eq!(
+        service.read(&request, &reader).unwrap(),
+        ReadOutcome::Denied
+    );
+}
+
+#[test]
+fn a_challenge_not_redeemed_is_refused_before_any_verify_on_either_queue() {
+    let (service, book, verifier, peer) = counting_service();
+    let bound = Temporary::new(Account::alice());
+    service.open_linking_queue(&bound.account.id(), DEVICE_ID, bound.device.public_key());
+    let reader = PeerId::random();
+    for account in [&bound.account, &Account::bob()] {
+        let request = read_request_signed(&book, &reader, &peer, account, &bound.device);
+        let stranger = PeerId::random();
+        // Another peer cannot redeem the challenge; the owner's still can.
+        assert_eq!(
+            service.read(&request, &stranger).unwrap(),
+            ReadOutcome::Denied
+        );
+    }
+    assert_eq!(verifier.asked(), []);
+}
+
+#[test]
+fn an_honest_proof_on_a_bound_queue_is_still_served_and_paid_once() {
+    let (service, book, verifier, peer) = counting_service();
+    let bound = Temporary::new(Account::alice());
+    service.open_linking_queue(&bound.account.id(), DEVICE_ID, bound.device.public_key());
+    let reader = PeerId::random();
+    let request = read_request_signed(&book, &reader, &peer, &bound.account, &bound.device);
+    assert_eq!(
+        service.read(&request, &reader).unwrap(),
+        ReadOutcome::Blobs(Vec::new())
+    );
+    assert_eq!(verifier.asked(), [bound.device.public_key()]);
 }
 
 // The wire: an account that is not exactly 32 bytes never reaches the check.

@@ -216,9 +216,9 @@ fn a_read_with_a_proof_the_port_refuses_is_denied() {
 }
 
 #[test]
-fn a_read_for_a_revoked_or_unknown_device_is_denied_without_asking_the_port() {
+fn a_read_for_a_revoked_or_unknown_device_is_denied_after_one_stand_in_verify() {
     let harness = harness();
-    harness.custodian(1, 1);
+    let key = harness.custodian(1, 1);
     assert_eq!(
         harness.write(&requester(1), 1, 1, BUCKET),
         PutOutcome::Stored
@@ -230,7 +230,11 @@ fn a_read_for_a_revoked_or_unknown_device_is_denied_without_asking_the_port() {
         harness.service.read(&request, &reader).unwrap(),
         ReadOutcome::Denied
     );
-    assert_eq!(harness.verifier.asked(), vec![]);
+    // One verify, against a key that is not the revoked one (PS-584): the work
+    // of a bad proof, whatever the node holds.
+    let asked = harness.verifier.asked();
+    assert_eq!(asked.len(), 1);
+    assert_ne!(asked[0], key);
 }
 
 #[test]

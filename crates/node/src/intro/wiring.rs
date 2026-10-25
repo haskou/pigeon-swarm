@@ -9,7 +9,8 @@ use libp2p::PeerId;
 use pigeon_crypto::clock::Clock;
 
 use super::{
-    IntroLimits, IntroPorts, IntroPurgeAlreadyBound, IntroService, IntroStore, IntroStoreError,
+    IntroLimits, IntroPorts, IntroPurgeAlreadyBound, IntroService, IntroSetupError, IntroStore,
+    IntroStoreError,
     adapters::{CryptoIntroQueueKeys, CryptoIntroReadVerifier, StoredIntroDevices},
 };
 use crate::{challenge::ChallengeBook, directory::DirectoryStores};
@@ -25,6 +26,9 @@ pub enum IntroWiringError {
     /// The intro database could not be opened or read.
     #[error("cannot open the intro queues: {0}")]
     Store(#[from] IntroStoreError),
+    /// The service could not be built (its stand-in read key).
+    #[error("cannot start the intro queues: {0}")]
+    Setup(#[from] IntroSetupError),
     /// The purge hook of the device lists already had an intro half.
     #[error("cannot bind the intro purge: {0}")]
     Purge(#[from] IntroPurgeAlreadyBound),

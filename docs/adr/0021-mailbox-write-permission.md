@@ -304,11 +304,23 @@ Measured (PS-554, real crypto, median of 201 interleaved runs): `Register` takes
 64 byte blob about 205 to 245 us, and an unknown mailbox takes the same as the registered reference in both. The big
 blob proves the hash is done, the tiny blob that the signature check is done. These are timing tests: each asserts a
 lower bound of 50% of the reference median, so they catch skipped work (a skipped step leaves about 1% to 60% of the
-reference) and not small differences; they cannot see a difference of 30% or an extra pass of work. **Residual:** the
-registry lookup and, in the `sqlite` registry, the decode of the stored record are not equalised and not measured; a
-known id may take a little longer than an unknown one there. The lookup is a read by primary key and judged cheap next to
-the signature check, but that is a claim, not a number: measuring it is a criterion of the follow-up PS-559 (if it is
-more than 10% of the signature cost, it is equalised).
+reference) and not small differences; they cannot see a difference of 30% or an extra pass of work. **Registry lookup (PS-559).** The
+`sqlite` registry reads the registration by primary key and, on a hit, decodes the stored record: two canonical public
+keys, the signature length and the check that the id is the hash of the mailbox key. Measured before the change (real
+crypto, median of 401 interleaved runs, 300 other registrations in the table): in a debug build one signature check takes
+about 184 us, a hit 379 us and a miss 6 us; in a release build one signature check takes 37 us, a hit 80 us and a miss
+5 us. The hit-to-miss difference was about 204% of a signature check in both builds (the decode of two curve points
+costs more than the signature check itself), far over the 10% threshold, so a prober could tell a registered mailbox
+from an unknown one by the time of a `Put` or a `Get`. It is equalised: a lookup that finds nothing decodes a stand-in
+record (made at open from fresh keys whose private halves are dropped at once, `store/sqlite/stand_in.rs`) and drops the
+result. Measured after: debug 199 us (signature), 411 us (hit), 408 us (miss), difference 3 us (1.5%); release 27 us,
+59.1 us, 58.9 us, difference 0.25 us (0.9%). The test `crates/node/tests/registry_lookup_work.rs` asserts a difference of at
+most 10% of one signature check; planted bug: a miss that skips the stand-in decode fails it in both builds. **Caveats:**
+a median over a few hundred runs on a shared machine resolves a few microseconds, so 10% of a release signature check
+(about 3 us) is close to the noise floor and the test could fail on a very busy machine (rerun it); the memory registry
+has no decode and is not measured; the equalised work is the decode, not the page cache: a hit reads a row that a miss does
+not, which is a few hundred nanoseconds on a warm index and not equalised. The index lookup of a miss that is on a cold
+page can take longer than that; a prober cannot choose which pages are cold.
 
 **Replica treatment.** A `Put` or a `Register` gets replica treatment (no lower timestamp bound, no confirm floor, no
 admission switch, not forwarded again) only on a connection whose authenticated node `PeerId` is:
@@ -401,6 +413,9 @@ zeroed in `intro.db`. The rollback journal is not zeroed: SQLite unlinks it afte
 old ciphertext in freed filesystem blocks until those blocks are reused. The blobs are sender-sealed ciphertext in
 plain SQLite, the same posture as the mailbox store, and at-rest protection is the host's disk encryption (the node
 adds no layer of its own; the guide, `docs/guide/node.md`, says the same).
+The mailbox database `mailboxes.db` has the same four settings (PS-559: `secure_delete`, rollback journal, `synchronous = FULL`,
+`temp_store = MEMORY`), applied and read back at open by one shared function, so a deleted mailbox blob is not left in a free page
+or a write-ahead log either.
 
 When the budget, the reserve, the queue or the source prefix's share is full, `PutIntro` is refused with an explicit
 error and nothing is deleted early (spec §4.5). A flood of intro writes can therefore fill only the intro budget, and
@@ -913,4 +928,5 @@ hand-back.
 | 2026-10-24 | PS-507 (finding F2 of the independent review PS-490) | 2.5: a grant, a grant-only message included, goes only on a session that is bound and send-ready (provenance `0x02`, ADR 0011 §2.6 R2/R3), not on any bound session: a stale revoked device that a new responder bound from a stale attached list would otherwise get the write key before the `DeviceList` fetch. Test in the sending card (PS-484) |
 | 2026-10-25 | PS-497 | 2.14: the cost of a refused `Put` is measured and recorded with the formula (`t_dec`, `t_sha`, `t_xv`, worst case 1.65 CPU-seconds per second at the default limits). No rule of section 2.5 changes |
 | 2026-10-25 | PS-554 | 2.3, 2.5: the timing residual of 2.5 (unknown id cheaper than a known one) is removed, not accepted: a `Put` of an unknown mailbox is verified against a stand-in write key, and a `Register` refused for the version floor, a tombstone or the held version with other bytes still gets the signature check. Answers do not change (`DENIED`). Test `crates/node/tests/constant_work.rs` |
+| 2026-10-25 | PS-559 | 2.5: the `sqlite` registry lookup of a hit (index read plus decode of the stored record) was measured against a miss: over 200% of a signature check, so it is equalised with a stand-in decode on a miss; numbers and caveats in the equal-work paragraph. `mailboxes.db` takes the storage policy of `intro.db` (`secure_delete`, rollback journal, `synchronous = FULL`, `temp_store = MEMORY`, read back at open), shared in `crates/node/src/storage_policy.rs`. Answers do not change |
 | 2026-10-25 | PS-497 (security-lead review) | 2.5: clarified (no rule changes) that replica treatment needs an authenticated `--peer` connection and the `replica` flag, that the confirm floor applies to clients only and the confirmed set to both (2.8). 2.12: schema 2 to 3 drops blobs without a proof and keeps registrations and tombstones. 2.14: the rate check follows the decode (an over-rate request still costs `t_dec`), the 1.65 CPU-seconds figure needs about 10.7 Gbit/s of ingress, the 4 KiB case is about 0.48 CPU-seconds per second, `--peer` peers are exempt from the rate |

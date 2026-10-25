@@ -48,6 +48,7 @@ pub mod service;
 pub mod status;
 pub mod status_file;
 pub mod status_publisher;
+pub mod storage_policy;
 pub mod store;
 
 #[cfg(test)]

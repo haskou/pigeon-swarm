@@ -19,10 +19,11 @@
 //! | `synchronous` | `FULL` | the journal mode above is only durable with it |
 //! | `temp_store` | `MEMORY` | temporary tables and indices never reach a temporary file |
 //!
-//! The store is one connection behind the service's lock, so the WAL gave no
-//! concurrency and only cost the guarantee. Every value, the four above, is read back
-//! on open: a policy that did not take hold fails the open. The file is not `SQLCipher`; it
-//! holds ciphertext sealed by the senders.
+//! The policy is the one of [`crate::storage_policy`], shared with the mailbox
+//! database (PS-559). The store is one connection behind the service's lock, so
+//! the WAL gave no concurrency and only cost the guarantee. Every value, the
+//! four above, is read back on open: a policy that did not take hold fails the
+//! open. The file is not `SQLCipher`; it holds ciphertext sealed by the senders.
 
 use std::{path::Path, time::Duration};
 
@@ -30,13 +31,7 @@ use pigeon_proto::mailbox_v1::IntroQueueKey;
 use rusqlite::{Connection, params};
 
 use super::ledger::QueueKind;
-
-/// What `PRAGMA secure_delete` reports for `ON`.
-const SECURE_DELETE_ON: i64 = 1;
-/// What `PRAGMA synchronous` reports for `FULL`.
-const SYNCHRONOUS_FULL: i64 = 2;
-/// What `PRAGMA temp_store` reports for `MEMORY`.
-const TEMP_STORE_MEMORY: i64 = 2;
+use crate::storage_policy::{self, StoragePolicyError};
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS intro_blobs (
@@ -49,39 +44,6 @@ const SCHEMA: &str = "
     CREATE INDEX IF NOT EXISTS intro_blobs_by_queue ON intro_blobs (queue_key, id);
     CREATE INDEX IF NOT EXISTS intro_blobs_by_time ON intro_blobs (stored_at);
 ";
-
-/// Sets the pragmas of the module documentation on `connection`.
-pub(super) fn apply_policy(connection: &Connection) -> Result<(), IntroStoreError> {
-    // `journal_mode` returns a row, so it cannot go through `execute_batch`.
-    connection.query_row("PRAGMA journal_mode = DELETE", [], |_| Ok(()))?;
-    connection.execute_batch(
-        "PRAGMA secure_delete = ON; PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY;",
-    )?;
-    Ok(())
-}
-
-/// Reads every pragma of the module documentation back. A policy that did not
-/// take hold is an error: the open fails instead of leaving first messages in
-/// free pages, a journal or a temporary file.
-pub(super) fn verify_policy(connection: &Connection) -> Result<(), IntroStoreError> {
-    let journal_mode: String = connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
-    let read_back = |pragma: &str| -> Result<i64, IntroStoreError> {
-        Ok(connection.query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))?)
-    };
-    // An in-memory database has no journal file and reports `memory`.
-    let journal_is_safe = matches!(journal_mode.as_str(), "delete" | "memory");
-    let policy_holds = journal_is_safe
-        && read_back("secure_delete")? == SECURE_DELETE_ON
-        && read_back("synchronous")? == SYNCHRONOUS_FULL
-        && read_back("temp_store")? == TEMP_STORE_MEMORY;
-    if policy_holds {
-        Ok(())
-    } else {
-        Err(IntroStoreError(
-            "the storage policy of the intro store did not take hold".to_owned(),
-        ))
-    }
-}
 
 /// The identifier of a stored intro blob, unique for the life of the database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -138,6 +100,12 @@ impl std::fmt::Debug for StoredIntroBlob {
 #[error("intro store failure: {0}")]
 pub struct IntroStoreError(String);
 
+impl From<StoragePolicyError> for IntroStoreError {
+    fn from(error: StoragePolicyError) -> Self {
+        Self(error.to_string())
+    }
+}
+
 impl From<rusqlite::Error> for IntroStoreError {
     fn from(error: rusqlite::Error) -> Self {
         Self(error.to_string())
@@ -170,8 +138,8 @@ impl IntroStore {
     /// took hold and creates the table.
     fn init(connection: Connection) -> Result<Self, IntroStoreError> {
         connection.busy_timeout(Duration::from_secs(5))?;
-        apply_policy(&connection)?;
-        verify_policy(&connection)?;
+        storage_policy::apply_policy(&connection)?;
+        storage_policy::verify_policy(&connection)?;
         connection.execute_batch(SCHEMA)?;
         Ok(Self { connection })
     }

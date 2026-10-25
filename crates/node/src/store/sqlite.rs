@@ -11,18 +11,24 @@
 mod blobs;
 mod registry;
 mod registry_schema;
+mod stand_in;
 
 use std::{path::Path, sync::Mutex};
 
 use rusqlite::Connection;
 
 use super::{StoreError, StoreLimits};
+use crate::storage_policy;
+use stand_in::StandInRecord;
 
 /// `SQLite` store (file in the node's data directory).
 #[derive(Debug)]
 pub struct SqliteMailboxStore {
     limits: StoreLimits,
     inner: Mutex<SqliteInner>,
+    /// Decoded by a registry lookup that finds nothing (equal work, see
+    /// [`stand_in`]).
+    stand_in: StandInRecord,
 }
 
 /// State behind the lock: the connection and the blob byte total that the
@@ -36,11 +42,17 @@ struct SqliteInner {
 impl SqliteMailboxStore {
     /// Opens (and creates, if needed) the database at `path`.
     ///
-    /// Safe to open from a second process for inspection: the database is in
-    /// WAL mode and writes are serialized by `SQLite`.
+    /// Applies the storage policy of [`crate::storage_policy`] (`secure_delete`
+    /// on, rollback journal and no WAL, `synchronous = FULL`, temporary files
+    /// in memory) and reads it back: a database written by an earlier node in
+    /// WAL mode is switched to the rollback journal. A second handle (another
+    /// process) can open the file for inspection; writes are serialized by
+    /// `SQLite`'s lock.
     ///
     /// # Errors
-    /// [`StoreError`] when the file cannot be opened or initialized.
+    /// [`StoreError`] when the file cannot be opened or initialized, or when
+    /// the storage policy did not take hold (for example a second process
+    /// keeps the file in WAL mode).
     pub fn open(path: &Path, limits: StoreLimits) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
         Self::init(conn, limits)
@@ -51,9 +63,10 @@ impl SqliteMailboxStore {
         // Before the first write (journal mode, tables): a database this node
         // does not know is refused as it is, not changed first.
         registry_schema::refuse_unknown_schema(&conn)?;
-        // `journal_mode` returns a row, so it cannot go through `execute_batch`.
-        conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
-        conn.execute_batch("PRAGMA synchronous = NORMAL;")?;
+        // Applied and read back before the first write: the step below drops
+        // tables, and a dropped blob must not stay in a free page (PS-559).
+        storage_policy::apply_policy(&conn)?;
+        storage_policy::verify_policy(&conn)?;
         // Before the blob tables are created: the step from schema 0 or 2 drops
         // a `blobs` table that has no write proofs, and the new layout (with
         // its unique index on the digest) is created in its place. It also runs
@@ -64,9 +77,13 @@ impl SqliteMailboxStore {
         Ok(Self {
             limits,
             inner: Mutex::new(SqliteInner { conn, total_bytes }),
+            stand_in: StandInRecord::new()?,
         })
     }
 }
+
+#[cfg(test)]
+mod policy_tests;
 
 #[cfg(test)]
 mod tests {

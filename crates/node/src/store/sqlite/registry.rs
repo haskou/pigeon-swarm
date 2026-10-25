@@ -17,7 +17,10 @@ use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_proto::mailbox::MailboxId;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 
-use super::{SqliteInner, SqliteMailboxStore};
+use super::{
+    SqliteInner, SqliteMailboxStore,
+    stand_in::{StandInRecord, StoredColumns},
+};
 use crate::{
     registration::AdmissionPolicy,
     registry::{Decision, MailboxRegistry, RegisterOutcome, StoredFloor, decide, outcome_of},
@@ -34,7 +37,7 @@ impl MailboxRegistry for SqliteMailboxStore {
         let SqliteInner { conn, .. } = &mut *guard;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mailbox_id = record.mailbox_id();
-        let floor = load_floor(&tx, &mailbox_id)?;
+        let floor = load_floor(&tx, &mailbox_id, &self.stand_in)?;
         let decision = decide(record, &floor, || count_registrations(&tx), admission)?;
         if matches!(decision, Decision::Insert | Decision::Replace) {
             store_record(&tx, &mailbox_id, record)?;
@@ -49,14 +52,14 @@ impl MailboxRegistry for SqliteMailboxStore {
         &self,
         mailbox_id: &MailboxId,
     ) -> Result<Option<MailboxRegistration>, StoreError> {
-        read_registration(&lock(&self.inner).conn, mailbox_id)
+        read_registration(&lock(&self.inner).conn, mailbox_id, &self.stand_in)
     }
 
     fn remove(&self, mailbox_id: &MailboxId) -> Result<bool, StoreError> {
         let mut guard = lock(&self.inner);
         let SqliteInner { conn, .. } = &mut *guard;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let Some(held) = read_registration(&tx, mailbox_id)? else {
+        let Some(held) = read_registration(&tx, mailbox_id, &self.stand_in)? else {
             return Ok(false);
         };
         tx.execute(
@@ -69,7 +72,7 @@ impl MailboxRegistry for SqliteMailboxStore {
     }
 
     fn floor(&self, mailbox_id: &MailboxId) -> Result<StoredFloor, StoreError> {
-        load_floor(&lock(&self.inner).conn, mailbox_id)
+        load_floor(&lock(&self.inner).conn, mailbox_id, &self.stand_in)
     }
 
     fn mailbox_count(&self) -> Result<u64, StoreError> {
@@ -128,8 +131,12 @@ fn write_tombstone(
 }
 
 /// What the tables hold for `mailbox_id`: the record, else the tombstone.
-fn load_floor(conn: &Connection, mailbox_id: &MailboxId) -> Result<StoredFloor, StoreError> {
-    if let Some(held) = read_registration(conn, mailbox_id)? {
+fn load_floor(
+    conn: &Connection,
+    mailbox_id: &MailboxId,
+    stand_in: &StandInRecord,
+) -> Result<StoredFloor, StoreError> {
+    if let Some(held) = read_registration(conn, mailbox_id, stand_in)? {
         return Ok(StoredFloor::Held(held));
     }
     let stored: Option<Vec<u8>> = conn
@@ -153,30 +160,48 @@ fn version_from(bytes: &[u8]) -> Result<u64, StoreError> {
     Ok(u64::from_be_bytes(bytes))
 }
 
-/// The stored record, re-parsed on the way out: both keys canonical, the
-/// signature 64 bytes, and the id the hash of the mailbox key.
+/// The stored record, re-parsed on the way out (see [`decode`]). A lookup that
+/// finds nothing decodes the stand-in record and drops it, so a hit and a miss
+/// cost the same (ADR 0021 section 2.5, [`StandInRecord`]).
 fn read_registration(
     conn: &Connection,
     mailbox_id: &MailboxId,
+    stand_in: &StandInRecord,
 ) -> Result<Option<MailboxRegistration>, StoreError> {
-    type Columns = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
-    let stored: Option<Columns> = conn
+    let stored: Option<StoredColumns> = conn
         .query_row(
             "SELECT mailbox_public_key, version, write_public_key, signature
              FROM mailbox_registrations WHERE mailbox_id = ?1",
             [mailbox_id.as_bytes().as_slice()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok(StoredColumns {
+                    mailbox_key: row.get(0)?,
+                    version: row.get(1)?,
+                    write_key: row.get(2)?,
+                    signature: row.get(3)?,
+                })
+            },
         )
         .optional()?;
+    if let Some(columns) = stored {
+        return decode(&columns, mailbox_id).map(Some);
+    }
+    stand_in.decode_and_drop();
+    Ok(None)
+}
+
+/// Both keys canonical, the signature 64 bytes, and the id the hash of the
+/// mailbox key; anything else is a corrupt database, never "no registration".
+pub(super) fn decode(
+    columns: &StoredColumns,
+    mailbox_id: &MailboxId,
+) -> Result<MailboxRegistration, StoreError> {
     let corrupt = |what: &str| StoreError(format!("corrupt database: {what}"));
-    let Some((mailbox_key, version, write_key, signature)) = stored else {
-        return Ok(None);
-    };
     let record = MailboxRegistration::from_parts(
-        &mailbox_key,
-        version_from(&version)?,
-        &write_key,
-        &signature,
+        &columns.mailbox_key,
+        version_from(&columns.version)?,
+        &columns.write_key,
+        &columns.signature,
     )
     .map_err(|_| corrupt("a stored registration is not in canonical form"))?;
     if record.mailbox_id() != *mailbox_id {
@@ -184,7 +209,7 @@ fn read_registration(
             "a stored registration is filed under another mailbox id",
         ));
     }
-    Ok(Some(record))
+    Ok(record)
 }
 
 #[cfg(test)]

@@ -27,6 +27,8 @@ use std::{
 use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
 use pigeon_proto::mailbox::MailboxId;
 
+use crate::storage_policy::StoragePolicyError;
+
 pub use memory::MemoryMailboxStore;
 pub use sqlite::SqliteMailboxStore;
 
@@ -122,6 +124,12 @@ impl fmt::Debug for ProvenBlob<'_> {
 #[derive(Debug, thiserror::Error)]
 #[error("mailbox store failure: {0}")]
 pub struct StoreError(String);
+
+impl From<StoragePolicyError> for StoreError {
+    fn from(err: StoragePolicyError) -> Self {
+        Self(err.to_string())
+    }
+}
 
 impl From<rusqlite::Error> for StoreError {
     fn from(err: rusqlite::Error) -> Self {

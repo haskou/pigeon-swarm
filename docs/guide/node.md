@@ -179,6 +179,21 @@ it, so a blob without one cannot be checked and is not kept. This happens
 once: the next start finds schema 3 and logs nothing. A database with any other
 schema number is refused at start and left as it is.
 
+**How `mailboxes.db` is stored.** The file holds blobs that other people sealed
+for the mailbox owners. It is written with the same four settings as `intro.db`,
+and the node reads each one back at start: `secure_delete` on (deleted pages are
+overwritten with zeros), a rollback journal and no write-ahead log,
+`synchronous = FULL`, and temporary tables in memory, never in a temporary file.
+If any setting does not take hold, the node refuses to start; it never runs with
+a weaker setting. A database that an earlier version left in write-ahead-log mode
+is switched to the rollback journal at the first start, which needs that no other
+process has the file open (one that does makes the start fail after five seconds,
+and you stop that process and start again). The rollback journal is not zeroed:
+SQLite unlinks it after a commit, so its pre-images can keep old ciphertext in
+freed filesystem blocks until those blocks are reused. Protection of data at rest
+is the host's disk encryption. Another process can still open the file to look at
+it while the node runs; writes are serialized by SQLite's file lock.
+
 `Register`, `Get` and `Put` on `/pigeon/mailbox/0` are always denied, and a
 denied `Put` is neither stored nor forwarded. A `Put` there carries no write
 proof, and `/1` reads the same mailboxes: accepting it would let anyone who
@@ -219,7 +234,8 @@ The node keeps the timestamp and the signature (72 bytes) with each blob, so a
 replica can verify the write later. A `Put` for an unknown mailbox costs the
 same hash and signature check as a bad proof for a registered one (the node
 verifies against a key nobody holds), so the time of the answer does not tell
-a prober whether the node holds a mailbox. A `Register` refused for the version
+a prober whether the node holds a mailbox; the lookup of the registration costs
+the same when it finds a record (and decodes it) as when it finds nothing. A `Register` refused for the version
 floor, a removed registration or the held version with other bytes gets the same
 signature check as an accepted one.
 

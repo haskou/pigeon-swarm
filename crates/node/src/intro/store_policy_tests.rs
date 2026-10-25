@@ -10,10 +10,8 @@ use std::{fs, path::Path};
 use pigeon_proto::mailbox_v1::IntroQueueKey;
 use rusqlite::Connection;
 
-use super::{
-    IntroStore, QueueKind,
-    store::{apply_policy, verify_policy},
-};
+use super::{IntroStore, QueueKind};
+use crate::storage_policy::{apply_policy, verify_policy};
 
 /// A recognizable blob larger than a page, so it spans overflow pages.
 fn marked_blob() -> Vec<u8> {

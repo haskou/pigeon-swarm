@@ -1,10 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0022 — Account seal: a permanent, absorbing retirement of an account, with no successor
 
-- Status: **Proposed** (2026-10-24, card PS-526). Reviewer: technical-director. **Whether it ships in v1 is the user's
-  decision** (section 6 gives a recommendation, not a decision). Nothing here is implemented.
-- Date: 2026-10-24
-- Author: SL-PS526 (security-lead) · Reviewer: technical-director (card PS-526)
+- Status: **Proposed** (2026-10-24, card PS-526; reworked 2026-10-25 by card PS-550 after the independent review PS-528,
+  section 12). Reviewer: technical-director; then the independent re-review on PS-528 before Accepted. The user decided
+  questions Q1 to Q7 on 2026-10-24 (section 10): the seal ships in v1, whole. Nothing here is implemented. Items that
+  depend on the user's pending decision on ADR 0023 Q3 carry the labels "pending Q3(a)", "pending Q3(b)" and "pending
+  Q3(c)", defined once in section 10.1, which also lists every place that carries one.
+- Date: 2026-10-24 (rework 2026-10-25)
+- Author: SL-PS526 (security-lead), rework SL-PS550 · Reviewer: technical-director (cards PS-526, PS-550)
 - Spec: `docs/architecture/v1-design.md` §1 (row "Seed exposure: a guidance screen, not a migration"), §3.1 (identity
   records, "a revocation always wins"), §3.2 (devices, the password-or-presence gate of linking and revoking), §3.5
   (recovery), §3.6.4 and §3.6.5 (`HandleEntry`, the withdrawal tombstone), §4.4 (swarms), §4.5 (directory, mailboxes,
@@ -14,14 +17,20 @@
   key, contacts learning tombstones, decrypt-then-bind and CB1); ADR 0012 AG1 to AG9, §2.2 rows V5 and V14, §2.8 (dual
   signatures), PQ-17 (the successor statement, PS-276); ADR 0014 §2.2 to §2.10 (the `/pigeon/directory/0` protocol,
   writers, order of checks, floors, storage), O6 and O7; ADR 0019 §2.10 and F4 (history access); ADR 0021 §2.7 and
-  §2.13 (intro queue, separate connections); ADR 0006 §2.4 (the MLS binding certificate); the threat model
+  §2.13 (intro queue, separate connections); ADR 0006 §2.4 (the MLS binding certificate); ADR 0011 §2.7 (governance
+  log: spine, epochs, side entries, seal rules S1 to S5, the order and the progress rule, PS-542) and its "Consequences
+  for ADR 0022 §2.8"; ADR 0023 §2.5 and §2.7 (administrator replacement; the requirements on PS-550, its table row
+  "PS-550") and its question Q3; ADR 0024 (governance finality witnessed by member nodes, PS-552; §2.9 the seal rule,
+  section 8 the changes for this ADR); the independent review PS-528 (findings F1 to F14, section 11.1); the threat model
   `docs/security/threat-model.md` §2.6 (a thief who holds the seed); the guidance screen of PS-230
   (`design/client/flows/seed-exposure/NOTES.md`); the criteria of PS-525 (node reclaim and administrator replacement),
   PS-464 (contacts keep the newest `DeviceList` and a revoked-key set), PS-042 (governance log), PS-040 (node claim),
   PS-032 (swarms) and PS-036 (bridges).
 - Custom construction: **yes**. It is a new identity-signed record with a new verifier rule at every node and client,
-  and a new governance-log entry kind. It needs the independent review that the other identity constructions had before
-  it moves to Accepted.
+  and a governance side entry (the seal itself, folded into the spine by a checkpoint, ADR 0011 §2.7 S1 to S5; no
+  wrapper and no entry kind of its own). It needs the independent review that the other identity constructions had
+  before it moves to Accepted: PS-528 reviewed the first version (verdict "not yet": F1 HIGH, F2 to F4 MEDIUM, section
+  11.1) and re-reviews this one.
 
 ## 1. Context
 
@@ -51,9 +60,15 @@ other content, it does not matter who signs it: the owner and the thief can both
 anything that beats a seal. That is exactly the property the rejected move lacked. Its limit is reach: a client or a
 node that has never received the seal keeps trusting the account, and nothing can change that for a verifier that is
 never told. The seal is also irreversible, and a vandal who holds the seed can use it to end an account that is
-already compromised. No blocking flaw was found. The cost is about 58 points over nineteen new cards and criteria on
-six existing ones, plus an independent review of about 3 points, plus a general governance fork-choice rule of about 2
-points that PS-042 needs with or without the seal; several cards touch code that is already Done (section 6).
+already compromised. The independent review PS-528 found the record, the absorbing rule, the node checks and the
+propagation bound sound, and four flaws that this revision closes: the governance fork rules of the first version let
+an eligible appender undo a quorum-signed expulsion (F1, now a side entry under ADR 0011 §2.7 and ADR 0024, 2.8); no
+path delivered a seal to the governance of a network (F2, path 6 of 2.7); seal notices from a device that the thief had
+revoked never arrived (F3, 2.4 and 2.6); and a seal delivered only to the owner's devices silenced the owner without
+telling anyone (F4, 2.6). In governance the seal binds a seed holder only once it has reached the network's witnesses;
+an entry they justified before stands (2.8). The cost is about 66 points over twenty-three new cards and criteria on six
+existing ones, plus the review; the general governance fork choice it exposed is designed (ADR 0011 §2.7, ADR 0024) and
+built by PS-042; several cards touch code that is already Done (section 6).
 
 ## 2. Decision (proposed)
 
@@ -112,6 +127,15 @@ string is listed.
 verifier refuse *new* `v1` seals, but a seal a verifier already holds stays in force forever: refusing it would revive
 the account. A retired seal domain stays registered (AG2).
 
+**A seal is verified under the post-quantum key of its own label** (PS-528 F9). The ML-DSA-65 identity key is derived
+under the label `identity-pq.v1` (ADR 0012 §2.8). A later label (`identity-pq.v2`, with a new `IdentityDoc` format)
+gives the account another post-quantum key, and owners who already deleted their keys (2.9) cannot sign again. So a
+`pigeon.account-seal.v1` seal is always verified under the `identity-pq.v1` key of the account, never under a key of a
+later label. Every node and client that holds a seal also keeps the `IdentityDoc` it verified the seal under (the frozen
+`IdentityDoc` of 2.5; the contact record of 2.6), and serves the two together, so a peer can verify the pair even after
+the account published an `IdentityDoc` of a later format elsewhere. ADR 0012 §2.2 V5 gains this note (cards PS-529 and
+PS-546).
+
 **A floor for `v1` seals is raised only if `v1` becomes forgeable** (both `XEdDSA` and ML-DSA-65 broken for this use,
 the AG3 trigger), never for format hygiene. The reason is that a raise strands seals: a verifier that has not received
 a `v1` seal before the raise refuses it afterwards, so the account stays open at that verifier until someone signs a
@@ -126,8 +150,11 @@ The state of an account at a verifier is either *open* (its records, under the v
 arrive, and it never moves back.
 
 **Rule.** From the commit of the first valid seal of an `AccountId` that reaches a verifier, that verifier refuses every
-record, bundle, prekey batch, intro reservation, governance or administration action, message and session of that
-`AccountId`, **whatever its version and whatever its signatures**. A second valid seal of the same account (ML-DSA and
+record, bundle, prekey batch, intro reservation, node administration action, message and session of that
+`AccountId`, **whatever its version and whatever its signatures**. **Governance is the one exception**: the validity
+of a private network's governance log must not depend on what each node holds, so a seal acts there only as a side
+entry under ADR 0011 §2.7 and ADR 0024 §2.9 (2.8): at once on the open epoch's admissions, through the witnesses on
+entries not yet justified, and through the checkpoint that lists it. A second valid seal of the same account (ML-DSA and
 XEdDSA signatures are randomized, so two seals of one account differ in bytes) changes nothing and costs no signature
 work (2.5 step 4).
 
@@ -187,32 +214,75 @@ authenticator; it is a guard against a mistaken or scripted call. The password o
 1. `seal_account(account, gate, acknowledgement)` on an unlocked profile that holds the account's keys. It works even
    when the device's own key is revoked in the account's `DeviceList` (a thief may have revoked the owner's devices; the
    identity key is still on the device), and even when the account is in the closing state of 2.9.
-2. `seal_from_seed(seed, acknowledgement)` on a device with no profile: the user enters the 64-character seed; `pigeon-crypto`
-   derives the keys, the client fetches the account's `IdentityDoc` from a node and checks that its keys are the
-   derived ones, signs, publishes (2.7) and wipes everything. The seed never leaves `pigeon-crypto` (the `Seed` type has
-   no general accessor, ADR 0001 §2.5); nothing is stored. The seed is the authority here, so no password exists or is
-   asked. This serves the case "all my devices are lost, and my paper seed may have been copied".
+2. `seal_from_seed(seed, acknowledgement)` on a device that holds no profile **of that account** (a device with other
+   profiles may run it, on connections of its own, never shared with those profiles' requests, ADR 0021 §2.13). The
+   user enters the 64-character seed in a secret field (spec §3.4 invariant 7). Revised after PS-528 F5:
+   1. **Sign and wipe before any network I/O.** `pigeon-crypto` derives the identity key pair, the post-quantum key
+      pair and the account-state key (ADR 0019, spec §4.4: the account state is encrypted with a key derived from the
+      seed), signs the seal, and wipes the seed and both private signing keys before the client opens any connection.
+      What remains is public (the seal bytes, the `AccountId`, both public keys) plus the account-state key, a secret
+      type that cannot sign anything and is wiped as soon as the account state has been read (step 3).
+   2. **Compare.** The client fetches the account's `IdentityDoc` from a node and checks that its two public keys are
+      the derived ones; on a mismatch it publishes nothing and says so.
+   3. **Find the networks.** It reads the account state from the swarm with the account-state key and takes from it
+      the gateways of the account's private networks, the networks where the account is an administrator and the
+      addresses of its owned nodes (paths 2 and 6 of 2.7; the account-state schema must carry these three lists, a
+      criterion for PS-540). A profile-less device has no other way into a private
+      network (spec §4.2: a client sees only the networks of the node it connects to). Where the account state names no
+      gateway, the client asks the user for a node address of that network (a link or a QR code) and shows the network
+      as "not reached" until one is given.
+   4. **Publish and keep only public bytes.** It publishes by paths 1, 2, 4 and 6 of 2.7 and keeps the public seal
+      bytes and the `AccountId` in the device's local storage, so that a retry or a later re-publication never needs the
+      exposed seed again; the user can remove them. Nothing secret is stored.
+
+   The seed never leaves `pigeon-crypto` (the `Seed` type has no general accessor, ADR 0001 §2.5). The seed is the
+   authority here, so no password exists or is asked. This serves the case "all my devices are lost, and my paper seed
+   may have been copied".
 
 **After the seal, on the sealing device.** The core keeps the account in the sealed state and allows exactly these
 operations, nothing else. Anything outside the list is refused by the core, not only hidden by the UI, and a test per
 refused operation kind shows it:
 
-1. **Publish the stored seal bytes** (2.7 paths 1, 2 and 4): to directory nodes, owned nodes and peers. No new
-   signature: the seal is signed once, and a second `seal_account` call returns the stored seal.
+1. **Publish the stored seal bytes** (2.7 paths 1, 2, 4 and 6): to directory nodes, owned nodes, peers and the
+   member nodes of every private network where the account is an administrator. No new signature: the seal is signed
+   once, and a second `seal_account` call returns the stored seal.
 2. **Send a seal notice on an existing session** to a contact (2.7 path 3): a frame that carries only the seal, encrypted
    on the session, written with the mailbox write proof of the grant that contact gave the account (ADR 0021). The
    ratchet step and the write proof are the only key operations; no identity-key signature.
-3. **Send a seal notice through the intro fallback** (ADR 0021 §2.7) to a contact with no usable session or grant: a new
-   session whose first message carries the stored, already signed `IdentityDoc` and `DeviceList` bytes and the CB1
-   binding signed with the device authentication key under `pigeon.session-binding.v1` (ADR 0011 §2.6). The core allows
-   that one binding signature only for a session whose only frame is the seal notice, and drops the session after the
-   send.
+3. **Send a seal-only first message** to every active device of a contact (2.7 path 3) when item 2 cannot be relied on
+   for that contact: the device has no send-ready session with it, or the device's own key is not the active holder of
+   its id in its own account's `DeviceList` as joined at seal time (the sealing client fetches that list from every
+   network for path 1 anyway). It is a new session started from a fresh bundle of the contact's device, whose first
+   message carries **only the stored
+   seal bytes**: no records, no other payload and **no CB1 binding**, so the device key signs nothing. It is written
+   with the write proof of the contact's grant, or through the intro fallback (ADR 0021 §2.7) when there is none. The
+   libsignal state started for it is dropped after the send: it is never stored as a session, never sends again and is
+   never bound. This is the **seal-only exception** to ADR 0011 §2.6 point 5 (a message is accepted only from the active
+   holder of its id) and to CB1 rule I2 (a standby or revoked device sends nothing): the sealing device may be standby
+   or revoked in the account's `DeviceList` (a thief may have revoked it, which deletes the contacts' sessions with it,
+   so item 2 alone would not arrive; PS-528 F3). The receiver's side and the bypass analysis are in 2.6 ("Seal found
+   in any decrypted frame"). Its frame form (a payload type of the versioned envelope, spec §8 seam 1) is fixed by the
+   envelope card PS-313 with PS-538 and PS-540.
 4. **Delete the key material** as described in 2.9.
 
 Refused after the seal: every other identity-key or PQ-key signature (records, bundles, prekeys, handle entries,
-governance and administration actions, MLS binding certificates), every other device-key signature, every message
-other than a seal notice, every mailbox read and every receive. A device that sealed with `seal_from_seed` holds no
-sessions and no grants, so it can do only item 1; contacts then learn the seal by paths 1, 4 and 5 of 2.7.
+governance and administration actions, MLS binding certificates), every device-key signature (the seal-only first
+message carries none), every message other than a seal notice or a seal-only first message, every mailbox read and
+every receive. The core builds items 2 and 3 only from the stored seal bytes; no caller can put another payload in
+them. A device that sealed with `seal_from_seed` holds no sessions and no grants, so it can do only item 1; contacts
+then learn the seal by paths 1, 4 and 5 of 2.7. A device of the account that **receives** its own account's seal does
+items 1 to 3 at once, without user action, before it stops (2.6, PS-528 F4).
+
+**One governance signature after a seal this device did not sign, pending Q3(b).** A device in the closing state
+(2.9) that holds a seal of the old account `A` signed by someone else (a seed holder that sealed first) may still
+approve its own replacement of `A`, in a network where that seal is not yet listed by a checkpoint, if the user
+confirms Q3(b): this is the S4 exemption of 2.8 item 3, and without it a seed holder that seals first stops the
+handover. **After a seal that this device signed itself, the core refuses every governance signature**, the
+replacement included: the checklist puts the handover before the seal (2.9), and path 6 brings the device's own seal
+to the witnesses first, so a replacement signed after it would get no honest vote anyway (ADR 0024 §2.9). The device
+knows which seal it signed: `seal_account` stores the seal it returns (item 1). The exception is gated as in 2.4, and
+it helps only while the replacement is justified before the seal reaches the witnesses. Until the user confirms Q3(b),
+the core refuses it like every other governance action.
 
 ### 2.5 Node-side checks
 
@@ -233,6 +303,17 @@ predates them refuses the unknown field (canonical-form rule), which is a refusa
    post-quantum) in the ownership store (2.8, PS-040), so a seal whose `account_id` is the owner's is verified under
    the pinned keys (steps 4 and 5 against the ownership store) and kept in the ownership store even when the
    directory store does not hold the account. That is at most one seal per node, so it opens no storage path.
+   **The owner exception answers like an unknown account** (PS-528 F6). If the node answered "applied" to its owner's
+   seal while answering `UNKNOWN_ACCOUNT` to everyone else's, anyone could publish a public seal to a node and learn
+   whether that node is owned by the sealed account, and so find the nodes, and their addresses, of an account that
+   the new account later reclaims (an old-to-new link). So when the directory store does not hold the account, the
+   answer is `UNKNOWN_ACCOUNT` for the owner's seal too, sent before any owner-specific work; the node then checks the
+   owner pin, verifies the seal (steps 4 and 5 against the ownership store) and stores it **after** the answer, off the
+   request path, with at most one such verification queued per connection (a further copy on the same connection is
+   dropped until it is done), inside the per-connection bucket of ADR 0014 §2.1; once a valid seal is stored, the
+   ownership store's "already sealed" check makes every later copy cost a lookup. The answer, its bytes and its timing
+   are the same for an owned and a foreign account; a test compares them. The sealing client therefore cannot count an
+   owned node as confirmed by this answer (2.7 path 2).
 4. **Already sealed.** If the node holds a seal for the account: identical bytes are answered as applied, different
    bytes are answered as applied too, **with no signature work**. A sealed account can be sealed only once; replays and
    other seals of it cost a lookup.
@@ -383,6 +464,41 @@ it, verified by the ADR 0011 §2.6 receiver rules. Then, **in one SQLCipher tran
 At start-up the client deletes any session of a sealed account it still finds (a crash between the seal and the
 deletion leaves nothing usable), as for revoked keys (ADR 0011 §2.6 point 6.5).
 
+**Seal found in any decrypted frame** (PS-528 F3; the receiver side of the seal-only exception of 2.4 item 3). A client
+that decrypts a frame and finds in it a seal notice or a seal-only first message applies the seal by the rule above,
+**whatever happens to the rest of the frame**: on a held session, and also on a session-starting message whose CB1
+binding is missing or does not verify, whose device id has no active holder, or whose holder is standby or revoked in
+the held list (the cases that ADR 0011 §2.6 point 5 and the decrypt-then-bind steps 3 to 5 refuse). Exactly this, and
+nothing else, is taken from such a frame:
+
+1. Only the 3 412 seal bytes are copied out of the borrowed, untrusted plaintext (ADR 0011 §2.6, the plaintext release
+   rule), and only when the frame's payload type is a seal notice or a seal-only first message.
+2. The seal passes the local-state filter of "Which seals a client keeps" by its `account_id` before any signature, and
+   is verified **only under the keys of an `IdentityDoc` the client already holds** for that account, never under
+   records carried by the same frame.
+3. If it verifies, the client commits the transaction of "Accepting a seal". That transaction is the only store change a
+   refused frame can cause: the libsignal state opened on a copy is dropped, no one-time prekey is spent, no message is
+   shown or acknowledged, no record of the frame is adopted. If it does not verify, the frame is refused as before.
+
+**Bypass analysis of the seal-only exception.** *Authority:* a seal is self-authenticating and absorbing; whoever
+delivers it, and by whatever channel, the receiver checks it under keys it already holds, and its only possible effect
+is to end an account that the holder of its key has ended. Relaying a public seal is intended (2.3), so a channel that
+carries it adds no authority. *Other content:* the exception admits no other payload in either direction: the sending
+core builds seal-only first messages only from the stored seal bytes (2.4), and the receiver takes nothing else from a
+frame that fails binding; an ordinary first message without a valid binding is refused exactly as before. *No device
+signature:* the seal-only first message carries no CB1 binding, so a revoked device signs nothing with its device key,
+and CB1 I2 still holds for every frame that carries a binding. *DoS:* the receiver has already paid the decryption; a
+seal for an account without local state is dropped by a lookup; a seal of an already sealed account costs a lookup; a
+forged or corrupted seal for a held account costs one `XEdDSA` verification (and one ML-DSA-65 only if `XEdDSA`
+passed), and frames reach the client only through mailbox writes that carry a valid write proof or intro blobs within
+the intro limiter and budget (ADR 0021), which bound the rate. *Other transports and relays:* a seal reaching the client
+by a fetch, a relay or a bridge goes through the same acceptance rule. *Outbound side:* the sealing device's core sends
+nothing but the seal on this path, drops the started state after the send and never binds it. *Privacy:* the bundle
+fetch for a seal-only first message tells the serving node what any session start tells it (spec §4.8: the requester's
+address looks up that account); it is made only for contacts that item 2 cannot reach. *Residual:* a contact whose
+client deleted its session with the sealing device and to which no bundle can be fetched (none served, or the contact
+has no active device) learns the seal only by path 4 of 2.7, at its next fetch of the account's records (R1).
+
 **Refusals after the commit.** Every message claiming the sealed account is refused before it is shown: on an existing
 session there is none left; a session-starting message is refused at decrypt-then-bind (spec §4.5) by a lookup of the
 claimed `AccountId` in the sealed set, **before** the embedded records are verified, so the thief's first message with
@@ -406,10 +522,25 @@ the request is then closed. A fetch at receive time would add a privacy cost the
 (question Q7).
 
 **The user's own account.** A device that receives a valid seal of its own account (from another of the user's
-devices, or from a thief) commits the same transaction for its own sessions, stops all operations of the account (2.4)
-and shows a full-screen notice: the account was closed with its key, and **if the user did not close it, someone else
-holds the recovery seed**; it links to the guidance screen SE-01. This turns a thief's seal into a detection. A device
-restored from the seed checks its own records first and refuses to activate a sealed account.
+devices, or from a thief), by any path, commits the same transaction for its own sessions and keeps the seal bytes.
+**Before it stops, it re-publishes the seal at once, without user action** (PS-528 F4): by paths 1, 2, 4 and 6 of 2.7 to
+every network its account's `IdentityDoc` lists, to its owned nodes and to the governance of every private network
+where the account is an administrator, and to its contacts by the seal notices of 2.4 items 2 and 3. These are exactly
+the operations allowed after a seal (2.4), and they need no new signature. Without this rule a seed holder could deliver
+a seal only to the owner's devices (a session-starting message from its own listed device, the intro queue, or its own
+node answering the owner's fetch): the owner's devices would stop, nobody else would learn it, and the thief would keep
+the account toward everyone, which before the seal needed a public revocation that contacts see. Then the device stops
+all other operations of the account (2.4) and shows a full-screen notice: the account was closed with its key, and **if
+the user did not close it, someone else holds the recovery seed**; it links to the guidance screen SE-01. This turns a
+thief's seal into a detection. The re-publication is resumed at start-up until each path is done (confirmation as in
+2.7). A device in the closing state that did not sign the seal itself keeps, in addition, only the replacement
+signature of 2.4 (pending Q3(b)). A device restored from the seed, and a newly linked device, check their own records
+first, refuse to activate a sealed account and re-publish the seal they found by path 1.
+
+**Own records on every connection** (spec §4.7 step 1; PS-528 F14). When a device compares its own records with a node's,
+it reads the `seal` field of the `FetchRecordResponse` (2.5) as well as the versions: a seal there is accepted by the
+rule above. Otherwise a seal that reached only the nodes would stay unseen by the owner's running devices until some
+other fetch.
 
 **What contacts see.** The safety number does not change (the identity key is the same). In each conversation with the
 account, one system notice says that the account was closed by someone who holds its key, that its messages are no
@@ -431,15 +562,32 @@ anything else, and the UI shows it in red until it is confirmed ("closed in 2 of
    each network and joins it with the one it holds, then sends the seal, with the frozen `IdentityDoc`, to the nodes
    responsible for each of: the `IdentityDoc` key, the `DeviceList` key, the `Profile` key, the bundle key of every
    device id in that join (active or revoked), and every intro custodian it knows (the nodes its own devices published
-   prekey batches to, ADR 0021 §2.7). It counts a network confirmed when a node answered "applied" for every key.
+   prekey batches to, ADR 0021 §2.7). **It counts a network confirmed only by a read-back** (PS-528 F7): after a node
+   answered "applied" for every key, the client fetches the account's `IdentityDoc` from a responsible node of the
+   `IdentityDoc` key chosen at random **other than the node whose "applied" answer it counted for that key** (the
+   client publishes to every responsible node, so such a node exists whenever the key has two or more), and counts the
+   network confirmed only when that answer carries a seal that verifies. Where the key has only one responsible node
+   (a one-node network), that node's "applied" answer confirms the network (in full-replication mode the read-back
+   asks any other node of the network, where one exists): no second node exists to ask, and that
+   node is the whole network. One lying node that answers "applied" and stores nothing therefore cannot make the
+   client report a network with two or more nodes as closed, and so cannot make the closing state delete the keys
+   early (2.9). The client also re-publishes
+   the stored seal by this path at each later start while it keeps the seal bytes (2.9), on a connection of its own
+   (spec §4.7 step 1; ADR 0021 §2.13).
    Rows at keys the client cannot see (a device id a seed holder published only to some nodes, a custodian of another
    device) are reached by the swarm invariant of path 4.
 2. **To every node the account owns** (2.8), directly, by the node addresses the account state holds. The node
-   verifies the seal under the owner keys pinned at the claim and keeps it in its ownership store (2.5 step 3).
+   verifies the seal under the owner keys pinned at the claim and keeps it in its ownership store (2.5 step 3). A node
+   that does not hold the account in its directory store answers `UNKNOWN_ACCOUNT` (the owner exception answers like
+   an unknown account, 2.5 step 3), so an owned node is never counted as confirmed: the closing checklist shows it as
+   "seal sent; reclaim from the host" (ADR 0023 §2.1), and the reclaim, not the seal, is what installs the new owner.
 3. **To every contact, inside the end-to-end encrypted sessions**, as a seal notice: a session frame that carries only
    the seal bytes. It waits in the contact's delivery mailbox (no time-based expiry, spec §4.5) until the contact reads
    it, so it reaches contacts that are offline today. A seed holder cannot remove it: only the mailbox's reader confirms
-   blobs. If the write key was rotated away, the notice goes through the intro queue's fallback (ADR 0021 §2.7). These
+   blobs. If the write key was rotated away, the notice goes through the intro queue's fallback (ADR 0021 §2.7). Where
+   the existing session cannot be relied on (none send-ready, or the sealing device is standby or revoked in its own
+   account's `DeviceList`, so the contact deleted its session), a seal-only first message goes to each active device of
+   the contact, and the contact applies the seal it finds in any decrypted frame (2.6). These
    are items 2 and 3 of the operations allowed after a seal (2.4). The notice is a payload type of the versioned message
    envelope (spec §8 seam 1, PS-313). Seal notices travel on connections separate from any request of another account
    the device holds (2.9).
@@ -472,12 +620,18 @@ anything else, and the UI shows it in red until it is confirmed ("closed in 2 of
      pull: every node that stores a row of an account at a key other than the `IdentityDoc` key, custodians included,
      asks the responsible nodes of the account's `IdentityDoc` key for a seal on its **first write of the account** and
      again at the reconciliation cadence that PS-032 fixes (the spec has no value for it yet; the producer must set it before PS-032 goes Ready), batched per neighbourhood. A pull entry is the same 32 bytes;
-     the answer is the seal or "none". This is a steady cost of every held account, sealed or not: at most one 32-byte
-     entry per held account per cadence period, bounded by the accounts the node stores (its quota). An archive node
-     (spec §4.4) gets seals by the same mechanism that gives it every other object.
+     the answer is the seal or "none". **The nodes responsible for the `IdentityDoc` key pull too** (PS-528 F11): each
+     asks another responsible node of the same key at the same cadence, so a node of that key that lost its rows
+     without a membership change (a backup restore, an explicit tombstone purge, R7) gets the seal back, instead of
+     answering "none" to every pull for ever. **Every pull asks one node chosen at random, per period, among the
+     responsible nodes of the `IdentityDoc` key** (other than itself), so one node of that key that lost the seal, or
+     withholds it, cannot answer every pull. This is a steady cost of every held account, sealed or not: at most one
+     32-byte entry per held account per cadence period, bounded by the accounts the node stores (its quota). An archive
+     node (spec §4.4) gets seals by the same mechanism that gives it every other object.
    - **Membership changes.** When the responsible set of one key changes, the seal moves with the account's rows at that
      key as part of the ordinary re-replication of that key (spec §4.4): it is offered only to the nodes newly
-     responsible for that key, never to the other keys of the account, and no other trigger exists. After the purge the
+     responsible for that key, never to the other keys of the account, and no other announcement trigger exists (the
+     pulls above run at their cadence regardless). After the purge the
      rows at every key of a sealed account are only the frozen `IdentityDoc` and the seal, so a sealed account
      re-replicates fewer bytes than the open account it replaced. In full-replication mode the seal is one object of the
      inventory reconciliation of spec §4.4, fetched once by each node that lacks it.
@@ -523,7 +677,56 @@ anything else, and the UI shows it in red until it is confirmed ("closed in 2 of
    at any other key of the account).
 5. **Bridge nodes** (spec §4.7 step 2). A bridge that holds a seal copies it, with the frozen `IdentityDoc`, to every
    other network of the bridge in which it holds any record of the account, with priority. A private network that
-   disabled its bridges gets no copy (question Q4: this ADR keeps the network's policy).
+   disabled its bridges gets no copy (question Q4: this ADR keeps the network's policy). Bridges never carry seals into
+   another network's governance: that is path 6, inside each network.
+6. **To the governance of every private network where the account is an administrator** (PS-528 F2; ADR 0011 §2.7 S1
+   and S4; ADR 0024 §2.9). A seal enters governance only as a side entry, the seal bytes themselves: there is no
+   wrapper, no appender and no governance entry to write (2.8). Delivery has four steps, none of which needs a user
+   action after the sealing confirmation:
+   1. **The sealing client hands the seal to a member node of each such network**: its gateway node there (usually
+      an owned member node, which path 2 reaches anyway), on the network's gated control plane. The list of networks
+      comes from the account state (2.4, `seal_from_seed` step 3). A device that received its own account's seal does
+      the same (2.6).
+   2. **Member nodes relay it.** A member node checks it by ADR 0011 §2.7 S1 (size, canonical form, the account is an
+      administrator after the provisional head and has no seal held yet, then both signatures under the keys the log
+      pinned for that administrator), holds it as pending, and relays a newly verified pending seal to its member
+      peers, at most one per administrator (ADR 0024 §2.9). So it reaches the witnesses and every member node by the
+      gossip that carries votes.
+   3. **Administrators' clients fold it in without user action.** An administrator's client receives pending seals
+      from its gateway node with the governance updates it already receives there (the proposals it is asked to approve,
+      and the sync before every vote, ADR 0011 §2.7 R4). On a valid pending seal it lists the seal in its open proposal
+      by a new version (R2), or, when no proposal is open at its head, proposes a checkpoint operation and approves it
+      automatically (S4). The threshold is counted after the checkpoint, so in a network of `A` (sealed) and `B`, `B`
+      alone folds the seal in. The seal is folded when a spine entry that lists it (checkpoint item kind `0x02`) is
+      final under ADR 0024 §2.5.
+   4. **When no administrator other than sealed ones remains**, nothing folds it: the seal stays pending at every
+      member node for ever, the provisional administrator set is empty, and governance is frozen (2.8).
+
+   **Confirmation.** The closing checklist (2.9) shows, per network: "not reached" (no gateway known; the client asks
+   for a node address), "delivered" (the gateway answered that it holds the seal as pending), "no longer an
+   administrator" (a final spine entry removed the account, for example by its replacement), "folded" (a final spine entry lists it) or "frozen" (zero administrators remain). The
+   client computes "folded", "frozen" and "no longer an administrator" itself from the governance log and the
+   finality certificates it syncs, never from a gateway's answer, and
+   reads "delivered" back from a second member node where the network has one, so one lying gateway cannot make a
+   network look done. The client re-delivers at each start until the network shows "folded" or "frozen".
+
+   **What the seed holder can still do until then**, step by step, in one network (ADR 0011 §2.7 S2, S3, S5; ADR 0024
+   §2.9):
+
+   | Until | The seed holder, signing as `A`, can still |
+   |---|---|
+   | The seal reaches the first member node of the network | Everything `A` could do before: approve admissions (threshold 1 by default, spec §4.6) and approve spine entries, which count |
+   | The seal reaches a node | At that node, `A`'s approvals of the open epoch's admissions count for nothing (S2): an admission that falls below its threshold without `A` is void there, whichever arrived first. Spine entries that need `A` and omit the seal are still valid (S5) |
+   | The seal reaches the witnesses | A witness that holds it does not vote for an entry above its source that needs `A` and omits the seal (ADR 0024 §2.9). Such an entry loses the provisional head and never becomes final. An entry that the witnesses justified before stands and becomes final (ADR 0024 P2) |
+   | A final spine entry lists the seal | Nothing: `A` is not an administrator from that entry on (S3) |
+
+   **Residual (R17).** The window between the seal and its arrival at the witnesses of a network. An entry the witnesses
+   justify in that window stands, including the admissions that a final checkpoint lists; in a network with remaining
+   administrators they review those admissions and expel by the majority rule (ADR 0023 R4); in a network frozen at zero
+   administrators the nodes so admitted stay members for good, because nothing can expel them. The window is shortest
+   when path 6 runs first: the seal has the highest priority (above) and the sealing client delivers it to governance in
+   the same step as path 1. In a network where the account is the only administrator, handing over first (2.8) avoids
+   the window altogether.
 
 **Offline contacts.** Path 3 reaches them when they next read their mailbox; path 4 reaches them on their next fetch of
 any record of the account (CB1 replies, verification, adding a contact).
@@ -536,7 +739,7 @@ it); networks the user's `IdentityDoc` did not list (a seed holder can introduce
 where nobody holds a seal); nodes that lost their database (the trust-on-first-use gap of ADR 0012 AG6, ADR 0014
 §2.9). The seal narrows the thief's reach to these; it does not remove it.
 
-### 2.8 Owned nodes and network administration (criterion 4; PS-525)
+### 2.8 Owned nodes and network administration (criterion 4; PS-525, ADR 0023)
 
 **Owned nodes** (spec §4.6, "Of the node"). Administration actions are signed by the owner's identity. A node that
 holds a valid seal of its owner account refuses every administration action signed by that account from the commit of
@@ -547,8 +750,12 @@ post-quantum, PS-040) in the ownership store, because the directory store of the
 (it may serve other networks, or not be responsible for the owner's keys in k-copies mode). The node learns the seal by
 path 2 of 2.7, by any publish on the directory protocol (2.5 step 3, the owner exception), or from its own directory
 store when it holds the account; it verifies the seal under the pinned keys and keeps it in the ownership store, which
-no tombstone purge touches. The new owner is installed by the host reclaim of PS-525 (a local command prints a
-single-use code that the new account redeems), which needs nothing from the old key.
+no tombstone purge touches. **The refusal reads both stores** (PS-528 F14): an administration action of the owner is
+refused when the ownership store holds the owner's seal **or** the directory store's sealed set holds the owner's
+account, because the two are separate files and a crash between the sealing commit of the directory store and the copy
+into the ownership store must not leave the owner usable; the start-up run copies such a seal into the ownership store.
+The new owner is installed by the host reclaim of ADR 0023 (a local command prints a single-use code that the new
+account redeems), which needs nothing from the old key.
 
 Effect: the seal removes a seed holder's remote control of the user's nodes **before** the user can reach the host,
 which PS-525 alone cannot do. A thief who seals leaves the node without a remote owner until the host reclaims it: a
@@ -556,85 +763,112 @@ denial of remote administration, never control.
 
 **Network administrators** (spec §4.6, "Of a private network"). Governance validity must be a function of the log alone:
 "an operation is valid only if it meets the policy in force at its position in the chain". If each node applied the
-seal from its own knowledge, nodes that have and have not seen it would disagree on which operations are valid, and the
-network would split. So:
+seal from its own knowledge to the operations it validates, nodes that have and have not seen it would disagree on which
+operations are valid, and the network would split. The governance log is designed in ADR 0011 §2.7 (spine, epochs,
+side entries, the seal rules S1 to S5, the order O1 to O5 and the progress rule) and its finality in ADR 0024 (votes of
+member nodes with witness status). This subsection states what a seal does there; where it and those two documents
+differ, they apply.
 
-1. **A seal affects governance only through a log entry.** PS-042 adds an operation kind *administrator sealed*. Its
-   **authority** is the seal it carries, verified under the sealed administrator's identity keys that the log pins
-   (dual, ADR 0012 §2.8); it needs no quorum, because it is equivalent to the administrator's own resignation.
-2. **It is bound to its position like every governance entry** (ADR 0011 §2.1: governance fields bind `network_id` and
-   the hash of the previous log entry). The seal binds neither, so the entry wraps it:
+**Withdrawn from the first version** (PS-528 F1; ADR 0011 §2.7, "Consequences for ADR 0022 §2.8"). The first version put
+an *administrator sealed* entry on the chain, wrapped in the signed bytes `"pigeon.governance-op.v1" || kind ||
+network_id || previous_entry_hash || seal`, signed by an appender (a remaining administrator, or a member node under a
+node-key domain registered for that purpose), appended only at the tip, re-appended after a lost fork, and chosen between
+sibling branches by four rules. All of it is withdrawn: the operation kind, the wrapper, the appender and its node-key
+domain, the tip-only append, the re-append, the four rules and the paragraph "What these rules do not claim". Three
+claims of that version were false and are withdrawn explicitly:
 
-   ```text
-   signed bytes = "pigeon.governance-op.v1" || u8 kind (administrator sealed, value fixed by PS-042)
-                  || network_id || previous_entry_hash || seal bytes (3 412, canonical)
-   ```
+- **"No older position"**: a member node that wrapped a public seal beside its own expulsion was said to lose to the
+  quorum-signed expulsion. It won: the rule below counted the expulsion without the sealed vote, so the expulsion fell
+  below its threshold and the wrapped seal displaced it (Exploit A).
+- **"The sealed administrator cannot outrun it"** (a sibling operation counted without the sealed administrator's
+  approval): this is the rule that let any eligible appender undo the last operation that needed the sealed vote
+  (Exploits A and B).
+- **"Sibling seals: the one with the lower entry hash stays"**: the entry hash covered randomized `XEdDSA` signatures and
+  hedged ML-DSA-65 signatures, so any signer could grind it for free by re-signing its wrapper or by minting more seals.
 
-   and the **appender** signs the wrapper: a remaining administrator, with its identity keys under
-   `pigeon.governance-op.v1`, dual-signed as every governance operation; only when no administrator other than sealed
-   ones remains, a member node, with the per-network node key that its admission entry names (PS-042 criterion 3),
-   under a node-key domain that PS-042 registers in ADR 0001 [A4]. The appender's signature gives the entry a position
-   and an accountable author; it adds no authority.
-3. **Acceptance, and the rules this entry adds to the fork choice (for PS-042).** Terms: an operation is
-   **quorum-signed** when its approvals meet the threshold of its kind in the policy in force at its position (strict
-   majority for administrator changes, expulsion, key rotation and policy; the configured admission threshold, default
-   1, for an admission); it is **majority-signed** when that threshold is more than half of the administrators. An
-   **entry below majority** is a quorum-signed operation whose threshold is not a majority (a threshold-1 admission) or
-   an *administrator sealed* entry, which needs no approval at all. **Tip-only governs where a node
-   appends, not which branch wins.** A node appends an *administrator sealed* entry of its own only at its current tip,
-   and only if the seal verifies and the administrator is still in the set at that position. A node that holds a seal
-   and sees an entry beside entries it already holds, or whose own entry lost a fork, **re-appends** the seal at its tip
-   in a new wrapper. An entry that a node receives with an older previous hash is a sibling branch: the node validates it
-   like any entry and holds it as a candidate, and the choice between the sibling branches a node holds is made by the
-   fork rules below, as a function of the log alone, **independent of the order in which the entries arrived**. (A
-   rule that accepted the entry only at the receiver's tip would make a node whose tip is `Q` drop `E` and a node whose
-   tip is `E` drop `Q`, so the result would depend on arrival order.) On top of the general fork-choice rule of PS-042
-   (below), this entry adds four rules:
-   - **It never displaces by itself.** A branch whose only entries after the fork point are *administrator sealed*
-     entries loses to a branch with a quorum-signed operation at the same or a later position; the losing seal is
-     re-appended at the tip of the winning branch.
-   - **The sealed administrator cannot outrun it.** Against an administrator's own *administrator sealed* entry at the
-     same position, a sibling operation of any kind is counted without that administrator's approval; if it then falls
-     below its threshold, the entry wins and the operation must be proposed again. Without this rule a seed holder could
-     delay the entry for as long as it likes by signing a threshold-1 admission at every new tip before the entry lands,
-     and admit nodes of its own meanwhile; the same holds for a majority that exists only with the sealed vote.
-   - **Sibling seals.** Two *administrator sealed* entries on sibling branches are not conflicting operations: for
-     different administrators both apply (the one with the lower entry hash first, the other re-appended after it); for
-     the same administrator the one with the lower entry hash stays and the other is dropped. A second entry for an
-     administrator already removed is invalid.
-   - **No older position.** A member node holding a public seal cannot use it to win at an older position (for example
-     beside its own expulsion): the entry is a candidate branch whose only entry after the fork point is an
-     *administrator sealed* one, so by the first rule it loses to the quorum-signed expulsion, on every node, in either
-     arrival order.
+**The rules now** (ADR 0011 §2.7 S1 to S5; ADR 0024 §2.9):
 
-   **What these rules do not claim.** They do not make the entry harmless to every quorum-signed operation. The entry
-   moves the tip without a quorum, so honest administrators can give approvals at two positions: `T → Q1` (an operation
-   whose approvals were given at `T`, before the entry, and that is completed late, by the sealed key or by an honest
-   administrator's device that was offline) against `T → E → Q2` (the entry `E`, then an operation `Q2` approved at `E`).
-   Both branches carry a quorum-signed operation, so the rules above do not choose, and whichever branch the general
-   rule picks, one operation that a majority signed is not applied and must be proposed again. The same class of fork
-   already exists without the seal for every entry below majority: a threshold-1 admission moves the tip just as `E`
-   does. So the choice between `Q1` and `Q2` belongs to **a general fork-choice rule for entries below majority**, which
-   PS-042 must define (a deterministic function of the log alone; never a branch whose only advantage is a
-   below-majority entry over a branch with a majority-signed operation, counted as the second rule above says when the
-   entry is an *administrator sealed* one; the loser's operation re-proposed and its below-majority entries re-appended;
-   designed by security-lead, implemented by node-engineer, section 6). PS-042 ships
-   this exact scenario as a required test, both orders of arrival, with every node ending on the same branch, and a second
-   one: `E` against a `Q` that needs the sealed administrator's vote, at the same position, both orders of arrival, every
-   node converging (card S6b).
-4. **From its position, the sealed administrator counts as removed**: it is no longer in the administrator set, its
-   approvals count only for operations at earlier positions, and every operation it signs afterwards is invalid.
-   Nothing before the entry is judged again, except as the general fork-choice rule of PS-042 decides between sibling
-   branches. A seed holder cannot delay the entry for ever: it cannot make an entry at an older position win, a branch whose
-   advantage is only its own approval loses to the entry (item 3, second rule), and an operation that keeps its
-   threshold without the sealed vote is signed by the other administrators, not by the seed holder.
-5. The entry is never refused because of the size of the administrator set it leaves, including zero (below).
-6. **The one exception to the majority rule.** Spec §4.6 requires more than half of the administrators to change
-   administrators and relies on that majority to stop two conflicting operations. The *administrator sealed* entry is
-   the only administrator change without a quorum; the position binding and the rules of item 3 replace the majority
-   for it, inside the general fork-choice rule. PS-042 criteria 1 ("an operation without quorum is rejected") and 2
-   ("strict majority for admin changes") must name this one exception, with a test that a no-quorum operation of any
-   other kind is still rejected.
+1. **A seal is a side entry** (S1). It is the `AccountSeal` record of 2.1, 3 412 canonical bytes, with no wrapper, no
+   position and no appender. Anyone may hand it to a member node (relaying a public record adds no authority, 2.3);
+   path 6 of 2.7 is how it gets there. The node drops it before any signature work if the account is not an
+   administrator after the provisional head or already has a seal held; otherwise it verifies both signatures under the
+   two keys the log pinned when it added that administrator (PS-528 F13) and holds it as pending, at most one per
+   administrator. Member nodes relay seals; they never author a governance entry.
+2. **It acts in four steps**, at each holder from the moment it receives the seal, with no time and no position (S2,
+   S3, S5; ADR 0024 §2.9):
+   - At every node that holds it, the sealed key's approvals of the open epoch's admissions count for nothing; an
+     admission that falls below its threshold without them is void, in either order of arrival (S2).
+   - At every witness that holds it, an entry above the witness's source that needs the sealed key (counted without
+     it, the entry falls below its threshold) and omits the seal gets no vote (ADR 0024 §2.6 H4 c and §2.9). Such an
+     entry loses the provisional head and does not become final. An entry the witnesses justified before the seal
+     reached them stands: a seal never stops what a quorum has already justified, and never freezes the spine above a
+     final entry.
+   - Until a spine entry lists it, the sealed key's approval still counts in a spine entry whose checkpoint omits it
+     (S5): spine validity never depends on what a node merely holds. S5 is narrowed only through the witnesses (the
+     step above), never by node-local validity.
+   - From the spine entry whose checkpoint lists it (item kind `0x02`, keyed by the sealed `account_id`), the sealed
+     administrator is not an administrator (S3); its approvals count for nothing in that entry and in every later one.
+3. **It is folded in without spending a vote** (S4). A proposer lists every valid pending seal it holds; an
+   administrator's client refuses to approve a checkpoint that omits a valid seal it holds; when no proposal is open at
+   its head it proposes a checkpoint and approves it automatically, and that automatic approval moves to any operation
+   its user approves at that height (ADR 0011 §2.7 R3). The threshold is counted after the checkpoint. **One exemption,
+   pending Q3(b):** the closing state's own replacement of its own account may omit that account's seal, because
+   retiring the account is what the seal says (ADR 0023 §2.7); otherwise a seed holder that seals first stops the
+   handover while it keeps S5 for itself. The exemption changes only what an administrator's client approves; **the
+   witness rule has no exemption**, because a witness cannot tell the user's replacement of `A` from the seed holder's
+   (both need `A` and omit `A`'s seal). So the exemption helps only while the replacement is justified before the seal
+   reaches the witnesses (ADR 0024 §2.9).
+4. **Finality is witnessed** (ADR 0024). Between conflicting quorum-signed spine entries (an equivocation, a moved vote
+   under ADR 0011 §2.7 R3, or one key held by two parties), the witnesses decide; "final" means final under ADR 0024
+   §2.5, and a sibling of a final entry is refused before signature work, however tall its branch. **A seal never
+   freezes witnessed finality where an honest administrator can still act** (ADR 0024 test W23): in a network of `A`
+   and `B` whose last final entry both approved, `B` alone folds `A`'s seal in with a checkpoint and the witnesses vote
+   it final.
+5. **The one exception to the majority rule** is the seal side entry: it changes the administrator set with no
+   approval, because its authority is the seal (the administrator's own retirement, signed with its key). A checkpoint
+   that lists it is an ordinary majority operation. PS-042 criteria 1 ("an operation without quorum is rejected") and 2
+   ("strict majority for admin changes") name this one exception, with a test that a no-quorum operation of any other
+   kind is still rejected (ADR 0011 §2.7 test 12).
+6. **Zero administrators** (ADR 0011 §2.7, "Zero administrators"). When the open epoch's seal set holds every
+   administrator, the provisional administrator set is empty: no admission can be valid and no spine entry that lists
+   those seals can meet a threshold. The seals stay pending for ever and governance is frozen; members keep working
+   (the membership gate keeps the current members). **The freeze binds the seed holder of a sealed key too, once the
+   seal has reached the witnesses** (ADR 0024 §2.9, G1-b): its entries that omit the seal get no honest vote. Before
+   that it is a race: an entry that the witnesses justify first stands (R17). A seal is never refused because of the
+   size of the administrator set it leaves, zero included.
+7. **The closing state in governance.** In a network where the old account `A` is the only administrator, its closing
+   state (2.9) signs the handover "replace `A` by `A′`" (ADR 0023 §2.5), which the user accepted with option 1 (question
+   Q2). In every other network where `A` is an administrator it signs that replacement too (**pending Q3(a)**; until the
+   user confirms, only the one-administrator handover is settled). When it votes, it counts only the votes in its own
+   local record, ignores every gateway-visible approval by its key that it did not make, and chooses its round as one
+   more than the highest round in that record (ADR 0011 §2.7 R4; **pending Q3(c)**); otherwise a seed holder that
+   approves a dummy proposal as `A` at every new height stops the closing state from ever voting for its own
+   replacement. A vote that the closing state casts at a height where the seed holder voted (pending Q3(c)) is decided
+   by the witnesses like any conflict (ADR 0024 §2.11).
+
+**Exploit A and Exploit B, and why they are now refused** (PS-528 F1; ADR 0011 §2.7, required tests 1 and 2):
+
+- **Exploit A** (one administrator, seal without handover, question Q6). Administrator `A` expels the thief's node `N`
+  with spine entry `X`, which needs `A` only; then `A`'s owner seals `A`. Under the first version, with no
+  administrator left, `N` was a valid appender: it wrapped the public seal at the position before its own expulsion;
+  counted without `A`, `X` had no approval left and lost; between the two seal branches the lower entry hash decided,
+  and the seed holder ground it. Result on every node: `X` undone, and `N` a member of a network that could never expel
+  it. **Refused now:** a seal has no position and no appender, so `N` cannot place it beside `X`; a seal never
+  invalidates a spine entry whose checkpoint does not list it (S5, ADR 0011 §2.7 V2), so `X` stays on the spine at
+  every node in either order of arrival, and once `X` is final no sibling of it is ever a candidate (ADR 0024 §2.14);
+  the provisional administrator set becomes empty and `N` stays expelled; re-signing every approval or minting more
+  seals changes no entry id and no state, because no rule reads a signature. What the seed holder of `A` keeps is ADR
+  0011 §2.7 G1-b: it can sign spine entries that omit the seal (S5), which get no honest vote once the seal has reached
+  the witnesses (ADR 0024 §2.9), and a sibling of `X`, which is refused once `X` is final (ADR 0024 test W1).
+- **Exploit B** (administrators `A`, `B`, `C`; `B` malicious). `A` and `C` expel `N` at `X`; later `A` is sealed. Under
+  the first version, `B` wrapped `A`'s seal beside `X`; counted without `A`, `X` had one approval of three and lost, so
+  one administrator undid a majority decision. **Refused now:** `B` can only hand the seal to nodes; `X` stays
+  canonical, `N` stays expelled and the provisional administrator set is `{B, C}`; `B`'s own spine sibling of `X` with a
+  checkpoint that lists the seal has one approval of two and is invalid; `B` alone cannot re-admit `N`, or another node
+  of `N`'s owner, because a re-admission needs a majority of the eligible administrators (ADR 0011 §2.7 V4).
+
+PS-042 ships both as required tests, in both orders of arrival and with grinding (ADR 0011 §2.7 tests 1 and 2, with the
+mutation controls listed there); the witness tests are ADR 0024's (W1, W23).
 
 **Who gains weight when an administrator is sealed.** Sealing lowers the share of whoever holds the sealed seeds and
 raises the share of every other party. For a holder of the seeds of `k` of `n` administrators who seals `s` of **its
@@ -643,21 +877,27 @@ that holder's share. But when the sealed administrator is not one of that holder
 was exposed to someone else, sealed by its owner), the holder's `k` of `n` becomes `k` of `n - 1`: **sealing an honest,
 exposed administrator raises the share of every other compromised or malicious administrator.** The two-administrator
 row below ("the owner seals A while B is the compromised one") is one instance. That is why the sealing screen shows
-the remaining administrators and what share each gets before the user confirms.
+the remaining administrators and what share each gets before the user confirms. The shares change at the checkpoint
+that lists the seal (S3); before it, the sealed key still counts as item 2 says.
 
 **The one- and two-administrator cases.**
 
-| Administrators | Without a seal (PS-525 alone) | With a seal entry |
+| Administrators | Without a seal (ADR 0023 alone) | With a seal |
 |---|---|---|
-| Three or more | The others replace the old account by the majority rule (more than half of all administrators, the old account counted); a seed holder's vote counts until then | The old account leaves the set at the entry; the others need a majority of the smaller set to add the new account (which must own a node of the network, spec §4.6) |
-| Two (A exposed, B honest) | B alone is not more than half of two; A's seed holder and B block each other; A cannot be replaced without the seed holder's agreement | **Resolved.** After the entry, B is the only administrator and alone adds the new account. A seed holder who seals A gives the same result |
+| Three or more | The others replace the old account by the majority rule (more than half of all administrators, the old account counted; the closing state's own approval counts too, pending Q3(a)); a seed holder's vote counts until then | Once a checkpoint lists the seal (any remaining administrator's client folds it in, path 6 of 2.7), the old account is out of the set; the others need a majority of the smaller set to add the new account, which must own a node of the network (spec §4.6, ADR 0023 §2.6) |
+| Two (A exposed, B honest) | With the user's closing-state copy of A, A (user) and B are two of two and replace A by A′ (ADR 0023 §2.5; pending Q3(a)). Until the user confirms Q3(a), or once the user no longer holds A's key, B alone is not more than half of two, and A's seed holder and B block each other | **Resolved.** B alone folds the seal in with a checkpoint (more than half of one after the checkpoint), is then the only administrator and alone adds the new account. A seed holder who seals A gives the same result |
 | Two (the owner seals A while B is the compromised one) | — | B gets sole control. The seal removed the vote that could block B. The sealing screen must show the remaining administrators and say that they get full control |
-| One (A only) | Nobody else can act; the residual named by PS-525 | **Hand over first, then seal:** while A is still an administrator, A adds the new account (more than half of one is A alone; the new account must first own a node of the network, for example by reclaiming A's node from the host, PS-525), then A seals, leaving the new account as the only administrator. **Seal without handover:** the set becomes empty; governance is frozen for good (no admission, expulsion, key rotation or policy change); existing members keep working, and the only way forward is a new network. A frozen network is safer than one a seed holder can administer, so the entry is accepted (question Q6); the member node that appends it signs the wrapper (item 2). The sealing operation then requires an acknowledgement that names the freeze of each such network, in addition to the one of 2.4 |
+| One (A only) | Nobody else can act. The user and the seed holder hold the same single vote: the replacement that becomes final first wins (ADR 0024 §2.14; ADR 0023 R1) | **Hand over first, then seal:** while A is still an administrator, A signs "replace A by A′" (more than half of one is A alone; the new account must first own a node of the network, for example by reclaiming A's node from the host, ADR 0023 §2.1), then A seals, leaving the new account as the only administrator. The handover counts as done only when the client shows it final (ADR 0024 §2.14); a seal of A that reaches the witnesses before the replacement is justified freezes the network instead (ADR 0024 §2.9; the S4 exemption, pending Q3(b), does not change what witnesses vote). **Seal without handover:** the provisional administrator set becomes empty; governance is frozen for good (no admission, expulsion, key rotation or policy change); existing members keep working, and the only way forward is a new network. The freeze binds the seed holder once the seal has reached the witnesses; an entry they justified before stands (R17). A frozen network is safer than one a seed holder can administer, so this is accepted (question Q6). The sealing operation then requires an acknowledgement that names the freeze of each such network, in addition to the one of 2.4 |
+
+ADR 0023 §2.5 corrects the earlier text of the two-administrator row, which said that A cannot be replaced without the
+seed holder's agreement: that holds only when the user no longer signs as A, and the user's signing as A outside a
+one-administrator network is pending Q3(a).
 
 **What the seal cannot fix in the one-administrator case.** A seed holder can act first: add an account of its own as a
-second administrator before the owner hands over. Whoever acts first wins, and if the seed holder already added its
-account, sealing A hands it the network. This race exists with or without the seal (it is the PS-525 residual); the seal
-adds only that the owner must look at the administrator list before sealing, which the screen shows.
+second administrator, or sign its own replacement of A, before the owner hands over; whichever entry the witnesses
+justify first stands (ADR 0024 §2.14; ADR 0023 R1), and while no witness is online the seed holder wins provisionally.
+If the seed holder already added its account, sealing A hands it the network. This race exists with or without the seal;
+the seal adds only that the owner must look at the administrator list before sealing, which the screen shows.
 
 **Absolute thresholds** (spec §4.6, "configurable threshold (default 1) to admit a new node"). A threshold above the
 size of the remaining set blocks admission until the remaining administrators lower it by a policy change, which their
@@ -668,30 +908,64 @@ majority can do. PS-042 must state that the threshold is never applied as unreac
 PS-230 hands off from the guidance screen SE-01 to the create-account sequence at CA-03, and its notes leave open what
 happens to the old account on the device. The seal makes the question concrete: the device holds the only copy of the
 old key that the user certainly controls, and the key is needed to seal and, in a one-administrator network, to hand
-over (2.8). The old key is **not** needed to reclaim a node (PS-525 uses a host code) or to re-publish a seal (public
+over (2.8). The old key is **not** needed to reclaim a node (ADR 0023 uses a host code) or to re-publish a seal (public
 bytes).
 
-**Option 1 — a closing state, then deletion (recommended).** The device keeps one active account, the new one. The old
-account moves into a *closing* state: its identity key, PQ key and seed stay locked in SQLCipher under the existing
-wrap, and it is not usable: no mailbox reads, no sending, no receiving, no record publication. The only operations are
-the gated seal (2.4), the gated handover operation in networks where it is the only administrator (2.8), and
-re-publishing the seal. Security and recovery shows a short checklist: reclaim each owned node from its host with the
-new account (PS-525); hand over each network where the old account is the only administrator, or accept that it will
-freeze; seal. When the seal is confirmed in every listed network (2.7) and the handover steps are done or declined,
-the client deletes the old account's keys, seed, sessions, mailbox keys and write grants in one transaction (wiped as
-secret types are, ADR 0001 §2.5; the deletion test is bound to the actual stored rows and field types, not to a marker
-trait), keeps the seal bytes and the old `AccountId` (to re-publish and to recognise it), and, as the user chooses,
-keeps a read-only local archive of the old account's history or deletes it (question Q3). The archive holds decrypted
-messages only, under the profile's SQLCipher key: no key, session, grant or seed of the old account stays with it, and
-nothing in it can sign, send or receive. A user who decides not to
-seal ends the closing state with the same deletion, after a confirmation that says the old account then stays usable by
-whoever has the seed and can only be sealed later from the paper seed (`seal_from_seed`).
+**Option 1 — a closing state, then deletion (decided by the user, question Q2).** The device keeps one active account,
+the new one. The old account moves into a *closing* state and is not usable: no mailbox reads, no sending, no receiving,
+no record publication.
+
+**What the closing state keeps** (PS-528 F10). On entering the closing state the client deletes the old account's
+64-character seed, in the transaction that creates the state. It keeps, locked in SQLCipher under the existing wrap,
+only the identity private key and the post-quantum private key (the seal and the governance operations below need
+nothing else), and, until the history archive is built, the history-access key of ADR 0019 that building it needs;
+that key is deleted as soon as the archive is built or declined. A seed kept on the device after this point would serve
+no operation and would only be one more copy of the secret the user was told is exposed.
+
+**Operations of the closing state**, each gated as in 2.4, nothing else:
+
+1. the seal (2.4) and the re-publication of the stored seal (2.7, all paths, path 6 included);
+2. the handover "replace `A` by `A′`" in every network where the old account `A` is the only administrator (2.8 item 7);
+3. the same replacement in every other network where `A` is an administrator (**pending Q3(a)**; 2.8 item 7);
+4. for the replacements of items 2 and 3 only, the S4 exemption for `A`'s own seal, also after a seal of `A` that this
+   device did not sign (a seed holder's), never after one it signed itself (**pending Q3(b)**; 2.4, 2.8 item 3), and
+   the rule that it counts only the votes in its own local record (**pending Q3(c)**; 2.8 item 7).
+
+**The closing checklist** (Security and recovery; order of ADR 0023 section 3):
+
+1. prepare everything that does not alert a seed holder: the new account, its contact verifications, the list of
+   networks and nodes;
+2. in every network where `A` is the only administrator, reclaim one of `A`'s nodes from the host (ADR 0023 §2.1) and
+   hand over at once, back to back; the step shows done only when the client shows the replacement final (ADR 0024
+   §2.14), or the user declines it and accepts that the network freezes (question Q6);
+3. reclaim every other owned node from its host (ADR 0023 §2.1);
+4. replace `A` in the other networks where it is an administrator (pending Q3(a)), and warn the administrators of every
+   network with a join request that the reclaim dropped (ADR 0023 §2.4 item 1);
+5. seal, with the acknowledgements of 2.4 and 2.8;
+6. per listed network, the seal's state: confirmed by a read-back (2.7 path 1) or pending; per owned node, "seal sent;
+   reclaim from the host" (2.7 path 2); per network where `A` is an administrator: not reached, delivered, folded or
+   frozen (2.7 path 6).
+
+**Deletion.** When the seal is confirmed in every listed network (2.7 path 1), shows folded, frozen or "no longer an
+administrator" in every network where `A` was an administrator, each computed by the client from the governance log
+and finality certificates it syncs (2.7 path 6), never from a gateway's answer, and the handover steps are done or
+declined, the client deletes the old account's remaining keys, sessions, mailbox keys and write grants in one
+transaction (wiped as secret types are, ADR 0001 §2.5; the deletion test is bound to the actual stored rows and field
+types, not to a marker trait), keeps the seal bytes and the old `AccountId` (to re-publish at each start, 2.7 path 1, and
+to recognise the account), and, as the user chooses, keeps a read-only local archive of the old account's history or
+deletes it (kept by default with a delete choice: question Q3 of this ADR, decided). The archive holds decrypted messages
+only, under the profile's SQLCipher key: no key, session, grant or seed of the old account stays with it, and nothing in
+it can sign, send or receive. A user who decides not to seal ends the closing state with the same deletion, after a
+confirmation that says the old account then stays usable by whoever has the seed and can only be sealed later from the
+paper seed (`seal_from_seed`).
 
 - For: the seal can wait for the handover in one-administrator networks; one active account in the UI, so the user
   never keeps using the exposed account by mistake; no account switcher.
 - Cost: one more state in the store and the SDK, the checklist screen, and the deletion path.
-- Security cost: none found. Someone who unlocks the device could seal the old account (already compromised) or sign
-  a handover as it; a seed holder can do both anyway.
+- Security cost: the old signing keys stay on the device until the checklist is done (longer where the replacements
+  of pending Q3(a) are needed). Someone who unlocks the device could seal the old account (already compromised) or sign
+  a replacement as it, with the password or presence; a seed holder can do both anyway. The seed itself is deleted on
+  entering the closing state.
 
 **Option 2 — a single account per device.** CA-03 replaces the old account: the seal, if any, must be signed before
 CA-03 (or later only from the paper seed with `seal_from_seed`), and the old key is deleted at CA-03. Simplest. But the
@@ -705,7 +979,7 @@ keeps the exposed account usable, which is the opposite of the guidance, and it 
 unlock, notifications, network membership, connections kept apart). If multi-account is wanted for other reasons, it is
 its own design, and even there a closing or sealed account must not be usable.
 
-**Recommendation: Option 1.** Order in the flow: SE-01, then CA-03 onward for the new account, then the closing
+**Decision: Option 1** (question Q2). Order in the flow: SE-01, then CA-03 onward for the new account, then the closing
 checklist. Seal as early as possible, except where a one-administrator handover is pending; nodes do not need to wait
 (sealing before the host reclaim only leaves the node without a remote owner for a while). The seal and every request
 of the new account go on separate connections (the ADR 0021 §2.13 rule, applied to two accounts), so no node is told by
@@ -716,12 +990,12 @@ a shared connection that the new account belongs to the sealed one. The same IP 
 
 | Item | Answer |
 |---|---|
-| DoS cost paid before rejection | Fixed-size refusal before decoding; canonical decode; account-known lookup; an already sealed account answers with no signature work; a forged seal costs one `XEdDSA` verification; a genuine seal with a corrupted ML-DSA signature costs one dual verification per request until a valid copy arrives, inside the per-connection bucket (ADR 0014 §2.1; the stale-list residual, 2.5 step 5). Every write for a sealed account, and every intro request that targets one of its devices, is refused after decode, before any signature (2.5). On the client, a seal of an account without local state is dropped by a lookup before any signature, and a sealed sender's first message is refused by a lookup before its records are verified (2.6). Storage of a sealed account is smaller than of an open one; a node stores no seal of an account it does not hold (the owner seal is one per node); a client's seals are bounded by its local state (2.6). **Propagation cost, bounded per seal** (2.7 path 4): a 32-byte announcement before any body, a body only to a node that stores a row and lacks the seal, cross-key announcements only up to the `IdentityDoc` key and down from the `IdentityDoc` and `DeviceList` keys; at most `3·(3 + D)·k² + C·k` announcements and `(3 + B)·k + C` bodies of 3 412 bytes once per seal (with `k = 8`, `D = 3`: at most 1 152 announcements, about 37 KB, and 48 bodies, about 164 KB), and on a change of one key's responsible set at most `k − 1` announcements and one body per newly responsible node, at that key only. Minting and sealing accounts costs the swarm the same order as replicating the rows the attacker published when the bundles exist; with a large `DeviceList` and no bundles the down announcements are an amplification of `(2 + D)·k` lookups and `(2 + D)·k²` announcements (about 1 030 and 8 300 at `D = 127`), bounded once per admitted account and inside the admission and quota limits (2.7). |
-| Bypass paths | Directory writes: every kind refused (2.5). Other DHT positions in k-copies mode: the client publishes to every swarm key it can see and PS-032 must keep the invariant that any node holding any row holds the seal, by bounded announcements and a pull for rows no join shows (2.7 paths 1 and 4). Intro queue (mailbox protocol): `ReserveIntro`/`PutIntro` targeting the account refused at the node with `DENIED`, the one answer shape of ADR 0021 §2.7, keyed on the sealed state across the two store files, `PutIntro` re-reading it after its commit, purge re-run at start-up (2.5). First-message records inside E2EE: refused at decrypt-then-bind by the client (2.6). Existing sessions: deleted. Mailboxes: not linkable by a node by design, covered by contacts' block and write-key rotation; the clear sender header is not a refusal key (2.5). Handle entries: co-located nodes only, otherwise resolved by the client (2.5). Governance: only through the position-bound log entry, appended only at the tip and chosen between siblings by the fork rules, independent of arrival order, which never displaces a quorum-signed operation by itself and cannot be outrun by the sealed administrator's own approvals; a fork between two quorum-signed operations around it is decided by the general fork-choice rule of PS-042 (2.8). Node ownership: local refusal under the keys pinned at the claim (2.8). **MLS (Phase 6 communities, Phase 8 small groups):** `pigeon.mls-binding.v1` certificates are signed with the identity key (ADR 0006 §2.4), so a seed holder can sign new binding certificates for the sealed account and join or stay in groups; members must refuse a certificate of a sealed account and remove its leaves (spec §8 seam, section 7). Relays and bridges: they carry seals like records (2.7). Outbound side: the sealing device's core allows only the four operations of 2.4 and refuses the rest. Error-code path: a `SEALED` code is never a proof (2.5). |
-| Revocation and expiry timing | No expiry, ever. In force at each verifier from the commit of the first valid seal it receives, in any order of arrival; not retroactive; no trusted time is used (2.2). Governance effect from the entry's chain position; approvals the sealed administrator signed at earlier positions still count, except against its own entry at the same position (2.8 item 3, R13). A floor for `v1` seals is raised only if `v1` becomes forgeable (2.1). |
-| Bootstrap and stale-state recovery | A new node gets the `IdentityDoc` and the seal together by replication; reconciliation announces a seal within each key, up to the `IdentityDoc` key and down from the `IdentityDoc` and `DeviceList` keys, and every node holding a row elsewhere, custodians included, pulls it on its first write of the account and at the PS-032 cadence (2.7). A crash before the down announcements are done is finished at start-up from the pending-announcement row (2.7). A node that lost its database accepts the first record it sees until a seal reaches it again (AG6 gap, R7). A crash between the sealing commit and the intro purge is finished at start-up (2.5). A client that lost its store re-learns from any fetch or notice; a device restored from the seed checks for a seal before activating the account (2.6). An owner's removal of a sealed account keeps a tombstone (2.5); the ownership store keeps the owner's seal (2.8). |
-| Secrets reaching env, disk or logs | No new secret type. The seal is public. The old key stays in SQLCipher under the existing wrap until deletion (2.9); the history archive keeps no key (2.9); `seal_from_seed` keeps the seed inside `pigeon-crypto` and stores nothing (2.4); the acknowledgement value is not a secret. Nodes log no `AccountId` at info or above. Nothing about the new account goes on a connection with the old one (2.9). |
-| Canonical form of every hashed or signed input | Signed bytes `domain || account_id`, rebuilt from the decoded value; exact field lengths and one encoded size; canonical protobuf re-encode; `XEdDSA` `s < L`; `account_id` is verified against the `IdentityDoc` whose identity key hashes to it (ADR 0001 §2.9); the governance wrapper binds `network_id`, the previous entry hash and the canonical seal bytes under `pigeon.governance-op.v1` (2.8), its exact encoding fixed by PS-042 under ADR 0011 §2.1; the publish answer for a seal has one encoding (`version = 0`, 2.5 step 7). |
+| DoS cost paid before rejection | Fixed-size refusal before decoding; canonical decode; account-known lookup; an already sealed account answers with no signature work; a forged seal costs one `XEdDSA` verification; a genuine seal with a corrupted ML-DSA signature costs one dual verification per request until a valid copy arrives, inside the per-connection bucket (ADR 0014 §2.1; the stale-list residual, 2.5 step 5). Every write for a sealed account, and every intro request that targets one of its devices, is refused after decode, before any signature (2.5). On the client, a seal of an account without local state is dropped by a lookup before any signature, and a sealed sender's first message is refused by a lookup before its records are verified (2.6). A seal found in a frame that fails binding (the seal-only exception) costs the lookup, then at most one dual verification, after a decryption already paid, inside the mailbox write proof and intro limiter that bound the frames (2.6). A seal on the governance plane is dropped before any signature unless its account is an administrator without a held seal (ADR 0011 §2.7 S1); at most one per administrator. The owner exception verifies after an answer identical to `UNKNOWN_ACCOUNT`, one queued verification per connection (2.5 step 3). Storage of a sealed account is smaller than of an open one; a node stores no seal of an account it does not hold (the owner seal is one per node); a client's seals are bounded by its local state (2.6). **Propagation cost, bounded per seal** (2.7 path 4): a 32-byte announcement before any body, a body only to a node that stores a row and lacks the seal, cross-key announcements only up to the `IdentityDoc` key and down from the `IdentityDoc` and `DeviceList` keys; at most `3·(3 + D)·k² + C·k` announcements and `(3 + B)·k + C` bodies of 3 412 bytes once per seal (with `k = 8`, `D = 3`: at most 1 152 announcements, about 37 KB, and 48 bodies, about 164 KB), and on a change of one key's responsible set at most `k − 1` announcements and one body per newly responsible node, at that key only. Minting and sealing accounts costs the swarm the same order as replicating the rows the attacker published when the bundles exist; with a large `DeviceList` and no bundles the down announcements are an amplification of `(2 + D)·k` lookups and `(2 + D)·k²` announcements (about 1 030 and 8 300 at `D = 127`), bounded once per admitted account and inside the admission and quota limits (2.7). |
+| Bypass paths | Directory writes: every kind refused (2.5). Other DHT positions in k-copies mode: the client publishes to every swarm key it can see and PS-032 must keep the invariant that any node holding any row holds the seal, by bounded announcements and a pull for rows no join shows (2.7 paths 1 and 4). Intro queue (mailbox protocol): `ReserveIntro`/`PutIntro` targeting the account refused at the node with `DENIED`, the one answer shape of ADR 0021 §2.7, keyed on the sealed state across the two store files, `PutIntro` re-reading it after its commit, purge re-run at start-up (2.5). First-message records inside E2EE: refused at decrypt-then-bind by the client (2.6). Existing sessions: deleted. Mailboxes: not linkable by a node by design, covered by contacts' block and write-key rotation; the clear sender header is not a refusal key (2.5). Handle entries: co-located nodes only, otherwise resolved by the client (2.5). Governance: only as a side entry (ADR 0011 §2.7 S1), with no position, so it can never displace or invalidate a spine entry; it reaches the governance of each network by path 6 of 2.7 (the sealing client to a member node, member nodes relay seals to their member peers and so to the witnesses, administrators' clients fold it in under S4 without user action); member nodes never author an entry; bridges never carry it into another network's governance; conflicting quorum-signed entries are decided by witnessed finality (ADR 0024) (2.8). Revoked sealing device: the seal-only first message and the receiver's rule for a seal found in any decrypted frame (2.4 item 3, 2.6, with its bypass analysis). A seal delivered only to the owner's devices: they re-publish it before they stop (2.6). Node ownership: local refusal under the keys pinned at the claim (2.8). **MLS (Phase 6 communities, Phase 8 small groups):** `pigeon.mls-binding.v1` certificates are signed with the identity key (ADR 0006 §2.4), so a seed holder can sign new binding certificates for the sealed account and join or stay in groups; members must refuse a certificate of a sealed account and remove its leaves (spec §8 seam, section 7). Relays and bridges: they carry seals like records (2.7). Outbound side: the sealing device's core allows only the four operations of 2.4 (and, pending Q3(b), the closing state's own replacement), builds seal notices only from the stored seal bytes, and refuses the rest. Error-code path: a `SEALED` code is never a proof (2.5). |
+| Revocation and expiry timing | No expiry, ever. In force at each verifier from the commit of the first valid seal it receives, in any order of arrival; not retroactive; no trusted time is used (2.2). Governance: a seal acts at each node on receipt on the open epoch's admissions (S2); at each witness on receipt, an entry that needs the sealed key and omits the seal gets no vote from a witness that holds it (ADR 0024 §2.9), while an entry justified before stands; the sealed key's approval still counts in a spine entry whose checkpoint omits the seal (S5); from the spine entry that lists it, the administrator is removed (S3) (2.8 item 2, R17). A floor for `v1` seals is raised only if `v1` becomes forgeable (2.1). |
+| Bootstrap and stale-state recovery | A new node gets the `IdentityDoc` and the seal together by replication; reconciliation announces a seal within each key, up to the `IdentityDoc` key and down from the `IdentityDoc` and `DeviceList` keys, and every node holding a row elsewhere, custodians included, pulls it on its first write of the account and at the PS-032 cadence (2.7). A crash before the down announcements are done is finished at start-up from the pending-announcement row (2.7). A node that lost its database accepts the first record it sees until a seal reaches it again (AG6 gap, R7). A crash between the sealing commit and the intro purge is finished at start-up (2.5). A client that lost its store re-learns from any fetch or notice; a device restored from the seed, or newly linked, checks for a seal before activating the account and re-publishes it (2.6); every connection's own-record compare reads the seal field (spec §4.7 step 1, 2.6). Nodes of the `IdentityDoc` key that lost rows without a membership change pull from another node of that key, a random one per period (2.7 path 4, R7). A governance node that joins or restarts gets pending seals with the open epoch's side set by sync (ADR 0011 §2.7 checklist); administrators' clients re-deliver at each start until folded or frozen (2.7 path 6). An owner's removal of a sealed account keeps a tombstone (2.5); the ownership store keeps the owner's seal (2.8). |
+| Secrets reaching env, disk or logs | No new secret type. The seal is public. The closing state deletes the old seed on entry and keeps only the two signing keys (and the history-access key until the archive is built) in SQLCipher under the existing wrap until deletion (2.9); the history archive keeps no key (2.9); `seal_from_seed` keeps the seed inside `pigeon-crypto`, signs and wipes the seed and the signing keys before any network I/O, wipes the account-state key once the account state is read, and stores only public bytes (2.4); the acknowledgement value is not a secret. Nodes log no `AccountId` at info or above. Nothing about the new account goes on a connection with the old one (2.9). |
+| Canonical form of every hashed or signed input | Signed bytes `domain || account_id`, rebuilt from the decoded value; exact field lengths and one encoded size; canonical protobuf re-encode; `XEdDSA` `s < L`; `account_id` is verified against the `IdentityDoc` whose identity key hashes to it (ADR 0001 §2.9); in governance the seal travels as its own canonical bytes and is listed in a checkpoint by the sealed `account_id` (item kind `0x02`, items strictly ascending), inside a spine message whose `network_id` carries a one-byte length (ADR 0011 §2.7, PS-528 F12); no governance id or order is computed over seal bytes or signatures; the publish answer for a seal has one encoding (`version = 0`, 2.5 step 7). |
 
 ## 3. Abuse analysis (criterion 3)
 
@@ -729,7 +1003,10 @@ a shared connection that the new account belongs to the sealed one. The same IP 
 next fetch or from the seal notice and show "if you did not close it, someone else holds your recovery seed" (2.6),
 which is a detection the owner did not have before. The thief gains a permanent end of an account that was already
 compromised; before the seal it already had a repeatable version of the same harm (revoking all the owner's devices,
-threat model §2.6), so the harm is made permanent, not new. In governance the thief loses its own votes (2.8). The thief
+threat model §2.6), so the harm is made permanent, not new. In governance the thief loses its own votes once the seal reaches the
+witnesses and from the checkpoint that lists it (2.8 item 2); in a network where the account is the only administrator
+and no handover was justified first, a thief's seal freezes governance (2.8; the S4 exemption, pending Q3(b), does not
+change what witnesses vote). The thief
 can use the moment as a pretext ("I had to close my account, here is my new one"); the seal names no successor, so the
 thief's new account is a stranger to every client, and the contact notice tells contacts to verify any replacement in
 person (R11).
@@ -737,6 +1014,16 @@ person (R11).
 **A seed holder sealed without the owner knowing.** Same as above, discovered later: until the owner's device receives
 the seal, it keeps operating and contacts that have the seal refuse its messages. The owner cannot undo it. The owner
 follows SE-01 (a new account), which the guidance already asks of anyone whose seed is exposed.
+
+**A seed holder delivers a seal only to the owner's devices** (PS-528 F4). Meant to stop the owner's devices while
+contacts keep trusting the account. Refused: a device that accepts its own account's seal re-publishes it to every
+listed network, to its owned nodes, to governance and to its contacts before it stops (2.6), so the seal becomes as
+public as if the owner had sealed.
+
+**A seed holder revokes the owner's devices, then the owner seals** (PS-528 F3). The contacts that learned the
+revocation deleted their sessions with the owner's device, so a notice on those sessions would not arrive. The sealing
+device sends a seal-only first message to those contacts (2.4 item 3), and they apply a valid seal found in any frame
+they decrypt, whatever its binding (2.6).
 
 **A seed holder who does not seal.** The silent thief, who reads history and impersonates the owner quietly, is not
 affected until the owner seals. The seal is the owner's tool against this thief.
@@ -759,12 +1046,14 @@ record (its own prefix-free domain). Replaying a seal into another network's swa
 effect: retirement is global.
 
 **Conflicting records.** Seal against any record, in any order: sealed. Seal against seal: equivalent. Seal against a
-concurrent governance operation of the sealed administrator: decided by chain position; an operation that keeps its
-threshold without the sealed vote wins and the seal is re-appended at its tip, one that needs the sealed vote loses to
-the entry at the same position (2.8 item 3). Two quorum-signed operations on either side of the entry (`T → Q1`
-against `T → E → Q2`): decided by the general fork-choice rule of PS-042, one of them is proposed again (2.8 item 3,
-"What these rules do not claim"). An administrator-sealed entry wrapped at an older position by a node that wants to
-undo its own expulsion: never wins (2.8 item 3, first rule). Seal against a concurrent write on a node: the sealed state is
+concurrent governance operation of the sealed administrator: a seal takes no height, so it never competes with a spine
+entry; an admission that needs the sealed vote is void in the epoch where the seal is held (S2); a spine entry that needs
+the sealed vote and omits the seal stays valid (S5) but gets no vote from a witness that holds the seal, so it stands
+only if the witnesses justified it before the seal reached them (2.8 item 2). The fork `T → Q1` against `T → E → Q2` of
+the first version cannot arise: the seal `E` takes no height; two complete siblings at one height need an
+equivocation, a moved vote or a stolen key, and witnessed finality decides them (ADR 0024). A seal handed to nodes by a
+node or an administrator that wants to undo an expulsion: changes nothing on the spine (Exploits A and B, 2.8). Seal
+against a concurrent write on a node: the sealed state is
 re-read inside the write transaction of the directory database; the intro store re-checks it inside `PutIntro` and
 after its commit, and is purged again at start-up (2.5).
 
@@ -783,7 +1072,12 @@ code (2.5). Can refuse to store or serve a seal (withholding): the client asks o
 other paths (2.7).
 
 **A quantum adversary able to forge `XEdDSA`.** Cannot forge a seal without also forging ML-DSA-65 (dual signature),
-so it cannot end arbitrary accounts.
+**at a verifier that already holds or pins the account's post-quantum key** (PS-528 F8). The `AccountId` commits to the
+classical identity key only (ADR 0001 §2.9; ADR 0012 Q3), so such an adversary can forge an `IdentityDoc` with a
+post-quantum key of its own and a matching seal, and present the pair to a verifier that never held the account: a node
+that never stored it (which then refuses the genuine records), or a client resolving a handle or a link. The account
+is then shown closed at that verifier. This is the trust-on-first-use gap of ADR 0012 §2.8 for post-quantum keys,
+not a property of the seal; threat model §2.6 states it (card PS-546).
 
 **Per-actor before and after.** "Before" is v1 with the guidance screen only; "after" is with the seal, once the actor
 has received it unless the row says otherwise.
@@ -792,7 +1086,7 @@ has received it unless the row says otherwise.
 |---|---|---|
 | Owner, seed exposed | Starts a new account; the old one stays alive in the thief's hands for good | Starts a new account, seals the old one (at any time while a device or the paper holds the key); the old account is dead wherever the seal arrives |
 | Owner, seed not exposed, retiring | Can only go silent; the account stays usable by any future finder of the seed | Can end the account for good |
-| Seed holder (thief) | Keeps the account: new devices, bundles, sessions, messages, history, administrative roles, without any visible change | Can still read the old history (seed-derived, ADR 0019) and still use the account toward verifiers that never received the seal (R1); refused by every client and node that has it, in every record, message, governance and administration path; can seal first (permanent end of an already compromised account) |
+| Seed holder (thief) | Keeps the account: new devices, bundles, sessions, messages, history, administrative roles, without any visible change | Can still read the old history (seed-derived, ADR 0019) and still use the account toward verifiers that never received the seal (R1); refused by every client and node that has it, in every record, message and node administration path, and in governance once the seal reaches the witnesses and from the checkpoint that lists it (2.8, R17); can seal first (permanent end of an already compromised account) |
 | Contact that received the seal | Keeps trusting the old account; a "new account" is a stranger it must verify | Refuses every message and record of the old account; sees one notice; must still verify the new account in person |
 | Contact that never received it | Keeps trusting the old account | Unchanged (R1) |
 | Stranger contacted by the seed holder | Sees a message request from the account | The same until it accepts or replies, when the CB1 fetch returns the seal (if the node holds it) |
@@ -801,13 +1095,13 @@ has received it unless the row says otherwise.
 | Node that lost its database | Accepts the first record it sees (AG6 gap) | Unchanged until the seal reaches it again (R7) |
 | Bridge node | Copies the thief's newer records to its other networks | Copies the seal, with priority; copies nothing else of the account |
 | Owned node (owner sealed) | Takes administration actions from the thief until the host reclaims it (PS-525) | Refuses them from the seal's commit; no remote owner until the host reclaim |
-| Other administrators (two-administrator network) | Blocked by the thief's vote (more than half of two) | The remaining administrator decides alone after the entry (2.8) |
-| Single-administrator network | Thief and owner race; nobody else can act | Owner hands over then seals; or seals and freezes governance; the race remains |
+| Other administrators (two-administrator network) | Blocked by the thief's vote (more than half of two), unless the user still signs as A (pending Q3(a)) | The remaining administrator's client folds the seal in alone with a checkpoint, without user action, and then decides alone (2.8, 2.7 path 6) |
+| Single-administrator network | Thief and owner race; nobody else can act; the replacement that becomes final first wins (ADR 0024 §2.14) | Owner hands over (done when shown final) then seals; or seals and freezes governance, which binds the seed holder once the seal has reached the witnesses; the race remains (R17) |
 | Unlocked-device grabber | Can revoke devices with the password or presence | Can also seal with the password or presence and the acknowledgement |
 | Lying node | Can withhold records | Can withhold the seal; cannot fake one |
 | Node at another DHT position of the account (k-copies mode) | Accepts the thief's `DeviceList`, bundles and prekeys and serves them to strangers | Receives the seal from the sealing client (every swarm key) or by the PS-032 invariant, then refuses and purges as any sealed node (2.7) |
 | MLS group member (Phase 6, Phase 8) | Accepts new binding certificates the thief signs with the identity key | Refuses certificates of the sealed account and removes its leaves, once the seam is implemented (section 7) |
-| Member node of a private network | Cannot change the administrator set | Can append an administrator-sealed entry at its tip when it holds the seal; cannot make one win at an older position or displace a quorum-signed operation (2.8) |
+| Member node of a private network | Cannot change the administrator set | Relays a seal it verified to its member peers; with witness status, votes for finality (ADR 0024) and gives no vote to an entry that needs the sealed key and omits the seal; never authors a governance entry and cannot use a seal to displace or invalidate a spine entry (2.8) |
 | Swarm readers, wire observers | See the account's public records | See a seal (the account is closed) and, at publication, the IP and time of the sealing device |
 
 ## 4. Residual risks
@@ -816,29 +1110,32 @@ Severity is the security lead's rating of what remains with the design as propos
 
 | # | Residual | Severity | Mitigation in this design |
 |---|---|---|---|
-| R1 | A client or node that never receives the seal keeps trusting the account | HIGH (inherent; it is the reason the seal is not a full defence) | Four propagation paths with priority (2.7); copy that claims no more (2.6) |
+| R1 | A client or node that never receives the seal keeps trusting the account | HIGH (inherent; it is the reason the seal is not a full defence) | Six propagation paths with priority, a read-back confirmation, re-publication by every own device that receives the seal (2.6, 2.7); copy that claims no more (2.6) |
 | R2 | A mistaken seal cannot be undone | MEDIUM | Gate plus acknowledgement in the core operation; checklist order (2.4, 2.9) |
 | R3 | A seed holder can end the account permanently | LOW (the account is already compromised; the harm already existed as a repeatable revocation) | Detection notice on the owner's devices (2.6) |
-| R4 | Sealing the only administrator freezes the network's governance; a seed holder can win the handover race | MEDIUM | Hand over, then seal; administrator list on the sealing screen (2.8) |
+| R4 | Sealing the only administrator freezes the network's governance; a seed holder can win the handover race (the replacement the witnesses justify first stands, ADR 0024 §2.14) | MEDIUM | Hand over first, done when shown final, then seal; administrator list on the sealing screen (2.8, 2.9) |
 | R5 | Networks the owner's `IdentityDoc` never listed, and nodes that never held the account, never get the seal | MEDIUM | Bridges and replication where they reach; nothing else can |
 | R6 | A stranger can see a message request from a sealed account before accepting it | LOW | The CB1 fetch before a reply; question Q7 |
-| R7 | A node that lost its database, or whose owner purged tombstones, can be re-seeded with the account | LOW | Reconciliation always offers seals; the purge is explicit and warns |
+| R7 | A node that lost its database, or whose owner purged tombstones, can be re-seeded with the account | LOW | Every node that holds a row pulls the seal at the cadence, nodes of the `IdentityDoc` key from another node of that key, a random one per period (2.7 path 4); the purge is explicit and warns |
 | R8 | The sealing device's IP and timing link the old account to the new one | LOW to MEDIUM | Separate connections (2.9); IP and timing are not protected in v1 (spec §4.8) |
 | R9 | Software that predates the seal fails open (it trusts a sealed account) | HIGH if the seal ships after v1; none at v1 launch if it ships in v1 | Section 5 |
 | R10 | The seal does not stop the seed holder from reading the old history, or from impersonating the owner under a new account | Inherent (not a property the seal claims) | The guidance and the notices say so |
 | R11 | A seed holder can use a seal as a pretext for its own "new account" | LOW | The seal names no successor; the contact notice asks for in-person verification |
 | R12 | With every device and the paper lost, nobody the owner controls can seal | Inherent | None; same as "without devices and without the seed, the account is unrecoverable" (spec §3.5) |
-| R13 | Approvals a sealed administrator signed before its entry's position still count, even if signed after the seal existed (no trusted time), except against its own entry at the same position | LOW (a quorum still needs the other administrators; see the timing note below the table) | The entry is appended as early as any holder of the seal can; a sibling that needs the sealed vote loses to the entry, so the seed holder cannot delay it (2.8 item 3) |
+| R13 | A spine entry approved with the sealed key that the witnesses justified before the seal reached them stands (S5; ADR 0024 §2.9), even if it was signed after the seal existed: no trusted time separates the owner's last honest approval from a seed holder's | LOW (a quorum of the other administrators is still needed wherever the sealed key alone does not meet the threshold; see the timing note below the table and R17) | Path 6 delivers the seal to the witnesses with the highest priority; admissions approved with the sealed key are void wherever the seal is held in their epoch (S2) (2.7, 2.8 item 2) |
 | R14 | Sealing an honest administrator whose seed was exposed raises the share of every other compromised administrator | MEDIUM in two-administrator networks, LOW otherwise | The sealing screen shows the remaining administrators and their resulting share (2.8) |
 | R15 | A peer with a genuine seal can make a node spend one dual verification per request by corrupting the ML-DSA signature, until a valid copy arrives | LOW | Per-connection bucket (ADR 0014 §2.1); same as the ADR 0014 stale-list residual |
-| R16 | A fork around an *administrator sealed* entry (`T → Q1` against `T → E → Q2`) leaves one majority-signed operation unapplied until it is proposed again | LOW (the operation is re-proposed, nothing is applied that lacked its threshold; the same class exists for every threshold-1 admission) | The general fork-choice rule of PS-042, deterministic over the log, with this scenario as a required test (2.8 item 3) |
+| R16 | Withdrawn (PS-550). The fork `T → Q1` against `T → E → Q2` cannot arise: a seal takes no height (ADR 0011 §2.7). Conflicting quorum-signed entries are decided by witnessed finality (ADR 0024) | — | — |
+| R17 | Between a seal and its arrival at the witnesses of a network, an entry they justify stands, admissions included; in a network frozen at zero administrators the nodes so admitted stay members for good | MEDIUM in a one-administrator network sealed without handover, LOW otherwise | Path 6 first, with the highest priority; hand over first; with remaining administrators, review and expel by the majority rule (ADR 0023 R4) (2.7 path 6) |
+| R18 | The sealing client cannot confirm that an owned node stored the owner's seal (its answer equals `UNKNOWN_ACCOUNT`, 2.5 step 3) | LOW (the seal only removes remote control earlier; the host reclaim installs the new owner) | Re-publication at each start; the checklist shows "seal sent; reclaim from the host" (2.7 path 2, 2.9) |
 
 **Timing note for R13 (and card S12b).** A seed holder of honest administrator A (A's exposed seed) who times a seal of A
-cancels A's own concurrent approval of an operation in flight: the operation is counted without A's vote at the same
-position (2.8 item 3, second rule), so an expulsion of the thief's node that A approved and that needed A's vote falls
-below its threshold and the entry wins. The operation is proposed again under `n - 1` administrators, where a second
-compromised administrator can block it. This is the price of making the entry impossible to outrun, and the sealing
-screen already shows the remaining administrators and their shares (2.8, R14). S12b records it in the threat model §2.6.
+cancels A's own approvals of operations in flight that need A's vote. An admission that A approved is void wherever the
+seal is held in its epoch (S2). A spine entry that A approved, that needs A's vote, omits the seal and is not yet
+justified when the seal reaches the witnesses gets no honest vote (ADR 0024 §2.9), so an expulsion of the thief's node
+that needed A's vote must be proposed again, with the seal listed, under `n - 1` administrators, where a second
+compromised administrator can block it. This is the price of a seal that binds the seed holder, and the sealing screen
+already shows the remaining administrators and their shares (2.8, R14). S12b records it in the threat model §2.6.
 
 ## 5. Does it matter that the seal ships in v1?
 
@@ -850,10 +1147,11 @@ forever. Judged point by point:
   simply keeps the account alive. Old nodes would also refuse to store a seal (an unknown record kind is `INVALID`),
   so they would keep serving the thief's records.
 - **Correct, and stronger than stated: governance.** The validity of a governance log is a function every node of a
-  network must compute identically (2.8). Adding a new entry kind after networks exist changes that function; nodes
-  that do and do not know it disagree on which later operations are valid, and the network splits until all nodes
-  upgrade. Putting the entry kind into PS-042 from its first version avoids a governance format change later. PS-042 is
-  in the backlog, so this is cheapest now.
+  network must compute identically (2.8). Adding a new side-entry kind and checkpoint item kind after networks exist
+  changes that function; nodes that do and do not know it disagree on which later operations are valid, and the
+  network splits until all nodes upgrade. Putting the seal side entry and checkpoint item kind `0x02` (ADR 0011 §2.7)
+  into PS-042 from its first version avoids a governance format change later. PS-042 is in the backlog, so this is
+  cheapest now.
 - **Overstated: "forever".** A later release can raise floors (ADR 0012 AG3, V10): a new protocol id that carries
   seals, a client `min_protocol_version` that refuses nodes without it, and the update channels of ADR 0020. Old
   clients stay exposed **until they update**, not forever; but some never update, and in a peer-to-peer network with
@@ -866,14 +1164,15 @@ forever. Judged point by point:
   screens are all in the backlog, so the seal can be designed into them rather than retrofitted.
 
 **Conclusion.** The argument holds in substance. If the seal is wanted at all, the verifier side (node and client
-rules, propagation, the governance entry) costs the least and protects the most when it is in the first release that
+rules, propagation, the governance side entry) costs the least and protects the most when it is in the first release that
 users install. Shipping only the verifier side in v1 and the issuing operation later would not be a shortcut that
 needs redoing, but it gives v1 users with an exposed seed nothing, and the issuing side is a small part of the cost, so
 this ADR does not recommend splitting.
 
 ## 6. Implementation cost and v1 fit (criterion 6)
 
-Proposed cards. Points use the board's scale; each card ships its negative tests and, where it adds a rule, a
+Cards, as proposed and now on the board (PS-529 to PS-548; each S label below names its card in the routing table of
+section 11.1). Points use the board's scale; each card ships its negative tests and, where it adds a rule, a
 negative control that proves the rule fires. Cards are 2 or 3 points and split at crate boundaries (the card-size rule
 of the studio); inside `pigeon-node` they split by module, so each stays inside the file-size budget. Owners and
 reviewers follow the role table of `.studio/producer.md`: `crates/store` belongs to crypto-engineer, e2e user flows to
@@ -895,9 +1194,13 @@ security-lead reviews all crypto-engineer work and governance.
 | S5c | Store: the closing state and the deletion transaction of the old account (2.9), with the deletion test bound to the actual stored rows and field types; the history archive holds no key | crypto-engineer | security-lead | 2 | `pigeon-store` | S5a |
 | S5b | SDK publication: the seal to every swarm key in every network (2.7 path 1) and to owned nodes, confirmation per network, seal notices on existing sessions and through the intro fallback, separate connections, the closing checklist state | sdk-engineer | security-lead | 3 | `pigeon-sdk` | S5a, S5c, S2, S4c, PS-313 (envelope type for the seal notice, spec §8 seam 1), PS-503 (intro fallback) |
 | S5d | CLI exposes the seal: a `seal` command over `seal_account` with an explicit acknowledgement argument that has no default, the password asked as for revoking; a `seal-from-seed` command over `seal_from_seed` that reads the seed only with the hidden input of PS-408 and refuses a non-terminal input as PS-431 does; flag rows in the CLI guide | sdk-engineer | security-lead | 2 | `crates/cli`, `docs/guide/cli.md` | S5b (so S5d also waits for M2, through PS-313), PS-408, PS-431 |
-| S6 | Governance: the *administrator sealed* entry (2.8 items 1 to 6): the position-bound wrapper, the appender's signature (an administrator, or a member node's per-network key under a domain registered in ADR 0001 [A4]), append only at the tip with the choice between sibling branches made by the fork rules, independent of arrival order, the four rules of item 3 and the re-append, the exception named in criteria 1 and 2, the zero-administrator state, thresholds never silently unreachable | node-engineer | security-lead | +3 inside PS-042 | `pigeon-node` | S1, S6a, S6b |
-| S6a | Governance fork choice, design: a general, deterministic fork-choice rule for entries below majority (threshold-1 admissions and *administrator sealed* entries) as defined in 2.8 item 3, as a short section of the PS-042 design or an amendment of ADR 0011; it also states the bound on the sibling branches a node holds as candidates. A card of its own because the board takes one owner per card (the previous revision gave S6b two) | security-lead | technical-director | 1 | `docs/adr/` (the PS-042 design or an ADR 0011 amendment) | — |
-| S6b | Governance fork choice, implementation (needed by PS-042 with or without the seal): the rule of S6a as a criterion on PS-042, owned by node-engineer. Required tests: `T → Q1` against `T → E → Q2` in both orders of arrival; the same fork with a threshold-1 admission in place of `E`; **`E` against `Q` at the same position, where `Q` needs the sealed administrator's vote (counted without it, 2.8 item 3, second rule), in both orders of arrival, every node ending on the same branch** (this proves the choice does not depend on which entry a node appended first) | node-engineer | security-lead (code) | +2 inside PS-042 | `pigeon-node` | S6a |
+| S4e | Seal-only path, crypto (proposed by PS-550; PS-528 F3): a seal-only session-starting encryption from a verified `RemoteDevice` with no CB1 binding (the I2 and I4 exception of ADR 0011 §2.6), whose plaintext must be a seal-only frame, on a copy of an empty record that is dropped after the send and never stored, bound or reused; tests: a standby and a revoked own device can encrypt it, any other plaintext refused, the record store unchanged afterwards | crypto-engineer | security-lead | 2 | `pigeon-crypto` | S1, PS-481 |
+| S4f | Seal-only path, core (proposed by PS-550; PS-528 F3): build the seal-only frame from the stored seal bytes only (2.4 item 3); on receive, parse a seal notice or seal-only frame from the borrowed untrusted plaintext and hand out only the 3 412 seal bytes, whatever the binding result (2.6); tests: on a held session and on a first message with a missing, invalid or revoked-holder binding, any other payload in a seal-only frame refused, nothing else of the frame released | sdk-engineer | security-lead | 2 | `pigeon-core` | S4b, S4e, PS-313 |
+| S4g | Seal-only path, SDK (proposed by PS-550; PS-528 F3): which contacts get a seal-only first message (no send-ready session, or the own key not the active holder in the list joined at seal time) and the bundle fetch for it; on receive, the local-state filter, verification only under a held `IdentityDoc`, the acceptance transaction as the only store change of a refused frame, no prekey spent; tests: a revoked and a standby sender reach a contact that deleted its session; a forged seal in an unbound frame costs one verification and stores nothing | sdk-engineer | security-lead | 2 | `pigeon-sdk` | S4c, S4f, S5b |
+| S5f | Governance delivery and re-publication (proposed by PS-550; PS-528 F2, F4): path 6 of 2.7 (the seal to a member node of every network where the account administers, per-network state not reached, delivered, folded or frozen, re-delivery at each start), the re-publication by a device that receives its own account's seal (2.6), the own-record compare reading the seal field (F14); tests: an own seal received by a session only reaches the directory nodes, the governance and the contacts; a two-administrator network folds the seal with no user action | sdk-engineer | security-lead | 2 | `pigeon-sdk` | S5b, PS-042 |
+| S6 | Governance, the seal side entry (2.8, rewritten by PS-550 on ADR 0011 §2.7 and ADR 0024): S1 intake (cheap checks before any signature, keys pinned at administrator add, one seal per administrator), S2 voiding of the open epoch's admissions, S3 removal at the listing checkpoint, S4 folding by administrators' clients without user action (the exemption pending Q3(b)), S5, checkpoint item kind `0x02`, the relay of verified pending seals to member peers, the witnesses' refusal for entries that need a held seal's key (ADR 0024 §2.9), the zero-administrator state, the one majority exception named in criteria 1 and 2, thresholds never silently unreachable; ADR 0011 §2.7 tests 1 to 7 and 12 and ADR 0024 tests W1 and W23 | node-engineer | security-lead | +3 inside PS-042 | `pigeon-node` | S1, PS-542 (Done), PS-552 (Done) |
+| S6a | Governance fork choice, design. **Done**: card PS-542 (ADR 0011 §2.7: spine, epochs, side entries, the order and the progress rule) and card PS-552 (ADR 0024: witnessed finality) | security-lead | technical-director | 1 (spent) | `docs/adr/0011-*`, `docs/adr/0024-*` | — |
+| S6b | Governance fork choice, implementation (needed by PS-042 with or without the seal): the required tests and mutation controls of ADR 0011 §2.7 (tests 1 to 19) and of ADR 0024 section 6, as criteria on PS-042; the first version's tests (`T → Q1` against `T → E → Q2`, `E` against `Q` at one position) are withdrawn with the rules they tested | node-engineer | security-lead (code) | +2 inside PS-042 (the witness finality adds its own estimate, ADR 0024) | `pigeon-node` | S6a |
 | S7 | Node ownership: the claim pins the owner's `IdentityDoc` keys; the owner seal verified under them and kept in the ownership store; the owner exception of 2.5 step 3; refusal of administration actions of a sealed owner | node-engineer | security-lead (see below) | +2 inside PS-040 | `pigeon-node` | S3a |
 | S8a | Swarm invariant (2.7 path 4): any node that stores any row of an account holds its seal; 32-byte announcement before the body; announcements within a key, up to the `IdentityDoc` key, down from the `IdentityDoc` and `DeviceList` keys only; pull on first write and at the reconciliation cadence; on a membership change, offer only to the nodes newly responsible for that key; tests for the invariant and for the **per-seal bound** (at most `3·(3 + D)·k² + C·k` announcements and one body per node that stores a row for one seal; nothing at other keys on a change of one key's responsible set); ADR 0014 O7 amendment; the added criteria listed after this table | network-engineer | technical-director, with security-lead on these criteria (see below) | +3 inside PS-032 | `pigeon-node`, `docs/adr/0014-*` | S3a, S3c |
 | S8b | Bridges copy seals with the frozen `IdentityDoc`, with priority (2.7 path 5) | sdk-engineer | security-lead (see below) | +1 inside PS-036 | `pigeon-node`, `pigeon-sdk` | S3a |
@@ -908,7 +1211,12 @@ security-lead reviews all crypto-engineer work and governance.
 | S11a | End-to-end flow (F29 if Q5 is accepted), driven by the CLI: seal an account; nodes and contacts refuse its records and messages afterwards, in both arrival orders; a seed holder cannot revive it; a restore from the seed refuses it; a node at a bundle key in k-copies mode refuses after reconciliation; the two-administrator case | sdk-engineer | security-lead | 3 | `e2e/` | S11b, S5d, S3b, S3c, S4d, S6, S7, S8a, S8b |
 | S11b | Flow registry for the seal flow: the `docs/flows.yaml` entry and header ("F01-F28"), the built-in id list of `tools/flows/check_flows.py` and its fixtures under `tools/flows/fixtures/` | qa-engineer | technical-director | 1 | `docs/flows.yaml`, `tools/flows/` | S12a |
 | S12a | Spec amendments of section 7 (§0, §1, §3.1, §3.2, §3.5, §3.6.4, §3.6.5, §4.4 to §4.8, §7.2, §7.3, §8) and the decision-log row | technical-director | security-lead | 2 | `docs/architecture/v1-design.md` | this ADR Accepted |
-| S12b | Threat model §2.6 (what a seal does and does not do) and the ADR amendments of section 7 not made by another card (ADR 0012 §2.2 V14, ADR 0019 F4); in the threat model, the R13 note below: a seed holder who times a seal cancels an honest administrator's concurrent approval of an operation in flight | security-lead | technical-director | 2 | `docs/security/`, `docs/adr/0012-*`, `docs/adr/0019-*` | this ADR Accepted |
+| S12b | Threat model §2.6 (what a seal does and does not do) and the ADR amendments of section 7 not made by another card (ADR 0012 §2.2 V14, ADR 0019 F4, and the ADR 0011 §2.6 seal-only exception added by PS-550); in the threat model, the R13 note below: a seed holder who times a seal cancels an honest administrator's concurrent approval of an operation in flight | security-lead | technical-director | 2 | `docs/security/`, `docs/adr/0011-*`, `docs/adr/0012-*`, `docs/adr/0019-*` | this ADR Accepted |
+
+**The PS-550 rework adds criteria** to several of these cards (seal-only first messages, re-publication by a device
+that receives its own seal, governance delivery, read-back confirmation, the owner exception's answer, the pull of the
+`IdentityDoc`-key nodes, the closing state's kept keys, `seal_from_seed` order); they are listed per card in section
+11.1, and the producer adds them to `planning/tasks.yaml`. Points change only where section 11.1 says so.
 
 **Review of seal criteria on host cards whose board reviewer is not security-lead.** PS-040 (S7), PS-036 (S8b) and
 the client card S10 would have code-reviewer as their reviewer, and PS-032 (S8a) has technical-director. The board
@@ -931,14 +1239,16 @@ PS-036, PS-040, PS-042, PS-055 and PS-187, and the reviewer changes) are the pro
   still arrives. (2) A cap on the outstanding "want" answers per peer. (3) Announcements, "want" answers and pulls are
   charged to the per-connection bucket of ADR 0014 §2.1. (4) One designated down-announcer per target key (or a pull
   only for bundle keys), to cut the `(2 + D)·k²` term (2.7 path 4). (5) The bound test counts lookups and "want"
-  replies as well as announcements and bodies. (6) The pull asks one node of the `IdentityDoc` key, skips accounts it
-  already holds sealed, and also runs at start-up. (7) The pending-announcement row covers every announcement kind
+  replies as well as announcements and bodies. (6) The pull asks one node of the `IdentityDoc` key, chosen at random per
+  period, skips accounts it already holds sealed, and also runs at start-up; nodes of the `IdentityDoc` key pull from
+  another node of that key (PS-528 F11, 2.7 path 4). (7) The pending-announcement row covers every announcement kind
   (within a key, up, down), not only the down announcements.
 - **Reconciliation cadence.** The cadence of the pull and of the reconciliation has no value in the spec yet; the
   producer must obtain one before PS-032 goes Ready.
 - **S6a and S6b.** The previous S6b had two owners, which the board forbids: S6a is the design card (security-lead,
-  reviewer technical-director) and S6b is a criterion on PS-042 (node-engineer; code reviewer security-lead).
-- **S12b and R13.** The timing note under the residual table (section 4).
+  reviewer technical-director; done as PS-542 and PS-552) and S6b is a criterion on PS-042 (node-engineer; code
+  reviewer security-lead).
+- **S12b and R13.** The timing note under the residual table (section 4), as rewritten by PS-550.
 - **Process.** Code review first and one decision by security-lead on the merged list applies to every new code card
   with security-lead as reviewer. S5d also waits for M2, because it depends on S5b, which waits for PS-313.
 
@@ -946,12 +1256,12 @@ PS-036, PS-040, PS-042, PS-055 and PS-187, and the reviewer changes) are the pro
 
 | Group | Cards | Points |
 |---|---|---|
-| New cards | S1 3, S2 2, S3a 3, S3b 3, S3c 2, S4a 2, S4b 3, S4c 3, S4d 2, S5a 3, S5b 3, S5c 2, S5d 2, S9 3, S10 3, S11a 3, S11b 1, S12a 2, S12b 2 (19 cards) | 47 |
+| New cards | S1 3, S2 2, S3a 3, S3b 3, S3c 2, S4a 2, S4b 3, S4c 3, S4d 2, S4e 2, S4f 2, S4g 2, S5a 3, S5b 3, S5c 2, S5d 2, S5f 2, S9 3, S10 3, S11a 3, S11b 1, S12a 2, S12b 2 (23 cards; S4e, S4f, S4g and S5f proposed by PS-550) | 55 |
 | Criteria on existing cards | S6 +3 (PS-042), S7 +2 (PS-040), S8a +3 (PS-032), S8b +1 (PS-036), S5e +1 (PS-055), S13 +1 (PS-187) (6 cards) | 11 |
-| **Seal, total** | | **58** |
+| **Seal, total** | | **66** |
 | Independent security review of the construction before Accepted (pattern of PS-490) | security-lead or an external reviewer | about 3 |
-| General fork choice (PS-042 needs it with or without the seal): S6a design card 1, S6b criterion +2 inside PS-042 | new card and criterion | 3 |
-| **All of it** | | **about 64** |
+| General fork choice (PS-042 needs it with or without the seal): S6a design (done as PS-542 and PS-552, outside this count), S6b criterion +2 inside PS-042; the witness finality's own build estimate is ADR 0024's | criterion | 2 |
+| **All of it** | | **about 71** |
 
 The previous revision said about 49 plus the review. The difference is honest growth from the second review: the
 bounded propagation pattern and its bound test (+1 on S8a), restore and link refusal (S4d, 2), the CLI and Node.js
@@ -959,13 +1269,14 @@ exposure (S5d 2, S5e 1), the MLS seventh check on PS-187 (+1), splitting the e2e
 the documentation card into a spec card and a security card (+1), and the general fork choice (3, with its design card S6a), which the seal
 exposed but did not create. The new work falls in M1 (S1 to S5d, which change crates whose identity, directory and
 session cards are Done or in M1; S5b and S5d wait for PS-313 in M2), M2 (S8a, S8b), M3 (S6, S6a, S6b, S7), M4 (S9, S10, S5e) and M6
-(S13 on PS-187), with the e2e flow at the end.
+(S13 on PS-187), with the e2e flow at the end. The PS-550 rework adds S4e, S4f and S4g (the seal-only path, one card per crate: `pigeon-crypto`,
+`pigeon-core`, `pigeon-sdk`) and S5f (2 points; 8 points in all with S4e to S4g) for the findings F2, F3 and F4 of the independent review.
 
-**Recommendation: include the seal in v1, whole** (verifier, issuer, governance, screens). Reasons: section 5 (old
-software fails open; a later governance entry splits networks; the backlog is where the hooks are cheapest); the seal is
+**Decided by the user (Q1): include the seal in v1, whole** (verifier, issuer, governance, screens). Reasons: section 5 (old
+software fails open; a later governance side-entry kind splits networks; the backlog is where the hooks are cheapest); the seal is
 the only v1 tool that ends a stolen account for anyone; and splitting it saves little (the issuing side, S5a to S5e,
-S9 and S10, is about 17 of the 58 points). The cost is real: about 58 points plus a review, a new e2e flow, a
-larger v1 success criterion, and permanent complexity in every record path of nodes and clients. The user decides (Q1).
+S9 and S10, is about 19 of the 66 points). The cost is real: about 66 points plus a review, a new e2e flow, a
+larger v1 success criterion, and permanent complexity in every record path of nodes and clients.
 
 If the user decides against it for v1: the spec §1 wording is narrowed (2.3), the guidance screen stays as designed,
 and when a seal comes later it needs a new directory protocol id with a raised client floor and a governance-log format
@@ -982,22 +1293,28 @@ version, with R9 for every client that does not update.
 - **§3.6.4 / §3.6.5:** handle entries of a sealed account are dropped by nodes that hold the seal; elsewhere they resolve
   to a closed account.
 - **§4.5 (directory):** the seal record kind, the `SEALED` code, the order of checks, the purge and what is kept.
+- **§4.5 (first messages and decrypt-then-bind):** the seal-only first message (no binding, only the seal) and the
+  receiver's rule that a valid seal found in any decrypted frame is applied whatever the binding result, with nothing
+  else of that frame used (2.4 item 3, 2.6); card S12a.
 - **§4.4:** the swarm invariant: any node that stores any row of an account holds the account's seal, with the
   bounded propagation pattern and its per-seal message bound (2.7 path 4).
 - **§4.6:** a sealed owner's node refuses administration actions, and the claim pins the owner's `IdentityDoc` keys;
-  the *administrator sealed* log entry, its position binding and fork rule, and the zero-administrator state; and an
-  **explicit exception** in the default policy: "more than half of the administrators to change administrators" does
-  not apply to the *administrator sealed* entry, whose authority is the seal (2.8 item 6); the sentence "requiring a
-  majority prevents two conflicting operations" names the rules that replace the majority for that entry and the
-  general fork-choice rule for entries below majority (2.8 item 3), which threshold-1 admissions need as well.
+  the seal as a governance side entry folded in by a checkpoint (ADR 0011 §2.7 S1 to S5), its delivery to member nodes
+  and administrators' clients (2.7 path 6), the witnesses' refusal for entries that need the sealed key (ADR 0024
+  §2.9), and the zero-administrator state; and an **explicit exception** in the default policy: "more than half of the
+  administrators to change administrators" does not apply to the seal side entry, whose authority is the seal (2.8
+  item 5). The sentence "requiring a majority prevents two conflicting operations" is corrected by PS-545 with ADR 0011
+  §2.7 and ADR 0024, not by this ADR.
 - **§4.7:** seals propagate with the highest priority, to every swarm key of the account, through bridges and
   reconciliation.
 - **§4.8:** rows for the seal (swarm readers and nodes see that an account is closed; the sealing device's IP and time).
 - **§7.2:** a new flow (number per Q5). **§7.3:** attacks that must fail: any record, bundle, batch or intro write for a
   sealed account; a message from a sealed account; a seal for another account or under other keys; a `SEALED` answer
   without a seal taken as proof; a revival in either order of arrival; a governance operation by a sealed
-  administrator after its entry; an *administrator sealed* entry placed at an older position or displacing a
-  quorum-signed operation.
+  administrator after the checkpoint that lists its seal; a seal used to displace or invalidate a quorum-signed spine
+  entry (Exploits A and B, 2.8); an entry that needs the sealed key and omits the seal made final after the seal reached
+  the witnesses; a seal notice from a revoked sealing device that does not arrive; a seal delivered only to the owner's
+  devices that stays unpublished.
 - **§0:** the v1 success criterion names the new flow if it is in v1.
 - **§8:** if the seal flow takes F29, the sentence "New flows of the later phases are numbered from F29" becomes
   "from F30", and the Phase 1 row says F01-F29. A **new seam**: MLS binding certificates of a sealed account
@@ -1008,9 +1325,9 @@ version, with R9 for every client that does not update.
   and the built-in F01-F28 id list that `tools/flows/check_flows.py` uses with `--no-spec`, with its fixtures under
   `tools/flows/fixtures/`.
 - **`planning/tasks.yaml` (the producer):** PS-042 criteria 1 ("an operation without quorum is rejected") and 2
-  ("strict majority for admin changes") name the *administrator sealed* exception, and PS-042 gains a criterion for the
-  general fork-choice rule for entries below majority with the `T → Q1` against `T → E → Q2` scenario as a required
-  test (S6a, security-lead design, 1 point, and S6b, node-engineer implementation, about 2 points); PS-040 gains the owner pin and the
+  ("strict majority for admin changes") name the seal side-entry exception, and PS-042 criteria 5 and 6 are rewritten
+  on ADR 0011 §2.7 and ADR 0024 (S6, S6b; the first version's `T → Q1` against `T → E → Q2` test is withdrawn); the
+  PS-550 criteria of section 11.1 go to their cards, and S4e, S4f, S4g and S5f are new cards; PS-040 gains the owner pin and the
   owner seal; PS-032 the swarm invariant and the per-seal bound; PS-036 the bridge copy; PS-055 `seal_account` in the
   Node.js binding; PS-187 the MLS seventh check; and PS-040 and PS-036 get security-lead as their board reviewer
   (section 6, S5e to S13).
@@ -1019,7 +1336,14 @@ version, with R9 for every client that does not update.
   inside its transaction and re-read after its commit; §2.7 and the purge rules gain the intro purge of a sealed
   account (outside the sealing transaction, idempotent, re-run at start-up); §2.12 names no new mailbox error code; the
   block on seal (2.6). `crates/proto/proto/mailbox_v1.proto` changes only the comment of `ERROR_CODE_DENIED`.
-- **ADR 0001 [A4], ADR 0011 §2.2 and ADR 0012 §2.2 V5 (card S1); ADR 0012 §2.2 V14 for the governance entry and ADR
+- **ADR 0011 §2.6 (card S12b): the seal-only exception.** Point 5 (a message is accepted only from the active holder of
+  its id) gains the exception that a seal found in the frame is still applied (2.6); the CB1 rule "every
+  session-starting message carries a binding" (I1) and I2 (a standby or revoked device sends nothing) gain the
+  seal-only first message, which carries no binding and only the stored seal (2.4 item 3); I4 gains the seal-only
+  encryption that needs no binding guard (card S4e); the decrypt-then-bind steps 3 to 6 and the plaintext release rule
+  gain the one permitted use of an unbound or refused frame: copying out the seal bytes and committing the seal
+  transaction, with no other store change.
+- **ADR 0001 [A4], ADR 0011 §2.2 and ADR 0012 §2.2 V5 (card S1); ADR 0012 §2.2 V14 for the seal as a governance side entry and ADR
   0019 F4 (card S12b)** (the history-synchronisation ADR decides whether nodes may delete a sealed account's history
   objects, if they can link them to it); **ADR 0014 (card S2 for 2.2 and the caps; card S3a for 2.4, 2.5, 2.9 and 2.10;
   card S8a for O7: reconciliation across keys for seals with the bounded pattern of 2.7 path 4)**; **ADR 0006 §2.4 (card S13)** (a
@@ -1035,14 +1359,17 @@ version, with R9 for every client that does not update.
   are no longer deadlocked by an exposed administrator; a sealed account costs nodes less storage and no signature work
   (2.5, 2.6, 2.8, section 3).
 - **What gets harder.** Every record path of nodes and clients gains a sealed-state check and a race test; the governance
-  log gains its only no-quorum administrator change, with a position binding and fork rules, and PS-042 needs a general
-  fork-choice rule for entries below majority (2.8); the swarm gains a cross-key invariant with a bounded announcement
+  log gains its only no-quorum administrator change, as a side entry folded in by a checkpoint, and the witnesses
+  refuse entries that need a sealed key (2.8; ADR 0011 §2.7, ADR 0024); the client gains seal-only first messages, the
+  re-publication of its own seal and a governance delivery path (2.4, 2.6, 2.7); the swarm gains a cross-key invariant with a bounded announcement
   pattern and a steady pull of 32 bytes per held account per cadence period (2.7); the client gains a closing state
-  (2.9). The total is about 58 points plus a review of about 3, plus the fork choice of about 3 (section 6).
+  (2.9). The total is about 66 points plus the review, plus the fork choice criterion of about 2 (section 6).
 - **What remains.** A verifier that never receives the seal keeps trusting the account (R1), a mistaken seal is final
-  (R2), sealing the only administrator freezes a network (R4), and sealing an honest administrator raises other
-  administrators' share (R14); the full list is section 4.
-- **What must change elsewhere.** The spec, seven ADRs, the threat model, the flow registry, the comment of one mailbox
+  (R2), sealing the only administrator freezes a network (R4), sealing an honest administrator raises other
+  administrators' share (R14), and governance entries the witnesses justify before the seal reaches them stand (R17);
+  the full list is section 4.
+- **What must change elsewhere.** The spec (including §4.5 for the seal-only exception), seven ADRs (ADR 0011 for §2.2
+  and the §2.6 seal-only exception), the threat model, the flow registry, the comment of one mailbox
   error code and six existing cards (section 7).
 
 ## 9. Alternatives rejected
@@ -1058,6 +1385,16 @@ version, with R9 for every client that does not update.
 - **Self-contained seals carrying the public keys**, so that any node can store one. Rejected in 2.1: it lets anyone
   fill nodes with seals of fresh accounts.
 - **Applying a seal to governance from each node's local knowledge.** Splits the network (2.8).
+- **An *administrator sealed* entry on the governance chain, wrapped with a position and signed by an appender, with
+  sibling rules and a lower-entry-hash tie-break** (the first version of 2.8). An eligible appender undid the last
+  operation that needed the sealed vote (PS-528 F1, Exploits A and B), and the tie-break was grindable. Replaced by the
+  side entry of ADR 0011 §2.7.
+- **A member node as the appender when no administrator remains.** It made the expelled node of Exploit A an eligible
+  author, and adds nothing: a seal is self-authenticating and absorbing.
+- **Seal notices only on existing sessions and bound first messages.** They never reach contacts that deleted their
+  sessions with a revoked sealing device (PS-528 F3); replaced by the seal-only first message (2.4 item 3).
+- **Letting a device that receives its own seal stop silently.** A seal delivered only to the owner's devices would
+  silence the owner invisibly (PS-528 F4); replaced by the re-publication rule (2.6).
 - **Refusing a governance entry that would leave no administrator.** Keeps a seed holder in control of a one-administrator
   network; a frozen network is safer (2.8, Q6).
 - **Trusting a node's `SEALED` answer.** Lets any node end any account for its clients (2.5).
@@ -1082,6 +1419,48 @@ the decision, which stays with the user.
 
 **User decision (2026-10-24).** The user accepted all seven recommendations: the seal ships in v1, whole (Q1); option 1, a closing state then deletion (Q2); a read-only archive kept by default with a delete choice and no key of the old account (Q3); each network's bridge policy is kept (Q4); the seal flow is F29 and joins the v1 success criterion, later-phase flows start at F30 (Q5); sealing the only administrator freezes the network, with the handover offered first and an acknowledgement that names the freeze (Q6); no check at receive time, the seal is checked at accept or reply (Q7). The status stays Proposed until the independent review (card PS-528); the implementation cards are PS-529 to PS-548.
 
+**After the PS-550 rework (2026-10-25).** All seven decisions stand. The technical director's view of Q1 refers to the
+fork claim of the first version's 2.8 item 3, which ADR 0011 §2.7 replaced (2.8). Q6: the freeze binds a seed holder
+of the sealed key once the seal has reached the network's witnesses; before that, an entry they justify stands (2.8,
+R17). Q2: what the closing state keeps and may sign is narrowed or widened only as 2.9 says, the widenings pending
+ADR 0023 Q3 (section 10.1).
+
+### 10.1 Items pending the user's decision on ADR 0023 Q3
+
+ADR 0023 (section 10, question Q3) asks the user whether the closing state may do more than option 1 of question Q2 of
+this ADR allows (the seal, the handover in one-administrator networks, re-publishing the seal). It has three parts. In
+this ADR the three labels mean exactly the following, and nothing else:
+
+- **pending Q3(a)**: the closing state also signs "replace `A` by `A′`" in every network where `A` is an administrator,
+  not only where `A` is the only one (ADR 0023 §2.5 item 2).
+- **pending Q3(b)**: the closing state's own replacement of `A` is exempt from ADR 0011 §2.7 S4 for `A`'s own seal (ADR
+  0023 §2.7), so the closing state may approve it while a seal of `A` that **someone else** signed (a seed holder that
+  sealed first) is pending; after a seal that the closing state's device signed itself it signs nothing (2.4). It
+  helps only while the replacement is justified before the seal reaches the witnesses, and witnesses have no exemption
+  (ADR 0024 §2.9).
+- **pending Q3(c)**: the closing state counts only the votes in its own local record and ignores gateway-visible
+  approvals by its key that it did not make (ADR 0011 §2.7 R4; ADR 0023 §2.7).
+
+A sentence or table row that carries one of these labels applies only if the user confirms that part. Until then only
+the one-administrator handover of option 1 is settled. Without (a), the two-administrator row of 2.8 stays deadlocked
+without a seal. Without (b), a seal of `A` that is pending before the handover makes an honest administrator's client
+refuse to approve a replacement that omits it. Without (c), a seed holder that approves a dummy proposal as `A` at
+every height stops the closing state from voting. This ADR's own question Q3 (the history archive) is decided and is
+never written with a part letter.
+
+**Every place in this ADR that carries a label** (a complete list, by section):
+
+- **pending Q3(a)**: 2.8 item 7; 2.8, table "The one- and two-administrator cases", rows "Three or more" and "Two (A
+  exposed, B honest)", and the paragraph after the table; 2.9, "Operations of the closing state" item 3, "The closing
+  checklist" item 4 and the "Security cost" bullet of option 1; section 3, per-actor row "Other administrators
+  (two-administrator network)".
+- **pending Q3(b)**: 2.4, "One governance signature after a seal this device did not sign"; 2.6, "The user's own account" (last sentence of its
+  re-publication part); 2.8 item 3; 2.8, table row "One (A only)"; 2.9, "Operations of the closing state" item 4; 2.10,
+  row "Bypass paths" (outbound side); section 3, "A seed holder seals first"; section 6, card S6.
+- **pending Q3(c)**: 2.8 item 7 (two sentences); 2.9, "Operations of the closing state" item 4.
+- The status block, this section and the PS-550 row of section 12 name the labels without applying them.
+
+
 ## 11. Compliance with the card
 
 1. Record, absorbing rule, difference from the move, §1 wording: 2.1, 2.2, 2.3.
@@ -1092,6 +1471,47 @@ the decision, which stays with the user.
 5. The old account on the device after CA-03, three options and a recommendation: 2.9.
 6. Proposed cards and the v1 recommendation: 5, 6; consequences: 8; questions for the user: 10.
 
+**Card PS-550 (rework after the independent review PS-528).**
+
+1. F1: 2.8 rewritten on ADR 0011 §2.7 and ADR 0024; the seal is a side entry listed by a checkpoint; the requirements of
+   ADR 0023 §2.7 (row "PS-550") applied in 2.8 items 3 and 7, the two-administrator row of 2.8 and 2.9, each marked as
+   section 10.1 says; the false claims withdrawn ("Withdrawn from the first version"); Exploits A and B with their
+   refusal (2.8). The changes ADR 0024 section 8 lists for this ADR: item 1 in 2.8 item 4; item 2 in 2.8 item 6, the
+   one-administrator row and R4; item 3 in 2.8 item 3; item 4 in the 2.10 rows "Revocation and expiry timing" and
+   "Bypass paths"; item 5 in the section 3 row "Member node of a private network"; item 6 in 2.8 ("Withdrawn from the
+   first version": the appender's node-key domain is withdrawn; the witness vote is ADR 0024's, under its own domain
+   `pigeon.governance-witness.v1`, and authors no entry); item 7 in 2.7 path 6.
+2. F2: 2.7 path 6 (delivery, folding without user action, zero administrators, confirmation, what the seed holder can
+   still do, residual R17).
+3. F3: 2.4 item 3 (the seal-only exception) and 2.6 "Seal found in any decrypted frame" with its bypass analysis.
+4. F4: 2.6 "The user's own account" and 2.4 (last sentence).
+5. F5 to F14: section 11.1, with the card each goes to; amendment row in section 12.
+
+### 11.1 Findings of the independent review PS-528 and where they go
+
+Cards are the board's (section 6 maps each S label to its card: S1 PS-529, S2 PS-530, S3a PS-531, S3b PS-532, S3c
+PS-533, S4a PS-534, S4b PS-535, S4c PS-536, S4d PS-537, S5a PS-538, S5c PS-539, S5b PS-540, S5d PS-541, S6a PS-542, S9
+PS-543, S10 PS-544, S12a PS-545, S12b PS-546, S11b PS-547, S11a PS-548; S6 and S6b are criteria on PS-042, S7 on PS-040,
+S8a on PS-032, S8b on PS-036, S5e on PS-055, S13 on PS-187; S4e, S4f, S4g and S5f are proposed new cards). The producer adds the
+criteria to `planning/tasks.yaml`.
+
+| Finding | Severity | Applied in this ADR | Criterion and card |
+|---|---|---|---|
+| F1 governance fork rules | HIGH | 2.8, 2.10, section 3, R13, R16, R17, section 9 | PS-042: S6 and S6b as rewritten (ADR 0011 §2.7 tests 1 to 7 and 12, ADR 0024 W1 and W23); PS-545: spec §4.6 and §7.3 as in section 7; PS-546: the timing note of R13 |
+| F2 governance delivery | MEDIUM | 2.7 path 6, 2.8 items 1 to 3, 2.9 checklist, R17 | S5f (new); PS-042: member nodes relay verified pending seals, administrators' clients fold them in without user action (S4); PS-540: the account state carries the networks, the networks where the account administers and the owned nodes; PS-543: per-network states not reached, delivered, folded, frozen |
+| F3 notices from a revoked sealing device | MEDIUM | 2.4 item 3, 2.6 "Seal found in any decrypted frame", section 3 | S4e, S4f, S4g (new, one per crate); S12b (PS-546): the ADR 0011 §2.6 amendment; PS-545: spec §4.5; PS-535 and PS-536: acceptance from any decrypted frame, no other store change; PS-538: the seal-only exception in the post-seal operations; PS-540: which contacts get a seal-only first message; PS-313: the frame form |
+| F4 targeted seal silences the owner | MEDIUM | 2.6 "The user's own account", 2.4, section 3 | S5f (new); PS-536: re-publish before stop, resumed at start-up; PS-537: restore and link re-publish the seal they found |
+| F5 `seal_from_seed` reach and key lifetime | LOW | 2.4 operation 2 | PS-538: sign and wipe before any network I/O, compare, keep public bytes, a device with other profiles on separate connections; PS-540: gateways from the account state or a node address from the user; PS-541: the CLI command follows the same order; PS-543: the "not reached" state and the address prompt |
+| F6 owner-exception probe | LOW | 2.5 step 3, 2.7 path 2, R18 | PS-040 (S7) and PS-531: the owner seal answered as `UNKNOWN_ACCOUNT`, verified after the answer, one queued per connection; an equal-answer test (bytes and timing) |
+| F7 confirmation by one lying node | LOW | 2.7 path 1, 2.9 deletion | PS-540: read-back from another responsible node, re-publication at each start; PS-539: the deletion waits for the read-back confirmations |
+| F8 quantum forger and the PQ trust-on-first-use gap | LOW | section 3 | PS-546: threat model §2.6 qualifies the claim |
+| F9 a later post-quantum label | LOW | 2.1 | PS-529: verify a `v1` seal under the `identity-pq.v1` key; PS-546: ADR 0012 V5 note; PS-531 and PS-534: keep the `IdentityDoc` the seal was verified under |
+| F10 the closing state keeps the seed | LOW | 2.9 "What the closing state keeps" | PS-539: delete the seed on entering the closing state, the history-access key once the archive is built; PS-538: no closing-state operation needs the seed |
+| F11 an `IdentityDoc`-key node that lost rows | LOW | 2.7 path 4, R7, S8a criterion 6 | PS-032 (S8a): nodes of the `IdentityDoc` key pull from another node of that key; every pull asks a random responsible node per period |
+| F12 length of `network_id` in the wrapper | INFO | resolved by ADR 0011 §2.7 (the wrapper is withdrawn; every governance message carries the length byte) | PS-042 |
+| F13 both administrator keys pinned at administrator add | INFO | resolved by ADR 0011 §2.7 (approvals and seals verify only under the pinned keys) | PS-042 |
+| F14 two stores; the own-record compare | INFO | 2.8 "Owned nodes", 2.6 "Own records on every connection" | PS-040 (S7): the refusal reads the ownership store and the directory sealed set, start-up copy; S5f: the spec §4.7 step 1 compare reads the `seal` field |
+
 ## 12. Amendments
 
 | Date | Card | Change |
@@ -1099,3 +1519,5 @@ the decision, which stays with the user.
 | 2026-10-24 | PS-526 (rework, before Accepted) | Technical-director review findings applied: the seal reaches every swarm key and the swarm invariant (2.7 paths 1 and 4); the position-bound governance wrapper, the fork rule and the majority exception, and the corrected share claim (2.8); the client storage bound (2.6); the operations allowed after a seal (2.4); the owner pin at the claim (2.5 step 3, 2.8); the intro store purge outside the sealing transaction (2.5); the MLS bypass (2.10, section 7); cards split and dependencies added, about 49 points (section 6); section 7 completed; Consequences added as section 8 (later sections renumbered); seal-floor rule (2.1); the seal's publish answer (2.5 step 7); the corrupted-signature residual (2.5 step 5, R15); why the clear sender header is not a refusal key (2.5); the compile-time size check (2.5, S2) |
 | 2026-10-24 | PS-526 (second rework, before Accepted) | Second technical-director review applied: the swarm propagation of a seal is a bounded pattern (32-byte announcement before the body; announcements within a key, up to the `IdentityDoc` key and down from the `IdentityDoc` and `DeviceList` keys only; pull on first write and at the cadence; offer on a membership change only to nodes newly responsible for that key), with a per-seal message bound in 2.7 path 4, 2.10 and card S8a; device ids are 1 to 127; intro refusals for a sealed target answer `DENIED` on the mailbox protocol (ADR 0021 §2.7), with `PutIntro` re-reading the sealed state after its commit (2.5, S3c, section 7); the fork claim narrowed, "quorum-signed" defined, the sealed administrator unable to outrun its own entry, and the `T → Q1` against `T → E → Q2` fork deferred to a general PS-042 fork-choice rule with a required test (2.8, S6b, R16); closed-request seals kept as long as the request entry (2.6); card owners and reviewers aligned with the studio role table, S11 and S12 split, restore and link refusal (S4d), CLI and Node.js exposure (S5d, S5e), MLS seventh check on PS-187 (S13); re-counted at about 58 points plus a review and the fork choice; section 10 records the technical director's view as of this review |
 | 2026-10-24 | PS-526 (third technical-director review, before QA) | Fork choice: tip-only governs where a node appends, and the choice between sibling branches is made by the fork rules independent of arrival order, with the `E` against `Q` test in S6b (2.8 item 3, section 3, section 6); seal flood: the down announcements cost `(2 + D)·k` lookups and `(2 + D)·k²` announcements whatever `B` is, an amplification bounded once per admitted account (2.7 path 4, section 3, checklist); S8a criteria, cadence without a spec value, S6b split into S6a and S6b (about 64 points in all), the timing note for R13, process notes (section 6) |
+| 2026-10-25 | PS-550 (rework after the independent review PS-528: 1 HIGH, 3 MEDIUM, 7 LOW, 3 INFO; on ADR 0011 §2.7, ADR 0023 §2.7 and ADR 0024) | F1: 2.8 rewritten: the seal is a governance side entry folded in by a checkpoint (S1 to S5), the *administrator sealed* entry, its wrapper, appender, tip-only append, re-append and four fork rules withdrawn, the three false claims ("no older position", the sealed-vote rule, the lower-entry-hash tie-break) withdrawn by name, Exploits A and B stated with their refusal, witnessed finality and test W23, the ADR 0023 §2.7 requirements (S4 exemption, closing-state local votes, replacement in every network, two-administrator row) marked pending Q3(a), (b) and (c), defined once in section 10.1; 2.10, section 3, R13 and the timing note rewritten, R16 withdrawn, R17 and R18 added. F2: 2.7 path 6 (governance delivery without user action, confirmation, what the seed holder can still do). F3: the seal-only first message (2.4 item 3) and a seal applied from any decrypted frame, with the bypass analysis (2.6). F4: a device that receives its own seal re-publishes it before it stops (2.6). F5 to F14 applied where they are design (2.1, 2.4, 2.5 step 3, 2.6, 2.7, 2.8, 2.9, section 3) and routed in section 11.1. Cards S6, S6a, S6b rewritten; S4e and S5f proposed (S4e split in rework r1); about 62 points plus the review. User decisions Q1 to Q7 recorded as decided (2.9, section 6, section 10) |
+| 2026-10-25 | PS-550 (rework r1 after the technical-director review TD-PS550: 1 MEDIUM, 4 LOW, 1 INFO; producer decisions) | 1: the closing state may sign its own replacement after a seal only if this device did not sign that seal (a seed holder's); after its own seal it signs nothing (2.4, 2.6, 2.9 item 4, the Q3(b) definition in 10.1). 2: the path 1 read-back asks a random responsible node other than the one whose answer it counted; a one-node network is confirmed by its node; full replication asks any other node (2.7). 3: "no longer an administrator" is computed by the client from the synced log, never from a gateway's answer (2.7 path 6, 2.9 deletion). 4: sections 7 and 8 name the ADR 0011 §2.6 amendment (point 5, I1, I2, I4, decrypt-then-bind) and the spec §4.5 change for the seal-only exception (cards S12b, S12a). 5: S4e split into S4e (`pigeon-crypto`), S4f (`pigeon-core`) and S4g (`pigeon-sdk`); about 66 points, about 71 in all. 6: F14 own-record compare goes to S5f. Follow-ups outside this card: PS-570 (a seal against the provisional head), PS-571 (ADR 0023 items of ADR 0024 section 8) |

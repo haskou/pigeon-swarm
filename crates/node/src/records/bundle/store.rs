@@ -11,6 +11,7 @@ use libp2p::PeerId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_bundle::VerifiedDeviceBundle;
 use pigeon_crypto::error::DirectoryError;
+use pigeon_crypto::identity_records::device_join::stand_in::StandInDeviceJoin;
 use pigeon_crypto::prekey_batch::VerifiedPrekeyBatch;
 use pigeon_proto::directory::{DeviceBundle, DirectoryEncodingError, PrekeyBatch};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
@@ -37,6 +38,9 @@ pub struct SqliteBundleStore {
     /// Its writer is always taken before `rate` when both are needed.
     pub(super) database: RecordDatabase,
     pub(super) rate: Mutex<PrekeyRateLimiter>,
+    /// What a custodian lookup decodes for an account it has no join for, so a
+    /// miss costs what a hit costs (`custodian.rs`, ADR 0021 section 2.14).
+    pub(super) stand_in_join: StandInDeviceJoin,
 }
 
 impl std::fmt::Debug for SqliteBundleStore {
@@ -59,7 +63,9 @@ impl SqliteBundleStore {
     /// state, so the two stores do not need each other to open.
     ///
     /// # Errors
-    /// [`RecordStoreError::Database`] when the file cannot be opened or set up.
+    /// [`RecordStoreError::Database`] when the file cannot be opened or set up;
+    /// [`RecordStoreError::Collaborator`] when the stand-in join of the
+    /// custodian lookup cannot be made (no randomness).
     pub fn open(
         path: &Path,
         keys: Arc<dyn AccountKeyLookup>,
@@ -74,6 +80,8 @@ impl SqliteBundleStore {
             limits,
             database: RecordDatabase::open(path)?,
             rate: Mutex::new(PrekeyRateLimiter::new(limits)),
+            stand_in_join: StandInDeviceJoin::typical()
+                .map_err(|error| RecordStoreError::Collaborator(Box::new(error)))?,
         })
     }
 }

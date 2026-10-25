@@ -214,7 +214,8 @@ impl IntroService {
     }
 
     /// The device key allowed to read `queue`: the key a temporary linking
-    /// queue is bound to, or the custodian key of the node's join.
+    /// queue is bound to, or the custodian key of the node's join. Both paths
+    /// make one custodian lookup, so they cost the same.
     fn queue_owner(
         &self,
         state: &State,
@@ -223,6 +224,13 @@ impl IntroService {
         device_id: u8,
     ) -> Option<DeviceAuthPublicKey> {
         if let Some(key) = state.linking.get(queue) {
+            // The custodian lookup is made and its answer dropped, so a
+            // linking queue costs the lookup of an account this node has no
+            // join for, and the response time does not tell a linking queue
+            // from an unknown account or a custodian queue (SL-PS584 F2, ADR
+            // 0021 section 2.14). A failure here changes nothing: the queue
+            // is bound, and the binding decides.
+            std::hint::black_box(self.devices.custodian_key(account_id, device_id).ok());
             return Some(*key);
         }
         self.devices

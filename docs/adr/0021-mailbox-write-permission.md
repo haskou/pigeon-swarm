@@ -524,6 +524,48 @@ after a rotation and no new grant by its next read) sends through the intro queu
 owner device answers a message that passes decrypt-then-bind from an accepted correspondent's device with a grant-only
 message (2.5). A blocked contact gets no answer.
 
+**Many first messages from one requester: what the limiter delivers (the seal-only broadcast; PS-580).** One requester
+can need many tickets at once. The seal-only first message of ADR 0022 §2.4 item 3 goes to every active device of every
+contact, and it goes through the intro queue wherever the contact's write grant does not work (the contact rotated the
+write key away, or the device never gave the sender one). Nothing in this section changes for it: to the node it is a
+stranger's first message (the blob is opaque and no signature is verified, so the node cannot tell it from another),
+it takes a ticket from the same three buckets and it counts against the same prefix share. A contact device whose
+grant works is written with `Put` and takes no ticket, so the table below counts only the devices that fall back.
+Two limits apply to one source prefix at one custodian node, and they are separate:
+
+1. **Tickets (the third bucket, Q7).** A token bucket with capacity `B` = 20 that refills at `R` = 100 per 3 600 s, one
+   ticket per 36 s. From a full bucket, the most tickets issued in an interval of length `T` seconds is
+   `B + floor(R x T / 3 600)`, so at most 20 + 100 = **120** in the first hour (the 120th at the last second of it).
+   `n` fallback sends need `max(0, n - B) x 36` seconds. A ticket is charged when `ReserveIntro` issues it: one that
+   `PutIntro` does not spend within its 30 s, or that `PutIntro` refuses, is lost.
+2. **The prefix share (Q11).** At most `max(budget / 64, 256 KiB)` bytes of unconfirmed intro blobs over all queues at
+   the node, with `budget` = quota / 16 by default, so quota / 1 024. A seal-only blob is padded to the 16 KiB bucket
+   (2.7, "Padding of intro blobs"), so the share holds `quota / 16 MiB` of them (64 at the 1 GiB quota of the example above; 16 at
+   the 256 KiB floor). A blob counts until its recipient reads and confirms it, or 30 days pass. A `PutIntro` over the
+   share is refused with the explicit "full" error and the ticket is spent.
+
+The delivered count in the first hour at one node is `min(n, 120, share - blobs already confirmed)`. The table assumes
+one sending device, one source prefix, one custodian node for all `n` devices (the worst case: a one-node private
+network), every device through the fallback, full buckets at the start, the sender using each ticket as soon as it
+exists, and the node defaults (Q1, Q7, Q11). "Share binds" is the case of a 1 GiB node whose recipients confirm nothing
+during the hour; "share free" is a larger quota or recipients that confirm as they come online.
+
+| Contact devices `n` | Delivered in hour 1, share free: `min(n, 120)` | Delivered in hour 1, share binds (1 GiB node): `min(n, 120, 64)` | Waiting after hour 1 (share free / share binds) | Time for all `n`, share free: `max(0, n - 20) x 36 s` |
+|---|---|---|---|---|
+| 20 | 20 | 20 | 0 / 0 | 0 s (the burst) |
+| 100 | 100 | 64 | 0 / 36 | 80 x 36 s = 2 880 s = 48 min |
+| 500 | 120 | 64 | 380 / 436 | 480 x 36 s = 17 280 s = 4 h 48 min |
+
+With `m` custodian nodes holding `n_1 ... n_m` of the devices, the buckets are per node and in memory, so the total is
+the sum of `min(n_j, 120, share_j)`; the table does not rely on that spread. Users behind one address, a shared
+proxy or carrier-grade NAT share one bucket with everyone else there (ADR 0014 §2.7, "Requester"), so the table is a
+ceiling. A refusal of `ReserveIntro` is the one `DENIED` answer for every reason (above), so the sender cannot tell a
+full bucket from a device the node does not serve; ADR 0022 §2.4 item 3 states what the sender does with that.
+
+**Q7 and Q11 are not changed by this paragraph, and nothing here asks the node to treat a seal-only blob differently:**
+a node that could tell it apart would give every stranger the same exemption, and a node cannot (the blob is opaque).
+A change of these values for the broadcast is a user decision; the options and their risk are in ADR 0022 §2.4 item 3.
+
 **Linking a device (flow F06; requirement on PS-024 and ADR 0014 O3).** The new device has only a temporary identity
 and no `DeviceList`, and the QR or text code holds no secret (user decision 2026-10-23, spec §3.2). The path keeps
 that decision:
@@ -987,3 +1029,4 @@ hand-back.
 | 2026-10-25 | PS-585 | 2.12, 8: `/pigeon/mailbox/0` is gone from the code, not only denied: the protocol id (`PROTOCOL_NAME` of `pigeon-proto`), the node handler (`on_mailbox_event`, `MailboxService`, the `/0` codec and the `DenyAll` auth), `crates/proto/proto/mailbox.proto` with its generated `pigeon.mailbox.v0.rs`, and the `/0` message, limit and error types only they used. A dial to `/pigeon/mailbox/0` fails as an unsupported protocol (tests `crates/node/tests/mailbox_v0_retired.rs`). The signing-domain constants `GET_PROOF_DOMAIN` and `REGISTER_PROOF_DOMAIN` stay (ADR 0001 [A21]); `pigeon_proto::mailbox` keeps only `MailboxId`, `MAILBOX_ID_BYTES` and `ProtoError`. No rule of section 2 changes |
 | 2026-10-25 | PS-588 | 2.14: the `ReadIntro` custodian lookup is measured for a custodian queue, a listed account without prekeys, an unknown account and a linking queue: a hit cost 3 times a miss (80.5 us against 27.3 us in release), so a prober could tell an account whose device list the node holds from a stranger. A miss now does the work of a hit (a pool row read and the stand-in join `StandInDeviceJoin` of `pigeon-crypto`, 4 devices) and a linking queue makes the same lookup; the medians are within 10% of one signature check for accounts near 4 devices (test `constant_work.rs`; of four planted bugs, three fail it in the debug build and the pool-row-read mutant only in the release build). Answers do not change (`DENIED`). Residual: the decode cost grows with the real device count of an account (about 24.5 us per device in release), so accounts with 1 or 2 devices stay 73 or 49 us under a miss; accepted, join presence is public via `FetchRecord(DeviceList)` |
 | 2026-10-25 | PS-592 (ADR 0025, CE-PS592) | Sentences only, pointing to ADR 0025 (Proposed): 2.4 the fourth challenge purpose "linking close" (issued by `Challenge`, redeemed only by `CloseLinking`); 2.7 linking step 1 names ADR 0025 for O3 and the grace, step 2 pads the provisioning to exactly the 256 KiB bucket (ADR 0025 LV8, confirmed by the user on 2026-10-25); 2.13 lists the linking requests as class N. No other rule of this ADR changes |
+| 2026-10-25 | PS-580 (SL-PS580) | 2.7: new paragraph "Many first messages from one requester": what the intro limiter delivers to a requester that falls back to the intro queue for many devices at once, as the seal-only first message of ADR 0022 §2.4 item 3 does. Formula and table for 20, 100 and 500 contact devices: tickets at most `B + floor(R x T / 3 600)` = 120 in the first hour (burst 20, one per 36 s), and the prefix share of Q11 (64 blobs of 16 KiB at a 1 GiB quota) as a second, separate limit; 500 devices take 4 h 48 min through tickets alone. No limit, check order or answer changes: Q7 and Q11 stay as the user decided them, and the sender-side order, retry and notice are in ADR 0022 §2.4 item 3 |

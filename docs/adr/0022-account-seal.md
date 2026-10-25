@@ -316,6 +316,78 @@ refused operation kind shows it:
    the next start. **Every own device that receives the seal sends it too** (2.6, PS-528 F4), each once per contact
    device, so the cost above is multiplied by the number of the old account's devices that run; each such message
    costs the contact one served one-time prekey (or none, from an empty pool) and a lookup for the duplicate seal.
+
+   **The intro fallback is throttled: order, pace, retry and notice** (PS-580). Only a send that falls back to the intro
+   queue takes tickets; a contact device whose grant works is written with `Put`, takes none and is not slowed by what
+   follows. A source prefix gets at most 120 tickets in its first hour at one custodian node (burst 20, then one per 36
+   s) and holds at most a prefix share of unconfirmed intro blobs there (ADR 0021 §2.7, "Many first messages from one
+   requester", with the formulas). The table is that paragraph's table applied to the sending device, for a contact
+   list in which **every** device needs the fallback (the worst case; a user whose contacts mostly kept their grants
+   needs far fewer tickets), all on one custodian node, one sending device, one source prefix, defaults:
+
+   | Contact devices | Told in hour 1 (share free / 1 GiB node, nothing confirmed) | What the user sees for the rest |
+   |---|---|---|
+   | 20 | 20 / 20 | Nothing waits: "Contacts told directly: 20 of 20" within the burst. |
+   | 100 | 100 / 64 | The count rises 20 at once, then one per 36 s: "n of 100 told, the rest waiting", for 48 min. On a 1 GiB node whose recipients are offline it stops at 64 until a recipient confirms (each confirm frees one place). |
+   | 500 | 120 / 64 | "120 of 500 told, 380 waiting" at one hour (436 waiting on the 1 GiB node); all 500 need 4 h 48 min through tickets alone, and the line stays on screen for as long. |
+
+   The behaviour, whatever the size. None of it raises a limit: every retry takes a ticket from the same buckets, and a
+   refusal costs the node one ordinary request that charges nothing.
+
+   1. **Order.** Per custodian node, and the nodes are independent. First every send by `Put` (no ticket). Then the
+      fallback sends by the most recent message exchanged with the contact in either direction (the contact record,
+      PS-464) first, contacts never written to last, ties by `AccountId` bytes: the contacts the user talks to are the
+      ones an impersonator can most plausibly reach. The bundle is fetched just before the `ReserveIntro` it serves, not
+      ahead, so the one-time prekey and the 30 s ticket are not left to age. A fallback send never reserves ahead of its
+      `PutIntro`.
+   2. **Pace.** One reservation at a time per node. The client does not know the node's setting (an operator may differ
+      from the defaults) and a refusal is one `DENIED` for every reason (ADR 0021 §2.7), so it does not guess a rate: it
+      reacts. A target that is refused goes to the back of that node's queue and is not tried again for 36 s,
+      doubling after each further refusal of that target up to 30 min. Three refusals in a row at a node, for different
+      targets, pause the node for 36 s, doubling per consecutive pause up to 300 s; any ticket spent resets both.
+      A `PutIntro` that answers "full" (the share, ADR 0021 Q11) pauses the node for 5 min, doubling up to 30 min,
+      because a place frees only when a recipient reads and confirms. The cap of 300 s keeps the idle bucket below its
+      burst (8 tickets), so a pause loses no tickets; with an always-refusing node, once the pauses have reached the
+      cap, the sender makes about 36 reservation requests an hour. These numbers are the defaults of validated client settings for the sending card S4g
+      (**decided by the user, 2026-10-25**); they are not node limits.
+   3. **Retry.** The queue is not stored: it is every active device of every contact (the `DeviceList` the sealing
+      device holds, refreshed at each start) without a done record (2.6), so it survives a restart. It runs while the
+      app runs, not only at the next start, and again at every start, until each device is told, or the contact's device
+      leaves the active list, or the user chose "delete now" in the deletion of 2.9 (decided below). A slow node never makes the client
+      give up on a device and never makes it send more than once: the done record is written only when the node
+      accepted the write (above).
+   4. **No escape from the limiter.** The client does not change its source address, relay, proxy or `PeerId` to get
+      more tickets: the limiter is per source prefix, a new `PeerId` gains nothing, and a prefix change would be
+      the stranger-spam the limiter exists to stop. The old account's fetches and reservations stay on its own
+      connections (2.9, ADR 0021 §2.13). Own devices that run the same send (2.6) behind the **same** source prefix
+      share one bucket and do not see each other's done records, so each spends tickets on the same contact devices:
+      with `D` such devices in lockstep the distinct contact devices told in an hour can fall to `120 / D`. This is
+      accepted: the cost is time, not safety (the contacts also learn by paths 1, 2 and 6 and by the notice of item
+      2), and removing it needs own-device sync (Phase 2).
+   5. **Notice.** One line in the closing checklist (2.9, item 6) and on the sealed-account screen of the user's own
+      devices: "Contacts told directly: x of n", with the count waiting while it is above zero. It names no cause (the
+      client cannot tell a full bucket from a device the node does not serve), promises no time, shows no per-contact
+      state, offers no "send faster" control, and says that contacts also learn from the seal in the networks the next
+      time their app checks the account and that the sending goes on while the app is open. It is a line of an existing
+      screen, not a new one; its words belong to the screen design card (`design-before-code.md`).
+
+   **Decided: the deletion of 2.9 waits for this queue, and the user may delete now** (user decision, 2026-10-25: "(a) as
+   the default, plus (c)"). The deletion of 2.9 removes the keys, sessions and grants these sends need (a libsignal
+   session start uses the sender's identity key; the S4e card confirms which keys). With the table above, a list of 100
+   fallback devices takes up to 48 min and 500 devices 4 h 48 min, so a user can reach "seal confirmed, every network
+   folded" before the queue drains. The rule, the screen and the reasons are in 2.9, "Deletion and the seal-only queue".
+
+   **Options for the throttle itself, none taken (a user decision: Q7 and Q11 are the user's values).** Keep the
+   limits (the text above; the seal reaches contacts by the other paths during the wait). Raise the prefix burst or
+   rate for everybody: an attacker from one prefix gets that factor more tickets at every target (spam against a bot or
+   a user, and the fill of its prefix share, go that much faster); the floor of at least 60 prefixes to fill a budget
+   (ADR 0021 §4) does not move, because the share is a separate value. Let the operator of a node raise it (already allowed, a validated setting): the client cannot rely on it
+   and an operator that lowers it lowers it for the seal too. Give a seal-only blob an exempt ticket class: rejected,
+   because the node cannot recognise the blob (it is opaque and no signature is verified), so the class would be open
+   to every stranger as a free write path of 16 KiB each. Make the limiter answer refusals differently (a "retry
+   after"): rejected, it would tell a prober which targets a node serves (ADR 0021 §2.7, same answer shape). Spread
+   the fallback over several custodian nodes of a contact device where it has more than one: already the effect of
+   per-node buckets, and the queue above treats nodes independently.
 4. **Delete the key material** as described in 2.9.
 
 Refused after the seal: every other identity-key or PQ-key signature (records, bundles, prekeys, handle entries,
@@ -584,7 +656,7 @@ devices, or from a thief), by any path, commits the same transaction for its own
 every network its account's `IdentityDoc` lists, to its owned nodes and to the governance of every private network
 where the account is an administrator, and to its contacts by the seal notices of 2.4 item 2 and the seal-only first
 messages of 2.4 item 3, the latter to every active device of every contact, as for the sealing device (PS-528
-re-review N2). These are exactly
+re-review N2) and under the same order, pace and retry (2.4 item 3, PS-580). These are exactly
 the operations allowed after a seal (2.4), and they need no new signature. Without this rule a seed holder could deliver
 a seal only to the owner's devices (a session-starting message from its own listed device, the intro queue, or its own
 node answering the owner's fetch): the owner's devices would stop, nobody else would learn it, and the thief would keep
@@ -593,7 +665,8 @@ all other operations of the account (2.4) and shows a full-screen notice: the ac
 the user did not close it, someone else holds the recovery seed**; it links to the guidance screen SE-01. This turns a
 thief's seal into a detection. The re-publication is resumed at start-up until each path is done (confirmation as in
 2.7; a seal-only first message counts as done per contact device once its write was accepted, and is never sent again,
-2.4 item 3). A device in the closing state that did not sign the seal itself keeps, in addition, only the replacement
+2.4 item 3). Its key deletion waits for its own seal-only queue by default, and the notice offers "delete now"
+(2.9, "Deletion and the seal-only queue"). A device in the closing state that did not sign the seal itself keeps, in addition, only the replacement
 signature of 2.4 (pending Q3(b)).
 
 **Order of path 6 and the closing state's replacement** (PS-528 re-review L1). Path 6 brings the seal to the
@@ -1149,7 +1222,8 @@ administrator" or lost in every network where `A` was an administrator, each com
 governance log and finality certificates it syncs (2.7 path 6), never from a gateway's answer, with "frozen" counted
 only after the read-back from a member node other than the one the seal was handed to (or without it where a network
 with no other member node counts only on a governance log the device held before the seal, never on one a gateway
-served afterwards, 2.7 path 6; PS-528 re-review N1), and the handover steps are done or declined, the client
+served afterwards, 2.7 path 6; PS-528 re-review N1), and the handover steps are done or declined, **and the seal-only queue of 2.4 item 3 has drained** (every active
+contact device told, or no longer active; below), the client
 deletes the old account's remaining keys, sessions, mailbox keys and write grants in one
 transaction (wiped as secret types are, ADR 0001 §2.5; the deletion test is bound to the actual stored rows and field
 types, not to a marker trait), keeps the seal bytes and the old `AccountId` (to re-publish at each start, 2.7 paths 1 and 6,
@@ -1159,6 +1233,41 @@ only, under the profile's SQLCipher key: no key, session, grant or seed of the o
 it can sign, send or receive. A user who decides not to seal ends the closing state with the same deletion, after a
 confirmation that says the old account then stays usable by whoever has the seed and can only be sealed later from the
 paper seed (`seal_from_seed`).
+
+**Deletion and the seal-only queue** (user decision, 2026-10-25, PS-580: "(a) as the default, plus (c)").
+
+- **Default: the deletion waits until the queue has drained.** The closing checklist (item 6) shows the line "Contacts
+  told directly: x of n" of 2.4 item 3, and the deletion step stays pending while any active contact device is not
+  told. There is no time limit: a device the node never accepts (a target refused for ever, a node gone) keeps the
+  queue open, which is why the choice below exists.
+- **The user may delete now.** The delete-anyway screen of PS-573 (the confirmed choice already defined for a network
+  that stays "delivered", 11.2 follow-up c) also names "x contacts not yet told", with the count at that moment, and
+  says that those contacts learn of the seal only by the other paths (2.7 paths 1, 2, 3 by notice and 6) and may keep
+  accepting messages from the account until they do. After the confirmation the deletion above runs at once and the
+  queue stops; the done records and the seal bytes stay (the seal is still re-published at each start, 2.7).
+- **What stays on the device while the deletion waits, and for how long.** What the closing state keeps today (the
+  identity private key, the post-quantum private key and, until the archive is built or declined, the history-access
+  key of ADR 0019; the seed was deleted on entering the state) plus the write grants the account received, because
+  the sends by `Put` need them and the deletion removes them (2.4 item 3). Mailbox keys, sessions and the rest stay
+  only as far as they exist when the state is entered; nothing new is created. They stay for the time of the queue
+  and no longer: about 48 min for 100 fallback devices and 4 h 48 min for 500 at the defaults (ADR 0021 §2.7 table),
+  more for a longer list or a slower node, and until the user deletes now. These times count app-open time, because
+  the queue runs only while the app runs (2.4 item 3, rule 3): there is no limit on how long the keys stay, and
+  "delete now" stays offered on the checklist for the whole wait.
+- **Why this is accepted.** After this device's own seal the keys serve no operation but the ones the closing state
+  lists (re-publishing the stored seal and these sends; the core refuses every governance signature, 2.4), so a
+  holder of the unlocked device gains nothing the seal does not already give away; the seed holder, who is the threat,
+  can do all of it from the seed anyway (R10); the user gate of 2.4 still guards each operation; and the alternative
+  leaves contacts that rotated their write key away, or whose revocation exists only in a thief's first-message
+  records, unaware of the seal, which is the exposure 2.4 item 3 exists to remove. The cost is hours, not a state
+  that lasts: the user can always end it.
+- **A device that receives its own account's seal** (2.6) also sends the seal-only messages and has no closing
+  checklist. The same rule applies to it (producer decision within the user's decision, PS-580 review follow-up b):
+  by default the deletion of its keys waits for its own seal-only queue, and the full-screen notice of 2.6 shows the
+  line "Contacts told directly: x of n" and offers "delete now" with the confirmation that names "x contacts not yet
+  told". Neither 2.6 nor this section said otherwise before.
+- Cards: S4g (the line and the pending state), PS-573 (the screen names the count), the card that builds the closing state
+  (2.9: the deletion condition). The producer adds the criteria; this ADR does not edit the task file.
 
 - For: the seal can wait for the handover in one-administrator networks; one active account in the UI, so the user
   never keeps using the exposed account by mistake; no account switcher.
@@ -1418,7 +1527,7 @@ security-lead reviews all crypto-engineer work and governance.
 | S5d | CLI exposes the seal: a `seal` command over `seal_account` with an explicit acknowledgement argument that has no default, the password asked as for revoking; a `seal-from-seed` command over `seal_from_seed` that reads the seed only with the hidden input of PS-408 and refuses a non-terminal input as PS-431 does; flag rows in the CLI guide | sdk-engineer | security-lead | 2 | `crates/cli`, `docs/guide/cli.md` | S5b (so S5d also waits for M2, through PS-313), PS-408, PS-431 |
 | S4e | Seal-only path, crypto (proposed by PS-550; PS-528 F3 and re-review N2): a seal-only session-starting encryption from a verified `RemoteDevice` with no CB1 binding (the I1, I2 and I4 exception of ADR 0011 §2.6), whose plaintext must be a seal-only frame, on a copy of an empty record that is dropped after the send and never stored, bound or reused; usable by an active, a standby and a revoked own device; tests: an active, a standby and a revoked own device can encrypt it, any other plaintext refused, no device-key signature produced, the record store unchanged afterwards | crypto-engineer | security-lead | 2 | `pigeon-crypto` | S1, PS-481 |
 | S4f | Seal-only path, core (proposed by PS-550; PS-528 F3 and re-review N2): build the seal-only frame and the seal notice from the stored seal bytes only (2.4 items 2 and 3); on receive, parse a seal notice or seal-only frame from the borrowed untrusted plaintext and hand out only the 3 412 seal bytes, whatever the binding result (2.6); tests: on a held session, on a first message with a missing, invalid or revoked-holder binding, and on an unbound first message from an active holder; any other payload in a seal-only frame refused, nothing else of the frame released | sdk-engineer | security-lead | 2 | `pigeon-core` | S4b, S4e, PS-313 |
-| S4g | Seal-only path, SDK (proposed by PS-550; PS-528 F3 and re-review N2): a seal-only first message to every active device of every contact in the `DeviceList` the device holds, always, in addition to the notice on an existing session, with no condition on the device's own standing, and the bundle fetch for each on the old account's connections; on receive, the local-state filter, verification only under a held `IdentityDoc`, the acceptance transaction as the only store change of a refused frame, no prekey spent; tests: a revoked and a standby sender reach a contact that deleted its session; a sender whose revocation exists only inside first-message records (never published to nodes) still reaches every contact; a forged seal in an unbound frame costs one verification and stores nothing | sdk-engineer | security-lead | 2 | `pigeon-sdk` | S4c, S4f, S5b |
+| S4g | Seal-only path, SDK (proposed by PS-550; PS-528 F3 and re-review N2): a seal-only first message to every active device of every contact in the `DeviceList` the device holds, always, in addition to the notice on an existing session, with no condition on the device's own standing, and the bundle fetch for each on the old account's connections; on receive, the local-state filter, verification only under a held `IdentityDoc`, the acceptance transaction as the only store change of a refused frame, no prekey spent; tests: a revoked and a standby sender reach a contact that deleted its session; a sender whose revocation exists only inside first-message records (never published to nodes) still reaches every contact; a forged seal in an unbound frame costs one verification and stores nothing; (PS-580) the order, pace, retry and notice of 2.4 item 3 under the real `IntroLimiter` at the defaults: 500 devices on one node end the first hour at no more than 120 told, a refusing node gets about 36 reservation requests an hour, the pending queue survives a restart, a `DENIED` target does not stall the node, a "full" answer pauses the node, no source address or `PeerId` change | sdk-engineer | security-lead | 2 | `pigeon-sdk` | S4c, S4f, S5b |
 | S5f | Governance delivery and re-publication (proposed by PS-550; PS-528 F2, F4, F14 and re-review N1, L1, L2): path 6 of 2.7 (the seal to a member node of every network where the account administers, another member node when the gateway does not answer); the read-back from a member node other than the one the seal was handed to, chosen at random from the log the client holds, preferably a witness, over a connection authenticated to that node's `PeerId`; per-network states not reached, delivered, folded, frozen (only after the read-back; a network with no other member node counts only on a governance log the device held before the seal, never on one a gateway served afterwards (2.7 path 6)), no longer an administrator, lost; re-delivery at each start, also while frozen; the re-publication by a device that receives its own account's seal (2.6), with the order of path 6 and the closing state's replacement (pending Q3(b)); the own-record compare reading the seal field (F14); tests: an own seal received by a session only reaches the directory nodes, the governance and the contacts; a two-administrator network folds the seal with no user action; a gateway that echoes the seal without relaying it, and one that crashes after accepting it, leave the network "delivered", not done, and the seal is re-delivered at the next start; a one-administrator network is shown frozen only after the read-back; a seed holder's final replacement of `A` shows "lost" | sdk-engineer | security-lead | 3 | `pigeon-sdk` | S5b, PS-042, PS-563 |
 | S6 | Governance, the seal side entry (2.8, rewritten by PS-550 on ADR 0011 §2.7 and ADR 0024): S1 intake (cheap checks before any signature, keys pinned at administrator add, one seal per administrator), S2 voiding of the open epoch's admissions, S3 removal at the listing checkpoint, S4 folding by administrators' clients without user action (the exemption pending Q3(b)), S5, checkpoint item kind `0x02`, the relay of verified pending seals to member peers, the witnesses' refusal for entries that need a held seal's key (ADR 0024 §2.9), the zero-administrator state, the one majority exception named in criteria 1 and 2, thresholds never silently unreachable; ADR 0011 §2.7 tests 1 to 7 and 12 and ADR 0024 tests W1 and W23 | node-engineer | security-lead | +3 inside PS-042 | `pigeon-node` | S1, PS-542 (Done), PS-552 (Done) |
 | S6a | Governance fork choice, design. **Done**: card PS-542 (ADR 0011 §2.7: spine, epochs, side entries, the order and the progress rule) and card PS-552 (ADR 0024: witnessed finality) | security-lead | technical-director | 1 (spent) | `docs/adr/0011-*`, `docs/adr/0024-*` | — |
@@ -1788,3 +1897,6 @@ although after the device's own seal the keys serve no operation: card PS-573 de
 | 2026-10-25 | PS-572 (rework after the re-review of PS-528: 3 MEDIUM, 3 LOW, 4 INFO) | N1: "frozen" and "delivered" count only after a read-back from a member node other than the one the seal was handed to, preferably a witness (without it only where a network with no other member node counts only on a governance log the device held before the seal, never on one a gateway served afterwards (2.7 path 6)); re-delivery at each start also while frozen; the "lost" state; a member node offers seals it stores by other paths to its governance intake (2.7 path 6, 2.9, 2.10). N2: the seal-only first message goes to every active device of every contact, always, with its cost and privacy trade-off (2.4 item 3, 2.6, 2.7 path 3, section 3). N3: the refusal of Exploits A and B is limited to displacement; a seal that reaches the witnesses before an entry that needs the sealed key is justified kills it, the owner's expulsion included; `seal_account` names entries in flight and the checklist seals after they are final; no mechanism, with the reasons; R13 raised, R19 added, timing note rewritten (2.4, 2.8, 2.9, 2.10, section 3, section 4). L1: order of path 6 and the closing state's replacement (pending Q3(b)); L2: "lost"; L3: restore and link re-publish by paths 1, 2, 4 and 6 (2.6, 2.7). I1 to I4 routed (section 11.2); PS-570 named as an open dependency. S5f 3 points: about 67 points, about 72 in all |
 | 2026-10-25 | PS-572 (fix-before-QA list of the technical director's approval, TD-PS572: 6 LOW, 3 INFO; N3 decided by the producer on PS-572: no mechanism, the user may reverse it) | 1: a read-back node that answers without the seal receives it on the same connection, and each start re-delivers to the gateway and to a random member node (2.7 path 6). 2: a device with no log held before the seal never applies the one-member exception (2.7 path 6). 3: the L1 hold also holds paths 1 and 2 toward that network, with its limit (2.6). 4: way 3 is a real gain for the seed holder, conclusion unchanged (2.8). 5: S4e and S4f rows name the I1 exception and the active sender (section 6). 6: a seal-only first message is done per contact device once accepted, never re-sent; every own device that receives the seal sends it too (2.4 item 3, 2.6). INFO: issuing side about 17 points; the intake trigger; "lost" from this device's record only; follow-up PS-573 (section 11.2) |
 | 2026-10-25 | PS-572 (QA reject BUG-014) | The limit of the one-member exception (a network with no other member node counts only on a governance log the device held before the seal, never on one a gateway served afterwards) is stated in 2.7 path 6 and repeated with the same words in 2.9 checklist item 6 and "Deletion", 2.10, section 6 (S5f), section 11.2 (N1) and the PS-572 row; the N3 conclusion reads "decided by the producer on PS-572: no mechanism; the user may reverse it" (2.8, section 11, section 12) |
+| 2026-10-25 | PS-580 (SL-PS580) | 2.4 item 3, 2.6, section 6 (S4g): the seal-only first message through the intro fallback is throttled by ADR 0021 Q7 (100 per hour, burst 20 per source prefix) and Q11 (prefix share); table for 20, 100 and 500 contact devices (120 told in the first hour at most; 500 take 4 h 48 min), and the sender's order (grant sends first, then by recency), pace (reacts to refusals, no guessed rate, no address change), retry (while the app runs and at each start, never given up), duplicate cost of own devices behind one prefix, and the user notice (one line, no cause, no promise). Options for the limits listed with their risk; none taken, no limit changed. Open point for the producer: the deletion of 2.9 does not wait for this queue (options a, b, c). No rule of the node, the record or the wire changes |
+| 2026-10-25 | PS-580 (SL-PS580, user decision relayed by the producer) | **Decisions recorded.** User, 2026-10-25: (1) the deletion of 2.9 waits until the seal-only queue has drained, and the PS-573 delete-anyway screen names "x contacts not yet told" and lets the user delete now ("(a) as the default, plus (c)"); 2.9 "Deletion" gains the condition and a new block "Deletion and the seal-only queue" (what stays on the device and for how long, why it is accepted); the open point in 2.4 item 3 is marked decided. (2) The client pause and backoff numbers of 2.4 item 3 (36 s per refused target doubling to 30 min; 3 refusals in a row pause the node 36 s doubling to 300 s; a "full" answer pauses 5 min doubling to 30 min) are the defaults of validated client settings for S4g. No node limit changes. The producer adds the row to the spec §1 decision table and the S4g and deletion criteria to `planning/tasks.yaml` |
+| 2026-10-25 | PS-580 (fix before QA, TD-R580) | 2.9 "Deletion and the seal-only queue": the times count app-open time, there is no limit, and "delete now" stays offered for the whole wait; a device that receives its own account's seal follows the same rule (its key deletion waits for its own queue by default; the full-screen notice offers "delete now"); one sentence in 2.6. No other rule changes |

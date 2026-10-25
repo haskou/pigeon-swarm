@@ -41,6 +41,7 @@ use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
 use pigeon_crypto::identity_pq::{
     IdentityPqKey, IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN, PQ_SIGNATURE_LEN,
 };
+use pigeon_crypto::identity_records::device_join::stand_in::StandInDeviceJoin;
 use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, RemoteDevice, StaleListOutcome, VerifiedDeviceList,
@@ -596,6 +597,12 @@ fn every_directory_function_has_the_documented_signature() {
     let _: fn(&DeviceListJoin) -> Vec<u8> = DeviceListJoin::to_bytes;
     let _: fn(&[u8], &AccountId) -> Result<DeviceListJoin, RecordError> =
         DeviceListJoin::from_bytes;
+    // identity_records/device_join/stand_in.rs (card PS-595): the only operation
+    // returns `()`, never a key, a holder or a join.
+    let _: fn() -> Result<StandInDeviceJoin, RecordError> = StandInDeviceJoin::typical;
+    let _: fn(usize) -> Result<StandInDeviceJoin, RecordError> = StandInDeviceJoin::new;
+    let _: fn(&StandInDeviceJoin, DeviceId) -> Result<(), RecordError> =
+        StandInDeviceJoin::decode_and_look_up;
 }
 
 /// Card PS-493 (ADR 0021 sections 2.1, 2.3, 2.9): the mailbox keys, the mailbox

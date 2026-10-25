@@ -75,6 +75,7 @@ const history::KEY_VERSION:u8
 const history::OBJECT_ID_LEN:usize
 const identity_pq::PQ_PUBLIC_KEY_LEN:usize
 const identity_pq::PQ_SIGNATURE_LEN:usize
+const identity_records::device_join::stand_in::StandInDeviceJoin::TYPICAL_DEVICE_COUNT:usize
 const kdf::UnlockBudget::DEFAULT:Self
 const kdf::UnlockBudget::MAX:Duration
 const kdf::UnlockBudget::MIN:Duration
@@ -122,6 +123,7 @@ derive Clone for identity_records::AccountKeys
 derive Clone for identity_records::device_join::AcceptOutcome
 derive Clone for identity_records::device_join::DeviceListJoin
 derive Clone for identity_records::device_join::StaleOutcome
+derive Clone for identity_records::device_join::stand_in::StandInDeviceJoin
 derive Clone for identity_records::device_list::DeviceSet
 derive Clone for identity_records::device_list::DeviceStatus
 derive Clone for identity_records::device_list::RemoteDevice
@@ -223,6 +225,7 @@ derive Debug for identity_records::AccountKeys
 derive Debug for identity_records::device_join::AcceptOutcome
 derive Debug for identity_records::device_join::DeviceListJoin
 derive Debug for identity_records::device_join::StaleOutcome
+derive Debug for identity_records::device_join::stand_in::StandInDeviceJoin
 derive Debug for identity_records::device_list::DeviceSet
 derive Debug for identity_records::device_list::DeviceStatus
 derive Debug for identity_records::device_list::RemoteDevice
@@ -477,6 +480,9 @@ fn identity_records::device_join::DeviceListJoin::from_bytes(bytes:&[u8],account
 fn identity_records::device_join::DeviceListJoin::learn_from_stale(bytes:&[u8],keys:&AccountKeys,current:&Self)->Result<StaleOutcome,RecordError>
 fn identity_records::device_join::DeviceListJoin::no_longer_active(&self,previous:&Self)->Vec<(DeviceId,DeviceAuthPublicKey)>
 fn identity_records::device_join::DeviceListJoin::to_bytes(&self)->Vec<u8>
+fn identity_records::device_join::stand_in::StandInDeviceJoin::decode_and_look_up(&self,device_id:DeviceId)->Result<(),RecordError>
+fn identity_records::device_join::stand_in::StandInDeviceJoin::new(device_count:usize)->Result<Self,RecordError>
+fn identity_records::device_join::stand_in::StandInDeviceJoin::typical()->Result<Self,RecordError>
 fn identity_records::device_list::DeviceSet::active(&self)->Vec<(DeviceId,DeviceAuthPublicKey)>
 fn identity_records::device_list::DeviceSet::active_key(&self,device_id:DeviceId)->Option<DeviceAuthPublicKey>
 fn identity_records::device_list::DeviceSet::add(&mut self,device_id:DeviceId,key:DeviceAuthPublicKey)->Result<(),RecordError>
@@ -662,6 +668,7 @@ mod identity
 mod identity_pq
 mod identity_records
 mod identity_records::device_join
+mod identity_records::device_join::stand_in
 mod identity_records::device_list
 mod identity_records::identity_doc
 mod identity_records::profile
@@ -709,6 +716,7 @@ struct identity_pq::IdentityPqPublicKey
 struct identity_records::AccountKeys
 struct identity_records::RecordSigner
 struct identity_records::device_join::DeviceListJoin
+struct identity_records::device_join::stand_in::StandInDeviceJoin
 struct identity_records::device_list::DeviceSet
 struct identity_records::device_list::RemoteDevice
 struct identity_records::device_list::VerifiedDeviceList

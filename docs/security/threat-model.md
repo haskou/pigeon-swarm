@@ -604,6 +604,29 @@ their number or the safety number. Not protected in v1 (ADR 0025 R7).
 **Memory.** The temporary keys and the temporary session live only in memory and are wiped at the end; libsignal's own
 copies are not wiped, as for every session (ADR 0025 R9; ADR 0001 section 3).
 
+**Linking into private networks.** [ADR 0026](../adr/0026-linking-into-private-networks.md) was reviewed by the
+security-lead and **Accepted** (the user chose this option on 2026-10-25). No client holds a private network's `pnet` key or a membership
+certificate, and a private node's client endpoint admits any client, so a new device needs only the address of a node
+of each of the account's private networks. ADR 0026 has the existing device put a few such addresses
+inside the encrypted provisioning. The rows below hold under that design.
+
+| Attack | What stops it | What remains |
+|---|---|---|
+| **The node of the code learns the account's private nodes** from the provisioning | The addresses travel inside the provisioning, which is encrypted to the new device and always the same size | Nothing learned |
+| **A code observer steers the new device to nodes of its choice** by provisioning its own account with its own addresses | The nonce, seed and one-account checks refuse it, and the new device dials nothing before the user confirmed the safety number | None found |
+| **A malformed or hostile address list** (oversized, out of order, a network outside the account, the public network, a non-canonical or relayed address) | Every count and length is capped before parsing; the list is parsed strictly with the same parser as rendezvous client addresses; any failure refuses the whole provisioning | A genuine list may name LAN addresses (allowed for LAN-only networks): at most 8 authenticated dials per network |
+| **A listed node that has moved or has another key** | Each dial is authenticated by the peer id in the address; a mismatch is a failure, never a fallback | Linking fails closed and the new device wipes what it received; the seed was already sent (ADR 0025 R6). A host that now sits at a listed address with another peer id still completes the transport handshake, so it learns the new device's IP before the new device closes the connection |
+| **A listed node that was expelled from the network** and still answers | None: the peer id proves the node's key, not its current membership (an expelled node keeps its key and a client cannot verify membership) | That node can drop the reply, serve a stale but validly signed `DeviceList`, or take a mailbox registration that no member replicates; the same already holds for any client's peer cache (ADR 0026 H-R5) |
+| **One private node sees both the mailbox registrations and the account's requests** of the new device | With two reachable nodes the new device sends the mailbox registrations to one and the account's `DeviceList` fetch, the reply and the bundle to the other (ADR 0021 section 2.13, user decision of 2026-10-24); the existing device lists at least two nodes per network when it knows them | With only one reachable node that node sees both on separate connections with separate keys and can tie them by address and time. The rule of ADR 0021 section 2.13 applies per network and a node can serve several networks, so a node that serves two of the account's networks can be class N in one and class U in the other and tie the new device's mailbox registrations to the account the same way (ADR 0026 H-R6); a general cross-network class rule for every client is a follow-up to ADR 0021 section 2.13 |
+| **A private node ties the existing device's mailbox to the account**, together with the node of the code | — | Not protected in v1: the reply's clear header names the temporary account, which the node of the code maps to the real account (ADR 0026 H-R1; sealed sender is Phase 2) |
+| **A removed device keeps the addresses** | Nothing to revoke: the addresses are not credentials and a client endpoint admits anyone; the device's authority ends with the next `DeviceList` | It can do what any stranger who knows those addresses can do |
+
+**What a private node learns** when a new device first connects to it: the new device's address and, if it is the node
+that gets the account's requests, that the account added a device, which the account's next `DeviceList`, published in
+that network, tells every node anyway; the node that gets only the mailbox registrations learns the address and the
+registrations, with no account named. It learns no
+network key, certificate or other secret, because none travels; the network's administrators learn nothing.
+
 ## 3. Custom constructions that need external review
 
 The spec lists the constructions that are ours although built from standard primitives: identity derivation from the

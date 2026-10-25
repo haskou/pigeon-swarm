@@ -801,6 +801,10 @@ records the rows in ADR 0011 and ADR 0012 outside the tested table (section 8). 
   cannot finish linking: the step-3 `Put` into the existing device's mailbox and the R3 `DeviceList` fetch go to a
   private network, and the new device has no `pnet` key and no membership certificate. It needs a design for handing
   the private-network credentials to a new device (for example inside the provisioning), with its own review.
+  **Designed in ADR 0026 (Proposed, card PS-603; the user chose its option H on 2026-10-25).** A client never holds the `pnet` key or a
+  certificate and a client endpoint admits any `PeerId`, so the gap is reachability, not a credential: ADR 0026
+  decides client-endpoint addresses of the account's private-network nodes in a trailer of the provisioning
+  payload (2.8.2), a check E7a before the gate and a step N9. It changes nothing PS-594 builds.
 - **F-R2b (follow-up, PS-024).** A rule for the new device when `DeviceList` v+1 never lists its key (the existing
   device timed out or was cancelled after the reply): how long it waits, then whether it wipes everything or restarts
   the linking.
@@ -841,7 +845,10 @@ without the private-gate design and may come later as `psw2`. Caveats that come 
 - **Private-only accounts cannot finish linking (follow-up F-R2a, 2.13).** The step-3 `Put` into the existing device's
   mailbox and the R3 `DeviceList` fetch go to the account's networks; for an account that lives only in private
   networks the new device has no `pnet` key and no membership certificate, so it cannot do either. Until F-R2a designs
-  how a new device receives private-network credentials, such an account cannot link a device in v1.
+  how a new device receives private-network credentials, such an account cannot link a device in v1. **F-R2a is
+  designed in ADR 0026 (Proposed; option H chosen by the user on 2026-10-25):** no client holds those credentials; what the new device
+  lacks is the client-endpoint address of a node of each private network, which ADR 0026 carries in the
+  provisioning.
 
 **What does not depend on the choice:** the bundle (2.2, 2.3), the fingerprint, the wire (2.5), the node's checks and
 lifetime (2.6), the existing device's checks E3 to E9, the provisioning (2.8) and the reply (2.8.4). Only the code
@@ -1059,4 +1066,5 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-10-25 | PS-592 | ADR written from the proposals D1 to D6 of PS-024; status Proposed |
 | 2026-10-25 | PS-592 (user decisions, relayed by the producer) | LV1 = 60 s, LV2 = 10 per hour with a burst of 5 per source prefix, LV8 = provisioning always padded to 256 KiB (an exception to PS-477 Q2), LV10 = 10 minutes, LV11 = option (a), linking only through the public network in v1: section 7 marks them confirmed by the user on 2026-10-25; 2.14 states (a) as decided with the caveats R7 and F-R2a; 2.8.1 and ADR 0011 §2.6 state the LV8 exception as decided |
 | 2026-10-25 | PS-592 (fix-before-QA list of the security-lead approval, round 2) | 2.8.4 A8 and A9: the reply's grants are stored only after `DeviceList` v+1 was published; "free device id" defined as in ADR 0011 §2.6 points 2 and 4. 2.13: follow-ups F-R2a (private-only accounts under LV11 option (a)) and F-R2b (new device waiting for `DeviceList` v+1) |
+| 2026-10-25 | PS-603 | 2.13 and 2.14: F-R2a points to ADR 0026 (Proposed; client-endpoint hints in the provisioning, option H chosen by the user on 2026-10-25). The amendments of 2.7, 2.8.2, 2.8.3 and 2.8.4 that ADR 0026 proposes are given as text in its section 9, for a docs card |
 | 2026-10-25 | PS-592 (rework after security-lead review SL-R3, round 1) | F1: the provisioning goes to a verified linking target and ADR 0011 §2.6 is amended (2.8.1, section 8); LV8 named as an exception to Q2. F2: the step-3 reply designed in full (2.8.4, T19, LV10). F3: what the node learns corrected (2.11, R7, T8, T17) with a spec §4.8 row. F4: network and address choice with options, user decides (2.14, LV11). F5: the reserve-earmark residual (2.10, R8). F6: zeroize test bound to field types and the libsignal residual (2.1, R9). F7: amendments applied or given as text (section 8), "single use" (2.9), the witness field list (2.6.2). F8: N6 over every blob read and the grant accept checks (2.8.3). Info: unpad floor, publish before showing, restart, Kyber posture |

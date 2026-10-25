@@ -4,7 +4,8 @@
 - Status: **Proposed** (2026-10-24, card PS-526; reworked 2026-10-25 by card PS-550 after the independent review PS-528,
   and by card PS-572 after its re-review, section 12). Reviewer: technical-director; then a fresh independent
   re-review on PS-528 before Accepted. The user decided
-  questions Q1 to Q7 on 2026-10-24 (section 10): the seal ships in v1, whole. Nothing here is implemented. Items that
+  questions Q1 to Q7 on 2026-10-24 (section 10): the seal ships in v1, whole. No code for the seal exists yet; the directory protocol (PS-353), the record stores (PS-309)
+  and the intro queue (PS-499) that it extends are built. Items that
   depend on the user's pending decision on ADR 0023 Q3 carry the labels "pending Q3(a)", "pending Q3(b)" and "pending
   Q3(c)", defined once in section 10.1, which also lists every place that carries one.
 - Date: 2026-10-24 (rework 2026-10-25)
@@ -255,7 +256,7 @@ yet final (card PS-538).
       network (spec §4.2: a client sees only the networks of the node it connects to). Where the account state names no
       gateway, the client asks the user for a node address of that network (a link or a QR code) and shows the network
       as "not reached" until one is given.
-   4. **Publish and keep only public bytes.** It publishes by paths 1, 2, 4 and 6 of 2.7 and keeps the public seal
+   4. **Publish and keep only public bytes.** It publishes by paths 1, 2 and 6 of 2.7 (path 4 is what the nodes then do between themselves) and keeps the public seal
       bytes and the `AccountId` in the device's local storage, so that a retry or a later re-publication never needs the
       exposed seed again; the user can remove them. Nothing secret is stored.
 
@@ -267,8 +268,9 @@ yet final (card PS-538).
 operations, nothing else. Anything outside the list is refused by the core, not only hidden by the UI, and a test per
 refused operation kind shows it:
 
-1. **Publish the stored seal bytes** (2.7 paths 1, 2, 4 and 6): to directory nodes, owned nodes, peers and the
-   member nodes of every private network where the account is an administrator. No new signature: the seal is signed
+1. **Publish the stored seal bytes** (2.7 paths 1, 2 and 6; path 4 is the nodes' own replication of what they
+   receive): to directory nodes, owned nodes and the member nodes of every private network where the account is an
+   administrator. No new signature: the seal is signed
    once, and a second `seal_account` call returns the stored seal.
 2. **Send a seal notice on an existing session** to a contact (2.7 path 3): a frame that carries only the seal, encrypted
    on the session, written with the mailbox write proof of the grant that contact gave the account (ADR 0021). The
@@ -578,7 +580,7 @@ the request is then closed. A fetch at receive time would add a privacy cost the
 
 **The user's own account.** A device that receives a valid seal of its own account (from another of the user's
 devices, or from a thief), by any path, commits the same transaction for its own sessions and keeps the seal bytes.
-**Before it stops, it re-publishes the seal at once, without user action** (PS-528 F4): by paths 1, 2, 4 and 6 of 2.7 to
+**Before it stops, it re-publishes the seal at once, without user action** (PS-528 F4): by paths 1, 2 and 6 of 2.7 to
 every network its account's `IdentityDoc` lists, to its owned nodes and to the governance of every private network
 where the account is an administrator, and to its contacts by the seal notices of 2.4 item 2 and the seal-only first
 messages of 2.4 item 3, the latter to every active device of every contact, as for the sealing device (PS-528
@@ -613,7 +615,7 @@ seed holder does not publish. Without Q3(b), or after a seal this device signed,
 the device signs no replacement after the seal (2.4).
 
 **Restore and link** (PS-528 re-review L3). A device restored from the seed, and a newly linked device, check their own
-records first and refuse to activate a sealed account. They re-publish the seal they found by paths 1, 2, 4 and 6, as
+records first and refuse to activate a sealed account. They re-publish the seal they found by paths 1, 2 and 6, as
 any device that receives its own account's seal: both hold the seed (linking transfers it, spec §3.2) and read the
 account state with the seed-derived key (as `seal_from_seed` does, 2.4) to find the networks, the networks where the
 account is an administrator and the owned nodes. Neither holds sessions with
@@ -1759,7 +1761,7 @@ texts and the texts of the new cards S4e, S4f, S4g and S5f are on the board (car
 | N3 refusal of Exploits A and B overstated | MEDIUM | 2.4 "Governance entries in flight", 2.8 item 2, Exploits A and B, "Why no mechanism closes ways 2 and 3", 2.9 item 5, 2.10, section 3, R13 (raised), R19 (new), timing note | PS-538: `seal_account` computes the entries in flight and takes the acknowledgement that names them; PS-543: the seal step disabled while such an entry is not final, with a "seal now" choice that names the cancelled entries; PS-042: Exploit A and B tests also assert, with no witness information, the outcome ADR 0011 states; PS-563: the same tests with witnesses, the seal reaching them before `X` is justified (owner-timed and seed-holder-timed: `X` loses, `N` in the gate set) and after (`X` final); PS-546: R19 in the threat model §2.6 |
 | L1 own-seal re-publication against the Q3(b) exemption | LOW | 2.6 "Order of path 6 and the closing state's replacement" (pending Q3(b)) | PS-538: the core allows the replacement before path 6 for that network, pending Q3(b); S5f: path 6 for that network waits for the justification or the user's choice |
 | L2 "no longer an administrator" also after a seed holder's replacement | LOW | 2.7 path 6 ("lost"), 2.9 item 6 | S5f and PS-540: the state is computed from the entry and the local record of approvals; PS-543: the "lost" state with a link to SE-01 |
-| L3 restore and link re-publish by path 1 only | LOW | 2.6 "Restore and link" (paths 1, 2, 4 and 6; the account state read with the seed-derived key) | PS-537 |
+| L3 restore and link re-publish by path 1 only | LOW | 2.6 "Restore and link" (paths 1, 2 and 6; the account state read with the seed-derived key) | PS-537 |
 | I1 stale criteria on existing cards | INFO | none (planning) | PS-540 criterion 3 ("more than one responsible node"), PS-042 criterion 8 ("the governance wrapper's network_id"), PS-536 criterion 3 (the own-record compare, which this ADR gives to S5f): replacement texts on the board |
 | I2 S4e, S4f, S4g, S5f are proposals, not cards | INFO | section 6 (S5f now 3 points) | Card texts on the board for the producer |
 | I3 PS-570 open | INFO | status block, 2.7 path 6 table, 2.10 | PS-570 (open dependency) |

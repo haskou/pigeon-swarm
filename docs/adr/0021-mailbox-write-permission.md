@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0021 — A mailbox key separate from the device key, and a cryptographic write permission
 
-- Status: **Proposed** (2026-10-24). Two user decisions of 2026-10-24 bind it (section 1.1); the user also decided
-  questions Q1 to Q3 and the producer Q4 and Q5 (section 7). Everything else is a decision of the technical director
+- Status: **Proposed** (2026-10-24; amended in place through 2026-10-25, section 11). Two user decisions of
+  2026-10-24 bind it (section 1.1); the user also decided questions Q1 to Q3 and Q6 to Q11 and the producer Q4 and Q5
+  (section 7: all eleven are decided, none is open). Everything else is a decision of the technical director
   on PS-486 for the security lead to confirm or change. The whole access-control
   scheme of section 2 is a **custom construction (CW1)** built only from `XEdDSA` (libsignal) and SHA-256 (RustCrypto
-  `sha2`, ADR 0001 rule 9): it needs the security lead's review before any code. The values marked "open" in section 7
-  are questions for the producer; this ADR invents none of them.
+  `sha2`, ADR 0001 rule 9): it needs the security lead's review before any code. This ADR invents none of the values
+  of section 7.
 - Date: 2026-10-24
 - Author: TD-PS486 (technical-director) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §3.2 (device authentication key, linking), §4.4 (swarms), §4.5 (mailboxes,
@@ -47,7 +48,8 @@ a large redo in Phase 2 (no "v1 now, rework later").
   PS-485). The `Register` proof is node-bound (`pigeon.mailbox-register.v1`), registrations are local to one node
   (`crates/node/src/service.rs`, "A registration is never replicated").
 - **Write.** `Put` carries a mailbox id, a blob and a `replica` flag that the sender sets, nothing else
-  (`crates/proto/proto/mailbox.proto`). The node checks the size, the per-mailbox blob cap and the global quota
+  (`crates/proto/proto/mailbox.proto`, the `/pigeon/mailbox/0` wire as of PS-486; the `/pigeon/mailbox/1` wire of 2.12 is
+  `mailbox_v1.proto`). The node checks the size, the per-mailbox blob cap and the global quota
   (`crates/node/src/store.rs`) and the per-connection request rate. **Anyone who knows a mailbox id can write to it.**
   Spec §4.5 says "writing requires a permission that is only given to contacts, inside an E2EE session", and no such
   permission exists.
@@ -676,7 +678,7 @@ the node network key. ADR 0012 §2.2 gets rows for the new domains, the two hash
 ### 2.12 Wire and migration
 
 - **Protocol.** These changes alter the meaning of `Register`, `Get` and `Put`, so they are a new protocol id,
-  `/pigeon/mailbox/1` (package `pigeon.mailbox.v1`), by ADR 0012 V10 ("a new package version and protocol id for any
+  `/pigeon/mailbox/1` (package `pigeon.mailbox.v1`, file `crates/proto/proto/mailbox_v1.proto`), by ADR 0012 V10 ("a new package version and protocol id for any
   change of meaning"). It keeps one request and one response per stream and the limits of `pigeon-proto`. It adds
   `ReserveIntro`, `PutIntro` and `ReadIntro`; `ChallengeRequest` takes a purpose ("mailbox read" or "intro read") and a
   32-byte subject (a mailbox id or an intro queue key); `KEY_CONFLICT` disappears (an id cannot have two keys); a
@@ -904,6 +906,9 @@ Negative / accepted:
 
 ## 7. Open values and questions for the producer
 
+All eleven questions are decided (the user decided Q1 to Q3 and Q6 to Q11, the producer Q4 and Q5); the table keeps
+its original headings, and the last column now holds each decision.
+
 | # | Question | Recommendation |
 |---|---|---|
 | Q1 | The intro limiter values per requester prefix per target device and per target device over all requesters | **Decided by the user, 2026-10-24:** 10 per hour with a burst of 5 per requester per target device, and 200 per hour per target device, in buckets separate from the one-time prekey limiter (the same values, reused). At the limit a stranger cannot deliver through that node, where the prekey limit only degrades. It caps **bots** (flow F23): a bot device receives at most 200 first contacts per hour at each custodian node, so a public bot needs more custodian nodes |
@@ -942,7 +947,7 @@ hand-back.
 - Spec `docs/architecture/v1-design.md` §0, §1, §3.1, §3.2, §3.4, §4.2, §4.4, §4.5, §4.7, §4.8, §7.3, §8, §9.
 - ADR 0001 §2.3 [A4], [A19]; ADR 0004; ADR 0011 §2.6; ADR 0012 AG rules, V10; ADR 0013 §3.2, §3.3; ADR 0014 §2.4 to
   §2.11, O3; ADR 0015 §2.3; ADR 0018 §3.1, §4, §5, O8; `docs/security/threat-model.md` §2.1, §2.6, §2.9.
-- Code read: `crates/proto/proto/mailbox.proto`, `crates/proto/src/challenge.rs`, `crates/proto/src/limits.rs`,
+- Code read (as of PS-486, before the new protocol id): `crates/proto/proto/mailbox.proto`, `crates/proto/src/challenge.rs`, `crates/proto/src/limits.rs`,
   `crates/node/src/auth.rs`, `crates/node/src/challenge.rs`, `crates/node/src/registration.rs`,
   `crates/node/src/service.rs`, `crates/node/src/store.rs`, `crates/sdk/src/mailbox_auth.rs`,
   `crates/sdk/src/messenger.rs`, `crates/core/src/contact.rs`, `crates/core/src/envelope.rs`,

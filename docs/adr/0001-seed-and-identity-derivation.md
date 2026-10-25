@@ -332,8 +332,9 @@ covers all lists), never `.v10`, defined in `pigeon-proto` once coded, and start
 type byte. The intro-read proof stays in `DEVICE_AUTH_SIGNING_DOMAINS`. **Retired domains.** The registry has no separate
 marker: a retired string stays in its table row and its list (rule above) and its "Use" cell says **Retired**, with the
 cards after which it is never signed again. `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` are retired by
-[A21]; they stay in `crates/proto/src/challenge.rs` (`GET_PROOF_DOMAIN`, `REGISTER_PROOF_DOMAIN`) until PS-498 and PS-501
-remove their last use, and the scan keeps requiring them there. `pigeon.random.mailbox-id.v1` is withdrawn: it was never
+[A21]; they stay in `crates/proto/src/challenge.rs` (`GET_PROOF_DOMAIN`, `REGISTER_PROOF_DOMAIN`) and in the device auth
+key list although nothing signs them any more (PS-498 and PS-501, done, removed the last use), and the scan keeps
+requiring them there. `pigeon.random.mailbox-id.v1` is withdrawn: it was never
 defined in code and stays in `DESIGNED_NOT_YET_IN_CODE` so that no other card takes the name.
 
 Why these choices:

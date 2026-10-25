@@ -30,6 +30,11 @@
 //! - [`own_records`]: the exact signed `IdentityDoc` and `DeviceList` bytes the
 //!   profile published about itself, kept so they are never signed again at
 //!   the same version (PS-478).
+//! - [`own_mailboxes`]: the mailbox key, the write key of each registration
+//!   version and the current version of each mailbox this device registered,
+//!   both keys sealed under the root key (PS-500).
+//! - [`received_grants`]: the account-wide write grants received from other
+//!   devices, per sender device and network, the write key sealed (PS-500).
 //!
 //! This crate names no cryptographic library: keys and wraps come from
 //! `pigeon-crypto`, file durability from `pigeon-platform`.
@@ -41,6 +46,9 @@ pub mod database;
 pub mod device_state;
 pub mod error;
 pub mod key_files;
+mod mailbox_names;
+pub mod own_mailboxes;
 pub mod own_records;
 pub mod prekey_ids;
 pub mod private_prekeys;
+pub mod received_grants;

@@ -280,3 +280,63 @@ fn replace_in_reports_a_contact_that_changed_like_replace() {
         "the stored contact is unchanged"
     );
 }
+
+#[test]
+fn a_delete_in_a_transaction_is_stored_with_the_commit_and_rolled_back_with_an_error() {
+    let profile = Profile::new();
+    profile.database.put("record.a", b"a").unwrap();
+    profile.database.put("record.b", b"b").unwrap();
+
+    let rolled_back: Result<(), StoreError> = profile.database.transaction(|transaction| {
+        assert!(transaction.delete("record.a")?);
+        Err(StoreError::ContactChanged)
+    });
+    assert_eq!(rolled_back, Err(StoreError::ContactChanged));
+    assert_eq!(value(&profile.database, "record.a"), Some(b"a".to_vec()));
+
+    let removed = profile
+        .database
+        .transaction(|transaction| {
+            Ok((
+                transaction.delete("record.a")?,
+                transaction.delete("record.c")?,
+            ))
+        })
+        .unwrap();
+    assert_eq!(removed, (true, false));
+    assert_eq!(value(&profile.database, "record.a"), None);
+    assert_eq!(value(&profile.database, "record.b"), Some(b"b".to_vec()));
+}
+
+#[test]
+fn delete_if_present_removes_only_while_the_required_record_is_stored() {
+    let profile = Profile::new();
+    profile.database.put("record.old", b"old").unwrap();
+
+    let without_successor = profile
+        .database
+        .transaction(|transaction| transaction.delete_if_present("record.old", "record.new"))
+        .unwrap();
+    assert!(!without_successor);
+    assert_eq!(
+        value(&profile.database, "record.old"),
+        Some(b"old".to_vec())
+    );
+
+    let with_successor = profile
+        .database
+        .transaction(|transaction| {
+            assert!(transaction.put_if_absent("record.new", b"new")?);
+            transaction.delete_if_present("record.old", "record.new")
+        })
+        .unwrap();
+    assert!(
+        with_successor,
+        "the statement sees the write of its own transaction"
+    );
+    assert_eq!(value(&profile.database, "record.old"), None);
+    assert_eq!(
+        value(&profile.database, "record.new"),
+        Some(b"new".to_vec())
+    );
+}

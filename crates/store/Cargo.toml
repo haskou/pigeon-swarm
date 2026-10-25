@@ -17,6 +17,9 @@ workspace = true
 pigeon-crypto = { workspace = true }
 # Owner-only, atomic key files (ADR 0008 section 2.10, PS-021).
 pigeon-platform = { workspace = true }
+# The mailbox id and the network id the mailbox records are keyed by (ADR 0004
+# edge `pigeon-store` -> `pigeon-proto`, PS-500).
+pigeon-proto = { workspace = true }
 # SQLCipher, built from the bundled sources with a vendored OpenSSL, so the
 # `./dev` image needs no system library (PS-021; SQLCipher 4.14.0 community,
 # measured). The workspace entry adds `bundled`; the SQLCipher feature wins in

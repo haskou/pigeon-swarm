@@ -80,6 +80,40 @@ impl Transaction<'_> {
     }
 }
 
+impl Transaction<'_> {
+    /// Removes the record `name` inside the transaction (overwritten with
+    /// zeros on disk by `secure_delete` once the transaction commits). Returns
+    /// `true` when a record was there. The removal is stored with the other
+    /// writes of the transaction or not at all (PS-500, so a caller can drop a
+    /// superseded secret in the step that writes its successor).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`].
+    pub fn delete(&self, name: &str) -> Result<bool, StoreError> {
+        let removed = self
+            .connection
+            .execute("DELETE FROM records WHERE name = ?1", [name])?;
+        Ok(removed == 1)
+    }
+
+    /// As [`Transaction::delete`], but only while the record `required` is
+    /// stored too: one statement checks it, so a superseded secret goes only
+    /// together with a successor that is in the database (or in this very
+    /// transaction, whose writes the statement sees).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`].
+    pub fn delete_if_present(&self, name: &str, required: &str) -> Result<bool, StoreError> {
+        let removed = self.connection.execute(
+            "DELETE FROM records WHERE name = ?1 AND EXISTS (SELECT 1 FROM records WHERE name = ?2)",
+            [name, required],
+        )?;
+        Ok(removed == 1)
+    }
+}
+
 impl Database {
     /// Runs `work` in one write transaction: its writes are stored together if
     /// it returns `Ok` and none of them is stored if it returns an error (the

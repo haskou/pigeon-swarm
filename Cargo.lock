@@ -3215,6 +3215,7 @@ version = "0.0.0"
 dependencies = [
  "pigeon-crypto",
  "pigeon-platform",
+ "pigeon-proto",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.21",

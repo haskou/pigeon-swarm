@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The step from the v0 schema to schema v2 (ADR 0021 section 2.12), on real
-//! database files.
+//! The steps from schema 0 and schema 2 to schema 3 (ADR 0021 sections 2.5 and
+//! 2.12), on real database files.
 
 use std::{
     io,
@@ -21,9 +21,21 @@ use crate::{
     },
     store::{
         MailboxStore as _, PutOutcome, SqliteMailboxStore, StoreLimits,
-        tests::{LIMITS, id},
+        tests::{LIMITS, id, put},
     },
 };
+
+/// The `blobs` table as schemas 0 and 2 had it: no digest and no write proof.
+const BLOBS_WITHOUT_PROOFS: &str = "
+CREATE TABLE blobs (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    mailbox_id BLOB NOT NULL,
+    len        INTEGER NOT NULL,
+    blob       BLOB NOT NULL
+);
+CREATE INDEX blobs_by_mailbox ON blobs (mailbox_id, seq);
+CREATE TABLE write_probe (id INTEGER PRIMARY KEY CHECK (id = 1), beats INTEGER NOT NULL);
+";
 
 #[derive(Clone, Default)]
 struct Capture(Arc<Mutex<Vec<u8>>>);
@@ -64,8 +76,7 @@ fn logged<T>(work: impl FnOnce() -> T) -> (T, String) {
 /// with a real device authentication key per registered mailbox, schema 0.
 fn write_v0_database(path: &Path, registered: &[MailboxId], blobs: &[(MailboxId, usize)]) {
     let conn = Connection::open(path).unwrap();
-    conn.execute_batch(crate::store::sqlite::blobs::SCHEMA)
-        .unwrap();
+    conn.execute_batch(BLOBS_WITHOUT_PROOFS).unwrap();
     conn.execute_batch(
         "CREATE TABLE mailbox_keys (
              mailbox_id BLOB PRIMARY KEY,
@@ -114,7 +125,7 @@ fn tables(path: &Path) -> Vec<String> {
 }
 
 #[test]
-fn opening_a_v0_database_drops_its_registrations_and_their_blobs() {
+fn opening_a_v0_database_drops_its_registrations_and_every_blob_it_stored_without_a_proof() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mailboxes.db");
     let (first, second, unregistered) = (id(1), id(2), id(3));
@@ -129,8 +140,9 @@ fn opening_a_v0_database_drops_its_registrations_and_their_blobs() {
     assert_eq!(store.mailbox_count().unwrap(), 0);
     assert_eq!(store.blob_count(&first).unwrap(), 0);
     assert_eq!(store.blob_count(&second).unwrap(), 0);
-    // A blob of a mailbox nobody registered is not a registry row; it stays.
-    assert_eq!(store.blob_count(&unregistered).unwrap(), 1);
+    // A blob of a mailbox nobody registered was stored without a write proof
+    // as well: it cannot be verified, so it goes too.
+    assert_eq!(store.blob_count(&unregistered).unwrap(), 0);
     assert_eq!(schema_number(&path), SCHEMA_VERSION);
     let names = tables(&path);
     assert!(
@@ -146,19 +158,16 @@ fn opening_a_v0_database_drops_its_registrations_and_their_blobs() {
 }
 
 #[test]
-fn the_quota_counts_only_the_blobs_that_survive_the_drop() {
+fn the_quota_counts_no_blob_that_was_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mailboxes.db");
     write_v0_database(&path, &[id(1)], &[(id(1), 80), (id(3), 50)]);
 
     let store = SqliteMailboxStore::open(&path, LIMITS).unwrap();
 
-    // 100 bytes allowed, 50 survive: 51 more do not fit, 50 do.
-    assert_eq!(
-        store.put(&id(4), &[0; 51]).unwrap(),
-        PutOutcome::QuotaExceeded
-    );
-    assert_eq!(store.put(&id(4), &[0; 50]).unwrap(), PutOutcome::Stored);
+    // 100 bytes allowed and every old blob is gone: 101 do not fit, 100 do.
+    assert_eq!(put(&store, &id(4), &[0; 101]), PutOutcome::QuotaExceeded);
+    assert_eq!(put(&store, &id(4), &[0; 100]), PutOutcome::Stored);
 }
 
 #[test]
@@ -178,20 +187,25 @@ fn the_drop_is_logged_once_at_warn_with_counts_and_no_mailbox_id() {
     assert_eq!(warnings.len(), 1, "{text}");
     assert!(warnings[0].contains("registrations=2"), "{text}");
     assert!(warnings[0].contains("blobs=3"), "{text}");
+    assert!(
+        warnings[0].contains("dropped the v0 mailbox registry"),
+        "{text}"
+    );
+    assert!(!warnings[0].contains("are kept"), "{text}");
     assert_eq!(text.lines().count(), 1, "nothing else is logged: {text}");
     for secret in ["abababab", "cdcdcdcd", "171, 171", "205, 205"] {
         assert!(!text.contains(secret), "{secret} in {text}");
     }
     drop(store);
 
-    // The second start sees schema 2 and says nothing.
+    // The second start sees schema 3 and says nothing.
     let (reopened, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap());
     assert_eq!(text, "", "a migrated database logs nothing");
     assert_eq!(reopened.mailbox_count().unwrap(), 0);
 }
 
 #[test]
-fn a_new_database_has_schema_2_and_logs_nothing() {
+fn a_new_database_has_schema_3_and_logs_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mailboxes.db");
 
@@ -202,16 +216,84 @@ fn a_new_database_has_schema_2_and_logs_nothing() {
 }
 
 #[test]
-fn a_v0_database_without_registrations_keeps_its_blobs() {
+fn a_v0_database_without_registrations_still_loses_its_unproven_blobs() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mailboxes.db");
     write_v0_database(&path, &[], &[(id(7), 12)]);
 
     let (store, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap());
 
-    assert_eq!(store.blob_count(&id(7)).unwrap(), 1);
+    assert_eq!(store.blob_count(&id(7)).unwrap(), 0);
     assert_eq!(schema_number(&path), SCHEMA_VERSION);
     assert!(text.contains("registrations=0"), "{text}");
+    assert!(text.contains("blobs=1"), "{text}");
+}
+
+/// A schema 2 database as PS-498 and PS-527 left it: a registration, blobs
+/// without a write proof, `user_version = 2`.
+fn write_schema_2_database(path: &Path, owner: &Owner, blobs: &[(MailboxId, usize)]) {
+    {
+        let store = SqliteMailboxStore::open(path, LIMITS).unwrap();
+        store.register(&owner.record(1), open(10)).unwrap();
+    }
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch("DROP TABLE blobs; DROP TABLE write_probe;")
+        .unwrap();
+    conn.execute_batch(BLOBS_WITHOUT_PROOFS).unwrap();
+    for (mailbox, len) in blobs {
+        conn.execute(
+            "INSERT INTO blobs (mailbox_id, len, blob) VALUES (?1, ?2, ?3)",
+            params![
+                mailbox.as_bytes().as_slice(),
+                i64::try_from(*len).unwrap(),
+                vec![0_u8; *len]
+            ],
+        )
+        .unwrap();
+    }
+    conn.execute_batch("PRAGMA user_version = 2;").unwrap();
+}
+
+#[test]
+fn opening_a_schema_2_database_drops_its_unproven_blobs_and_keeps_its_registrations() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mailboxes.db");
+    let owner = Owner::new();
+    write_schema_2_database(
+        &path,
+        &owner,
+        &[(owner.id(), 20), (owner.id(), 20), (id(9), 5)],
+    );
+
+    let (store, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap());
+
+    assert_eq!(store.blob_count(&owner.id()).unwrap(), 0);
+    assert_eq!(store.blob_count(&id(9)).unwrap(), 0);
+    assert!(store.registration(&owner.id()).unwrap().is_some());
+    assert_eq!(schema_number(&path), SCHEMA_VERSION);
+    assert_eq!(
+        text.lines().filter(|line| line.contains("WARN")).count(),
+        1,
+        "{text}"
+    );
+    // The line for schema 2 says blobs were dropped and registrations kept; it
+    // never speaks of a registry or a registration count.
+    let line = text.lines().find(|line| line.contains("WARN")).unwrap();
+    // Without the log prefix, whose module path names the registry.
+    let warning = line.split_once("registry_schema: ").unwrap().1;
+    assert!(warning.contains("blobs=3"), "{text}");
+    assert!(
+        warning.contains("registrations and tombstones are kept"),
+        "{text}"
+    );
+    assert!(!warning.contains("registrations="), "{text}");
+    assert!(!warning.contains("registry"), "{text}");
+    // The new layout works: a proven blob is stored and survives the next start.
+    assert_eq!(put(&store, &owner.id(), b"proven"), PutOutcome::Stored);
+    drop(store);
+    let (reopened, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap());
+    assert_eq!(text, "");
+    assert_eq!(reopened.blob_count(&owner.id()).unwrap(), 1);
 }
 
 #[test]
@@ -257,7 +339,7 @@ fn a_database_of_a_schema_this_node_does_not_know_is_refused_and_left_alone() {
     write_v0_database(&path, &[id(1)], &[(id(1), 10)]);
     Connection::open(&path)
         .unwrap()
-        .execute_batch("PRAGMA user_version = 3;")
+        .execute_batch("PRAGMA user_version = 4;")
         .unwrap();
 
     let error = SqliteMailboxStore::open(
@@ -271,7 +353,7 @@ fn a_database_of_a_schema_this_node_does_not_know_is_refused_and_left_alone() {
 
     assert!(error.to_string().contains("unsupported"), "{error}");
     // Nothing was dropped or created.
-    assert_eq!(schema_number(&path), 3);
+    assert_eq!(schema_number(&path), 4);
     assert!(tables(&path).iter().any(|name| name == "mailbox_keys"));
     let blobs: i64 = Connection::open(&path)
         .unwrap()
@@ -282,7 +364,7 @@ fn a_database_of_a_schema_this_node_does_not_know_is_refused_and_left_alone() {
 
 #[test]
 fn a_foreign_database_is_refused_without_a_single_write() {
-    for number in [1, 3, 99, -1] {
+    for number in [1, 4, 99, -1] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mailboxes.db");
         write_foreign_database(&path, number);

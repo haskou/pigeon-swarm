@@ -18,6 +18,7 @@ mod common;
 use common::{
     NodeProcess, TestClient,
     mailbox_owner::{Owner, register_request},
+    unix_ms,
 };
 use pigeon_node::{
     registry::MailboxRegistry as _,
@@ -25,7 +26,7 @@ use pigeon_node::{
 };
 use pigeon_proto::{
     mailbox::{ErrorCode as ErrorCodeV0, Put, Request as RequestV0, Response as ResponseV0},
-    mailbox_v1::{ErrorCode, Response},
+    mailbox_v1::{ErrorCode, Request as RequestV1, Response},
 };
 
 const BLOB: [u8; 12] = [0x3C; 12];
@@ -114,8 +115,8 @@ async fn a_registration_and_its_blobs_survive_a_restart_and_a_tombstone_is_rotat
     let owner = Owner::new();
     let original = owner.record(1);
 
-    // First run: register over `/1` and stop the process. No `Put` is served
-    // yet, so the blob goes into the database file between the runs.
+    // First run: register over `/1` and stop the process. The blob goes into
+    // the database file between the runs.
     let mut node = NodeProcess::spawn(dir.path(), &args);
     let addr = node.listen_addr("/tcp/");
     let mut client = TestClient::new();
@@ -130,7 +131,7 @@ async fn a_registration_and_its_blobs_survive_a_restart_and_a_tombstone_is_rotat
     let _ = node.stop_and_collect_output();
     {
         let store = SqliteMailboxStore::open(&dir.path().join(DB_FILE), LIMITS).unwrap();
-        store.put(&owner.id(), &BLOB).unwrap();
+        owner.seed(&store, &BLOB);
     }
 
     // Second run, same data directory: the registration and the blob are
@@ -192,6 +193,64 @@ async fn a_registration_and_its_blobs_survive_a_restart_and_a_tombstone_is_rotat
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_signed_put_to_the_node_binary_is_stored_within_its_window_and_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = [
+        "--listen",
+        "/ip4/127.0.0.1/tcp/0",
+        "--allow-new-mailboxes",
+        "--max-mailboxes",
+        "4",
+        "--put-replay-window-secs",
+        "60",
+    ];
+    let owner = Owner::new();
+
+    let mut node = NodeProcess::spawn(dir.path(), &args);
+    let addr = node.listen_addr("/tcp/");
+    let mut client = TestClient::new();
+    let peer = client.connect(&addr).await;
+    assert_eq!(
+        client
+            .request_v1(peer, register_request(&owner.record(1)))
+            .await
+            .unwrap(),
+        Response::Register
+    );
+    // The window is the one the flag sets: 120 s old is refused, 30 s old is not.
+    let stale = owner.put(b"too old for a 60 s window", unix_ms() - 120_000);
+    assert!(matches!(
+        client
+            .request_v1(peer, RequestV1::Put(stale))
+            .await
+            .unwrap(),
+        Response::TimestampRefused { .. }
+    ));
+    let recent = owner.put(&BLOB, unix_ms() - 30_000);
+    assert_eq!(
+        client
+            .request_v1(peer, RequestV1::Put(recent))
+            .await
+            .unwrap(),
+        Response::Put
+    );
+    let _ = node.stop_and_collect_output();
+
+    // Second run: the blob, stored with its proof, is read with a signed `Get`.
+    let mut node = NodeProcess::spawn(dir.path(), &args);
+    let addr = node.listen_addr("/tcp/");
+    let mut client = TestClient::new();
+    let peer = client.connect(&addr).await;
+    assert_eq!(
+        client.read_v1(peer, &owner).await,
+        Response::Get {
+            blobs: vec![BLOB.to_vec()]
+        }
+    );
+    let _ = node.stop_and_collect_output();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_node_binary_denies_a_get_for_a_mailbox_nobody_registered() {
     let dir = tempfile::tempdir().unwrap();
     let owner = Owner::new();
@@ -199,7 +258,7 @@ async fn the_node_binary_denies_a_get_for_a_mailbox_nobody_registered() {
     // by the key the id would come from.
     {
         let store = SqliteMailboxStore::open(&dir.path().join(DB_FILE), LIMITS).unwrap();
-        store.put(&owner.id(), &BLOB).unwrap();
+        owner.seed(&store, &BLOB);
     }
     let node = NodeProcess::spawn(dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
     let addr = node.listen_addr("/tcp/");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Two `pigeon-node` processes with separate data directories (no shared
-//! volume) on different ports, node A replicating to node B (PS-015, PS-527).
+//! volume) on different ports, node A listing node B as a peer (PS-015, PS-527,
+//! PS-497: the node forwards nothing to its peers).
 //!
 //! Over the network the binary accepts no `Put` and serves no `Get` on
 //! `/pigeon/mailbox/0` (PS-498, PS-527; ADR 0021 section 2.12): a `/0` `Put`
@@ -18,7 +19,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{NodeProcess, TestClient, peer_of, random_mailbox};
+use common::{NodeProcess, TestClient, mailbox_owner::seed_blob, peer_of, random_mailbox};
 use pigeon_node::store::{MailboxStore, SqliteMailboxStore, StoreLimits};
 use pigeon_proto::{
     challenge::{ChallengeNonce, ChallengeRequest},
@@ -40,10 +41,11 @@ async fn a_v0_put_is_denied_by_both_nodes_and_no_get_is_served_by_either() {
     let held_blob = vec![0xC3; 4096];
     for dir in [&dir_a, &dir_b] {
         let store = SqliteMailboxStore::open(&dir.path().join("mailboxes.db"), LIMITS).unwrap();
-        store.put(&held, &held_blob).unwrap();
+        seed_blob(&store, &held, &held_blob);
     }
 
-    // Node B listens; node A joins it and would replicate what it accepts.
+    // Node B listens; node A joins it. Neither accepts a `/0` `Put`, so there
+    // is nothing to forward.
     let node_b = NodeProcess::spawn(dir_b.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
     let addr_b = node_b.listen_addr("/tcp/");
     let node_a = NodeProcess::spawn(
@@ -55,7 +57,6 @@ async fn a_v0_put_is_denied_by_both_nodes_and_no_get_is_served_by_either() {
             "/ip4/127.0.0.1/udp/0/quic-v1",
             "--peer",
             &addr_b.to_string(),
-            "--replicate",
         ],
     );
     let addr_a = node_a.listen_addr("/tcp/");

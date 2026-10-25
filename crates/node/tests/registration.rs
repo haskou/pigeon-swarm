@@ -5,7 +5,7 @@
 //! The rules themselves are unit tests in `registry/tests.rs`,
 //! `registration/tests.rs` and `store/sqlite/registry*`; here the pieces meet:
 //! a record as wire bytes reaches the database file and survives a restart,
-//! the `pigeon-node` binary steps a v0 database to schema 2 and says so once,
+//! the `pigeon-node` binary steps a v0 database to schema 3 and says so once,
 //! and a `/pigeon/mailbox/0` `Register` over the network registers nobody.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
@@ -146,20 +146,21 @@ fn a_tombstone_in_the_file_refuses_the_removed_record_after_a_restart() {
     assert_eq!(service.register(&sent(&next)), RegisterDecision::Registered);
 }
 
-/// Turns the database at `path` into one that `/pigeon/mailbox/0` left: the
-/// blob tables, a `mailbox_keys` table with a device-key row, schema 0.
+/// Turns the database at `path` into one that `/pigeon/mailbox/0` left: blobs
+/// without a write proof, a `mailbox_keys` table with a device-key row, schema 0.
 fn make_v0_database(path: &Path, registered: &MailboxId, unregistered: &MailboxId) {
-    {
-        let store = SqliteMailboxStore::open(path, LIMITS).unwrap();
-        store.put(registered, b"a blob of a v0 mailbox").unwrap();
-        store
-            .put(unregistered, b"a blob nobody registered")
-            .unwrap();
-    }
+    drop(SqliteMailboxStore::open(path, LIMITS).unwrap());
     let conn = Connection::open(path).unwrap();
     conn.execute_batch(
         "DROP TABLE mailbox_registrations;
          DROP TABLE mailbox_tombstones;
+         DROP TABLE blobs;
+         CREATE TABLE blobs (
+             seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+             mailbox_id BLOB NOT NULL,
+             len        INTEGER NOT NULL,
+             blob       BLOB NOT NULL
+         );
          CREATE TABLE mailbox_keys (
              mailbox_id BLOB PRIMARY KEY,
              public_key BLOB NOT NULL
@@ -167,6 +168,20 @@ fn make_v0_database(path: &Path, registered: &MailboxId, unregistered: &MailboxI
          PRAGMA user_version = 0;",
     )
     .unwrap();
+    for (mailbox, blob) in [
+        (registered, &b"a blob of a v0 mailbox"[..]),
+        (unregistered, &b"a blob nobody registered"[..]),
+    ] {
+        conn.execute(
+            "INSERT INTO blobs (mailbox_id, len, blob) VALUES (?1, ?2, ?3)",
+            rusqlite::params![
+                mailbox.as_bytes().as_slice(),
+                i64::try_from(blob.len()).unwrap(),
+                blob
+            ],
+        )
+        .unwrap();
+    }
     conn.execute(
         "INSERT INTO mailbox_keys (mailbox_id, public_key) VALUES (?1, ?2)",
         rusqlite::params![registered.as_bytes().as_slice(), [5_u8; 33].as_slice()],
@@ -186,7 +201,7 @@ fn a_node_started_on_a_v0_database_drops_the_v0_registry_and_says_so_once() {
         "WARN",
         "dropped the v0 mailbox registry",
         "registrations=1",
-        "blobs=1",
+        "blobs=2",
     ]);
     let _ = node.listen_addr("/tcp/");
     let (_, rest) = node.stop_and_collect_output();
@@ -204,14 +219,14 @@ fn a_node_started_on_a_v0_database_drops_the_v0_registry_and_says_so_once() {
         assert!(!rest.contains(&hex), "a mailbox id in the log: {rest}");
     }
 
-    // The registry is gone, with the blobs of its mailbox; the other blob stays.
+    // The registry is gone, and so is every blob stored without a write proof.
     let store = SqliteMailboxStore::open(&dir.path().join(DB_FILE), LIMITS).unwrap();
     assert_eq!(store.mailbox_count().unwrap(), 0);
     assert_eq!(store.blob_count(&registered).unwrap(), 0);
-    assert_eq!(store.blob_count(&unregistered).unwrap(), 1);
+    assert_eq!(store.blob_count(&unregistered).unwrap(), 0);
     drop(store);
 
-    // Second start: schema 2, nothing to say.
+    // Second start: schema 3, nothing to say.
     let mut node = NodeProcess::spawn(dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
     let _ = node.listen_addr("/tcp/");
     let (_, output) = node.stop_and_collect_output();

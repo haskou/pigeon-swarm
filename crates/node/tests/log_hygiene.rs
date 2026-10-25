@@ -27,13 +27,14 @@ use std::fmt::Write as _;
 use common::{
     NodeProcess, TestClient,
     intro_node::{queue_key_of, read_challenge_request, read_request, reserve_request},
-    mailbox_owner::{Owner, register_request},
+    mailbox_owner::{Owner, fresh_write_key, register_request},
     random_mailbox,
     records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX},
+    unix_ms,
 };
 use libp2p::Multiaddr;
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
-use pigeon_node::store::{MailboxStore as _, SqliteMailboxStore, StoreLimits};
+use pigeon_node::store::{SqliteMailboxStore, StoreLimits};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox::{ErrorCode, Get, MailboxId, Put, Register, Request, Response},
@@ -48,6 +49,10 @@ const LIMITS: StoreLimits = StoreLimits {
 
 /// Printable on purpose: a blob that is logged as text is found as text.
 const BLOB_MARKER: &[u8] = b"PLANTED-BLOB-MARKER-7f3a91c4e2";
+
+/// The blob of a `/1` `Put`, also printable and unlike [`BLOB_MARKER`] in its
+/// first bytes.
+const PUT_MARKER: &[u8] = b"PLANTED-PUT-BLOB-5c0e8d12a7b3";
 
 /// Targets whose `trace` output the audit found unsafe (see the audit doc).
 /// A line of the node's log names its target right after the level.
@@ -248,7 +253,7 @@ async fn serve_one_v1_mailbox(
         label,
         bytes: bytes.to_vec(),
     };
-    vec![
+    let mut planted = vec![
         bytes("v1 mailbox id", owner.id().as_bytes()),
         bytes("v1 mailbox key", &record.mailbox_public_key().serialize()),
         bytes("v1 write key", &record.write_public_key().serialize()),
@@ -256,6 +261,68 @@ async fn serve_one_v1_mailbox(
         bytes("v1 refused signature", refused.signature().as_bytes()),
         bytes("v1 read nonce", nonce.as_bytes()),
         bytes("v1 read proof", &proof),
+    ];
+    planted.extend(serve_v1_puts(client, node, owner).await);
+    planted
+}
+
+/// An accepted `Put` and every kind of refused one on `/pigeon/mailbox/1`, and
+/// the values they carried: the blob, the signatures and the id of a mailbox
+/// that does not exist (ADR 0021 section 2.1: no mailbox id, key or proof in a
+/// log line).
+async fn serve_v1_puts(
+    client: &mut TestClient,
+    node: libp2p::PeerId,
+    owner: &Owner,
+) -> Vec<Planted> {
+    let now = unix_ms();
+    let unknown = Owner::new();
+    let accepted = owner.put(PUT_MARKER, now);
+    let stale = owner.put(PUT_MARKER, now - 3_600_000);
+    let forged = owner.put_signed_by(&fresh_write_key(), PUT_MARKER, now);
+    let flagged = v1::Put {
+        replica: true,
+        ..owner.put(PUT_MARKER, now)
+    };
+    let for_unknown = unknown.put(PUT_MARKER, now);
+    let answers = [
+        (accepted.clone(), v1::Response::Put),
+        (
+            stale.clone(),
+            v1::Response::TimestampRefused { node_time_ms: 0 },
+        ),
+        (forged.clone(), v1::Response::Error(v1::ErrorCode::Denied)),
+        (flagged.clone(), v1::Response::Error(v1::ErrorCode::Invalid)),
+        (
+            for_unknown.clone(),
+            v1::Response::Error(v1::ErrorCode::Denied),
+        ),
+    ];
+    for (put, expected) in answers {
+        let answer = client
+            .request_v1(node, v1::Request::Put(put))
+            .await
+            .unwrap();
+        // The refusal for a stale timestamp names the node's time, which the
+        // test does not know: only its kind is compared.
+        let as_expected = match (&answer, &expected) {
+            (v1::Response::TimestampRefused { .. }, v1::Response::TimestampRefused { .. }) => true,
+            (answer, expected) => answer == expected,
+        };
+        assert!(as_expected, "{answer:?}");
+    }
+    let bytes = |label, bytes: &[u8]| Planted {
+        label,
+        bytes: bytes.to_vec(),
+    };
+    vec![
+        bytes("v1 put blob", PUT_MARKER),
+        bytes("v1 put proof", &accepted.proof.signature),
+        bytes("v1 stale put proof", &stale.proof.signature),
+        bytes("v1 forged put proof", &forged.proof.signature),
+        bytes("v1 flagged put proof", &flagged.proof.signature),
+        bytes("v1 unknown put mailbox id", unknown.id().as_bytes()),
+        bytes("v1 unknown put proof", &for_unknown.proof.signature),
     ]
 }
 
@@ -356,13 +423,13 @@ async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
 #[tokio::test(flavor = "multi_thread")]
 async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces() {
     let dir = tempfile::tempdir().unwrap();
-    // A `/1` `Put` is not served yet and a `/0` one is denied, so the blobs go
-    // into the database file before the node starts.
+    // A `/0` `Put` is denied, so the blob that the `Get` serves goes into the
+    // database file before the node starts.
     let (tcp_owner, quic_owner) = (Owner::new(), Owner::new());
     {
         let store = SqliteMailboxStore::open(&dir.path().join("mailboxes.db"), LIMITS).unwrap();
         for owner in [&tcp_owner, &quic_owner] {
-            store.put(&owner.id(), BLOB_MARKER).unwrap();
+            owner.seed(&store, BLOB_MARKER);
         }
     }
     let mut node = NodeProcess::spawn_with_log(

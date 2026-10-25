@@ -14,6 +14,11 @@
 //! PS-515 serves the intro requests (`ReserveIntro`, `PutIntro`, `ReadIntro`) on
 //! the same protocol over the [`intro`] queues, with the production adapters of
 //! [`intro::adapters`] wired by [`mailbox_v1::wiring`], and an expiry sweep.
+//! PS-497 serves `Put` on `/pigeon/mailbox/1` with the write-proof check of ADR
+//! 0021 section 2.5 ([`mailbox_v1::write`], [`mailbox_v1::replay`],
+//! [`mailbox_v1::replica`]); every stored blob keeps its proof ([`store`]); a
+//! request the codec refuses is answered `INVALID` ([`codec_v1`]); the `/0`
+//! `Put` handler, the forwarding to peers and `--replicate` are gone.
 //! PS-143 adds [`logging`]: the node's log filter, with the audited dependency
 //! caps that `RUST_LOG` cannot raise.
 //! PS-309 adds the directory [`records`] stores, starting with the `DeviceList`.

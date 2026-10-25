@@ -302,7 +302,8 @@ fn the_definition_has_the_flags_the_guide_is_checked_against() {
     assert_eq!(settings["--listen"].env.as_deref(), Some("PIGEON_LISTEN"));
     assert_eq!(settings["--peer"].env.as_deref(), Some("PIGEON_PEERS"));
     assert_eq!(settings["--data-dir"].default, "data");
-    assert_eq!(settings["--replicate"].default, "off");
+    assert_eq!(settings["--allow-new-mailboxes"].default, "off");
+    assert_eq!(settings["--put-replay-window-secs"].default, "300");
     assert_eq!(settings["--max-mailboxes"].default, "none");
     assert_eq!(settings["--max-total-bytes"].default, "1073741824");
     assert_eq!(settings["--requests-per-second"].default, "10");
@@ -382,11 +383,14 @@ fn the_guide_names_no_card_id_or_studio_word() {
 
 #[test]
 fn a_flag_missing_from_the_guide_is_reported() {
-    // Negative control: the `--replicate` row names another flag.
-    let guide = edited("| `--replicate` |", "| `--replicated` |");
+    // Negative control: the `--allow-new-mailboxes` row names another flag.
+    let guide = edited(
+        "| `--allow-new-mailboxes` |",
+        "| `--allow-new-mailboxes-x` |",
+    );
     let found = problems(&guide, &expected_settings());
     assert!(
-        has_message(&found, "does not document --replicate"),
+        has_message(&found, "does not document --allow-new-mailboxes"),
         "{found:?}"
     );
 }
@@ -395,8 +399,8 @@ fn a_flag_missing_from_the_guide_is_reported() {
 fn a_flag_the_program_does_not_have_is_reported() {
     // Negative control: a row for a flag that does not exist.
     let guide = edited(
-        "| `--replicate` |",
-        "| `--made-up` | `PIGEON_REPLICATE` | off | x |\n| `--replicate` |",
+        "| `--allow-new-mailboxes` |",
+        "| `--made-up` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | x |\n| `--allow-new-mailboxes` |",
     );
     let found = problems(&guide, &expected_settings());
     assert!(
@@ -535,10 +539,13 @@ fn a_flag_in_a_code_span_that_does_not_start_with_it_is_reported() {
 #[test]
 fn a_wrong_off_default_is_reported() {
     // Negative control: a switch is off unless given.
-    let guide = edited("`PIGEON_REPLICATE` | off |", "`PIGEON_REPLICATE` | on |");
+    let guide = edited(
+        "`PIGEON_ALLOW_NEW_MAILBOXES` | off |",
+        "`PIGEON_ALLOW_NEW_MAILBOXES` | on |",
+    );
     let found = problems(&guide, &expected_settings());
     assert!(
-        has_message(&found, "--replicate has default `on`"),
+        has_message(&found, "--allow-new-mailboxes has default `on`"),
         "{found:?}"
     );
 }
@@ -570,12 +577,12 @@ fn a_changed_listen_wording_is_reported() {
 #[test]
 fn a_flag_documented_twice_is_reported() {
     let guide = edited(
-        "| `--replicate` |",
-        "| `--replicate` | `PIGEON_REPLICATE` | off | x |\n| `--replicate` |",
+        "| `--allow-new-mailboxes` |",
+        "| `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | x |\n| `--allow-new-mailboxes` |",
     );
     let found = problems(&guide, &expected_settings());
     assert!(
-        has_message(&found, "documents --replicate twice"),
+        has_message(&found, "documents --allow-new-mailboxes twice"),
         "{found:?}"
     );
 }
@@ -583,8 +590,8 @@ fn a_flag_documented_twice_is_reported() {
 #[test]
 fn a_row_with_a_missing_cell_is_reported() {
     let guide = edited(
-        "| `--replicate` | `PIGEON_REPLICATE` | off |",
-        "| `--replicate` | off |",
+        "| `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off |",
+        "| `--allow-new-mailboxes` | off |",
     );
     let found = problems(&guide, &expected_settings());
     assert!(

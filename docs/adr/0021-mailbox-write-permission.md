@@ -285,7 +285,8 @@ verified:
    (canonical scalar). A superseded write key is refused (`DENIED`).
 7. Only now, the replay checks (2.8): without replica treatment, a timestamp below the mailbox's confirm floor is
    `DENIED`; a digest in the mailbox's confirmed set is `DENIED`; a digest of a blob the mailbox holds is answered as
-   applied and stores nothing (the sender's own retry).
+   applied and stores nothing (the sender's own retry). The confirm floor applies only to a `Put` without replica
+   treatment; the confirmed set applies with or without it (2.8).
 8. The per-mailbox blob cap and the quota (spec §4.5: explicit refusal, nothing deleted), then the store. The proof
    (timestamp and signature, 72 bytes) is stored with the blob, so a replica can verify it later.
 
@@ -304,7 +305,8 @@ admission switch, not forwarded again) only on a connection whose authenticated 
 - in the public network, a peer that the swarm card admits as a holder of that mailbox's key. Until the swarm card
   defines that, the public network has only configured peers.
 
-A client never gets it, whatever it sends: a client cannot drop the lower timestamp bound, replay a proof it saw
+A request has replica treatment only when it sets the `replica` flag **and** arrives on such a connection; a `Put`
+without the flag from such a peer follows the client rules. A client never gets it, whatever it sends: a client cannot drop the lower timestamp bound, replay a proof it saw
 as a gateway, or register past a closed admission switch by setting the flag. Tests in spec §7.3.
 
 **Size per write.** 8 bytes of timestamp and 64 of signature, about 76 bytes with protobuf framing, on every `Put`;
@@ -612,7 +614,8 @@ the node network key. ADR 0012 §2.2 gets rows for the new domains, the two hash
   current formats) and nothing is released, so there is no live data to carry. `/pigeon/mailbox/0` is removed, not run
   side by side. The node's mailbox registry gets a new schema; a node that opens a database with the old schema
   drops the old registrations and their blobs (all registered with device keys, development data only) and logs it
-  once at warn level. Clients register a new mailbox per network with a fresh `MK` and `WK` at their next start, and
+  once at warn level. The step from schema 2 to schema 3 (PS-497) drops the blobs stored without a write proof and
+  keeps the registrations and tombstones; its warn line says so and carries only counts. Clients register a new mailbox per network with a fresh `MK` and `WK` at their next start, and
   the skeleton's contact card stops carrying a mailbox id: it carries the `AccountId` (and node addresses), and the
   first message goes through the intro path. PS-392's rule ("a messenger can register only the key its `DeviceList`
   lists") is reversed: a messenger can register only a fresh mailbox key, never the device key (guard follow-up,
@@ -660,6 +663,33 @@ verification; a refused write without the key costs at most the same and **store
 256 KiB). Worst case per connection: the request rate (10 per second) times the most expensive refusal, so per node
 `512 x 10 x (t_dec(262 144) + t_sha(262 144) + t_xv)` per second at the connection limits. No timing is invented here:
 the node card measures `t_sha(262 144)` and `t_xv` on the CI machine and records them with this formula (section 8).
+
+**Measured (PS-497, 2026-10-25).** `crates/node/tests/write_cost.rs` (release build, run on demand with
+`./dev cargo test --release -p pigeon-node --test write_cost -- --ignored --nocapture`) times each symbol on the largest blob,
+as the median of 200 runs (1 000 for `t_xv`); three runs agreed within 1 %. The machine is the project's `./dev` container
+(Linux `aarch64`, 6 CPUs, on a macOS host); the repository has no separate CI machine, so repeat the command on the machine
+whose figures you need.
+
+| Symbol | What was timed | Median |
+|---|---|---|
+| `t_dec(262 144)` | `Request::decode` of a `Put` with a 256 KiB blob (size cap, protobuf, canonical re-encode) | 111 to 117 us |
+| `t_sha(262 144)` | `BlobDigest::of` over 256 KiB | 121 us |
+| `t_sha(4 096)` | the same over 4 KiB | 2.0 us |
+| `t_xv` | `MailboxWriteProof::verify` (`XEdDSA`, canonical scalar) | 89 us |
+| `t_reg` | `registration` lookup in the in-memory registry; the node's `SQLite` lookup is one primary-key read and is not part of the figure | 42 to 83 ns |
+
+A `Put` for a registered mailbox with a bad signature, through `WriteService::put` (registry lookup, hash and verification,
+without the decode): 159 us. The worst case of the formula at the defaults of 512 connections and 10 requests per second is
+`512 x 10 x (t_dec + t_sha + t_xv)` = `5 120 x 322 us` = **1.65 CPU-seconds per second**, which is about a quarter of the six
+CPUs of the measuring machine and is bounded by the request rate and by the connection limits. The rate check comes
+after the bounded read and the decode, so an over-rate request still costs `t_dec` and is dropped before the registry
+lookup, the hash and the verification; the decode is paid for every request that reaches the node. The bound therefore
+also needs bandwidth: 5 120 requests per second of 256 KiB are about 10.7 Gbit/s of incoming traffic, which is what
+reaching 1.65 CPU-seconds per second takes. With 4 KiB blobs (the smallest bucket) the same request count costs about
+5 120 x 93 us = 0.48 CPU-seconds per second (`t_dec` + `t_sha(4 096)` + `t_xv`), the realistic worst case and the same
+order as the one `t_xv` per `Get` that the node already accepts. Peers in the node's `--peer` list are exempt from the
+request rate (they are trusted by configuration), so their writes are bounded only by the connection limits. An
+unknown id and a refusal before the registration cost only the decode.
 
 ## 3. What each actor learns, before and after
 
@@ -867,3 +897,5 @@ hand-back.
 | 2026-10-24 | PS-486 (rework r4, security-lead r3) | **Decisions recorded.** User, 2026-10-24: Q10 linking reserve 1/16 of the intro budget, a validated, configurable node setting, plus a PS-024 requirement of at most 2 live temporary bundles per source prefix per node; Q11 each source prefix may hold at most 1/64 of the intro budget at once (bytes of intro blobs it wrote that are not yet confirmed, released only on confirm or expiry, never on read), the prefix link kept in memory only or as a temporary node-local tag and never the prefix on disk, the cap also covering temporary linking queues. **Fixes.** M (prefix share): 2.7 "Storage of its own" and the `PutIntro` check order, 2.11 node intro card with its required tests, 2.14 cost, 4 residual (a fill needs at least 60 source prefixes, the linking reserve excluded, not 64 queues), Q10, Q11. L (validation floor): an intro budget below 64 x 256 KiB and a linking reserve below 4 x 256 KiB are refused by setting validation (2.7) |
 | 2026-10-24 | PS-486 (rework r5, security-lead r4) | M: the per-source-prefix share is released only on confirm or expiry, never on read, because a read does not delete the blob (spec §4.5); otherwise a prefix could write into its own queue, read it without confirming and refill its share without limit. Aligned in 2.7, 2.11 (new node intro test: after a read without a confirm the share stays held and a write over the share is refused), Q11, the threat model 2.9 and the spec decision row |
 | 2026-10-24 | PS-507 (finding F2 of the independent review PS-490) | 2.5: a grant, a grant-only message included, goes only on a session that is bound and send-ready (provenance `0x02`, ADR 0011 §2.6 R2/R3), not on any bound session: a stale revoked device that a new responder bound from a stale attached list would otherwise get the write key before the `DeviceList` fetch. Test in the sending card (PS-484) |
+| 2026-10-25 | PS-497 | 2.14: the cost of a refused `Put` is measured and recorded with the formula (`t_dec`, `t_sha`, `t_xv`, worst case 1.65 CPU-seconds per second at the default limits). No rule of section 2.5 changes |
+| 2026-10-25 | PS-497 (security-lead review) | 2.5: clarified (no rule changes) that replica treatment needs an authenticated `--peer` connection and the `replica` flag, that the confirm floor applies to clients only and the confirmed set to both (2.8). 2.12: schema 2 to 3 drops blobs without a proof and keeps registrations and tombstones. 2.14: the rate check follows the decode (an over-rate request still costs `t_dec`), the 1.65 CPU-seconds figure needs about 10.7 Gbit/s of ingress, the 4 KiB case is about 0.48 CPU-seconds per second, `--peer` peers are exempt from the rate |

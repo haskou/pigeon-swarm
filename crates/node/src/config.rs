@@ -18,9 +18,11 @@ use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 mod connection_limits;
 mod identity_admission;
 mod intro;
+mod write;
 
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
 pub use intro::IntroArgs;
+pub use write::WriteArgs;
 
 use crate::{
     challenge::ChallengeLimits,
@@ -104,10 +106,6 @@ pub struct Config {
     /// Directory for the mailbox database and the status file `health` reads.
     #[arg(long, env = "PIGEON_DATA_DIR", default_value = "data", global = true)]
     pub data_dir: PathBuf,
-
-    /// Forward every `Put` accepted from a client to all `--peer`s.
-    #[arg(long, env = "PIGEON_REPLICATE")]
-    pub replicate: bool,
 
     /// Quota: most blob bytes the node stores in total.
     #[arg(long, env = "PIGEON_MAX_TOTAL_BYTES", default_value_t = 1 << 30)]
@@ -241,6 +239,10 @@ pub struct Config {
     #[command(flatten)]
     pub intro: IntroArgs,
 
+    /// The write check of a `Put`: the replay window (PS-497).
+    #[command(flatten)]
+    pub write: WriteArgs,
+
     /// Seconds between refreshes of the health status the node publishes.
     #[arg(
         long,
@@ -329,6 +331,9 @@ impl Config {
         self.prekey_limits().map_err(|error| error.to_string())?;
         self.intro_limits().map_err(|error| error.to_string())?;
         self.intro_expiry_sweep_interval()
+            .map_err(|error| error.to_string())?;
+        self.write
+            .replay_window()
             .map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
@@ -447,6 +452,7 @@ impl Config {
 mod tests {
     use super::*;
     use crate::connection_gate::PrefixLengths;
+    use crate::mailbox_v1::replay::ReplayWindow;
 
     fn peer_id_text() -> String {
         PeerId::random().to_string()
@@ -468,7 +474,6 @@ mod tests {
         config.validate().unwrap();
         assert_eq!(config.listen.len(), 2);
         assert_eq!(config.peers, [] as [PeerAddr; 0]);
-        assert!(!config.replicate);
         assert_eq!(config.admission_policy(), AdmissionPolicy::Closed);
     }
 
@@ -543,7 +548,6 @@ mod tests {
             "/ip4/127.0.0.1/tcp/9000",
             "--peer",
             &peer,
-            "--replicate",
             "--data-dir",
             "/data",
             "--max-total-bytes",
@@ -552,7 +556,6 @@ mod tests {
         .unwrap();
         assert_eq!(config.listen.len(), 1);
         assert_eq!(config.peers.len(), 1);
-        assert!(config.replicate);
         assert_eq!(config.data_dir, PathBuf::from("/data"));
         assert_eq!(config.store_limits().max_total_bytes, 5);
     }
@@ -829,5 +832,31 @@ mod tests {
         for flag in ["--requests-per-second", "--request-burst"] {
             assert!(Config::try_parse_from(["pigeon-node", flag, "0"]).is_err());
         }
+    }
+
+    #[test]
+    fn the_replay_window_defaults_to_three_hundred_seconds_and_stays_within_one_to_three_hundred() {
+        let config = parse(&[]);
+        config.validate().unwrap();
+        assert_eq!(
+            config.write.replay_window().unwrap(),
+            ReplayWindow::default()
+        );
+        for secs in ["1", "300"] {
+            parse(&["--put-replay-window-secs", secs])
+                .validate()
+                .unwrap();
+        }
+        for secs in ["0", "301"] {
+            let err = parse(&["--put-replay-window-secs", secs])
+                .validate()
+                .unwrap_err();
+            assert!(err.contains("--put-replay-window-secs"), "{err}");
+        }
+    }
+
+    #[test]
+    fn the_node_has_no_flag_to_forward_writes_to_its_peers() {
+        assert!(Config::try_parse_from(["pigeon-node", "--replicate"]).is_err());
     }
 }

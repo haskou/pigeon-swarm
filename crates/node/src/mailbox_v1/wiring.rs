@@ -8,7 +8,10 @@ use std::sync::Arc;
 use libp2p::PeerId;
 use pigeon_crypto::clock::Clock;
 
-use super::MailboxV1Service;
+use super::{
+    MailboxV1Service, WriteParts, WriteService,
+    replay::{NoConfirms, ReplayWindowError},
+};
 use crate::{
     challenge::{ChallengeBook, ChallengeSetupError},
     config::Config,
@@ -38,6 +41,9 @@ pub enum MailboxV1WiringError {
     /// The read authorization could not be set up.
     #[error(transparent)]
     ReadAuth(#[from] ReadAuthSetupError),
+    /// The replay window is refused.
+    #[error(transparent)]
+    ReplayWindow(#[from] ReplayWindowError),
 }
 
 /// What `/pigeon/mailbox/1` is made of: the service for the node, and the intro
@@ -51,8 +57,12 @@ pub struct MailboxV1Parts {
 
 /// Builds the service of `/pigeon/mailbox/1`: `Register` under the owner's
 /// admission policy (closed unless `--allow-new-mailboxes`), `Get` under the
-/// mailbox key, and the intro requests over the intro queues, all over the one
-/// challenge book that `--challenge-*` and `--max-challenges*` size.
+/// mailbox key, `Put` under the write proof within `--put-replay-window-secs`,
+/// and the intro requests over the intro queues, all over the one challenge
+/// book that `--challenge-*` and `--max-challenges*` size.
+///
+/// Nothing is confirmed on a node yet (PS-162 adds the confirm), so the confirm
+/// floor and the confirmed set read as empty ([`NoConfirms`]).
 ///
 /// # Errors
 /// [`MailboxV1WiringError`] when a limit is refused or the intro database cannot
@@ -78,9 +88,17 @@ pub fn build(
     }
     .open()?;
     let reads = MailboxReadAuth::new(store.clone(), challenges, clock.as_ref())?;
+    let writes = WriteService::new(WriteParts {
+        registry: store.clone(),
+        store: store.clone(),
+        confirms: Arc::new(NoConfirms),
+        clock: clock.clone(),
+        window: config.write.replay_window()?,
+    });
     let service = MailboxV1Service::new(
         RegistrationService::new(store.clone(), config.admission_policy()),
         Arc::new(reads),
+        writes,
         store.clone(),
     )
     .serving_intro(intro.clone());

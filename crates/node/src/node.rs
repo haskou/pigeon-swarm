@@ -3,31 +3,26 @@
 //! (`/pigeon/mailbox/0` and `/1`) and directory request-response protocols,
 //! `identify` and `ping`.
 //!
-//! Public network only (PS-015); private networks are under ADR PS-073.
+//! Public network only (PS-015); private networks are under ADR PS-073. The
+//! node forwards nothing to its peers: a write reaches a mailbox only through
+//! the verified `Put` of `/pigeon/mailbox/1`, and replication of blobs with
+//! their proofs is the swarm card's (ADR 0021 section 2.11).
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use libp2p::{
-    Multiaddr, PeerId, Swarm,
-    futures::StreamExt as _,
-    identify,
-    identity::Keypair,
-    request_response::{self, OutboundRequestId},
-    swarm::SwarmEvent,
+    Multiaddr, PeerId, Swarm, futures::StreamExt as _, identify, identity::Keypair,
+    request_response, swarm::SwarmEvent,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
-use pigeon_proto::mailbox::{Put, Request, Response};
+use pigeon_proto::mailbox::{Request, Response};
 use tokio::sync::mpsc;
 
 use crate::{
     auth::MailboxAuth,
     config::{Config, PeerAddr},
     directory::{DirectoryService, Requester},
-    mailbox_v1::MailboxV1Service,
+    mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
     service::MailboxService,
     store::MailboxStore,
 };
@@ -40,19 +35,6 @@ mod swarm;
 use directory_jobs::{DirectoryJobs, Finished};
 use request_policy::RequestPolicy;
 pub use swarm::{Behaviour, BehaviourEvent, NodeError, build_swarm, build_swarm_with_identity};
-
-/// Logs how a peer answered a replica `Put`. A peer controls the response, so
-/// only its kind (or error code) is logged, never its content: a `Get`
-/// response can carry up to 1 MiB of blobs.
-fn log_replica_response(peer: &PeerId, response: &Response) {
-    match response {
-        Response::Put => tracing::debug!(%peer, "replica stored"),
-        Response::Error(code) => tracing::warn!(%peer, ?code, "replica rejected"),
-        Response::Get { .. } | Response::Challenge { .. } | Response::Register => {
-            tracing::warn!(%peer, "replica answered with an unexpected response kind");
-        }
-    }
-}
 
 /// What a running node reports to its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +54,9 @@ pub struct Node {
     swarm: Swarm<Behaviour>,
     service: MailboxService,
     peers: Vec<PeerAddr>,
-    replicate: bool,
+    /// The peers that get replica treatment on `/pigeon/mailbox/1` (ADR 0021
+    /// section 2.5): the `--peer`s.
+    replica_peers: ReplicaPeers,
     redial_interval: Duration,
     /// The request-rate rules (PS-128).
     request_policy: RequestPolicy,
@@ -80,8 +64,6 @@ pub struct Node {
     directory: DirectoryJobs,
     /// The `/pigeon/mailbox/1` service, when this node serves one (PS-527).
     mailbox_v1: Option<MailboxV1Service>,
-    /// Outstanding replica `Put`s, to log how they ended.
-    pending_replicas: HashMap<OutboundRequestId, PeerId>,
     connected: HashSet<PeerId>,
 }
 
@@ -130,12 +112,13 @@ impl Node {
             swarm,
             service,
             peers: config.peers.clone(),
-            replicate: config.replicate,
+            replica_peers: ReplicaPeers::from_configured(
+                config.peers.iter().map(|peer| peer.peer_id),
+            ),
             redial_interval: config.redial_interval(),
             request_policy: RequestPolicy::new(config, &gate_limits),
             directory: DirectoryJobs::none(),
             mailbox_v1: None,
-            pending_replicas: HashMap::new(),
             connected: HashSet::new(),
         })
     }
@@ -275,6 +258,8 @@ impl Node {
         }
     }
 
+    /// A request of `/pigeon/mailbox/0`: answered by the refusing service and
+    /// never forwarded.
     fn on_mailbox_event(&mut self, event: request_response::Event<Request, Response>) {
         use request_response::{Event, Message};
         match event {
@@ -291,50 +276,22 @@ impl Node {
                     // no store access, no signature check, no challenge.
                     return;
                 }
-                let handled = self.service.handle(&peer, request);
+                let response = self.service.handle(&peer, request);
                 if self
                     .swarm
                     .behaviour_mut()
                     .mailbox
-                    .send_response(channel, handled.response)
+                    .send_response(channel, response)
                     .is_err()
                 {
                     tracing::warn!(%peer, "response not sent: the requester went away");
-                }
-                if let Some(put) = handled.replicate
-                    && self.replicate
-                {
-                    self.replicate_put(&put);
-                }
-            }
-            Event::Message {
-                peer,
-                message:
-                    Message::Response {
-                        request_id,
-                        response,
-                    },
-                ..
-            } => {
-                if self.pending_replicas.remove(&request_id).is_some() {
-                    log_replica_response(&peer, &response);
-                }
-            }
-            Event::OutboundFailure {
-                peer,
-                request_id,
-                error,
-                ..
-            } => {
-                if self.pending_replicas.remove(&request_id).is_some() {
-                    tracing::warn!(%peer, %error, "replica not delivered");
                 }
             }
             Event::InboundFailure { peer, error, .. } => {
                 // Includes requests rejected by the size limits of the codec.
                 tracing::debug!(%peer, %error, "inbound request failed");
             }
-            Event::ResponseSent { .. } => {}
+            Event::Message { .. } | Event::OutboundFailure { .. } | Event::ResponseSent { .. } => {}
         }
     }
 
@@ -381,97 +338,5 @@ impl Node {
         if sent.is_err() {
             tracing::warn!("directory response not sent: the requester went away");
         }
-    }
-
-    /// Best-effort push of an accepted `Put` to every configured peer that is
-    /// currently connected. Replicas carry `replica = true`, so the receiver
-    /// stores them without forwarding (no loops).
-    fn replicate_put(&mut self, put: &Put) {
-        for peer in &self.peers {
-            if !self.connected.contains(&peer.peer_id) {
-                tracing::warn!(peer_id = %peer.peer_id, "replica skipped: peer not connected");
-                continue;
-            }
-            let request = Request::Put(Put {
-                mailbox_id: put.mailbox_id,
-                blob: put.blob.clone(),
-                replica: true,
-            });
-            let id = self
-                .swarm
-                .behaviour_mut()
-                .mailbox
-                .send_request(&peer.peer_id, request);
-            self.pending_replicas.insert(id, peer.peer_id);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{
-        io,
-        sync::{Arc, Mutex},
-    };
-
-    use pigeon_proto::mailbox::ErrorCode;
-    use tracing_subscriber::fmt::MakeWriter;
-
-    use super::*;
-
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Capture {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> MakeWriter<'a> for Capture {
-        type Writer = Self;
-
-        fn make_writer(&'a self) -> Self::Writer {
-            self.clone()
-        }
-    }
-
-    fn logged(response: &Response) -> String {
-        let capture = Capture::default();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(capture.clone())
-            .with_max_level(tracing::Level::TRACE)
-            .finish();
-        tracing::subscriber::with_default(subscriber, || {
-            log_replica_response(&PeerId::random(), response);
-        });
-        let bytes = capture.0.lock().unwrap().clone();
-        String::from_utf8(bytes).unwrap()
-    }
-
-    #[test]
-    fn replica_response_log_never_contains_blob_bytes() {
-        let blob = b"TOPSECRETBLOB".to_vec();
-        let text = logged(&Response::Get {
-            blobs: vec![blob.clone(), blob],
-        });
-        assert!(text.contains("unexpected response kind"), "{text}");
-        assert!(!text.contains("TOPSECRETBLOB"), "{text}");
-        // Debug-printed bytes would appear as decimal numbers: 84 is b'T'.
-        assert!(!text.contains("84,"), "{text}");
-        assert!(!text.contains("blobs"), "{text}");
-    }
-
-    #[test]
-    fn replica_response_log_names_the_error_code_only() {
-        let text = logged(&Response::Error(ErrorCode::Denied));
-        assert!(text.contains("replica rejected"), "{text}");
-        assert!(text.contains("Denied"), "{text}");
-        assert!(logged(&Response::Put).contains("replica stored"));
     }
 }

@@ -181,7 +181,7 @@ mod tests {
             tests::{Owner, open},
         },
         status::STATUS_FILE,
-        store::{MemoryMailboxStore, PutOutcome, StoreError, StoreLimits},
+        store::{MemoryMailboxStore, ProvenBlob, PutOutcome, StoreError, StoreLimits},
     };
 
     const LIMITS: StoreLimits = StoreLimits {
@@ -211,8 +211,12 @@ mod tests {
     }
 
     impl MailboxStore for SwitchableStore {
-        fn put(&self, mailbox_id: &MailboxId, blob: &[u8]) -> Result<PutOutcome, StoreError> {
-            self.inner.put(mailbox_id, blob)
+        fn put(
+            &self,
+            mailbox_id: &MailboxId,
+            write: &ProvenBlob<'_>,
+        ) -> Result<PutOutcome, StoreError> {
+            self.inner.put(mailbox_id, write)
         }
 
         fn get(

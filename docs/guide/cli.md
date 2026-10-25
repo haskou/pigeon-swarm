@@ -282,9 +282,8 @@ printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-c
 - There is no directory lookup: the contact card is the only way to find
   someone, and you pass it by hand (a file you copy yourself).
 - `send` writes to the node named in the card, and the client has no way to ask
-  a node to copy the message elsewhere. `pigeon-node` can forward accepted
-  writes to its peers (`--replicate`), but the client does not use that: it does
-  not look for the message on any node other than the one in the card.
+  a node to copy the message elsewhere, and it does not look for the message on
+  any node other than the one in the card.
 - One message per run: `receive` waits for a single message and exits. There is
   no history, no conversation, no group and no delivery receipt.
 - `send` and `receive` keep a profile, but it holds only the registration id,

@@ -11,22 +11,25 @@ use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox::MailboxId,
     mailbox_v1::{
-        ChallengeRequest, ErrorCode, IntroQueueKey, IntroTicket, Put, PutIntro, ReadIntro,
-        RegistrationRecord, Request, ReserveIntro, Response, WriteProof,
+        ChallengeRequest, ErrorCode, IntroQueueKey, IntroTicket, PutIntro, ReadIntro,
+        RegistrationRecord, Request, ReserveIntro, Response,
     },
 };
 
 use super::*;
 use crate::{
     challenge::{ChallengeBook, ChallengeLimits},
+    mailbox_v1::replay::{MemoryConfirmState, ReplayWindow},
     read_auth::MailboxReadAuth,
     registration::AdmissionPolicy,
     registry::{
         MailboxRegistry as _, MemoryMailboxRegistry,
         tests::{Owner, closed, fresh_write_public_key, open},
     },
-    store::{MemoryMailboxStore, StoreLimits},
+    store::{MemoryMailboxStore, StoreLimits, tests::put as store_blob},
 };
+
+mod write;
 
 const LIMITS: ChallengeLimits = ChallengeLimits {
     ttl: Duration::from_secs(30),
@@ -38,6 +41,8 @@ struct Node {
     service: MailboxV1Service,
     registry: Arc<MemoryMailboxRegistry>,
     store: Arc<MemoryMailboxStore>,
+    confirms: Arc<MemoryConfirmState>,
+    clock: Arc<ManualClock>,
     local: PeerId,
     remote: PeerId,
 }
@@ -52,25 +57,43 @@ impl Node {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let challenges = Arc::new(ChallengeBook::new(LIMITS, clock.clone()).unwrap());
         let reads = MailboxReadAuth::new(registry.clone(), challenges, clock.as_ref()).unwrap();
+        let confirms = Arc::new(MemoryConfirmState::new());
+        let writes = WriteService::new(WriteParts {
+            registry: registry.clone(),
+            store: store.clone(),
+            confirms: confirms.clone(),
+            clock: clock.clone(),
+            window: ReplayWindow::default(),
+        });
         Self {
             service: MailboxV1Service::new(
                 RegistrationService::new(registry.clone(), admission),
                 Arc::new(reads),
+                writes,
                 store.clone(),
             ),
             registry,
             store,
+            confirms,
+            clock,
             local: PeerId::random(),
             remote: PeerId::random(),
         }
     }
 
     fn handle(&self, request: &Request) -> Response {
+        self.handle_from(request, false)
+    }
+
+    /// Like [`Node::handle`] from a connection that does or does not get
+    /// replica treatment.
+    fn handle_from(&self, request: &Request, replica_treatment: bool) -> Response {
         self.service.handle(
             Peers {
                 local: &self.local,
                 remote: &self.remote,
                 source: None,
+                replica_treatment,
             },
             request,
         )
@@ -114,8 +137,8 @@ fn a_registered_mailbox_is_read_with_the_proof_of_its_mailbox_key() {
     let node = Node::new(open(4));
     let owner = Owner::new();
     assert_eq!(node.register(&owner.record(1)), Response::Register);
-    node.store.put(&owner.id(), b"one").unwrap();
-    node.store.put(&owner.id(), b"two").unwrap();
+    store_blob(node.store.as_ref(), &owner.id(), b"one");
+    store_blob(node.store.as_ref(), &owner.id(), b"two");
     assert_eq!(
         node.read(&owner),
         Response::Get {
@@ -288,6 +311,7 @@ fn a_challenge_issued_to_one_sender_cannot_be_spent_by_another() {
             local: &node.local,
             remote: &thief,
             source: None,
+            replica_treatment: false,
         },
         &Request::Get(get),
     );
@@ -299,21 +323,12 @@ fn a_challenge_issued_to_one_sender_cannot_be_spent_by_another() {
 }
 
 #[test]
-fn put_and_intro_requests_are_denied_and_touch_nothing_until_they_are_served() {
+fn intro_requests_are_denied_and_touch_nothing_without_an_intro_service() {
     let node = Node::new(open(4));
     let owner = Owner::new();
     assert_eq!(node.register(&owner.record(1)), Response::Register);
     let mailbox_id = owner.id();
     let requests = [
-        Request::Put(Put {
-            mailbox_id,
-            blob: vec![1; 8],
-            replica: false,
-            proof: WriteProof {
-                timestamp_ms: 1,
-                signature: [7; 64],
-            },
-        }),
         Request::Challenge(ChallengeRequest::IntroRead(IntroQueueKey::new([9; 32]))),
         Request::ReserveIntro(ReserveIntro {
             account_id: [1; 32],

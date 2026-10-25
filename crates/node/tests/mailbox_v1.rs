@@ -29,9 +29,7 @@ use pigeon_node::{registry::MailboxRegistry as _, store::MailboxStore as _};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox::MailboxId,
-    mailbox_v1::{
-        ChallengeRequest, ErrorCode, Get, Put, RegistrationRecord, Request, Response, WriteProof,
-    },
+    mailbox_v1::{ChallengeRequest, ErrorCode, Get, RegistrationRecord, Request, Response},
 };
 
 const BLOB: [u8; 10] = [7; 10];
@@ -59,7 +57,7 @@ async fn registered_with_a_blob(node: &Served, client: &mut TestClient, peer: Pe
         .await
         .unwrap();
     assert_eq!(registered, Response::Register);
-    node.store.put(&owner.id(), &BLOB).unwrap();
+    owner.seed(node.store.as_ref(), &BLOB);
     owner
 }
 
@@ -364,7 +362,7 @@ async fn after_a_removal_the_old_record_is_refused_and_the_owner_rotates_to_the_
             .unwrap(),
         Response::Register
     );
-    node.store.put(&owner.id(), &BLOB).unwrap();
+    owner.seed(node.store.as_ref(), &BLOB);
     assert!(node.store.remove(&owner.id()).unwrap());
 
     // The removed record, its own bytes included, is refused with the answer
@@ -389,26 +387,16 @@ async fn after_a_removal_the_old_record_is_refused_and_the_owner_rotates_to_the_
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn put_and_intro_requests_are_denied_on_the_wire_until_they_are_served() {
+async fn intro_requests_are_denied_on_the_wire_without_an_intro_service() {
     let node = serve_v1(OPEN).await;
     let mut client = TestClient::new();
     let peer = client.connect(&node.addr).await;
     let owner = registered_with_a_blob(&node, &mut client, peer).await;
-    let put = Request::Put(Put {
-        mailbox_id: owner.id(),
-        blob: vec![1; 10],
-        replica: false,
-        proof: WriteProof {
-            timestamp_ms: 1,
-            signature: [7; 64],
-        },
-    });
-    assert_eq!(client.request_v1(peer, put).await.unwrap(), denied());
-    assert_eq!(node.store.blob_count(&owner.id()).unwrap(), 1);
     let intro_read = Request::Challenge(ChallengeRequest::IntroRead(
         pigeon_proto::mailbox_v1::IntroQueueKey::new([9; 32]),
     ));
     assert_eq!(client.request_v1(peer, intro_read).await.unwrap(), denied());
+    assert_eq!(node.store.blob_count(&owner.id()).unwrap(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

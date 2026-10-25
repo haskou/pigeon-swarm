@@ -12,7 +12,10 @@ use pigeon_node::{
     auth::DenyAll,
     challenge::ChallengeBook,
     config::Config,
-    mailbox_v1::MailboxV1Service,
+    mailbox_v1::{
+        MailboxV1Service, WriteParts, WriteService,
+        replay::{ConfirmState, NoConfirms},
+    },
     node::{Node, NodeEvent},
     read_auth::MailboxReadAuth,
     registration::RegistrationService,
@@ -35,8 +38,14 @@ pub struct Served {
     _stop: oneshot::Sender<()>,
 }
 
-/// Starts a node with `extra_args` as flags.
+/// Starts a node with `extra_args` as flags, on which nothing is confirmed.
 pub async fn serve_v1(extra_args: &[&str]) -> Served {
+    serve_v1_with(extra_args, Arc::new(NoConfirms)).await
+}
+
+/// Starts a node with `extra_args` as flags and `confirms` as the confirm floor
+/// and confirmed set of its mailboxes.
+pub async fn serve_v1_with(extra_args: &[&str], confirms: Arc<dyn ConfirmState>) -> Served {
     let mut args = vec!["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"];
     args.extend_from_slice(extra_args);
     let config = Config::try_parse_from(args).unwrap();
@@ -50,9 +59,17 @@ pub async fn serve_v1(extra_args: &[&str]) -> Served {
     let challenges =
         Arc::new(ChallengeBook::new(config.challenge_limits(), clock.clone()).unwrap());
     let reads = MailboxReadAuth::new(store.clone(), challenges, clock.as_ref()).unwrap();
+    let writes = WriteService::new(WriteParts {
+        registry: store.clone(),
+        store: store.clone(),
+        confirms,
+        clock: clock.clone(),
+        window: config.write.replay_window().unwrap(),
+    });
     let service = MailboxV1Service::new(
         RegistrationService::new(store.clone(), config.admission_policy()),
         Arc::new(reads),
+        writes,
         store.clone(),
     );
     let node = Node::new(&config, store.clone(), Arc::new(DenyAll))

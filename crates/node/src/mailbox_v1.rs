@@ -13,16 +13,22 @@
 //! - **`Get`** is checked by the [`MailboxAuth`] port (`MailboxReadAuth`
 //!   in the node) *before* the store is touched, so an unknown mailbox, a
 //!   mailbox with only a tombstone and a bad proof get the same answer.
+//! - **`Put`** goes through the [`WriteService`] (ADR 0021 section 2.5): the
+//!   replica flag, the timestamp, the registration, the digest and the write
+//!   signature, the replay checks and then the quota, in that order, with
+//!   nothing stored before the proof verified.
 //! - **`ReserveIntro`**, **`PutIntro`**, **`ReadIntro`** and the `Challenge`
 //!   with the purpose "intro read" are handed to the [`IntroService`] when the
 //!   node serves intro queues (ADR 0021 section 2.7). Without one they are
 //!   answered `DENIED`.
 //!
-//! Every other request of the protocol is answered `DENIED` and touches
-//! nothing, until the work that owns it lands: `Put` (the write-proof check,
-//! PS-497) and the intro confirm (PS-162, which adds it to the wire). The
-//! answer is the one shape of refusal of section 2.7, so a client cannot tell
-//! "not served yet" from "not allowed".
+//! **A request that does not decode** (too large, malformed, not canonical, a
+//! challenge for the intro ticket purpose) never reaches this service: the codec
+//! hands the node a [`WireRequest::Refused`](crate::codec_v1::WireRequest) and
+//! the node answers `INVALID` for every such failure (`crate::node`).
+//!
+//! The intro confirm (PS-162, which adds it to the wire) is the one request that
+//! does not exist yet.
 //!
 //! **One answer shape for refusals.** Every reason a record or a read is
 //! refused is `DENIED`: a version at or below the floor, a tombstone, the held
@@ -51,7 +57,12 @@ use crate::{
 };
 
 mod intro;
+pub mod replay;
+pub mod replica;
 pub mod wiring;
+pub mod write;
+
+pub use write::{WriteParts, WriteService};
 
 /// The two ends of one request: this node and the peer the transport
 /// authenticated. Neither comes from the message.
@@ -67,6 +78,10 @@ pub struct Peers<'a> {
     /// ticket is this prefix (ADR 0014 section 2.7), so a request without one
     /// is never given a ticket nor stored.
     pub source: Option<SourcePrefix>,
+    /// Whether the node grants replica treatment to the authenticated `remote`
+    /// ([`replica::ReplicaPeers`], ADR 0021 section 2.5). Decided by the node
+    /// from its configuration, never from the message.
+    pub replica_treatment: bool,
 }
 
 /// The mailbox rules of `/pigeon/mailbox/1`.
@@ -74,6 +89,7 @@ pub struct Peers<'a> {
 pub struct MailboxV1Service {
     registration: RegistrationService,
     reads: Arc<dyn MailboxAuth>,
+    writes: WriteService,
     store: Arc<dyn MailboxStore>,
     /// The intro queues, when this node serves them (PS-515).
     intro: Option<Arc<IntroService>>,
@@ -81,17 +97,19 @@ pub struct MailboxV1Service {
 
 impl MailboxV1Service {
     /// Builds the service: `registration` answers `Register`, `reads` issues
-    /// the read challenges and checks the proof of a `Get`, `store` holds the
-    /// blobs a successful `Get` returns.
+    /// the read challenges and checks the proof of a `Get`, `writes` checks and
+    /// stores a `Put`, `store` holds the blobs a successful `Get` returns.
     #[must_use]
     pub fn new(
         registration: RegistrationService,
         reads: Arc<dyn MailboxAuth>,
+        writes: WriteService,
         store: Arc<dyn MailboxStore>,
     ) -> Self {
         Self {
             registration,
             reads,
+            writes,
             store,
             intro: None,
         }
@@ -125,8 +143,7 @@ impl MailboxV1Service {
             Request::ReserveIntro(reserve) => self.reserve_intro(peers, reserve),
             Request::PutIntro(put) => self.put_intro(peers, put),
             Request::ReadIntro(read) => self.read_intro(peers, read),
-            // Fail closed until the work that owns this request lands (PS-497).
-            Request::Put(_) => denied(),
+            Request::Put(put) => self.writes.put(peers.replica_treatment, put),
         }
     }
 

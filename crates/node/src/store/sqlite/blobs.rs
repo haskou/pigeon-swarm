@@ -3,20 +3,28 @@
 //! its quota and the health write probe.
 
 use pigeon_proto::mailbox::MailboxId;
-use rusqlite::{Connection, OptionalExtension as _, params};
+use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params};
 
 use super::{SqliteInner, SqliteMailboxStore};
-use crate::store::{MailboxStore, PutOutcome, StoreError, lock, within_budget};
+use crate::store::{MailboxStore, ProvenBlob, PutOutcome, StoreError, lock, within_budget};
 
-/// Tables owned by blob storage.
+/// Tables owned by blob storage (schema v3).
+///
+/// `digest` is the `SHA-256` of the blob and `proof` the 72 stored bytes of the
+/// write proof (ADR 0021 section 2.5 step 8). The unique index is the
+/// duplicate check of step 7: one blob per digest in a mailbox, and it makes
+/// the lookup a single index probe.
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS blobs (
     seq        INTEGER PRIMARY KEY AUTOINCREMENT,
     mailbox_id BLOB NOT NULL,
     len        INTEGER NOT NULL,
-    blob       BLOB NOT NULL
+    blob       BLOB NOT NULL,
+    digest     BLOB NOT NULL CHECK (length(digest) = 32),
+    proof      BLOB NOT NULL CHECK (length(proof) = 72)
 );
 CREATE INDEX IF NOT EXISTS blobs_by_mailbox ON blobs (mailbox_id, seq);
+CREATE UNIQUE INDEX IF NOT EXISTS blobs_by_mailbox_digest ON blobs (mailbox_id, digest);
 -- One row, rewritten by `check_writable`: a real write for the health probe
 -- that never touches mailboxes or quota.
 CREATE TABLE IF NOT EXISTS write_probe (
@@ -41,11 +49,28 @@ pub(super) fn stored_total_bytes(conn: &Connection) -> Result<u64, StoreError> {
 }
 
 impl MailboxStore for SqliteMailboxStore {
-    fn put(&self, mailbox_id: &MailboxId, blob: &[u8]) -> Result<PutOutcome, StoreError> {
+    fn put(
+        &self,
+        mailbox_id: &MailboxId,
+        write: &ProvenBlob<'_>,
+    ) -> Result<PutOutcome, StoreError> {
         let mut guard = lock(&self.inner);
         let SqliteInner { conn, total_bytes } = &mut *guard;
-        let len = blob.len() as u64;
-        let tx = conn.transaction()?;
+        let len = write.blob().len() as u64;
+        // Immediate: the duplicate check, the quota count and the insert are one
+        // step even when a second process writes the same file.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let duplicate: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM blobs WHERE mailbox_id = ?1 AND digest = ?2)",
+            params![
+                mailbox_id.as_bytes().as_slice(),
+                write.digest().as_bytes().as_slice()
+            ],
+            |row| row.get(0),
+        )?;
+        if duplicate {
+            return Ok(PutOutcome::Duplicate);
+        }
         let count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM blobs WHERE mailbox_id = ?1",
             [mailbox_id.as_bytes().as_slice()],
@@ -58,11 +83,14 @@ impl MailboxStore for SqliteMailboxStore {
             return Ok(PutOutcome::QuotaExceeded);
         }
         tx.execute(
-            "INSERT INTO blobs (mailbox_id, len, blob) VALUES (?1, ?2, ?3)",
+            "INSERT INTO blobs (mailbox_id, len, blob, digest, proof)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 mailbox_id.as_bytes().as_slice(),
                 i64::try_from(len).unwrap_or(i64::MAX),
-                blob
+                write.blob(),
+                write.digest().as_bytes().as_slice(),
+                write.proof().to_stored_bytes().as_slice(),
             ],
         )?;
         tx.commit()?;
@@ -132,8 +160,10 @@ impl MailboxStore for SqliteMailboxStore {
 mod tests {
     use super::{super::tests::sqlite, *};
     use crate::store::tests::{
-        LIMITS, contract, id, quota, write_probe_leaves_mailboxes_and_quota_alone,
+        LIMITS, contract, duplicates, id, proof_for, put, quota,
+        write_probe_leaves_mailboxes_and_quota_alone,
     };
+    use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
 
     #[test]
     fn sqlite_store_contract() {
@@ -143,6 +173,32 @@ mod tests {
     #[test]
     fn sqlite_store_quota() {
         quota(&sqlite().1);
+    }
+
+    #[test]
+    fn sqlite_store_duplicates() {
+        duplicates(&sqlite().1);
+    }
+
+    #[test]
+    fn sqlite_store_keeps_the_proof_and_the_digest_with_the_blob() {
+        let (_dir, store) = sqlite();
+        let proof = proof_for(&id(1), b"blob");
+        store.put(&id(1), &ProvenBlob::new(b"blob", proof)).unwrap();
+        let (digest, stored): (Vec<u8>, Vec<u8>) = lock(&store.inner)
+            .conn
+            .query_row("SELECT digest, proof FROM blobs", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(
+            BlobDigest::from_bytes(&digest).unwrap(),
+            BlobDigest::of(b"blob")
+        );
+        assert_eq!(
+            MailboxWriteProof::from_stored_bytes(&stored).unwrap(),
+            proof
+        );
     }
 
     #[test]
@@ -173,16 +229,13 @@ mod tests {
         let path = dir.path().join("mailboxes.db");
         {
             let store = SqliteMailboxStore::open(&path, LIMITS).unwrap();
-            assert_eq!(store.put(&id(1), &[0; 90]).unwrap(), PutOutcome::Stored);
+            assert_eq!(put(&store, &id(1), &[0; 90]), PutOutcome::Stored);
         }
         let store = SqliteMailboxStore::open(&path, LIMITS).unwrap();
         assert_eq!(store.blob_count(&id(1)).unwrap(), 1);
         assert_eq!(store.get(&id(1), 10, 1000).unwrap(), vec![vec![0; 90]]);
         // 90 of 100 bytes were used before the restart.
-        assert_eq!(
-            store.put(&id(2), &[0; 11]).unwrap(),
-            PutOutcome::QuotaExceeded
-        );
+        assert_eq!(put(&store, &id(2), &[0; 11]), PutOutcome::QuotaExceeded);
     }
 
     #[test]
@@ -193,7 +246,8 @@ mod tests {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(SCHEMA).unwrap();
             conn.execute(
-                "INSERT INTO blobs (mailbox_id, len, blob) VALUES (?1, -5, x'00')",
+                "INSERT INTO blobs (mailbox_id, len, blob, digest, proof)
+                 VALUES (?1, -5, x'00', zeroblob(32), zeroblob(72))",
                 [id(1).as_bytes().as_slice()],
             )
             .unwrap();

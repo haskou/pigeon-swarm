@@ -12,10 +12,13 @@ use std::{fs, time::Duration};
 
 use intro_common::{BUCKET, GOOD_PROOF, Harness, KIB, MIB, queue_key, requester, settings};
 use libp2p::PeerId;
+use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, mailbox_write_proof::MailboxWriteProof};
 use pigeon_node::{
     connection_gate::SourcePrefix,
     intro::{IntroBlobId, IntroStore, PutOutcome, QueueKind, ReadOutcome, Requester},
-    store::{MailboxStore as _, MemoryMailboxStore, PutOutcome as MailboxPut, StoreLimits},
+    store::{
+        MailboxStore as _, MemoryMailboxStore, ProvenBlob, PutOutcome as MailboxPut, StoreLimits,
+    },
 };
 use pigeon_proto::mailbox::MailboxId;
 
@@ -262,8 +265,14 @@ fn a_full_intro_budget_leaves_a_contact_put_unaffected() {
         max_total_bytes: 1 << 20,
         max_blobs_per_mailbox: 10,
     });
+    let (mailbox, blob) = (MailboxId::new([1; 32]), [0_u8; 1000]);
+    let clock = pigeon_platform::clock::ManualClock::at_unix_secs(1_800_000_000);
+    let key = MailboxWriteKey::generate(None, &clock).unwrap();
+    let proof = MailboxWriteProof::sign(&key, &mailbox, 1_800_000_000_000, &blob).unwrap();
     assert_eq!(
-        mailboxes.put(&MailboxId::new([1; 32]), &[0; 1000]).unwrap(),
+        mailboxes
+            .put(&mailbox, &ProvenBlob::new(&blob, proof))
+            .unwrap(),
         MailboxPut::Stored
     );
 }

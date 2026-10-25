@@ -2,22 +2,22 @@
 //! The mailbox rules of `/pigeon/mailbox/0`, independent of the network: what
 //! to answer to a [`Request`].
 //!
-//! This protocol no longer registers anything and no longer accepts a `Put`:
-//! a `/0` `Put` carries no write proof and is refused without touching the
-//! store (ADR 0021 sections 2.5, 2.6 and 2.12), so nothing can reach the
-//! mailboxes that `/1` serves except through a verified write.
-//! Registration: The `Register` of ADR 0021
-//! section 2.3 (a record signed by the mailbox key) is a request of
-//! `/pigeon/mailbox/1`, answered by
-//! [`RegistrationService`](crate::registration::RegistrationService); a `/0`
-//! `Register` (a device-key proof) is refused without touching the store or the
-//! auth port (ADR 0021 section 2.12: `/0` is removed, not run side by side).
+//! This protocol no longer registers anything and no longer accepts a `Put`
+//! (ADR 0021 sections 2.5, 2.6 and 2.12): a `/0` `Put` carries no write proof
+//! and `/1` `Get` serves the same store, so nothing can reach the mailboxes
+//! except through the verified write of `/pigeon/mailbox/1`
+//! ([`crate::mailbox_v1`]). There is no `/0` write handler, no forwarding to
+//! peers and no replication flag: a `/0` `Put` and a `/0` `Register` (a
+//! device-key proof; the `Register` of ADR 0021 section 2.3 is a request of
+//! `/1`, answered by
+//! [`RegistrationService`](crate::registration::RegistrationService)) get the
+//! one refusal without touching the store or the auth port.
 
 use std::sync::Arc;
 
 use libp2p::PeerId;
 use pigeon_proto::mailbox::{
-    ErrorCode, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES, MailboxId, Put, Request, Response,
+    ErrorCode, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES, MailboxId, Request, Response,
 };
 
 use crate::{
@@ -25,18 +25,8 @@ use crate::{
     store::MailboxStore,
 };
 
-/// The answer to one request plus the follow-up work it implies.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Handled {
-    /// What to send back to the requester.
-    pub response: Response,
-    /// A blob that was accepted from a client and should be replicated to the
-    /// configured peers. Always `None` while `/0` `Put` is refused; kept for
-    /// the verified write path that replaces it.
-    pub replicate: Option<Put>,
-}
-
-/// Mailbox logic: store plus the `MailboxAuth` port.
+/// Mailbox logic of `/pigeon/mailbox/0`: the store (for a `Get`) plus the
+/// `MailboxAuth` port.
 #[derive(Clone)]
 pub struct MailboxService {
     store: Arc<dyn MailboxStore>,
@@ -63,12 +53,12 @@ impl MailboxService {
     ///
     /// A `Get` is checked with [`MailboxAuth`] *before* the store is touched,
     /// so the answer for an unknown mailbox and for a bad proof is the same.
+    /// A `Put` and a `Register` are refused whatever they carry.
     #[must_use]
-    pub fn handle(&self, remote: &PeerId, request: Request) -> Handled {
+    pub fn handle(&self, remote: &PeerId, request: Request) -> Response {
         match request {
-            Request::Put(put) => self.put(put),
+            Request::Put(_) | Request::Register(_) => Response::Error(ErrorCode::Denied),
             Request::Challenge(challenge) => self.challenge(remote, &challenge.mailbox_id),
-            Request::Register(_) => Handled::answer(Response::Error(ErrorCode::Denied)),
             Request::Get(get) => {
                 let auth = GetAuthRequest::new(
                     &get.mailbox_id,
@@ -78,16 +68,16 @@ impl MailboxService {
                     remote,
                 );
                 if self.auth.authorize_get(&auth) != AuthDecision::Allow {
-                    return Handled::answer(Response::Error(ErrorCode::Denied));
+                    return Response::Error(ErrorCode::Denied);
                 }
                 match self
                     .store
                     .get(&get.mailbox_id, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES)
                 {
-                    Ok(blobs) => Handled::answer(Response::Get { blobs }),
+                    Ok(blobs) => Response::Get { blobs },
                     Err(err) => {
                         tracing::error!(%err, "get failed");
-                        Handled::answer(Response::Error(ErrorCode::Internal))
+                        Response::Error(ErrorCode::Internal)
                     }
                 }
             }
@@ -96,29 +86,10 @@ impl MailboxService {
 
     /// Asks the `MailboxAuth` port for a challenge. The answer does not depend
     /// on whether the mailbox exists.
-    fn challenge(&self, remote: &PeerId, mailbox_id: &MailboxId) -> Handled {
+    fn challenge(&self, remote: &PeerId, mailbox_id: &MailboxId) -> Response {
         match self.auth.issue_challenge(mailbox_id, remote) {
-            Some(nonce) => Handled::answer(Response::Challenge { nonce }),
-            None => Handled::answer(Response::Error(ErrorCode::Denied)),
-        }
-    }
-
-    /// A `/0` `Put` is refused without touching the store (ADR 0021 sections
-    /// 2.5, 2.6 and 2.12). It carries no write proof, and `/1` `Get` serves the
-    /// same store: accepting it would let anyone who knows a mailbox id write
-    /// into a mailbox the owner reads, bypassing the write grant and its
-    /// revocation. Nothing is stored and nothing is replicated.
-    #[allow(clippy::unused_self)]
-    fn put(&self, _put: Put) -> Handled {
-        Handled::answer(Response::Error(ErrorCode::Denied))
-    }
-}
-
-impl Handled {
-    const fn answer(response: Response) -> Self {
-        Self {
-            response,
-            replicate: None,
+            Some(nonce) => Response::Challenge { nonce },
+            None => Response::Error(ErrorCode::Denied),
         }
     }
 }
@@ -127,13 +98,13 @@ impl Handled {
 mod tests {
     use pigeon_proto::{
         challenge::{ChallengeNonce, ChallengeRequest},
-        mailbox::{Get, Register},
+        mailbox::{Get, Put, Register},
     };
 
     use super::*;
     use crate::{
         auth::DenyAll,
-        store::{MemoryMailboxStore, StoreLimits},
+        store::{MemoryMailboxStore, StoreLimits, tests::put as store_blob},
     };
 
     /// Test-only port implementation: allows exactly one proof.
@@ -157,12 +128,18 @@ mod tests {
         ChallengeNonce::new([4; 32])
     }
 
-    fn service(auth: Arc<dyn MailboxAuth>, max_blobs: u32) -> MailboxService {
-        let store = MemoryMailboxStore::new(StoreLimits {
+    fn service(
+        auth: Arc<dyn MailboxAuth>,
+        max_blobs: u32,
+    ) -> (MailboxService, Arc<dyn MailboxStore>) {
+        let store: Arc<dyn MailboxStore> = Arc::new(MemoryMailboxStore::new(StoreLimits {
             max_total_bytes: 1000,
             max_blobs_per_mailbox: max_blobs,
-        });
-        MailboxService::new(Arc::new(store), auth, PeerId::random())
+        }));
+        (
+            MailboxService::new(store.clone(), auth, PeerId::random()),
+            store,
+        )
     }
 
     fn id() -> MailboxId {
@@ -187,13 +164,13 @@ mod tests {
 
     #[test]
     fn get_is_denied_without_an_auth_implementation() {
-        let svc = service(Arc::new(DenyAll), 10);
+        let (svc, store) = service(Arc::new(DenyAll), 10);
         let peer = PeerId::random();
-        svc.store.put(&id(), b"secret").unwrap();
+        store_blob(store.as_ref(), &id(), b"secret");
         // Whatever the proof, DenyAll rejects; an unknown mailbox answers the same.
         for proof in [&b""[..], b"valid-looking", &[0; 64]] {
             assert_eq!(
-                svc.handle(&peer, get(proof)).response,
+                svc.handle(&peer, get(proof)),
                 Response::Error(ErrorCode::Denied)
             );
         }
@@ -202,10 +179,7 @@ mod tests {
             auth_proof: vec![],
             challenge_nonce: nonce(),
         });
-        assert_eq!(
-            svc.handle(&peer, other).response,
-            Response::Error(ErrorCode::Denied)
-        );
+        assert_eq!(svc.handle(&peer, other), Response::Error(ErrorCode::Denied));
     }
 
     fn challenge_request() -> Request {
@@ -214,17 +188,18 @@ mod tests {
 
     #[test]
     fn challenge_is_answered_with_the_nonce_the_port_issues() {
-        let svc = service(Arc::new(AllowProof(b"good")), 10);
-        let handled = svc.handle(&PeerId::random(), challenge_request());
-        assert_eq!(handled.response, Response::Challenge { nonce: nonce() });
-        assert_eq!(handled.replicate, None);
+        let (svc, _) = service(Arc::new(AllowProof(b"good")), 10);
+        assert_eq!(
+            svc.handle(&PeerId::random(), challenge_request()),
+            Response::Challenge { nonce: nonce() }
+        );
     }
 
     #[test]
     fn challenge_is_denied_when_the_port_issues_none() {
-        let svc = service(Arc::new(DenyAll), 10);
+        let (svc, _) = service(Arc::new(DenyAll), 10);
         assert_eq!(
-            svc.handle(&PeerId::random(), challenge_request()).response,
+            svc.handle(&PeerId::random(), challenge_request()),
             Response::Error(ErrorCode::Denied)
         );
     }
@@ -242,39 +217,40 @@ mod tests {
     fn a_v0_register_is_denied_whatever_the_auth_port_would_allow() {
         // `/pigeon/mailbox/0` registers nobody (ADR 0021 section 2.12): the
         // answer does not depend on what the auth port would allow for a `Get`.
-        let svc = service(Arc::new(AllowProof(b"good")), 10);
-        let handled = svc.handle(&PeerId::random(), register_request());
-        assert_eq!(handled.response, Response::Error(ErrorCode::Denied));
-        assert_eq!(handled.replicate, None);
+        let (svc, _) = service(Arc::new(AllowProof(b"good")), 10);
+        assert_eq!(
+            svc.handle(&PeerId::random(), register_request()),
+            Response::Error(ErrorCode::Denied)
+        );
     }
 
     #[test]
     fn a_v0_register_does_not_touch_the_store() {
-        let svc = service(Arc::new(DenyAll), 10);
+        let (svc, store) = service(Arc::new(DenyAll), 10);
         let peer = PeerId::random();
         let _ = svc.handle(&peer, register_request());
-        assert_eq!(svc.store.blob_count(&id()).unwrap(), 0);
+        assert_eq!(store.blob_count(&id()).unwrap(), 0);
         // The mailbox did not become writable or readable by the attempt.
         assert_eq!(
-            svc.handle(&peer, get(b"good")).response,
+            svc.handle(&peer, get(b"good")),
             Response::Error(ErrorCode::Denied)
         );
     }
 
     #[test]
     fn get_is_served_when_the_port_allows() {
-        let svc = service(Arc::new(AllowProof(b"good")), 10);
+        let (svc, store) = service(Arc::new(AllowProof(b"good")), 10);
         let peer = PeerId::random();
-        svc.store.put(&id(), b"one").unwrap();
-        svc.store.put(&id(), b"two").unwrap();
+        store_blob(store.as_ref(), &id(), b"one");
+        store_blob(store.as_ref(), &id(), b"two");
         assert_eq!(
-            svc.handle(&peer, get(b"good")).response,
+            svc.handle(&peer, get(b"good")),
             Response::Get {
                 blobs: vec![b"one".to_vec(), b"two".to_vec()]
             }
         );
         assert_eq!(
-            svc.handle(&peer, get(b"bad")).response,
+            svc.handle(&peer, get(b"bad")),
             Response::Error(ErrorCode::Denied)
         );
     }
@@ -296,7 +272,7 @@ mod tests {
             }
         }
         let recorder = Arc::new(Recorder(std::sync::Mutex::new(Vec::new())));
-        let svc = service(recorder.clone(), 10);
+        let (svc, _) = service(recorder.clone(), 10);
         let remote = PeerId::random();
         let _ = svc.handle(&remote, get(b"p"));
         let seen = recorder.0.lock().unwrap();
@@ -306,25 +282,29 @@ mod tests {
     }
 
     #[test]
-    fn a_v0_put_is_denied_and_not_replicated_whatever_its_replica_flag() {
-        let svc = service(Arc::new(DenyAll), 10);
+    fn a_v0_put_is_denied_whatever_its_replica_flag() {
+        let (svc, _) = service(Arc::new(DenyAll), 10);
         let peer = PeerId::random();
         for replica in [false, true] {
-            let handled = svc.handle(&peer, put(b"x", replica));
-            assert_eq!(handled.response, Response::Error(ErrorCode::Denied));
-            assert_eq!(handled.replicate, None);
+            assert_eq!(
+                svc.handle(&peer, put(b"x", replica)),
+                Response::Error(ErrorCode::Denied)
+            );
         }
     }
 
+    /// PS-497, third criterion: the negative test that a `/0` `Put` stores
+    /// nothing and a `Get` the port allows returns no blob. The planted bug of
+    /// the mutation control is a `/0` `Put` that stores the blob.
     #[test]
     fn a_v0_put_stores_nothing_so_a_get_the_port_allows_finds_no_blob() {
-        let svc = service(Arc::new(AllowProof(b"good")), 10);
+        let (svc, store) = service(Arc::new(AllowProof(b"good")), 10);
         let peer = PeerId::random();
         let _ = svc.handle(&peer, put(b"planted", false));
         let _ = svc.handle(&peer, put(b"planted", true));
-        assert_eq!(svc.store.blob_count(&id()).unwrap(), 0);
+        assert_eq!(store.blob_count(&id()).unwrap(), 0);
         assert_eq!(
-            svc.handle(&peer, get(b"good")).response,
+            svc.handle(&peer, get(b"good")),
             Response::Get { blobs: vec![] }
         );
     }

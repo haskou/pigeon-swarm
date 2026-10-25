@@ -171,8 +171,11 @@ async fn the_limiter_counts_the_source_prefix_of_the_connection_not_the_peer_id(
     );
 }
 
+/// The start of the intro node's clock, in milliseconds.
+const NODE_TIME_MS: u64 = 1_800_000_000_000;
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_put_on_the_wire_is_denied_and_stores_nothing_with_the_intro_service_wired() {
+async fn a_put_without_a_valid_proof_is_denied_and_stores_nothing_with_the_intro_service_wired() {
     let node = IntroNode::new(&[]);
     let (account, device) = (Account::alice(), Device::new(1));
     node.make_custodian(&account, &device);
@@ -187,7 +190,7 @@ async fn a_put_on_the_wire_is_denied_and_stores_nothing_with_the_intro_service_w
         blob: vec![1; 64],
         replica: false,
         proof: WriteProof {
-            timestamp_ms: 1,
+            timestamp_ms: NODE_TIME_MS,
             signature: [7; 64],
         },
     });

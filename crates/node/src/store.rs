@@ -6,14 +6,25 @@
 //! tests. Nothing is ever deleted to make room: a write that does not fit is
 //! rejected with [`PutOutcome::QuotaExceeded`] (spec §4.5).
 //!
+//! **Every stored blob carries the write proof that admitted it** (ADR 0021
+//! section 2.5 step 8: "the proof, 72 bytes, is stored with the blob, so a
+//! replica can verify it later"). The port takes a [`ProvenBlob`], so there is
+//! no way to store a blob without one; whether the proof is valid is the
+//! caller's check (`crate::mailbox_v1::write`), which runs before the store is
+//! touched.
+//!
 //! Each adapter lives in its own module: `memory` and `sqlite` (which splits
 //! blob storage from the mailbox key registry it also implements).
 
 mod memory;
 mod sqlite;
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::{
+    fmt,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
+use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
 use pigeon_proto::mailbox::MailboxId;
 
 pub use memory::MemoryMailboxStore;
@@ -33,8 +44,78 @@ pub struct StoreLimits {
 pub enum PutOutcome {
     /// The blob is stored.
     Stored,
+    /// The mailbox already holds a blob with this digest (the sender's own
+    /// retry, ADR 0021 section 2.5 step 7); nothing was stored.
+    Duplicate,
     /// There is no quota left; nothing was stored or deleted.
     QuotaExceeded,
+}
+
+/// A blob together with the write proof that admitted it (ADR 0021 section
+/// 2.5).
+///
+/// The digest is computed here from the blob, so the one a store indexes
+/// always belongs to the bytes it keeps. `Debug` shows the length and the
+/// timestamp, never the blob or the signature.
+#[derive(Clone, Copy)]
+pub struct ProvenBlob<'a> {
+    blob: &'a [u8],
+    digest: BlobDigest,
+    proof: MailboxWriteProof,
+}
+
+impl<'a> ProvenBlob<'a> {
+    /// The blob with the proof that was verified for it.
+    #[must_use]
+    pub fn new(blob: &'a [u8], proof: MailboxWriteProof) -> Self {
+        Self {
+            blob,
+            digest: BlobDigest::of(blob),
+            proof,
+        }
+    }
+
+    /// The blob with a proof the caller has just verified over `digest`, which
+    /// must be the digest of `blob`: it saves hashing the blob a second time
+    /// after the write check did. Only the write check calls it.
+    pub(crate) const fn verified(
+        blob: &'a [u8],
+        digest: BlobDigest,
+        proof: MailboxWriteProof,
+    ) -> Self {
+        Self {
+            blob,
+            digest,
+            proof,
+        }
+    }
+
+    /// The blob's bytes.
+    #[must_use]
+    pub const fn blob(&self) -> &'a [u8] {
+        self.blob
+    }
+
+    /// The `SHA-256` of the blob.
+    #[must_use]
+    pub const fn digest(&self) -> &BlobDigest {
+        &self.digest
+    }
+
+    /// The write proof stored with the blob.
+    #[must_use]
+    pub const fn proof(&self) -> &MailboxWriteProof {
+        &self.proof
+    }
+}
+
+impl fmt::Debug for ProvenBlob<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProvenBlob")
+            .field("blob_len", &self.blob.len())
+            .field("timestamp_ms", &self.proof.timestamp_ms())
+            .finish_non_exhaustive()
+    }
 }
 
 /// A storage failure. Never carries blob contents.
@@ -50,11 +131,15 @@ impl From<rusqlite::Error> for StoreError {
 
 /// Port: persistent mailboxes.
 pub trait MailboxStore: Send + Sync {
-    /// Appends `blob` to the mailbox unless the quota forbids it.
+    /// Appends `write` to the mailbox, with its proof, unless the mailbox
+    /// already holds a blob with the same digest ([`PutOutcome::Duplicate`]) or
+    /// the quota forbids it. The duplicate check, the quota check and the write
+    /// are one atomic step.
     ///
     /// # Errors
     /// [`StoreError`] when the backend fails.
-    fn put(&self, mailbox_id: &MailboxId, blob: &[u8]) -> Result<PutOutcome, StoreError>;
+    fn put(&self, mailbox_id: &MailboxId, write: &ProvenBlob<'_>)
+    -> Result<PutOutcome, StoreError>;
 
     /// Blobs of the mailbox, oldest first, at most `max_blobs` and `max_bytes`
     /// in total. Non-destructive. Unknown mailboxes are empty.
@@ -108,6 +193,9 @@ fn within_budget(sizes: impl Iterator<Item = usize>, max_blobs: usize, max_bytes
 /// test module runs it.
 #[cfg(test)]
 pub(crate) mod tests {
+    use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
+    use pigeon_platform::clock::ManualClock;
+
     use super::*;
 
     pub(crate) const LIMITS: StoreLimits = StoreLimits {
@@ -119,12 +207,28 @@ pub(crate) mod tests {
         MailboxId::new([n; 32])
     }
 
+    /// A real proof for `blob` in `mailbox_id`, signed by a fresh write key.
+    /// The store keeps the proof without checking it, so any key serves.
+    pub(crate) fn proof_for(mailbox_id: &MailboxId, blob: &[u8]) -> MailboxWriteProof {
+        let clock = ManualClock::at_unix_secs(1_800_000_000);
+        let key = MailboxWriteKey::generate(None, &clock).unwrap();
+        MailboxWriteProof::sign(&key, mailbox_id, 1_800_000_000_000, blob).unwrap()
+    }
+
+    /// Stores `blob` in `mailbox_id` with a real proof.
+    pub(crate) fn put(store: &dyn MailboxStore, mailbox_id: &MailboxId, blob: &[u8]) -> PutOutcome {
+        let proof = proof_for(mailbox_id, blob);
+        store
+            .put(mailbox_id, &ProvenBlob::new(blob, proof))
+            .unwrap()
+    }
+
     /// The same contract for both adapters.
     pub(crate) fn contract(store: &dyn MailboxStore) {
         assert_eq!(store.get(&id(1), 10, 1000).unwrap(), [] as [Vec<u8>; 0]);
-        assert_eq!(store.put(&id(1), b"a").unwrap(), PutOutcome::Stored);
-        assert_eq!(store.put(&id(1), b"bb").unwrap(), PutOutcome::Stored);
-        assert_eq!(store.put(&id(2), b"c").unwrap(), PutOutcome::Stored);
+        assert_eq!(put(store, &id(1), b"a"), PutOutcome::Stored);
+        assert_eq!(put(store, &id(1), b"bb"), PutOutcome::Stored);
+        assert_eq!(put(store, &id(2), b"c"), PutOutcome::Stored);
         assert_eq!(store.blob_count(&id(1)).unwrap(), 2);
         // Oldest first, per mailbox, non-destructive.
         for _ in 0..2 {
@@ -141,30 +245,43 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn quota(store: &dyn MailboxStore) {
-        // Per-mailbox blob limit: 3.
-        for _ in 0..3 {
-            assert_eq!(store.put(&id(1), b"x").unwrap(), PutOutcome::Stored);
+        // Per-mailbox blob limit: 3 (distinct blobs, so none is a duplicate).
+        for blob in [b"x", b"y", b"z"] {
+            assert_eq!(put(store, &id(1), blob), PutOutcome::Stored);
         }
-        assert_eq!(store.put(&id(1), b"x").unwrap(), PutOutcome::QuotaExceeded);
+        assert_eq!(put(store, &id(1), b"w"), PutOutcome::QuotaExceeded);
         // Nothing was deleted to make room.
         assert_eq!(store.blob_count(&id(1)).unwrap(), 3);
         // Total byte limit: 100 (3 used).
-        assert_eq!(
-            store.put(&id(2), &[0; 98]).unwrap(),
-            PutOutcome::QuotaExceeded
-        );
-        assert_eq!(store.put(&id(2), &[0; 97]).unwrap(), PutOutcome::Stored);
-        assert_eq!(store.put(&id(3), b"y").unwrap(), PutOutcome::QuotaExceeded);
+        assert_eq!(put(store, &id(2), &[0; 98]), PutOutcome::QuotaExceeded);
+        assert_eq!(put(store, &id(2), &[0; 97]), PutOutcome::Stored);
+        assert_eq!(put(store, &id(3), b"y"), PutOutcome::QuotaExceeded);
+    }
+
+    /// A blob whose digest the mailbox already holds is not stored again, and
+    /// the same bytes in another mailbox are a different blob (ADR 0021 section
+    /// 2.5 step 7).
+    pub(crate) fn duplicates(store: &dyn MailboxStore) {
+        assert_eq!(put(store, &id(1), b"once"), PutOutcome::Stored);
+        assert_eq!(put(store, &id(1), b"once"), PutOutcome::Duplicate);
+        assert_eq!(store.blob_count(&id(1)).unwrap(), 1);
+        assert_eq!(put(store, &id(2), b"once"), PutOutcome::Stored);
+        // A duplicate is answered before the quota: a full mailbox still
+        // recognises its own blob.
+        assert_eq!(put(store, &id(1), b"two"), PutOutcome::Stored);
+        assert_eq!(put(store, &id(1), b"three"), PutOutcome::Stored);
+        assert_eq!(put(store, &id(1), b"four"), PutOutcome::QuotaExceeded);
+        assert_eq!(put(store, &id(1), b"once"), PutOutcome::Duplicate);
     }
 
     pub(crate) fn write_probe_leaves_mailboxes_and_quota_alone(store: &dyn MailboxStore) {
-        assert_eq!(store.put(&id(1), &[0; 90]).unwrap(), PutOutcome::Stored);
+        assert_eq!(put(store, &id(1), &[0; 90]), PutOutcome::Stored);
         for _ in 0..3 {
             store.check_writable().unwrap();
         }
         assert_eq!(store.blob_count(&id(1)).unwrap(), 1);
         assert_eq!(store.get(&id(1), 10, 1000).unwrap(), vec![vec![0; 90]]);
         // The probe used no quota: 10 of 100 bytes are still free.
-        assert_eq!(store.put(&id(2), &[0; 10]).unwrap(), PutOutcome::Stored);
+        assert_eq!(put(store, &id(2), &[0; 10]), PutOutcome::Stored);
     }
 }

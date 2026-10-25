@@ -15,7 +15,7 @@ mod common;
 use std::sync::Arc;
 
 use clap::Parser as _;
-use common::{TestClient, WAIT, peer_of, random_mailbox};
+use common::{TestClient, WAIT, mailbox_owner::seed_blob, peer_of, random_mailbox};
 use libp2p::Multiaddr;
 use pigeon_node::{
     auth::{AuthDecision, DenyAll, GetAuthRequest, MailboxAuth},
@@ -66,7 +66,7 @@ async fn start(
     let mut args = vec!["pigeon-node", "--listen", listen];
     let peer_text = peer.map(ToString::to_string);
     if let Some(text) = &peer_text {
-        args.extend(["--peer", text, "--replicate"]);
+        args.extend(["--peer", text]);
     }
     let mut config = Config::try_parse_from(args).unwrap();
     config.redial_secs = 1;
@@ -121,11 +121,11 @@ async fn served_through_the_auth_port(listen: &str) {
     let blobs: Vec<Vec<u8>> = vec![vec![1; 100], vec![2; 5000], vec![3; 65536]];
     for blob in &blobs {
         assert_eq!(
-            node_b.store.put(&mailbox, blob).unwrap(),
+            seed_blob(node_b.store.as_ref(), &mailbox, blob),
             PutOutcome::Stored
         );
         assert_eq!(
-            node_a.store.put(&mailbox, blob).unwrap(),
+            seed_blob(node_a.store.as_ref(), &mailbox, blob),
             PutOutcome::Stored
         );
     }
@@ -244,7 +244,7 @@ async fn a_v0_put_into_a_full_mailbox_is_denied_and_nothing_is_deleted() {
     let peer = client.connect(&addr).await;
     for blob in [1, 2] {
         assert_eq!(
-            store.put(&mailbox, &[blob; 10]).unwrap(),
+            seed_blob(store.as_ref(), &mailbox, &[blob; 10]),
             PutOutcome::Stored
         );
     }

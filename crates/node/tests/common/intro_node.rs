@@ -205,6 +205,7 @@ impl IntroNode {
                 local: &self.peer,
                 remote: client,
                 source,
+                replica_treatment: false,
             },
             request,
         )

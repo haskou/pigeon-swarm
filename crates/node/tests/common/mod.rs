@@ -32,10 +32,23 @@ use pigeon_proto::{
 
 pub mod intro_node;
 pub mod mailbox_owner;
+pub mod raw_v1;
 pub mod records;
 pub mod served;
 
 pub const WAIT: Duration = Duration::from_secs(30);
+
+/// The wall clock in milliseconds since the Unix epoch: what a `pigeon-node`
+/// process under test reads as its own time.
+pub fn unix_ms() -> u64 {
+    u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
 
 /// A fresh random 256-bit mailbox id (what a client picks for a new mailbox).
 pub fn random_mailbox() -> MailboxId {
@@ -195,7 +208,7 @@ impl TestClient {
             .swarm
             .behaviour_mut()
             .mailbox_v1
-            .send_request(&peer, request);
+            .send_request(&peer, request.into());
         tokio::time::timeout(WAIT, async {
             loop {
                 match self.swarm.select_next_some().await {

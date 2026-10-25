@@ -7,6 +7,13 @@
 //! never make the node allocate more than the limit. `pigeon-proto` then
 //! applies the size cap of the request kind, the field checks and the canonical
 //! re-encode check, so a message that reaches the service has one encoding.
+//!
+//! **A request that fails any of those checks is not a stream error.** The codec
+//! hands the node a [`WireRequest::Refused`] with the reason, and the node
+//! answers the single `INVALID` code for every [`MailboxV1Error`] (ADR 0021
+//! section 2.5: the `ErrorCode` comment of `mailbox_v1.proto`), so a client with a
+//! bug is told, and a request cannot look like a dropped connection. The reason
+//! is logged by kind only: a [`MailboxV1Error`] never carries message content.
 
 use std::io;
 
@@ -30,6 +37,36 @@ pub const fn protocol() -> StreamProtocol {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MailboxV1Codec;
 
+/// What a request stream held: a request, or the reason it is not one. A client
+/// sends the first form only ([`From<Request>`]); the second is what the node
+/// reads from a peer that sent something the protocol refuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WireRequest {
+    /// A validated, canonical request.
+    Request(Request),
+    /// Bytes that are not one canonical request of the protocol.
+    Refused(MailboxV1Error),
+}
+
+impl From<Request> for WireRequest {
+    fn from(request: Request) -> Self {
+        Self::Request(request)
+    }
+}
+
+impl WireRequest {
+    /// The request, or the reason it was refused.
+    ///
+    /// # Errors
+    /// The [`MailboxV1Error`] of a refused request.
+    pub fn into_result(self) -> Result<Request, MailboxV1Error> {
+        match self {
+            Self::Request(request) => Ok(request),
+            Self::Refused(error) => Err(error),
+        }
+    }
+}
+
 async fn read_limited<T>(io: &mut T, max: usize) -> io::Result<Vec<u8>>
 where
     T: AsyncRead + Unpin + Send,
@@ -46,15 +83,18 @@ fn invalid(err: MailboxV1Error) -> io::Error {
 
 impl request_response::Codec for MailboxV1Codec {
     type Protocol = StreamProtocol;
-    type Request = Request;
+    type Request = WireRequest;
     type Response = Response;
 
-    async fn read_request<T>(&mut self, _: &StreamProtocol, io: &mut T) -> io::Result<Request>
+    async fn read_request<T>(&mut self, _: &StreamProtocol, io: &mut T) -> io::Result<WireRequest>
     where
         T: AsyncRead + Unpin + Send,
     {
         let bytes = read_limited(io, MAX_REQUEST_BYTES).await?;
-        Request::decode(&bytes).map_err(invalid)
+        Ok(match Request::decode(&bytes) {
+            Ok(request) => WireRequest::Request(request),
+            Err(error) => WireRequest::Refused(error),
+        })
     }
 
     async fn read_response<T>(&mut self, _: &StreamProtocol, io: &mut T) -> io::Result<Response>
@@ -69,11 +109,13 @@ impl request_response::Codec for MailboxV1Codec {
         &mut self,
         _: &StreamProtocol,
         io: &mut T,
-        request: Request,
+        request: WireRequest,
     ) -> io::Result<()>
     where
         T: AsyncWrite + Unpin + Send,
     {
+        // A refused request is what a peer sent; this side never sends one.
+        let request = request.into_result().map_err(invalid)?;
         io.write_all(&request.encode().map_err(invalid)?).await
     }
 
@@ -117,10 +159,22 @@ mod tests {
     async fn read_back(request: &Request) -> io::Result<Request> {
         let mut wire = Cursor::new(Vec::new());
         MailboxV1Codec
-            .write_request(&protocol(), &mut wire, request.clone())
+            .write_request(&protocol(), &mut wire, request.clone().into())
             .await?;
         let mut wire = Cursor::new(wire.into_inner());
-        MailboxV1Codec.read_request(&protocol(), &mut wire).await
+        let read = MailboxV1Codec.read_request(&protocol(), &mut wire).await?;
+        read.into_result().map_err(invalid)
+    }
+
+    /// What the node reads from `bytes` sent by a peer: the request, or the
+    /// reason it was refused. Never a stream error.
+    async fn read_bytes(bytes: Vec<u8>) -> Result<Request, MailboxV1Error> {
+        let mut wire = Cursor::new(bytes);
+        MailboxV1Codec
+            .read_request(&protocol(), &mut wire)
+            .await
+            .unwrap()
+            .into_result()
     }
 
     #[test]
@@ -166,14 +220,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_oversized_request_stream_is_rejected_without_reading_it_all() {
+    async fn an_oversized_request_stream_is_refused_without_reading_it_all() {
         // A stream far longer than the limit: the codec reads limit+1 bytes only.
         let mut wire = Cursor::new(vec![0xFF; MAX_REQUEST_BYTES * 4]);
-        let err = MailboxV1Codec
+        let read = MailboxV1Codec
             .read_request(&protocol(), &mut wire)
             .await
-            .unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            .unwrap();
+        assert!(
+            matches!(read, WireRequest::Refused(MailboxV1Error::TooLarge { .. })),
+            "{read:?}"
+        );
         assert_eq!(wire.position(), MAX_REQUEST_BYTES as u64 + 1);
     }
 
@@ -194,12 +251,7 @@ mod tests {
         // makes the message differ from its own re-encoding.
         let mut bytes = Request::Register(record()).encode().unwrap();
         bytes.extend_from_slice(&[0x78, 0x01]);
-        let mut wire = Cursor::new(bytes);
-        let err = MailboxV1Codec
-            .read_request(&protocol(), &mut wire)
-            .await
-            .unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(read_bytes(bytes).await, Err(MailboxV1Error::NotCanonical));
     }
 
     #[tokio::test]
@@ -211,19 +263,47 @@ mod tests {
         bytes.extend_from_slice(&[0x7A, 0x80, 0x20]);
         bytes.extend(std::iter::repeat_n(0_u8, 4096));
         assert!(bytes.len() < MAX_REQUEST_BYTES);
-        let mut wire = Cursor::new(bytes);
+        assert!(matches!(
+            read_bytes(bytes).await,
+            Err(MailboxV1Error::TooLarge { .. })
+        ));
+    }
+
+    /// PS-497: every decode failure is a refused request the node answers with
+    /// `INVALID`, among them a challenge for the intro ticket purpose, which no
+    /// client can build and only a hand-made message can carry.
+    #[tokio::test]
+    async fn a_challenge_for_the_intro_ticket_purpose_is_refused_not_dropped() {
+        // MailboxRequest { challenge (3) { purpose (1) = 3, subject (2) = 32 bytes } }
+        let mut bytes = vec![0x1A, 0x24, 0x08, 0x03, 0x12, 0x20];
+        bytes.extend_from_slice(&[7; 32]);
+        assert_eq!(
+            read_bytes(bytes).await,
+            Err(MailboxV1Error::TicketPurposeNotRequestable)
+        );
+    }
+
+    #[tokio::test]
+    async fn bytes_that_are_not_protobuf_are_refused_as_malformed() {
+        assert_eq!(
+            read_bytes(vec![0xFF, 0xFF, 0xFF]).await,
+            Err(MailboxV1Error::Malformed)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_is_never_written() {
+        let mut wire = Cursor::new(Vec::new());
         let err = MailboxV1Codec
-            .read_request(&protocol(), &mut wire)
+            .write_request(
+                &protocol(),
+                &mut wire,
+                WireRequest::Refused(MailboxV1Error::NotCanonical),
+            )
             .await
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        let cause = err
-            .get_ref()
-            .and_then(|cause| cause.downcast_ref::<MailboxV1Error>());
-        assert!(
-            matches!(cause, Some(MailboxV1Error::TooLarge { .. })),
-            "{cause:?}"
-        );
+        assert_eq!(wire.into_inner(), [] as [u8; 0]);
     }
 
     /// `bytes` is an envelope with one length-delimited body whose tag fits in
@@ -261,8 +341,9 @@ mod tests {
     /// PS-515, criterion 1 as narrowed: the intro messages have no replica
     /// field (an intro write never has replica treatment), so a client that
     /// sets one is refused when the request is decoded, before any service sees
-    /// it. Field 15 stands for any field the message does not have; the `/0`
-    /// replica flag is a varint `1` like this one.
+    /// it (PS-497: and the node answers `INVALID`). Field 15 stands for any
+    /// field the message does not have; the `/0` replica flag is a varint `1`
+    /// like this one.
     #[tokio::test]
     async fn an_intro_request_with_a_replica_style_field_is_refused_at_decode() {
         let replica_flag = [0x78, 0x01];
@@ -288,18 +369,10 @@ mod tests {
             // Control: the same request without the field is accepted.
             assert_eq!(read_back(&request).await.unwrap(), request);
             let bytes = with_field_inside_the_body(&request.encode().unwrap(), &replica_flag);
-            let mut wire = Cursor::new(bytes);
-            let err = MailboxV1Codec
-                .read_request(&protocol(), &mut wire)
-                .await
-                .unwrap_err();
-            assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{request:?}");
-            let cause = err
-                .get_ref()
-                .and_then(|cause| cause.downcast_ref::<MailboxV1Error>());
-            assert!(
-                matches!(cause, Some(MailboxV1Error::NotCanonical)),
-                "{cause:?}"
+            assert_eq!(
+                read_bytes(bytes).await,
+                Err(MailboxV1Error::NotCanonical),
+                "{request:?}"
             );
         }
     }

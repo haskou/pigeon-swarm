@@ -2,12 +2,11 @@
 # Running a node
 
 `pigeon-node` is the node of the public network. Today it keeps mailboxes:
-clients store end-to-end encrypted blobs in them for their owners. Registering
-and reading a mailbox are served on a new protocol, `/pigeon/mailbox/1` (see
-[Mailbox registrations and upgrading](#mailbox-registrations-and-upgrading));
-writing to a mailbox is not served yet: `/pigeon/mailbox/0` denies every write,
-and writes reach `/pigeon/mailbox/1` only as signed writes in a later change.
-The node never sees plaintext. Swarm storage,
+clients store end-to-end encrypted blobs in them for their owners. Registering,
+reading and writing a mailbox are served on a new protocol, `/pigeon/mailbox/1`
+(see [Mailbox registrations and upgrading](#mailbox-registrations-and-upgrading)
+and [Writing to a mailbox](#writing-to-a-mailbox)); `/pigeon/mailbox/0` denies
+every request. The node never sees plaintext. Swarm storage,
 private networks and governance are not part of it yet.
 
 Build and tooling details are in [the developer guide](../dev.md); the
@@ -79,9 +78,9 @@ meaning and what validation refuses.
 | Flag | Variable | Default | Meaning and check |
 | --- | --- | --- | --- |
 | `--listen <multiaddr>` | `PIGEON_LISTEN` | TCP and QUIC on any interface, port 0 | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. |
-| `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. |
+| `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. A peer is exempt from the request rate and gets replica treatment on `/pigeon/mailbox/1` (see [Writing to a mailbox](#writing-to-a-mailbox)). |
 | `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created when missing. |
-| `--replicate` | `PIGEON_REPLICATE` | off | Forward every accepted `Put` to all `--peer`s. No `Put` is accepted today (`/pigeon/mailbox/0` denies every one and `/1` does not serve it yet), so nothing is forwarded until the signed write is served. |
+| `--put-replay-window-secs <n>` | `PIGEON_PUT_REPLAY_WINDOW_SECS` | 300 | Seconds a `Put` timestamp may differ from the node's clock (see [Writing to a mailbox](#writing-to-a-mailbox)). 1 to 300. |
 | `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | Let identities register new mailboxes here. Needs `--max-mailboxes`. A node without it only serves mailboxes it already has. |
 | `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. |
 | `--allow-new-identities` | `PIGEON_ALLOW_NEW_IDENTITIES` | off | Let a client bring a new identity into a network through this node. Needs `--max-identities` and `--served-network`. Identities that reach the node by replication or from a bridge are not affected. |
@@ -145,11 +144,17 @@ counted against them.
   `--max-challenges` and `--max-challenges-per-peer` bound how many are open.
   Reading does not delete the blobs.
 
+- `Put` writes a blob: see [Writing to a mailbox](#writing-to-a-mailbox).
+
 - `ReserveIntro`, `PutIntro`, `ReadIntro` and the challenge for reading an
   intro queue: see [Intro queues](#intro-queues).
 
-Every other request of that protocol (`Put`, and the confirm of intro blobs) is
-answered `DENIED` until it is served.
+The confirm of intro blobs is not on the wire yet.
+
+A request that is not a request of the protocol (too large, not protobuf, not in
+its one canonical form, or a challenge for the intro ticket purpose, which only
+`ReserveIntro` issues) is answered `INVALID`, whatever the reason, and touches
+nothing.
 
 **One answer for every refusal.** A record refused for any reason (a version at
 or below the floor, a removed registration, the held version with other bytes,
@@ -166,16 +171,68 @@ under the mailbox key, so only the holder of a validly signed record sees them.
 
 The mailbox database has a schema number. A node that opens a database written
 by `/pigeon/mailbox/0` (schema 0, mailboxes registered with a device key) drops
-those registrations and the blobs of those mailboxes, and logs one warning with
-the counts. This happens once: the next start finds schema 2 and logs nothing.
-A database with any other schema number is refused at start and left as it is.
+those registrations and every blob it stored, and logs one warning with the
+counts. A database of schema 2 (registrations of this protocol, blobs stored
+without a write proof) loses its blobs the same way and keeps its
+registrations. Every blob this node stores keeps the write proof that admitted
+it, so a blob without one cannot be checked and is not kept. This happens
+once: the next start finds schema 3 and logs nothing. A database with any other
+schema number is refused at start and left as it is.
 
 `Register`, `Get` and `Put` on `/pigeon/mailbox/0` are always denied, and a
 denied `Put` is neither stored nor forwarded. A `Put` there carries no write
 proof, and `/1` reads the same mailboxes: accepting it would let anyone who
 knows a mailbox id fill a mailbox its owner reads, past the write grant and its
 revocation (ADR 0021 sections 2.5, 2.6 and 2.12). Blobs reach a mailbox only
-through a signed write once `/1` serves it.
+through the signed write of `/pigeon/mailbox/1`. The node has no setting to
+forward writes to its peers.
+
+## Writing to a mailbox
+
+A `Put` on `/pigeon/mailbox/1` carries a blob, a timestamp in milliseconds and a
+signature by the mailbox's current write key over the mailbox id, the timestamp
+and the SHA-256 of the blob (ADR 0021 section 2.5). The node checks, in this
+order, and stores nothing until the signature verified:
+
+1. A request with the `replica` flag from a connection without replica treatment
+   is `INVALID`. Nothing else is looked at first.
+2. A timestamp more than `--put-replay-window-secs` ahead of the node's clock is
+   refused, and so is one more than that behind it. The answer carries the
+   node's time, so a client can correct its clock; it says nothing about any
+   mailbox.
+3. The mailbox must be registered, and the signature must verify under the write
+   key of its current registration. A mailbox the node does not hold, a
+   removed one, a signature by another key, a key that a rotation replaced, a
+   proof made for another mailbox, another blob or another timestamp are all
+   answered `DENIED`, the same answer, so it does not tell a prober which
+   mailboxes exist.
+4. A timestamp below the mailbox's confirm floor, and a blob in its confirmed
+   set, are `DENIED`. Nothing is confirmed on a node yet, so both are empty
+   today.
+5. A blob the mailbox already holds is answered as stored and kept once (the
+   sender's own retry).
+6. The per-mailbox blob limit and the node quota (`--max-blobs-per-mailbox`,
+   `--max-total-bytes`) come last, after the proof: a mailbox that is full
+   answers `QUOTA_EXCEEDED` only to its writer, and nothing is deleted.
+
+The node keeps the timestamp and the signature (72 bytes) with each blob, so a
+replica can verify the write later. It does not equalise the time of an
+answer: an unknown mailbox costs a lookup, a known one a hash and a signature
+check, so a prober that measures can tell whether it holds a mailbox. Learning
+that a 256-bit id exists is worth nothing unless the prober already knows it.
+
+**Replica treatment.** A write that a node replicates from another node is not
+bound by the lower timestamp limit or the confirm floor, since it may arrive
+late. It is given only to a connection whose authenticated peer id is one of the
+`--peer`s, and only to a request that sets the `replica` flag; a client never
+has it, whatever it sends. Private-network member nodes and the holders of a
+swarm will join this list when they exist; the node has neither yet.
+
+**What a refused write costs the node.** A refusal before the registration
+costs a bounded read and a decode. A refusal at the signature costs one SHA-256
+over the blob and one signature verification, at most the size of the largest
+blob. The measured figures on the project's reference machine are in ADR 0021
+section 2.14.
 
 ## Intro queues
 
@@ -248,6 +305,6 @@ when `SSLKEYLOGFILE` is set.
 ## Not implemented yet
 
 - No configuration file, and no persistent node identity.
-- Replication is a plain forward of accepted writes to the configured peers.
-  There is no discovery, no bootstrap and no swarm storage.
+- No replication: the node forwards nothing to its peers, and nothing sends it
+  a replica yet. There is no discovery, no bootstrap and no swarm storage.
 - No private networks, governance or administration commands.

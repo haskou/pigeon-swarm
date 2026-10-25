@@ -54,10 +54,12 @@ impl SqliteMailboxStore {
         // `journal_mode` returns a row, so it cannot go through `execute_batch`.
         conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
         conn.execute_batch("PRAGMA synchronous = NORMAL;")?;
-        conn.execute_batch(blobs::SCHEMA)?;
-        // After the blob tables exist (the step from schema 0 deletes blobs)
-        // and before the byte total is read (it must not count them).
+        // Before the blob tables are created: the step from schema 0 or 2 drops
+        // a `blobs` table that has no write proofs, and the new layout (with
+        // its unique index on the digest) is created in its place. It also runs
+        // before the byte total is read, which must not count those blobs.
         registry_schema::prepare(&mut conn)?;
+        conn.execute_batch(blobs::SCHEMA)?;
         let total_bytes = blobs::stored_total_bytes(&conn)?;
         Ok(Self {
             limits,
@@ -71,7 +73,7 @@ mod tests {
     use super::*;
     use crate::store::{
         MailboxStore as _, PutOutcome,
-        tests::{LIMITS, id},
+        tests::{LIMITS, id, put},
     };
 
     /// A store on a fresh database in a temporary directory, which lives as
@@ -88,7 +90,7 @@ mod tests {
         let path = dir.path().join("mailboxes.db");
         let writer = SqliteMailboxStore::open(&path, LIMITS).unwrap();
         let reader = SqliteMailboxStore::open(&path, LIMITS).unwrap();
-        assert_eq!(writer.put(&id(1), b"hello").unwrap(), PutOutcome::Stored);
+        assert_eq!(put(&writer, &id(1), b"hello"), PutOutcome::Stored);
         assert_eq!(
             reader.get(&id(1), 10, 1000).unwrap(),
             vec![b"hello".to_vec()]

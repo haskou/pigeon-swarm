@@ -44,7 +44,7 @@ use pigeon_node::{
     records::{
         RecordStoreError,
         bundle::SqliteBundleStore,
-        device_list::{AccountKeyLookup, DevicePurge, PurgeScope, SqliteDeviceListStore},
+        device_list::{DevicePurge, PurgeScope, SqliteDeviceListStore},
         identity_doc::SqliteIdentityDocStore,
         profile::SqliteProfileStore,
     },
@@ -377,7 +377,6 @@ impl RacingNode {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let challenges =
             Arc::new(ChallengeBook::new(config.challenge_limits(), clock.clone()).unwrap());
-        let keys: Arc<dyn AccountKeyLookup> = docs.clone();
         let intro = Arc::new(
             IntroService::new(
                 config.intro_limits().unwrap(),
@@ -386,7 +385,7 @@ impl RacingNode {
                     challenges,
                     devices: Arc::new(StoredIntroDevices::new(bundles.clone())),
                     queue_keys: Arc::new(CryptoIntroQueueKeys),
-                    verifier: Arc::new(CryptoIntroReadVerifier::new(&peer, keys)),
+                    verifier: Arc::new(CryptoIntroReadVerifier::new(&peer)),
                     clock,
                 },
             )
@@ -846,9 +845,9 @@ fn the_linking_code_opens_and_closes_a_queue_through_the_wired_service() {
     );
     assert_eq!(node.intro.slice_bytes(QueueKind::Stranger), 0);
 
-    // The read of a temporary account is refused today: its account id is not
-    // the hash of a stored `IdentityDoc`, which the proof check needs (see
-    // `CryptoIntroReadVerifier`). It fails closed.
+    // The read of a temporary account is checked from its raw account bytes
+    // (PS-582); the proofs and refusals are `tests/intro_linking.rs`. Here only
+    // that a proof nobody signed is still refused.
     let queue = pigeon_crypto::intro_queue_key::intro_queue_key(&temporary_id, 1);
     let nonce = nonce_of(node.handle(
         &client,

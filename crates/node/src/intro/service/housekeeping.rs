@@ -42,9 +42,18 @@ impl IntroService {
     }
 
     /// Opens a temporary linking queue bound to `device_key`, the key of the
-    /// temporary bundle (ADR 0021 section 2.7, "Linking a device"). The caller
-    /// has verified that the bundle is signed under the identity key whose hash
-    /// is the temporary account id.
+    /// temporary bundle (ADR 0021 section 2.7, "Linking a device").
+    ///
+    /// **Caller's obligation.** Call it only after the node verified that the
+    /// temporary bundle is signed under the identity key whose `SHA-256` is
+    /// `account_id`. The binding wins over the custodian in `queue_owner`, so
+    /// an unauthenticated call would let anyone squat the queue of a real
+    /// account and choose the key that reads it. Nothing on the wire reaches
+    /// this function; the linking code (PS-024) is its only caller, and the
+    /// bundle check is its work (ADR 0021 section 2.7).
+    ///
+    /// A `ReadIntro` of the queue is then verified against `device_key` from
+    /// the raw `account_id` bytes of the request (PS-582).
     pub fn open_linking_queue(
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],

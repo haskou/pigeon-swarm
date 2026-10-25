@@ -65,10 +65,7 @@ impl IntroWiring<'_> {
                 challenges: self.challenges,
                 devices: Arc::new(StoredIntroDevices::new(self.directory.bundles())),
                 queue_keys: Arc::new(CryptoIntroQueueKeys),
-                verifier: Arc::new(CryptoIntroReadVerifier::new(
-                    self.node_peer_id,
-                    self.directory.account_keys(),
-                )),
+                verifier: Arc::new(CryptoIntroReadVerifier::new(self.node_peer_id)),
                 clock: self.clock,
             },
         )?);

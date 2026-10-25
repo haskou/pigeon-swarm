@@ -114,6 +114,18 @@ pub trait DevicePurge: Send + Sync {
         device_id: DeviceId,
         key: &DeviceAuthPublicKey,
     ) -> Result<(), RecordStoreError>;
+
+    /// Called once per key that stopped being the active holder, **after** the
+    /// transaction that stored the join has committed, in the same order as
+    /// [`DevicePurge::purge`]. It is for state that lives outside the lent
+    /// transaction and that a write racing the commit may have added after
+    /// `purge` ran: the node's intro queue, whose `PutIntro` checks the join
+    /// before the commit and stores after it (PS-515, SL-PS499 finding 5).
+    ///
+    /// It cannot fail the write, which is already durable; an implementor logs
+    /// what it could not remove, without any key or identifier. The default
+    /// does nothing.
+    fn purged(&self, _account_id: &AccountId, _device_id: DeviceId, _key: &DeviceAuthPublicKey) {}
 }
 
 /// Port: the `DeviceList` of each account and the node's view of its devices.

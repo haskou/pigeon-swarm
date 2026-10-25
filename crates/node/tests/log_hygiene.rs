@@ -26,10 +26,13 @@ use std::fmt::Write as _;
 
 use common::{
     NodeProcess, TestClient,
+    intro_node::{queue_key_of, read_challenge_request, read_request, reserve_request},
     mailbox_owner::{Owner, register_request},
     random_mailbox,
+    records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX},
 };
 use libp2p::Multiaddr;
+use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::store::{MailboxStore as _, SqliteMailboxStore, StoreLimits};
 use pigeon_proto::{
     challenge::ChallengeNonce,
@@ -256,6 +259,100 @@ async fn serve_one_v1_mailbox(
     ]
 }
 
+/// A first message, an intro read challenge and an intro read on
+/// `/pigeon/mailbox/1` for a device of `account` that this node is the
+/// custodian of (PS-515), and the values they carried: the account id, the
+/// queue key, the ticket, the read nonce, the read proof and the blob.
+async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
+    let mut client = TestClient::new();
+    let node = client.connect(addr).await;
+    let device = Device::new(1);
+    let requests = [
+        DirectoryRequest::PublishRecord {
+            kind: RecordKind::IdentityDoc,
+            record: account.doc(1, &[SERVED_NETWORK]),
+        },
+        DirectoryRequest::PublishRecord {
+            kind: RecordKind::DeviceList,
+            record: account.list_of(1, &[&device]),
+        },
+        DirectoryRequest::PublishBundle(Box::new(account.bundle(&device, 1))),
+        DirectoryRequest::PublishPrekeys(Box::new(account.batch(&node, &device, 1, 5))),
+    ];
+    for request in requests {
+        let answer = client.directory_request(node, request).await.unwrap();
+        assert!(
+            !matches!(answer, DirectoryResponse::Error { .. }),
+            "{answer:?}"
+        );
+    }
+    let v1::Response::ReserveIntro { ticket } = client
+        .request_v1(node, reserve_request(account, 1))
+        .await
+        .unwrap()
+    else {
+        panic!("no ticket");
+    };
+    // A printable blob over the 4 KiB bucket: a blob logged as text is found.
+    let blob: Vec<u8> = BLOB_MARKER.iter().copied().cycle().take(5000).collect();
+    let put = v1::Request::PutIntro(v1::PutIntro {
+        account_id: account.id(),
+        device_id: 1,
+        ticket,
+        blob: blob.clone(),
+    });
+    assert_eq!(
+        client.request_v1(node, put).await.unwrap(),
+        v1::Response::PutIntro
+    );
+    let v1::Response::Challenge { nonce } = client
+        .request_v1(node, read_challenge_request(account, &device))
+        .await
+        .unwrap()
+    else {
+        panic!("no intro read challenge");
+    };
+    let node = client.authenticated_peer(node);
+    let proof = account.intro_read_proof(&device, 1, &node, &nonce);
+    assert_eq!(
+        client
+            .request_v1(node, read_request(account, 1, proof, nonce))
+            .await
+            .unwrap(),
+        v1::Response::ReadIntro { blobs: vec![blob] }
+    );
+    // A refused ticket and a refused proof are not printed either.
+    let refused_proof = planted_proof(0x29);
+    let refused_nonce = ChallengeNonce::new([0x3D; 32]);
+    let refused = client
+        .request_v1(
+            node,
+            read_request(
+                account,
+                1,
+                refused_proof.clone().try_into().unwrap(),
+                refused_nonce,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(refused, v1::Response::Error(v1::ErrorCode::Denied));
+    let bytes = |label, bytes: &[u8]| Planted {
+        label,
+        bytes: bytes.to_vec(),
+    };
+    vec![
+        bytes("intro account id", &account.id()),
+        bytes("intro queue key", queue_key_of(account, &device).as_bytes()),
+        bytes("intro ticket", ticket.as_bytes()),
+        bytes("intro read nonce", nonce.as_bytes()),
+        bytes("intro read proof", &proof),
+        bytes("intro refused proof", &refused_proof),
+        bytes("intro refused nonce", refused_nonce.as_bytes()),
+        bytes("intro blob", BLOB_MARKER),
+    ]
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces() {
     let dir = tempfile::tempdir().unwrap();
@@ -278,6 +375,18 @@ async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces
             "--allow-new-mailboxes",
             "--max-mailboxes",
             "4",
+            "--allow-new-identities",
+            "--max-identities",
+            "10",
+            "--served-network",
+            SERVED_NETWORK_HEX,
+            // The runs share one source prefix (loopback), and the request
+            // rate of a prefix is inherited by its next connection: the traffic
+            // of the whole test must not be dropped by it.
+            "--requests-per-second",
+            "1000",
+            "--request-burst",
+            "1000",
         ],
         "trace",
     );
@@ -286,6 +395,8 @@ async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces
 
     let mut planted = serve_one_mailbox(&tcp, &tcp_owner).await;
     planted.extend(serve_one_mailbox(&quic, &quic_owner).await);
+    planted.extend(serve_one_intro(&tcp, &Account::alice()).await);
+    planted.extend(serve_one_intro(&quic, &Account::bob()).await);
 
     let (stdout, stderr) = node.stop_and_collect_output();
     let output = format!("{stdout}\n{stderr}");

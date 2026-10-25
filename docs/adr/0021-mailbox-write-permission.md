@@ -375,6 +375,12 @@ quota (user decision 2026-10-24, Q6). Inside it:
   time-based expiry for messages": that spec §4.5 rule covers delivery mailboxes only (producer ruling, 2026-10-24),
   and an intro queue is not one.
 
+**Journal residue.** Intro storage uses `secure_delete`, so the freed page content of a deleted or expired blob is
+zeroed in `intro.db`. The rollback journal is not zeroed: SQLite unlinks it after a commit, so its pre-images can keep
+old ciphertext in freed filesystem blocks until those blocks are reused. The blobs are sender-sealed ciphertext in
+plain SQLite, the same posture as the mailbox store, and at-rest protection is the host's disk encryption (the node
+adds no layer of its own; the guide, `docs/guide/node.md`, says the same).
+
 When the budget, the reserve, the queue or the source prefix's share is full, `PutIntro` is refused with an explicit
 error and nothing is deleted early (spec §4.5). A flood of intro writes can therefore fill only the intro budget, and
 only from at least 60 source prefixes, for at most 30 days per blob unless the attacker keeps writing; it never refuses a contact's `Put` for lack of space, and strangers' queues never

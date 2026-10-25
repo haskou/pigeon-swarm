@@ -7,7 +7,8 @@
 //! (`RecordDatabase::open`: WAL, `synchronous = FULL`, every table and guard
 //! trigger in one fixed order). They are wired as the records module documents:
 //! the `IdentityDoc` store is the `AccountKeyLookup` of the others and the
-//! `DeviceList` store purges bundles through [`BundlePurge`].
+//! `DeviceList` store purges bundles, and the intro queues when the node serves
+//! them, through one [`CombinedPurge`].
 //!
 //! The policy for first documents is [`IdentityAdmissionArgs::policy`], never
 //! `policy_or_closed`: a configuration that does not make a policy stops the
@@ -22,9 +23,10 @@ use libp2p::PeerId;
 
 use super::service::{ClientIdentityDocs, DirectoryService};
 use crate::config::{Config, IdentityAdmissionError};
+use crate::intro::{CombinedPurge, IntroPurgeAlreadyBound, IntroService};
 use crate::records::RecordStoreError;
-use crate::records::bundle::{BundlePurge, SqliteBundleStore};
-use crate::records::device_list::SqliteDeviceListStore;
+use crate::records::bundle::SqliteBundleStore;
+use crate::records::device_list::{AccountKeyLookup, SqliteDeviceListStore};
 use crate::records::identity_doc::{IdentityAdmission, SqliteIdentityDocStore};
 use crate::records::prekeys::{PrekeyLimits, PrekeyLimitsError};
 use crate::records::profile::SqliteProfileStore;
@@ -53,6 +55,9 @@ pub struct DirectoryStores {
     device_lists: Arc<SqliteDeviceListStore>,
     profiles: Arc<SqliteProfileStore>,
     bundles: Arc<SqliteBundleStore>,
+    /// The one purge hook of the `DeviceList` store; the intro half is bound
+    /// when the node serves intro queues.
+    purge: Arc<CombinedPurge>,
 }
 
 impl DirectoryStores {
@@ -73,10 +78,11 @@ impl DirectoryStores {
             path, admission,
         )?);
         let profiles = Arc::new(SqliteProfileStore::open(path, identity_docs.clone())?);
+        let purge = Arc::new(CombinedPurge::new());
         let device_lists = Arc::new(SqliteDeviceListStore::open(
             path,
             identity_docs.clone(),
-            Arc::new(BundlePurge),
+            purge.clone(),
         )?);
         let bundles = Arc::new(SqliteBundleStore::open(
             path,
@@ -90,6 +96,7 @@ impl DirectoryStores {
             device_lists,
             profiles,
             bundles,
+            purge,
         })
     }
 
@@ -104,6 +111,33 @@ impl DirectoryStores {
         let limits = config.prekey_limits()?;
         let path = config.data_dir.join(DIRECTORY_DB_FILE);
         Ok(Self::open(&path, node_peer_id, admission, limits)?)
+    }
+
+    /// The bundle and prekey store: the intro custodian lookup reads it.
+    #[must_use]
+    pub fn bundles(&self) -> Arc<SqliteBundleStore> {
+        self.bundles.clone()
+    }
+
+    /// The keys of the stored `IdentityDoc`s: the intro read proof is checked
+    /// against the account id they hold.
+    #[must_use]
+    pub fn account_keys(&self) -> Arc<dyn AccountKeyLookup> {
+        self.identity_docs.clone()
+    }
+
+    /// Adds the intro queues of `service` to the one purge hook of the
+    /// `DeviceList` store: a key that stops being the active holder of its id
+    /// loses its queue, inside the join's transaction and again after its
+    /// commit (PS-515).
+    ///
+    /// # Errors
+    /// [`IntroPurgeAlreadyBound`] when a service was bound before.
+    pub fn bind_intro_purge(
+        &self,
+        service: Arc<IntroService>,
+    ) -> Result<(), IntroPurgeAlreadyBound> {
+        self.purge.bind_intro(service)
     }
 
     /// The service that answers directory requests over these stores. A client

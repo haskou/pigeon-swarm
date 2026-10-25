@@ -90,12 +90,28 @@ impl PrefixLengths {
 }
 
 /// The masked network part of an address: what connections are grouped by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// **`Debug` is redacted.** A prefix names the network a requester came from,
+/// and logs reach disk: ADR 0014 section 2.7 keeps the link from a prefix to
+/// what it wrote out of every persistent place, and a derived `Debug` printed
+/// by a `{:?}` on a struct that holds a prefix (a requester, a ledger entry,
+/// an `assert_eq!` failure shipped to a CI log) would write it there. It prints
+/// the family and no address bits. Same leak class as `intro::Requester`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SourcePrefix {
     /// An IPv4 prefix, host bits cleared.
     V4(u32),
     /// An IPv6 prefix, host bits cleared.
     V6(u128),
+}
+
+impl std::fmt::Debug for SourcePrefix {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::V4(_) => "SourcePrefix::V4(<redacted>)",
+            Self::V6(_) => "SourcePrefix::V6(<redacted>)",
+        })
+    }
 }
 
 #[cfg(test)]
@@ -154,6 +170,44 @@ mod tests {
     fn an_address_without_an_ip_has_no_prefix() {
         assert_eq!(prefix_of("/dns4/example.invalid/tcp/1"), None);
         assert_eq!(prefix_of("/memory/5"), None);
+    }
+
+    /// Every way a derived `Debug` could print the address bits of `prefix`:
+    /// decimal and hexadecimal of the number, and the dotted or grouped form.
+    fn printed_forms(prefix: SourcePrefix) -> Vec<String> {
+        match prefix {
+            SourcePrefix::V4(bits) => vec![
+                bits.to_string(),
+                format!("{bits:x}"),
+                format!("{bits:X}"),
+                std::net::Ipv4Addr::from(bits).to_string(),
+                "203.0.113".to_owned(),
+            ],
+            SourcePrefix::V6(bits) => vec![
+                bits.to_string(),
+                format!("{bits:x}"),
+                format!("{bits:X}"),
+                std::net::Ipv6Addr::from(bits).to_string(),
+                "2001:db8".to_owned(),
+            ],
+        }
+    }
+
+    #[test]
+    fn the_debug_form_of_a_prefix_never_shows_address_bits() {
+        for text in ["/ip4/203.0.113.7/tcp/1", "/ip6/2001:db8:0:ab00::1/tcp/1"] {
+            let prefix = prefix_of(text).unwrap();
+            let shown = format!("{prefix:?}");
+            for form in printed_forms(prefix) {
+                assert!(!shown.contains(&form), "{shown} shows {form}");
+            }
+            // Through an `Option` and a derived `Debug` of a struct too.
+            let wrapped = format!("{:?}", (Some(prefix), [prefix]));
+            for form in printed_forms(prefix) {
+                assert!(!wrapped.contains(&form), "{wrapped} shows {form}");
+            }
+            assert!(shown.contains("redacted"), "{shown}");
+        }
     }
 
     #[test]

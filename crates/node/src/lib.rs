@@ -11,6 +11,9 @@
 //! The one-time [`challenge`] book stays. PS-527 serves `Register` and `Get` on
 //! `/pigeon/mailbox/1` ([`codec_v1`], [`mailbox_v1`], and [`read_auth`] for the
 //! read proof under the mailbox key); a `/0` `Register` and `Get` stay denied.
+//! PS-515 serves the intro requests (`ReserveIntro`, `PutIntro`, `ReadIntro`) on
+//! the same protocol over the [`intro`] queues, with the production adapters of
+//! [`intro::adapters`] wired by [`mailbox_v1::wiring`], and an expiry sweep.
 //! PS-143 adds [`logging`]: the node's log filter, with the audited dependency
 //! caps that `RUST_LOG` cannot raise.
 //! PS-309 adds the directory [`records`] stores, starting with the `DeviceList`.

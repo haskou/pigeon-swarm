@@ -6,25 +6,52 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::process::Command;
+use std::{
+    io::Read as _,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+/// How long a node that was told to refuse may take to exit before the test
+/// calls it a node that started.
+const REFUSAL_WAIT: Duration = Duration::from_secs(20);
 
 /// Runs the node with `args` and returns what it printed on stderr after it
-/// refused to start.
+/// refused to start. A node that starts instead is killed after
+/// [`REFUSAL_WAIT`] and fails the test, so a refusal that is missing cannot
+/// hang the run.
 fn refused_start_stderr(args: &[&str]) -> String {
     let data_dir = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
         .args(args)
         .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
         .arg("--data-dir")
         .arg(data_dir.path())
         .env("NO_COLOR", "1")
-        .output()
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
         .expect("cannot start pigeon-node");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        !output.status.success(),
-        "the node must not start: {stderr}"
-    );
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > REFUSAL_WAIT {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the node did not refuse to start with {args:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(!status.success(), "the node must not start: {stderr}");
     stderr
 }
 
@@ -101,4 +128,35 @@ fn a_directory_database_that_cannot_be_opened_stops_the_node_at_startup() {
         stderr.contains("cannot open the directory records"),
         "{stderr}"
     );
+}
+
+// The intro queues open at start-up (PS-515): a setting or a file that cannot
+// work stops the node before it listens.
+
+#[test]
+fn an_intro_sweep_interval_out_of_range_stops_the_node_at_startup() {
+    for interval in ["0", "59", "86401"] {
+        let stderr = refused_start_stderr(&["--intro-expiry-sweep-secs", interval]);
+        assert!(
+            stderr.contains("--intro-expiry-sweep-secs must be between 60 and 86400"),
+            "{interval}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn an_intro_database_that_cannot_be_opened_stops_the_node_at_startup() {
+    let data_dir = tempfile::tempdir().unwrap();
+    // A directory where the database file belongs.
+    std::fs::create_dir(data_dir.path().join("intro.db")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
+        .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
+        .arg("--data-dir")
+        .arg(data_dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("cannot start pigeon-node");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot open the intro queues"), "{stderr}");
 }

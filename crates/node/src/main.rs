@@ -15,16 +15,15 @@ use std::{process::ExitCode, sync::Arc};
 
 use clap::Parser as _;
 use libp2p::{PeerId, identity::Keypair};
+use pigeon_crypto::clock::Clock;
 use pigeon_node::{
     auth::DenyAll,
-    challenge::ChallengeBook,
     config::{Command, Config},
     directory::DirectoryStores,
-    health, logging,
-    mailbox_v1::MailboxV1Service,
+    health,
+    intro::sweep::run_expiry_sweep,
+    logging, mailbox_v1,
     node::{Node, NodeEvent},
-    read_auth::MailboxReadAuth,
-    registration::RegistrationService,
     status::unix_now,
     status_file::remove_status,
     status_publisher::StatusPublisher,
@@ -107,27 +106,6 @@ fn run_health(config: &Config) -> ExitCode {
     }
 }
 
-/// The service of `/pigeon/mailbox/1`: `Register` under the owner's admission
-/// policy (closed unless `--allow-new-mailboxes`) and `Get` under the mailbox
-/// key, over the challenge book that `--challenge-*` and `--max-challenges*`
-/// size.
-fn mailbox_v1_service(
-    config: &Config,
-    store: &Arc<SqliteMailboxStore>,
-) -> Result<MailboxV1Service, Box<dyn std::error::Error>> {
-    let clock = Arc::new(SystemClock);
-    let challenges = Arc::new(ChallengeBook::new(
-        config.challenge_limits(),
-        clock.clone(),
-    )?);
-    let reads = MailboxReadAuth::new(store.clone(), challenges, clock.as_ref())?;
-    Ok(MailboxV1Service::new(
-        RegistrationService::new(store.clone(), config.admission_policy()),
-        Arc::new(reads),
-        store.clone(),
-    ))
-}
-
 async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     config.validate()?;
     std::fs::create_dir_all(&config.data_dir)?;
@@ -155,10 +133,19 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // Opening them is part of the start: a bad admission setting or an
     // unusable database file stops the node here.
     let keypair = Keypair::generate_ed25519();
-    let directory = DirectoryStores::open_for(&config, &PeerId::from(keypair.public()))?;
+    let node_peer_id = PeerId::from(keypair.public());
+    let directory = DirectoryStores::open_for(&config, &node_peer_id)?;
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let mailbox_v1 = mailbox_v1::wiring::build(&config, &store, &directory, &node_peer_id, &clock)?;
     let node = Node::with_identity(&config, store.clone(), Arc::new(DenyAll), keypair)?
         .serving_directory(directory.service())
-        .serving_mailbox_v1(mailbox_v1_service(&config, &store)?);
+        .serving_mailbox_v1(mailbox_v1.service);
+    // Frees the budget of expired intro blobs in queues nobody writes to or
+    // reads; an expired blob is never served whether or not this ran.
+    let sweeping = tokio::spawn(run_expiry_sweep(
+        mailbox_v1.intro,
+        config.intro_expiry_sweep_interval()?.get(),
+    ));
 
     let (events, report) = mpsc::unbounded_channel();
     let publishing = tokio::spawn(publisher.run(report, |event| {
@@ -175,6 +162,7 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     node.run(shutdown, events).await;
+    sweeping.abort();
     // The node dropped its sender: the publisher removes the status file and ends.
     publishing.await?;
     Ok(())

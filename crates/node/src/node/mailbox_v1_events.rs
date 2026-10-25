@@ -38,6 +38,7 @@ impl Node {
                     Peers {
                         local: &local,
                         remote: &peer,
+                        source: self.request_policy.source_of(connection_id),
                     },
                     &request,
                 );

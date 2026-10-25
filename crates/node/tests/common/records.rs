@@ -13,6 +13,7 @@ use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::profile::ProfileContent;
+use pigeon_crypto::intro_read_proof::IntroReadProof;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch,
 };
@@ -20,6 +21,7 @@ use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_proto::identity_records::NetworkId;
 
@@ -88,6 +90,53 @@ impl Account {
         self.signer().device_list(version, &set).unwrap()
     }
 
+    /// A `DeviceList` of `version` that lists every device of `devices` as active.
+    pub fn list_of(&self, version: u64, devices: &[&Device]) -> Vec<u8> {
+        let mut set = DeviceSet::new();
+        for device in devices {
+            set.add(device.device_id(), device.public).unwrap();
+        }
+        self.signer().device_list(version, &set).unwrap()
+    }
+
+    /// A `DeviceList` of `version` that lists `active` as active and revokes the
+    /// keys of `revoked`. A newer list does not revoke a key by leaving it out:
+    /// the join keeps it until a list says so (ADR 0014 section 2.4).
+    pub fn list_revoking(&self, version: u64, active: &[&Device], revoked: &[&Device]) -> Vec<u8> {
+        let mut set = DeviceSet::new();
+        // A key is revoked once it is in the set; its id is free again after.
+        for device in revoked {
+            set.add(device.device_id(), device.public).unwrap();
+            set.revoke(&device.public).unwrap();
+        }
+        for device in active {
+            set.add(device.device_id(), device.public).unwrap();
+        }
+        self.signer().device_list(version, &set).unwrap()
+    }
+
+    /// The intro read proof that `device` (a device of this account) signs for
+    /// `device_id`'s queue at the node `node`, for the challenge `nonce`. The
+    /// device may be another one than the queue's, to test that the key matters.
+    pub fn intro_read_proof(
+        &self,
+        device: &Device,
+        queue_device_id: u8,
+        node: &PeerId,
+        nonce: &ChallengeNonce,
+    ) -> [u8; 64] {
+        let account = *self.signer().keys().account_id();
+        *IntroReadProof::sign(
+            &device.key,
+            &node.to_bytes(),
+            &account,
+            DeviceId::new(queue_device_id).unwrap(),
+            nonce,
+        )
+        .unwrap()
+        .as_bytes()
+    }
+
     /// A signed `DeviceBundle` of `device` with fresh real prekeys.
     pub fn bundle(&self, device: &Device, version: u64) -> DeviceBundle {
         let clock = ManualClock::at_unix_secs(1_800_000_000);
@@ -148,5 +197,10 @@ impl Device {
 
     fn device_id(&self) -> DeviceId {
         DeviceId::new(self.id).unwrap()
+    }
+
+    /// The public half of the device authentication key.
+    pub fn public_key(&self) -> DeviceAuthPublicKey {
+        self.public
     }
 }

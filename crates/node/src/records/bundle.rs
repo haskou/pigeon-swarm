@@ -29,9 +29,12 @@
 //! [`prekeys`](super::prekeys); revoked keys are purged by [`BundlePurge`]
 //! through the `DeviceList` write, and an account's rows are deleted by
 //! `IdentityDocStore::remove_account`, both in the transaction that removes
-//! the authority for them.
+//! the authority for them. [`SqliteBundleStore::custodian_key`] answers which
+//! devices this node is the intro custodian of (PS-515), from the read
+//! connections only.
 
 mod authority;
+mod custodian;
 mod fetch;
 mod purge;
 mod schema;

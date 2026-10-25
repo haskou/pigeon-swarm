@@ -70,6 +70,7 @@ impl Node {
             Peers {
                 local: &self.local,
                 remote: &self.remote,
+                source: None,
             },
             request,
         )
@@ -286,6 +287,7 @@ fn a_challenge_issued_to_one_sender_cannot_be_spent_by_another() {
         Peers {
             local: &node.local,
             remote: &thief,
+            source: None,
         },
         &Request::Get(get),
     );

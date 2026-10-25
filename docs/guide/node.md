@@ -19,8 +19,9 @@ companion client is described in [the command line client](cli.md).
   at the repository root.
 - A writable data directory. The node keeps its mailbox database
   (`mailboxes.db`), the database of the identity records it serves
-  (`directory.db`, protocol `/pigeon/directory/0`) and its health status file
-  (`node-status.txt`) there.
+  (`directory.db`, protocol `/pigeon/directory/0`), the first messages of
+  strangers waiting for their recipients (`intro.db`, see [Intro
+  queues](#intro-queues)) and its health status file (`node-status.txt`) there.
 - Inbound reachability on the addresses it listens on.
 
 There is **no configuration file**. Every setting is a command-line flag with an
@@ -109,6 +110,7 @@ meaning and what validation refuses.
 | `--intro-budget-bytes <n>` | `PIGEON_INTRO_BUDGET_BYTES` | none | Bytes of the intro storage budget (first messages from strangers), separate from `--max-total-bytes`. When not set it is 1/16 of `--max-total-bytes`. At least 16777216 (16 MiB): with a quota under 256 MiB the node refuses to start until this is set. One queue, and one source prefix over all queues, may hold at most `max(budget / 64, 256 KiB)`. |
 | `--intro-linking-reserve-bytes <n>` | `PIGEON_INTRO_LINKING_RESERVE_BYTES` | none | Bytes of the intro budget kept for temporary linking queues; strangers' queues cannot use them and linking cannot use the rest. When not set it is 1/16 of the intro budget. At least 1048576 (1 MiB), and it must leave at least 256 KiB of the budget. |
 | `--intro-expiry-days <n>` | `PIGEON_INTRO_EXPIRY_DAYS` | 30 | Days after which an unread intro blob is deleted. 1 to 30. |
+| `--intro-expiry-sweep-secs <n>` | `PIGEON_INTRO_EXPIRY_SWEEP_SECS` | 3600 | Seconds between two sweeps that delete the expired intro blobs and give their budget back. 60 to 86400. A blob that expired is never served, whether or not a sweep has run; the sweep only frees the space of queues nobody writes to or reads. |
 | `--intro-requester-per-hour <n>` | `PIGEON_INTRO_REQUESTER_PER_HOUR` | 10 | Intro tickets one requester (a source prefix, not a peer id) may take per hour for one device. 1 to 60. |
 | `--intro-requester-burst <n>` | `PIGEON_INTRO_REQUESTER_BURST` | 5 | Intro tickets one requester may take for one device at once after being idle. 1 to 20, and not above `--intro-requester-per-hour`. |
 | `--intro-target-per-hour <n>` | `PIGEON_INTRO_TARGET_PER_HOUR` | 200 | Intro tickets issued per hour for one device, over all requesters. 1 to 1000, and not below `--intro-requester-per-hour`. |
@@ -131,7 +133,7 @@ it had, so an old record cannot bring the mailbox back.
 does not hold yet; a valid new version of a mailbox it holds is not
 counted against them.
 
-`/pigeon/mailbox/1` serves two requests today:
+`/pigeon/mailbox/1` serves these requests today:
 
 - `Register` takes the record. A node without `--allow-new-mailboxes` answers
   `REGISTRATION_CLOSED`; a node that holds `--max-mailboxes` answers
@@ -143,7 +145,11 @@ counted against them.
   `--max-challenges` and `--max-challenges-per-peer` bound how many are open.
   Reading does not delete the blobs.
 
-Every other request of that protocol is answered `DENIED` until it is served.
+- `ReserveIntro`, `PutIntro`, `ReadIntro` and the challenge for reading an
+  intro queue: see [Intro queues](#intro-queues).
+
+Every other request of that protocol (`Put`, and the confirm of intro blobs) is
+answered `DENIED` until it is served.
 
 **One answer for every refusal.** A record refused for any reason (a version at
 or below the floor, a removed registration, the held version with other bytes,
@@ -171,6 +177,44 @@ knows a mailbox id fill a mailbox its owner reads, past the write grant and its
 revocation (ADR 0021 sections 2.5, 2.6 and 2.12). Blobs reach a mailbox only
 through a signed write once `/1` serves it.
 
+## Intro queues
+
+A stranger who knows an account and a device can leave one first message for
+it, through a node that holds that device's one-time prekeys (the device's
+*custodian*; ADR 0021 section 2.7). The node serves this on `/pigeon/mailbox/1`:
+
+- `ReserveIntro` gives a single-use ticket when the intro limiter allows it
+  (`--intro-requester-per-hour`, `--intro-target-per-hour`,
+  `--intro-prefix-per-hour` and their bursts) and this node is the custodian of
+  the device. A connection with no IP source address gets no ticket.
+- `PutIntro` spends the ticket and stores one blob, at least one byte over
+  4 KiB, in the intro storage budget. The answer is `QUOTA_EXCEEDED` when the
+  blob does not fit the queue, the source prefix's share or the budget; nothing
+  is deleted to make room. A request that sets a replica flag is refused when it
+  is decoded: the message has no such field.
+- `ReadIntro` is for the device itself: it asks for a challenge (purpose "intro
+  read"), signs it with its device key, bound to this node's peer id, and gets
+  the unexpired blobs. Reading does not delete them.
+
+Every refusal other than a full queue is `DENIED`, the same answer for a limiter
+that said no, a node that is not the custodian, an unknown device and a revoked
+key. The confirm that deletes read blobs is not on the wire yet.
+
+The blobs live in `intro.db`, which is not the mailbox database and does not draw
+on `--max-total-bytes`. The file uses `secure_delete` and a rollback journal (no
+WAL). With `secure_delete`, the freed page content of a deleted or expired blob is
+zeroed in the database file. The rollback journal is not zeroed: SQLite unlinks it
+after a commit, so its pre-images can keep old ciphertext in freed filesystem
+blocks until those blocks are reused. The blobs are sender-sealed ciphertext in
+plain SQLite, the same posture as the mailbox store. Protection of data at rest is
+the host's disk encryption. A blob expires after `--intro-expiry-days` and is never
+served after that; the node also deletes expired blobs every
+`--intro-expiry-sweep-secs`. When a device list stops listing a key as the active
+holder of its device id, the queue of that device is deleted, once inside the
+list's transaction and once more after it commits. The node never writes a
+source prefix to disk, so after a restart the per-source shares start again at
+zero.
+
 ## Logs
 
 - Logs go to **standard error**. Standard output carries only the `LISTEN`
@@ -178,7 +222,8 @@ through a signed write once `/1` serves it.
 - `RUST_LOG` picks the levels (default `info`). A few dependencies are capped
   below what `RUST_LOG` asks for because their detailed events can carry
   tokens; see [the logging audit](../security-logging.md).
-- Logs never contain blobs, proofs, tokens or keys.
+- Logs never contain blobs, proofs, tokens, keys, account or device ids, or
+  the source prefix of a requester.
 
 ## Health
 

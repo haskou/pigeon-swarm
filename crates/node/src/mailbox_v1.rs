@@ -2,7 +2,7 @@
 //! What the node answers on `/pigeon/mailbox/1` (ADR 0021 section 2.12),
 //! independent of the network: a [`Request`] in, a [`Response`] out.
 //!
-//! This service answers three requests:
+//! This service answers these requests:
 //!
 //! - **`Register`** hands the decoded record to the
 //!   [`RegistrationService`], which
@@ -13,10 +13,14 @@
 //! - **`Get`** is checked by the [`MailboxAuth`] port (`MailboxReadAuth`
 //!   in the node) *before* the store is touched, so an unknown mailbox, a
 //!   mailbox with only a tombstone and a bad proof get the same answer.
+//! - **`ReserveIntro`**, **`PutIntro`**, **`ReadIntro`** and the `Challenge`
+//!   with the purpose "intro read" are handed to the [`IntroService`] when the
+//!   node serves intro queues (ADR 0021 section 2.7). Without one they are
+//!   answered `DENIED`.
 //!
 //! Every other request of the protocol is answered `DENIED` and touches
 //! nothing, until the work that owns it lands: `Put` (the write-proof check,
-//! PS-497) and the intro requests with the intro read challenge (PS-515). The
+//! PS-497) and the intro confirm (PS-162, which adds it to the wire). The
 //! answer is the one shape of refusal of section 2.7, so a client cannot tell
 //! "not served yet" from "not allowed".
 //!
@@ -40,9 +44,14 @@ use pigeon_proto::mailbox_v1::{
 
 use crate::{
     auth::{AuthDecision, GetAuthRequest, MailboxAuth},
+    connection_gate::SourcePrefix,
+    intro::IntroService,
     registration::RegistrationService,
     store::MailboxStore,
 };
+
+mod intro;
+pub mod wiring;
 
 /// The two ends of one request: this node and the peer the transport
 /// authenticated. Neither comes from the message.
@@ -52,6 +61,12 @@ pub struct Peers<'a> {
     pub local: &'a PeerId,
     /// The authenticated sender of the request.
     pub remote: &'a PeerId,
+    /// The network prefix of the address the connection came from, as the
+    /// connection gate cut it; `None` for a connection with no IP address (one
+    /// we dialed, a name or an in-memory address). The requester of an intro
+    /// ticket is this prefix (ADR 0014 section 2.7), so a request without one
+    /// is never given a ticket nor stored.
+    pub source: Option<SourcePrefix>,
 }
 
 /// The mailbox rules of `/pigeon/mailbox/1`.
@@ -60,6 +75,8 @@ pub struct MailboxV1Service {
     registration: RegistrationService,
     reads: Arc<dyn MailboxAuth>,
     store: Arc<dyn MailboxStore>,
+    /// The intro queues, when this node serves them (PS-515).
+    intro: Option<Arc<IntroService>>,
 }
 
 impl MailboxV1Service {
@@ -76,7 +93,16 @@ impl MailboxV1Service {
             registration,
             reads,
             store,
+            intro: None,
         }
+    }
+
+    /// Serves the intro requests (`ReserveIntro`, `PutIntro`, `ReadIntro` and
+    /// the intro read challenge) with `intro`. Without this they are `DENIED`.
+    #[must_use]
+    pub fn serving_intro(mut self, intro: Arc<IntroService>) -> Self {
+        self.intro = Some(intro);
+        self
     }
 
     /// Answers one request from `peers.remote`.
@@ -93,12 +119,14 @@ impl MailboxV1Service {
                 .issue_challenge(mailbox_id, peers.remote)
                 .map_or_else(denied, |nonce| Response::Challenge { nonce }),
             Request::Get(get) => self.get(peers, get),
-            // Fail closed until the work that owns these requests lands.
-            Request::Challenge(ChallengeRequest::IntroRead(_))
-            | Request::Put(_)
-            | Request::ReserveIntro(_)
-            | Request::PutIntro(_)
-            | Request::ReadIntro(_) => denied(),
+            Request::Challenge(ChallengeRequest::IntroRead(queue)) => {
+                self.intro_read_challenge(queue, peers.remote)
+            }
+            Request::ReserveIntro(reserve) => self.reserve_intro(peers, reserve),
+            Request::PutIntro(put) => self.put_intro(peers, put),
+            Request::ReadIntro(read) => self.read_intro(peers, read),
+            // Fail closed until the work that owns this request lands (PS-497).
+            Request::Put(_) => denied(),
         }
     }
 

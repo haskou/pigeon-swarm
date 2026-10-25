@@ -96,7 +96,10 @@ mod tests {
     use pigeon_proto::{
         challenge::ChallengeNonce,
         mailbox::MailboxId,
-        mailbox_v1::{ChallengeRequest, Get, RegistrationRecord},
+        mailbox_v1::{
+            ChallengeRequest, Get, IntroTicket, PutIntro, ReadIntro, RegistrationRecord,
+            ReserveIntro,
+        },
     };
     use request_response::Codec as _;
 
@@ -221,5 +224,83 @@ mod tests {
             matches!(cause, Some(MailboxV1Error::TooLarge { .. })),
             "{cause:?}"
         );
+    }
+
+    /// `bytes` is an envelope with one length-delimited body whose tag fits in
+    /// one byte. Returns it with `extra` appended **inside** the body and the
+    /// length prefix redone: the shape of a client that sets a field the
+    /// message does not have.
+    fn with_field_inside_the_body(bytes: &[u8], extra: &[u8]) -> Vec<u8> {
+        let (tag, rest) = bytes.split_first().unwrap();
+        let (mut length, mut used) = (0_usize, 0_usize);
+        for (index, byte) in rest.iter().enumerate() {
+            length |= usize::from(byte & 0x7F) << (7 * index);
+            used = index + 1;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        assert_eq!(rest.len() - used, length, "one body, nothing after it");
+        let mut body = rest[used..].to_vec();
+        body.extend_from_slice(extra);
+        let mut grown = vec![*tag];
+        let mut remaining = body.len();
+        loop {
+            let low = u8::try_from(remaining & 0x7F).unwrap();
+            remaining >>= 7;
+            if remaining == 0 {
+                grown.push(low);
+                break;
+            }
+            grown.push(low | 0x80);
+        }
+        grown.extend_from_slice(&body);
+        grown
+    }
+
+    /// PS-515, criterion 1 as narrowed: the intro messages have no replica
+    /// field (an intro write never has replica treatment), so a client that
+    /// sets one is refused when the request is decoded, before any service sees
+    /// it. Field 15 stands for any field the message does not have; the `/0`
+    /// replica flag is a varint `1` like this one.
+    #[tokio::test]
+    async fn an_intro_request_with_a_replica_style_field_is_refused_at_decode() {
+        let replica_flag = [0x78, 0x01];
+        let requests = [
+            Request::ReserveIntro(ReserveIntro {
+                account_id: [1; 32],
+                device_id: 1,
+            }),
+            Request::PutIntro(PutIntro {
+                account_id: [1; 32],
+                device_id: 1,
+                ticket: IntroTicket::new([5; 32]),
+                blob: vec![0xA5; 5000],
+            }),
+            Request::ReadIntro(ReadIntro {
+                account_id: [1; 32],
+                device_id: 1,
+                auth_proof: [9; 64],
+                challenge_nonce: ChallengeNonce::new([4; 32]),
+            }),
+        ];
+        for request in requests {
+            // Control: the same request without the field is accepted.
+            assert_eq!(read_back(&request).await.unwrap(), request);
+            let bytes = with_field_inside_the_body(&request.encode().unwrap(), &replica_flag);
+            let mut wire = Cursor::new(bytes);
+            let err = MailboxV1Codec
+                .read_request(&protocol(), &mut wire)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{request:?}");
+            let cause = err
+                .get_ref()
+                .and_then(|cause| cause.downcast_ref::<MailboxV1Error>());
+            assert!(
+                matches!(cause, Some(MailboxV1Error::NotCanonical)),
+                "{cause:?}"
+            );
+        }
     }
 }

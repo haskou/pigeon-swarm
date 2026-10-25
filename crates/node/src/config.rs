@@ -24,7 +24,10 @@ pub use intro::IntroArgs;
 
 use crate::{
     challenge::ChallengeLimits,
-    intro::{IntroLimits, IntroLimitsError},
+    intro::{
+        IntroLimits, IntroLimitsError,
+        sweep::{ExpirySweepInterval, SweepIntervalError},
+    },
     records::prekeys::{PrekeyLimits, PrekeyLimitsError},
     registration::AdmissionPolicy,
     request_limiter::RequestRate,
@@ -325,6 +328,8 @@ impl Config {
         self.identity_admission.validate()?;
         self.prekey_limits().map_err(|error| error.to_string())?;
         self.intro_limits().map_err(|error| error.to_string())?;
+        self.intro_expiry_sweep_interval()
+            .map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -401,6 +406,16 @@ impl Config {
     pub fn intro_limits(&self) -> Result<IntroLimits, IntroLimitsError> {
         self.intro
             .limits(self.max_total_bytes, self.max_blobs_per_mailbox)
+    }
+
+    /// The time between two sweeps of expired intro blobs (PS-515).
+    ///
+    /// # Errors
+    /// [`SweepIntervalError`] when `--intro-expiry-sweep-secs` is outside 60 to
+    /// 86400; [`Config::validate`] refuses such a configuration before this is
+    /// called.
+    pub fn intro_expiry_sweep_interval(&self) -> Result<ExpirySweepInterval, SweepIntervalError> {
+        self.intro.expiry_sweep_interval()
     }
 
     /// Redial period as a [`Duration`].

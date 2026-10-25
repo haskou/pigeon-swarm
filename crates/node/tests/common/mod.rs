@@ -30,6 +30,7 @@ use pigeon_proto::{
     mailbox_v1 as v1,
 };
 
+pub mod intro_node;
 pub mod mailbox_owner;
 pub mod records;
 pub mod served;

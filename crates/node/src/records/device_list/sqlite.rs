@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::device_join::DeviceListJoin;
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
@@ -102,24 +103,34 @@ impl SqliteDeviceListStore {
         })
     }
 
-    /// Stores what `change` says and purges every key that stopped being
-    /// active, inside `transaction`.
+    /// Stores what `change` says and purges every key in `no_longer_active`
+    /// (the keys that stopped being active, in ascending id order), inside
+    /// `transaction`.
     pub(super) fn apply(
         &self,
         transaction: &Transaction<'_>,
         account_id: &AccountId,
-        previous: Option<&StoredList>,
         change: &Change,
+        no_longer_active: &[(DeviceId, DeviceAuthPublicKey)],
     ) -> Result<(), RecordStoreError> {
         write_row(transaction, account_id, change)?;
-        let Some(previous) = previous else {
-            return Ok(());
-        };
         let scope = PurgeScope::new(transaction);
-        for (device_id, key) in change.join.no_longer_active(&previous.join) {
-            self.purge.purge(&scope, account_id, device_id, &key)?;
+        for (device_id, key) in no_longer_active {
+            self.purge.purge(&scope, account_id, *device_id, key)?;
         }
         Ok(())
+    }
+
+    /// Tells the purge hook that the keys in `no_longer_active` are gone for
+    /// good, after the commit (see [`DevicePurge::purged`]).
+    pub(super) fn purged_after_commit(
+        &self,
+        account_id: &AccountId,
+        no_longer_active: &[(DeviceId, DeviceAuthPublicKey)],
+    ) {
+        for (device_id, key) in no_longer_active {
+            self.purge.purged(account_id, *device_id, key);
+        }
     }
 }
 

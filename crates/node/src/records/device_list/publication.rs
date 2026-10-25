@@ -4,6 +4,8 @@
 //! [`decide`](super::decision::decide) outside the locks, the store and the
 //! purge of [`SqliteDeviceListStore::apply`] inside one transaction.
 
+use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::AccountKeys;
 use rusqlite::{Connection, Transaction};
@@ -15,11 +17,16 @@ use crate::records::RecordStoreError;
 use crate::records::identity_doc::{KeyCheck, check_keys};
 use crate::records::write_path::{Decided, Publication};
 
-/// A decision to store: the answer to give and the change that goes with it.
+/// A decision to store: the answer to give, the change that goes with it and
+/// the keys that stop being the active holder of their id by it.
 #[derive(Debug)]
 pub(super) struct Pending {
     outcome: PublishOutcome,
     change: Change,
+    /// Purged inside the transaction and announced again after the commit
+    /// (`DevicePurge::purged`). Decided on the row the change replaces, so the
+    /// two calls name the same keys.
+    no_longer_active: Vec<(DeviceId, DeviceAuthPublicKey)>,
 }
 
 /// One received list, for the account of `keys`.
@@ -62,10 +69,17 @@ impl Publication for DeviceListPublication<'_> {
         let verdict = decide(row.as_ref(), self.record, self.header, self.keys)?;
         Ok(match verdict.change {
             None => Decided::Answer(verdict.outcome),
-            Some(change) => Decided::Write(Pending {
-                outcome: verdict.outcome,
-                change,
-            }),
+            Some(change) => {
+                let no_longer_active = row
+                    .as_ref()
+                    .map(|previous| change.join.no_longer_active(&previous.join))
+                    .unwrap_or_default();
+                Decided::Write(Pending {
+                    outcome: verdict.outcome,
+                    change,
+                    no_longer_active,
+                })
+            }
         })
     }
 
@@ -80,16 +94,23 @@ impl Publication for DeviceListPublication<'_> {
     fn store(
         &self,
         transaction: &Transaction<'_>,
-        row: &Self::Row,
+        _row: &Self::Row,
         pending: &Pending,
     ) -> Result<PublishOutcome, RecordStoreError> {
+        // The pending change was decided on the row being replaced (the write
+        // path decides again when it changed), so `no_longer_active` is current.
         self.store.apply(
             transaction,
             self.keys.account_id(),
-            row.as_ref(),
             &pending.change,
+            &pending.no_longer_active,
         )?;
         Ok(pending.outcome)
+    }
+
+    fn committed(&self, pending: &Pending) {
+        self.store
+            .purged_after_commit(self.keys.account_id(), &pending.no_longer_active);
     }
 
     fn missing_account(&self) -> Option<PublishOutcome> {

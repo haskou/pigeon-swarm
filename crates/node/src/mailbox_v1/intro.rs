@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The intro requests of `/pigeon/mailbox/1` (ADR 0021 section 2.7): decoded
+//! messages in, [`IntroService`](crate::intro::IntroService) calls, wire
+//! answers out.
+//!
+//! **No replica rule is checked here.** The wire messages of the intro requests
+//! have no replica field (`PutIntro` says so in `pigeon-proto`), so a client
+//! that sets one sends a field the decoder does not know and the request is
+//! refused at decode, before it reaches this service (the canonical-form check
+//! of `pigeon_proto::mailbox_v1`). An intro write never has replica treatment
+//! because the message cannot say it has.
+//!
+//! **One answer shape.** `ReserveIntro` and `ReadIntro` refuse as `DENIED`;
+//! `PutIntro` refuses as `DENIED` and, for a blob that does not fit after its
+//! ticket was spent, as `QUOTA_EXCEEDED` (section 2.7 step 2). A store failure
+//! is `INTERNAL`; it is logged without the request.
+
+use libp2p::PeerId;
+use pigeon_proto::mailbox_v1::{
+    ErrorCode, IntroQueueKey, PutIntro, ReadIntro, ReserveIntro, Response,
+};
+
+use super::{MailboxV1Service, Peers, denied};
+use crate::intro::{PutOutcome, ReadOutcome, Requester, ReserveOutcome};
+
+impl MailboxV1Service {
+    /// The nonce of an "intro read" challenge for `queue`, for any queue key.
+    pub(super) fn intro_read_challenge(&self, queue: &IntroQueueKey, remote: &PeerId) -> Response {
+        self.intro
+            .as_ref()
+            .and_then(|intro| intro.issue_read_challenge(queue, remote))
+            .map_or_else(denied, |nonce| Response::Challenge { nonce })
+    }
+
+    /// `ReserveIntro`: a ticket, or `DENIED`.
+    pub(super) fn reserve_intro(&self, peers: Peers<'_>, reserve: &ReserveIntro) -> Response {
+        let (Some(intro), Some(requester)) = (&self.intro, requester_of(peers)) else {
+            return denied();
+        };
+        match intro.reserve(reserve, &requester) {
+            ReserveOutcome::Ticket(ticket) => Response::ReserveIntro { ticket },
+            ReserveOutcome::Denied => denied(),
+        }
+    }
+
+    /// `PutIntro`: stored, `DENIED` or `QUOTA_EXCEEDED`.
+    pub(super) fn put_intro(&self, peers: Peers<'_>, put: &PutIntro) -> Response {
+        let (Some(intro), Some(requester)) = (&self.intro, requester_of(peers)) else {
+            return denied();
+        };
+        match intro.put(put, &requester) {
+            Ok(PutOutcome::Stored) => Response::PutIntro,
+            Ok(PutOutcome::Denied) => denied(),
+            Ok(PutOutcome::QuotaExceeded) => Response::Error(ErrorCode::QuotaExceeded),
+            Err(error) => internal(&error, "put_intro failed"),
+        }
+    }
+
+    /// `ReadIntro`: the blobs, or `DENIED`.
+    pub(super) fn read_intro(&self, peers: Peers<'_>, read: &ReadIntro) -> Response {
+        let Some(intro) = &self.intro else {
+            return denied();
+        };
+        match intro.read(read, peers.remote) {
+            Ok(ReadOutcome::Blobs(blobs)) => Response::ReadIntro {
+                blobs: blobs.into_iter().map(|blob| blob.bytes).collect(),
+            },
+            Ok(ReadOutcome::Denied) => denied(),
+            Err(error) => internal(&error, "read_intro failed"),
+        }
+    }
+}
+
+/// Who asks: the source prefix the gate cut and the peer the transport
+/// authenticated. `None` without a prefix.
+fn requester_of(peers: Peers<'_>) -> Option<Requester> {
+    Some(Requester {
+        prefix: peers.source?,
+        peer: *peers.remote,
+    })
+}
+
+fn internal(error: &crate::intro::IntroStoreError, what: &str) -> Response {
+    tracing::error!(%error, "{what}");
+    Response::Error(ErrorCode::Internal)
+}

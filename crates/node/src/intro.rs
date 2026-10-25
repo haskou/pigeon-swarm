@@ -8,16 +8,20 @@
 //! - [`store`]: the blobs on disk, without any source prefix.
 //! - [`service`]: the handlers of `ReserveIntro`, `PutIntro` and `ReadIntro`, the
 //!   confirm, the expiry and the purge.
-//! - [`ports`], [`purge`]: what the service needs and gives.
+//! - [`ports`]: what the service needs.
+//! - [`adapters`]: the production implementations of the three ports.
+//! - [`purge`]: the purge of a revoked key's queue, and the one hook that joins it
+//!   with the bundle purge.
+//! - [`sweep`]: the periodic expiry task and its validated interval.
+//! - [`wiring`]: opens the service with the production adapters; `main` and the
+//!   end-to-end tests both call it.
 //!
-//! Not wired yet: that is card PS-515 ("Node: wire `/pigeon/mailbox/1` intro
-//! requests to `IntroService`"), which owns the `/pigeon/mailbox/1` protocol
-//! handler that calls this service, the production [`ports::IntroDevices`],
-//! [`ports::IntroQueueKeys`] and [`ports::IntroReadVerifier`] adapters, the
-//! combined [`IntroPurge`] + bundle-purge hook with a re-purge after a join
-//! commit, the periodic call of [`IntroService::expire`], and the
-//! `open_linking_queue`/`close_linking_queue` calls from PS-024.
+//! The requests reach the service through `crate::mailbox_v1`. The confirm waits
+//! for the wire message of PS-162: [`IntroService::confirm`] is not called from
+//! the protocol yet. `open_linking_queue` and `close_linking_queue` are for the
+//! linking card (PS-024), which gets the service from [`wiring::IntroWiring::open`].
 
+pub mod adapters;
 pub mod ledger;
 pub mod limiter;
 pub mod limits;
@@ -25,6 +29,8 @@ pub mod ports;
 pub mod purge;
 pub mod service;
 pub mod store;
+pub mod sweep;
+pub mod wiring;
 
 #[cfg(test)]
 mod ledger_tests;
@@ -32,9 +38,11 @@ mod ledger_tests;
 mod limiter_tests;
 #[cfg(test)]
 mod limits_tests;
+#[cfg(test)]
+mod store_policy_tests;
 
 pub use ledger::QueueKind;
 pub use limits::{IntroLimits, IntroLimitsError, IntroSettings};
-pub use purge::IntroPurge;
+pub use purge::{CombinedPurge, IntroPurge, IntroPurgeAlreadyBound};
 pub use service::{IntroPorts, IntroService, PutOutcome, ReadOutcome, Requester, ReserveOutcome};
 pub use store::{IntroBlobId, IntroStore, IntroStoreError, StoredIntroBlob};

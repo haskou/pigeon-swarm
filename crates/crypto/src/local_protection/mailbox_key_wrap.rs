@@ -48,7 +48,7 @@
 //! or AAD, so two seals under one root key do not share a nonce, which would
 //! leak the XOR of two scalars and the GHASH key. The domain is one per kind
 //! (`pigeon.random.mailbox-key-nonce.v1`,
-//! `pigeon.random.mailbox-write-key-nonce.v1`, ADR 0001 [A23]).
+//! `pigeon.random.mailbox-write-key-nonce.v1`, ADR 0001 \[A23\]).
 //!
 //! Residual risk, as for every secret in this crate: the AES key schedule and
 //! the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section 2.10
@@ -69,10 +69,10 @@ use crate::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use crate::random;
 
 /// The purpose string at the start of the AAD of a sealed `MK` (registered in
-/// ADR 0001 section 2.3 [A4], amendment [A23]).
+/// ADR 0001 section 2.3 \[A4\], amendment \[A23\]).
 const MAILBOX_KEY_AAD: &[u8] = b"pigeon.store.mailbox-key.v1";
 /// The purpose string at the start of the AAD of a sealed `WK` (ADR 0001
-/// section 2.3 [A4], amendment [A23]).
+/// section 2.3 \[A4\], amendment \[A23\]).
 const MAILBOX_WRITE_KEY_AAD: &[u8] = b"pigeon.store.mailbox-write-key.v1";
 /// The labels of one kind of record: the purpose string of its AAD and the
 /// domain of its hedged nonce (ADR 0013 row 28).

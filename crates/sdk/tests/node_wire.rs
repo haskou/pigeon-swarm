@@ -134,8 +134,7 @@ async fn a_mailbox_is_registered_written_and_read_with_its_own_keys_on_a_real_no
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_message_crosses_two_real_nodes_and_the_second_never_holds_the_mailbox()
-{
+async fn a_message_crosses_two_real_nodes_and_the_second_never_holds_the_mailbox() {
     let (first, second) = (NodeProcess::spawn(), NodeProcess::spawn());
     let (first_address, second_address) = (first.address(), second.address());
     let alice = Device::new(ALICE_SEED);

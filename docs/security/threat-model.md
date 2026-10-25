@@ -112,6 +112,26 @@ How much the disk alone is worth depends on the tier below. The attacker can rol
 should recommend a long password and OS disk encryption with encrypted swap
 ([ADR 0002 §2.10, R2](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
+**Mailbox records bind their version, network and sender by record name only (native store).** The own-mailbox record
+(`mailbox.own.v1.<network>`), the write-key record (`mailbox.write-key.v1.<mailbox id>.<version>`) and the received-grant
+record (`grant.v1.<sender device address>.<network>`) are sealed under the root key, and the seal binds each private key
+to its mailbox id and public half. It does not bind the registration version, the network or the sender: those sit in
+the record name and in clear fields. A whole record copied to the name of another version, network or sender therefore
+opens as the key it is. This is accepted on the native `SQLCipher` store, for two attacker cases:
+
+- An attacker **with the database key** can move rows. That key is unwrapped from the root key and is resident with it
+  while the account is unlocked, so this attacker already holds the mailbox key `MK` and every write key, and can sign
+  any registration or `Put`. Binding the version, network or sender into the seal would add no protection.
+- An attacker **without the database key** cannot move a row: the `SQLCipher` pages authenticate the record name and the
+  value together. This attacker can only roll the whole file back to an older valid copy, which is the accepted risk R7
+  above. The roll back is bounded by the version floor of the node: a rolled-back device holds a superseded write key
+  or grant, and the node refuses it ([ADR 0021 §2.6](../adr/0021-mailbox-write-permission.md#26-revocation-of-the-permission)).
+
+The argument holds only for a backend that authenticates the record name together with the value. The web store has no
+such page authentication, so it must bind the record name into the AEAD of each record. That is the work of the web
+store card named in [ADR 0021 §2.5](../adr/0021-mailbox-write-permission.md#25-the-write-permission-of-a-mailbox), and
+until it is done the web store does not meet this rationale. The store rules for received grants are in the same section.
+
 ### 2.3 Malware running as the same user
 
 This is the class where the tiers differ. The second factor is bound to the device, not to the application

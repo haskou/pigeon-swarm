@@ -260,6 +260,36 @@ sessions it needs anyway to send.
 - The grant record is taken out of the payload before the payload reaches the history, the UI, an SDK event or the
   Node binding; it is parsed straight into `MailboxWriteKey` and never logged.
 
+**What the store enforces for a received grant.** The record is named by (sender device address, network), so there is
+at most one grant per pair, and `crates/store/src/received_grants.rs` (`store`) decides as follows. The checks run in
+this order:
+
+1. No grant is held for the pair: the grant is stored.
+2. A grant for **another mailbox id** than the held one, from the same sender and network, is refused
+   (`ReceivedGrantMailboxChanged`) and nothing is written. A rotation keeps the mailbox and raises only the version
+   (2.1, 2.6), so a different id is not a rotation, and a version number of one mailbox cannot order a different
+   mailbox. v1 has no replacement of a mailbox: this matches the decision that an account does not move.
+3. A **lower** registration version than the held one is ignored (nothing is written).
+4. The **same** version with the same write key (public half) is ignored; the same version with **another** write key is
+   refused (`ReceivedGrantConflict`), because one version of one mailbox has one write key.
+5. A **higher** version replaces the held grant, by a compare-and-swap on the held bytes. If another handle wrote the
+   record in between, the call fails (`ReceivedGrantChanged`) and the caller reads again.
+
+A held record that is not exactly what the module writes is refused whole (`ReceivedGrantMalformed`) and is not
+overwritten. These are the store's rules only: that the sender may grant (a bound, send-ready session of an accepted
+correspondent, a network its `IdentityDoc` lists) and that the grant matches the registration are checked by the session
+layer before `store`.
+
+**No delete and no recovery in v1.** The store has no API that deletes a received grant or resets its mailbox id: the
+module offers `store`, `load`, `held_version` and `held` only. A grantee whose sender registered a new mailbox for the
+same network (for instance after losing the device) therefore cannot accept it, because rule 2 refuses it. A deliberate re-grant path (an explicit user action that discards the
+held grant for a pair, with its own security review) is a later card and is not part of v1; until then, rule 2 fails
+closed, so a sender cannot move a correspondent's stored grant to another mailbox.
+
+**Binding and storage assumption.** The sender, the network and the version of a received grant (and the version and
+network of an own mailbox) are bound by the record name only, not by the seal. The reason and the web store requirement
+(PS-194) are in the [threat model, section 2.2](../security/threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database).
+
 **What the node checks on every `Put`.** The `Put` carries a timestamp and a signature by `WK`:
 
 ```text
@@ -580,6 +610,9 @@ The two confirm domains (by `MK`, and by the device key for intro blobs) are PS-
 record and the challenge purposes are not signed strings and need no registry row. The grant record has no string at
 all, only its version byte, which is `1`, and its network id, which is 1 to 255 bytes with the empty id refused (2.5);
 `crates/crypto/src/write_grant.rs` (`WRITE_GRANT_VERSION`, `WriteGrantError::EmptyNetworkId`) holds both.
+The local record name of a stored grant (`grant.v1.<sender device address>.<network id>`) is a store key, not a signed or
+hashed string, and needs no registry row either; the rules the store applies to it are in 2.5, "What the store enforces
+for a received grant".
 
 Checked for the registry rules (ADR 0001 [A4]): the four new signing domains are prefix-free against each other and
 against every registered or proposed domain (`pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1`,

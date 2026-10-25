@@ -248,9 +248,9 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     // [A21] ADR 0021 section 2.10 (PS-492): PS-493 defined the registration
     // domain in `pigeon-proto` and the mailbox id prefix and the two hedged
     // infos in `pigeon-crypto`; PS-494 defined the read, write and intro-read
-    // proof domains in `pigeon-proto`; PS-499 defines the intro queue key.
+    // proof domains in `pigeon-proto`; PS-555 defined the intro queue key in
+    // `pigeon-crypto` (`intro_queue_key.rs`), so it left this list.
     // `pigeon.random.mailbox-id.v1` above is withdrawn: it stays here for good.
-    "pigeon.intro-queue-key.v1",
 ];
 
 /// The first byte of every serialized libsignal public key the identity key

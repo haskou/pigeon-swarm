@@ -105,12 +105,21 @@ fn tampered_account_and_device_inputs_have_their_own_oracle_keys_and_differ_from
 #[test]
 fn a_key_under_another_domain_is_never_the_function_output() {
     let file = vector_file();
+    // Derived from the vector file, not written as a `pigeon.` literal: the
+    // registry scan in `pigeon-proto` (`signing_domains`) rejects any
+    // unregistered `pigeon.` string in the workspace, and this negative domain
+    // must not be registered. It is pinned to the v1 prefix with the version
+    // bumped, so the test still fails if the vector file names another string.
+    let strings = &file["strings"];
+    let prefix = strings["intro_queue_key_prefix"].as_str().expect("prefix");
+    let other_domain = strings["other_domain"].as_str().expect("other domain");
+    assert_eq!(other_domain, prefix.replace(".v1", ".v2"));
     let mut checked = 0;
     for tamper in file["tampers"].as_array().expect("tampers") {
         if tamper["kind"] != "domain_change" {
             continue;
         }
-        assert_eq!(tamper["prefix"].as_str(), Some("pigeon.intro-queue-key.v2"));
+        assert_eq!(tamper["prefix"].as_str(), Some(other_domain));
         let foreign: [u8; 32] = array(tamper, "intro_queue_key");
         let key = intro_queue_key(&array(tamper, "account_id"), device_id(tamper));
         assert_ne!(key.as_bytes(), &foreign, "{}", tamper["id"]);

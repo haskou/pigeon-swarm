@@ -1070,7 +1070,19 @@ So no domain is registered for it, and the identity key keeps signing only the m
 Status: **Proposed** (2026-10-25, card PS-542, author SL-PS542, security lead; reviewer technical-director). Custom
 construction: spec §4.6 marks the governance log for external review, and this section needs it before Accepted.
 PS-042 builds it. Finding **G1**, at the end of this section, is resolved by design card PS-552 (option B: finality
-witnessed by member nodes, producer decision 2026-10-25), which PS-042 also builds.
+witnessed by member nodes, producer decision 2026-10-25), which PS-042 also builds. The design is ADR 0024
+(`docs/adr/0024-witnessed-governance-finality.md`, Proposed; witness quorum decided as `floor(2n / 3) + 1`, ADR 0024 Q-W1).
+
+**Amended by ADR 0024 (card PS-552).** Where this section and ADR 0024 differ, ADR 0024 applies. In particular (ADR
+0024 §2.17): "canonical head" means the provisional head of ADR 0024 §2.7, and the order O1 to O5 below decides only
+where no witness's head lies; "final" means final under ADR 0024 §2.5 (votes of member nodes with witness status); the
+membership gate takes additions at finality and removals at once, join bundles are delivered at finality and a new
+`pnet` key is used from finality (V7 as amended by ADR 0024 §2.10); S5 stays a validity rule and is narrowed through
+the witnesses (ADR 0024 §2.9); checkpoint item kind `0x03` (admission with witness status), the spine operation *grant
+witness status* and the V2 check "at least one witness" are added (ADR 0024 §2.3); the height vote records, kept
+competitors and incomplete messages below the last final entry are pruned (ADR 0024 §2.15); test 1 f is ADR 0024 test
+W1, and tests 14, 16 and 17 hold when no witness has voted at that height. The requirements on PS-552 below are
+answered in ADR 0024 section 11.
 
 **Why the earlier rules fail.** ADR 0022 §2.8 item 3 put every governance entry on one hash chain, including the
 entries below majority (a threshold-1 admission and the *administrator sealed* entry); it held entries at older
@@ -1298,7 +1310,7 @@ quorum-signed pair. Against a stolen key, finality cannot be reached from admini
   of `A` (sealed) and `B`, `B` alone folds the seal in (more than half of one). **One exemption** (ADR 0023 §2.7, for
   PS-550; **pending the user's decision on ADR 0023 Q3(b)**): the closing state's own replacement of its own account may omit that account's seal, because retiring the
   account is what the seal says; otherwise a seed holder that seals first stops the handover while it keeps S5 for
-  itself. The exemption helps only if the replacement is witnessed final (PS-552) before the seal is.
+  itself. The exemption helps only if the replacement is justified by the witnesses (ADR 0024 §2.9) before the seal reaches them.
 - **S5. Until the seal is listed, `A`'s approval still counts in a spine entry whose checkpoint omits it.** If a seal
   that a node merely holds counted against spine entries, a spine entry's validity would depend on what each node
   happens to hold, which is exactly how Exploits A and B undo quorum-signed operations. So a holder of the sealed key
@@ -1434,13 +1446,16 @@ signed with a stolen key that was decisive, and no rule computed from administra
 | Option | What | Gives | Costs |
 |---|---|---|---|
 | A | Accept G1 as a residual for v1 | Nothing beyond this section | A stolen creator seed takes over and rewrites the network at any later time; the seal does not bind the seed holder of a sole administrator. The threat model and ADR 0022 §2.8 must say so |
-| B (recommended) | **Finality witnessed by member nodes.** Every member node attests its canonical head with its per-network node key, which no seed derives (a new node-key domain in ADR 0001 [A4]). A spine entry is final when more than half of the members of its parent's final state attest it or a descendant; no sibling of a final entry is ever canonical; the voters of each height are fixed by the final state below it, so a branch's own admissions cannot vote. A seal that more than half of the members attest (each attestation lists the seals the node holds) voids the sealed key's approvals in every entry that is not yet final | G1-a closed while more than half of the member nodes are honest and their node keys are not stolen, key material separate from the administrator seeds; G1-b closed under the same condition, so the zero-administrator freeze binds the seed holder too | A second custom construction: attestation and certificate formats, the rule against conflicting attestations and its liveness cost (a node that attested a losing sibling), one attestation stored per member; its own design card (about 3 points), a spike and an independent review; PS-042 grows by about 5 points; spec §4.6 text |
+| B (recommended) | **Finality witnessed by member nodes.** Every member node attests its canonical head with its per-network node key, which no seed derives (a new node-key domain in ADR 0001 [A4]). A spine entry is final when more than half of the members of its parent's final state attest it or a descendant (quorum superseded by ADR 0024: more than half is unsafe against one thief-hosted witness, D1; decided quorum `floor(2n / 3) + 1`, Q-W1); no sibling of a final entry is ever canonical; the voters of each height are fixed by the final state below it, so a branch's own admissions cannot vote. A seal that more than half of the members attest (each attestation lists the seals the node holds) voids the sealed key's approvals in every entry that is not yet final (superseded by ADR 0024 §2.9: witnesses that hold a seal refuse to vote, no seal attestation) | G1-a closed while more than half of the member nodes are honest and their node keys are not stolen (condition superseded by ADR 0024: the dishonest witnesses of each counted set must stay within the margin of the quorum `floor(2n / 3) + 1`, assumption A-W), key material separate from the administrator seeds; G1-b closed under the same condition, so the zero-administrator freeze binds the seed holder too | A second custom construction: attestation and certificate formats, the rule against conflicting attestations and its liveness cost (a node that attested a losing sibling), one attestation stored per member; its own design card (about 3 points), a spike and an independent review; PS-042 grows by about 5 points; spec §4.6 text |
 | C | Local finality: a node never moves its head to a branch that forks below its own head (first seen wins) | Rewrites stop at each node | The choice depends on arrival order, which contradicts the card's criterion 1 and the premise of ADR 0022 §2.8: an equivocation splits the network into groups with different member sets |
 
 **Decision (producer, 2026-10-25): option B**, designed by card PS-552 before PS-042 is built (security first; no
 shortcut that a later version must redo). The rest of this section stands unchanged; PS-552 adds the attestations,
 the finality certificates and the seal witnessing on top of it, and narrows S5 to entries that are not yet final. Test
-1 f below is a refusal test.
+1 f below is a refusal test. **Design: ADR 0024** (Proposed). It found that a witness quorum of "more than half" is
+not safe against one thief-hosted witness when the number of witnesses is odd (ADR 0024 D1), so the quorum was asked
+(Q-W1) and decided as more than two thirds, and that "never attest two siblings at one height", read literally, freezes finality after any
+split (D2), so witnesses vote in epochs under the rules of Casper FFG.
 
 **Spec pointer.** The sentence of spec §4.6 "requiring a majority prevents two conflicting operations from being
 accepted at the same time" is true only under the condition stated above (every two majorities share an administrator
@@ -1455,7 +1470,7 @@ PS-545; this ADR does not change the spec.
 | Keep the order; the replacement is final against a sibling *administrator sealed* entry | The order O1 to O5 stays, with O2 defined on the height vote record. A replacement that met its threshold is final against every seal and admission: seals are side entries and take no height (finality property) |
 | O4 and O5 are not a defence against a compromised key; PS-552 decides every conflicting quorum-signed pair | Stated under the order: O1, O4 and O5 are chooseable by a seed holder (n = 1 shares the key with the user; account ids are chosen at creation); PS-552 decides every conflicting quorum-signed pair |
 | The closing-state account counts only votes in its own local record | Pending the user's decision on ADR 0023 Q3(c). R4: the closing state ignores gateway-visible approvals by its key that it did not make and picks its round from its local record; test 18 (n = 2, the seed holder votes a dummy at every height) and its n = 3 variant with `C` offline |
-| S4 exemption for the closing state's own replacement, helpful only if the replacement is witnessed final before the seal | Pending the user's decision on ADR 0023 Q3(b). S4, last sentences; the narrowing of S5 by a witnessed seal is a requirement on PS-552 (below) |
+| S4 exemption for the closing state's own replacement, helpful only if the replacement is justified by the witnesses before the seal reaches them (ADR 0024 §2.9) | Pending the user's decision on ADR 0023 Q3(b). S4, last sentences; the narrowing of S5 by a witnessed seal is a requirement on PS-552 (below) |
 
 **Not aligned in ADR 0023 (follow-up of PS-525; not edited here).** ADR 0023 §2.5 item 2, §2.7 and its even-n test
 still say "vote once per height" and omit moves (R3). With moves, one compromised key can produce a conflicting quorum
@@ -1465,7 +1480,8 @@ even-n property holds only without moves (test 19 here says "no move"); ADR 0023
 
 #### Requirements on PS-552
 
-PS-552 designs finality witnessed by member nodes (G1, option B) on top of this section. It must:
+PS-552 designs finality witnessed by member nodes (G1, option B) on top of this section (done: ADR 0024; each item is
+answered in its section 11). It must:
 
 1. **Spine provisional state.** V7's spine part is provisional before finality and after an equivocation, a move or a
    stolen key: state what the membership gate does when the canonical head moves to another branch (re-check against
@@ -1540,7 +1556,8 @@ set on every node.
    - e. Re-signing every approval and re-minting every seal with fresh randomness changes no entry id, no head and no
      state.
    - f. G1 (option B, PS-552): a sibling of `X` signed with `A`'s key and extended by it is refused once `X` is final
-     (witnessed by more than half of the member nodes); the exact finality tests are fixed by PS-552.
+     (witnessed final under ADR 0024 §2.5: votes from a quorum of `floor(2n / 3) + 1` of the counted witness set in two
+     consecutive epochs); the exact finality test is ADR 0024 test W1.
 2. **Exploit B** (`A`, `B`, `C`; `A` and `C` expel `N` at `X`; `A` sealed afterwards):
    - a. `B` hands the seal to every node, before and after `X`: `X` stays canonical, `N` stays expelled, the
      provisional administrator set is `{B, C}`.
@@ -1658,7 +1675,9 @@ honour gateway-visible approvals (test 18 fails; pending the user's decision on 
 - Membership certificate, join request, node administration actions: registered by their design cards (2.2).
 - Finding G1 of 2.7 (HIGH): finality against a stolen administrator key that was decisive at some height needs
   witnesses outside the administrator set. Resolved by design card PS-552 (option B, finality witnessed by member
-  nodes, producer decision 2026-10-25), before PS-042 is built; the spec §4.6 correction is card PS-545.
+  nodes, producer decision 2026-10-25), before PS-042 is built; the spec §4.6 correction is card PS-545. The design is
+  ADR 0024 (Proposed; witness quorum decided, Q-W1; a spike and an independent review before
+  Accepted).
 
 ## 6. References
 
@@ -1702,3 +1721,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-25 | PS-542 (producer decision on G1) | G1 resolved by **option B**: finality witnessed by member-node keys, designed by card PS-552 before PS-042 is built; status line, 2.7 opening, G1 heading and decision, ADR 0022 consequence 6, test 1 f and section 5 updated; the spec §4.6 sentence on conflicting operations is pointed to its correction by card PS-545 |
 | 2026-10-25 | PS-542 (rework after technical-director review TD-PS542R: 1 HIGH, 5 MEDIUM, 3 LOW, 1 INFO; producer rulings) | 2.7: clock-free progress rule (R1 one vote per round, R2 versions, R3 moving a vote while nothing at the height is complete, R4 vote record, closing state counts only its own local votes, pending the user's decision on ADR 0023 Q3(c)); spine approvals sign a round after the message; S4 folds seals into open proposals and never spends a vote; O2 counts latest votes from a persisted, relayed height vote record; O4 and O5 stated as no defence against a compromised key; V4 conflict only between complete admissions, re-admission majority of the eligible administrators; bounds for pending spine messages and incomplete admissions; V7 spine part provisional before finality; admission final when a final entry lists it; finality text qualified for versions and moves; answer to ADR 0023 §2.7 F4; requirements on PS-552; tests 1 c and 2 d on a fresh PeerId, tests 14 to 19 and four new mutation controls; ADR 0022 consequences 7 and 10 |
 | 2026-10-25 | PS-542 (fix-before-QA list of the technical director's approval, r2) | 2.7: items waiting on the user marked pending (R4 closing state, ADR 0023 Q3(c); S4 exemption, Q3(b); test 18, Q3(a) and (c)); O2 added to the not-a-defence sentence; an own-key approval in no device record is a key-exposure warning, never an adopted vote (R4); tests 14, 16 and 17 pinned (account ids, the concrete triple and the dropped sibling, equal rounds); a sibling that becomes greater through the vote record is fetched again; the vote record's verification bound in the DoS row and in PS-552 requirement 9; 2.2 governance row points to 2.7; ADR 0023 misalignment on moves recorded for PS-525 |
+| 2026-10-25 | PS-552 (design, security lead SL-PS552; status Proposed) | **Finality witnessed by member nodes: ADR 0024.** 2.7 opening, G1 decision paragraph, requirements on PS-552 and section 5 point to ADR 0024; an "Amended by ADR 0024" block lists what it changes here (provisional head and O1 to O5 only where no witness voted, final under ADR 0024 §2.5, V7 gate and keys, S5 narrowed through the witnesses, kind `0x03`, the grant operation, at least one witness, pruning, tests 1 f, 14, 16, 17). Findings D1 (a quorum of more than half is unsafe against one thief-hosted witness) and D2 (the literal never-two rule freezes finality after a split); the witness quorum, asked as Q-W1, is decided as `floor(2n / 3) + 1` (producer, 2026-10-25) |

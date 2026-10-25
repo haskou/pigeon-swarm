@@ -10,7 +10,9 @@
 # Inputs (test values, not keys of any profile): R = a0 a1 .. bf; the hedge key
 # HK = 60 61 .. 7f; the root key = 20 21 .. 3f; the database key = 80 81 .. 9f;
 # the seed = the 64 ASCII bytes below; the KDF header of the nonce AAD = alg 1,
-# version 0x13, m = 262144, t = 3, p = 4, salt 00 01 .. 0f.
+# version 0x13, m = 262144, t = 3, p = 4, salt 00 01 .. 0f. The two mailbox-key nonce rows
+# (PS-510) take the scalar (X), the mailbox id and the public half of the AAD from
+# mailbox_key_wrap.txt, which mailbox_key_wrap_oracle.mjs makes without this crate.
 set -euo pipefail
 
 counting() { # <first byte> <count>: hex of first, first + 1, ...
@@ -40,6 +42,16 @@ HEADER=0113000004000300000004000000$(counting 0 16)
 WRAP_AAD=$HEADER$PREAMBLE
 DATABASE_AAD=$(hex_of pigeon.store.sqlcipher.v1)01
 
+VECTORS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+vector() { # <row name>: the hex value of a row of mailbox_key_wrap.txt
+    local value
+    value=$(grep "^$1 = " "$VECTORS_DIR/mailbox_key_wrap.txt" | head -n 1)
+    printf '%s' "${value#"$1 = "}"
+}
+MAILBOX_ID=$(vector mailbox-id)
+MK_AAD=$(hex_of pigeon.store.mailbox-key.v1)01$MAILBOX_ID$(vector mk-public)
+WK_AAD=$(hex_of pigeon.store.mailbox-write-key.v1)01$MAILBOX_ID$(vector wk-public)
+
 rows() {
     echo "root-key = $(hedged 32 "$R" "$(hex_of "$SEED")" "$(hex_of pigeon.random.root-key.v1)00")"
     echo "hedge-key = $(plain 32 "$ROOT_KEY" "$(hex_of pigeon.random.hedge-key.v1)")"
@@ -47,6 +59,8 @@ rows() {
     echo "wrap-nonce = $(hedged 12 "$R" "$HK$ROOT_KEY" "$(hex_of pigeon.random.wrap-nonce.v1)000022$WRAP_AAD")"
     echo "database-key = $(hedged 32 "$R" "$HK" "$(hex_of pigeon.random.database-key.v1)0001")"
     echo "database-key-nonce = $(hedged 12 "$R" "$HK$DATABASE_KEY" "$(hex_of pigeon.random.database-key-nonce.v1)00001a$DATABASE_AAD")"
+    echo "mailbox-key-nonce = $(hedged 12 "$R" "$HK$(vector mk-scalar)" "$(hex_of pigeon.random.mailbox-key-nonce.v1)00005d$MK_AAD")"
+    echo "mailbox-write-key-nonce = $(hedged 12 "$R" "$HK$(vector wk-scalar)" "$(hex_of pigeon.random.mailbox-write-key-nonce.v1)000063$WK_AAD")"
 }
 
 if [ $# -eq 0 ]; then

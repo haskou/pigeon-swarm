@@ -198,8 +198,21 @@ impl CurveScalar {
         out.extend_from_slice(self.0.expose())
     }
 
-    /// Read access to the bytes, for the tests of this crate only.
-    #[cfg(test)]
+    /// An all-zero scalar for the store to fill in place when it opens a
+    /// sealed key (`local_protection::mailbox_key_wrap`). Not a valid key
+    /// until filled: it never leaves that function unfilled.
+    pub(crate) fn zeroed() -> Self {
+        Self(Secret::zeroed())
+    }
+
+    /// Write access to the 32 bytes, so the store can decrypt straight into the
+    /// zeroizing block (no stack copy of the private bytes).
+    pub(crate) fn fill_in_place(&mut self) -> &mut [u8; SCALAR_LEN] {
+        self.0.fill_in_place()
+    }
+
+    /// Read access to the 32 bytes, for the seal of the store
+    /// (`local_protection::mailbox_key_wrap`) and the tests of this crate.
     pub(crate) fn expose(&self) -> &[u8; SCALAR_LEN] {
         self.0.expose()
     }

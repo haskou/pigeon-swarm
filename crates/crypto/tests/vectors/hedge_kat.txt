@@ -6,3 +6,5 @@ wrap-salt = 4156d44149223a06ea6ce8fa98ff66f2
 wrap-nonce = 3052c7d873f1e677f00a5b52
 database-key = 02499b0d012c23365fc75ee961c8ad53e446fb7d2399107e0e041a7b4972baf2
 database-key-nonce = b34212e2665df7d24252c1c0
+mailbox-key-nonce = 1ca462152f983577235420e3
+mailbox-write-key-nonce = 5117e74ba4ead846f370d3f5

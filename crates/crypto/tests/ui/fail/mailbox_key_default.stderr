@@ -4,8 +4,19 @@ error[E0599]: no associated function or constant named `default` found for struc
 6 |         MailboxKey::default()
   |                     ^^^^^^^ associated function or constant not found in `pigeon_crypto::mailbox_key::MailboxKey`
   |
-note: if you're trying to build a new `pigeon_crypto::mailbox_key::MailboxKey`, consider using `pigeon_crypto::mailbox_key::MailboxKey::generate` which returns `Result<pigeon_crypto::mailbox_key::MailboxKey, CryptoError>`
+note: if you're trying to build a new `pigeon_crypto::mailbox_key::MailboxKey` consider using one of the following associated functions:
+      mailbox_key_wrap::<impl pigeon_crypto::mailbox_key::MailboxKey>::open
+      pigeon_crypto::mailbox_key::MailboxKey::generate
  --> src/mailbox_key.rs
   |
-  |     pub fn generate(root_key: Option<&RootKey>, clock: &dyn Clock) -> Result<Self, CryptoError> {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |       pub fn generate(root_key: Option<&RootKey>, clock: &dyn Clock) -> Result<Self, CryptoError> {
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+ ::: src/local_protection/mailbox_key_wrap.rs
+  |
+  | /     pub fn open(
+  | |         root_key: &RootKey,
+  | |         wrapped: &WrappedMailboxKey,
+  | |         public_key: &MailboxPublicKey,
+  | |     ) -> Result<Self, LocalProtectionError> {
+  | |___________________________________________^

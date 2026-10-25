@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Frozen v1 sealed mailbox keys (ADR 0001 [A23], ADR 0021 section 2.2, card PS-510; layout in
+# crates/crypto/src/local_protection/mailbox_key_wrap.rs). Produced by mailbox_key_wrap_oracle.mjs
+# (node:crypto AES-256-GCM, X25519, SHA-256; no code shared with the crate) and then frozen: a later
+# release must still open these records until the floor is raised by a decision-log row.
+# Regenerate/check: node mailbox_key_wrap_oracle.mjs [file]. The WK record is sealed for the mailbox id of MK.
+root-key = 202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f
+mk-scalar = 404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f
+mk-nonce = a0a1a2a3a4a5a6a7a8a9aaab
+mk-public = 0579a631eede1bf9c98f12032cdeadd0e7a079398fc786b88cc846ec89af85a51a
+mailbox-id = 49130bffac80ce8daf380c3ac9d55abbcb20b441c52bc567e618b46cc9ffd036
+mk-record = 01a0a1a2a3a4a5a6a7a8a9aaab3e7de6778092c6ede961e7f16a1038e9c12e935468e1707557cb91a28f3bf1a739e227e1b4e36500462773ac8221c692
+wk-scalar = 606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f
+wk-nonce = b0b1b2b3b4b5b6b7b8b9babb
+wk-public = 05675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f
+wk-record = 01b0b1b2b3b4b5b6b7b8b9babb569b4824f646ae695a6477916f50f359e642d0e8fe3de246983dd523a95a73a0148154c388dcfc96466772517930cfcb

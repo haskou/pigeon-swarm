@@ -31,9 +31,11 @@ const MAILBOX_WRITE_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-write-key
 ///
 /// A secret type: zeroized on drop, no `Debug`, `Display`, `Clone`,
 /// `PartialEq`, `Serialize` or bytes getter (compile-fail tests in
-/// `tests/ui/fail/mailbox_write_key_*.rs`). The private bytes leave it only
-/// through the grant export of [`crate::write_grant`], into a payload that a
-/// libsignal session encrypts.
+/// `tests/ui/fail/mailbox_write_key_*.rs`). The private bytes leave it in two
+/// ways only: through the grant export of [`crate::write_grant`], into a
+/// payload that a libsignal session encrypts, and sealed under the root key for
+/// the `SQLCipher` store
+/// ([`crate::local_protection::mailbox_key_wrap::WrappedMailboxWriteKey`]).
 pub struct MailboxWriteKey(CurveScalar);
 
 impl ZeroizeOnDrop for MailboxWriteKey {}
@@ -95,10 +97,14 @@ impl MailboxWriteKey {
         self.0.append_to(out)
     }
 
-    /// The scalar, for the tests of this crate.
-    #[cfg(test)]
+    /// The scalar, for the seal of the store and the tests of this crate.
     pub(crate) fn scalar(&self) -> &CurveScalar {
         &self.0
+    }
+
+    /// Rebuilds a key from the scalar the store just opened and checked.
+    pub(crate) fn from_scalar(scalar: CurveScalar) -> Self {
+        Self(scalar)
     }
 }
 

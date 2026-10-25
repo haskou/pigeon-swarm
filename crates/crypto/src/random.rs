@@ -60,6 +60,11 @@ pub(crate) const WRAP_NONCE_DOMAIN: &[u8] = b"pigeon.random.wrap-nonce.v1";
 pub(crate) const DATABASE_KEY_DOMAIN: &[u8] = b"pigeon.random.database-key.v1";
 /// ADR 0013 row 8: the AES-GCM nonce of the wrapped database key.
 pub(crate) const DATABASE_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.database-key-nonce.v1";
+/// ADR 0013 row 28: the AES-GCM nonce of a sealed mailbox key `MK`.
+pub(crate) const MAILBOX_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.mailbox-key-nonce.v1";
+/// ADR 0013 row 28: the AES-GCM nonce of a sealed mailbox write key `WK`.
+pub(crate) const MAILBOX_WRITE_KEY_NONCE_DOMAIN: &[u8] =
+    b"pigeon.random.mailbox-write-key-nonce.v1";
 
 /// Length of `R` (ADR 0013 section 3.2).
 const R_LEN: usize = 32;
@@ -518,6 +523,8 @@ pub(crate) mod tests {
             WRAP_NONCE_DOMAIN,
             DATABASE_KEY_DOMAIN,
             DATABASE_KEY_NONCE_DOMAIN,
+            MAILBOX_KEY_NONCE_DOMAIN,
+            MAILBOX_WRITE_KEY_NONCE_DOMAIN,
         ] {
             let segments: Vec<&[u8]> = domain.split(|byte| *byte == b'.').collect();
             assert_eq!(segments.first().copied(), Some(b"pigeon".as_slice()));

@@ -51,6 +51,8 @@ const fn local_protection::UpgradeGate::new()->Self
 const fn local_protection::WrappedRootKey::factor_kind_id(&self)->u8
 const fn local_protection::database_key::WrappedDatabaseKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::device_key_wrap::WrappedDeviceAuthKey::to_bytes(&self)->[u8;Self::LEN]
+const fn local_protection::mailbox_key_wrap::WrappedMailboxKey::to_bytes(&self)->[u8;Self::LEN]
+const fn local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::to_bytes(&self)->[u8;Self::LEN]
 const fn prekey_batch::SignedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::SignedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::SignedPrekeyBatch::sequence(&self)->u64
@@ -79,6 +81,8 @@ const kdf::UnlockBudget::MIN:Duration
 const local_protection::WrappedRootKey::MAX_LEN:usize
 const local_protection::database_key::WrappedDatabaseKey::LEN:usize
 const local_protection::device_key_wrap::WrappedDeviceAuthKey::LEN:usize
+const local_protection::mailbox_key_wrap::WrappedMailboxKey::LEN:usize
+const local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::LEN:usize
 const mailbox_key::MAILBOX_SIGNATURE_LEN:usize
 const mailbox_registration::REGISTRATION_CONTENT_LEN:usize
 const mailbox_registration::REGISTRATION_SIGNED_LEN:usize
@@ -133,6 +137,8 @@ derive Clone for local_protection::PasswordRule
 derive Clone for local_protection::WrappedRootKey
 derive Clone for local_protection::database_key::WrappedDatabaseKey
 derive Clone for local_protection::device_key_wrap::WrappedDeviceAuthKey
+derive Clone for local_protection::mailbox_key_wrap::WrappedMailboxKey
+derive Clone for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 derive Clone for mailbox_key::MailboxPublicKey
 derive Clone for mailbox_key::MailboxSignature
 derive Clone for mailbox_proof::MailboxProofError
@@ -287,6 +293,8 @@ derive Eq for local_protection::PasswordRule
 derive Eq for local_protection::WrappedRootKey
 derive Eq for local_protection::database_key::WrappedDatabaseKey
 derive Eq for local_protection::device_key_wrap::WrappedDeviceAuthKey
+derive Eq for local_protection::mailbox_key_wrap::WrappedMailboxKey
+derive Eq for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 derive Eq for mailbox_key::MailboxPublicKey
 derive Eq for mailbox_key::MailboxSignature
 derive Eq for mailbox_proof::MailboxProofError
@@ -369,6 +377,8 @@ derive PartialEq for local_protection::PasswordRule
 derive PartialEq for local_protection::WrappedRootKey
 derive PartialEq for local_protection::database_key::WrappedDatabaseKey
 derive PartialEq for local_protection::device_key_wrap::WrappedDeviceAuthKey
+derive PartialEq for local_protection::mailbox_key_wrap::WrappedMailboxKey
+derive PartialEq for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 derive PartialEq for mailbox_key::MailboxPublicKey
 derive PartialEq for mailbox_key::MailboxSignature
 derive PartialEq for mailbox_proof::MailboxProofError
@@ -508,6 +518,12 @@ fn local_protection::database_key::open_database_key(root_key:&RootKey,wrapped:&
 fn local_protection::device_key_wrap::DeviceAuthKey::open(root_key:&RootKey,wrapped:&WrappedDeviceAuthKey,registration_id:RegistrationId)->Result<Self,LocalProtectionError>
 fn local_protection::device_key_wrap::DeviceAuthKey::wrap(&self,root_key:&RootKey,registration_id:RegistrationId)->Result<WrappedDeviceAuthKey,LocalProtectionError>
 fn local_protection::device_key_wrap::WrappedDeviceAuthKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
+fn local_protection::mailbox_key_wrap::MailboxKey::open(root_key:&RootKey,wrapped:&WrappedMailboxKey,public_key:&MailboxPublicKey)->Result<Self,LocalProtectionError>
+fn local_protection::mailbox_key_wrap::MailboxKey::wrap(&self,root_key:&RootKey)->Result<WrappedMailboxKey,LocalProtectionError>
+fn local_protection::mailbox_key_wrap::MailboxWriteKey::open(root_key:&RootKey,wrapped:&WrappedMailboxWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
+fn local_protection::mailbox_key_wrap::MailboxWriteKey::wrap(&self,root_key:&RootKey,mailbox_id:&MailboxId)->Result<WrappedMailboxWriteKey,LocalProtectionError>
+fn local_protection::mailbox_key_wrap::WrappedMailboxKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
+fn local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::prekey_wrap::PrivatePrekeys::open(root_key:&RootKey,sealed:&[u8],registration_id:RegistrationId,device_id:DeviceId)->Result<Self,LocalProtectionError>
 fn local_protection::prekey_wrap::PrivatePrekeys::seal(&self,root_key:&RootKey)->Result<Vec<u8>,LocalProtectionError>
 fn local_protection::reduce_memory_use(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
@@ -655,6 +671,7 @@ mod local_protection
 mod local_protection::database_key
 mod local_protection::device_key_wrap
 mod local_protection::hedge_key
+mod local_protection::mailbox_key_wrap
 mod local_protection::prekey_wrap
 mod mailbox_key
 mod mailbox_proof
@@ -708,6 +725,8 @@ struct local_protection::database_key::DatabaseKey
 struct local_protection::database_key::WrappedDatabaseKey
 struct local_protection::device_key_wrap::WrappedDeviceAuthKey
 struct local_protection::hedge_key::HedgeKey
+struct local_protection::mailbox_key_wrap::WrappedMailboxKey
+struct local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 struct mailbox_key::MailboxKey
 struct mailbox_key::MailboxPublicKey
 struct mailbox_key::MailboxSignature

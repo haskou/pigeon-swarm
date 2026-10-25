@@ -4,8 +4,20 @@ error[E0599]: no associated function or constant named `default` found for struc
 6 |         MailboxWriteKey::default()
   |                          ^^^^^^^ associated function or constant not found in `MailboxWriteKey`
   |
-note: if you're trying to build a new `MailboxWriteKey`, consider using `MailboxWriteKey::generate` which returns `Result<MailboxWriteKey, CryptoError>`
+note: if you're trying to build a new `MailboxWriteKey` consider using one of the following associated functions:
+      mailbox_key_wrap::<impl MailboxWriteKey>::open
+      MailboxWriteKey::generate
  --> src/mailbox_write_key.rs
   |
-  |     pub fn generate(root_key: Option<&RootKey>, clock: &dyn Clock) -> Result<Self, CryptoError> {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |       pub fn generate(root_key: Option<&RootKey>, clock: &dyn Clock) -> Result<Self, CryptoError> {
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+ ::: src/local_protection/mailbox_key_wrap.rs
+  |
+  | /     pub fn open(
+  | |         root_key: &RootKey,
+  | |         wrapped: &WrappedMailboxWriteKey,
+  | |         mailbox_id: &MailboxId,
+  | |         public_key: &MailboxWritePublicKey,
+  | |     ) -> Result<Self, LocalProtectionError> {
+  | |___________________________________________^

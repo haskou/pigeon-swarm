@@ -119,7 +119,12 @@ the account. The design therefore splits delivery in two:
 The new secret types (`MailboxKey`, `MailboxWriteKey` in `pigeon-crypto`) follow spec §3.4: no `Serialize`, `Debug`
 or `Display`, zeroized on drop, `trybuild` tests. `MailboxWriteKey` leaves the device only through an explicit function
 that puts it into a payload that the libsignal session then encrypts (spec §1, "Secret exits"); `MailboxKey` has no
-exit at all.
+exit in clear. **Amendment (PS-510, ADR 0001 [A23]):** both keys also leave their type sealed under the root key, for
+the SQLCipher store and for nothing else: `wrap` and `open` in `crates/crypto/src/local_protection/mailbox_key_wrap.rs`.
+The record is `version ‖ nonce (12) ‖ AES-256-GCM of the 32-byte scalar ‖ tag (16)` (61 bytes) under the root key, with
+AAD `label ‖ version ‖ mailbox id (32) ‖ public half (33)`; the label is `pigeon.store.mailbox-key.v1` for `MK` and
+`pigeon.store.mailbox-write-key.v1` for `WK`. A sealed record opens only with the same root key, the same kind, and the
+mailbox id and public half it was sealed for; `open` then checks that the scalar has that public half. The nonce is hedged (ADR 0013 row 28).
 
 ### 2.3 Registration (replaces the node-bound proof of possession)
 

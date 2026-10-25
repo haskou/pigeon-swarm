@@ -5,8 +5,9 @@
 //! A mailbox key is a Curve25519 key pair made for one mailbox on one device.
 //! It is never the device authentication key, the identity key or any key in
 //! a record, and never derived from them or from the seed. Its private half
-//! stays inside this type: [`MailboxKey`] has no way out at all (the table of
-//! ADR 0021 section 2.2). The mailbox id is the `SHA-256` of a fixed prefix
+//! stays inside this type: [`MailboxKey`] leaves it only sealed under the root
+//! key for the `SQLCipher` store ([`crate::local_protection::mailbox_key_wrap`],
+//! ADR 0021 section 2.2, ADR 0001 `[A23]`). The mailbox id is the `SHA-256` of a fixed prefix
 //! and the validated public half, so only the holder of `MK` can register that
 //! id (section 2.1, "Self-certifying id").
 //!
@@ -41,8 +42,9 @@ const MAILBOX_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-key.v1";
 /// Made once per mailbox and kept in the device's database for as long as the
 /// mailbox exists. A secret type: zeroized on drop, no `Debug`, `Display`,
 /// `Clone`, `PartialEq`, `Serialize` or bytes getter, and no function that
-/// returns or exports the private bytes (compile-fail tests in
-/// `tests/ui/fail/mailbox_key_*.rs`).
+/// returns the private bytes in clear. They leave the type only encrypted, as
+/// a [`crate::local_protection::mailbox_key_wrap::WrappedMailboxKey`]
+/// (compile-fail tests in `tests/ui/fail/mailbox_key_*.rs`).
 pub struct MailboxKey(CurveScalar);
 
 impl ZeroizeOnDrop for MailboxKey {}
@@ -81,10 +83,14 @@ impl MailboxKey {
         self.0.sign(message).map(MailboxSignature::from_array)
     }
 
-    /// The scalar, for the tests of this crate.
-    #[cfg(test)]
+    /// The scalar, for the seal of the store and the tests of this crate.
     pub(crate) fn scalar(&self) -> &CurveScalar {
         &self.0
+    }
+
+    /// Rebuilds a key from the scalar the store just opened and checked.
+    pub(crate) fn from_scalar(scalar: CurveScalar) -> Self {
+        Self(scalar)
     }
 }
 

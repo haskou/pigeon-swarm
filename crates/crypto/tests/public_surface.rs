@@ -56,6 +56,9 @@ use pigeon_crypto::local_protection::database_key::{
 };
 use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
 use pigeon_crypto::local_protection::hedge_key::HedgeKey;
+use pigeon_crypto::local_protection::mailbox_key_wrap::{
+    WrappedMailboxKey, WrappedMailboxWriteKey,
+};
 use pigeon_crypto::local_protection::{
     MonotonicClock, RootKey, UnlockEnvironment, Unlocked, UpgradeGate, WrappedRootKey,
     change_password, create_password_only, create_password_only_with_seed, reduce_memory_use,
@@ -264,6 +267,40 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
     };
     let _: for<'a> fn(&'a Vec<Session>, &RemoteDevice) -> Result<Option<&'a Session>, CryptoError> =
         <Vec<Session> as HeldSessions>::held_session;
+}
+
+/// PS-510 (ADR 0021 section 2.2): the sealed exits of the mailbox key and the
+/// write key.
+#[test]
+fn every_mailbox_key_wrap_function_has_the_documented_signature() {
+    // local_protection/mailbox_key_wrap.rs (ADR 0021 section 2.2, PS-510): the
+    // only exit of the mailbox key (and the second of the write key), and it is
+    // encrypted; `open` takes the mailbox id and public half the tag is bound to.
+    let _: fn(&MailboxKey, &RootKey) -> Result<WrappedMailboxKey, LocalProtectionError> =
+        MailboxKey::wrap;
+    let _: fn(
+        &RootKey,
+        &WrappedMailboxKey,
+        &MailboxPublicKey,
+    ) -> Result<MailboxKey, LocalProtectionError> = MailboxKey::open;
+    let _: fn(
+        &MailboxWriteKey,
+        &RootKey,
+        &MailboxId,
+    ) -> Result<WrappedMailboxWriteKey, LocalProtectionError> = MailboxWriteKey::wrap;
+    let _: fn(
+        &RootKey,
+        &WrappedMailboxWriteKey,
+        &MailboxId,
+        &MailboxWritePublicKey,
+    ) -> Result<MailboxWriteKey, LocalProtectionError> = MailboxWriteKey::open;
+    let _: fn(&[u8]) -> Result<WrappedMailboxKey, LocalProtectionError> =
+        WrappedMailboxKey::from_bytes;
+    let _: fn(&WrappedMailboxKey) -> [u8; WrappedMailboxKey::LEN] = WrappedMailboxKey::to_bytes;
+    let _: fn(&[u8]) -> Result<WrappedMailboxWriteKey, LocalProtectionError> =
+        WrappedMailboxWriteKey::from_bytes;
+    let _: fn(&WrappedMailboxWriteKey) -> [u8; WrappedMailboxWriteKey::LEN] =
+        WrappedMailboxWriteKey::to_bytes;
 }
 
 #[test]

@@ -176,6 +176,12 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.store.device-auth-key.v1", Kind::AeadAssociatedData),
     // [A18] The AAD label of the sealed private prekeys (PS-420).
     (b"pigeon.store.private-prekeys.v1", Kind::AeadAssociatedData),
+    // [A23] The AAD labels of the sealed mailbox key and write key (PS-510).
+    (b"pigeon.store.mailbox-key.v1", Kind::AeadAssociatedData),
+    (
+        b"pigeon.store.mailbox-write-key.v1",
+        Kind::AeadAssociatedData,
+    ),
     // [A10] The hedged-randomness infos of ADR 0013 section 3.3 (card PS-234).
     (b"pigeon.random.root-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.hedge-key.v1", Kind::HkdfInfo),
@@ -191,6 +197,10 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // and write key.
     (b"pigeon.random.mailbox-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.mailbox-write-key.v1", Kind::HkdfInfo),
+    // [A23] The hedged AES-GCM nonces of the sealed mailbox key and write key
+    // (ADR 0013 row 28; PS-510).
+    (b"pigeon.random.mailbox-key-nonce.v1", Kind::HkdfInfo),
+    (b"pigeon.random.mailbox-write-key-nonce.v1", Kind::HkdfInfo),
     (b"pigeon.random.node-hedge-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.os-keychain-value.v1", Kind::HkdfInfo),
     (b"pigeon.random.challenge-nonce.v1", Kind::HkdfInfo),

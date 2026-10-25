@@ -39,6 +39,7 @@ pub mod device_key_wrap;
 mod engine;
 mod format;
 pub mod hedge_key;
+pub mod mailbox_key_wrap;
 mod mode;
 #[cfg(test)]
 mod no_password_gate_tests;

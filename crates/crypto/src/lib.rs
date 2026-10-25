@@ -31,6 +31,8 @@
 //!   `ReadIntro` (ADR 0021 sections 2.4, 2.5 and 2.7, PS-494). [`write_grant`]
 //!   carries the private write key to a grantee, and only inside a
 //!   [`secret_payload::SecretPayload`] that a session encrypts.
+//! - [`intro_queue_key`] is the one place that hashes the key of a device's intro
+//!   queue (ADR 0021 section 2.7, PS-555); the node never hashes (ADR 0004).
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
 //! rule 1). The test `tests/public_inventory.rs` fails on any new public item
@@ -88,6 +90,7 @@ pub mod history;
 pub mod identity;
 pub mod identity_pq;
 pub mod identity_records;
+pub mod intro_queue_key;
 pub mod intro_read_proof;
 pub mod kdf;
 pub mod local_protection;

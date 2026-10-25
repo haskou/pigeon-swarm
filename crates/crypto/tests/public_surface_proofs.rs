@@ -9,10 +9,11 @@
     reason = "each binding spells a full signature on purpose; aliases would hide it"
 )]
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, SIGNATURE_LEN};
 use pigeon_crypto::error::CryptoError;
+use pigeon_crypto::intro_queue_key::intro_queue_key;
 use pigeon_crypto::intro_read_proof::IntroReadProof;
 use pigeon_crypto::mailbox_key::{
     MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature,
@@ -33,6 +34,7 @@ use pigeon_crypto::write_grant::{
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_v1::IntroQueueKey;
 
 #[test]
 fn the_write_proof_functions_have_the_documented_signatures() {
@@ -141,4 +143,9 @@ fn the_write_grant_functions_have_the_documented_signatures() {
     let _: fn(WriteGrant) -> MailboxWriteKey = WriteGrant::into_write_key;
     assert_eq!(MAX_WRITE_GRANT_LEN, 329);
     assert_eq!(WRITE_GRANT_VERSION, 1);
+}
+
+#[test]
+fn the_intro_queue_key_function_has_the_documented_signature() {
+    let _: fn(&[u8; ACCOUNT_ID_LEN], u8) -> IntroQueueKey = intro_queue_key;
 }

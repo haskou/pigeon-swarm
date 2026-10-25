@@ -488,6 +488,7 @@ fn identity_records::profile::RecordSigner<'_>::profile(&self,version:u64,conten
 fn identity_records::profile::VerifiedProfile::verify(bytes:&[u8],keys:&AccountKeys,known_version:Option<u64>)->Result<Self,RecordError>
 fn identity_records::profile::image_reference(format:ImageFormat,width:u16,height:u16,original:&[u8])->Result<ImageReference,RecordError>
 fn identity_records::profile::original_matches(reference:&ImageReference,original:&[u8])->bool
+fn intro_queue_key::intro_queue_key(account_id:&[u8;ACCOUNT_ID_LEN],device_id:u8)->IntroQueueKey
 fn intro_read_proof::IntroReadProof::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 fn intro_read_proof::IntroReadProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn intro_read_proof::IntroReadProof::sign(device_key:&DeviceAuthKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<Self,MailboxProofError>
@@ -646,6 +647,7 @@ mod identity_records::device_join
 mod identity_records::device_list
 mod identity_records::identity_doc
 mod identity_records::profile
+mod intro_queue_key
 mod intro_read_proof
 mod kdf
 mod local_protection

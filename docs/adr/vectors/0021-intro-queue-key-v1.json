@@ -1,0 +1,741 @@
+{
+  "adr": "0021",
+  "card": "PS-555",
+  "cases": [
+    {
+      "account_id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "account_label": null,
+      "device_id": 0,
+      "hash_input": "706967656f6e2e696e74726f2d71756575652d6b65792e7631000000000000000000000000000000000000000000000000000000000000000000",
+      "id": "zero-account-device-0",
+      "intro_queue_key": "39b75c4c63780c1ba180dcdb43725bc94087ec2a355d16ac294e15d848a36779",
+      "note": "all-zero account id, lowest device byte"
+    },
+    {
+      "account_id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "account_label": null,
+      "device_id": 1,
+      "hash_input": "706967656f6e2e696e74726f2d71756575652d6b65792e7631000000000000000000000000000000000000000000000000000000000000000001",
+      "id": "zero-account-device-1",
+      "intro_queue_key": "5a8606ea6f820544274f7b7082470b05e897b91c0eea2f060ea6d6e4f302be87",
+      "note": "all-zero account id, first real device id"
+    },
+    {
+      "account_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "account_label": null,
+      "device_id": 127,
+      "hash_input": "706967656f6e2e696e74726f2d71756575652d6b65792e7631ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "id": "ff-account-device-127",
+      "intro_queue_key": "6eaebab31e8bd17252e7360501a868179f93533f7ac88c18987b5c664d6ca5b0",
+      "note": "all-0xff account id, highest DeviceId"
+    },
+    {
+      "account_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "account_label": null,
+      "device_id": 255,
+      "hash_input": "706967656f6e2e696e74726f2d71756575652d6b65792e7631ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "id": "ff-account-device-255",
+      "intro_queue_key": "f78551850ac6f8ffb2dcfef58f3be40af948e65734e845a0f07f43a57b2d1a53",
+      "note": "all-0xff account id, highest device byte"
+    },
+    {
+      "account_id": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "account_label": null,
+      "device_id": 1,
+      "hash_input": "706967656f6e2e696e74726f2d71756575652d6b65792e7631000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f01",
+      "id": "counting-account-device-1",
+      "intro_queue_key": "fae4daae5da3a066d9d31762173762728623e029daad347911cf91de414e34d3",
+      "note": "account id 00 01 .. 1f"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "account_label": "account-a",
+      "device_id": 1,
+      "hash_input": "706967656f6e2e696e74726f2d71756575652d6b65792e76316f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c19601",
+      "id": "account-a-device-1",
+      "intro_queue_key": "74e0d8993178d36c6de04440c053bc0b07c44fb73ee92996e81d362f5c7b004a",
+      "note": "labelled account, device 1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "account_label": "account-a",
+      "device_id": 2,
+      "hash_input": "706967656f6e2e696e74726f2d71756575652d6b65792e76316f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c19602",
+      "id": "account-a-device-2",
+      "intro_queue_key": "aa54de2475cd7bd69a03766913ff1bee0f74ad00e7b1b874ce723269969af53d",
+      "note": "same account, device 2"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "account_label": "account-a",
+      "device_id": 127,
+      "hash_input": "706967656f6e2e696e74726f2d71756575652d6b65792e76316f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c1967f",
+      "id": "account-a-device-127",
+      "intro_queue_key": "83fae504bd3500beba9219f99a0e6152eb3c86f5daa9ab914c72d30dc287e257",
+      "note": "same account, device 127"
+    },
+    {
+      "account_id": "fac4b1c92a68f65d54c2313f0f37be432c0016aa12a57a94acef707db5b4a20e",
+      "account_label": "account-b",
+      "device_id": 1,
+      "hash_input": "706967656f6e2e696e74726f2d71756575652d6b65792e7631fac4b1c92a68f65d54c2313f0f37be432c0016aa12a57a94acef707db5b4a20e01",
+      "id": "account-b-device-1",
+      "intro_queue_key": "02b339746dbb49cce7771133e5469e3f9e837258fee922b08fbbcf726d76acd3",
+      "note": "another account, device 1"
+    },
+    {
+      "account_id": "76586e9a956d3a0f7b41b086dba6d6d65e127ec13f1f6026261308fc27cd6439",
+      "account_label": "temporary-linking",
+      "device_id": 1,
+      "hash_input": "706967656f6e2e696e74726f2d71756575652d6b65792e763176586e9a956d3a0f7b41b086dba6d6d65e127ec13f1f6026261308fc27cd643901",
+      "id": "temporary-linking-device-1",
+      "intro_queue_key": "2914e0d8fec391f9abff5e368399848fe05b2098a737513edf72539c212c8e75",
+      "note": "temporary identity of linking, same rule (section 2.7)"
+    }
+  ],
+  "lengths": {
+    "account_id": 32,
+    "device_id": 1,
+    "hash_input": 58,
+    "key": 32,
+    "prefix": 25
+  },
+  "section": "2.7",
+  "strings": {
+    "account_label_prefix": "pigeon.vector.0021.intro-queue.",
+    "intro_queue_key_prefix": "pigeon.intro-queue-key.v1",
+    "other_domain": "pigeon.intro-queue-key.v2"
+  },
+  "tampers": [
+    {
+      "account_id": "0100000000000000000000000000000000000000000000000000000000000000",
+      "base": "zero-account-device-0",
+      "device_id": 0,
+      "id": "zero-account-device-0.flip-bit-0",
+      "intro_queue_key": "9d3af153f249b198af5053e915dc20c2e83283c802698b0e2d9b1d442bac5291",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "8000000000000000000000000000000000000000000000000000000000000000",
+      "base": "zero-account-device-0",
+      "device_id": 0,
+      "id": "zero-account-device-0.flip-bit-7",
+      "intro_queue_key": "4850e7fc369eb2ce3502325213eded8359f98c2f55224e2a39927760bda9cef3",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "0001000000000000000000000000000000000000000000000000000000000000",
+      "base": "zero-account-device-0",
+      "device_id": 0,
+      "id": "zero-account-device-0.flip-bit-8",
+      "intro_queue_key": "f0a5c5fee56d1c08175db9041d81f41512e8d7e745dee0406f639eee92e935a7",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "0000000000000000000000000000000004000000000000000000000000000000",
+      "base": "zero-account-device-0",
+      "device_id": 0,
+      "id": "zero-account-device-0.flip-bit-130",
+      "intro_queue_key": "06c6b04dfbd6414a26bc4500e7bc434d3ce170f7c679a8b3a45876311c1b29c4",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "0000000000000000000000000000000000000000000000000000000000000080",
+      "base": "zero-account-device-0",
+      "device_id": 0,
+      "id": "zero-account-device-0.flip-bit-255",
+      "intro_queue_key": "6df1ed82db33c4474e6a964959b51c427ba1cbf960f4e40f84769163d8804d0e",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "base": "zero-account-device-0",
+      "device_id": 1,
+      "id": "zero-account-device-0.device-plus-one",
+      "intro_queue_key": "5a8606ea6f820544274f7b7082470b05e897b91c0eea2f060ea6d6e4f302be87",
+      "kind": "device_id_change",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "base": "zero-account-device-0",
+      "device_id": 0,
+      "id": "zero-account-device-0.domain-v2",
+      "intro_queue_key": "4c155ccaa3f31add5513e2b2cf9ed5912f47c3edb2c47d34e4dfe00ffd5512e4",
+      "kind": "domain_change",
+      "prefix": "pigeon.intro-queue-key.v2"
+    },
+    {
+      "account_id": "0100000000000000000000000000000000000000000000000000000000000000",
+      "base": "zero-account-device-1",
+      "device_id": 1,
+      "id": "zero-account-device-1.flip-bit-0",
+      "intro_queue_key": "10b1f35c8b1df309f1de000f56fda33a3c941c07364603cd711fcb108d0067be",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "8000000000000000000000000000000000000000000000000000000000000000",
+      "base": "zero-account-device-1",
+      "device_id": 1,
+      "id": "zero-account-device-1.flip-bit-7",
+      "intro_queue_key": "cd353a7995ad187e50d4f961f29d1031dfef9b84b7458e3536c98b4f17539c87",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "0001000000000000000000000000000000000000000000000000000000000000",
+      "base": "zero-account-device-1",
+      "device_id": 1,
+      "id": "zero-account-device-1.flip-bit-8",
+      "intro_queue_key": "0efe5f81a3c0313dbaf62a18539b227d668290c8af93d779be1100dd1471c72a",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "0000000000000000000000000000000004000000000000000000000000000000",
+      "base": "zero-account-device-1",
+      "device_id": 1,
+      "id": "zero-account-device-1.flip-bit-130",
+      "intro_queue_key": "b3bd36d5a365ba5de815cd23261cf94a1c99bd5b32ee6377b781471ef49a4d91",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "0000000000000000000000000000000000000000000000000000000000000080",
+      "base": "zero-account-device-1",
+      "device_id": 1,
+      "id": "zero-account-device-1.flip-bit-255",
+      "intro_queue_key": "6baea23111e2f63c18a250dbfc0b8bdca5e0f3b5f1e3183c330f83e3967ddd8e",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "base": "zero-account-device-1",
+      "device_id": 2,
+      "id": "zero-account-device-1.device-plus-one",
+      "intro_queue_key": "a7c40781f3133a7adae2742f0d54dc5db6a5fa87f7792c96901598b9a2f561dd",
+      "kind": "device_id_change",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "base": "zero-account-device-1",
+      "device_id": 1,
+      "id": "zero-account-device-1.domain-v2",
+      "intro_queue_key": "8037dc81793d9faf416bc75ddf15797d43c326a5372d1d6c0407d662a0d3b184",
+      "kind": "domain_change",
+      "prefix": "pigeon.intro-queue-key.v2"
+    },
+    {
+      "account_id": "feffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-127",
+      "device_id": 127,
+      "id": "ff-account-device-127.flip-bit-0",
+      "intro_queue_key": "676f65cac4ff75b5a684fd4c2801a6ac06f2f2f8c345d9a4e8943e154f19e0e1",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-127",
+      "device_id": 127,
+      "id": "ff-account-device-127.flip-bit-7",
+      "intro_queue_key": "5093931548c703f78115ae25e8fa74dbc0342c40da53fce081f965510e38bbf9",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "fffeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-127",
+      "device_id": 127,
+      "id": "ff-account-device-127.flip-bit-8",
+      "intro_queue_key": "b74ae001bf90900f9abd610fc477d761fc6d62fa84d00d11c3e823affaf727b4",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "fffffffffffffffffffffffffffffffffbffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-127",
+      "device_id": 127,
+      "id": "ff-account-device-127.flip-bit-130",
+      "intro_queue_key": "f02ea694120f0cdcc40de6b568bae61520e11799ca7527d4cc6d9e99e026c8b6",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "base": "ff-account-device-127",
+      "device_id": 127,
+      "id": "ff-account-device-127.flip-bit-255",
+      "intro_queue_key": "b8b394f47230a1826ca1c04b5b51ff46a8f6ab31002869cd11c5fd43aa197772",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-127",
+      "device_id": 128,
+      "id": "ff-account-device-127.device-plus-one",
+      "intro_queue_key": "d73d1a062573a22f1c07ad1f7fad5463d0cc64d7c0a82d6ff220ca697f5feae4",
+      "kind": "device_id_change",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-127",
+      "device_id": 127,
+      "id": "ff-account-device-127.domain-v2",
+      "intro_queue_key": "160e2f94baded2f6d110d18f4854251d7b39fcefb604dfe985d396cda8e5c204",
+      "kind": "domain_change",
+      "prefix": "pigeon.intro-queue-key.v2"
+    },
+    {
+      "account_id": "feffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-255",
+      "device_id": 255,
+      "id": "ff-account-device-255.flip-bit-0",
+      "intro_queue_key": "7638fe8048aa74c91c3655e809f0524685932fb49fd3647d8c414938e418ae65",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-255",
+      "device_id": 255,
+      "id": "ff-account-device-255.flip-bit-7",
+      "intro_queue_key": "67a96ee644fea594e434e83540a298a042d2b0704e14f876e54c3acabff8c544",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "fffeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-255",
+      "device_id": 255,
+      "id": "ff-account-device-255.flip-bit-8",
+      "intro_queue_key": "63f1fca9dc94a9571209bc53eed35fb2c119d4687e3089f6aca3cbd3b70811d9",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "fffffffffffffffffffffffffffffffffbffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-255",
+      "device_id": 255,
+      "id": "ff-account-device-255.flip-bit-130",
+      "intro_queue_key": "79bda4dcddad7c2358d217927cf6ec57a254c49df97bc501498e96e76a791cac",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "base": "ff-account-device-255",
+      "device_id": 255,
+      "id": "ff-account-device-255.flip-bit-255",
+      "intro_queue_key": "d6b3bd3591efe9533c5fe83b72fbb78c3a3c48b03b38d7e5c5d94029b56d6e97",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-255",
+      "device_id": 0,
+      "id": "ff-account-device-255.device-plus-one",
+      "intro_queue_key": "e09f655b0d0082a68e7cc3386b4186d741b56dd7376d4c87d7104521e76568ec",
+      "kind": "device_id_change",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "base": "ff-account-device-255",
+      "device_id": 255,
+      "id": "ff-account-device-255.domain-v2",
+      "intro_queue_key": "cd7b299d4f0a0826cf4dc0a433429a4e2f2b8cdb326a3992d3752a8c4311e470",
+      "kind": "domain_change",
+      "prefix": "pigeon.intro-queue-key.v2"
+    },
+    {
+      "account_id": "010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "base": "counting-account-device-1",
+      "device_id": 1,
+      "id": "counting-account-device-1.flip-bit-0",
+      "intro_queue_key": "ebee7602bd87af4cf60c585eff0073234cf22a72ed229d21be6e7e4fa5667705",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "800102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "base": "counting-account-device-1",
+      "device_id": 1,
+      "id": "counting-account-device-1.flip-bit-7",
+      "intro_queue_key": "7ee562876214ba85357b4bee56e9379a1e6668a6ab86da04f25a89156ca304bb",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "000002030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "base": "counting-account-device-1",
+      "device_id": 1,
+      "id": "counting-account-device-1.flip-bit-8",
+      "intro_queue_key": "3423fdc2a40041b9c334c1b29168adbea5bcf3a7f5db23e7d1498ef1374b1bdb",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "000102030405060708090a0b0c0d0e0f141112131415161718191a1b1c1d1e1f",
+      "base": "counting-account-device-1",
+      "device_id": 1,
+      "id": "counting-account-device-1.flip-bit-130",
+      "intro_queue_key": "83fb358a069990fe0ea00197ba7b1f6ebc3e35c2dc2d734d28f5e249997d38de",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e9f",
+      "base": "counting-account-device-1",
+      "device_id": 1,
+      "id": "counting-account-device-1.flip-bit-255",
+      "intro_queue_key": "6b4d565f9a8d76e4c737789ecb973da2744bf699bbdd9918d34c22888f87c2cd",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "base": "counting-account-device-1",
+      "device_id": 2,
+      "id": "counting-account-device-1.device-plus-one",
+      "intro_queue_key": "6c7ef2bb64e889e55f72eb81d06a9bb408e0424be1f369131c8a0346c43cc87d",
+      "kind": "device_id_change",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "base": "counting-account-device-1",
+      "device_id": 1,
+      "id": "counting-account-device-1.domain-v2",
+      "intro_queue_key": "b988ec05e772a805e0f58ab86d85e55b6453078fca2ceed74f1b93675c771760",
+      "kind": "domain_change",
+      "prefix": "pigeon.intro-queue-key.v2"
+    },
+    {
+      "account_id": "6e47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-1",
+      "device_id": 1,
+      "id": "account-a-device-1.flip-bit-0",
+      "intro_queue_key": "8cf01a3b4fd41853d48b32cbdaa23aaa3042922774bdf5d80c6cb8b3b096ae6a",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "ef47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-1",
+      "device_id": 1,
+      "id": "account-a-device-1.flip-bit-7",
+      "intro_queue_key": "8d520548e1a1841fa14b06bdec1fd74b61c40cb3a542a55f805b60e9c0a1c6d0",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f46df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-1",
+      "device_id": 1,
+      "id": "account-a-device-1.flip-bit-8",
+      "intro_queue_key": "acc9f3d324503f848ddc5caf89102e738b81ab5706f1d476f06e2763d7d7a31f",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45cdd1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-1",
+      "device_id": 1,
+      "id": "account-a-device-1.flip-bit-130",
+      "intro_queue_key": "7ca8af34e2dea497e3a575119ee47f7bf3db0fe169608467ed9830b597a1d502",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c116",
+      "base": "account-a-device-1",
+      "device_id": 1,
+      "id": "account-a-device-1.flip-bit-255",
+      "intro_queue_key": "62d2863dff770927c5e3eec31c93f0c91e18a79ebffabcf626c466999ff9fd34",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-1",
+      "device_id": 2,
+      "id": "account-a-device-1.device-plus-one",
+      "intro_queue_key": "aa54de2475cd7bd69a03766913ff1bee0f74ad00e7b1b874ce723269969af53d",
+      "kind": "device_id_change",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-1",
+      "device_id": 1,
+      "id": "account-a-device-1.domain-v2",
+      "intro_queue_key": "ad6aeb92047c04d1758d4cc7c43b836998b4debf216976d8ed3d53dca497c1fc",
+      "kind": "domain_change",
+      "prefix": "pigeon.intro-queue-key.v2"
+    },
+    {
+      "account_id": "6e47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-2",
+      "device_id": 2,
+      "id": "account-a-device-2.flip-bit-0",
+      "intro_queue_key": "4b50dfa287cd1cecc5538dbbd9b55772eda6d8803b579365c7d1440ce49dba51",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "ef47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-2",
+      "device_id": 2,
+      "id": "account-a-device-2.flip-bit-7",
+      "intro_queue_key": "9916ebafdd9200aabf2ad7182920a770d1898b3f4d728a55dd7153e8a525e594",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f46df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-2",
+      "device_id": 2,
+      "id": "account-a-device-2.flip-bit-8",
+      "intro_queue_key": "55020e09c8f4139799f4ae4149f1b4151befb6b512740df64bb8bfe4fb5376a7",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45cdd1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-2",
+      "device_id": 2,
+      "id": "account-a-device-2.flip-bit-130",
+      "intro_queue_key": "91389371e0085e3527e6549a4bb168228c391bf5192e243993595cd3d98d13b5",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c116",
+      "base": "account-a-device-2",
+      "device_id": 2,
+      "id": "account-a-device-2.flip-bit-255",
+      "intro_queue_key": "6cf8ce8ea799229aaea9f9b6cb9fc894b764ae7c8662ae3f202cc41f8f758a95",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-2",
+      "device_id": 3,
+      "id": "account-a-device-2.device-plus-one",
+      "intro_queue_key": "0d3175e04740e4c0321426c46726ec3ad342effeb9c1a14609ebeb74cc9eb8f1",
+      "kind": "device_id_change",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-2",
+      "device_id": 2,
+      "id": "account-a-device-2.domain-v2",
+      "intro_queue_key": "09d77f325de44a460601fde3e70e0d8b93daa699e04a0099f956b1f7fbbcccf1",
+      "kind": "domain_change",
+      "prefix": "pigeon.intro-queue-key.v2"
+    },
+    {
+      "account_id": "6e47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-127",
+      "device_id": 127,
+      "id": "account-a-device-127.flip-bit-0",
+      "intro_queue_key": "ca4db26529a2ebe3eabc509a6f2c69cd4f68bd62d1815a300936b47c277e953f",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "ef47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-127",
+      "device_id": 127,
+      "id": "account-a-device-127.flip-bit-7",
+      "intro_queue_key": "8157e16a5af7728729c78a9d113ea4cce7a5b08958368dcc2a915390e82de4a4",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f46df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-127",
+      "device_id": 127,
+      "id": "account-a-device-127.flip-bit-8",
+      "intro_queue_key": "71bdd265f70511961fb9a0321857fc60df646f8cbe1971bdbea589cd60b0649c",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45cdd1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-127",
+      "device_id": 127,
+      "id": "account-a-device-127.flip-bit-130",
+      "intro_queue_key": "7db092491f6807d74c4ee1134ec23b8c12ceaa8fb97d49e9daa1937aa116d10d",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c116",
+      "base": "account-a-device-127",
+      "device_id": 127,
+      "id": "account-a-device-127.flip-bit-255",
+      "intro_queue_key": "cf17836c191ddba47910be63ca96066ab23afb8556adb8980461325a4db15d5d",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-127",
+      "device_id": 128,
+      "id": "account-a-device-127.device-plus-one",
+      "intro_queue_key": "39757d897f295903b46fb043bb2a7dc8376f8012457b3487af71fe98aba5aa86",
+      "kind": "device_id_change",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "6f47df97e950d41fed377c045f911c45c9d1970436b64d7cf8001cbc91d6c196",
+      "base": "account-a-device-127",
+      "device_id": 127,
+      "id": "account-a-device-127.domain-v2",
+      "intro_queue_key": "b7c67e6de7a81cf36e60ef82bdcdf197ee066e248535a1800c118b0b233b459c",
+      "kind": "domain_change",
+      "prefix": "pigeon.intro-queue-key.v2"
+    },
+    {
+      "account_id": "fbc4b1c92a68f65d54c2313f0f37be432c0016aa12a57a94acef707db5b4a20e",
+      "base": "account-b-device-1",
+      "device_id": 1,
+      "id": "account-b-device-1.flip-bit-0",
+      "intro_queue_key": "2d69fd4e2164551e457203e089c1cbba9bf92eab40504be2560722d3cca8e8f8",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "7ac4b1c92a68f65d54c2313f0f37be432c0016aa12a57a94acef707db5b4a20e",
+      "base": "account-b-device-1",
+      "device_id": 1,
+      "id": "account-b-device-1.flip-bit-7",
+      "intro_queue_key": "18567139b9d19af840070fe903a847b16064a16be41b80500d22a5587a452dff",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "fac5b1c92a68f65d54c2313f0f37be432c0016aa12a57a94acef707db5b4a20e",
+      "base": "account-b-device-1",
+      "device_id": 1,
+      "id": "account-b-device-1.flip-bit-8",
+      "intro_queue_key": "f81519e5ee27af07f6f1c61f6676ce5b4651d230af2f647d1d6d6cbece01ef0c",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "fac4b1c92a68f65d54c2313f0f37be43280016aa12a57a94acef707db5b4a20e",
+      "base": "account-b-device-1",
+      "device_id": 1,
+      "id": "account-b-device-1.flip-bit-130",
+      "intro_queue_key": "a8380d38ce26c050b80989f5f659cea2bbf1eca0acd3cea53c67a7b2fed3e644",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "fac4b1c92a68f65d54c2313f0f37be432c0016aa12a57a94acef707db5b4a28e",
+      "base": "account-b-device-1",
+      "device_id": 1,
+      "id": "account-b-device-1.flip-bit-255",
+      "intro_queue_key": "24b559f4d949c4001e19e131866ceff8b820e79d02ddc131f84d32247a335ba0",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "fac4b1c92a68f65d54c2313f0f37be432c0016aa12a57a94acef707db5b4a20e",
+      "base": "account-b-device-1",
+      "device_id": 2,
+      "id": "account-b-device-1.device-plus-one",
+      "intro_queue_key": "7156ca67af733cfb8e932f2352c8eb69231b808bf645893bd34a32bfc5d9e56f",
+      "kind": "device_id_change",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "fac4b1c92a68f65d54c2313f0f37be432c0016aa12a57a94acef707db5b4a20e",
+      "base": "account-b-device-1",
+      "device_id": 1,
+      "id": "account-b-device-1.domain-v2",
+      "intro_queue_key": "db574652107f0f4da151f27d2bd0e2d927c21ca6f4b543f6fa2d81d68dded782",
+      "kind": "domain_change",
+      "prefix": "pigeon.intro-queue-key.v2"
+    },
+    {
+      "account_id": "77586e9a956d3a0f7b41b086dba6d6d65e127ec13f1f6026261308fc27cd6439",
+      "base": "temporary-linking-device-1",
+      "device_id": 1,
+      "id": "temporary-linking-device-1.flip-bit-0",
+      "intro_queue_key": "adf33e8deb02f025da12e15d7ca179af10da16a384c2d1aa43d4c6782ea40608",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "f6586e9a956d3a0f7b41b086dba6d6d65e127ec13f1f6026261308fc27cd6439",
+      "base": "temporary-linking-device-1",
+      "device_id": 1,
+      "id": "temporary-linking-device-1.flip-bit-7",
+      "intro_queue_key": "94e60822728ccd797825e56667608145eb1e70896cb100cd55c555ff12709d36",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "76596e9a956d3a0f7b41b086dba6d6d65e127ec13f1f6026261308fc27cd6439",
+      "base": "temporary-linking-device-1",
+      "device_id": 1,
+      "id": "temporary-linking-device-1.flip-bit-8",
+      "intro_queue_key": "f8d216436efbe9ecd1a871b261f75ac3c79b25f4e83d00cfca0eb38039ccd729",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "76586e9a956d3a0f7b41b086dba6d6d65a127ec13f1f6026261308fc27cd6439",
+      "base": "temporary-linking-device-1",
+      "device_id": 1,
+      "id": "temporary-linking-device-1.flip-bit-130",
+      "intro_queue_key": "59aa2b67e4b956383c319cbc86e4dec37cc6446740f858b2e70540ef31673afd",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "76586e9a956d3a0f7b41b086dba6d6d65e127ec13f1f6026261308fc27cd64b9",
+      "base": "temporary-linking-device-1",
+      "device_id": 1,
+      "id": "temporary-linking-device-1.flip-bit-255",
+      "intro_queue_key": "25b9b0f3823c326bb02bff40a90a56fa23d4e130e51ab9358dcc4be1a9959a90",
+      "kind": "account_bit_flip",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "76586e9a956d3a0f7b41b086dba6d6d65e127ec13f1f6026261308fc27cd6439",
+      "base": "temporary-linking-device-1",
+      "device_id": 2,
+      "id": "temporary-linking-device-1.device-plus-one",
+      "intro_queue_key": "b67d10f091238b99d539dce39c36149d3112f49fc561d991ea0eb7500b8bfd3f",
+      "kind": "device_id_change",
+      "prefix": "pigeon.intro-queue-key.v1"
+    },
+    {
+      "account_id": "76586e9a956d3a0f7b41b086dba6d6d65e127ec13f1f6026261308fc27cd6439",
+      "base": "temporary-linking-device-1",
+      "device_id": 1,
+      "id": "temporary-linking-device-1.domain-v2",
+      "intro_queue_key": "865f74b781a10929a5f0cd35868a5663ab1198ae431ee845ce2bf347d474e354",
+      "kind": "domain_change",
+      "prefix": "pigeon.intro-queue-key.v2"
+    }
+  ]
+}

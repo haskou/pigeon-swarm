@@ -9,6 +9,9 @@
 //! requests [`ReserveIntro`], [`PutIntro`] and [`ReadIntro`] (§2.7) and the
 //! timestamp refusal that names the node's time
 //! ([`Response::TimestampRefused`], §2.5 step 4). `KEY_CONFLICT` is gone.
+//! ADR 0025 §2.5 adds the device-linking messages (`PublishLinkingBundle`,
+//! `FetchLinkingBundle`, `CloseLinking`, and the `LinkingClose` challenge
+//! purpose), additive inside version 1 (ADR 0012 V10).
 //!
 //! What this module guarantees, before any other code sees a message:
 //!
@@ -35,6 +38,7 @@ mod domains;
 mod error;
 mod identifiers;
 pub mod limits;
+mod linking;
 mod messages;
 mod record;
 mod request;
@@ -43,10 +47,12 @@ mod response;
 mod tests;
 
 pub use domains::{
-    INTRO_READ_DOMAIN, MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
+    INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN, MAILBOX_KEYS_DOMAIN,
+    MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
 };
 pub use error::{MailboxField, MailboxV1Error};
 pub use identifiers::{ChallengePurpose, IntroQueueKey, IntroTicket};
+pub use linking::{CloseLinking, FetchLinkingBundle, LinkingBundleBytes};
 pub use messages::{
     ChallengeRequest, Get, Put, PutIntro, ReadIntro, Request, ReserveIntro, Response, WriteProof,
 };

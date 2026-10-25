@@ -1,0 +1,8 @@
+error[E0277]: `TemporaryIdentity` doesn't implement `Debug`
+ --> tests/ui/fail/temporary_identity_debug.rs:6:18
+  |
+6 |         format!("{secret:?}")
+  |                  ^^^^^^^^^^ `TemporaryIdentity` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `TemporaryIdentity`
+  = note: required for `&TemporaryIdentity` to implement `Debug`

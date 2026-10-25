@@ -23,6 +23,9 @@ enum ChallengePurpose {
   // Subject: the intro queue key. Issued only by `ReserveIntro`, redeemed only
   // by `PutIntro`. A `ChallengeRequest` that names it is refused.
   CHALLENGE_PURPOSE_INTRO_TICKET = 3;
+  // Subject: the intro queue key of (temporary account, device 1). Issued by
+  // `ChallengeRequest`, redeemed only by `CloseLinking` (ADR 0025 section 2.5).
+  CHALLENGE_PURPOSE_LINKING_CLOSE = 4;
 }
 
 // Stores one opaque (already encrypted and padded) blob in a mailbox, with
@@ -67,12 +70,12 @@ message RegisterRequest {
 
 message RegisterResponse {}
 
-// Asks the node for a one-time challenge. The purpose is `MAILBOX_READ` or
-// `INTRO_READ`; `INTRO_TICKET` is refused (section 2.4).
+// Asks the node for a one-time challenge. The purpose is `MAILBOX_READ`,
+// `INTRO_READ` or `LINKING_CLOSE`; `INTRO_TICKET` is refused (section 2.4).
 message ChallengeRequest {
   ChallengePurpose purpose = 1;
-  // The mailbox id (`MAILBOX_READ`) or the intro queue key (`INTRO_READ`),
-  // exactly 32 bytes.
+  // The mailbox id (`MAILBOX_READ`) or the intro queue key (`INTRO_READ`,
+  // `LINKING_CLOSE`), exactly 32 bytes.
   bytes subject = 2;
 }
 
@@ -140,6 +143,41 @@ message ReadIntroResponse {
   repeated bytes blobs = 1;
 }
 
+// Device linking (ADR 0025 section 2.5), additive inside version 1 (ADR 0012
+// V10). The new device publishes its temporary bundle at the node of its code
+// (section 2.6.1).
+message PublishLinkingBundleRequest {
+  // The linking bundle, exactly 1881 bytes (ADR 0025 section 2.2).
+  bytes bundle = 1;
+}
+
+message PublishLinkingBundleResponse {}
+
+// The existing device fetches the bundle by the temporary account of the code
+// (section 2.6.4).
+message FetchLinkingBundleRequest {
+  // The temporary account, exactly 32 bytes.
+  bytes account_id = 1;
+}
+
+message FetchLinkingBundleResponse {
+  // The bundle as it was published, exactly 1881 bytes.
+  bytes bundle = 1;
+}
+
+// The new device withdraws its invitation (section 2.6.5).
+message CloseLinkingRequest {
+  // The temporary account, exactly 32 bytes.
+  bytes account_id = 1;
+  // `XEdDSA` signature by the temporary device key over the
+  // `pigeon.linking-close.v1` message, exactly 64 bytes.
+  bytes auth_proof = 2;
+  // The nonce of a `LINKING_CLOSE` challenge, exactly 32 bytes.
+  bytes challenge_nonce = 3;
+}
+
+message CloseLinkingResponse {}
+
 enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0;
   // Not authorized, no challenge or ticket could be issued, unknown mailbox
@@ -180,6 +218,9 @@ message MailboxRequest {
     ReserveIntroRequest reserve_intro = 5;
     PutIntroRequest put_intro = 6;
     ReadIntroRequest read_intro = 7;
+    PublishLinkingBundleRequest publish_linking_bundle = 8;
+    FetchLinkingBundleRequest fetch_linking_bundle = 9;
+    CloseLinkingRequest close_linking = 10;
   }
 }
 
@@ -194,5 +235,8 @@ message MailboxResponse {
     PutIntroResponse put_intro = 7;
     ReadIntroResponse read_intro = 8;
     TimestampRefusedResponse timestamp_refused = 9;
+    PublishLinkingBundleResponse publish_linking_bundle = 10;
+    FetchLinkingBundleResponse fetch_linking_bundle = 11;
+    CloseLinkingResponse close_linking = 12;
   }
 }

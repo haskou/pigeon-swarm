@@ -7,9 +7,11 @@
 use prost::Message as _;
 
 use super::{
-    IntroTicket, MailboxField, MailboxV1Error, Response, check_blobs, check_len, decode_canonical,
-    exact,
-    limits::{MAX_RESPONSE_BYTES, MAX_SMALL_RESPONSE_BYTES},
+    IntroTicket, LinkingBundleBytes, MailboxField, MailboxV1Error, Response, check_blobs,
+    check_len, decode_canonical, exact,
+    limits::{
+        MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES, MAX_RESPONSE_BYTES, MAX_SMALL_RESPONSE_BYTES,
+    },
     wire::{self, ErrorCode},
 };
 use crate::challenge::ChallengeNonce;
@@ -29,6 +31,9 @@ impl Response {
             Self::Put
             | Self::Register
             | Self::PutIntro
+            | Self::PublishLinkingBundle
+            | Self::FetchLinkingBundle { .. }
+            | Self::CloseLinking
             | Self::Challenge { .. }
             | Self::ReserveIntro { .. }
             | Self::TimestampRefused { .. }
@@ -41,7 +46,16 @@ impl Response {
     const fn max_encoded_bytes(&self) -> usize {
         match self {
             Self::Get { .. } | Self::ReadIntro { .. } => MAX_RESPONSE_BYTES,
-            _ => MAX_SMALL_RESPONSE_BYTES,
+            Self::FetchLinkingBundle { .. } => MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES,
+            Self::Put
+            | Self::Register
+            | Self::PutIntro
+            | Self::PublishLinkingBundle
+            | Self::CloseLinking
+            | Self::Challenge { .. }
+            | Self::ReserveIntro { .. }
+            | Self::TimestampRefused { .. }
+            | Self::Error(_) => MAX_SMALL_RESPONSE_BYTES,
         }
     }
 
@@ -56,6 +70,15 @@ impl Response {
             Self::Put => Body::Put(wire::PutResponse {}),
             Self::Register => Body::Register(wire::RegisterResponse {}),
             Self::PutIntro => Body::PutIntro(wire::PutIntroResponse {}),
+            Self::PublishLinkingBundle => {
+                Body::PublishLinkingBundle(wire::PublishLinkingBundleResponse {})
+            }
+            Self::CloseLinking => Body::CloseLinking(wire::CloseLinkingResponse {}),
+            Self::FetchLinkingBundle { bundle } => {
+                Body::FetchLinkingBundle(wire::FetchLinkingBundleResponse {
+                    bundle: bundle.as_bytes().to_vec(),
+                })
+            }
             Self::Get { blobs } => Body::Get(wire::GetResponse {
                 blobs: blobs.clone(),
             }),
@@ -84,7 +107,12 @@ impl Response {
     /// # Errors
     /// The first violated limit or rule.
     pub fn decode(bytes: &[u8]) -> Result<Self, MailboxV1Error> {
-        decode_canonical(bytes, MAX_RESPONSE_BYTES, Self::parse, Self::encode)
+        decode_canonical(
+            bytes,
+            linking_cap_by_first_tag(bytes).unwrap_or(MAX_RESPONSE_BYTES),
+            Self::parse,
+            Self::encode,
+        )
     }
 
     fn parse(bytes: &[u8]) -> Result<Self, MailboxV1Error> {
@@ -95,6 +123,11 @@ impl Response {
             Body::Put(_) => Self::Put,
             Body::Register(_) => Self::Register,
             Body::PutIntro(_) => Self::PutIntro,
+            Body::PublishLinkingBundle(_) => Self::PublishLinkingBundle,
+            Body::CloseLinking(_) => Self::CloseLinking,
+            Body::FetchLinkingBundle(fetch) => Self::FetchLinkingBundle {
+                bundle: LinkingBundleBytes::from_wire(&fetch.bundle)?,
+            },
             Body::Get(get) => Self::Get { blobs: get.blobs },
             Body::ReadIntro(read) => Self::ReadIntro { blobs: read.blobs },
             Body::Challenge(challenge) => Self::Challenge {
@@ -114,5 +147,16 @@ impl Response {
         check_len(bytes, response.max_encoded_bytes())?;
         response.validate()?;
         Ok(response)
+    }
+}
+
+/// As the request side: a fetch response is the envelope field 11 (wire type
+/// 2), known from the first byte, so a response above 1 905 bytes that claims
+/// to be one is refused before protobuf reads a field.
+const fn linking_cap_by_first_tag(bytes: &[u8]) -> Option<usize> {
+    const FETCH_TAG: u8 = (11 << 3) | 2;
+    match bytes.first() {
+        Some(&FETCH_TAG) => Some(MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES),
+        _ => None,
     }
 }

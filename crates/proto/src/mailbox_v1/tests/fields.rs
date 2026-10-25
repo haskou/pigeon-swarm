@@ -215,7 +215,7 @@ fn a_challenge_request_for_the_intro_ticket_purpose_is_refused() {
 
 #[test]
 fn a_challenge_request_with_an_unknown_or_unspecified_purpose_is_refused() {
-    for purpose in [0, 4, 99, -1] {
+    for purpose in [0, 5, 99, -1] {
         assert_eq!(
             decode_request_error(&raw_challenge(purpose, 32)),
             MailboxV1Error::UnknownPurpose(purpose)
@@ -228,6 +228,7 @@ fn a_challenge_subject_must_be_exactly_32_bytes() {
     for purpose in [
         wire::ChallengePurpose::MailboxRead,
         wire::ChallengePurpose::IntroRead,
+        wire::ChallengePurpose::LinkingClose,
     ] {
         assert_eq!(
             decode_request_error(&raw_challenge(purpose as i32, 31)),
@@ -237,9 +238,10 @@ fn a_challenge_subject_must_be_exactly_32_bytes() {
 }
 
 #[test]
-fn the_requestable_purposes_are_mailbox_read_and_intro_read_only() {
+fn the_requestable_purposes_are_everything_but_the_intro_ticket() {
     assert!(ChallengePurpose::MailboxRead.is_requestable());
     assert!(ChallengePurpose::IntroRead.is_requestable());
+    assert!(ChallengePurpose::LinkingClose.is_requestable());
     assert!(!ChallengePurpose::IntroTicket.is_requestable());
     assert_eq!(
         ChallengeRequest::MailboxRead(mailbox_id()).purpose(),

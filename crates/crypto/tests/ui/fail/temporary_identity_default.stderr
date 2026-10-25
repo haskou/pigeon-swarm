@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `TemporaryIdentity` in the current scope
+ --> tests/ui/fail/temporary_identity_default.rs:6:28
+  |
+6 |         TemporaryIdentity::default()
+  |                            ^^^^^^^ associated function or constant not found in `TemporaryIdentity`
+  |
+note: if you're trying to build a new `TemporaryIdentity`, consider using `TemporaryIdentity::generate` which returns `Result<TemporaryIdentity, LinkingBundleError>`
+ --> src/identity_records/linking_bundle/temporary.rs
+  |
+  |     pub fn generate(clock: &dyn Clock) -> Result<Self, LinkingBundleError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

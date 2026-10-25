@@ -10,11 +10,12 @@
 use prost::Message as _;
 
 use super::{
-    ChallengeRequest, Get, IntroQueueKey, IntroTicket, MailboxV1Error, Put, PutIntro, ReadIntro,
-    RegistrationRecord, Request, ReserveIntro, Response, WriteProof,
+    ChallengeRequest, CloseLinking, FetchLinkingBundle, Get, IntroQueueKey, IntroTicket,
+    LinkingBundleBytes, MailboxV1Error, Put, PutIntro, ReadIntro, RegistrationRecord, Request,
+    ReserveIntro, Response, WriteProof,
     limits::{
         ACCOUNT_ID_BYTES, CHALLENGE_NONCE_BYTES, INTRO_QUEUE_KEY_BYTES, INTRO_TICKET_BYTES,
-        MAILBOX_ID_BYTES, MAILBOX_PUBLIC_KEY_BYTES, SIGNATURE_BYTES,
+        LINKING_BUNDLE_BYTES, MAILBOX_ID_BYTES, MAILBOX_PUBLIC_KEY_BYTES, SIGNATURE_BYTES,
     },
     wire,
 };
@@ -23,6 +24,7 @@ use crate::{challenge::ChallengeNonce, mailbox_id::MailboxId};
 mod canonical;
 mod fields;
 mod limits;
+mod linking;
 mod roundtrip;
 
 fn mailbox_id() -> MailboxId {
@@ -93,6 +95,24 @@ fn read_intro() -> ReadIntro {
     }
 }
 
+fn linking_bundle() -> LinkingBundleBytes {
+    LinkingBundleBytes::new([0x5A; LINKING_BUNDLE_BYTES])
+}
+
+fn fetch_linking_bundle() -> FetchLinkingBundle {
+    FetchLinkingBundle {
+        account_id: [0xB0; ACCOUNT_ID_BYTES],
+    }
+}
+
+fn close_linking() -> CloseLinking {
+    CloseLinking {
+        account_id: [0xB0; ACCOUNT_ID_BYTES],
+        auth_proof: [0x88; SIGNATURE_BYTES],
+        challenge_nonce: nonce(),
+    }
+}
+
 fn intro_queue_key() -> IntroQueueKey {
     IntroQueueKey::new([9; INTRO_QUEUE_KEY_BYTES])
 }
@@ -108,6 +128,10 @@ fn all_requests() -> Vec<Request> {
         Request::ReserveIntro(reserve_intro()),
         Request::PutIntro(put_intro()),
         Request::ReadIntro(read_intro()),
+        Request::Challenge(ChallengeRequest::LinkingClose(intro_queue_key())),
+        Request::PublishLinkingBundle(linking_bundle()),
+        Request::FetchLinkingBundle(fetch_linking_bundle()),
+        Request::CloseLinking(close_linking()),
     ]
 }
 
@@ -131,6 +155,11 @@ fn all_responses() -> Vec<Response> {
             node_time_ms: 1_761_300_000_123,
         },
         Response::Error(wire::ErrorCode::Denied),
+        Response::PublishLinkingBundle,
+        Response::FetchLinkingBundle {
+            bundle: linking_bundle(),
+        },
+        Response::CloseLinking,
     ]
 }
 

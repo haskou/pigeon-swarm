@@ -25,6 +25,8 @@ pub enum MailboxField {
     Ticket,
     /// The `record` of a register request.
     Record,
+    /// `bundle` of a linking request or response.
+    Bundle,
 }
 
 impl fmt::Display for MailboxField {
@@ -39,6 +41,7 @@ impl fmt::Display for MailboxField {
             Self::AccountId => "account_id",
             Self::Ticket => "ticket",
             Self::Record => "record",
+            Self::Bundle => "bundle",
         };
         formatter.write_str(name)
     }

@@ -43,6 +43,23 @@ const fn identity_records::device_list::VerifiedDeviceList::devices(&self)->&Dev
 const fn identity_records::device_list::VerifiedDeviceList::version(&self)->u64
 const fn identity_records::identity_doc::VerifiedIdentityDoc::keys(&self)->&AccountKeys
 const fn identity_records::identity_doc::VerifiedIdentityDoc::version(&self)->u64
+const fn identity_records::linking_bundle::bundle::LinkingBundle::created_at_ms(&self)->u64
+const fn identity_records::linking_bundle::fingerprint::LinkingFingerprint::as_bytes(&self)->&[u8;LINKING_FINGERPRINT_BYTES]
+const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::account_id(&self)->&AccountId
+const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_id(&self)->DeviceId
+const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_key(&self)->&DeviceAuthPublicKey
+const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::public_bundle(&self)->&PublicBundle
+const fn identity_records::linking_bundle::temporary::TemporaryIdentity::device_auth_public_key(&self)->&DeviceAuthPublicKey
+const fn identity_records::linking_bundle::temporary::TemporaryIdentity::identity_public_key(&self)->&IdentityPublicKey
+const fn identity_records::linking_bundle::temporary::TemporaryIdentity::registration_id(&self)->RegistrationId
+const fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::account_id(&self)->&AccountId
+const fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::created_at_ms(&self)->u64
+const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::account_id(&self)->&AccountId
+const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::created_at_ms(&self)->u64
+const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::device_auth_public_key(&self)->&DeviceAuthPublicKey
+const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::device_id(&self)->DeviceId
+const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::identity_public_key(&self)->&IdentityPublicKey
+const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::registration_id(&self)->RegistrationId
 const fn identity_records::profile::VerifiedProfile::account_id(&self)->&AccountId
 const fn identity_records::profile::VerifiedProfile::content(&self)->&ProfileContent
 const fn identity_records::profile::VerifiedProfile::version(&self)->u64
@@ -76,6 +93,9 @@ const history::OBJECT_ID_LEN:usize
 const identity_pq::PQ_PUBLIC_KEY_LEN:usize
 const identity_pq::PQ_SIGNATURE_LEN:usize
 const identity_records::device_join::stand_in::StandInDeviceJoin::TYPICAL_DEVICE_COUNT:usize
+const identity_records::linking_bundle::fingerprint::LINKING_FINGERPRINT_BYTES:usize
+const identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES:usize
+const identity_records::linking_bundle::verified::LINKING_DEVICE_ID:u8
 const kdf::UnlockBudget::DEFAULT:Self
 const kdf::UnlockBudget::MAX:Duration
 const kdf::UnlockBudget::MIN:Duration
@@ -130,6 +150,13 @@ derive Clone for identity_records::device_list::RemoteDevice
 derive Clone for identity_records::device_list::StaleListOutcome
 derive Clone for identity_records::device_list::VerifiedDeviceList
 derive Clone for identity_records::identity_doc::VerifiedIdentityDoc
+derive Clone for identity_records::linking_bundle::bundle::LinkingBundle
+derive Clone for identity_records::linking_bundle::close_proof::LinkingCloseProof
+derive Clone for identity_records::linking_bundle::error::LinkingBundleError
+derive Clone for identity_records::linking_bundle::fingerprint::LinkingFingerprint
+derive Clone for identity_records::linking_bundle::target::VerifiedLinkingTarget
+derive Clone for identity_records::linking_bundle::verified::CanonicalLinkingBundle
+derive Clone for identity_records::linking_bundle::verified::VerifiedLinkingBundle
 derive Clone for identity_records::profile::ProfileContent
 derive Clone for identity_records::profile::VerifiedProfile
 derive Clone for intro_read_proof::IntroReadProof
@@ -182,6 +209,9 @@ derive Copy for history::error::HistoryError
 derive Copy for identity::IdentityPublicKey
 derive Copy for identity_records::device_list::DeviceStatus
 derive Copy for identity_records::device_list::RemoteDevice
+derive Copy for identity_records::linking_bundle::close_proof::LinkingCloseProof
+derive Copy for identity_records::linking_bundle::error::LinkingBundleError
+derive Copy for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Copy for intro_read_proof::IntroReadProof
 derive Copy for kdf::RamPolicy
 derive Copy for kdf::UnlockBudget
@@ -232,6 +262,9 @@ derive Debug for identity_records::device_list::RemoteDevice
 derive Debug for identity_records::device_list::StaleListOutcome
 derive Debug for identity_records::device_list::VerifiedDeviceList
 derive Debug for identity_records::identity_doc::VerifiedIdentityDoc
+derive Debug for identity_records::linking_bundle::close_proof::LinkingCloseProof
+derive Debug for identity_records::linking_bundle::error::LinkingBundleError
+derive Debug for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Debug for identity_records::profile::ProfileContent
 derive Debug for identity_records::profile::VerifiedProfile
 derive Debug for intro_read_proof::IntroReadProof
@@ -287,6 +320,9 @@ derive Eq for identity_records::device_list::RemoteDevice
 derive Eq for identity_records::device_list::StaleListOutcome
 derive Eq for identity_records::device_list::VerifiedDeviceList
 derive Eq for identity_records::identity_doc::VerifiedIdentityDoc
+derive Eq for identity_records::linking_bundle::close_proof::LinkingCloseProof
+derive Eq for identity_records::linking_bundle::error::LinkingBundleError
+derive Eq for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Eq for identity_records::profile::ProfileContent
 derive Eq for identity_records::profile::VerifiedProfile
 derive Eq for intro_read_proof::IntroReadProof
@@ -327,6 +363,7 @@ derive Error for error::PasswordError
 derive Error for error::RecordError
 derive Error for error::SeedError
 derive Error for history::error::HistoryError
+derive Error for identity_records::linking_bundle::error::LinkingBundleError
 derive Error for mailbox_proof::MailboxProofError
 derive Error for secret_payload::SecretPayloadError
 derive Error for session::binding::BindingError
@@ -335,6 +372,7 @@ derive Hash for account::AccountId
 derive Hash for device::DeviceId
 derive Hash for device_auth::DeviceAuthPublicKey
 derive Hash for identity::IdentityPublicKey
+derive Hash for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Hash for mailbox_key::MailboxPublicKey
 derive Hash for mailbox_write_key::MailboxWritePublicKey
 derive Hash for mailbox_write_proof::BlobDigest
@@ -371,6 +409,9 @@ derive PartialEq for identity_records::device_list::RemoteDevice
 derive PartialEq for identity_records::device_list::StaleListOutcome
 derive PartialEq for identity_records::device_list::VerifiedDeviceList
 derive PartialEq for identity_records::identity_doc::VerifiedIdentityDoc
+derive PartialEq for identity_records::linking_bundle::close_proof::LinkingCloseProof
+derive PartialEq for identity_records::linking_bundle::error::LinkingBundleError
+derive PartialEq for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive PartialEq for identity_records::profile::ProfileContent
 derive PartialEq for identity_records::profile::VerifiedProfile
 derive PartialEq for intro_read_proof::IntroReadProof
@@ -415,6 +456,7 @@ enum identity_records::device_join::AcceptOutcome
 enum identity_records::device_join::StaleOutcome
 enum identity_records::device_list::DeviceStatus
 enum identity_records::device_list::StaleListOutcome
+enum identity_records::linking_bundle::error::LinkingBundleError
 enum kdf::RamPolicy
 enum local_protection::PasswordRule
 enum mailbox_proof::MailboxProofError
@@ -500,6 +542,32 @@ fn identity_records::device_list::VerifiedDeviceList::with_trusted_revocations(&
 fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 fn identity_records::identity_doc::VerifiedIdentityDoc::network_ids(&self)->&[NetworkId]
 fn identity_records::identity_doc::VerifiedIdentityDoc::verify(bytes:&[u8],expected_account:&AccountId,pinned_pq:Option<&IdentityPqPublicKey>,known_version:Option<u64>)->Result<Self,RecordError>
+fn identity_records::linking_bundle::bundle::LinkingBundle::as_bytes(&self)->&[u8;LINKING_BUNDLE_BYTES]
+fn identity_records::linking_bundle::bundle::LinkingBundle::check_keys(self)->Result<CanonicalLinkingBundle,LinkingBundleError>
+fn identity_records::linking_bundle::bundle::LinkingBundle::fingerprint(&self)->LinkingFingerprint
+fn identity_records::linking_bundle::bundle::LinkingBundle::parse(bytes:&[u8])->Result<Self,LinkingBundleError>
+fn identity_records::linking_bundle::close_proof::LinkingCloseProof::as_bytes(&self)->&[u8;SIGNATURE_LEN]
+fn identity_records::linking_bundle::close_proof::LinkingCloseProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
+fn identity_records::linking_bundle::close_proof::LinkingCloseProof::verify(&self,bundle:&VerifiedLinkingBundle,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<(),MailboxProofError>
+fn identity_records::linking_bundle::fingerprint::LinkingFingerprint::from_bytes(bytes:&[u8])->Result<Self,LinkingBundleError>
+fn identity_records::linking_bundle::target::VerifiedLinkingTarget::from_verified_bundle(bundle:&VerifiedLinkingBundle)->Result<Self,LinkingBundleError>
+fn identity_records::linking_bundle::temporary::TemporaryIdentity::account_id(&self)->AccountId
+fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate(clock:&dyn Clock)->Result<Self,LinkingBundleError>
+fn identity_records::linking_bundle::temporary::TemporaryIdentity::kyber_prekey_id(&self)->u32
+fn identity_records::linking_bundle::temporary::TemporaryIdentity::nonce_matches(&self,candidate:&[u8])->bool
+fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_intro_read(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce)->Result<IntroReadProof,MailboxProofError>
+fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_linking_close(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce)->Result<LinkingCloseProof,MailboxProofError>
+fn identity_records::linking_bundle::temporary::TemporaryIdentity::signed_prekey_id(&self)->u32
+fn identity_records::linking_bundle::temporary::TemporaryIdentity::with_nonce<R>(&self,show:impl FnOnce(&[u8;LINKING_NONCE_BYTES])->R)->R
+fn identity_records::linking_bundle::temporary::sign_linking_bundle(identity:&TemporaryIdentity,created_at_ms:u64)->Result<VerifiedLinkingBundle,LinkingBundleError>
+fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::as_bytes(&self)->&[u8;LINKING_BUNDLE_BYTES]
+fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::verify(self)->Result<VerifiedLinkingBundle,LinkingBundleError>
+fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::as_bytes(&self)->&[u8;LINKING_BUNDLE_BYTES]
+fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::fingerprint(&self)->LinkingFingerprint
+fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::intro_queue_key(&self)->IntroQueueKey
+fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::to_wire(&self)->LinkingBundleBytes
+fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::verify(bundle:LinkingBundle)->Result<Self,LinkingBundleError>
+fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::verify_for_code(bundle:LinkingBundle,code_account_id:&[u8;ACCOUNT_ID_BYTES],code_fingerprint:&LinkingFingerprint)->Result<Self,LinkingBundleError>
 fn identity_records::profile::RecordSigner<'_>::profile(&self,version:u64,content:ProfileContent)->Result<Vec<u8>,RecordError>
 fn identity_records::profile::VerifiedProfile::verify(bytes:&[u8],keys:&AccountKeys,known_version:Option<u64>)->Result<Self,RecordError>
 fn identity_records::profile::image_reference(format:ImageFormat,width:u16,height:u16,original:&[u8])->Result<ImageReference,RecordError>
@@ -636,6 +704,7 @@ impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
 impl ZeroizeOnDrop for identity::IdentityPrivateKey
 impl ZeroizeOnDrop for identity_pq::IdentityPqKey
+impl ZeroizeOnDrop for identity_records::linking_bundle::temporary::TemporaryIdentity
 impl ZeroizeOnDrop for local_protection::RootKey
 impl ZeroizeOnDrop for local_protection::database_key::DatabaseKey
 impl ZeroizeOnDrop for local_protection::hedge_key::HedgeKey
@@ -647,6 +716,9 @@ impl ZeroizeOnDrop for seed::Seed
 impl ZeroizeOnDrop for write_grant::WriteGrant
 impl fmt::Debug for dual_signature::DualSignature
 impl fmt::Debug for identity_pq::IdentityPqPublicKey
+impl fmt::Debug for identity_records::linking_bundle::bundle::LinkingBundle
+impl fmt::Debug for identity_records::linking_bundle::verified::CanonicalLinkingBundle
+impl fmt::Debug for identity_records::linking_bundle::verified::VerifiedLinkingBundle
 impl fmt::Debug for mailbox_key::MailboxPublicKey
 impl fmt::Debug for mailbox_write_key::MailboxWritePublicKey
 impl fmt::Debug for mailbox_write_proof::BlobDigest
@@ -671,6 +743,14 @@ mod identity_records::device_join
 mod identity_records::device_join::stand_in
 mod identity_records::device_list
 mod identity_records::identity_doc
+mod identity_records::linking_bundle
+mod identity_records::linking_bundle::bundle
+mod identity_records::linking_bundle::close_proof
+mod identity_records::linking_bundle::error
+mod identity_records::linking_bundle::fingerprint
+mod identity_records::linking_bundle::target
+mod identity_records::linking_bundle::temporary
+mod identity_records::linking_bundle::verified
 mod identity_records::profile
 mod intro_queue_key
 mod intro_read_proof
@@ -721,6 +801,13 @@ struct identity_records::device_list::DeviceSet
 struct identity_records::device_list::RemoteDevice
 struct identity_records::device_list::VerifiedDeviceList
 struct identity_records::identity_doc::VerifiedIdentityDoc
+struct identity_records::linking_bundle::bundle::LinkingBundle
+struct identity_records::linking_bundle::close_proof::LinkingCloseProof
+struct identity_records::linking_bundle::fingerprint::LinkingFingerprint
+struct identity_records::linking_bundle::target::VerifiedLinkingTarget
+struct identity_records::linking_bundle::temporary::TemporaryIdentity
+struct identity_records::linking_bundle::verified::CanonicalLinkingBundle
+struct identity_records::linking_bundle::verified::VerifiedLinkingBundle
 struct identity_records::profile::ProfileContent
 struct identity_records::profile::VerifiedProfile
 struct intro_read_proof::IntroReadProof
@@ -872,6 +959,16 @@ variant identity_records::device_list::DeviceStatus::Standby(DeviceId)
 variant identity_records::device_list::StaleListOutcome::Learned(VerifiedDeviceList)
 variant identity_records::device_list::StaleListOutcome::NotStale
 variant identity_records::device_list::StaleListOutcome::NothingNew
+variant identity_records::linking_bundle::error::LinkingBundleError::AccountMismatch
+variant identity_records::linking_bundle::error::LinkingBundleError::ClockBeforeEpoch
+variant identity_records::linking_bundle::error::LinkingBundleError::FingerprintMismatch
+variant identity_records::linking_bundle::error::LinkingBundleError::Internal
+variant identity_records::linking_bundle::error::LinkingBundleError::InvalidKey
+variant identity_records::linking_bundle::error::LinkingBundleError::InvalidSignature
+variant identity_records::linking_bundle::error::LinkingBundleError::KeyType
+variant identity_records::linking_bundle::error::LinkingBundleError::Length
+variant identity_records::linking_bundle::error::LinkingBundleError::RegistrationId
+variant identity_records::linking_bundle::error::LinkingBundleError::Version
 variant kdf::RamPolicy::Checked
 variant kdf::RamPolicy::Proceed
 variant local_protection::PasswordRule::Mandatory

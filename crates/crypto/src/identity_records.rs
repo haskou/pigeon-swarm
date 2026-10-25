@@ -26,7 +26,10 @@
 //! §3.1: additions and revocations are unioned and a revocation always wins.
 //! [`device_join::DeviceListJoin`] is a node's view of an account's devices:
 //! the same join, kept as state, refusing a list that revives a revoked key
-//! (ADR 0014 section 2.4).
+//! (ADR 0014 section 2.4). [`linking_bundle`] is the temporary bundle of device
+//! linking (ADR 0025): the secret `TemporaryIdentity`, the signed
+//! `LinkingBundle`, the `VerifiedLinkingBundle` witness and the verified
+//! linking target.
 //!
 //! [`IdentityPublicKey::from_serialized`]: crate::identity::IdentityPublicKey::from_serialized
 //! [`DeviceAuthPublicKey::from_serialized`]: crate::device_auth::DeviceAuthPublicKey::from_serialized
@@ -34,6 +37,7 @@
 pub mod device_join;
 pub mod device_list;
 pub mod identity_doc;
+pub mod linking_bundle;
 pub mod profile;
 
 use pigeon_proto::identity_records::{

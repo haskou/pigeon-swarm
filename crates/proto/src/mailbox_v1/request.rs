@@ -9,11 +9,14 @@
 use prost::Message as _;
 
 use super::{
-    ChallengePurpose, ChallengeRequest, Get, IntroQueueKey, IntroTicket, MailboxField,
-    MailboxV1Error, Put, PutIntro, ReadIntro, RegistrationRecord, Request, ReserveIntro,
-    WriteProof, check_blob, check_len, decode_canonical, device_id_from_wire, exact,
+    ChallengePurpose, ChallengeRequest, CloseLinking, FetchLinkingBundle, Get, IntroQueueKey,
+    IntroTicket, LinkingBundleBytes, MailboxField, MailboxV1Error, Put, PutIntro, ReadIntro,
+    RegistrationRecord, Request, ReserveIntro, WriteProof, check_blob, check_len, decode_canonical,
+    device_id_from_wire, exact,
     limits::{
-        MAX_CHALLENGE_REQUEST_BYTES, MAX_GET_REQUEST_BYTES, MAX_PUT_INTRO_REQUEST_BYTES,
+        MAX_CHALLENGE_REQUEST_BYTES, MAX_CLOSE_LINKING_REQUEST_BYTES,
+        MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES, MAX_GET_REQUEST_BYTES,
+        MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES, MAX_PUT_INTRO_REQUEST_BYTES,
         MAX_PUT_REQUEST_BYTES, MAX_READ_INTRO_REQUEST_BYTES, MAX_REGISTER_REQUEST_BYTES,
         MAX_REQUEST_BYTES, MAX_RESERVE_INTRO_REQUEST_BYTES,
     },
@@ -42,7 +45,10 @@ impl Request {
             | Self::Challenge(_)
             | Self::Register(_)
             | Self::ReserveIntro(_)
-            | Self::ReadIntro(_) => Ok(()),
+            | Self::ReadIntro(_)
+            | Self::PublishLinkingBundle(_)
+            | Self::FetchLinkingBundle(_)
+            | Self::CloseLinking(_) => Ok(()),
         }
     }
 
@@ -58,6 +64,9 @@ impl Request {
             Self::Register(_) => MAX_REGISTER_REQUEST_BYTES,
             Self::ReserveIntro(_) => MAX_RESERVE_INTRO_REQUEST_BYTES,
             Self::ReadIntro(_) => MAX_READ_INTRO_REQUEST_BYTES,
+            Self::PublishLinkingBundle(_) => MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES,
+            Self::FetchLinkingBundle(_) => MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES,
+            Self::CloseLinking(_) => MAX_CLOSE_LINKING_REQUEST_BYTES,
         }
     }
 
@@ -111,6 +120,21 @@ impl Request {
                 auth_proof: read.auth_proof.to_vec(),
                 challenge_nonce: read.challenge_nonce.as_bytes().to_vec(),
             }),
+            Self::PublishLinkingBundle(bundle) => {
+                Body::PublishLinkingBundle(wire::PublishLinkingBundleRequest {
+                    bundle: bundle.as_bytes().to_vec(),
+                })
+            }
+            Self::FetchLinkingBundle(fetch) => {
+                Body::FetchLinkingBundle(wire::FetchLinkingBundleRequest {
+                    account_id: fetch.account_id.to_vec(),
+                })
+            }
+            Self::CloseLinking(close) => Body::CloseLinking(wire::CloseLinkingRequest {
+                account_id: close.account_id.to_vec(),
+                auth_proof: close.auth_proof.to_vec(),
+                challenge_nonce: close.challenge_nonce.as_bytes().to_vec(),
+            }),
         }
     }
 
@@ -120,7 +144,12 @@ impl Request {
     /// # Errors
     /// The first violated limit or rule.
     pub fn decode(bytes: &[u8]) -> Result<Self, MailboxV1Error> {
-        decode_canonical(bytes, MAX_REQUEST_BYTES, Self::parse, Self::encode)
+        decode_canonical(
+            bytes,
+            linking_cap_by_first_tag(bytes).unwrap_or(MAX_REQUEST_BYTES),
+            Self::parse,
+            Self::encode,
+        )
     }
 
     fn parse(bytes: &[u8]) -> Result<Self, MailboxV1Error> {
@@ -173,7 +202,37 @@ impl Request {
                 auth_proof: exact(&read.auth_proof, MailboxField::Signature)?,
                 challenge_nonce: nonce(&read.challenge_nonce)?,
             }),
+            Body::PublishLinkingBundle(publish) => {
+                Self::PublishLinkingBundle(LinkingBundleBytes::from_wire(&publish.bundle)?)
+            }
+            Body::FetchLinkingBundle(fetch) => Self::FetchLinkingBundle(FetchLinkingBundle {
+                account_id: exact(&fetch.account_id, MailboxField::AccountId)?,
+            }),
+            Body::CloseLinking(close) => Self::CloseLinking(CloseLinking {
+                account_id: exact(&close.account_id, MailboxField::AccountId)?,
+                auth_proof: exact(&close.auth_proof, MailboxField::Signature)?,
+                challenge_nonce: nonce(&close.challenge_nonce)?,
+            }),
         })
+    }
+}
+
+/// The first byte of an envelope whose body is a linking request is the tag of
+/// that field (field number 8, 9 or 10, wire type 2), and the encoder writes
+/// the one body first. So the cap of a linking request is known from one byte,
+/// before protobuf reads a field: a linking request above its cap (ADR 0025
+/// §2.6.1 step 1: 1 905 bytes for a publish) is refused while it is read.
+/// `None` for any other first byte, which keeps the overall cap until the
+/// variant is known.
+const fn linking_cap_by_first_tag(bytes: &[u8]) -> Option<usize> {
+    const PUBLISH_TAG: u8 = (8 << 3) | 2;
+    const FETCH_TAG: u8 = (9 << 3) | 2;
+    const CLOSE_TAG: u8 = (10 << 3) | 2;
+    match bytes.first() {
+        Some(&PUBLISH_TAG) => Some(MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES),
+        Some(&FETCH_TAG) => Some(MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES),
+        Some(&CLOSE_TAG) => Some(MAX_CLOSE_LINKING_REQUEST_BYTES),
+        _ => None,
     }
 }
 
@@ -181,6 +240,9 @@ impl Request {
 /// so no later code can forget to (ADR 0021 §2.4).
 fn challenge_request(message: &wire::ChallengeRequest) -> Result<ChallengeRequest, MailboxV1Error> {
     match ChallengePurpose::from_wire(message.purpose)? {
+        ChallengePurpose::LinkingClose => Ok(ChallengeRequest::LinkingClose(
+            IntroQueueKey::from_wire(&message.subject)?,
+        )),
         ChallengePurpose::MailboxRead => Ok(ChallengeRequest::MailboxRead(mailbox_id_subject(
             &message.subject,
         )?)),

@@ -34,6 +34,11 @@ pub const INTRO_QUEUE_KEY_BYTES: usize = 32;
 /// §2.1, §2.7).
 pub const INTRO_TICKET_BYTES: usize = CHALLENGE_NONCE_BYTES;
 
+/// A linking bundle (ADR 0025 §2.2, value LV5): fixed layout, exactly this
+/// many bytes, so a bundle needs no separate cap. `pigeon-crypto` lays the
+/// fields out and checks the sum against this value at compile time.
+pub const LINKING_BUNDLE_BYTES: usize = 1881;
+
 /// One field's tag (one byte, every field number is below 16) and its varint
 /// length prefix (at most 3 bytes for anything below 2 MiB) or a varint value
 /// (at most 10 bytes for a `uint64`): 12 bounds both.
@@ -76,6 +81,22 @@ pub const MAX_RESERVE_INTRO_REQUEST_BYTES: usize = ACCOUNT_ID_BYTES + 3 * FIELD_
 /// and the framing of the envelope and its four fields.
 pub const MAX_READ_INTRO_REQUEST_BYTES: usize =
     ACCOUNT_ID_BYTES + SIGNATURE_BYTES + CHALLENGE_NONCE_BYTES + 5 * FIELD_OVERHEAD;
+/// Largest encoded `PublishLinkingBundleRequest`: the bundle and the framing of
+/// the envelope and its one field (ADR 0025 §2.5, 1 881 + 2 x 12 = 1 905).
+pub const MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES: usize =
+    LINKING_BUNDLE_BYTES + 2 * FIELD_OVERHEAD;
+/// Largest encoded `FetchLinkingBundleRequest`: the account id and the framing
+/// of the envelope and its one field (ADR 0025 §2.5, 32 + 2 x 12 = 56).
+pub const MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES: usize = ACCOUNT_ID_BYTES + 2 * FIELD_OVERHEAD;
+/// Largest encoded `FetchLinkingBundleResponse`: the bundle and the framing of
+/// the envelope and its one field (ADR 0025 §2.5, 1 905).
+pub const MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES: usize =
+    LINKING_BUNDLE_BYTES + 2 * FIELD_OVERHEAD;
+/// Largest encoded `CloseLinkingRequest`: account id, proof and nonce, and the
+/// framing of the envelope and its three fields (ADR 0025 §2.5,
+/// 32 + 64 + 32 + 4 x 12 = 176).
+pub const MAX_CLOSE_LINKING_REQUEST_BYTES: usize =
+    ACCOUNT_ID_BYTES + SIGNATURE_BYTES + CHALLENGE_NONCE_BYTES + 4 * FIELD_OVERHEAD;
 /// Largest encoded response that carries no blob: a 32-byte nonce or ticket,
 /// an error code or a node time, and the framing of the envelope and its one
 /// field.
@@ -89,6 +110,9 @@ pub const MAX_REQUEST_BYTES: usize = max_of(&[
     MAX_REGISTER_REQUEST_BYTES,
     MAX_RESERVE_INTRO_REQUEST_BYTES,
     MAX_READ_INTRO_REQUEST_BYTES,
+    MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES,
+    MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES,
+    MAX_CLOSE_LINKING_REQUEST_BYTES,
 ]);
 
 const fn max_of(values: &[usize]) -> usize {
@@ -110,3 +134,14 @@ const _: () = assert!(8 + SIGNATURE_BYTES == 72);
 // The envelope of a request never exceeds the largest `Put`.
 const _: () =
     assert!(MAX_REQUEST_BYTES == max_of(&[MAX_PUT_REQUEST_BYTES, MAX_PUT_INTRO_REQUEST_BYTES]));
+
+// The caps of ADR 0025 §2.5, as the ADR states them.
+const _: () = assert!(LINKING_BUNDLE_BYTES == 1881);
+const _: () = assert!(MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES == 1905);
+const _: () = assert!(MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES == 56);
+const _: () = assert!(MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES == 1905);
+const _: () = assert!(MAX_CLOSE_LINKING_REQUEST_BYTES == 176);
+// No linking message raises the overall caps (the `Put` messages stay the
+// largest, ADR 0025 §2.5).
+const _: () = assert!(MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES < MAX_RESPONSE_BYTES);
+const _: () = assert!(MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES < MAX_REQUEST_BYTES);

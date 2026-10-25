@@ -47,7 +47,8 @@ use crate::challenge::{GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN};
 use crate::directory::{DEVICE_BUNDLE_DOMAIN, PREKEY_BATCH_DOMAIN};
 use crate::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
 use crate::mailbox_v1::{
-    INTRO_READ_DOMAIN, MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
+    INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN, MAILBOX_KEYS_DOMAIN,
+    MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
 };
 use crate::session_binding::SESSION_BINDING_DOMAIN;
 
@@ -61,7 +62,9 @@ use crate::session_binding::SESSION_BINDING_DOMAIN;
 /// are retired (ADR 0021 §2.10): they stay registered because old signatures
 /// exist, and nothing signs them any more (PS-501 removed the last message
 /// builders, in `crate::challenge`). The last is the intro-queue read proof (ADR 0021
-/// §2.7), defined in `crate::mailbox_v1` (PS-494).
+/// §2.7), defined in `crate::mailbox_v1` (PS-494). The second to last is the
+/// close proof of a device-linking invitation, signed by the temporary device
+/// key (ADR 0025 §2.6.5, PS-594).
 const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     GET_PROOF_DOMAIN,
     REGISTER_PROOF_DOMAIN,
@@ -69,6 +72,7 @@ const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     PREKEY_BATCH_DOMAIN,
     SESSION_BINDING_DOMAIN,
     INTRO_READ_DOMAIN,
+    LINKING_CLOSE_DOMAIN,
 ];
 
 /// [A21] Every domain prefix signed with a mailbox key `MK` (a per-mailbox
@@ -92,7 +96,9 @@ const MAILBOX_WRITE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[MAILBOX_PUT_DOMAIN];
 /// `pigeon-proto` (PS-157 for `HandleEntry`, PS-042 for the governance log,
 /// the MLS binding card for the binding certificate); then its line names that
 /// constant. PS-020 defined `IdentityDoc`, `DeviceList` and `Profile` in
-/// `crate::identity_records`.
+/// `crate::identity_records`. PS-594 defined the linking bundle, signed by the
+/// temporary identity key of a device-linking invitation (ADR 0025 §2.3), in
+/// `crate::mailbox_v1`.
 const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
     b"pigeon.handle-entry.v1",
     IDENTITY_DOC_DOMAIN,
@@ -100,6 +106,7 @@ const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
     PROFILE_DOMAIN,
     b"pigeon.governance-op.v1",
     b"pigeon.mls-binding.v1",
+    LINKING_BUNDLE_DOMAIN,
 ];
 
 /// [A19] Every domain prefix signed with a node's per-network libp2p identity
@@ -216,6 +223,8 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // [A21] ADR 0021 §2.1 and §2.7: the mailbox id and the intro queue key.
     (b"pigeon.mailbox-id.v1", Kind::HashPrefix),
     (b"pigeon.intro-queue-key.v1", Kind::HashPrefix),
+    // [A4] ADR 0025 §2.4 (PS-594): the fingerprint of a linking code.
+    (b"pigeon.linking-fingerprint.v1", Kind::HashPrefix),
     (b"pigeon.rendezvous.name-key.v1", Kind::HkdfInfo),
     (b"pigeon.rendezvous.seal-key.v1", Kind::HkdfInfo),
     (b"pigeon.rendezvous.nonce-key.v1", Kind::HkdfInfo),
@@ -726,6 +735,7 @@ mod tests {
                 b"pigeon.profile.v1",
                 b"pigeon.governance-op.v1",
                 b"pigeon.mls-binding.v1",
+                b"pigeon.linking-bundle.v1",
             ]
         );
     }
@@ -826,6 +836,31 @@ mod tests {
         assert_eq!(INTRO_READ_DOMAIN, b"pigeon.intro-read.v1");
         // Defined in code since PS-494 (`crate::mailbox_v1`).
         assert!(!DESIGNED_NOT_YET_IN_CODE.contains(&"pigeon.intro-read.v1"));
+    }
+
+    #[test]
+    fn the_linking_strings_are_registered_under_their_kinds() {
+        // [A4] ADR 0025 §2.12 (PS-594): the bundle is signed by the temporary
+        // identity key, the close proof by the temporary device key, and the
+        // fingerprint prefix is a hash prefix (defined in `pigeon-crypto`).
+        assert!(IDENTITY_KEY_SIGNING_DOMAINS.contains(&LINKING_BUNDLE_DOMAIN));
+        assert!(!DEVICE_AUTH_SIGNING_DOMAINS.contains(&LINKING_BUNDLE_DOMAIN));
+        assert_eq!(LINKING_BUNDLE_DOMAIN, b"pigeon.linking-bundle.v1");
+        assert_eq!(LINKING_BUNDLE_DOMAIN.len(), 24);
+        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&LINKING_CLOSE_DOMAIN));
+        assert!(!IDENTITY_KEY_SIGNING_DOMAINS.contains(&LINKING_CLOSE_DOMAIN));
+        assert_eq!(LINKING_CLOSE_DOMAIN, b"pigeon.linking-close.v1");
+        assert_eq!(LINKING_CLOSE_DOMAIN.len(), 23);
+        let fingerprint = "pigeon.linking-fingerprint.v1";
+        assert_eq!(fingerprint.len(), 29);
+        assert!(registered_strings().contains(&(fingerprint.to_owned(), Kind::HashPrefix)));
+        for string in [
+            "pigeon.linking-bundle.v1",
+            fingerprint,
+            "pigeon.linking-close.v1",
+        ] {
+            assert!(!DESIGNED_NOT_YET_IN_CODE.contains(&string), "{string}");
+        }
     }
 
     #[test]

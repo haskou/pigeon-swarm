@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the three mailbox proofs share (ADR 0021 sections 2.4, 2.5 and 2.7): the
-//! typed error and the node-bound message layout of the two read proofs.
+//! What the mailbox proofs share (ADR 0021 sections 2.4, 2.5 and 2.7, ADR 0025
+//! section 2.6.5): the typed error and the node-bound message layout of the two
+//! read proofs and of the linking close proof.
 //!
 //! The proofs themselves are [`crate::mailbox_write_proof`] (`Put`, signed by
 //! the write key), [`crate::mailbox_read_proof`] (`Get`, signed by the
 //! mailbox key) and [`crate::intro_read_proof`] (`ReadIntro`, signed by the
-//! device authentication key). Each has a fixed layout of its own and none is
+//! device authentication key). The close proof of a device-linking invitation,
+//! [`crate::identity_records::linking_bundle::close_proof::LinkingCloseProof`]
+//! (`CloseLinking`, signed by the temporary device key), uses the same
+//! node-bound layout. Each has a fixed layout of its own and none is
 //! ever parsed back from received bytes: the verifier rebuilds the signed bytes
 //! from the values it holds, so one value has one encoding.
 

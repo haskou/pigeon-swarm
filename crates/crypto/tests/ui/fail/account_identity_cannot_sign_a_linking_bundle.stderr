@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/account_identity_cannot_sign_a_linking_bundle.rs:13:37
+   |
+13 |         let _ = sign_linking_bundle(account_identity, 0);
+   |                 ------------------- ^^^^^^^^^^^^^^^^ expected `&TemporaryIdentity`, found `&IdentityPrivateKey`
+   |                 |
+   |                 arguments to this function are incorrect
+   |
+   = note: expected reference `&TemporaryIdentity`
+              found reference `&IdentityPrivateKey`
+note: function defined here
+  --> src/identity_records/linking_bundle/temporary.rs
+   |
+   | pub fn sign_linking_bundle(
+   |        ^^^^^^^^^^^^^^^^^^^

@@ -71,8 +71,8 @@ encoding that Pigeon uses on the wire (ADR 0006, B7: the first byte `p`, `0x70`,
 ### 2.2 Records and their domains
 
 Registered (in the ADR 0001 [A4] table and in `IDENTITY_KEY_SIGNING_DOMAINS`). `IdentityDoc`, `DeviceList` and
-`Profile` are in code since PS-020 (`crates/proto/src/identity_records.rs`); the others are still in
-`DESIGNED_NOT_YET_IN_CODE`:
+`Profile` are in code since PS-020 (`crates/proto/src/identity_records.rs`) and `LinkingBundle` since PS-594
+(`crates/proto/src/mailbox_v1/domains.rs`); the others are still in `DESIGNED_NOT_YET_IN_CODE`:
 
 <!-- identity-signing-domains:start -->
 | Record | Domain | Signed message | Fixed by |
@@ -83,6 +83,7 @@ Registered (in the ADR 0001 [A4] table and in `IDENTITY_KEY_SIGNING_DOMAINS`). `
 | `Profile` | `pigeon.profile.v1` | `domain \|\| account_id (32) \|\| u64 version (BE) \|\| u16 len (BE) \|\| display_name \|\| thumbnail(avatar) \|\| thumbnail(banner) \|\| reference(avatar original) \|\| reference(banner original)`; thumbnail `0x00` or `u8 format \|\| u16 width \|\| u16 height \|\| u32 len (BE) \|\| image`; reference `0x00` or `u8 format \|\| sha256 (32) \|\| u32 byte_length (BE) \|\| u16 width \|\| u16 height`; format `0x01` PNG, `0x02` JPEG, `0x03` WebP (2.6) | spec §3.1; producer decision on PS-090; layout PS-020 |
 | Governance-log operation | `pigeon.governance-op.v1` | `domain \|\| u8 operation kind \|\| canonical operation bytes` (one domain for every operation: change administrators, admit or expel a node, rotate the key, change the policy; kinds and encoding fixed by PS-042); layout in 2.7: `network_id` with a length byte, previous spine entry id, checkpoint list, and in spine approvals a `u16` round after the message | spec §4.6; producer decision on PS-090 |
 | MLS binding certificate | `pigeon.mls-binding.v1` | `domain \|\| 0x00 \|\| the 88 certificate bytes before the signature` | ADR 0006 §2.4 |
+| `LinkingBundle` | `pigeon.linking-bundle.v1` | `domain \|\| account_id (32) \|\| u8 version \|\| identity_public_key (33) \|\| device_auth_public_key (33) \|\| u32 registration_id (BE) \|\| u32 signed_prekey_id (BE) \|\| signed_prekey (33) \|\| signed_prekey_signature (64) \|\| u32 kyber_prekey_id (BE) \|\| kyber_prekey (1569) \|\| kyber_prekey_signature (64) \|\| u64 created_at_ms (BE)`, 1 873 bytes; `account_id` derived from the key, never received; signed by the temporary identity only, `XEdDSA` without ML-DSA | spec §3.2; ADR 0021 §2.7; ADR 0025 §2.3 |
 <!-- identity-signing-domains:end -->
 
 `DeviceList` is signed by any device of the account (all share the identity key, spec §3.1); governance operations
@@ -91,20 +92,15 @@ are signed by the identity keys of the network's administrators (spec §4.6).
 The domains of the **device authentication key** are not in this table: the device bundle, the prekey batch, the
 intro-queue read and the CB1 binding `pigeon.session-binding.v1` (2.6, PS-488) are registered in the ADR 0001 [A4]
 table and in `DEVICE_AUTH_SIGNING_DOMAINS`, and the tests of 2.5 keep them prefix-free against the domains here.
-ADR 0025 (PS-592) designs one more: `pigeon.linking-close.v1`, signed by the temporary device key of a linking
-invitation (ADR 0025 §2.6.5).
+`pigeon.linking-close.v1` (ADR 0025 §2.6.5, PS-594), signed by the temporary device key of a linking invitation, is
+registered there too.
 
-**Designed by ADR 0025, not yet in the table above (PS-592).** The temporary identity of device linking (spec §3.2
-step 1) is a libsignal identity key, though not the account's: it signs its two libsignal prekeys, which 2.3 (b)
-covers unchanged, and one Pigeon record, so its domain belongs to the identity-key list and its first-byte rule. The
-row enters the table between the markers, and the domain enters `IDENTITY_KEY_SIGNING_DOMAINS`, **in the same change**
-(card PS-594): the test `the_adr_0011_table_lists_exactly_the_identity_key_domains` compares the two, so the row
-cannot sit in the table before the code has the line. The account identity key never signs this domain, and the
-temporary identity signs nothing else (ADR 0025 §2.1, a separate `TemporaryIdentity` type):
-
-| Record | Domain | Signed message | Fixed by |
-|---|---|---|---|
-| `LinkingBundle` | `pigeon.linking-bundle.v1` | `domain \|\| account_id (32) \|\| u8 version \|\| identity_public_key (33) \|\| device_auth_public_key (33) \|\| u32 registration_id (BE) \|\| u32 signed_prekey_id (BE) \|\| signed_prekey (33) \|\| signed_prekey_signature (64) \|\| u32 kyber_prekey_id (BE) \|\| kyber_prekey (1569) \|\| kyber_prekey_signature (64) \|\| u64 created_at_ms (BE)`, 1 873 bytes; `account_id` derived from the key, never received; signed by the temporary identity only, `XEdDSA` without ML-DSA | spec §3.2; ADR 0021 §2.7; ADR 0025 §2.3 |
+**Linking bundle (ADR 0025, PS-594).** The temporary identity of device linking (spec §3.2 step 1) is a libsignal identity key,
+though not the account's: it signs its two libsignal prekeys, which 2.3 (b) covers unchanged, and one Pigeon record, so its
+domain belongs to the identity-key list and its first-byte rule. Its row is in the table above and its domain is a line in
+`IDENTITY_KEY_SIGNING_DOMAINS` (written in the same change by PS-594; the test
+`the_adr_0011_table_lists_exactly_the_identity_key_domains` compares the two). The account identity key never signs this
+domain, and the temporary identity signs nothing else (ADR 0025 §2.1, a separate `TemporaryIdentity` type).
 
 **To be registered by their design card** (also signed by identities, but their format is not designed yet; each
 design card adds its domain here and in the ADR 0001 [A4] table under the rules of 2.4):
@@ -1760,3 +1756,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-25 | PS-542 (fix-before-QA list of the technical director's approval, r2) | 2.7: items waiting on the user marked pending (R4 closing state, ADR 0023 Q3(c); S4 exemption, Q3(b); test 18, Q3(a) and (c)); O2 added to the not-a-defence sentence; an own-key approval in no device record is a key-exposure warning, never an adopted vote (R4); tests 14, 16 and 17 pinned (account ids, the concrete triple and the dropped sibling, equal rounds); a sibling that becomes greater through the vote record is fetched again; the vote record's verification bound in the DoS row and in PS-552 requirement 9; 2.2 governance row points to 2.7; ADR 0023 misalignment on moves recorded for PS-525 |
 | 2026-10-25 | PS-552 (design, security lead SL-PS552; status Proposed) | **Finality witnessed by member nodes: ADR 0024.** 2.7 opening, G1 decision paragraph, requirements on PS-552 and section 5 point to ADR 0024; an "Amended by ADR 0024" block lists what it changes here (provisional head and O1 to O5 only where no witness voted, final under ADR 0024 §2.5, V7 gate and keys, S5 narrowed through the witnesses, kind `0x03`, the grant operation, at least one witness, pruning, tests 1 f, 14, 16, 17). Findings D1 (a quorum of more than half is unsafe against one thief-hosted witness) and D2 (the literal never-two rule freezes finality after a split); the witness quorum, asked as Q-W1, is decided as `floor(2n / 3) + 1` (producer, 2026-10-25) |
 | 2026-10-25 | PS-592 (ADR 0025, crypto-engineer CE-PS592; rework after security-lead review SL-R3) | 2.2: the linking bundle's identity-key domain `pigeon.linking-bundle.v1` recorded as a designed row below the tested table (PS-594 moves it into the table with its line in `IDENTITY_KEY_SIGNING_DOMAINS`); the device-auth domain `pigeon.linking-close.v1` named. **2.6 rule change:** the CB1 bypass bullet no longer exempts the linking provisioning; it is a session-starting message with frame and CB1, sent to a verified linking target built only from a `VerifiedLinkingBundle`, held in memory only on both sides, `0x02` on the existing device (one send, one accepted `SignalMessage` reply), `0x01` then R3 on the new device (one send, the step-3 reply); its padding to exactly 256 KiB is a named exception to the Q2 rule, confirmed by the user on 2026-10-25 (ADR 0025 LV8). The decrypt-then-bind bypass sentence follows |
+| 2026-10-25 | PS-594 (crypto-engineer CE-PS594; crypto and wire slice of ADR 0025) | 2.2: the `LinkingBundle` row `pigeon.linking-bundle.v1` moved from the designed paragraph into the marked table, in the same change as its line in `IDENTITY_KEY_SIGNING_DOMAINS` and the constant `LINKING_BUNDLE_DOMAIN`; `pigeon.linking-close.v1` is registered (device-auth list). No rule changes |

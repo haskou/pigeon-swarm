@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&TemporaryIdentity`
+ --> tests/ui/fail/temporary_identity_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &TemporaryIdentity
+  |         |
+  |         &TemporaryIdentity
+  |
+note: `TemporaryIdentity` does not implement `PartialEq`
+ --> src/identity_records/linking_bundle/temporary.rs
+  |
+  | pub struct TemporaryIdentity {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `TemporaryIdentity` is defined in another crate

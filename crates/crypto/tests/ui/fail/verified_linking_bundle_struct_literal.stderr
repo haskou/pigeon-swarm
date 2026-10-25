@@ -1,0 +1,5 @@
+error: cannot construct `VerifiedLinkingBundle` with struct literal syntax due to private fields
+ --> tests/ui/fail/verified_linking_bundle_struct_literal.rs:7:9
+  |
+7 |         VerifiedLinkingBundle {}
+  |         ^^^^^^^^^^^^^^^^^^^^^

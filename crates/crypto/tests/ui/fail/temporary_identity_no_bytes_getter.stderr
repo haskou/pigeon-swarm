@@ -1,0 +1,5 @@
+error[E0599]: no method named `identity_scalar_bytes` found for reference `&TemporaryIdentity` in the current scope
+  --> tests/ui/fail/temporary_identity_no_bytes_getter.rs:12:16
+   |
+12 |         secret.identity_scalar_bytes()
+   |                ^^^^^^^^^^^^^^^^^^^^^ method not found in `&TemporaryIdentity`

@@ -144,6 +144,13 @@ impl MailboxV1Service {
             Request::PutIntro(put) => self.put_intro(peers, put),
             Request::ReadIntro(read) => self.read_intro(peers, read),
             Request::Put(put) => self.writes.put(peers.replica_treatment, put),
+            // ADR 0025 linking requests: decoded by `pigeon-proto` since
+            // PS-594, served from PS-610. Until then a node refuses them
+            // (fail closed), like a node without the intro service.
+            Request::PublishLinkingBundle(_)
+            | Request::FetchLinkingBundle(_)
+            | Request::CloseLinking(_)
+            | Request::Challenge(ChallengeRequest::LinkingClose(_)) => denied(),
         }
     }
 

@@ -1,0 +1,5 @@
+error: cannot construct `VerifiedLinkingTarget` with struct literal syntax due to private fields
+ --> tests/ui/fail/verified_linking_target_struct_literal.rs:7:9
+  |
+7 |         VerifiedLinkingTarget {}
+  |         ^^^^^^^^^^^^^^^^^^^^^

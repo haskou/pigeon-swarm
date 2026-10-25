@@ -1,0 +1,20 @@
+error[E0599]: no associated function or constant named `new` found for struct `VerifiedLinkingBundle` in the current scope
+  --> tests/ui/fail/verified_linking_bundle_from_raw_parts.rs:11:32
+   |
+11 |         VerifiedLinkingBundle::new(bytes)
+   |                                ^^^ associated function or constant not found in `VerifiedLinkingBundle`
+   |
+note: if you're trying to build a new `VerifiedLinkingBundle` consider using one of the following associated functions:
+      VerifiedLinkingBundle::verify
+      VerifiedLinkingBundle::verify_for_code
+  --> src/identity_records/linking_bundle/verified.rs
+   |
+   |       pub fn verify(bundle: LinkingBundle) -> Result<Self, LinkingBundleError> {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   | /     pub fn verify_for_code(
+   | |         bundle: LinkingBundle,
+   | |         code_account_id: &[u8; ACCOUNT_ID_BYTES],
+   | |         code_fingerprint: &LinkingFingerprint,
+   | |     ) -> Result<Self, LinkingBundleError> {
+   | |_________________________________________^

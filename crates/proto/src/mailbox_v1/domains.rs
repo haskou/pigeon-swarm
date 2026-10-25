@@ -19,3 +19,13 @@ pub const MAILBOX_PUT_DOMAIN: &[u8] = b"pigeon.mailbox-put.v1";
 /// Signing domain of the intro-queue read proof of `ReadIntro`, signed by the
 /// device authentication key (ADR 0021 §2.7; ADR 0001 \[A21\]).
 pub const INTRO_READ_DOMAIN: &[u8] = b"pigeon.intro-read.v1";
+
+/// Signing domain of the linking bundle, signed by the temporary identity key
+/// of a device-linking invitation (ADR 0025 §2.3; ADR 0001 \[A4\]). An
+/// identity-key domain: that key also signs libsignal prekeys.
+pub const LINKING_BUNDLE_DOMAIN: &[u8] = b"pigeon.linking-bundle.v1";
+
+/// Signing domain of the close proof of `CloseLinking`, signed by the
+/// temporary device authentication key and bound to one node (ADR 0025
+/// §2.6.5; ADR 0001 \[A4\]).
+pub const LINKING_CLOSE_DOMAIN: &[u8] = b"pigeon.linking-close.v1";

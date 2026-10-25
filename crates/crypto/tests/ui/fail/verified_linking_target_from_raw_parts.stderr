@@ -1,0 +1,13 @@
+error[E0599]: no associated function or constant named `new` found for struct `VerifiedLinkingTarget` in the current scope
+  --> tests/ui/fail/verified_linking_target_from_raw_parts.rs:20:32
+   |
+20 |         VerifiedLinkingTarget::new(account, device_key, bundle)
+   |                                ^^^ associated function or constant not found in `VerifiedLinkingTarget`
+   |
+note: if you're trying to build a new `VerifiedLinkingTarget`, consider using `VerifiedLinkingTarget::from_verified_bundle` which returns `Result<VerifiedLinkingTarget, LinkingBundleError>`
+  --> src/identity_records/linking_bundle/target.rs
+   |
+   | /     pub fn from_verified_bundle(
+   | |         bundle: &VerifiedLinkingBundle,
+   | |     ) -> Result<Self, LinkingBundleError> {
+   | |_________________________________________^

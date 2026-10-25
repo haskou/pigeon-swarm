@@ -10,7 +10,8 @@
 use std::fmt;
 
 use super::{
-    ChallengePurpose, IntroQueueKey, IntroTicket, RegistrationRecord,
+    ChallengePurpose, CloseLinking, FetchLinkingBundle, IntroQueueKey, IntroTicket,
+    LinkingBundleBytes, RegistrationRecord,
     limits::{ACCOUNT_ID_BYTES, SIGNATURE_BYTES},
     wire::ErrorCode,
 };
@@ -82,15 +83,18 @@ impl fmt::Debug for Get {
     }
 }
 
-/// Ask a node for a one-time challenge. Only the two requestable purposes
-/// exist here: a request for [`ChallengePurpose::IntroTicket`] cannot be built
-/// or decoded (ADR 0021 §2.4).
+/// Ask a node for a one-time challenge. Only the requestable purposes exist
+/// here: a request for [`ChallengePurpose::IntroTicket`] cannot be built or
+/// decoded (ADR 0021 §2.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChallengeRequest {
     /// Purpose mailbox read; the subject is the mailbox id.
     MailboxRead(MailboxId),
     /// Purpose intro read; the subject is the intro queue key.
     IntroRead(IntroQueueKey),
+    /// Purpose linking close; the subject is the intro queue key of the
+    /// temporary account with device 1 (ADR 0025 §2.5).
+    LinkingClose(IntroQueueKey),
 }
 
 impl ChallengeRequest {
@@ -100,6 +104,7 @@ impl ChallengeRequest {
         match self {
             Self::MailboxRead(_) => ChallengePurpose::MailboxRead,
             Self::IntroRead(_) => ChallengePurpose::IntroRead,
+            Self::LinkingClose(_) => ChallengePurpose::LinkingClose,
         }
     }
 
@@ -109,7 +114,7 @@ impl ChallengeRequest {
     pub const fn subject(&self) -> &[u8; 32] {
         match self {
             Self::MailboxRead(mailbox_id) => mailbox_id.as_bytes(),
-            Self::IntroRead(queue_key) => queue_key.as_bytes(),
+            Self::IntroRead(queue_key) | Self::LinkingClose(queue_key) => queue_key.as_bytes(),
         }
     }
 }
@@ -190,6 +195,13 @@ pub enum Request {
     PutIntro(PutIntro),
     /// `ReadIntroRequest`.
     ReadIntro(ReadIntro),
+    /// `PublishLinkingBundleRequest`: the new device publishes its temporary
+    /// bundle (ADR 0025 §2.6.1).
+    PublishLinkingBundle(LinkingBundleBytes),
+    /// `FetchLinkingBundleRequest`: the existing device fetches it (§2.6.4).
+    FetchLinkingBundle(FetchLinkingBundle),
+    /// `CloseLinkingRequest`: the new device withdraws the invitation (§2.6.5).
+    CloseLinking(CloseLinking),
 }
 
 /// A validated response.
@@ -223,6 +235,16 @@ pub enum Response {
         /// The queue contents returned.
         blobs: Vec<Vec<u8>>,
     },
+    /// `PublishLinkingBundleResponse`: the bundle is stored (or already was,
+    /// a byte-identical retry).
+    PublishLinkingBundle,
+    /// `FetchLinkingBundleResponse`: the bundle as it was published.
+    FetchLinkingBundle {
+        /// The 1 881 bundle bytes.
+        bundle: LinkingBundleBytes,
+    },
+    /// `CloseLinkingResponse`: the invitation is gone.
+    CloseLinking,
     /// `TimestampRefusedResponse`: the `Put` timestamp is outside the replay
     /// window. Carries the node's clock so the client can correct its offset
     /// (ADR 0021 §2.5 step 4).
@@ -246,6 +268,12 @@ impl fmt::Debug for Response {
             Self::Put => f.write_str("Put"),
             Self::Register => f.write_str("Register"),
             Self::PutIntro => f.write_str("PutIntro"),
+            Self::PublishLinkingBundle => f.write_str("PublishLinkingBundle"),
+            Self::CloseLinking => f.write_str("CloseLinking"),
+            Self::FetchLinkingBundle { bundle } => f
+                .debug_struct("FetchLinkingBundle")
+                .field("bundle", bundle)
+                .finish(),
             Self::Get { blobs: list } => blobs(f, "Get", list),
             Self::ReadIntro { blobs: list } => blobs(f, "ReadIntro", list),
             Self::Challenge { nonce } => f.debug_struct("Challenge").field("nonce", nonce).finish(),

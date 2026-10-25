@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/verified_linking_target_from_a_parsed_bundle.rs:8:61
+  |
+8 |         let _ = VerifiedLinkingTarget::from_verified_bundle(parsed);
+  |                 ------------------------------------------- ^^^^^^ expected `&VerifiedLinkingBundle`, found `&LinkingBundle`
+  |                 |
+  |                 arguments to this function are incorrect
+  |
+  = note: expected reference `&VerifiedLinkingBundle`
+             found reference `&LinkingBundle`
+note: associated function defined here
+ --> src/identity_records/linking_bundle/target.rs
+  |
+  |     pub fn from_verified_bundle(
+  |            ^^^^^^^^^^^^^^^^^^^^

@@ -47,10 +47,24 @@ use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, RemoteDevice, StaleListOutcome, VerifiedDeviceList,
 };
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
+use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
+use pigeon_crypto::identity_records::linking_bundle::close_proof::LinkingCloseProof;
+use pigeon_crypto::identity_records::linking_bundle::error::LinkingBundleError;
+use pigeon_crypto::identity_records::linking_bundle::fingerprint::{
+    LINKING_FINGERPRINT_BYTES, LinkingFingerprint,
+};
+use pigeon_crypto::identity_records::linking_bundle::target::VerifiedLinkingTarget;
+use pigeon_crypto::identity_records::linking_bundle::temporary::{
+    LINKING_NONCE_BYTES, TemporaryIdentity, sign_linking_bundle,
+};
+use pigeon_crypto::identity_records::linking_bundle::verified::{
+    CanonicalLinkingBundle, LINKING_DEVICE_ID, VerifiedLinkingBundle,
+};
 use pigeon_crypto::identity_records::profile::{
     ProfileContent, VerifiedProfile, image_reference, original_matches,
 };
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner, check_newer};
+use pigeon_crypto::intro_read_proof::IntroReadProof;
 use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
@@ -68,6 +82,7 @@ use pigeon_crypto::local_protection::{
 use pigeon_crypto::mailbox_key::{
     MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature, mailbox_id_of,
 };
+use pigeon_crypto::mailbox_proof::MailboxProofError;
 use pigeon_crypto::mailbox_registration::{
     MailboxRegistration, REGISTRATION_CONTENT_LEN, REGISTRATION_SIGNED_LEN, RegistrationOutcome,
     VersionFloor,
@@ -92,7 +107,9 @@ use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
     first_message_one_time_prekey_id,
 };
+use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes};
 use zeroize::Zeroizing;
 
 #[test]
@@ -710,4 +727,82 @@ fn the_public_limits_have_the_documented_values() {
     assert_eq!(HEADER_LEN, 35);
     assert_eq!(OBJECT_ID_LEN, 32);
     assert_eq!((FORMAT_VERSION, CIPHER_ID, KEY_VERSION), (1, 1, 1));
+}
+
+/// Card PS-594 (ADR 0025 sections 2.1 to 2.4, 2.6.2, 2.6.5, 2.8.1): the
+/// temporary identity, the linking bundle and its witnesses, the close proof
+/// and the verified linking target.
+#[test]
+fn every_linking_bundle_function_has_the_documented_signature() {
+    // temporary.rs
+    let _: fn(&dyn Clock) -> Result<TemporaryIdentity, LinkingBundleError> =
+        TemporaryIdentity::generate;
+    let _: fn(&TemporaryIdentity) -> AccountId = TemporaryIdentity::account_id;
+    let _: for<'a> fn(&'a TemporaryIdentity) -> &'a IdentityPublicKey =
+        TemporaryIdentity::identity_public_key;
+    let _: for<'a> fn(&'a TemporaryIdentity) -> &'a DeviceAuthPublicKey =
+        TemporaryIdentity::device_auth_public_key;
+    let _: fn(
+        &TemporaryIdentity,
+        &[u8],
+        &ChallengeNonce,
+    ) -> Result<IntroReadProof, MailboxProofError> = TemporaryIdentity::sign_intro_read;
+    let _: fn(&TemporaryIdentity) -> RegistrationId = TemporaryIdentity::registration_id;
+    let _: fn(&TemporaryIdentity) -> u32 = TemporaryIdentity::signed_prekey_id;
+    let _: fn(&TemporaryIdentity) -> u32 = TemporaryIdentity::kyber_prekey_id;
+    let _: fn(&TemporaryIdentity, &[u8]) -> bool = TemporaryIdentity::nonce_matches;
+    let _: fn(&TemporaryIdentity, fn(&[u8; LINKING_NONCE_BYTES]) -> u8) -> u8 =
+        TemporaryIdentity::with_nonce::<u8>;
+    let _: fn(
+        &TemporaryIdentity,
+        &[u8],
+        &ChallengeNonce,
+    ) -> Result<LinkingCloseProof, MailboxProofError> = TemporaryIdentity::sign_linking_close;
+    let _: fn(&TemporaryIdentity, u64) -> Result<VerifiedLinkingBundle, LinkingBundleError> =
+        sign_linking_bundle;
+    // bundle.rs: a parsed bundle is not a witness.
+    let _: fn(&[u8]) -> Result<LinkingBundle, LinkingBundleError> = LinkingBundle::parse;
+    let _: fn(&LinkingBundle) -> &[u8; 1881] = LinkingBundle::as_bytes;
+    let _: fn(&LinkingBundle) -> u64 = LinkingBundle::created_at_ms;
+    let _: fn(&LinkingBundle) -> LinkingFingerprint = LinkingBundle::fingerprint;
+    let _: fn(LinkingBundle) -> Result<CanonicalLinkingBundle, LinkingBundleError> =
+        LinkingBundle::check_keys;
+    // fingerprint.rs
+    let _: fn(&[u8]) -> Result<LinkingFingerprint, LinkingBundleError> =
+        LinkingFingerprint::from_bytes;
+    let _: fn(&LinkingFingerprint) -> &[u8; LINKING_FINGERPRINT_BYTES] =
+        LinkingFingerprint::as_bytes;
+    // verified.rs: the only constructors of the witness.
+    let _: fn(CanonicalLinkingBundle) -> Result<VerifiedLinkingBundle, LinkingBundleError> =
+        CanonicalLinkingBundle::verify;
+    let _: fn(LinkingBundle) -> Result<VerifiedLinkingBundle, LinkingBundleError> =
+        VerifiedLinkingBundle::verify;
+    let _: fn(
+        LinkingBundle,
+        &[u8; 32],
+        &LinkingFingerprint,
+    ) -> Result<VerifiedLinkingBundle, LinkingBundleError> = VerifiedLinkingBundle::verify_for_code;
+    let _: for<'a> fn(&'a CanonicalLinkingBundle) -> &'a AccountId =
+        CanonicalLinkingBundle::account_id;
+    let _: for<'a> fn(&'a VerifiedLinkingBundle) -> &'a AccountId =
+        VerifiedLinkingBundle::account_id;
+    let _: fn(&VerifiedLinkingBundle) -> DeviceId = VerifiedLinkingBundle::device_id;
+    let _: fn(&VerifiedLinkingBundle) -> IntroQueueKey = VerifiedLinkingBundle::intro_queue_key;
+    let _: fn(&VerifiedLinkingBundle) -> LinkingBundleBytes = VerifiedLinkingBundle::to_wire;
+    let _: fn(&VerifiedLinkingBundle) -> LinkingFingerprint = VerifiedLinkingBundle::fingerprint;
+    let _: u8 = LINKING_DEVICE_ID;
+    // close_proof.rs
+    let _: fn(&[u8]) -> Result<LinkingCloseProof, MailboxProofError> =
+        LinkingCloseProof::from_bytes;
+    let _: fn(
+        &LinkingCloseProof,
+        &VerifiedLinkingBundle,
+        &[u8],
+        &ChallengeNonce,
+    ) -> Result<(), MailboxProofError> = LinkingCloseProof::verify;
+    // target.rs: the only constructor takes the witness.
+    let _: fn(&VerifiedLinkingBundle) -> Result<VerifiedLinkingTarget, LinkingBundleError> =
+        VerifiedLinkingTarget::from_verified_bundle;
+    let _: for<'a> fn(&'a VerifiedLinkingTarget) -> &'a PublicBundle =
+        VerifiedLinkingTarget::public_bundle;
 }

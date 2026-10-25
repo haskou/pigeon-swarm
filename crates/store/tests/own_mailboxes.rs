@@ -565,7 +565,7 @@ fn advance_and_discard(
 }
 
 #[test]
-fn an_advance_stores_the_next_version_and_keeps_the_old_key_until_it_is_discarded() {
+fn an_advance_stores_the_next_version_and_removes_the_old_key() {
     let (root_key, database_key, wrapped) = real_keys("own mailboxes password");
     let directory = tempfile::tempdir().unwrap();
     let (path, database) = new_database(&directory, &database_key);
@@ -594,6 +594,42 @@ fn an_advance_stores_the_next_version_and_keeps_the_old_key_until_it_is_discarde
         after.write_key().public_key().unwrap(),
         rotated.public_key().unwrap()
     );
+    assert!(
+        database
+            .get(&write_key_record_name(id.as_bytes(), 1))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        load_write_key(&database, &root_key, &id, 1)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn an_advance_inside_a_transaction_keeps_the_old_key_until_the_discard_is_called() {
+    let (root_key, database_key, _) = real_keys("own mailboxes password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let public = network(b"public");
+    let id = create(
+        &database,
+        &root_key,
+        &public,
+        &mailbox_key(&root_key),
+        &write_key(&root_key),
+        1,
+    )
+    .unwrap();
+    let before = load(&database, &root_key, &public).unwrap().unwrap();
+
+    database
+        .transaction(|transaction| {
+            advance_in(transaction, &root_key, &before, &write_key(&root_key)).map(|_| ())
+        })
+        .unwrap();
+
     assert!(
         load_write_key(&database, &root_key, &id, 1)
             .unwrap()
@@ -754,6 +790,51 @@ fn an_advance_from_a_stale_read_is_refused_and_changes_nothing() {
     );
     assert!(
         load_write_key(&database, &root_key, &id, 3)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_stale_advance_is_refused_as_changed_and_leaves_version_1_key_1_and_no_key_2() {
+    let (root_key, database_key, _) = real_keys("own mailboxes password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let public = network(b"public");
+    let id = create(
+        &database,
+        &root_key,
+        &public,
+        &mailbox_key(&root_key),
+        &write_key(&root_key),
+        1,
+    )
+    .unwrap();
+    let stale = load(&database, &root_key, &public).unwrap().unwrap();
+    let name = mailbox_record_name(b"public");
+    let first_key_record = database
+        .get(&write_key_record_name(id.as_bytes(), 1))
+        .unwrap()
+        .unwrap();
+    // Another writer moved the mailbox record after the read, at the same version.
+    let stored = database.get(&name).unwrap().unwrap().to_vec();
+    let moved = flipped(&stored, stored.len() - 1);
+    database.put(&name, &moved).unwrap();
+
+    let refused = error_of(advance(&database, &root_key, &stale, &write_key(&root_key)));
+
+    assert_eq!(refused, StoreError::OwnMailboxChanged);
+    assert_eq!(database.get(&name).unwrap().unwrap().to_vec(), moved);
+    assert_eq!(
+        database
+            .get(&write_key_record_name(id.as_bytes(), 1))
+            .unwrap()
+            .unwrap(),
+        first_key_record
+    );
+    assert!(
+        database
+            .get(&write_key_record_name(id.as_bytes(), 2))
             .unwrap()
             .is_none()
     );

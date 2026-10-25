@@ -303,9 +303,10 @@ pub fn load_write_key(
         .map_err(open_error)
 }
 
-/// Moves `mailbox` to the next registration version with `new_write_key`, in
-/// one transaction. Returns the step, to hand to
-/// [`discard_superseded_write_key_in`].
+/// Moves `mailbox` to the next registration version with `new_write_key` and
+/// deletes the sealed write key of the version it leaves, all in one
+/// transaction (PS-558): a crash leaves both records or only the new one.
+/// Returns the step.
 ///
 /// # Errors
 ///
@@ -316,7 +317,11 @@ pub fn advance(
     mailbox: &OwnMailbox,
     new_write_key: &MailboxWriteKey,
 ) -> Result<Advance, StoreError> {
-    database.transaction(|transaction| advance_in(transaction, root_key, mailbox, new_write_key))
+    database.transaction(|transaction| {
+        let step = advance_in(transaction, root_key, mailbox, new_write_key)?;
+        discard_superseded_write_key_in(transaction, &step)?;
+        Ok(step)
+    })
 }
 
 /// Moves `mailbox` (as the caller read it) to registration version `v + 1`
@@ -328,15 +333,17 @@ pub fn advance(
 ///
 /// # Errors
 ///
-/// [`StoreError::OwnMailboxWriteKeyNotNew`] when `new_write_key` has the
-/// public half of the current one, [`StoreError::OwnMailboxVersionExhausted`]
-/// when the version cannot go up, [`StoreError::OwnMailboxAlreadyExists`] when
-/// [`StoreError::OwnMailboxChanged`] when the stored mailbox is no longer
-/// exactly what `mailbox` was read from (checked first, so a lost race is
-/// always this retry signal), [`StoreError::OwnMailboxAlreadyExists`] when the
-/// mailbox is unchanged but a stray record of version `v + 1` is already there, [`StoreError::Protection`] or
-/// [`StoreError::Crypto`] when the key cannot be sealed, [`StoreError::Sqlite`].
-/// The caller returns the error from its closure to roll the transaction back.
+/// - [`StoreError::OwnMailboxWriteKeyNotNew`]: `new_write_key` has the public
+///   half of the current one.
+/// - [`StoreError::OwnMailboxVersionExhausted`]: the version cannot go up.
+/// - [`StoreError::OwnMailboxChanged`]: the stored mailbox is no longer what
+///   `mailbox` was read from (checked first: a lost race is always this signal).
+/// - [`StoreError::OwnMailboxAlreadyExists`]: the mailbox is unchanged but a
+///   stray record of version `v + 1` exists.
+/// - [`StoreError::Protection`], [`StoreError::Crypto`]: sealing failed.
+/// - [`StoreError::Sqlite`]: the database failed.
+///
+/// The caller returns the error from its closure to roll back.
 pub fn advance_in(
     transaction: &Transaction<'_>,
     root_key: &RootKey,

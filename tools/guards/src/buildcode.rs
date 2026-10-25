@@ -88,16 +88,15 @@ pub const APPROVED_BUILD_SCRIPTS: &[ApprovedBuildScript] = &[ApprovedBuildScript
     member: "pigeon-proto",
     build_script: "build.rs",
     generated_files: &[
-        "pigeon.mailbox.v0.rs",
         "pigeon.identity.v1.rs",
         "pigeon.directory.v0.rs",
         "pigeon.mailbox.v1.rs",
     ],
-    reason: "prost-build writes the message types of proto/mailbox.proto, identity.proto, \
-             directory.proto and mailbox_v1.proto (structs deriving prost::Message); the \
-             script reads only those four files, runs protoc and writes nothing else",
-    source: "crates/proto/build.rs (prost_build::compile_protos on the four .proto files); \
-             the four include! sites in crates/proto/src/{mailbox,mailbox_v1,identity_records,directory}.rs",
+    reason: "prost-build writes the message types of proto/identity.proto, directory.proto \
+             and mailbox_v1.proto (structs deriving prost::Message); the script reads only \
+             those three files, runs protoc and writes nothing else",
+    source: "crates/proto/build.rs (prost_build::compile_protos on the three .proto files); \
+             the three include! sites in crates/proto/src/{mailbox_v1,identity_records,directory}.rs",
 }];
 
 /// The row for `member`, if any.

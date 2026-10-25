@@ -7,9 +7,8 @@
 use std::sync::Arc;
 
 use clap::Parser as _;
-use libp2p::Multiaddr;
+use libp2p::{Multiaddr, identity::Keypair};
 use pigeon_node::{
-    auth::DenyAll,
     challenge::ChallengeBook,
     config::Config,
     mailbox_v1::{
@@ -46,6 +45,18 @@ pub async fn serve_v1(extra_args: &[&str]) -> Served {
 /// Starts a node with `extra_args` as flags and `confirms` as the confirm floor
 /// and confirmed set of its mailboxes.
 pub async fn serve_v1_with(extra_args: &[&str], confirms: Arc<dyn ConfirmState>) -> Served {
+    serve_v1_as(extra_args, confirms, Keypair::generate_ed25519())
+        .await
+        .0
+}
+
+/// Like [`serve_v1_with`] with the identity `keypair`, and returns the event
+/// feed of the node as well (a test that lists the identity of a peer needs it).
+pub async fn serve_v1_as(
+    extra_args: &[&str],
+    confirms: Arc<dyn ConfirmState>,
+    keypair: Keypair,
+) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
     let mut args = vec!["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"];
     args.extend_from_slice(extra_args);
     let config = Config::try_parse_from(args).unwrap();
@@ -73,7 +84,7 @@ pub async fn serve_v1_with(extra_args: &[&str], confirms: Arc<dyn ConfirmState>)
         writes,
         store.clone(),
     );
-    let node = Node::new(&config, store.clone(), Arc::new(DenyAll))
+    let node = Node::with_identity(&config, keypair)
         .unwrap()
         .serving_mailbox_v1(service);
     let (stop, stopped) = oneshot::channel::<()>();
@@ -93,11 +104,14 @@ pub async fn serve_v1_with(extra_args: &[&str], confirms: Arc<dyn ConfirmState>)
             break addr;
         }
     };
-    Served {
-        addr,
-        store,
-        clock,
-        _dir: dir,
-        _stop: stop,
-    }
+    (
+        Served {
+            addr,
+            store,
+            clock,
+            _dir: dir,
+            _stop: stop,
+        },
+        report,
+    )
 }

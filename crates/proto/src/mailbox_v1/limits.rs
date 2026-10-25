@@ -3,9 +3,9 @@
 //! in one place, with the compile-time checks that the largest message the
 //! field rules allow fits its cap.
 //!
-//! The blob, blob-count and response-blob limits are the ones of `/0` (spec
-//! §4.5; ADR 0021 §2.12: "keeps the limits of `pigeon-proto`"), re-exported
-//! from the shared limits module. Only the lengths the new messages add are
+//! The blob, blob-count and response-blob limits are the ones the retired `/0`
+//! had (spec §4.5; ADR 0021 §2.12: "keeps the limits of `pigeon-proto`"),
+//! re-exported from the shared limits module. Only the lengths the new messages add are
 //! defined here.
 
 use crate::identity_records::CLASSICAL_SIGNATURE_BYTES;

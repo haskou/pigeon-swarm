@@ -15,77 +15,35 @@ use std::{
     time::{Duration, Instant},
 };
 
-use clap::Parser as _;
-use common::{TestClient, WAIT, random_mailbox};
-use libp2p::{Multiaddr, identity::Keypair};
-use pigeon_node::{
-    auth::DenyAll,
-    config::Config,
-    node::{Node, NodeEvent},
-    store::{MemoryMailboxStore, StoreLimits},
+use common::{
+    TestClient, is_probe_answer, probe_request,
+    served::{Served, serve_v1_as},
 };
-use pigeon_proto::mailbox::{ErrorCode, Put, Request, Response};
-use tokio::sync::{mpsc, oneshot};
-
-const STORE_LIMITS: StoreLimits = StoreLimits {
-    max_total_bytes: 1 << 20,
-    max_blobs_per_mailbox: 1000,
-};
-
-/// A running node; dropping it stops the node.
-struct Served {
-    addr: Multiaddr,
-    _stop: oneshot::Sender<()>,
-}
+use libp2p::{PeerId, identity::Keypair};
+use pigeon_node::{mailbox_v1::replay::NoConfirms, node::NodeEvent};
+use tokio::sync::mpsc;
 
 async fn serve(extra_args: &[&str]) -> Served {
     serve_as(extra_args, Keypair::generate_ed25519()).await.0
 }
 
-/// Starts a node with the given identity and returns it with its event feed.
+/// Starts a node that serves `/pigeon/mailbox/1` with the given identity and
+/// returns it with its event feed.
 async fn serve_as(
     extra_args: &[&str],
     keypair: Keypair,
 ) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
-    let mut args = vec!["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"];
-    args.extend_from_slice(extra_args);
-    let config = Config::try_parse_from(args).unwrap();
-    config.validate().unwrap();
-    let store = Arc::new(MemoryMailboxStore::new(STORE_LIMITS));
-    let node = Node::with_identity(&config, store.clone(), Arc::new(DenyAll), keypair).unwrap();
-    let (stop, stopped) = oneshot::channel::<()>();
-    let (events, mut report) = mpsc::unbounded_channel();
-    tokio::spawn(node.run(
-        async move {
-            let _ = stopped.await;
-        },
-        events,
-    ));
-    let addr = loop {
-        if let NodeEvent::Listening(addr) = tokio::time::timeout(WAIT, report.recv())
-            .await
-            .unwrap()
-            .unwrap()
-        {
-            break addr;
-        }
-    };
-    (Served { addr, _stop: stop }, report)
+    serve_v1_as(extra_args, Arc::new(NoConfirms), keypair).await
 }
 
-/// A `Put`, which any peer may send and needs no proof; the node denies it
-/// (ADR 0021 section 2.12), which still costs one request of the bucket.
-fn put() -> Request {
-    Request::Put(Put {
-        mailbox_id: random_mailbox(),
-        blob: vec![1; 10],
-        replica: false,
-    })
-}
-
-/// The one answer to a `/0` `Put`.
-fn denied() -> Response {
-    Response::Error(ErrorCode::Denied)
+/// Sends the probe request (a read challenge, which any peer may ask for and
+/// needs no proof) and reports whether the node answered it. A request over the
+/// rate limit gets no answer: the node ends the stream.
+async fn is_answered(client: &mut TestClient, node: PeerId) -> bool {
+    client
+        .request_v1(node, probe_request())
+        .await
+        .is_ok_and(|response| is_probe_answer(&response))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -94,20 +52,20 @@ async fn a_connection_over_its_request_rate_is_not_served_and_others_are() {
     let mut greedy = TestClient::new();
     let greedy_peer = greedy.connect(&node.addr).await;
     for _ in 0..3 {
-        assert_eq!(greedy.request(greedy_peer, put()).await.unwrap(), denied());
+        assert!(is_answered(&mut greedy, greedy_peer).await);
     }
     // The fourth request in the same instant finds the bucket empty: the node
     // ends the stream without an answer.
-    assert!(greedy.request(greedy_peer, put()).await.is_err());
+    assert!(!is_answered(&mut greedy, greedy_peer).await);
 
     // Another connection has a bucket of its own.
     let mut calm = TestClient::new();
     let calm_peer = calm.connect(&node.addr).await;
-    assert_eq!(calm.request(calm_peer, put()).await.unwrap(), denied());
+    assert!(is_answered(&mut calm, calm_peer).await);
 
     // One second later the greedy connection has earned a request back.
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    assert_eq!(greedy.request(greedy_peer, put()).await.unwrap(), denied());
+    assert!(is_answered(&mut greedy, greedy_peer).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -125,7 +83,7 @@ async fn a_source_prefix_over_its_share_is_refused_while_a_member_keeps_being_se
         assert!(!stranger.try_connect(&node.addr).await);
     }
     // The member that was already connected is served as before.
-    assert_eq!(member.request(member_peer, put()).await.unwrap(), denied());
+    assert!(is_answered(&mut member, member_peer).await);
 
     // When a connection closes, its slot is free again.
     drop(second);
@@ -164,10 +122,9 @@ async fn a_third_connection_is_refused_when_the_incoming_per_peer_and_per_prefix
     // The node may close a connection right after its handshake, so the
     // refusal shows either at the dial or in the first request.
     let peer = common::peer_of(&node.addr);
-    let third_served =
-        third.try_connect(&node.addr).await && third.request(peer, put()).await.is_ok();
+    let third_served = third.try_connect(&node.addr).await && is_answered(&mut third, peer).await;
     assert!(!third_served, "a third incoming connection was served");
-    assert_eq!(first.request(peer, put()).await.unwrap(), denied());
+    assert!(is_answered(&mut first, peer).await);
 }
 
 /// One slot, a burst of 5 and 1 request per second: a client that reconnects as
@@ -203,11 +160,7 @@ async fn reconnecting_does_not_bring_back_the_burst() {
         }
         assert!(connected, "could not reconnect");
         for _ in 0..BURST {
-            if client
-                .request(peer, put())
-                .await
-                .is_ok_and(|answer| answer == denied())
-            {
+            if is_answered(&mut client, peer).await {
                 served += 1;
             }
         }
@@ -229,8 +182,8 @@ async fn reconnecting_does_not_bring_back_the_burst() {
 }
 
 /// Starts B, which lists the identity of A (or does not), and sends it 60
-/// requests on one connection as A; returns how many B answered. B denies a
-/// `/0` `Put`, but it answers it: a request that was rate limited gets no answer.
+/// requests on one connection as A; returns how many B answered. A request that
+/// was rate limited gets no answer.
 async fn requests_answered_for_sixty(b_lists_a: bool) -> usize {
     const REQUESTS: usize = 60;
     let a_keypair = Keypair::generate_ed25519();
@@ -248,7 +201,7 @@ async fn requests_answered_for_sixty(b_lists_a: bool) -> usize {
     let b_peer = as_a.connect(&b.addr).await;
     let mut answered = 0;
     for _ in 0..REQUESTS {
-        if as_a.request(b_peer, put()).await.is_ok() {
+        if is_answered(&mut as_a, b_peer).await {
             answered += 1;
         }
     }

@@ -7,7 +7,9 @@
 //!
 //! Module graph, without cycles: `limits` ← `error` ← `mailbox_id` ←
 //! [`challenge`] ← [`mailbox`]. The first three are crate-private; their items
-//! are public through re-exports in [`challenge`] and [`mailbox`].
+//! are public through re-exports in [`challenge`] and [`mailbox`]. [`mailbox`]
+//! no longer holds a protocol: `/pigeon/mailbox/0` was retired and removed
+//! (PS-585, ADR 0021 §2.12), and only the shared [`mailbox::MailboxId`] stays.
 //!
 //! [`identity_records`] holds the identity records of spec §3.1 (`IdentityDoc`,
 //! `DeviceList`, `Profile`): their signing domains, the canonical bytes the
@@ -19,10 +21,10 @@
 //! the one-time prekey batch), their signing domains and caps (PS-310). It
 //! depends only on [`identity_records`] for the shared lengths.
 //!
-//! [`mailbox_v1`] holds the wire types of `/pigeon/mailbox/1` (ADR 0021 §2.12):
-//! the registration record, the write proof, challenges with a purpose and the
-//! intro requests. It sits beside [`mailbox`] (`/0`) until the node and the SDK
-//! move over (PS-498, PS-501) and depends only on the shared modules.
+//! [`mailbox_v1`] holds the wire types of `/pigeon/mailbox/1` (ADR 0021 §2.12),
+//! the only mailbox protocol: the registration record, the write proof,
+//! challenges with a purpose and the intro requests. It depends only on the
+//! shared modules.
 //!
 //! [`session_binding`] holds the CB1 session binding statement (ADR 0011 §2.6): the
 //! signing domain and the 190 bytes the initiating device signs (PS-481).

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test helpers: a client that speaks `/pigeon/mailbox/0`, and node processes.
+//! Test helpers: a client that speaks `/pigeon/mailbox/1` and the directory
+//! protocol, and node processes.
 #![allow(dead_code, reason = "each test binary uses a subset")]
 
 use std::{
@@ -24,11 +25,7 @@ use pigeon_node::{
     config::Config,
     node::{Behaviour, BehaviourEvent, build_swarm_with_identity},
 };
-use pigeon_proto::{
-    challenge::{ChallengeNonce, ChallengeRequest},
-    mailbox::{MailboxId, Request, Response},
-    mailbox_v1 as v1,
-};
+use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId, mailbox_v1 as v1};
 
 pub mod intro_node;
 pub mod mailbox_owner;
@@ -53,6 +50,19 @@ pub fn unix_ms() -> u64 {
 /// A fresh random 256-bit mailbox id (what a client picks for a new mailbox).
 pub fn random_mailbox() -> MailboxId {
     MailboxId::new(rand::random())
+}
+
+/// A request any peer may send and that costs the node one token of the
+/// request rate of the connection: a read challenge, which the node issues for
+/// any mailbox id, registered or not (ADR 0021 section 2.4). Needs a node that
+/// serves `/pigeon/mailbox/1`.
+pub fn probe_request() -> v1::Request {
+    v1::Request::Challenge(v1::ChallengeRequest::MailboxRead(random_mailbox()))
+}
+
+/// Whether `response` is the answer to [`probe_request`].
+pub fn is_probe_answer(response: &v1::Response) -> bool {
+    matches!(response, v1::Response::Challenge { .. })
 }
 
 /// The peer id at the end of a `/p2p/` address.
@@ -146,54 +156,6 @@ impl TestClient {
             self.authenticated.insert(peer);
         }
         connected
-    }
-
-    /// Asks `node` for a challenge to read `mailbox`.
-    pub async fn challenge(&mut self, node: PeerId, mailbox: MailboxId) -> ChallengeNonce {
-        let request = Request::Challenge(ChallengeRequest {
-            mailbox_id: mailbox,
-        });
-        match self.request(node, request).await.unwrap() {
-            Response::Challenge { nonce } => nonce,
-            other => panic!("expected a challenge, got {other:?}"),
-        }
-    }
-
-    /// Sends one request and waits for its response.
-    pub async fn request(
-        &mut self,
-        peer: PeerId,
-        request: Request,
-    ) -> Result<Response, OutboundFailure> {
-        let id = self
-            .swarm
-            .behaviour_mut()
-            .mailbox
-            .send_request(&peer, request);
-        tokio::time::timeout(WAIT, async {
-            loop {
-                match self.swarm.select_next_some().await {
-                    SwarmEvent::Behaviour(BehaviourEvent::Mailbox(
-                        request_response::Event::Message {
-                            message:
-                                request_response::Message::Response {
-                                    request_id,
-                                    response,
-                                },
-                            ..
-                        },
-                    )) if request_id == id => return Ok(response),
-                    SwarmEvent::Behaviour(BehaviourEvent::Mailbox(
-                        request_response::Event::OutboundFailure {
-                            request_id, error, ..
-                        },
-                    )) if request_id == id => return Err(error),
-                    _ => {}
-                }
-            }
-        })
-        .await
-        .expect("timed out waiting for a response")
     }
 }
 

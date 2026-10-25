@@ -5,8 +5,9 @@
 clients store end-to-end encrypted blobs in them for their owners. Registering,
 reading and writing a mailbox are served on a new protocol, `/pigeon/mailbox/1`
 (see [Mailbox registrations and upgrading](#mailbox-registrations-and-upgrading)
-and [Writing to a mailbox](#writing-to-a-mailbox)); `/pigeon/mailbox/0` denies
-every request. The node never sees plaintext. Swarm storage,
+and [Writing to a mailbox](#writing-to-a-mailbox)); the earlier protocol,
+`/pigeon/mailbox/0`, is gone, and a client that dials it fails because the node
+does not support it. The node never sees plaintext. Swarm storage,
 private networks and governance are not part of it yet.
 
 Build and tooling details are in [the developer guide](../dev.md); the
@@ -194,12 +195,13 @@ freed filesystem blocks until those blocks are reused. Protection of data at res
 is the host's disk encryption. Another process can still open the file to look at
 it while the node runs; writes are serialized by SQLite's file lock.
 
-`Register`, `Get` and `Put` on `/pigeon/mailbox/0` are always denied, and a
-denied `Put` is neither stored nor forwarded. A `Put` there carries no write
-proof, and `/1` reads the same mailboxes: accepting it would let anyone who
-knows a mailbox id fill a mailbox its owner reads, past the write grant and its
-revocation (ADR 0021 sections 2.5, 2.6 and 2.12). Blobs reach a mailbox only
-through the signed write of `/pigeon/mailbox/1`. The node has no setting to
+The node does not serve `/pigeon/mailbox/0` at all: a dial to it fails as an
+unsupported protocol, so a `Put` there is neither stored nor forwarded. A `Put`
+on that protocol carried no write proof, and `/1` reads the same mailboxes:
+accepting it would let anyone who knows a mailbox id fill a mailbox its owner
+reads, past the write grant and its revocation (ADR 0021 sections 2.5, 2.6 and
+2.12). Blobs reach a mailbox only through the signed write of
+`/pigeon/mailbox/1`. The node has no setting to
 forward writes to its peers.
 
 ## Writing to a mailbox

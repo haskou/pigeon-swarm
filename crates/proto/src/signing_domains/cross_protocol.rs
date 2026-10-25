@@ -111,7 +111,7 @@ const SAMPLE_FIELDS: &[&[u8]] = &[
 mod tests {
     use super::*;
     use crate::identity_records::wire::{DeviceList, IdentityDoc, Profile};
-    use crate::mailbox::wire::GetRequest;
+    use crate::mailbox_v1::wire::GetRequest;
 
     #[test]
     fn no_signing_domain_is_prefix_related_to_a_libsignal_signing_context() {

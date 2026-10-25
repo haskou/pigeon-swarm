@@ -4,7 +4,7 @@
 //! loopback, real signed records. A publisher node and a reader node are two
 //! separate libp2p peers; what one publishes the other fetches.
 //!
-//! The rate bucket is shared with the mailbox protocol, which is tested on an
+//! The rate bucket is shared with `/pigeon/mailbox/1`, which is tested on an
 //! in-process node (the same code the binary runs, with a test-chosen rate).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
@@ -18,17 +18,18 @@ use std::{sync::Arc, time::Duration};
 
 use clap::Parser as _;
 use common::records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX};
-use common::{NodeProcess, TestClient, WAIT, peer_of, random_mailbox};
+use common::{NodeProcess, TestClient, WAIT, is_probe_answer, peer_of, probe_request};
 use libp2p::{Multiaddr, PeerId, identity::Keypair};
+use pigeon_crypto::clock::Clock;
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_node::{
-    auth::DenyAll,
     config::Config,
     directory::DirectoryStores,
+    mailbox_v1,
     node::{Node, NodeEvent},
-    store::{MemoryMailboxStore, StoreLimits},
+    store::SqliteMailboxStore,
 };
-use pigeon_proto::mailbox::{ErrorCode as MailboxErrorCode, Put, Request, Response};
+use pigeon_platform::clock::SystemClock;
 use tokio::sync::{mpsc, oneshot};
 
 const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";
@@ -264,7 +265,8 @@ struct Served {
     _data: tempfile::TempDir,
 }
 
-/// An in-process node that serves both protocols, with `extra_args`.
+/// An in-process node that serves the directory and `/pigeon/mailbox/1`, with
+/// `extra_args`.
 async fn serve_both(extra_args: &[&str]) -> Served {
     let data = tempfile::tempdir().unwrap();
     let mut args = vec!["pigeon-node", "--listen", LISTEN_TCP, "--data-dir"];
@@ -273,14 +275,18 @@ async fn serve_both(extra_args: &[&str]) -> Served {
     let config = Config::try_parse_from(args).unwrap();
     config.validate().unwrap();
     let keypair = Keypair::generate_ed25519();
-    let stores = DirectoryStores::open_for(&config, &PeerId::from(keypair.public())).unwrap();
-    let mailboxes = Arc::new(MemoryMailboxStore::new(StoreLimits {
-        max_total_bytes: 1 << 20,
-        max_blobs_per_mailbox: 100,
-    }));
-    let node = Node::with_identity(&config, mailboxes, Arc::new(DenyAll), keypair)
+    let peer_id = PeerId::from(keypair.public());
+    let stores = DirectoryStores::open_for(&config, &peer_id).unwrap();
+    let mailboxes = Arc::new(
+        SqliteMailboxStore::open(&data.path().join("mailboxes.db"), config.store_limits()).unwrap(),
+    );
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let mailbox_v1 =
+        mailbox_v1::wiring::build(&config, &mailboxes, &stores, &peer_id, &clock).unwrap();
+    let node = Node::with_identity(&config, keypair)
         .unwrap()
-        .serving_directory(stores.service());
+        .serving_directory(stores.service())
+        .serving_mailbox_v1(mailbox_v1.service);
     let (stop, stopped) = oneshot::channel::<()>();
     let (events, mut report) = mpsc::unbounded_channel();
     tokio::spawn(node.run(
@@ -305,17 +311,13 @@ async fn serve_both(extra_args: &[&str]) -> Served {
     }
 }
 
-/// The answer to a `/0` `Put`, which costs a request of the bucket and nothing else.
-fn denied_put() -> Response {
-    Response::Error(MailboxErrorCode::Denied)
-}
-
-fn put() -> Request {
-    Request::Put(Put {
-        mailbox_id: random_mailbox(),
-        blob: vec![1; 10],
-        replica: false,
-    })
+/// Sends the mailbox probe (a read challenge, which costs a request of the
+/// bucket and nothing else) and reports whether the node answered it.
+async fn mailbox_probe_answered(client: &mut TestClient, node: PeerId) -> bool {
+    client
+        .request_v1(node, probe_request())
+        .await
+        .is_ok_and(|response| is_probe_answer(&response))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -326,8 +328,8 @@ async fn directory_and_mailbox_requests_spend_one_bucket_per_connection() {
     let peer = client.connect(&node.addr).await;
 
     // Two mailbox requests and one directory request use the burst of three.
-    assert_eq!(client.request(peer, put()).await.unwrap(), denied_put());
-    assert_eq!(client.request(peer, put()).await.unwrap(), denied_put());
+    assert!(mailbox_probe_answered(&mut client, peer).await);
+    assert!(mailbox_probe_answered(&mut client, peer).await);
     let answer = client
         .directory_request(peer, fetch(RecordKind::Profile, &alice))
         .await
@@ -341,7 +343,7 @@ async fn directory_and_mailbox_requests_spend_one_bucket_per_connection() {
             .await
             .is_err()
     );
-    assert!(client.request(peer, put()).await.is_err());
+    assert!(!mailbox_probe_answered(&mut client, peer).await);
 
     // Another connection has a bucket of its own.
     let mut other = TestClient::new();
@@ -418,11 +420,7 @@ async fn a_node_without_a_directory_service_answers_nothing_on_the_protocol() {
         data.path().to_str().unwrap(),
     ])
     .unwrap();
-    let mailboxes = Arc::new(MemoryMailboxStore::new(StoreLimits {
-        max_total_bytes: 1 << 20,
-        max_blobs_per_mailbox: 100,
-    }));
-    let node = Node::new(&config, mailboxes, Arc::new(DenyAll)).unwrap();
+    let node = Node::new(&config).unwrap();
     let (_stop, stopped) = oneshot::channel::<()>();
     let (events, mut report) = mpsc::unbounded_channel();
     tokio::spawn(node.run(

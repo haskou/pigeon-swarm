@@ -13,7 +13,6 @@ use libp2p::{
 };
 
 use crate::{
-    codec::{MailboxCodec, protocol},
     codec_v1::{MailboxV1Codec, protocol as mailbox_v1_protocol},
     connection_gate::{ConnectionGate, GateLimits},
     directory::{DirectoryCodec, protocol as directory_protocol},
@@ -45,10 +44,7 @@ pub enum NodeError {
 mod behaviour {
     #![allow(missing_docs)]
 
-    use super::{
-        ConnectionGate, DirectoryCodec, MailboxCodec, MailboxV1Codec, identify, ping,
-        request_response,
-    };
+    use super::{ConnectionGate, DirectoryCodec, MailboxV1Codec, identify, ping, request_response};
     use libp2p::swarm::NetworkBehaviour;
 
     /// The behaviours of the node.
@@ -57,8 +53,6 @@ mod behaviour {
         /// Connection limits. First, so that a refused connection reaches no
         /// other behaviour (PS-128).
         pub gate: ConnectionGate,
-        /// `/pigeon/mailbox/0`.
-        pub mailbox: request_response::Behaviour<MailboxCodec>,
         /// `/pigeon/mailbox/1` (ADR 0021 section 2.12).
         pub mailbox_v1: request_response::Behaviour<MailboxV1Codec>,
         /// `/pigeon/directory/0` (ADR 0014).
@@ -119,10 +113,6 @@ pub fn build_swarm_with_identity(
         .with_quic()
         .with_behaviour(|key| Behaviour {
             gate: ConnectionGate::new(gate_limits),
-            mailbox: request_response::Behaviour::new(
-                [(protocol(), ProtocolSupport::Full)],
-                request_response::Config::default().with_request_timeout(request_timeout),
-            ),
             mailbox_v1: request_response::Behaviour::new(
                 [(mailbox_v1_protocol(), ProtocolSupport::Full)],
                 request_response::Config::default().with_request_timeout(request_timeout),

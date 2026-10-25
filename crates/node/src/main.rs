@@ -17,7 +17,6 @@ use clap::Parser as _;
 use libp2p::{PeerId, identity::Keypair};
 use pigeon_crypto::clock::Clock;
 use pigeon_node::{
-    auth::DenyAll,
     config::{Command, Config},
     directory::DirectoryStores,
     health,
@@ -124,10 +123,6 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         config.status_interval(),
         Arc::new(SystemClock),
     );
-    // `/pigeon/mailbox/0` has no reader left: its device-key registry was
-    // dropped with schema 2 (PS-498, ADR 0021 section 2.12), so its `Get` and
-    // `Register` stay denied (`DenyAll`). `/pigeon/mailbox/1` is served by the
-    // service below.
     // The identity is made first: the directory stores bind the one-time
     // prekey batches they accept to this node's peer id (ADR 0014 section 2.6).
     // Opening them is part of the start: a bad admission setting or an
@@ -137,7 +132,7 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let directory = DirectoryStores::open_for(&config, &node_peer_id)?;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let mailbox_v1 = mailbox_v1::wiring::build(&config, &store, &directory, &node_peer_id, &clock)?;
-    let node = Node::with_identity(&config, store.clone(), Arc::new(DenyAll), keypair)?
+    let node = Node::with_identity(&config, keypair)?
         .serving_directory(directory.service())
         .serving_mailbox_v1(mailbox_v1.service);
     // Frees the budget of expired intro blobs in queues nobody writes to or

@@ -4,14 +4,11 @@
 //! dependencies the audit found risky (`docs/security-logging.md`) stay
 //! quiet.
 //!
-//! The node runs with `RUST_LOG=trace` and serves a put, a challenge request,
-//! a register and a get that carry planted proofs over TCP (noise + yamux) and
-//! over QUIC (quinn). The `/pigeon/mailbox/0` register and get are denied
-//! since PS-498, which is the point: a refused request must not print what it
-//! carried either. Since PS-527 the same traffic also runs on
-//! `/pigeon/mailbox/1`: a registered record (mailbox key, write key and
-//! signature), a refused record, a read challenge and a served `Get` with its
-//! proof and its blob. The test plants known values in that traffic and
+//! The node runs with `RUST_LOG=trace` and serves `/pigeon/mailbox/1` traffic
+//! that carries planted proofs over TCP (noise + yamux) and over QUIC (quinn):
+//! a registered record (mailbox key, write key and signature), a refused
+//! record, a read challenge and a served `Get` with its proof and its blob. A
+//! refused request must not print what it carried either. The test plants known values in that traffic and
 //! searches the node's whole output for them in every rendering a `Debug` or
 //! `Display` could use.
 
@@ -28,18 +25,13 @@ use common::{
     NodeProcess, TestClient,
     intro_node::{queue_key_of, read_challenge_request, read_request, reserve_request},
     mailbox_owner::{Owner, fresh_write_key, register_request},
-    random_mailbox,
     records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX},
     unix_ms,
 };
 use libp2p::Multiaddr;
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::store::{SqliteMailboxStore, StoreLimits};
-use pigeon_proto::{
-    challenge::ChallengeNonce,
-    mailbox::{ErrorCode, Get, MailboxId, Put, Register, Request, Response},
-    mailbox_v1 as v1,
-};
+use pigeon_proto::{challenge::ChallengeNonce, mailbox_v1 as v1};
 
 /// Room for the one blob that each served mailbox holds.
 const LIMITS: StoreLimits = StoreLimits {
@@ -133,10 +125,6 @@ fn lines_of<'a>(output: &'a str, target: &str, trace_only: bool) -> Vec<&'a str>
         .collect()
 }
 
-fn mailbox_bytes(mailbox: MailboxId) -> Vec<u8> {
-    mailbox.as_bytes().to_vec()
-}
-
 /// A proof that is recognisable in a log in any rendering: no two bytes alike.
 fn planted_proof(first: u8) -> Vec<u8> {
     (0..64)
@@ -144,70 +132,16 @@ fn planted_proof(first: u8) -> Vec<u8> {
         .collect()
 }
 
-/// Sends a put, a register and a get that carry planted values over `addr`,
-/// and returns what was planted on the wire. The `/0` put, register and get are
-/// all denied; the `/1` mailbox of `owner` holds [`BLOB_MARKER`] in the node's
-/// database (placed before the start) and serves it.
+/// Sends the `/1` traffic of [`serve_one_v1_mailbox`] over `addr` and returns
+/// what was planted on the wire. The mailbox of `owner` holds [`BLOB_MARKER`]
+/// in the node's database (placed before the start) and serves it.
 async fn serve_one_mailbox(addr: &Multiaddr, owner: &Owner) -> Vec<Planted> {
     let mut client = TestClient::new();
     let node = client.connect(addr).await;
-    let mailbox = random_mailbox();
-    let denied = Response::Error(ErrorCode::Denied);
-
-    let register_nonce = ChallengeNonce::new([0x6B; 32]);
-    let register_proof = planted_proof(0x81);
-    let register = Request::Register(Register {
-        mailbox_id: mailbox,
-        public_key: [0x05; 33],
-        proof: register_proof.clone(),
-        challenge_nonce: register_nonce,
-    });
-    assert_eq!(client.request(node, register).await.unwrap(), denied);
-
-    let put = Request::Put(Put {
-        mailbox_id: mailbox,
-        blob: BLOB_MARKER.to_vec(),
-        replica: false,
-    });
-    // A `/0` put carries no write proof: it is denied, and its blob still must
-    // not be printed.
-    assert_eq!(client.request(node, put).await.unwrap(), denied);
-
-    let get_nonce = ChallengeNonce::new([0xA7; 32]);
-    let get_proof = planted_proof(0x13);
-    let get = Request::Get(Get {
-        mailbox_id: mailbox,
-        auth_proof: get_proof.clone(),
-        challenge_nonce: get_nonce,
-    });
-    assert_eq!(client.request(node, get).await.unwrap(), denied);
-
-    let mut planted = vec![
-        Planted {
-            label: "blob",
-            bytes: BLOB_MARKER.to_vec(),
-        },
-        Planted {
-            label: "mailbox id",
-            bytes: mailbox_bytes(mailbox),
-        },
-        Planted {
-            label: "register proof",
-            bytes: register_proof,
-        },
-        Planted {
-            label: "get proof",
-            bytes: get_proof,
-        },
-        Planted {
-            label: "register nonce",
-            bytes: register_nonce.as_bytes().to_vec(),
-        },
-        Planted {
-            label: "get nonce",
-            bytes: get_nonce.as_bytes().to_vec(),
-        },
-    ];
+    let mut planted = vec![Planted {
+        label: "blob",
+        bytes: BLOB_MARKER.to_vec(),
+    }];
     planted.extend(serve_one_v1_mailbox(&mut client, node, owner).await);
     planted
 }
@@ -423,8 +357,8 @@ async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
 #[tokio::test(flavor = "multi_thread")]
 async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces() {
     let dir = tempfile::tempdir().unwrap();
-    // A `/0` `Put` is denied, so the blob that the `Get` serves goes into the
-    // database file before the node starts.
+    // The blob that the `Get` serves goes into the database file before the
+    // node starts.
     let (tcp_owner, quic_owner) = (Owner::new(), Owner::new());
     {
         let store = SqliteMailboxStore::open(&dir.path().join("mailboxes.db"), LIMITS).unwrap();

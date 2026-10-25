@@ -1,39 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one-time challenge nonce of `/pigeon/mailbox/0` (spec §4.5: "reading
-//! requires signing a challenge") and the retired signing domains of that
-//! protocol.
+//! The one-time challenge nonce shared with `/pigeon/mailbox/1` (spec §4.5:
+//! "reading requires signing a challenge") and the retired signing domains of
+//! `/pigeon/mailbox/0`.
 //!
 //! The node issues a [`ChallengeNonce`] on request. `/pigeon/mailbox/0` is
-//! denied by every node since PS-527 and no client signs for it any more: the
-//! message builders of the two device-key proofs (`Get` and `Register`) are gone
-//! (PS-501), and `/pigeon/mailbox/1` builds its proofs in `pigeon-crypto` with
-//! the mailbox key (ADR 0021 §2.3 and §2.4). [`ChallengeNonce`] is shared with
-//! `/1` ([`crate::mailbox_v1`]).
+//! retired and removed (PS-585, ADR 0021 §2.12): no client signs for it and no
+//! node serves it. Its two device-key proofs (`Get` and `Register`) have no
+//! message builder any more (PS-501), and `/pigeon/mailbox/1` builds its proofs
+//! in `pigeon-crypto` with the mailbox key (ADR 0021 §2.3 and §2.4). The two
+//! signing domains stay registered (ADR 0001 \[A21\]) because old signatures
+//! exist. [`ChallengeNonce`] is used by `/1` ([`crate::mailbox_v1`]).
 //!
-//! This module depends only on the shared identifier, error and limit modules,
-//! never on [`crate::mailbox`], which builds its `Get` and `Challenge` messages
-//! from the types here.
+//! This module depends only on the shared identifier, error and limit modules.
 
 use std::fmt;
 
+use crate::error::ProtoError;
 pub use crate::limits::{CHALLENGE_NONCE_BYTES, MAILBOX_PUBLIC_KEY_BYTES, MAX_NODE_PEER_ID_BYTES};
-use crate::{error::ProtoError, mailbox_id::MailboxId};
 
 /// **Retired** (ADR 0021 §2.10, ADR 0001 \[A21\]): the signing domain of the
-/// device-key `Get` proof of `/pigeon/mailbox/0`. Nothing signs it any more
-/// (PS-501 removed the message builder); the string stays registered because
-/// old signatures exist, so no other use takes it.
+/// device-key `Get` proof of the retired `/pigeon/mailbox/0`. Nothing signs it
+/// any more (PS-501 removed the message builder); the string stays registered
+/// because old signatures exist, so no other use takes it.
 pub const GET_PROOF_DOMAIN: &[u8] = b"pigeon.mailbox-get.v1";
 
 /// **Retired** (ADR 0021 §2.10, ADR 0001 \[A21\]): the signing domain of the
-/// device-key `Register` proof of possession of `/pigeon/mailbox/0`. Never
-/// signed again; kept registered like [`GET_PROOF_DOMAIN`].
+/// device-key `Register` proof of possession of the retired
+/// `/pigeon/mailbox/0`. Never signed again; kept registered like
+/// [`GET_PROOF_DOMAIN`].
 pub const REGISTER_PROOF_DOMAIN: &[u8] = b"pigeon.mailbox-register.v1";
 
 /// A one-time nonce issued by a node for one mailbox.
 ///
 /// Not secret (an attacker who sees it still needs the mailbox key), but the
-/// `Debug` form shows only the first four bytes, like [`MailboxId`].
+/// `Debug` form shows only the first four bytes, like [`crate::mailbox::MailboxId`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ChallengeNonce([u8; CHALLENGE_NONCE_BYTES]);
 
@@ -69,13 +69,6 @@ impl fmt::Debug for ChallengeNonce {
             self.0[0], self.0[1], self.0[2], self.0[3]
         )
     }
-}
-
-/// Ask a node for a challenge to read a mailbox.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChallengeRequest {
-    /// The mailbox the reader wants to read.
-    pub mailbox_id: MailboxId,
 }
 
 #[cfg(test)]

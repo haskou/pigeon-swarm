@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mailbox identifier, shared by the mailbox messages and the challenge.
+//! The mailbox identifier, shared by the crates that name a mailbox.
 //!
 //! Its own module so that [`crate::challenge`] and [`crate::mailbox`] can both
 //! use it without importing each other. The public path is

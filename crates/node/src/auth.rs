@@ -4,12 +4,11 @@
 //! The node never interprets `auth_proof`; it calls the port on every `Get`
 //! (spec §4.5: reading needs a signature over a challenge, by the mailbox's
 //! registered key). The port also issues the challenge, because only the
-//! implementation knows how it will check the answer. [`DenyAll`] rejects every
-//! `Get` and serves `/pigeon/mailbox/0`, which has no key left to check since
-//! the v0 registry was dropped (PS-498, ADR 0021 section 2.12).
+//! implementation knows how it will check the answer.
 //! [`MailboxReadAuth`](crate::read_auth::MailboxReadAuth) is the reader of
 //! `/pigeon/mailbox/1`, under the mailbox key (`pigeon.mailbox-read.v1`,
-//! ADR 0021 section 2.4).
+//! ADR 0021 section 2.4). The `DenyAll` implementation that served the retired
+//! `/pigeon/mailbox/0` is gone with it (PS-585).
 
 use std::fmt;
 
@@ -92,47 +91,9 @@ pub trait MailboxAuth: Send + Sync {
     fn authorize_get(&self, request: &GetAuthRequest<'_>) -> AuthDecision;
 }
 
-/// Default implementation: rejects every `Get`.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct DenyAll;
-
-impl MailboxAuth for DenyAll {
-    fn issue_challenge(
-        &self,
-        _mailbox_id: &MailboxId,
-        _requester: &PeerId,
-    ) -> Option<ChallengeNonce> {
-        None
-    }
-
-    fn authorize_get(&self, _request: &GetAuthRequest<'_>) -> AuthDecision {
-        AuthDecision::Deny
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn deny_all_denies_everything() {
-        let id = MailboxId::new([1; 32]);
-        let nonce = ChallengeNonce::new([2; 32]);
-        let local = PeerId::random();
-        let remote = PeerId::random();
-        for proof in [&[][..], &[0; 64][..], &[0xFF; 1024][..]] {
-            let request = GetAuthRequest::new(&id, proof, &nonce, &local, &remote);
-            assert_eq!(DenyAll.authorize_get(&request), AuthDecision::Deny);
-        }
-    }
-
-    #[test]
-    fn deny_all_issues_no_challenge() {
-        assert_eq!(
-            DenyAll.issue_challenge(&MailboxId::new([1; 32]), &PeerId::random()),
-            None
-        );
-    }
 
     #[test]
     fn get_auth_request_debug_hides_the_proof_bytes() {

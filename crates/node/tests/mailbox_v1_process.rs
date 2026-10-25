@@ -22,12 +22,9 @@ use common::{
 };
 use pigeon_node::{
     registry::MailboxRegistry as _,
-    store::{MailboxStore as _, SqliteMailboxStore, StoreLimits},
+    store::{SqliteMailboxStore, StoreLimits},
 };
-use pigeon_proto::{
-    mailbox::{ErrorCode as ErrorCodeV0, Put, Request as RequestV0, Response as ResponseV0},
-    mailbox_v1::{ErrorCode, Request as RequestV1, Response},
-};
+use pigeon_proto::mailbox_v1::{ErrorCode, Request as RequestV1, Response};
 
 const BLOB: [u8; 12] = [0x3C; 12];
 const LIMITS: StoreLimits = StoreLimits {
@@ -265,50 +262,4 @@ async fn the_node_binary_denies_a_get_for_a_mailbox_nobody_registered() {
     let mut client = TestClient::new();
     let peer = client.connect(&addr).await;
     assert_eq!(client.read_v1(peer, &owner).await, denied());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_v0_put_to_the_node_binary_is_denied_and_the_blob_is_not_read_on_v1() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut node = NodeProcess::spawn(
-        dir.path(),
-        &[
-            "--listen",
-            "/ip4/127.0.0.1/tcp/0",
-            "--allow-new-mailboxes",
-            "--max-mailboxes",
-            "1",
-        ],
-    );
-    let addr = node.listen_addr("/tcp/");
-    let mut client = TestClient::new();
-    let peer = client.connect(&addr).await;
-    let owner = Owner::new();
-    assert_eq!(
-        client
-            .request_v1(peer, register_request(&owner.record(1)))
-            .await
-            .unwrap(),
-        Response::Register
-    );
-    // Anyone who knows the mailbox id can send this: it carries no write proof.
-    for replica in [false, true] {
-        let put = RequestV0::Put(Put {
-            mailbox_id: owner.id(),
-            blob: BLOB.to_vec(),
-            replica,
-        });
-        assert_eq!(
-            client.request(peer, put).await.unwrap(),
-            ResponseV0::Error(ErrorCodeV0::Denied)
-        );
-    }
-    assert_eq!(
-        client.read_v1(peer, &owner).await,
-        Response::Get { blobs: vec![] }
-    );
-    let _ = node.stop_and_collect_output();
-    // Nothing reached the file either.
-    let store = SqliteMailboxStore::open(&dir.path().join(DB_FILE), LIMITS).unwrap();
-    assert_eq!(store.blob_count(&owner.id()).unwrap(), 0);
 }

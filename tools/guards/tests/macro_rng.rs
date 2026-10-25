@@ -193,7 +193,7 @@ fn a_workspace_with_nothing_that_reaches_rand_core_needs_no_metadata() {
     assert!(
         report
             .approvals_used
-            .contains("generated-code: pigeon-proto pigeon.mailbox.v0.rs")
+            .contains("generated-code: pigeon-proto pigeon.mailbox.v1.rs")
     );
 }
 

@@ -44,5 +44,7 @@ mod store_policy_tests;
 pub use ledger::QueueKind;
 pub use limits::{IntroLimits, IntroLimitsError, IntroSettings};
 pub use purge::{CombinedPurge, IntroPurge, IntroPurgeAlreadyBound};
-pub use service::{IntroPorts, IntroService, PutOutcome, ReadOutcome, Requester, ReserveOutcome};
+pub use service::{
+    IntroPorts, IntroService, IntroSetupError, PutOutcome, ReadOutcome, Requester, ReserveOutcome,
+};
 pub use store::{IntroBlobId, IntroStore, IntroStoreError, StoredIntroBlob};

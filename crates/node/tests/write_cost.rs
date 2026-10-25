@@ -34,9 +34,9 @@ use pigeon_node::{
     store::{MemoryMailboxStore, StoreLimits},
 };
 use pigeon_platform::clock::ManualClock;
-use pigeon_proto::{
-    mailbox::MAX_BLOB_BYTES,
-    mailbox_v1::{Put, Request, limits::MAX_REQUEST_BYTES},
+use pigeon_proto::mailbox_v1::{
+    Put, Request,
+    limits::{MAX_BLOB_BYTES, MAX_REQUEST_BYTES},
 };
 
 /// The largest blob: the 256 KiB bucket of spec section 4.5.

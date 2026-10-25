@@ -1,30 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The node: one `libp2p` swarm (TCP and QUIC, Noise, Yamux) with the mailbox
-//! (`/pigeon/mailbox/0` and `/1`) and directory request-response protocols,
-//! `identify` and `ping`.
+//! (`/pigeon/mailbox/1`) and directory request-response protocols, `identify`
+//! and `ping`. `/pigeon/mailbox/0` is retired: the swarm does not register its
+//! protocol id, so a dial to it fails as an unsupported protocol (PS-585).
 //!
 //! Public network only (PS-015); private networks are under ADR PS-073. The
 //! node forwards nothing to its peers: a write reaches a mailbox only through
 //! the verified `Put` of `/pigeon/mailbox/1`, and replication of blobs with
 //! their proofs is the swarm card's (ADR 0021 section 2.11).
 
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashSet, time::Duration};
 
 use libp2p::{
     Multiaddr, PeerId, Swarm, futures::StreamExt as _, identify, identity::Keypair,
     request_response, swarm::SwarmEvent,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
-use pigeon_proto::mailbox::{Request, Response};
 use tokio::sync::mpsc;
 
 use crate::{
-    auth::MailboxAuth,
     config::{Config, PeerAddr},
     directory::{DirectoryService, Requester},
     mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
-    service::MailboxService,
-    store::MailboxStore,
 };
 
 mod directory_jobs;
@@ -52,7 +49,6 @@ pub enum NodeEvent {
 /// A node ready to run.
 pub struct Node {
     swarm: Swarm<Behaviour>,
-    service: MailboxService,
     peers: Vec<PeerAddr>,
     /// The peers that get replica treatment on `/pigeon/mailbox/1` (ADR 0021
     /// section 2.5): the `--peer`s.
@@ -72,24 +68,15 @@ impl Node {
     ///
     /// # Errors
     /// [`NodeError`] when the swarm cannot be built or an address cannot be used.
-    pub fn new(
-        config: &Config,
-        store: Arc<dyn MailboxStore>,
-        auth: Arc<dyn MailboxAuth>,
-    ) -> Result<Self, NodeError> {
-        Self::with_identity(config, store, auth, Keypair::generate_ed25519())
+    pub fn new(config: &Config) -> Result<Self, NodeError> {
+        Self::with_identity(config, Keypair::generate_ed25519())
     }
 
     /// Like [`Node::new`] with a given identity (see [`build_swarm_with_identity`]).
     ///
     /// # Errors
     /// [`NodeError`] when the swarm cannot be built or an address cannot be used.
-    pub fn with_identity(
-        config: &Config,
-        store: Arc<dyn MailboxStore>,
-        auth: Arc<dyn MailboxAuth>,
-        keypair: Keypair,
-    ) -> Result<Self, NodeError> {
+    pub fn with_identity(config: &Config, keypair: Keypair) -> Result<Self, NodeError> {
         let gate_limits = config
             .gate_limits()
             .map_err(|err| NodeError::Build(err.to_string()))?;
@@ -107,10 +94,8 @@ impl Node {
                     reason: err.to_string(),
                 })?;
         }
-        let service = MailboxService::new(store, auth, *swarm.local_peer_id());
         Ok(Self {
             swarm,
-            service,
             peers: config.peers.clone(),
             replica_peers: ReplicaPeers::from_configured(
                 config.peers.iter().map(|peer| peer.peer_id),
@@ -240,7 +225,6 @@ impl Node {
             SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
                 tracing::debug!(?peer_id, %error, "outgoing connection failed");
             }
-            SwarmEvent::Behaviour(BehaviourEvent::Mailbox(event)) => self.on_mailbox_event(event),
             SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(event)) => {
                 self.on_mailbox_v1_event(event);
             }
@@ -255,43 +239,6 @@ impl Node {
                 tracing::debug!(%peer_id, agent = %info.agent_version, "identified");
             }
             _ => {}
-        }
-    }
-
-    /// A request of `/pigeon/mailbox/0`: answered by the refusing service and
-    /// never forwarded.
-    fn on_mailbox_event(&mut self, event: request_response::Event<Request, Response>) {
-        use request_response::{Event, Message};
-        match event {
-            Event::Message {
-                peer,
-                connection_id,
-                message:
-                    Message::Request {
-                        request, channel, ..
-                    },
-            } => {
-                if !self.request_policy.admits(&peer, connection_id) {
-                    // Dropping the channel ends the stream without an answer:
-                    // no store access, no signature check, no challenge.
-                    return;
-                }
-                let response = self.service.handle(&peer, request);
-                if self
-                    .swarm
-                    .behaviour_mut()
-                    .mailbox
-                    .send_response(channel, response)
-                    .is_err()
-                {
-                    tracing::warn!(%peer, "response not sent: the requester went away");
-                }
-            }
-            Event::InboundFailure { peer, error, .. } => {
-                // Includes requests rejected by the size limits of the codec.
-                tracing::debug!(%peer, %error, "inbound request failed");
-            }
-            Event::Message { .. } | Event::OutboundFailure { .. } | Event::ResponseSent { .. } => {}
         }
     }
 

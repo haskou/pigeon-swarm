@@ -42,7 +42,7 @@ fn run_check(name: &str, scripts: &[&str], includes: &[OutDirInclude]) -> (Repor
 
 fn proto_includes() -> Vec<OutDirInclude> {
     vec![
-        include("src/mailbox.rs", 30, "/pigeon.mailbox.v0.rs"),
+        include("src/mailbox_v1.rs", 61, "/pigeon.mailbox.v1.rs"),
         include("src/identity_records.rs", 44, "/pigeon.identity.v1.rs"),
         include("src/directory.rs", 43, "/pigeon.directory.v0.rs"),
     ]
@@ -124,7 +124,7 @@ fn the_listed_script_with_exactly_its_files_passes_and_is_recorded() {
             "generated-code: pigeon-proto build.rs",
             "generated-code: pigeon-proto pigeon.directory.v0.rs",
             "generated-code: pigeon-proto pigeon.identity.v1.rs",
-            "generated-code: pigeon-proto pigeon.mailbox.v0.rs",
+            "generated-code: pigeon-proto pigeon.mailbox.v1.rs",
         ]
     );
 }
@@ -132,7 +132,7 @@ fn the_listed_script_with_exactly_its_files_passes_and_is_recorded() {
 #[test]
 fn the_same_file_included_twice_is_one_file_for_the_row() {
     let mut includes = proto_includes();
-    includes.push(include("src/other.rs", 3, "/pigeon.mailbox.v0.rs"));
+    includes.push(include("src/other.rs", 3, "/pigeon.mailbox.v1.rs"));
     let (_, details) = run_check("pigeon-proto", &["build.rs"], &includes);
     assert!(details.is_empty(), "{details:?}");
 }

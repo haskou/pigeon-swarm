@@ -1235,7 +1235,7 @@ mod tests {
 
     #[test]
     fn the_scanner_ignores_paths_that_contain_pigeon() {
-        let source = r#"include!(concat!(env!("OUT_DIR"), "/pigeon.mailbox.v0.rs"));"#;
+        let source = r#"include!(concat!(env!("OUT_DIR"), "/pigeon.mailbox.v1.rs"));"#;
         assert_eq!(pigeon_literals(source), Vec::<String>::new());
     }
 

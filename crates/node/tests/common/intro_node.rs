@@ -16,7 +16,6 @@ use libp2p::{Multiaddr, PeerId, identity::Keypair};
 use pigeon_crypto::{clock::Clock, intro_queue_key::intro_queue_key};
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::{
-    auth::DenyAll,
     config::Config,
     connection_gate::SourcePrefix,
     directory::{DirectoryStores, Requester},
@@ -213,15 +212,10 @@ impl IntroNode {
 
     /// Runs the node on loopback TCP and waits until it listens.
     pub async fn serve(self) -> ServedIntro {
-        let node = Node::with_identity(
-            &self.config,
-            self.store.clone(),
-            Arc::new(DenyAll),
-            self.keypair.clone(),
-        )
-        .unwrap()
-        .serving_directory(self.directory.service())
-        .serving_mailbox_v1(self.mailbox.clone());
+        let node = Node::with_identity(&self.config, self.keypair.clone())
+            .unwrap()
+            .serving_directory(self.directory.service())
+            .serving_mailbox_v1(self.mailbox.clone());
         let (stop, stopped) = oneshot::channel::<()>();
         let (events, mut report) = mpsc::unbounded_channel();
         tokio::spawn(node.run(

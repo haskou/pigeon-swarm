@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Wire types of the mailbox protocol `/pigeon/mailbox/1` (ADR 0021 §2.12;
-//! ADR 0012 V10). It replaces `/pigeon/mailbox/0` ([`crate::mailbox`]), which
-//! stays only until the node and the SDK move over (PS-498, PS-501).
+//! ADR 0012 V10). It replaced `/pigeon/mailbox/0`, which is retired and
+//! removed (PS-585): no node serves it and no code of this crate speaks it.
 //!
-//! What it adds to `/0`: the registration record of §2.3 ([`RegistrationRecord`]),
-//! the write proof of a `Put` ([`WriteProof`], §2.5), challenges with a
-//! purpose ([`ChallengePurpose`], [`ChallengeRequest`], §2.4), the intro
+//! What it adds to the retired `/0`: the registration record of §2.3
+//! ([`RegistrationRecord`]), the write proof of a `Put` ([`WriteProof`], §2.5),
+//! challenges with a purpose ([`ChallengePurpose`], [`ChallengeRequest`], §2.4), the intro
 //! requests [`ReserveIntro`], [`PutIntro`] and [`ReadIntro`] (§2.7) and the
 //! timestamp refusal that names the node's time
 //! ([`Response::TimestampRefused`], §2.5 step 4). `KEY_CONFLICT` is gone.

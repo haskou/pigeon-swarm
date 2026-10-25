@@ -28,7 +28,6 @@ use libp2p::PeerId;
 use pigeon_node::{registry::MailboxRegistry as _, store::MailboxStore as _};
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    mailbox::MailboxId,
     mailbox_v1::{ChallengeRequest, ErrorCode, Get, RegistrationRecord, Request, Response},
 };
 
@@ -480,25 +479,5 @@ async fn a_reader_still_reads_while_fresh_identities_flood_challenges_over_few_c
     assert_eq!(
         reader.request_v1(reader_peer, get).await.unwrap(),
         the_blob()
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_node_answers_the_mailbox_zero_protocol_as_before_while_it_serves_one() {
-    // The v0 `Get` stays fail-closed, whatever the mailbox registry holds.
-    use pigeon_proto::mailbox::{Get as GetV0, Request as RequestV0, Response as ResponseV0};
-    let node = serve_v1(OPEN).await;
-    let mut client = TestClient::new();
-    let peer = client.connect(&node.addr).await;
-    let owner = registered_with_a_blob(&node, &mut client, peer).await;
-    let mailbox: MailboxId = owner.id();
-    let get = RequestV0::Get(GetV0 {
-        mailbox_id: mailbox,
-        auth_proof: vec![0x5A; 64],
-        challenge_nonce: ChallengeNonce::new([0x42; 32]),
-    });
-    assert_eq!(
-        client.request(peer, get).await.unwrap(),
-        ResponseV0::Error(pigeon_proto::mailbox::ErrorCode::Denied)
     );
 }

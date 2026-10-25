@@ -5,8 +5,8 @@
 //! The rules themselves are unit tests in `registry/tests.rs`,
 //! `registration/tests.rs` and `store/sqlite/registry*`; here the pieces meet:
 //! a record as wire bytes reaches the database file and survives a restart,
-//! the `pigeon-node` binary steps a v0 database to schema 3 and says so once,
-//! and a `/pigeon/mailbox/0` `Register` over the network registers nobody.
+//! and the `pigeon-node` binary steps a v0 database to schema 3 and says so
+//! once.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -17,29 +17,20 @@ mod common;
 
 use std::{fmt::Write as _, num::NonZeroU64, path::Path, sync::Arc};
 
-use clap::Parser as _;
-use common::{NodeProcess, TestClient, WAIT, random_mailbox};
+use common::{NodeProcess, random_mailbox};
 use pigeon_crypto::{
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
     mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
 };
 use pigeon_node::{
-    auth::DenyAll,
-    config::Config,
-    node::{Node, NodeEvent},
     registration::{AdmissionPolicy, RegisterDecision, RegistrationService},
     registry::{MailboxRegistry as _, StoredFloor},
     store::{MailboxStore as _, SqliteMailboxStore, StoreLimits},
 };
 use pigeon_platform::clock::ManualClock;
-use pigeon_proto::{
-    challenge::ChallengeNonce,
-    mailbox::{ErrorCode, MailboxId, Register, Request, Response},
-    mailbox_v1::RegistrationRecord,
-};
+use pigeon_proto::{mailbox::MailboxId, mailbox_v1::RegistrationRecord};
 use rusqlite::Connection;
-use tokio::sync::{mpsc, oneshot};
 
 const LIMITS: StoreLimits = StoreLimits {
     max_total_bytes: 1 << 20,
@@ -234,54 +225,4 @@ fn a_node_started_on_a_v0_database_drops_the_v0_registry_and_says_so_once() {
         !output.contains("dropped the v0 mailbox registry"),
         "logged again: {output}"
     );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_v0_register_over_the_network_is_denied_and_registers_nobody() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = Config::try_parse_from([
-        "pigeon-node",
-        "--listen",
-        "/ip4/127.0.0.1/tcp/0",
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "4",
-    ])
-    .unwrap();
-    config.validate().unwrap();
-    let store = Arc::new(SqliteMailboxStore::open(&dir.path().join(DB_FILE), LIMITS).unwrap());
-    let node = Node::new(&config, store.clone(), Arc::new(DenyAll)).unwrap();
-    let (events, mut report) = mpsc::unbounded_channel();
-    let (_stop, stopped) = oneshot::channel::<()>();
-    tokio::spawn(node.run(
-        async move {
-            let _ = stopped.await;
-        },
-        events,
-    ));
-    let addr = loop {
-        if let NodeEvent::Listening(addr) = tokio::time::timeout(WAIT, report.recv())
-            .await
-            .unwrap()
-            .unwrap()
-        {
-            break addr;
-        }
-    };
-
-    let mailbox = random_mailbox();
-    let mut client = TestClient::new();
-    let peer = client.connect(&addr).await;
-    // An open node, a well-formed v0 request: still denied, whatever it carries.
-    let register = Request::Register(Register {
-        mailbox_id: mailbox,
-        public_key: [0x05; 33],
-        proof: vec![0x5A; 64],
-        challenge_nonce: ChallengeNonce::new([0x42; 32]),
-    });
-    assert_eq!(
-        client.request(peer, register).await.unwrap(),
-        Response::Error(ErrorCode::Denied)
-    );
-    assert_eq!(store.mailbox_count().unwrap(), 0);
 }

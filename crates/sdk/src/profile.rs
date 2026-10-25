@@ -20,9 +20,12 @@
 //!    run under the identity of another;
 //! 4. only then is the [`DeviceState`] read from the database, or drawn and
 //!    written on the first use (spec §3.2): the registration id and the device
-//!    authentication key the [`Messenger`](crate::Messenger) registers
-//!    mailboxes with. The binding comes first (PS-417), so a refused seed
-//!    leaves no device state behind.
+//!    authentication key of the bundles. The binding comes first (PS-417), so a
+//!    refused seed leaves no device state behind.
+//!
+//! The profile also keeps the mailbox keys of its device, sealed under the root
+//! key: it is the [`MailboxVault`](crate::mailbox_vault::MailboxVault) of the
+//! [`Messenger`](crate::Messenger) (ADR 0021 section 2.1, PS-501).
 //!
 //! The key files go through the store's `FileSystem` port and the memory
 //! reading and the clock through the crypto crate's ports, so a test can make
@@ -365,3 +368,4 @@ pub mod own_records;
 mod stored_contacts;
 #[cfg(test)]
 mod tests;
+mod vault;

@@ -18,6 +18,9 @@
 #      volumes at the end.
 #   2. CLI "b" (on node2) registers a mailbox, writes its public contact card to
 #      a shared volume and waits for a message.
+#   NOTE (PS-501): until PS-502 lands write grants, step 3 ends at `no write
+#   grant` (exit 1) and step 4 never happens: b times out with exit 1. The flow
+#   asserts that outcome; PS-170 restores the roundtrip assertions.
 #   3. CLI "a" (registered on node1) reads the card, starts a libsignal session
 #      from the card's prekey bundle and stores the encrypted message in b's
 #      mailbox. The card is the out-of-band channel of the skeleton: the CLI has
@@ -44,6 +47,8 @@ SK_COLLECT="$SK_PREFIX-collect"
 SK_PLANT="$SK_PREFIX-plant"
 SK_CLI_IMAGE="${E2E_CLI_IMAGE:-pigeon-cli:e2e}"
 SK_PORT=4001
+# The network of the mailboxes, as the hexadecimal of its id ("public").
+SK_NETWORK=7075626c6963
 # The profile password takes 256 MiB of Argon2 memory (ADR 0002), so the CLI
 # containers get more than the 256m the keyless skeleton ran in.
 SK_CLI_MEMORY=768m
@@ -167,7 +172,7 @@ skeleton_run() {
   # b: registers a mailbox on node2, writes its card, waits for the payload.
   # `--expect-stdin` makes b compare in memory and print only `payload matches`.
   printf '%s\n%s\n%s' "$SK_PASSWORD_B" "$SK_SEED_B" "$SK_PAYLOAD" \
-    | sk_cli "$SK_CLI_B" "$SK_PROFILE_B" "$SK_VOLUME:/share" receive --profile /profile/b.db --node "$addr2" --card-out /share/b.card --expect-stdin --timeout-secs 90 \
+    | sk_cli "$SK_CLI_B" "$SK_PROFILE_B" "$SK_VOLUME:/share" receive --profile /profile/b.db --node "$addr2" --network "$SK_NETWORK" --card-out /share/b.card --expect-stdin --timeout-secs 20 \
       >"$SK_DIR/logs/cli-b.stdout" 2>"$SK_DIR/logs/cli-b.stderr" &
   b_pid=$!
   n=0
@@ -187,17 +192,22 @@ skeleton_run() {
   # a: registers on node1, reads b's card (read-only mount) and sends.
   a_rc=0
   printf '%s\n%s\n%s' "$SK_PASSWORD_A" "$SK_SEED_A" "$SK_PAYLOAD" \
-    | sk_cli "$SK_CLI_A" "$SK_PROFILE_A" "$SK_VOLUME:/share:ro" send --profile /profile/a.db --node "$addr1" --to /share/b.card \
+    | sk_cli "$SK_CLI_A" "$SK_PROFILE_A" "$SK_VOLUME:/share:ro" send --profile /profile/a.db --node "$addr1" --network "$SK_NETWORK" --to /share/b.card \
       >"$SK_DIR/logs/cli-a.stdout" 2>"$SK_DIR/logs/cli-a.stderr" || a_rc=$?
   b_rc=0
   wait "$b_pid" || b_rc=$?
-  if [ "$a_rc" -eq 0 ]; then pass "skeleton: cli a sent the payload (exit 0)"
-  else cat "$SK_DIR/logs/cli-a.stderr" >&2; fail "skeleton: cli a exited $a_rc (its log is above)"; fi
-  if [ "$b_rc" -eq 0 ] && ck_payload_match_ok "$(cat "$SK_DIR/logs/cli-b.stdout")"; then
-    pass "skeleton: the payload arrived decrypted at cli b on the other node (payload matches)"
+  # Until PS-502 lands grants (PS-170 for the full roundtrip) `send` cannot write
+  # into b's mailbox: it must stop with exit 1 and `no write grant`, and b must
+  # poll its own mailbox without a node error until its timeout.
+  if [ "$a_rc" -eq 1 ] && grep -q 'no write grant' "$SK_DIR/logs/cli-a.stderr"; then
+    pass "skeleton: cli a stopped with exit 1 and \`no write grant\` (no grants before PS-502)"
+  else cat "$SK_DIR/logs/cli-a.stderr" >&2; fail "skeleton: cli a exited $a_rc, expected 1 with \`no write grant\` (its log is above)"; fi
+  if [ "$b_rc" -eq 1 ] && grep -q 'no message arrived in time' "$SK_DIR/logs/cli-b.stderr" \
+    && ! ck_payload_match_ok "$(cat "$SK_DIR/logs/cli-b.stdout")"; then
+    pass "skeleton: cli b registered and polled its own mailbox on the other node, and only timed out (no message before PS-502)"
   else
     cat "$SK_DIR/logs/cli-b.stderr" >&2
-    fail "skeleton: cli b exited $b_rc and did not report a matching payload (its log is above)"
+    fail "skeleton: cli b exited $b_rc, expected 1 with \`no message arrived in time\` and no match (its log is above)"
   fi
 
   # Collect what the scan will read: container logs, every node's disk, the

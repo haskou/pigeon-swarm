@@ -39,8 +39,9 @@ message ChallengeResponse {
 message GetRequest {
   // Random 256-bit mailbox identifier, exactly 32 bytes.
   bytes mailbox_id = 1;
-  // Proof of the right to read: the `XEdDSA` signature by the mailbox key over
-  // the message built by `pigeon_proto::challenge::get_proof_message`.
+  // Proof of the right to read: the `XEdDSA` signature of the retired `Get`
+  // proof of `/pigeon/mailbox/0`, which every node denies (PS-501 removed its
+  // message builder).
   bytes auth_proof = 2;
   // The nonce from the `ChallengeResponse` that `auth_proof` signs, exactly
   // 32 bytes.
@@ -60,9 +61,9 @@ message RegisterRequest {
   // The mailbox public key (a device authentication key), exactly 33 bytes in
   // canonical form: the node checks the form before it uses the key.
   bytes public_key = 2;
-  // Proof of possession: the `XEdDSA` signature by the matching private key
-  // over the message built by
-  // `pigeon_proto::challenge::register_proof_message`.
+  // Proof of possession: the `XEdDSA` signature of the retired `Register`
+  // proof of `/pigeon/mailbox/0`, which every node denies (PS-501 removed its
+  // message builder).
   bytes proof = 3;
   // The nonce from the `ChallengeResponse` that `proof` signs, exactly 32 bytes.
   bytes challenge_nonce = 4;

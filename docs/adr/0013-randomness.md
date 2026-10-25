@@ -314,7 +314,7 @@ is used.
     the Worker's memory, and shows a fixed error with no detail; it never restarts crypto work in the same Worker
     (ADR 0005 gate G6, which already puts all cryptography in a dedicated Worker).
 - **Outside `pigeon-crypto`** (rows 10 and 12 until PS-239 and PS-240 move them onto the `pigeon-crypto` API; row 10 is withdrawn by ADR 0021 §2.9, so its `SysRng` call ends with the removal of `new_mailbox_id`, not with a move). The `SysRng`
-  error is mapped to a typed error that carries no bytes (`NonceSourceError`, `SdkError::RandomSource`), the buffer is
+  error is mapped to a typed error that carries no bytes (`NonceSourceError`), the buffer is
   discarded, no fallback generator is tried, and the error is **fatal for the process**: the node logs the fixed
   message and exits with a non-zero status (its supervisor restarts it and the health check runs again); the SDK
   returns the error, and the CLI and the Node.js binding treat it as fatal. ADR 0001 rule 9 [A3] ("error handled,

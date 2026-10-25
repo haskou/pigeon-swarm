@@ -3,117 +3,160 @@
 //! contact card, read the inbox.
 //!
 //! The seed never leaves [`Account`], and nothing here writes to disk;
-//! persistence belongs to `pigeon-store`. The mailbox key is the device
-//! authentication key of the device's `DeviceState` (spec §3.2): every inbox of
-//! a device registers and reads with that one key, shared by reference counting
-//! and never copied.
+//! persistence belongs to `pigeon-store`. Each inbox is an own mailbox of the
+//! device in one network, with its own mailbox key and write key from the sealed
+//! store through the [`MailboxVault`](crate::mailbox_vault::MailboxVault) (ADR 0021 section 2.1). The device
+//! authentication key plays no part: it is no mailbox key (ADR 0021 section
+//! 2.12). Registering and reading use class U connections, writing into a
+//! contact's mailbox a class N connection, never the same one (ADR 0021
+//! section 2.13).
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, UNIX_EPOCH},
+};
 
 use pigeon_core::{
     account::Account, contact::ContactCard, inbox::Inbox, outbound::OutboundConversation,
 };
-use pigeon_crypto::clock::Clock;
-use pigeon_proto::mailbox::{MAILBOX_ID_BYTES, MailboxId};
-use pigeon_store::device_state::DeviceState;
-use rand::{TryRng as _, rngs::SysRng};
+use pigeon_crypto::{clock::Clock, mailbox_write_key::MailboxWriteKey};
+use pigeon_proto::identity_records::NetworkId;
+use pigeon_store::own_mailboxes::OwnMailbox;
 use zeroize::Zeroizing;
 
 use crate::{
     error::SdkError,
-    mailbox_auth::MailboxAuth,
-    port::{MailboxNode, NodeConnector},
+    mailbox_vault::{MailboxVault as _, SharedVault},
+    node_roles::NodeRoles,
+    port::{NodeConnector, OutboundNode, OwnMailboxNode},
+    registration::ensure_registered,
 };
 
-/// A device with its identity, a way to reach nodes and a clock.
+/// A device with its identity, a way to reach nodes, its mailbox keys and a
+/// clock.
 pub struct Messenger<C: NodeConnector> {
     connector: C,
     account: Arc<Account>,
     clock: Arc<dyn Clock>,
-    mailbox_auth: Arc<MailboxAuth>,
+    vault: SharedVault,
 }
 
 impl<C: NodeConnector> Messenger<C> {
-    /// Builds a messenger for `account` on the device whose state is `device`.
+    /// Builds a messenger for `account` whose mailbox keys are in `vault`.
     ///
-    /// Every inbox registers and reads with `device`'s authentication key
-    /// (spec §3.2), so the key is the same across inboxes and across restarts.
-    /// `account` should come from [`crate::device::device_account`] with the same
-    /// `device`, so that the bundles carry its registration id too. This is the
-    /// only constructor: a messenger cannot register mailboxes with a key that
-    /// is not in the `DeviceList` of its device (PS-392).
-    pub fn with_device(
-        connector: C,
-        account: Account,
-        device: Arc<DeviceState>,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
+    /// `account` should come from [`crate::device::device_account`] with the
+    /// device state of the same profile, so that the bundles carry its
+    /// registration id. There is no way to pass a key: every mailbox key comes
+    /// from `vault`, made fresh for its mailbox and never the device key
+    /// (ADR 0021 section 2.12).
+    pub fn new(connector: C, account: Account, vault: SharedVault, clock: Arc<dyn Clock>) -> Self {
         Self {
             connector,
             account: Arc::new(account),
             clock,
-            mailbox_auth: Arc::new(MailboxAuth::new(device)),
+            vault,
         }
     }
 
-    /// Registers a fresh mailbox on the node at `node_address` and generates the
-    /// prekeys that go with it.
+    /// Opens the own mailbox of this device in `network` on the class U node of
+    /// `roles`, registering it there if the node does not hold it, and
+    /// generates the prekeys that go with it.
+    ///
+    /// A device has one mailbox per network: a second call for the same network
+    /// finds the stored one and registers nothing again. If the node refuses
+    /// the record (for instance because it kept a tombstone of a higher
+    /// version), the mailbox rotates to the next version with a new write key
+    /// and registers that (ADR 0021 section 2.3).
     ///
     /// Returns the [`Receiver`] that reads the mailbox and the contact card that
-    /// lets others write to it. The mailbox is registered with the device
-    /// authentication key, the same one for every inbox of this device.
+    /// lets others write to it. The class N node of `roles` is for the caller's
+    /// other requests; nothing here sends it a mailbox request.
     ///
     /// # Errors
-    /// [`SdkError`] when the node cannot be reached or refuses the registration.
+    /// [`SdkError`] when the keys cannot be made or read, the node cannot be
+    /// reached, or it refuses the registration.
     pub async fn publish_inbox(
         &self,
-        node_address: &str,
-    ) -> Result<(Receiver<C::Node>, ContactCard), SdkError> {
-        let mut node = self.connector.connect(node_address).await?;
-        let mailbox_id = new_mailbox_id()?;
-        node.register(&mailbox_id, self.mailbox_auth.key()).await?;
+        network: &NetworkId,
+        roles: &NodeRoles,
+    ) -> Result<(Receiver<C::Own>, ContactCard), SdkError> {
+        let mailbox = self.stored_or_new_mailbox(network)?;
+        let mut node = self.connector.connect_own(roles.own()).await?;
+        let mailbox = ensure_registered(
+            &mut node,
+            roles.own(),
+            &self.vault,
+            self.clock.as_ref(),
+            mailbox,
+        )
+        .await?;
         let (inbox, bundle) = Inbox::publish(&self.account, Arc::clone(&self.clock))?;
-        let card = ContactCard::new(node_address.to_owned(), mailbox_id, bundle)?;
+        let card = ContactCard::new(roles.own().to_owned(), mailbox.mailbox_id(), bundle)?;
         let receiver = Receiver {
             node,
             account: Arc::clone(&self.account),
             inbox,
-            mailbox_id,
-            mailbox_auth: Arc::clone(&self.mailbox_auth),
+            mailbox,
             seen: 0,
         };
         Ok((receiver, card))
     }
 
+    /// The mailbox of `network` from the store, or a new one.
+    fn stored_or_new_mailbox(&self, network: &NetworkId) -> Result<OwnMailbox, SdkError> {
+        match self.vault.load(network)? {
+            Some(stored) => Ok(stored),
+            None => Ok(self.vault.create(network, self.clock.as_ref())?),
+        }
+    }
+
     /// Encrypts `plaintext` for the device on `card` and stores it in its
-    /// mailbox, on the node the card names.
+    /// mailbox, on the node the card names, over a class N connection and with
+    /// the write proof of `write_key`, the write key of the card's mailbox that
+    /// a grant gave this device (ADR 0021 section 2.5).
     ///
     /// # Errors
-    /// [`SdkError`] when the card is not usable, the plaintext is too large, or
-    /// the node cannot be reached or refuses the blob.
-    pub async fn send(&self, card: &ContactCard, plaintext: &[u8]) -> Result<(), SdkError> {
+    /// [`SdkError`] when the card is not usable, the plaintext is too large, the
+    /// clock is unusable, or the node cannot be reached or refuses the blob.
+    pub async fn send(
+        &self,
+        card: &ContactCard,
+        plaintext: &[u8],
+        write_key: &MailboxWriteKey,
+    ) -> Result<(), SdkError> {
         let mut conversation =
             OutboundConversation::start(&self.account, card, Arc::clone(&self.clock))?;
         let blob = conversation.seal(plaintext)?;
-        let mut node = self.connector.connect(card.node_address()).await?;
-        node.put(card.mailbox_id(), blob).await?;
+        let timestamp_ms = timestamp_ms(self.clock.as_ref())?;
+        let mut node = self.connector.connect_outbound(card.node_address()).await?;
+        node.put(card.mailbox_id(), blob, write_key, timestamp_ms)
+            .await?;
         Ok(())
     }
 }
 
-/// Reads the mailbox that [`Messenger::publish_inbox`] registered.
-pub struct Receiver<N: MailboxNode> {
+/// The clock's time in milliseconds since the Unix epoch, for a write proof.
+fn timestamp_ms(clock: &dyn Clock) -> Result<u64, SdkError> {
+    clock
+        .now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since_epoch| u64::try_from(since_epoch.as_millis()).ok())
+        .ok_or(SdkError::ClockUnusable)
+}
+
+/// Reads the mailbox that [`Messenger::publish_inbox`] opened.
+pub struct Receiver<N: OwnMailboxNode> {
     node: N,
     account: Arc<Account>,
     inbox: Inbox,
-    mailbox_id: MailboxId,
-    mailbox_auth: Arc<MailboxAuth>,
+    mailbox: OwnMailbox,
     /// How many blobs of the mailbox were already looked at. The node returns
     /// the whole mailbox, oldest first, and does not drop what it returned.
     seen: usize,
 }
 
-impl<N: MailboxNode> Receiver<N> {
+impl<N: OwnMailboxNode> Receiver<N> {
     /// Reads the mailbox once and returns the first new message that opens.
     ///
     /// A blob that does not open (garbled, replayed, from an unknown sender) is
@@ -122,8 +165,7 @@ impl<N: MailboxNode> Receiver<N> {
     /// # Errors
     /// [`SdkError::Transport`] when the node cannot be read.
     pub async fn poll(&mut self) -> Result<Option<Zeroizing<Vec<u8>>>, SdkError> {
-        let key = self.mailbox_auth.key();
-        let blobs = self.node.fetch(&self.mailbox_id, key).await?;
+        let blobs = self.node.fetch(self.mailbox.mailbox_key()).await?;
         while let Some(blob) = blobs.get(self.seen) {
             self.seen += 1;
             match self.inbox.open(&self.account, blob) {
@@ -156,13 +198,4 @@ impl<N: MailboxNode> Receiver<N> {
             .await
             .map_err(|_| SdkError::NothingReceived)?
     }
-}
-
-/// A random 256-bit mailbox id from the operating-system source (spec 4.5).
-fn new_mailbox_id() -> Result<MailboxId, SdkError> {
-    let mut bytes = [0_u8; MAILBOX_ID_BYTES];
-    SysRng
-        .try_fill_bytes(&mut bytes)
-        .map_err(|_| SdkError::RandomSource)?;
-    Ok(MailboxId::new(bytes))
 }

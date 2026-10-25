@@ -5,7 +5,7 @@ use std::{fs, io::Write as _, path::Path, sync::Arc, time::Duration};
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    ContactCard, DeviceIdentity, DeviceState, Libp2pConnector, Messenger, ProfileError,
+    ContactCard, DeviceIdentity, Libp2pConnector, Messenger, NetworkId, NodeRoles, ProfileError,
     PublishRequest, device::device_account, error::SdkError,
 };
 
@@ -13,6 +13,7 @@ use crate::{
     args::{CreateIdentityArgs, ReceiveArgs, SendArgs},
     hex,
     input::{Input, InputError},
+    profile::OpenedProfile,
 };
 
 /// How often `receive` asks the node for new blobs.
@@ -33,6 +34,16 @@ pub enum CommandError {
         /// The operating-system error.
         source: std::io::Error,
     },
+    /// The network id is empty or longer than 255 bytes.
+    #[error("the network id must be 1 to 255 bytes")]
+    InvalidNetwork,
+    /// The device holds no write key for the contact's mailbox, so it cannot
+    /// write there (ADR 0021 section 2.5).
+    #[error(
+        "cannot send: this device holds no write grant for the contact's mailbox \
+         (a grant arrives from the contact; ADR 0021 section 2.5)"
+    )]
+    NoWriteGrant,
     /// The received message differs from the expected one.
     #[error("payload mismatch")]
     PayloadMismatch,
@@ -75,20 +86,26 @@ pub enum CommandError {
 
 /// The messenger of this run, on the device of the profile.
 ///
-/// The registration id of every bundle and session, and the key every mailbox
-/// registers with, come from the profile's `DeviceState` (spec §3.2); the same
-/// device on the next run uses the same ones.
+/// The registration id of every bundle and session comes from the profile's
+/// `DeviceState` (spec §3.2); the mailbox key and write key of every mailbox
+/// come from the profile's sealed store, one pair per network (ADR 0021 section
+/// 2.1). The same device on the next run uses the same ones.
 fn messenger(
     input: &Input,
-    device: Arc<DeviceState>,
+    profile: OpenedProfile,
 ) -> Result<Messenger<Libp2pConnector>, CommandError> {
-    let account = device_account(input.seed(), &device)?;
-    Ok(Messenger::with_device(
+    let account = device_account(input.seed(), &profile.device)?;
+    Ok(Messenger::new(
         Libp2pConnector,
         account,
-        device,
+        profile.vault,
         Arc::new(SystemClock),
     ))
+}
+
+/// The network of `bytes`.
+fn network(bytes: &[u8]) -> Result<NetworkId, CommandError> {
+    NetworkId::new(bytes.to_vec()).map_err(|_| CommandError::InvalidNetwork)
 }
 
 fn write_card(path: &Path, card: &ContactCard) -> Result<(), CommandError> {
@@ -108,28 +125,33 @@ fn read_card(path: &Path) -> Result<ContactCard, CommandError> {
     Ok(ContactCard::decode(&bytes).map_err(SdkError::from)?)
 }
 
-/// `send`: publish an inbox of our own, then write the message to the card's mailbox.
+/// `send`: publish an inbox of our own, then write the message to the card's
+/// mailbox.
+///
+/// Writing needs the write key of the contact's mailbox, and only a grant from
+/// the contact gives it (ADR 0021 section 2.5). This build receives no grants
+/// yet, so after the inbox is registered the command stops with
+/// [`CommandError::NoWriteGrant`].
 ///
 /// # Errors
-/// [`CommandError`] for a bad seed or card, or a node that cannot be used.
+/// [`CommandError`] for a bad seed or card, a node that cannot be used, or a
+/// contact whose write key this device does not hold.
 pub async fn send(
     args: &SendArgs,
     input: &Input,
-    device: Arc<DeviceState>,
+    profile: OpenedProfile,
 ) -> Result<(), CommandError> {
-    let messenger = messenger(input, device)?;
-    let card = read_card(&args.to)?;
-    let (_receiver, own_card) = messenger.publish_inbox(&args.node).await?;
+    let messenger = messenger(input, profile)?;
+    let _card = read_card(&args.to)?;
+    let roles = NodeRoles::choose(&args.node)?;
+    let (_receiver, own_card) = messenger
+        .publish_inbox(&network(&args.network.0)?, &roles)
+        .await?;
     tracing::info!("inbox registered");
     if let Some(path) = &args.card_out {
         write_card(path, &own_card)?;
     }
-    messenger.send(&card, input.message()).await?;
-    tracing::info!(
-        bytes = input.message().len(),
-        "message stored in the contact's mailbox"
-    );
-    Ok(())
+    Err(CommandError::NoWriteGrant)
 }
 
 /// `receive`: publish an inbox, write its card, wait for one message.
@@ -140,10 +162,13 @@ pub async fn send(
 pub async fn receive(
     args: &ReceiveArgs,
     input: &Input,
-    device: Arc<DeviceState>,
+    profile: OpenedProfile,
 ) -> Result<(), CommandError> {
-    let messenger = messenger(input, device)?;
-    let (mut receiver, card) = messenger.publish_inbox(&args.node).await?;
+    let messenger = messenger(input, profile)?;
+    let roles = NodeRoles::choose(&args.node)?;
+    let (mut receiver, card) = messenger
+        .publish_inbox(&network(&args.network.0)?, &roles)
+        .await?;
     write_card(&args.card_out, &card)?;
     tracing::info!("inbox registered, contact card written, waiting for a message");
     let plaintext = receiver

@@ -3,11 +3,15 @@
 //! blob.
 
 use pigeon_core::{contact::ContactError, error::CoreError};
-use pigeon_crypto::error::{
-    AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, RecordError,
+use pigeon_crypto::{
+    error::{
+        AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, MailboxRegistrationError,
+        RecordError,
+    },
+    mailbox_proof::MailboxProofError,
 };
 use pigeon_net::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
-use pigeon_proto::mailbox::ErrorCode;
+use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::error::StoreError;
 
 /// Why a node connection or request failed.
@@ -29,12 +33,21 @@ pub enum TransportError {
     /// No answer within the time limit.
     #[error("the node did not answer in time")]
     TimedOut,
-    /// A message of the mailbox protocol could not be built.
+    /// A proof of the mailbox protocol could not be built.
     #[error("cannot build the proof: {0}")]
-    Proof(String),
-    /// The node refused the request.
+    Proof(MailboxProofError),
+    /// The node refused the request. `DENIED` is one answer for every refusal
+    /// of a proof or a record (ADR 0021 section 2.3), so it names no reason.
     #[error("the node refused the request: {0:?}")]
     Rejected(ErrorCode),
+    /// The `Put` timestamp is outside the node's replay window. The node's
+    /// time lets the caller correct its clock offset (ADR 0021 section 2.5
+    /// step 4); it says nothing about any mailbox.
+    #[error("the node refused the write timestamp; the node time is {node_time_ms} ms")]
+    TimestampRefused {
+        /// The node's time, milliseconds since the Unix epoch.
+        node_time_ms: u64,
+    },
     /// The node answered with a message of the wrong kind.
     #[error("the node answered with an unexpected message")]
     UnexpectedResponse,
@@ -60,6 +73,21 @@ pub enum SdkError {
     /// A cryptographic operation of the mailbox key failed.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
+    /// The registration record of a mailbox could not be built.
+    #[error(transparent)]
+    Registration(#[from] MailboxRegistrationError),
+    /// The node refused the registration record of a mailbox twice: the
+    /// current version and, after the owner rotated to the next one, that too
+    /// (ADR 0021 section 2.3). The node does not say why.
+    #[error("the node refused the mailbox registration, also after a rotation")]
+    RegistrationRefused,
+    /// No node address was given for the mailbox of a network.
+    #[error("no node address was given")]
+    NoNodeAddress,
+    /// The clock reads a time before 1970 or one that does not fit 64 bits of
+    /// milliseconds, so no write timestamp can be made.
+    #[error("the clock cannot give a write timestamp")]
+    ClockUnusable,
     /// A signed record of a peer (`IdentityDoc`, `DeviceList`) was refused by
     /// its verifier.
     #[error(transparent)]
@@ -102,9 +130,6 @@ pub enum SdkError {
     /// The node accepted the first records but does not serve them back.
     #[error("the node does not serve back the records that were published")]
     NotServedBack,
-    /// The operating-system random source failed.
-    #[error("the operating-system random source failed")]
-    RandomSource,
     /// No message arrived within the time limit.
     #[error("no message arrived in time")]
     NothingReceived,

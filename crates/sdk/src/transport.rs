@@ -103,6 +103,13 @@ impl<C: ClientCodec> Connection<C> {
         &self.peer
     }
 
+    /// The peer id this client presents on this connection. It is made fresh
+    /// for the connection and shared with no other (ADR 0018 option A, ADR 0021
+    /// section 2.13), so the node cannot link two connections by it.
+    pub(crate) fn local_peer(&self) -> PeerId {
+        *self.swarm.local_peer_id()
+    }
+
     /// Sends one request and waits for its response.
     ///
     /// # Errors

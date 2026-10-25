@@ -46,7 +46,8 @@ pub struct Get {
     /// Source mailbox.
     pub mailbox_id: MailboxId,
     /// Proof of the right to read, at most [`MAX_AUTH_PROOF_BYTES`]: the
-    /// signature over [`crate::challenge::get_proof_message`], checked by `MailboxAuth`.
+    /// signature of the retired `Get` proof of `/0`, which every node denies (PS-501
+    /// removed its message builder).
     ///
     /// [`MAX_AUTH_PROOF_BYTES`]: crate::mailbox::MAX_AUTH_PROOF_BYTES
     pub auth_proof: Vec<u8>,
@@ -77,7 +78,8 @@ pub struct Register {
     /// that is not a canonical device authentication key.
     pub public_key: [u8; MAILBOX_PUBLIC_KEY_BYTES],
     /// Proof of possession, at most [`MAX_AUTH_PROOF_BYTES`]: the signature by
-    /// the matching private key over [`crate::challenge::register_proof_message`].
+    /// the matching private key over the retired `Register` proof of `/0`, which every
+    /// node denies (PS-501 removed its message builder).
     ///
     /// [`MAX_AUTH_PROOF_BYTES`]: crate::mailbox::MAX_AUTH_PROOF_BYTES
     pub proof: Vec<u8>,

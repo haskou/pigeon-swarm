@@ -500,12 +500,6 @@ pub const DRAW_SITES: &[DrawSite] = &[
         file: "src/random.rs",
         names: &["OsRng"],
     },
-    // Row 10, the mailbox id (until PS-239).
-    DrawSite {
-        crate_name: "pigeon-sdk",
-        file: "src/messenger.rs",
-        names: &["SysRng"],
-    },
     // Row 12, the challenge nonce (until PS-240).
     DrawSite {
         crate_name: "pigeon-node",
@@ -968,16 +962,13 @@ mod tests {
         use super::{DRAW_SITES, draw_site_names};
         assert_eq!(draw_site_names("pigeon-crypto", "src/random.rs"), ["OsRng"]);
         assert_eq!(
-            draw_site_names("pigeon-sdk", "src/messenger.rs"),
-            ["SysRng"]
-        );
-        assert_eq!(
             draw_site_names("pigeon-node", "src/nonce_source.rs"),
             ["SysRng"]
         );
         for (crate_name, file) in [
             ("pigeon-crypto", "src/lib.rs"),
             ("pigeon-sdk", "src/random.rs"),
+            ("pigeon-sdk", "src/messenger.rs"),
             ("pigeon-node", "src/messenger.rs"),
             ("pigeon-net", "src/nonce_source.rs"),
         ] {

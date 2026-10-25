@@ -63,7 +63,8 @@ profile, so that it is the same device on every run (spec section 3.2).
 
 - the database, at the path you give to `--profile`: an encrypted `SQLCipher`
   file that holds the device's registration id and device authentication key,
-  the id of the account it belongs to, the ids of the one-time prekeys the
+  the mailbox key and write key of each mailbox it made (one per network),
+  sealed under the root key, the id of the account it belongs to, the ids of the one-time prekeys the
   device has published (it never draws one of them again), and the private
   halves of the prekeys it published, sealed under the root key;
 - the key file, next to it, named `<profile>.rootkey` (for `--profile
@@ -125,7 +126,7 @@ There is no Rust on the host, so build and run through `./dev` (see
 The seed and the message reach the program on standard input, for example:
 
 ```sh
-printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --profile alice.db --node "$NODE" --to bob.card
+printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --profile alice.db --node "$NODE" --network 7075626c6963 --to bob.card
 ```
 
 `./dev` runs each command in its own container, so a client started that way
@@ -219,7 +220,8 @@ and prints it.
 | --- | --- | --- | --- |
 | `--profile <path>` | yes | none | The profile database of this device; created with its key file when none exists (see [The profile](#the-profile)). |
 | `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
-| `--node <multiaddr>` | yes | none | The node that keeps your mailbox: an address ending in `/p2p/<peer-id>`, as the node prints it on its `LISTEN` lines. |
+| `--node <multiaddr>` | yes | none | A reachable node: an address ending in `/p2p/<peer-id>`, as the node prints it on its `LISTEN` lines. Repeat the flag for several. The first keeps your mailbox; if you give a second, different one, it takes the other kind of connection, so that no single node sees both (see below). |
+| `--network <hex>` | yes | none | The network of your mailbox, as the hexadecimal of its id (1 to 255 bytes). The profile keeps one mailbox, with keys of its own, per network. |
 | `--card-out <path>` | yes | none | Where to write your contact card once the inbox is ready. The card is public data: give it to the sender. |
 | `--timeout-secs <n>` | no | `60` | Seconds to wait for a message before failing. |
 | `--expect-stdin` | no | off | Treat the rest of standard input as the expected message. Prints `payload matches` and exits 0 when the received message is equal; fails otherwise. The message itself is never printed. |
@@ -228,12 +230,19 @@ Without `--expect-stdin` the decrypted message is written to standard output
 exactly as received, with no added newline. Standard input still has to carry
 the password line (unless `--password-file` is given) and the seed line.
 
-The inbox registers with the device authentication key of the profile, the one
-the device's `DeviceList` entry carries, so every run of this profile presents
-the same key to the node.
+The inbox is a mailbox with a mailbox key and a write key of its own, made on
+the first run for the network you name and kept sealed in the profile. It is not
+registered with the device authentication key, so the node cannot link the
+mailbox to the device or the account (ADR 0021). The next run of the same
+profile and network finds the mailbox and registers nothing again. If the node
+refuses the registration, for example because it kept a record of a removed
+mailbox, the command registers the next version with a new write key.
+
+Today `receive` registers and reads on one class U connection to the first
+`--node`. A second `--node` is accepted and not dialed yet.
 
 ```sh
-printf '%s\n%s\n' "$PASSWORD" "$SEED" | ./dev cargo run -q -p pigeon-cli -- receive --profile bob.db --node "$NODE" --card-out bob.card --timeout-secs 90
+printf '%s\n%s\n' "$PASSWORD" "$SEED" | ./dev cargo run -q -p pigeon-cli -- receive --profile bob.db --node "$NODE" --network 7075626c6963 --card-out bob.card --timeout-secs 90
 ```
 
 The line `contact card written` appears on standard error once the card exists;
@@ -248,12 +257,18 @@ stores it in that contact's mailbox.
 | --- | --- | --- | --- |
 | `--profile <path>` | yes | none | The profile database of this device; created with its key file when none exists (see [The profile](#the-profile)). |
 | `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
-| `--node <multiaddr>` | yes | none | The node that keeps this device's own mailbox: an address ending in `/p2p/<peer-id>`. `send` registers an inbox there so the contact can answer. |
+| `--node <multiaddr>` | yes | none | A reachable node: an address ending in `/p2p/<peer-id>`. Repeat the flag for several. The first keeps this device's own mailbox: `send` registers an inbox there so the contact can answer. |
+| `--network <hex>` | yes | none | The network of this device's own mailbox, as the hexadecimal of its id (1 to 255 bytes). |
 | `--to <path>` | yes | none | The contact card of the recipient, written by the recipient's `--card-out`. The message is written to the node that the card names. |
 | `--card-out <path>` | no | none | Where to write this device's own contact card, so the recipient can write back. |
 
+Writing into the contact's mailbox needs the contact's write key, which only a
+grant from the contact gives (ADR 0021 section 2.5). This version receives no
+grants yet, so `send` registers your inbox, writes `--card-out`, and then stops
+with exit code 1 and the reason `no write grant`.
+
 ```sh
-printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --profile alice.db --node "$NODE" --to bob.card --card-out alice.card
+printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --profile alice.db --node "$NODE" --network 7075626c6963 --to bob.card --card-out alice.card
 ```
 
 ## Exit codes
@@ -261,7 +276,7 @@ printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-c
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send` or `receive`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that belongs to another account than the seed, a profile that already exists (`create-identity`), a bad seed, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a timeout, a payload that differs under `--expect-stdin`, or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send` or `receive`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that belongs to another account than the seed, a profile that already exists (`create-identity`), a bad seed, a network id that is not 1 to 255 bytes, a contact whose write key this device does not hold, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a timeout, a payload that differs under `--expect-stdin`, or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 
 ## What is not implemented yet
@@ -281,14 +296,16 @@ printf '%s\n%s\n%s' "$PASSWORD" "$SEED" 'hello' | ./dev cargo run -q -p pigeon-c
   publishing a profile (display name and pictures) are not in the CLI yet.
 - There is no directory lookup: the contact card is the only way to find
   someone, and you pass it by hand (a file you copy yourself).
+- `send` cannot write yet: the write key of a contact's mailbox arrives in a
+  grant, and this version does not receive grants.
 - `send` writes to the node named in the card, and the client has no way to ask
   a node to copy the message elsewhere, and it does not look for the message on
   any node other than the one in the card.
 - One message per run: `receive` waits for a single message and exits. There is
   no history, no conversation, no group and no delivery receipt.
 - `send` and `receive` keep a profile, but it holds only the registration id,
-  the device authentication key and, once `create-identity` ran on it, the
-  private prekeys. The seed is the only identity, and it has to be supplied on
+  the device authentication key, the sealed keys of the mailbox of each network
+  they used and, once `create-identity` ran on it, the private prekeys. The seed is the only identity, and it has to be supplied on
   every run.
 - Only `create-identity` has a prompt. `send` and `receive` take the password
   from a pipe or a file, never from a terminal.

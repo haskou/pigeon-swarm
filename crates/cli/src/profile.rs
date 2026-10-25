@@ -14,7 +14,7 @@ use pigeon_platform::{
     key_files::file_is_owner_only,
     terminal::{Echo, SecretLines},
 };
-use pigeon_sdk::{DeviceState, Profile};
+use pigeon_sdk::{DeviceState, Profile, SharedVault};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -23,8 +23,9 @@ use crate::{
     input::{Input, read_first_line, read_password_line},
 };
 
-/// Opens, or creates, the profile of `args` and returns the state of this
-/// device: its registration id and its authentication key.
+/// Opens, or creates, the profile of `args` and returns the state of this device
+/// (its registration id and its authentication key) and the vault of the sealed
+/// keys of its mailboxes, which is the profile itself.
 ///
 /// Argon2id takes about a second and 256 MiB, so this runs before the async
 /// runtime exists.
@@ -38,10 +39,7 @@ use crate::{
 /// [`CommandError::Profile`] for a wrong password or a damaged profile;
 /// [`CommandError::File`] and [`CommandError::Input`] when the password file
 /// cannot be read.
-pub fn open_device(
-    args: &ProfileArgs,
-    input: &mut Input,
-) -> Result<Arc<DeviceState>, CommandError> {
+pub fn open_profile(args: &ProfileArgs, input: &mut Input) -> Result<OpenedProfile, CommandError> {
     let from_file;
     let password: &[u8] = match &args.password_file {
         Some(path) => {
@@ -54,7 +52,18 @@ pub fn open_device(
     input.wipe_password();
     let profile = opened?;
     tracing::info!("profile opened");
-    Ok(Arc::clone(profile.device()))
+    Ok(OpenedProfile {
+        device: Arc::clone(profile.device()),
+        vault: SharedVault::new(profile),
+    })
+}
+
+/// What a command takes from the profile it opened.
+pub struct OpenedProfile {
+    /// The registration id and the authentication key of this device.
+    pub device: Arc<DeviceState>,
+    /// The sealed mailbox keys of this device.
+    pub vault: SharedVault,
 }
 
 /// The password of the profile that `create-identity` makes: the first line of
@@ -182,21 +191,29 @@ mod tests {
             &format!("{PASSWORD}\nignored second line\n"),
         );
 
-        let typed = open_device(
+        let typed = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
         )
         .unwrap();
-        let from_file = open_device(
+        let from_file = open_profile(
             &args(&directory, Some(password_file)),
             &mut from_stdin(&format!("{SEED}\nm"), false),
         )
         .unwrap();
 
-        assert_eq!(typed.registration_id(), from_file.registration_id());
         assert_eq!(
-            typed.auth_key().public_key().unwrap().serialize(),
-            from_file.auth_key().public_key().unwrap().serialize()
+            typed.device.registration_id(),
+            from_file.device.registration_id()
+        );
+        assert_eq!(
+            typed.device.auth_key().public_key().unwrap().serialize(),
+            from_file
+                .device
+                .auth_key()
+                .public_key()
+                .unwrap()
+                .serialize()
         );
     }
 
@@ -206,7 +223,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let mut input = from_stdin(&format!("{PASSWORD}\n{SEED}\nthe message"), true);
 
-        open_device(&args(&directory, None), &mut input).unwrap();
+        open_profile(&args(&directory, None), &mut input).unwrap();
 
         assert_eq!(input.password(), None);
         assert_eq!(input.seed(), SEED.as_bytes());
@@ -217,14 +234,14 @@ mod tests {
     fn the_password_line_is_wiped_when_the_profile_refuses_it_too() {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
-        open_device(
+        open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
         )
         .unwrap();
         let mut input = from_stdin(&format!("not it\n{SEED}\nm"), true);
 
-        let error = open_device(&args(&directory, None), &mut input)
+        let error = open_profile(&args(&directory, None), &mut input)
             .err()
             .unwrap();
 
@@ -340,7 +357,7 @@ mod tests {
             )
             .err()
             .unwrap();
-            let opened = open_device(
+            let opened = open_profile(
                 &args(&directory, Some(password_file.clone())),
                 &mut from_stdin(&format!("{SEED}\nm"), false),
             )
@@ -385,7 +402,7 @@ mod tests {
     fn a_new_profile_is_refused_over_an_existing_one_before_anything_else() {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
-        open_device(
+        open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
         )
@@ -411,7 +428,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let missing = directory.path().join("no-such-password");
 
-        let error = open_device(
+        let error = open_profile(
             &args(&directory, Some(missing.clone())),
             &mut from_stdin(&format!("{SEED}\nm"), false),
         )
@@ -426,13 +443,13 @@ mod tests {
     fn a_wrong_password_is_a_profile_error() {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
-        open_device(
+        open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
         )
         .unwrap();
 
-        let error = open_device(
+        let error = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("not it\n{SEED}\nm"), true),
         )
@@ -448,13 +465,13 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         let other_seed = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-        open_device(
+        open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
         )
         .unwrap();
 
-        let error = open_device(
+        let error = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\n{other_seed}\nm"), true),
         )
@@ -474,7 +491,7 @@ mod tests {
     fn without_a_password_line_or_file_there_is_no_password() {
         let directory = tempfile::tempdir().unwrap();
 
-        let error = open_device(
+        let error = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{SEED}\nm"), false),
         )

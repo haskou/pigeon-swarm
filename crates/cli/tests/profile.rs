@@ -46,7 +46,8 @@ fn send(profile: &Path, password_file: Option<&Path>, stdin: &str) -> Output {
         .env("NO_COLOR", "1")
         .args(["send", "--profile"])
         .arg(profile)
-        .args(["--node", NODE_ADDRESS, "--to", MISSING_CARD]);
+        .args(["--node", NODE_ADDRESS, "--network", "7075626c6963"])
+        .args(["--to", MISSING_CARD]);
     if let Some(password_file) = password_file {
         command.arg("--password-file").arg(password_file);
     }

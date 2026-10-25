@@ -8,16 +8,20 @@
 // `clippy.toml` do not reach their helper functions (PS-111).
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
+pub mod fake_network;
+pub mod node_process;
+
 use std::{
     fs::{File, OpenOptions},
     path::PathBuf,
     sync::{
-        OnceLock,
-        atomic::{AtomicU64, Ordering},
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
 
+use pigeon_crypto::clock::Clock;
 use pigeon_crypto::{
     kdf::UnlockBudget,
     local_protection::{
@@ -28,8 +32,14 @@ use pigeon_crypto::{
     password::Password,
 };
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
-use pigeon_sdk::DeviceState;
-use pigeon_store::database::Database;
+use pigeon_proto::identity_records::NetworkId;
+use pigeon_sdk::{
+    DeviceState, MailboxVault,
+    mailbox_vault::{
+        create_mailbox, load_mailbox, mark_registered, registered_version, rotate_mailbox,
+    },
+};
+use pigeon_store::{database::Database, error::StoreError, own_mailboxes::OwnMailbox};
 
 struct UnknownMemory;
 
@@ -62,7 +72,7 @@ fn exclusive_memory_lock() -> File {
 
 /// The profile root key, derived once per test process: every test device
 /// has its own database, but they share one unlock.
-fn root_key() -> &'static RootKey {
+pub fn root_key() -> &'static RootKey {
     static ROOT_KEY: OnceLock<RootKey> = OnceLock::new();
     ROOT_KEY.get_or_init(|| {
         let _lock = exclusive_memory_lock();
@@ -114,5 +124,60 @@ impl TestProfile {
     /// The device state of this profile: created on first use, loaded after.
     pub fn device_state(&self) -> DeviceState {
         DeviceState::load_or_create(&self.open_database(), root_key()).unwrap()
+    }
+
+    /// The mailbox keys of this profile: a vault over a real database and the
+    /// real root key, with no double in the key path.
+    pub fn vault(&self) -> TestVault {
+        TestVault {
+            database: self.open_database(),
+            remembers: Arc::new(AtomicBool::new(true)),
+        }
+    }
+}
+
+/// The [`MailboxVault`] of a test profile: the functions the product profile
+/// uses, over the test database and root key.
+pub struct TestVault {
+    database: Database,
+    /// Whether the record of an accepted registration is written; a test turns
+    /// it off to play the crash between the node's answer and that record.
+    remembers: Arc<AtomicBool>,
+}
+
+impl TestVault {
+    /// The switch of the record of accepted registrations; it stays usable
+    /// after the vault was handed to a messenger.
+    pub fn registration_record_switch(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.remembers)
+    }
+}
+
+impl MailboxVault for TestVault {
+    fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {
+        load_mailbox(&self.database, root_key(), network)
+    }
+
+    fn create(&self, network: &NetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
+        create_mailbox(&self.database, root_key(), network, clock)
+    }
+
+    fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
+        rotate_mailbox(&self.database, root_key(), mailbox, clock)
+    }
+
+    fn registered_version(
+        &self,
+        mailbox: &OwnMailbox,
+        node_address: &str,
+    ) -> Result<Option<u64>, StoreError> {
+        registered_version(&self.database, mailbox, node_address)
+    }
+
+    fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError> {
+        if !self.remembers.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        mark_registered(&self.database, mailbox, node_address)
     }
 }

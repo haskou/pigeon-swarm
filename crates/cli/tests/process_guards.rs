@@ -44,6 +44,8 @@ fn blocked_on_stdin() -> Child {
             "/nonexistent/profile.db",
             "--node",
             NODE_ADDRESS,
+            "--network",
+            "7075626c6963",
             "--card-out",
             "/nonexistent/card",
         ])
@@ -131,7 +133,8 @@ fn a_seed_that_is_not_canonical_stops_the_command_without_echoing_it() {
     let mut child = cli()
         .args(["send", "--profile"])
         .arg(directory.path().join("profile.db"))
-        .args(["--node", NODE_ADDRESS, "--to", "/nonexistent/card"])
+        .args(["--node", NODE_ADDRESS, "--network", "7075626c6963"])
+        .args(["--to", "/nonexistent/card"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -162,7 +165,8 @@ fn a_seed_that_is_not_canonical_stops_the_command_without_echoing_it() {
 fn standard_input_without_a_password_line_stops_the_command() {
     let mut child = cli()
         .args(["send", "--profile", "/nonexistent/profile.db"])
-        .args(["--node", NODE_ADDRESS, "--to", "/nonexistent/card"])
+        .args(["--node", NODE_ADDRESS, "--network", "7075626c6963"])
+        .args(["--to", "/nonexistent/card"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -186,7 +190,8 @@ fn standard_input_without_a_seed_line_stops_the_command() {
         .args(["send", "--profile", "/nonexistent/profile.db"])
         .arg("--password-file")
         .arg(&password_file)
-        .args(["--node", NODE_ADDRESS, "--to", "/nonexistent/card"])
+        .args(["--node", NODE_ADDRESS, "--network", "7075626c6963"])
+        .args(["--to", "/nonexistent/card"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

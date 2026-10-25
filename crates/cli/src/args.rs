@@ -32,7 +32,9 @@ pub enum Command {
     /// it in the contact's mailbox.
     ///
     /// Also registers an inbox of its own on `--node`, so the contact can write
-    /// back to the card written by `--card-out`.
+    /// back to the card written by `--card-out`. Writing needs the contact's
+    /// write key, which only a grant gives (ADR 0021 section 2.5); a device that
+    /// holds none stops with an error after the inbox is registered.
     Send(SendArgs),
     /// Register an inbox on `--node`, write the contact card, wait for one
     /// message and print it (or check it with `--expect-stdin`).
@@ -70,10 +72,15 @@ pub struct SendArgs {
     /// The profile of this device.
     #[command(flatten)]
     pub profile: ProfileArgs,
-    /// Node that keeps this device's own mailbox: a multiaddr ending in
-    /// `/p2p/<peer-id>`.
-    #[arg(long)]
-    pub node: String,
+    /// A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag
+    /// for several. The first one is used; a second is accepted and not dialed
+    /// yet (PS-502).
+    #[arg(long, required = true)]
+    pub node: Vec<String>,
+    /// The network of this device's own mailbox, as the hexadecimal of its id
+    /// (1 to 255 bytes).
+    #[arg(long, required = true, value_parser = single_network_id)]
+    pub network: NetworkIdBytes,
     /// Contact card of the recipient (written by the recipient's `--card-out`).
     #[arg(long)]
     pub to: PathBuf,
@@ -88,9 +95,15 @@ pub struct ReceiveArgs {
     /// The profile of this device.
     #[command(flatten)]
     pub profile: ProfileArgs,
-    /// Node that keeps the mailbox: a multiaddr ending in `/p2p/<peer-id>`.
-    #[arg(long)]
-    pub node: String,
+    /// A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag
+    /// for several. The first one is used; a second is accepted and not dialed
+    /// yet (PS-502).
+    #[arg(long, required = true)]
+    pub node: Vec<String>,
+    /// The network of the mailbox, as the hexadecimal of its id (1 to 255
+    /// bytes). The device keeps one mailbox, with keys of its own, per network.
+    #[arg(long, required = true, value_parser = single_network_id)]
+    pub network: NetworkIdBytes,
     /// Where to write the contact card (public data) once the inbox is ready.
     #[arg(long)]
     pub card_out: PathBuf,
@@ -128,4 +141,14 @@ pub struct CreateIdentityArgs {
 /// Reads a network id given as hexadecimal.
 fn network_id(text: &str) -> Result<Vec<u8>, String> {
     hex::decode(text).map_err(|error| error.to_string())
+}
+
+/// The bytes of one network id given on the command line. A type of its own
+/// because `clap` reads a bare `Vec<u8>` as a repeated list of numbers.
+#[derive(Debug, Clone)]
+pub struct NetworkIdBytes(pub Vec<u8>);
+
+/// Reads one network id given as hexadecimal.
+fn single_network_id(text: &str) -> Result<NetworkIdBytes, String> {
+    network_id(text).map(NetworkIdBytes)
 }

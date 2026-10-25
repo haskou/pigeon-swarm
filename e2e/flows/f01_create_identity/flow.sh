@@ -148,7 +148,7 @@ f01_probe() {
     | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
       --read-only --cap-drop ALL --security-opt no-new-privileges:true \
       --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
-      send --profile /profile/public.db --node "$F01_ADDR" --to "$F01_MISSING_CARD" \
+      send --profile /profile/public.db --node "$F01_ADDR" --network 7075626c6963 --to "$F01_MISSING_CARD" \
       >"$fp_dir/stdout" 2>"$fp_dir/stderr" || F01_RC=$?
   docker rm -f "$F01_CLI" >/dev/null || log "F01: could not remove $F01_CLI"
 }

@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! An in-memory network of nodes for the `sdk` tests. The nodes are stand-ins
+//! that keep registrations and blobs in maps, but every proof they check is the
+//! real one: they verify registration records, read proofs and write proofs
+//! with `pigeon-crypto`, the way the real node does, and they answer `DENIED`
+//! to every refusal (ADR 0021 section 2.3). The real node is exercised by
+//! `tests/node_wire.rs`.
+
+// Integration tests are separate crates, so the `allow-*-in-tests` keys of
+// `clippy.toml` do not reach their helper functions (PS-111).
+#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
+#![expect(
+    clippy::unused_async_trait_impl,
+    reason = "the in-memory stand-ins implement async trait methods with nothing to await"
+)]
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+use pigeon_crypto::{
+    mailbox_key::MailboxKey,
+    mailbox_read_proof::MailboxReadProof,
+    mailbox_registration::{MailboxRegistration, VersionFloor},
+    mailbox_write_key::MailboxWriteKey,
+    mailbox_write_proof::{BlobDigest, MailboxWriteProof},
+};
+use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId, mailbox_v1::ErrorCode};
+use pigeon_sdk::{
+    error::TransportError,
+    port::{NodeConnector, OutboundNode, OwnMailboxNode},
+};
+
+/// The connection class a request travelled on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Own mailbox requests (ADR 0021 section 2.13, class U).
+    Own,
+    /// Requests into another party's mailbox (class N).
+    Outbound,
+}
+
+/// One request a node served, with where it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Served {
+    /// The node address the connection was opened to.
+    pub address: String,
+    /// The connection, numbered in the order they were opened.
+    pub connection: usize,
+    /// The class of the connection.
+    pub class: Class,
+    /// `register`, `fetch` or `put`.
+    pub request: &'static str,
+}
+
+#[derive(Default)]
+struct Node {
+    registered: HashMap<MailboxId, MailboxRegistration>,
+    /// The highest version of a removed registration (ADR 0021 section 2.3).
+    tombstones: HashMap<MailboxId, u64>,
+    blobs: HashMap<MailboxId, Vec<Vec<u8>>>,
+    /// The timestamp each stored blob arrived with.
+    timestamps: Vec<u64>,
+    /// `Some(code)`: refuse every `register` with this code.
+    refuse_registrations_with: Option<ErrorCode>,
+}
+
+#[derive(Default)]
+struct State {
+    nodes: HashMap<String, Node>,
+    served: Vec<Served>,
+    connections: usize,
+}
+
+/// The nodes of a test, by address.
+#[derive(Clone, Default)]
+pub struct FakeNetwork(Arc<Mutex<State>>);
+
+impl FakeNetwork {
+    /// The requests served so far.
+    pub fn served(&self) -> Vec<Served> {
+        self.0.lock().unwrap().served.clone()
+    }
+
+    /// The registration `address` holds for `mailbox`.
+    pub fn registration(&self, address: &str, mailbox: &MailboxId) -> Option<MailboxRegistration> {
+        let state = self.0.lock().unwrap();
+        state.nodes.get(address)?.registered.get(mailbox).copied()
+    }
+
+    /// Makes the node keep a tombstone of `highest_version` for `mailbox`,
+    /// without a registration (a removed one).
+    pub fn plant_tombstone(&self, address: &str, mailbox: &MailboxId, highest_version: u64) {
+        let mut state = self.0.lock().unwrap();
+        state
+            .nodes
+            .entry(address.to_owned())
+            .or_default()
+            .tombstones
+            .insert(*mailbox, highest_version);
+    }
+
+    /// Makes the node answer every `register` with `code`.
+    pub fn refuse_registrations(&self, address: &str, code: ErrorCode) {
+        let mut state = self.0.lock().unwrap();
+        state
+            .nodes
+            .entry(address.to_owned())
+            .or_default()
+            .refuse_registrations_with = Some(code);
+    }
+
+    /// The blobs `address` holds, all mailboxes together.
+    pub fn stored(&self, address: &str) -> Vec<Vec<u8>> {
+        let state = self.0.lock().unwrap();
+        state
+            .nodes
+            .get(address)
+            .map(|node| node.blobs.values().flatten().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The timestamps of the stored blobs, in the order they arrived.
+    pub fn write_timestamps(&self, address: &str) -> Vec<u64> {
+        let state = self.0.lock().unwrap();
+        state
+            .nodes
+            .get(address)
+            .map(|node| node.timestamps.clone())
+            .unwrap_or_default()
+    }
+
+    /// Puts a blob into a mailbox without a proof, as a replica or a bug would.
+    pub fn put_raw(&self, address: &str, mailbox: MailboxId, blob: Vec<u8>) {
+        let mut state = self.0.lock().unwrap();
+        state
+            .nodes
+            .entry(address.to_owned())
+            .or_default()
+            .blobs
+            .entry(mailbox)
+            .or_default()
+            .push(blob);
+    }
+
+    fn open(&self, address: &str, class: Class) -> Link {
+        let mut state = self.0.lock().unwrap();
+        state.connections += 1;
+        Link {
+            network: self.clone(),
+            address: address.to_owned(),
+            connection: state.connections,
+            class,
+        }
+    }
+}
+
+/// One open connection.
+pub struct Link {
+    network: FakeNetwork,
+    address: String,
+    connection: usize,
+    class: Class,
+}
+
+impl Link {
+    fn with_node<T>(&self, request: &'static str, work: impl FnOnce(&mut Node) -> T) -> T {
+        let mut state = self.network.0.lock().unwrap();
+        state.served.push(Served {
+            address: self.address.clone(),
+            connection: self.connection,
+            class: self.class,
+            request,
+        });
+        work(state.nodes.entry(self.address.clone()).or_default())
+    }
+
+    /// The peer id this fake node proves, bound into read proofs.
+    fn node_peer_id(&self) -> Vec<u8> {
+        format!("fake-node-peer-{}", self.address).into_bytes()
+    }
+}
+
+fn denied() -> TransportError {
+    TransportError::Rejected(ErrorCode::Denied)
+}
+
+impl NodeConnector for FakeNetwork {
+    type Own = Link;
+    type Outbound = Link;
+
+    async fn connect_own(&self, address: &str) -> Result<Link, TransportError> {
+        Ok(self.open(address, Class::Own))
+    }
+
+    async fn connect_outbound(&self, address: &str) -> Result<Link, TransportError> {
+        Ok(self.open(address, Class::Outbound))
+    }
+}
+
+impl OwnMailboxNode for Link {
+    async fn register(&mut self, record: &MailboxRegistration) -> Result<(), TransportError> {
+        assert_eq!(self.class, Class::Own, "register on a class N connection");
+        self.with_node("register", |node| {
+            if let Some(code) = node.refuse_registrations_with {
+                return Err(TransportError::Rejected(code));
+            }
+            let id = record.mailbox_id();
+            let floor = match (node.registered.get(&id), node.tombstones.get(&id)) {
+                (Some(held), _) => VersionFloor::Held(held),
+                (None, Some(highest_version)) => VersionFloor::Tombstone {
+                    highest_version: *highest_version,
+                },
+                (None, None) => VersionFloor::Unset,
+            };
+            record.verify(&floor).map_err(|_| denied())?;
+            node.registered.insert(id, *record);
+            Ok(())
+        })
+    }
+
+    async fn fetch(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
+        assert_eq!(self.class, Class::Own, "fetch on a class N connection");
+        let peer = self.node_peer_id();
+        self.with_node("fetch", |node| {
+            let id = mailbox_key.public_key().unwrap().mailbox_id();
+            let nonce = ChallengeNonce::new(rand::random());
+            let proof = MailboxReadProof::sign(mailbox_key, &peer, &nonce).unwrap();
+            let held = node.registered.get(&id).ok_or_else(denied)?;
+            proof
+                .verify(held.mailbox_public_key(), &peer, &nonce)
+                .map_err(|_| denied())?;
+            Ok(node.blobs.get(&id).cloned().unwrap_or_default())
+        })
+    }
+}
+
+impl OutboundNode for Link {
+    async fn put(
+        &mut self,
+        mailbox: &MailboxId,
+        blob: Vec<u8>,
+        write_key: &MailboxWriteKey,
+        timestamp_ms: u64,
+    ) -> Result<(), TransportError> {
+        assert_eq!(self.class, Class::Outbound, "put on a class U connection");
+        self.with_node("put", |node| {
+            let proof = MailboxWriteProof::sign(write_key, mailbox, timestamp_ms, &blob).unwrap();
+            let held = node.registered.get(mailbox).ok_or_else(denied)?;
+            proof
+                .verify(held.write_public_key(), mailbox, &BlobDigest::of(&blob))
+                .map_err(|_| denied())?;
+            node.blobs.entry(*mailbox).or_default().push(blob);
+            node.timestamps.push(timestamp_ms);
+            Ok(())
+        })
+    }
+}

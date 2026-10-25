@@ -40,7 +40,7 @@ pub enum MailboxProofError {
 /// `domain || u8 len(node_peer_id) || node_peer_id || tail...`.
 ///
 /// The peer id is the only variable-length field, so it gets the length prefix
-/// of `pigeon.mailbox-get.v1` (`pigeon_proto::challenge::get_proof_message`).
+/// of the retired `pigeon.mailbox-get.v1` proof message.
 /// `node_peer_id` must be the peer id that the authenticated connection to the
 /// node proved, never one the node names in a message.
 pub(crate) fn node_bound_message(

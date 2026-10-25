@@ -59,8 +59,8 @@ use crate::session_binding::SESSION_BINDING_DOMAIN;
 /// (PS-310). [A20] The fifth is the CB1 session binding (ADR 0011 §2.6,
 /// PS-488), defined in `crate::session_binding` (PS-481). [A21] The first two
 /// are retired (ADR 0021 §2.10): they stay registered because old signatures
-/// exist and the code still uses them until PS-498 and PS-501, and are never
-/// signed again after that. The last is the intro-queue read proof (ADR 0021
+/// exist, and nothing signs them any more (PS-501 removed the last message
+/// builders, in `crate::challenge`). The last is the intro-queue read proof (ADR 0021
 /// §2.7), defined in `crate::mailbox_v1` (PS-494).
 const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     GET_PROOF_DOMAIN,
@@ -883,6 +883,114 @@ mod tests {
     }
 
     // Planted-bug controls for the rule.
+
+    const RETIRED_PROOF_NAMES: [&str; 4] = [
+        "GET_PROOF_DOMAIN",
+        "REGISTER_PROOF_DOMAIN",
+        "get_proof_message",
+        "register_proof_message",
+    ];
+    const RETIRED_PROOF_LITERALS: [&str; 2] =
+        ["pigeon.mailbox-get.v1", "pigeon.mailbox-register.v1"];
+    // Files that may hold the retired names or strings: their definition, this
+    // registry, and the crypto negative tests that sign the old layout.
+    const RETIRED_PROOF_ALLOWED: [&str; 5] = [
+        "crates/proto/src/challenge.rs",
+        "crates/proto/src/signing_domains.rs",
+        "crates/crypto/src/mailbox_read_proof/tests.rs",
+        "crates/crypto/src/mailbox_write_proof/tests.rs",
+        "crates/crypto/src/intro_read_proof/tests.rs",
+    ];
+
+    /// Every use of a retired proof identifier or string literal in `source`
+    /// (the file at workspace-relative path `relative`); empty for an allowed file.
+    /// Identifiers and bare strings are matched on non-comment lines only. A
+    /// string literal (the text right after a `"`) is also matched on a line that
+    /// starts with `//`, because inside a multi-line string such a line is data.
+    fn retired_proof_uses(relative: &str, source: &str) -> Vec<String> {
+        if RETIRED_PROOF_ALLOWED.contains(&relative) {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        for (number, line) in source.lines().enumerate() {
+            let comment = line.trim_start().starts_with("//");
+            if comment {
+                for literal in RETIRED_PROOF_LITERALS {
+                    if line.contains(&format!("\"{literal}")) {
+                        found.push(format!(
+                            "{relative}:{} holds the retired string `{literal}`",
+                            number + 1
+                        ));
+                    }
+                }
+            } else {
+                for name in RETIRED_PROOF_NAMES.iter().chain(&RETIRED_PROOF_LITERALS) {
+                    if line.contains(name) {
+                        found.push(format!(
+                            "{relative}:{} names the retired `{name}`",
+                            number + 1
+                        ));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn no_code_path_uses_the_retired_get_and_register_proof_domains() {
+        // ADR 0001 [A21]: the two device-key mailbox domains stay registered as
+        // retired; only the files in RETIRED_PROOF_ALLOWED may name them.
+        let root = workspace_root();
+        let mut found = Vec::new();
+        for dir in SCANNED_DIRS {
+            for file in rust_files(&root.join(dir)) {
+                let relative = file
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let source = fs::read_to_string(&file).unwrap();
+                found.extend(retired_proof_uses(&relative, &source));
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
+    #[test]
+    fn the_retired_proof_scan_fires_on_planted_uses() {
+        // Negative controls: each source is planted in a file that is not allowed.
+        let planted = [
+            "let d = b\"pigeon.mailbox-get.v1\";",
+            "let d = b\"pigeon.mailbox-register.v1\";",
+            "let d = \"pigeon.mailbox-get.v1\".as_bytes();",
+            "sign(GET_PROOF_DOMAIN, m)",
+            "register_proof_message(a)",
+            // Inside a raw multi-line string a `//` line is data, not a comment.
+            "let s = r#\"\n// \"pigeon.mailbox-register.v1\"\n\"#;",
+        ];
+        for source in planted {
+            assert!(
+                !retired_proof_uses("crates/sdk/src/lib.rs", source).is_empty(),
+                "{source}"
+            );
+            assert!(
+                retired_proof_uses("crates/proto/src/challenge.rs", source).is_empty(),
+                "allowed file: {source}"
+            );
+        }
+        // Corpus that must pass: comments naming the string in backticks.
+        for fine in [
+            "// the retired `pigeon.mailbox-get.v1` layout",
+            "/// `pigeon_proto::challenge::get_proof_message`",
+            "let d = b\"pigeon.mailbox-read.v1\";",
+        ] {
+            assert!(
+                retired_proof_uses("crates/sdk/src/lib.rs", fine).is_empty(),
+                "{fine}"
+            );
+        }
+    }
 
     #[test]
     fn a_domain_that_extends_another_is_reported_in_either_order() {

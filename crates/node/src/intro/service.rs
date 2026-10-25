@@ -12,6 +12,11 @@
 //! caller of the book's `issue_intro_ticket`, and it calls it only after
 //! [`IntroLimiter::allows`](super::limiter::IntroLimiter::allows) said yes.
 //!
+//! **No signature check under the state lock.** `ReadIntro` takes the owner key
+//! under the lock, verifies the proof with the lock released, and re-checks the
+//! owner after locking again (SL-PS584 F1), so a slow verify cannot stall the
+//! other handlers.
+//!
 //! This module holds the shared state and the helpers every handler needs
 //! (construction, time, who owns a queue, giving a released share back); the
 //! handlers themselves are split by what they do: `reserve` issues the

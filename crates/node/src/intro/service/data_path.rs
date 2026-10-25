@@ -98,6 +98,15 @@ impl IntroService {
     /// the purpose "intro read" and the device key's proof. Deletes nothing
     /// and releases no share.
     ///
+    /// **The signature check runs outside the state lock** (SL-PS584 F1): the
+    /// owner key is taken under the lock, the lock is dropped, the proof is
+    /// verified, and the lock is taken again for the read. A slow or hostile
+    /// verifier therefore cannot stall `ReserveIntro`, `PutIntro` or the
+    /// housekeeping. The owner is looked up **again** after the second lock and
+    /// must still be the key that was verified: a queue closed, revoked or
+    /// re-bound while the proof was being checked answers `Denied`, never the
+    /// blobs of a queue its owner no longer controls.
+    ///
     /// # Errors
     /// [`IntroStoreError`] when the store fails.
     pub fn read(
@@ -117,9 +126,11 @@ impl IntroService {
         ) {
             return Ok(ReadOutcome::Denied);
         }
-        let now = self.now();
-        let mut state = lock(&self.state);
-        let owner = self.queue_owner(&state, &queue, &request.account_id, request.device_id);
+        let owner = {
+            let state = lock(&self.state);
+            self.queue_owner(&state, &queue, &request.account_id, request.device_id)
+        };
+        // The lock is not held from here to the second `lock`.
         // A queue with no owner key is verified against the stand-in key, so it
         // costs the signature check of a bad proof and its `DENIED` cannot be
         // told from one (ADR 0021 sections 2.4 and 2.7).
@@ -133,7 +144,15 @@ impl IntroService {
         // `black_box` makes the verify result observable on every path, so a
         // release build cannot sink the stand-in verify when the key is absent.
         let proof_is_valid = std::hint::black_box(proof_is_valid);
-        if owner.is_none() || !proof_is_valid {
+        let Some(owner) = owner.filter(|_| proof_is_valid) else {
+            return Ok(ReadOutcome::Denied);
+        };
+        let now = self.now();
+        let mut state = lock(&self.state);
+        // The binding or the custodian key may have changed while the proof was
+        // checked outside the lock (no TOCTOU).
+        let still_owner = self.queue_owner(&state, &queue, &request.account_id, request.device_id);
+        if still_owner != Some(owner) {
             return Ok(ReadOutcome::Denied);
         }
         self.expire_locked(&mut state, now)?;
@@ -149,6 +168,16 @@ impl IntroService {
     /// Deletes the blobs `ids` of the queue and gives their bytes and their
     /// writers' shares back. The caller has verified the device key's signed
     /// confirm (PS-162, ADR 0021 section 2.11) before calling.
+    ///
+    /// **When the confirm is wired** (PS-162), that verification must be the
+    /// same constant-work check as [`Self::read`]: the owner key comes from
+    /// `queue_owner` under the state lock, the proof is verified outside the
+    /// lock against the **stand-in key** when the queue has no owner (so an
+    /// unbound queue costs the signature check of a bad proof and its `DENIED`
+    /// cannot be told from one), the result goes through `black_box`, and the
+    /// owner is looked up again before the delete (SL-PS584 F3). This function
+    /// takes no key and no proof: it must only be called after that check said
+    /// yes, and never on a path that skipped it.
     ///
     /// # Errors
     /// [`IntroStoreError`] when the delete fails.

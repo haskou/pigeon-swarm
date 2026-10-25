@@ -16,7 +16,11 @@
 mod common;
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
     time::Duration,
 };
 
@@ -35,8 +39,10 @@ use pigeon_crypto::{
 };
 use pigeon_node::{
     challenge::{ChallengeBook, ChallengeLimits},
+    connection_gate::SourcePrefix,
     intro::{
-        IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore, ReadOutcome,
+        IntroBlobId, IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore,
+        IntroStoreError, PutOutcome, ReadOutcome, Requester, ReserveOutcome,
         adapters::{CryptoIntroQueueKeys, CryptoIntroReadVerifier},
         ports::{IntroDevices, IntroPortError, IntroReadVerifier},
     },
@@ -45,8 +51,8 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        ChallengePurpose, ChallengeRequest, ErrorCode, IntroQueueKey, IntroTicket, ReadIntro,
-        Request, Response,
+        ChallengePurpose, ChallengeRequest, ErrorCode, IntroQueueKey, IntroTicket, PutIntro,
+        ReadIntro, Request, ReserveIntro, Response,
         limits::{ACCOUNT_ID_BYTES, SIGNATURE_BYTES},
     },
 };
@@ -575,6 +581,14 @@ impl IntroReadVerifier for AcceptsEverything {
 fn service_without_custodians(
     verifier: Arc<dyn IntroReadVerifier>,
 ) -> (IntroService, Arc<ChallengeBook>) {
+    service_over(Arc::new(NoCustodians), verifier)
+}
+
+/// A service over `devices` and `verifier`, and its challenge book.
+fn service_over(
+    devices: Arc<dyn IntroDevices>,
+    verifier: Arc<dyn IntroReadVerifier>,
+) -> (IntroService, Arc<ChallengeBook>) {
     let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
     let book = Arc::new(
         ChallengeBook::new(
@@ -603,7 +617,7 @@ fn service_without_custodians(
         IntroStore::open_in_memory().unwrap(),
         IntroPorts {
             challenges: book.clone(),
-            devices: Arc::new(NoCustodians),
+            devices,
             queue_keys: Arc::new(CryptoIntroQueueKeys),
             verifier,
             clock,
@@ -820,4 +834,277 @@ async fn a_short_or_long_account_is_refused_on_the_wire_and_the_exact_one_is_ser
         .await
         .unwrap();
     assert_eq!(blob_count(&response), 1);
+}
+
+// The verify runs outside the state lock (SL-PS584 F1, PS-587).
+
+/// How long a test waits for something that must happen. A broken lock
+/// discipline shows as a timeout here, never as a hung test.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// The real verifier, held at its entry until the test lets it go: a slow
+/// verify, with the real signature check behind the wait.
+struct GatedVerifier {
+    real: CryptoIntroReadVerifier,
+    entered: Mutex<Sender<()>>,
+    release: Mutex<Receiver<()>>,
+}
+
+/// The test's side of a [`GatedVerifier`].
+struct Gate {
+    entered: Receiver<()>,
+    release: Sender<()>,
+}
+
+impl IntroReadVerifier for GatedVerifier {
+    fn verifies(
+        &self,
+        key: &DeviceAuthPublicKey,
+        account_id: &[u8; ACCOUNT_ID_BYTES],
+        device_id: u8,
+        nonce: &ChallengeNonce,
+        proof: &[u8; SIGNATURE_BYTES],
+    ) -> bool {
+        self.entered.lock().unwrap().send(()).unwrap();
+        // A timeout lets a failed test end instead of hanging; the verdict is
+        // the real signature check either way.
+        let _ = self
+            .release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30));
+        self.real.verifies(key, account_id, device_id, nonce, proof)
+    }
+}
+
+fn gated_service(
+    devices: Arc<dyn IntroDevices>,
+) -> (IntroService, Arc<ChallengeBook>, Gate, PeerId) {
+    let peer = PeerId::random();
+    let (entered_sender, entered) = mpsc::channel();
+    let (release, release_receiver) = mpsc::channel();
+    let verifier = Arc::new(GatedVerifier {
+        real: CryptoIntroReadVerifier::new(&peer),
+        entered: Mutex::new(entered_sender),
+        release: Mutex::new(release_receiver),
+    });
+    let (service, book) = service_over(devices, verifier);
+    (service, book, Gate { entered, release }, peer)
+}
+
+/// A different stranger every call: own prefix and own peer.
+fn stranger(prefix: u32) -> Requester {
+    Requester {
+        prefix: SourcePrefix::V4(prefix),
+        peer: PeerId::random(),
+    }
+}
+
+/// A stranger reserves a ticket for (`account`, `DEVICE_ID`) and puts one blob.
+fn put_one_blob(service: &IntroService, account: &Account, prefix: u32) -> PutOutcome {
+    let who = stranger(prefix);
+    let ReserveOutcome::Ticket(ticket) = service.reserve(
+        &ReserveIntro {
+            account_id: account.id(),
+            device_id: DEVICE_ID,
+        },
+        &who,
+    ) else {
+        return PutOutcome::Denied;
+    };
+    service
+        .put(
+            &PutIntro {
+                account_id: account.id(),
+                device_id: DEVICE_ID,
+                ticket,
+                blob: vec![0x5A; INTRO_BLOB_BYTES],
+            },
+            &who,
+        )
+        .unwrap()
+}
+
+/// Runs `request` to the point where the verifier is entered, runs `meanwhile`
+/// on this thread while the verify is held, then lets it finish.
+fn read_while_verifying(
+    service: &IntroService,
+    gate: &Gate,
+    request: &ReadIntro,
+    reader: &PeerId,
+    meanwhile: impl FnOnce(),
+) -> ReadOutcome {
+    thread::scope(|scope| {
+        let read = scope.spawn(|| service.read(request, reader));
+        gate.entered
+            .recv_timeout(WAIT)
+            .expect("the read never reached the verifier");
+        meanwhile();
+        gate.release.send(()).unwrap();
+        read.join().unwrap().unwrap()
+    })
+}
+
+#[test]
+fn a_slow_verify_does_not_block_a_concurrent_reserve_and_put() {
+    let (service, book, gate, peer) = gated_service(Arc::new(NoCustodians));
+    let linking = Temporary::new(Account::bob());
+    service.open_linking_queue(
+        &linking.account.id(),
+        DEVICE_ID,
+        linking.device.public_key(),
+    );
+    let reader = PeerId::random();
+    let request = read_request_signed(&book, &reader, &peer, &linking.account, &linking.device);
+
+    let mut put_during_verify = None;
+    let outcome = read_while_verifying(&service, &gate, &request, &reader, || {
+        // The verifier is held. A reserve and a put must still complete; the
+        // worker reports on a channel so a blocked lock ends in a timeout.
+        let (done, finished) = mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                done.send(put_one_blob(&service, &linking.account, 7))
+                    .unwrap();
+            });
+            put_during_verify = finished.recv_timeout(WAIT).ok();
+            // Always release the held verify, even if the put timed out, so
+            // the blocked worker can finish and the scope can end.
+            gate.release.send(()).unwrap();
+        });
+    });
+
+    assert_eq!(
+        put_during_verify,
+        Some(PutOutcome::Stored),
+        "reserve and put were blocked by a verify in progress"
+    );
+    // The read took its blobs after the second lock, so it sees the put.
+    let ReadOutcome::Blobs(blobs) = outcome else {
+        panic!("the honest read was denied");
+    };
+    assert_eq!(blobs.len(), 1);
+}
+
+#[test]
+fn a_queue_closed_while_the_proof_is_verified_is_denied() {
+    let (service, book, gate, peer) = gated_service(Arc::new(NoCustodians));
+    let linking = Temporary::new(Account::bob());
+    service.open_linking_queue(
+        &linking.account.id(),
+        DEVICE_ID,
+        linking.device.public_key(),
+    );
+    assert_eq!(
+        put_one_blob(&service, &linking.account, 1),
+        PutOutcome::Stored
+    );
+    let reader = PeerId::random();
+    let request = read_request_signed(&book, &reader, &peer, &linking.account, &linking.device);
+
+    let outcome = read_while_verifying(&service, &gate, &request, &reader, || {
+        service
+            .close_linking_queue(&linking.account.id(), DEVICE_ID)
+            .unwrap();
+    });
+    // The proof was valid for the key that was bound when it was checked.
+    assert_eq!(outcome, ReadOutcome::Denied);
+}
+
+#[test]
+fn a_queue_rebound_to_another_key_while_the_proof_is_verified_is_denied() {
+    let (service, book, gate, peer) = gated_service(Arc::new(NoCustodians));
+    let linking = Temporary::new(Account::bob());
+    service.open_linking_queue(
+        &linking.account.id(),
+        DEVICE_ID,
+        linking.device.public_key(),
+    );
+    assert_eq!(
+        put_one_blob(&service, &linking.account, 1),
+        PutOutcome::Stored
+    );
+    let reader = PeerId::random();
+    let request = read_request_signed(&book, &reader, &peer, &linking.account, &linking.device);
+
+    let outcome = read_while_verifying(&service, &gate, &request, &reader, || {
+        // A new bundle for the same queue, under another device key.
+        service.open_linking_queue(
+            &linking.account.id(),
+            DEVICE_ID,
+            Device::new(DEVICE_ID).public_key(),
+        );
+    });
+    assert_eq!(outcome, ReadOutcome::Denied);
+}
+
+/// A custodian lookup whose key the test can revoke.
+struct RevocableDevices {
+    key: Mutex<Option<DeviceAuthPublicKey>>,
+}
+
+impl IntroDevices for RevocableDevices {
+    fn custodian_key(
+        &self,
+        _account_id: &[u8; ACCOUNT_ID_BYTES],
+        _device_id: u8,
+    ) -> Result<Option<DeviceAuthPublicKey>, IntroPortError> {
+        Ok(*self.key.lock().unwrap())
+    }
+}
+
+#[test]
+fn a_custodian_key_revoked_while_the_proof_is_verified_is_denied() {
+    let account = Account::bob();
+    let device = Device::new(DEVICE_ID);
+    let devices = Arc::new(RevocableDevices {
+        key: Mutex::new(Some(device.public_key())),
+    });
+    let (service, book, gate, peer) = gated_service(devices.clone());
+    assert_eq!(put_one_blob(&service, &account, 1), PutOutcome::Stored);
+    let reader = PeerId::random();
+
+    // Control: nothing changes during the verify, the read is served.
+    let request = read_request_signed(&book, &reader, &peer, &account, &device);
+    let served = read_while_verifying(&service, &gate, &request, &reader, || {});
+    assert!(matches!(served, ReadOutcome::Blobs(blobs) if blobs.len() == 1));
+
+    // The device is revoked while the proof is checked.
+    let request = read_request_signed(&book, &reader, &peer, &account, &device);
+    let outcome = read_while_verifying(&service, &gate, &request, &reader, || {
+        *devices.key.lock().unwrap() = None;
+    });
+    assert_eq!(outcome, ReadOutcome::Denied);
+}
+
+// The confirm (SL-PS584 F3): it is not wired to a verifier yet.
+
+#[test]
+fn the_confirm_takes_no_key_and_no_proof_so_its_caller_owns_the_stand_in_verify() {
+    // API shape: when the confirm is wired (PS-162) its caller must run the
+    // same stand-in verify as `read` before calling it; this signature has no
+    // place for a key or a proof. A change here is a change of that contract.
+    type Confirm = fn(
+        &IntroService,
+        &[u8; ACCOUNT_ID_BYTES],
+        u8,
+        &[IntroBlobId],
+    ) -> Result<usize, IntroStoreError>;
+    let _: Confirm = IntroService::confirm;
+
+    // And it never calls the read verifier by itself.
+    let (service, _book, verifier, _peer) = counting_service();
+    let bound = Temporary::new(Account::alice());
+    service.open_linking_queue(&bound.account.id(), DEVICE_ID, bound.device.public_key());
+    assert_eq!(
+        put_one_blob(&service, &bound.account, 1),
+        PutOutcome::Stored
+    );
+    assert_eq!(
+        service
+            .confirm(&bound.account.id(), DEVICE_ID, &[])
+            .unwrap(),
+        0
+    );
+    assert_eq!(verifier.asked(), []);
 }

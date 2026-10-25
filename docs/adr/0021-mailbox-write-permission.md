@@ -190,7 +190,7 @@ unchanged, redemption bound to the authenticated `PeerId`, ADR 0018 §5). Any no
 it, because the registration carries `MK_public`; that is how "any node of the swarm can verify the signature" (spec
 §4.5) holds once PS-124 replicates the record. The read-and-confirm of PS-162 is signed by `MK` too (2.8, 2.11).
 
-**Every challenge has a purpose.** Each open entry of the node's challenge store carries one of three purposes, and a
+**Every challenge has a purpose.** Each open entry of the node's challenge store carries one of four purposes, and a
 redemption matches the purpose, the subject, the nonce and the authenticated `PeerId`, and the entry must not have
 expired:
 
@@ -199,8 +199,9 @@ expired:
 | mailbox read | mailbox id | `Challenge` | `Get`, mailbox confirm |
 | intro read | intro queue key | `Challenge` | `ReadIntro`, intro confirm |
 | intro ticket | intro queue key | `ReserveIntro` only, after the intro limiter (2.7) | `PutIntro` only |
+| linking close (ADR 0025 §2.6.5) | intro queue key of (temporary `AccountId`, 1) | `Challenge` | `CloseLinking` only |
 
-A `Challenge` request names the purpose "mailbox read" or "intro read"; one that names "intro ticket" is refused, so
+A `Challenge` request names the purpose "mailbox read", "intro read" or "linking close"; one that names "intro ticket" is refused, so
 an intro ticket can never be had without passing the limiter, and a read nonce can never admit an intro write (and the
 reverse). The proofs already differ by domain; the purpose tag closes the paths that verify no signature.
 
@@ -533,11 +534,13 @@ that decision:
    with (in place of a `DeviceList` join). The node accepts the temporary bundle, and with it the queue's key binding,
    only when it is signed under the identity key whose hash is the temporary `AccountId` (ADR 0001 §2.9), so nobody
    can open or bind a temporary queue for an `AccountId` whose key it does not hold (requirement on PS-024 and ADR 0014
-   O3). The queue lives as long as the temporary bundle (the 2 minutes of the QR plus a grace the linking card fixes)
+   O3, closed by ADR 0025). The queue lives as long as the temporary bundle (the 2 minutes of the QR plus a grace the
+   linking card fixes: ADR 0025 §2.6.3, LV1)
    and is deleted with it. Its blobs draw on the linking reserve only, with the per-queue caps.
 2. After scan, check, confirm and the password or presence gate, the existing device takes a ticket with
    `ReserveIntro` under the same limiter and purpose rules, and puts the provisioning message (a libsignal message to
-   the temporary identity, padded to at least 16 KiB) with `PutIntro`. Everything it needs to find the queue (the node
+   the temporary identity, padded to exactly the 256 KiB bucket, ADR 0025 §2.8.1 and LV8, confirmed by the user on
+   2026-10-25) with `PutIntro`. Everything it needs to find the queue (the node
    address, the temporary `AccountId`) is public in the code; nothing secret is added.
 3. The provisioning carries the existing device's write grant and every grant the account received (2.5, "Received
    grants are account-wide"), so the new device writes its answers of linking step 3 to the existing device's
@@ -706,7 +709,8 @@ its requests. With the device key out of the mailbox, the connection would becom
   signal `Listen` (ADR 0015 §2.3).
 - **Class N (named or outbound):** everything else: directory requests, `ReserveIntro`, `PutIntro`, `Challenge` with
   the purpose "intro read" (its subject is derived from the account), `ReadIntro` and intro confirm, `Put` into other
-  mailboxes (in v1 the clear envelope header names the sender), signal `Send`.
+  mailboxes (in v1 the clear envelope header names the sender), signal `Send`; and the linking requests of ADR 0025
+  §2.5: `PublishLinkingBundle`, `FetchLinkingBundle`, `CloseLinking` and `Challenge` with the purpose "linking close".
 - **Rule.** A client never sends class U and class N requests on the same connection. Each connection has its own
   fresh `PeerId` (ADR 0018 option A). A client that holds mailboxes in several networks uses separate connections per
   network anyway (each network is its own libp2p instance, spec §4.2).
@@ -981,3 +985,4 @@ hand-back.
 | 2026-10-25 | PS-497 (security-lead review) | 2.5: clarified (no rule changes) that replica treatment needs an authenticated `--peer` connection and the `replica` flag, that the confirm floor applies to clients only and the confirmed set to both (2.8). 2.12: schema 2 to 3 drops blobs without a proof and keeps registrations and tombstones. 2.14: the rate check follows the decode (an over-rate request still costs `t_dec`), the 1.65 CPU-seconds figure needs about 10.7 Gbit/s of ingress, the 4 KiB case is about 0.48 CPU-seconds per second, `--peer` peers are exempt from the rate |
 | 2026-10-25 | PS-579 | 2.7, Q10, Q11: one number for the linking reserve with a 1 GiB quota: the budget is 64 MiB, the reserve (1/16) is 4 MiB, which holds **sixteen** provisioning blobs of 256 KiB; section 2.7 said four, which is the count of the validation floor (1 MiB), not of the default. Checked against the built node (PS-499, `crates/node/src/intro/limits.rs`: `BUDGET_DIVISOR` 16, `RESERVE_DIVISOR` 16, `MIN_RESERVE_BUCKETS` 4; test `the_default_budget_is_a_sixteenth_of_the_network_quota` asserts a 4 MiB reserve and a 1 MiB share cap): the code enforces 4 MiB by default (sixteen blobs) and refuses a reserve below 1 MiB (four blobs); no code change. PS-497, PS-554 and PS-559 do not touch these limits. The Q11 phrase "recommended 4 blobs" is aligned (floor 4, default 16). No rule changes: only the number in the text |
 | 2026-10-25 | PS-585 | 2.12, 8: `/pigeon/mailbox/0` is gone from the code, not only denied: the protocol id (`PROTOCOL_NAME` of `pigeon-proto`), the node handler (`on_mailbox_event`, `MailboxService`, the `/0` codec and the `DenyAll` auth), `crates/proto/proto/mailbox.proto` with its generated `pigeon.mailbox.v0.rs`, and the `/0` message, limit and error types only they used. A dial to `/pigeon/mailbox/0` fails as an unsupported protocol (tests `crates/node/tests/mailbox_v0_retired.rs`). The signing-domain constants `GET_PROOF_DOMAIN` and `REGISTER_PROOF_DOMAIN` stay (ADR 0001 [A21]); `pigeon_proto::mailbox` keeps only `MailboxId`, `MAILBOX_ID_BYTES` and `ProtoError`. No rule of section 2 changes |
+| 2026-10-25 | PS-592 (ADR 0025, CE-PS592) | Sentences only, pointing to ADR 0025 (Proposed): 2.4 the fourth challenge purpose "linking close" (issued by `Challenge`, redeemed only by `CloseLinking`); 2.7 linking step 1 names ADR 0025 for O3 and the grace, step 2 pads the provisioning to exactly the 256 KiB bucket (ADR 0025 LV8, confirmed by the user on 2026-10-25); 2.13 lists the linking requests as class N. No other rule of this ADR changes |

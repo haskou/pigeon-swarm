@@ -459,7 +459,10 @@ These are the mitigations that the rows below cite by name.
   the CLI and the bindings cannot skip it.
 - **M-code-shape:** a QR or text code holds no secret, works once and for 2 minutes, and is withdrawn together with the
   QR. One parser handles both forms: fixed maximum size first, one canonical encoding, the Crockford look-alikes `I`,
-  `L` and `O` refused, and a refusal never echoes the input.
+  `L` and `O` refused, and a refusal never echoes the input. "Works once" means, in the proposed
+  [ADR 0025](../adr/0025-device-linking-bundle.md) (section 2.9): the new device accepts one account's provisioning and
+  then withdraws the code at the node, and the existing device provisions a code at most once; fetching the bundle
+  from the node is not limited, so a racing observer cannot lock the user out.
 - **M-paste-warning:** the existing device warns that a code someone sent must never be pasted.
 
 What none of these can do: the existing device cannot tell whose hands the new device is in. Every check above proves
@@ -576,6 +579,31 @@ safety number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devi
 4. State the consequence on the confirmation screen; notify the other linked devices when a link completes (attack 4).
 5. Say on the screens that the seed is never requested by another person (attack 5).
 
+### 2.11 Device linking: the temporary bundle, its node and the provisioning
+
+**Status.** This section restates [ADR 0025](../adr/0025-device-linking-bundle.md), which is **Proposed** (a custom
+construction; its values LV1, LV2, LV8, LV10 and the network choice LV11 were confirmed by the user on 2026-10-25:
+linking runs only through nodes of the public network in v1). Section 2.10 covers the user being tricked; this section covers the machinery: the temporary bundle at a node,
+the code, the provisioning and the answer that carries the new device's key.
+
+| Attack | What stops it | What remains |
+|---|---|---|
+| **Squatting:** opening or binding a temporary queue for an `AccountId` the attacker chooses | The account id is computed from the bundle's identity key and the bundle must be signed by that key; the node refuses an id it holds as a real account and a second bundle for a live id | Needs a SHA-256 preimage or the victim's identity key |
+| **Exhausting a node:** filling the live-invitation cap or the linking reserve | 2 live invitations per source prefix, a publish rate per prefix, a cap derived from the reserve | Many prefixes can deny linking at one node; the cap counts invitations but does not reserve space, so a provisioning can fail at the upload after the password (ADR 0025 R8); the new device uses another node |
+| **Replay** of an old bundle, provisioning, read or close proof, or answer | Clock window on the bundle, the node's lifetimes, node-bound one-time nonces, the new device's one-account rule, the existing device's one-reply rule | A closed bundle can be published again for a few minutes; it opens an empty queue nobody can read |
+| **Wrong-node code:** an edited code that names another node | The node is authenticated by the peer id in the code; the bundle must match the code's fingerprint; the provisioning is encrypted to the temporary identity | Denial of service, and that node learns the existing device's address and, if it relays the provisioning, the account (below) |
+| **Fingerprint substitution** | The fingerprint pins the bundle bytes, the account id must be the hash of the fetched key, and the 80-bit check code (section 2.10) differs for any other key | As section 2.10, attack 2 |
+| **A node or code observer provisions the new device with its own account** | The provisioning must carry a nonce that is only in the code, never at the node; the seed must belong to the account that sent it; two accounts read means everything is refused | An observer of the code who races alone is caught at the safety-number step, before activation |
+| **A correspondent that holds a write grant fakes the new device's answer** to get its own key into the `DeviceList` | The answer is accepted only while a linking is pending, only as a message that decrypts on the provisioning session, once, after both users confirmed the safety number | None found |
+
+**What the node of the code learns.** The provisioning travels like any blob, and its clear header and the libsignal
+session start name the sender's account (spec §4.8, "Swarm node" row; sealed sender is Phase 2). So that node learns
+**that the account adds a device, when, and the addresses of both devices**. It does not learn the seed, the grants,
+their number or the safety number. Not protected in v1 (ADR 0025 R7).
+
+**Memory.** The temporary keys and the temporary session live only in memory and are wiped at the end; libsignal's own
+copies are not wiped, as for every session (ADR 0025 R9; ADR 0001 section 3).
+
 ## 3. Custom constructions that need external review
 
 The spec lists the constructions that are ours although built from standard primitives: identity derivation from the
@@ -584,4 +612,5 @@ merging, the membership gate, the hardware factor derivations and the sealed ren
 ([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify)). The mailbox access control (the
 self-certifying mailbox id, the registration record, the write proof, the write grants and the intro tickets) is one
 more, proposed in [ADR 0021](../adr/0021-mailbox-write-permission.md) and named in the storage-abuse risk of
-spec §9.
+spec §9. The temporary bundle, code, provisioning and answer of device linking are another, proposed in
+[ADR 0025](../adr/0025-device-linking-bundle.md) (section 2.11 above).

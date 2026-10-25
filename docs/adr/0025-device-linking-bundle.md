@@ -1,0 +1,1062 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# ADR 0025 — The temporary bundle of device linking: layout, signature, invitation code, wire and provisioning
+
+- Status: **Proposed** (2026-10-25, card PS-592; reworked the same day after the security-lead review SL-R3, round 1:
+  1 HIGH, 3 MEDIUM, 4 LOW). Custom construction: **yes** (a new signed object of a temporary identity key, a new hash
+  over it, a new node-side gate that opens a temporary intro queue, a new close proof, the layout of the provisioning
+  payload, and the step-3 reply that carries the key the existing device lists). It needs the independent
+  security-lead review of card PS-592 before code (approved, round 2). The user decided LV1, LV2, LV8, LV10 and LV11
+  on 2026-10-25 (section 7).
+- **Amends ADR 0011 §2.6** (the CB1 bypass bullet: the provisioning is no longer an exemption; it goes to a verified
+  linking target, 2.8.1) and, by sentence, ADR 0021 §2.4, §2.7 and §2.13, ADR 0013 row 16 and ADR 0014 O3 (section 8).
+- Date: 2026-10-25
+- Author: CE-PS592 (crypto-engineer) · Reviewer: security-lead (card PS-592)
+- Spec: `docs/architecture/v1-design.md` §3.1 (`AccountId`, also for the temporary identity of the linking QR), §3.2
+  (linking steps 1 to 4, the text invitation code, the check code, the text-code parser), §3.4 (secrets), §4.3 (64 KiB
+  control plane), §4.5 (buckets, intro queue, replay window), §4.8 (what each actor learns), flow F06
+- Inputs: the proposals D1 to D6 of SDK-PS024 in the PS-024 card note of 2026-10-25 (section 1.3 says what this ADR
+  keeps and changes); ADR 0014 §2.4 ("Linking order") and open point O3; ADR 0021 §2.4, §2.5 ("Grant carriers between
+  own devices"), §2.7 ("Linking a device", linking reserve, per-prefix share, limiter), §2.13; ADR 0001 §2.5 [A1] [A2]
+  (`Seed::from_provisioning`, encrypting exits), §2.9 (canonical keys), §2.3 [A4] [A5] (registry, identity-key
+  domains); ADR 0011 §2.1 to §2.5 (domains, non-collision) and §2.6 (CB1, the first-message frame, decrypt-then-bind);
+  ADR 0012 AG1 to AG9 and §2.2; ADR 0013 rows 9, 13, 14, 16; ADR 0022 §2.6 ("Restore/link"); the code of
+  `crates/crypto` (`intro_read_proof.rs`, `intro_queue_key.rs`, `account.rs`, `address.rs`, `write_grant.rs`,
+  `secret_payload.rs`), `crates/core` (`frame.rs`, `padding.rs`) and `crates/node/src/intro` (`open_linking_queue`
+  in `service/housekeeping.rs`)
+- Versions: libsignal **v0.105.4**, commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d` (crates `libsignal-protocol` and
+  `libsignal-core` 0.1.0 at that commit, `Cargo.lock`); `sha2` **0.11.1**; `prost` **0.14.4**; `multiaddr` **0.19.1**
+- Primitives: only `XEdDSA` (libsignal `calculate_signature` / `verify_signature`), SHA-256 (RustCrypto `sha2`), a
+  libsignal PQXDH session (X25519 and Kyber1024) and libsignal key generation. Nothing new is derived with HKDF and no
+  new primitive is introduced. Crockford base32 is an encoding, not a primitive (spec §3.6.4 already uses it).
+- Non-goals: any code; the user interface of F06; the `DeviceList` merge mechanics of step 4 (ADR 0011 §2.6, ADR 0014
+  §2.4); own-device sync (Phase 2); how a gateway forwards a request to another node (ADR 0014 O1); a linking path
+  through a private network's gate (2.14).
+
+## 1. Context
+
+### 1.1 What is already fixed
+
+- **Spec §3.2 step 1.** The new device generates a temporary identity and its bundle and shows a QR with
+  {node address, temporary `AccountId`, bundle fingerprint, nonce}. It expires after 2 minutes and is single-use. A text
+  invitation code with the same payload replaces the QR when there is no camera; it holds no secret. Both devices show
+  a **check code**: the first 10 bytes of the temporary `AccountId` in Crockford base32 (16 characters in 4 groups of 4).
+- **Spec §3.2 step 2.** The existing device downloads the bundle, checks the fingerprint against the code, computes the
+  check code from the identity key of the bundle it fetched and checked (never from the code), refuses when the
+  `AccountId` of the code is not the hash of that key, asks the user, requires the password or user presence, then
+  opens a standard libsignal session and sends the provisioning (seed and nonce) as a normal libsignal message.
+- **Spec §3.2 text-code parser.** One parser for the QR and the text form; a fixed maximum raw size checked first (the
+  value belongs to the linking card); skips only space, tab, CR, LF and NBSP; accepts either case; refuses `I`, `L` and
+  `O`; one canonical encoding: version prefix `psw1` and exact field lengths; a refusal never echoes the input.
+- **Spec §3.1, ADR 0001 §2.9.** `AccountId = SHA-256("pigeon.account-id.v1" || identity_public_key)`, only from a
+  validated canonical key, and the same rule for the temporary identity of the linking QR.
+- **ADR 0021 §2.7.** Publishing the temporary bundle at the QR node opens a temporary intro queue keyed by the usual
+  rule with the temporary `AccountId` and device id, bound to the device authentication key that the bundle carries;
+  the node accepts the bundle and the binding only under the identity key whose hash is the temporary `AccountId`; the
+  queue lives with the bundle (2 minutes plus a grace this card fixes) and draws on the linking reserve only; at most 2
+  live temporary bundles per source prefix per node (user decision 2026-10-24, Q10); publication is rate-limited per
+  requester prefix; the existing device writes the provisioning with `ReserveIntro` and `PutIntro`, padded to at least
+  16 KiB, and it carries every grant the account holds; the new device reads with `ReadIntro`, proven by the temporary
+  device key.
+- **ADR 0014 §2.4.** The new device writes its real bundle only after a `DeviceList` that lists its key is stored, so
+  the existing device publishes `DeviceList` v+1 first. How the existing device downloads the temporary bundle is open
+  point O3. This ADR closes O3.
+- **ADR 0001 §2.5.** `Seed::from_provisioning` reads exactly 64 canonical bytes; provisioning is an encrypting exit of
+  the seed (the payload of a libsignal message), never a bytes getter.
+- **ADR 0013 row 16.** The temporary identity follows row 14; the QR nonce is to be fixed by the linking card.
+- **ADR 0011 §2.6 (before this ADR).** The CB1 bypass bullet made the provisioning "the one exemption": no CB1 frame,
+  never in a session record, never sends. This ADR replaces that exemption (2.8.1, section 8), because the step-3
+  reply needs an authenticated channel back to the existing device (2.8.4).
+- **Spec §4.8 and the clear envelope header** (`crates/core/src/envelope.rs`: version, sender identity key, sender
+  device id). Every blob names its sender's account to the node that stores it; a libsignal `PreKeySignalMessage`
+  also carries the sender identity key in clear. Sealed sender is Phase 2.
+- **Code.** `IntroService::open_linking_queue(account_id, device_id, device_key)` exists and trusts its caller ("call it
+  only after the node verified that the temporary bundle is signed under the identity key whose SHA-256 is
+  `account_id`"); `IntroReadProof::verify_for_account_bytes` verifies a read of a temporary queue from the raw account
+  bytes (PS-582).
+
+### 1.2 What was open (the PS-024 block)
+
+SDK-PS024 found that no ADR fixed: D1 the bundle layout; D2 what is signed and the domain; D3 the QR payload and the
+fingerprint; D4 the wire to publish and fetch the bundle; D5 the numeric values; D6 the provisioning layout. Card
+PS-024 was blocked and split: this design card, then PS-594 (bundle, wire and node gate) and PS-024 (the flow).
+
+### 1.3 What this ADR keeps and changes from D1 to D6
+
+| Proposal | Decision here | Why |
+|---|---|---|
+| D1 fixed layout, strict length, no protobuf inside the signed bytes | Kept (2.2), 1 881 bytes | One encoding; the bundle travels as one opaque `bytes` field |
+| D1 `u8 device_id` field (new device uses 1) | **Dropped**: the temporary device id is the constant 1 | A field that may hold only one value is a second encoding waiting to happen |
+| D1 `nonce (16)` inside the bundle | **Moved out**: the nonce is only in the invitation code and inside the encrypted provisioning | Inside the bundle it would be public at the node and to every fetcher, and could no longer prove that a provisioning comes from someone who saw the code (2.8.3 check N4, threat T11) |
+| D2 identity-key `XEdDSA` over `pigeon.linking-bundle.v1 \|\| account_id \|\| fields`, account id derived, no device-key signature | Kept (2.3) | ADR 0021 §2.7 asks for the identity key; a device-key proof of possession adds nothing (5, item 3) |
+| D2 node check order | Kept in spirit, reordered so that counters and lookups come before any signature (2.6.1) | ADR 0014 §2.5: no signature work for what a counter refuses |
+| D2 `VerifiedLinkingBundle` as the only argument of `open_linking_queue` | Kept (2.6.2) | The PS-582 obligation becomes a type |
+| D3 `psw1`, node multiaddr, temporary `AccountId`, fingerprint, nonce; fingerprint `SHA-256("pigeon.linking-fingerprint.v1" \|\| bundle)` | Kept (2.4), with the binary layout, the Crockford rules and a length byte for the address | Spec §3.2 parser rules |
+| D4 `PublishLinkingBundle` and `FetchLinkingBundle` on `/pigeon/mailbox/1` | Kept (2.5), plus **`CloseLinking`** with its own proof and challenge purpose | Spec §3.2 "withdrawn together with the QR"; the cap of 2 live bundles per prefix would otherwise block a quick retry for up to 3 minutes |
+| D5 grace 60 s, rate 10/h burst 5, text 512 bytes, nonce 16, cap 4 KiB | Grace 60 s, rate 10/h burst 5, nonce 16 kept; **text 1 024 bytes** (512 is below the largest canonical code, 542 characters); **exact length 1 881** instead of a 4 KiB cap; **global live cap derived from the reserve**; all in section 7 for the user | 2.4, 2.6.6 |
+| D6 version, seed at offset 1, nonce, grants; inside a `PreKeySignalMessage` | Kept with: a total count, the sender address in binary, a canonical order; carried as the payload of the ADR 0011 §2.6 first-message frame; **always padded to the 256 KiB bucket** | 2.8 |
+| (not in D1 to D6) | The node refuses a temporary bundle whose `AccountId` is a stored account, and a second bundle for a live temporary `AccountId` | Defence in depth for the "binding wins over the custodian" rule of `queue_owner` (2.6.1 step 10) |
+| (not in D1 to D6) | The provisioning is a CB1 session start to a **verified linking target**, replacing the ADR 0011 §2.6 exemption; the step-3 reply returns on that session | The key that enters `DeviceList` v+1 needs a channel bound to the device whose check code the user confirmed (2.8.1, 2.8.4) |
+| (not in D1 to D6) | Which network and address the code names is left to the user, with a recommendation | The new device cannot pass a private network's gate (2.14) |
+
+## 2. Decision
+
+### 2.1 The values of one linking
+
+Every value below is made by the **new device** for one invitation, lives in its memory only (never on disk, never in
+SQLCipher, never in a log), and is wiped when the invitation ends (close, expiry, refusal, or the end of step 3). A
+restart of the app ends the invitation; the user starts again.
+
+| Value | Length | Made by | Randomness (ADR 0013) | Public? |
+|---|---|---|---|---|
+| Temporary identity key pair | 32 + 33 | libsignal `IdentityKeyPair` generation | row 14 (OS, through the aborting generator) | public half in the bundle |
+| Temporary device authentication key pair | 32 + 33 | `DeviceAuthKey::generate` | row 9, **OS only**: no profile of the account exists on a device before it is linked | public half in the bundle |
+| Registration id | `u32` in `1..=0x3FFC` | `RegistrationId::generate` | row 13 | in the bundle |
+| Signed prekey and Kyber prekey (ids, key pairs, signatures by the temporary identity) | as libsignal | `generate_static_prekeys_with_registration_id` (no one-time prekey) | rows 13 and 14 | in the bundle |
+| Linking nonce | 16 | OS generator, aborting draw path (`random::fill`) | row 16, **OS only** (below) | in the code and inside the encrypted provisioning only |
+| Temporary `AccountId` | 32 | `AccountId::of(temporary identity public key)` | derived | in the code |
+| Temporary device id | 1 | the constant `LINKING_DEVICE_ID = 1` | — | implied |
+
+- **Why the nonce is OS only.** ADR 0013 row 16 allowed a hedge with `HK` "if the new device's profile is unlocked".
+  The profile is made only by linking, so `HK` never exists at that moment. Hedging the nonce alone with another
+  profile's key would add nothing: if the generator were broken, the temporary key pairs (row 14, not hedged in v1)
+  would already be broken. No HKDF domain is registered for it.
+- **Why a constant device id.** The temporary identity has no `DeviceList`; the id only has to name the queue
+  (`SHA-256("pigeon.intro-queue-key.v1" || account_id || 0x01)`), the libsignal address and the responder of CB1. A
+  request that names a temporary account with any other device id finds no binding (`DENIED`).
+- **One type, one signer (requirement on PS-594).** `pigeon-crypto` holds these values in one secret type,
+  `TemporaryIdentity` (zeroized on drop; no `Clone`, `Debug`, `Display`, `Serialize`, wrap, store or bytes getter;
+  `trybuild` tests). It is the **only** type that can sign `pigeon.linking-bundle.v1`. The account identity
+  (`Seed::identity()`, `IdentityPrivateKey`) has no function that signs it, so an existing device can never sign a
+  linking bundle under the account key (which would name the real `AccountId`). `TemporaryIdentity` is never built
+  from a seed. Its zeroize-on-drop is proven by a compile-time test bound to the **types of its fields** (each field
+  type must implement `ZeroizeOnDrop`, as for the CB1 secret types, ADR 0011 §2.6), never by a hand-written marker
+  implementation on the outer type.
+- **The temporary session record** (2.8.1) is memory only on both devices, a secret type under the same rules, and is
+  never written to the session store, SQLCipher or a log.
+- **Residual (ADR 0001 §3, [A1] and [A15]).** libsignal's own prekey and session records at `b2a5c30`, and its internal
+  copies of decrypted plaintext around `message_decrypt`, are not wiped by libsignal. The temporary signed and Kyber
+  private keys live in Pigeon's wiped secret blocks until a session is opened; the copies inside libsignal stores
+  during the open, and the libsignal state of the temporary session, are outside Pigeon's control. Process hardening
+  (spec §3.4 invariant 4) is the backstop, as for every session.
+
+### 2.2 `LinkingBundle` version 1
+
+Fixed layout, every integer big-endian, **exactly 1 881 bytes**; any other length is refused before a field is read.
+
+| Offset | Bytes | Field | Rule |
+|---|---|---|---|
+| 0 | 1 | `version` | `0x01`; any other value refused |
+| 1 | 33 | `identity_public_key` | temporary identity, `0x05 \|\| 32`, canonical (ADR 0001 §2.9) |
+| 34 | 33 | `device_auth_public_key` | temporary device key, `0x05 \|\| 32`, canonical |
+| 67 | 4 | `registration_id` | `1..=0x3FFC` |
+| 71 | 4 | `signed_prekey_id` | any `u32` |
+| 75 | 33 | `signed_prekey` | `0x05 \|\| 32`, canonical |
+| 108 | 64 | `signed_prekey_signature` | `XEdDSA` by the temporary identity over the 33 `signed_prekey` bytes (libsignal's message), `s < L` |
+| 172 | 4 | `kyber_prekey_id` | any `u32` |
+| 176 | 1 569 | `kyber_prekey` | type byte `0x08` (Kyber1024, ADR 0012 V8) and length; nothing else checked |
+| 1 745 | 64 | `kyber_prekey_signature` | `XEdDSA` by the temporary identity over the 1 569 `kyber_prekey` bytes, `s < L` |
+| 1 809 | 8 | `created_at_ms` | milliseconds since the Unix epoch on the new device's clock |
+| 1 817 | 64 | `bundle_signature` | `XEdDSA` by the temporary identity over the signed bytes of 2.3, `s < L` |
+
+- There is no `account_id` field: every reader derives it from `identity_public_key` (2.3). There is no device id
+  field (2.1), no one-time prekey (2.8.1), no nonce (1.3) and no version counter (a temporary identity publishes one
+  bundle).
+- Every field has a fixed place and the `XEdDSA` scalars must be canonical, so one bundle has exactly one byte
+  encoding. The bytes that travel are the bytes that are signed (offsets 0 to 1 816) plus the signature; the verifier
+  still rebuilds the signed message from the parsed fields (ADR 0011 §2.1), which here yields the same bytes.
+- The Kyber key gets no check beyond its type byte and length (no coefficient range check), the posture of the ADR
+  0014 device bundle and of `bundle_wire`: a malformed key makes the existing device's encapsulation fail or produce a
+  provisioning nobody can open, which harms only the publisher's own invitation.
+- The layout reuses the field set of the ADR 0014 §2.6 device bundle without its account, device id and version
+  fields and with `created_at_ms` added, so the existing canonical checks (`curve_key`,
+  `bundle_wire::kyber_public_key`) apply unchanged.
+
+### 2.3 What is signed, and by which key
+
+```text
+pigeon.linking-bundle.v1 || account_id (32) || bundle[0 .. 1817]
+```
+
+24 + 32 + 1 817 = **1 873 bytes**, signed with `XEdDSA` by the temporary identity key.
+
+- **Domain** `pigeon.linking-bundle.v1` (24 ASCII bytes, no NUL, no length prefix): a signing domain of the
+  **identity-key kind** (ADR 0001 [A5]), because the key that signs it is a libsignal identity key that also signs the
+  two libsignal prekey messages (`0x05 ||` and `0x08 ||` prefixes). It starts with `p` (`0x70`), so it is never a
+  libsignal key-type byte (ADR 0011 §2.3 (b)); it starts with `pig`, so it is never a protobuf message (§2.3 (c)); no
+  registered string starts with `pigeon.l`, so it is prefix-free against every registered domain.
+- **`account_id` is derived, never received**: `SHA-256("pigeon.account-id.v1" || identity_public_key)` computed by
+  the verifier from the canonical key at offset 1, after the canonical check (ADR 0001 §2.9). It is in the signed bytes
+  for the context binding of ADR 0011 §2.1. No request carries it for a publish, so there is no "claimed versus
+  derived" comparison to get wrong.
+- **Why the identity key and not the device key.** ADR 0021 §2.7 requires the bundle to be signed under the identity
+  key whose hash is the temporary `AccountId`: the `AccountId` commits to that key and to nothing else, so only that
+  key can tie the device key and the prekeys to the id the code names.
+- **Why no signature by the temporary device key.** A publisher that puts in a device key it does not hold binds a
+  queue that nobody can read, under an `AccountId` that only it can sign for. Nobody else is harmed, so a proof of
+  possession at publish time buys nothing; possession is proven at every `ReadIntro` and `CloseLinking`.
+- **Why no ML-DSA signature.** ADR 0012 §2.8 dual-signs long-lived public records against a future forger. A linking
+  bundle is useful for at most 120 s plus the grace; a forgery would have to be made within those minutes, and the
+  temporary identity has no post-quantum key. The confidentiality of the provisioning is post-quantum through PQXDH
+  (the Kyber prekey of the bundle), which is the property that matters after the fact.
+- **What the temporary identity signs, in total:** its signed prekey, its Kyber prekey (both libsignal's messages) and
+  this domain. Nothing else.
+
+### 2.4 Fingerprint, invitation code and check code
+
+**Fingerprint.**
+
+```text
+fingerprint = SHA-256("pigeon.linking-fingerprint.v1" || bundle (1881))
+```
+
+A hash prefix of 29 ASCII bytes over a fixed-length input (no length prefix needed, one input has one encoding). It
+pins the exact published bytes, signature included. Given the derived `AccountId` check it is redundant against a
+forger without the temporary identity key, by design: it is the spec's commitment, it makes the existing device's
+first check a cheap byte comparison, and it stops a node from serving any other bundle the same key might have
+signed.
+
+**Binary payload of the code** (the bytes after the version prefix):
+
+| Offset | Bytes | Field | Rule |
+|---|---|---|---|
+| 0 | 1 | `len(node_address)` | `1..=255` |
+| 1 | n | `node_address` | binary multiaddr (`multiaddr` 0.19.1), canonical: it re-encodes to exactly these bytes; its **last** component is `/p2p/<peer id>` and that peer id parses |
+| 1 + n | 32 | `temporary_account_id` | |
+| 33 + n | 32 | `fingerprint` | |
+| 65 + n | 16 | `linking_nonce` | |
+
+Total `81 + n` bytes, at most 336. The order follows spec §3.2 step 1. Which network the node belongs to, and which
+transport the address uses, is decided in 2.14 (option (a), LV11): the layout above is that option. In every
+option the final `/p2p` peer id is what authenticates the node (E2); the rest of the address is a hint.
+
+**Text form, which is also the QR content.** `psw1` followed by the Crockford base32 encoding of the binary payload:
+the payload read as a big-endian bit string, 5 bits per symbol, the alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, the
+last symbol padded with zero bits, no check symbol. The writer emits upper case (so a QR uses the alphanumeric mode)
+and may group symbols with spaces for display. The QR carries the same string, so there is one parser.
+
+**Parser** (spec §3.2; implemented once, in the core/SDK linking code, PS-024):
+
+1. Refuse a raw input longer than **1 024 bytes** (value LV3) before looking at it.
+2. Drop space, tab, CR, LF and NBSP (U+00A0) only; every other character outside the alphabet (either case) is
+   refused, `I`, `L`, `O` and `U` included (no folding). The prefix characters are in the alphabet.
+3. The first four kept characters must be `psw1` in either case.
+4. Decode the rest in either case. With `s` symbols the decoded length is `floor(5s / 8)`; refuse when
+   `s != ceil(8 * floor(5s / 8) / 5)` (a whole symbol of padding) or when a padding bit is not zero. So one payload has
+   one text form, up to case and separators.
+5. Check the fields on the decoded bytes: the length byte in `1..=255`, total length exactly `81 + n`, the canonical
+   multiaddr with a final `/p2p` peer id.
+6. A refusal says only "this is not a valid linking code"; it never echoes the input or a part of it.
+
+**Check code** (spec §3.2): the first 10 bytes of the temporary `AccountId` in Crockford base32, 16 characters in 4
+groups of 4, with the function of the account number (spec §3.6.4). The new device computes it from its own key; the
+existing device computes it from the `AccountId` it derived from the verified fetched key (2.7 step E5), never from the
+code text.
+
+### 2.5 The wire, on `/pigeon/mailbox/1`
+
+Additive messages in package `pigeon.mailbox.v1` (ADR 0012 V10: additive inside the version; a reader that does not
+know them refuses them as non-canonical, and the node and the client ship together):
+
+```proto
+enum ChallengePurpose {
+  // ... values 0 to 3 unchanged ...
+  // Subject: the intro queue key of (temporary account, 1). Issued by
+  // `ChallengeRequest`, redeemed only by `CloseLinking`.
+  CHALLENGE_PURPOSE_LINKING_CLOSE = 4;
+}
+
+// The new device publishes its temporary bundle at the node of its code (2.6.1).
+message PublishLinkingBundleRequest { bytes bundle = 1; }          // exactly 1 881 bytes
+message PublishLinkingBundleResponse {}
+
+// The existing device fetches it by the temporary account of the code (2.6.4).
+message FetchLinkingBundleRequest { bytes account_id = 1; }        // exactly 32 bytes
+message FetchLinkingBundleResponse { bytes bundle = 1; }           // exactly 1 881 bytes, as published
+
+// The new device withdraws its invitation (2.6.5).
+message CloseLinkingRequest {
+  bytes account_id = 1;        // the temporary account, exactly 32 bytes
+  bytes auth_proof = 2;        // XEdDSA by the temporary device key over pigeon.linking-close.v1, exactly 64 bytes
+  bytes challenge_nonce = 3;   // the nonce of a LINKING_CLOSE challenge, exactly 32 bytes
+}
+message CloseLinkingResponse {}
+
+// MailboxRequest.body:  publish_linking_bundle = 8; fetch_linking_bundle = 9; close_linking = 10;
+// MailboxResponse.body: publish_linking_bundle = 10; fetch_linking_bundle = 11; close_linking = 12;
+```
+
+- **Caps**, with the `FIELD_OVERHEAD` bound of `crates/proto/src/mailbox_v1/limits.rs` (12 bytes per field and per
+  envelope): `PublishLinkingBundleRequest` 1 881 + 2 x 12 = **1 905**; `FetchLinkingBundleRequest` 32 + 2 x 12 = **56**;
+  `FetchLinkingBundleResponse` **1 905**; `CloseLinkingRequest` 32 + 64 + 32 + 4 x 12 = **176**; the empty responses fit
+  `MAX_SMALL_RESPONSE_BYTES`. PS-594 adds them with compile-time checks; `MAX_REQUEST_BYTES` and `MAX_RESPONSE_BYTES`
+  do not change (the `Put` messages stay the largest).
+- **Answers** reuse the existing codes: `INVALID` for a size, structure or key-form failure; `DENIED` for every
+  authenticity failure, an unknown or expired temporary account, a refused close and a refused fetch (one answer, as
+  elsewhere on this protocol); `QUOTA_EXCEEDED` for the publish rate and the live caps, which concern only the
+  requester's own prefix or the node's capacity and tell the new device to pick another node; `TimestampRefusedResponse`
+  with the node's time for a `created_at_ms` outside the window, so the new device can sign again with a corrected
+  time.
+- **Why this protocol and not `/pigeon/directory/0`.** The temporary bundle is not a directory record: it has no
+  version floor, is never replicated, lives for minutes and exists only to open the temporary intro queue, which is
+  part of the mailbox protocol's intro service (ADR 0021 §2.12 puts intro requests on the mailbox protocol). Putting it
+  in the directory would add a record kind with none of the directory's rules.
+- **Connection class** (ADR 0021 §2.13): all three requests and the `LINKING_CLOSE` challenge are **class N** (they
+  name an account). The existing device's fetch, `ReserveIntro` and `PutIntro` therefore never share a connection with
+  its own-mailbox requests. The new device has no account yet, so nothing it sends is class U.
+
+### 2.6 The node
+
+#### 2.6.1 `PublishLinkingBundle`: order of checks
+
+Cheap before expensive, counters and lookups before any signature, the same order on every node:
+
+1. **Size**: a request above 1 905 bytes is refused while it is read, before decoding (`INVALID`).
+2. **Decode** with the canonical re-encoding check; `bundle` exactly 1 881 bytes (`INVALID`).
+3. **Structure**: `version` = `0x01`; the type bytes `0x05` of the three curve keys and `0x08` of the Kyber key;
+   `registration_id` in `1..=0x3FFC` (`INVALID`).
+4. **Time**: `created_at_ms` within `W` = 300 s of the node's clock in either direction (spec §4.5, ADR 0021 Q2);
+   otherwise `TimestampRefusedResponse` with the node's time.
+5. **Requester**: the connection has an IP source prefix (ADR 0014 §2.7: IPv4 /32, IPv6 /56 by default); a connection
+   without one is refused (`DENIED`, fail closed).
+6. **Publish rate** of the prefix (value LV2): a token bucket per source prefix; an empty bucket is `QUOTA_EXCEEDED`;
+   otherwise one token is **spent here**, whatever the later steps answer, so a stream of bundles with bad signatures
+   costs the sender its allowance.
+7. **Key forms**: the three curve keys canonical (ADR 0001 §2.9; point decompression) (`INVALID`).
+8. **Derive** `account_id = SHA-256("pigeon.account-id.v1" || identity_public_key)` from the key checked in step 7.
+9. **Byte-identical retry**: a live bundle for this `account_id` with exactly these 1 881 bytes is answered as applied
+   (`PublishLinkingBundleResponse`), and nothing changes: no count, no expiry, no second binding. A retry never
+   extends a lifetime. (The bytes equal a bundle that was verified when it was stored.)
+10. **Lookups**: a live bundle for this `account_id` with other bytes, or a stored `IdentityDoc` for this `account_id`
+    (a real account), is `DENIED`. The second case can only arise if the account's own identity key signed a linking
+    bundle, which 2.1 forbids by type; it is refused anyway so that a real account's intro queue can never carry a
+    linking binding, which `queue_owner` would prefer over the custodian.
+11. **Caps** (read only): the prefix holds fewer than **2** live temporary bundles at this node (ADR 0021 §2.7, user
+    decision Q10), and the node holds fewer than the global cap of 2.6.6 (value LV7); otherwise `QUOTA_EXCEEDED`.
+12. **Signatures**, all with canonical scalars (`s < L`), under `identity_public_key`: first `bundle_signature` over the
+    1 873 bytes rebuilt by 2.3, then `signed_prekey_signature`, then `kyber_prekey_signature`. Any failure is `DENIED`.
+13. **Commit under the intro state lock**: steps 9 to 11 are checked again (a concurrent publish of the same account
+    or a cap that filled meanwhile), then the bundle is stored (2.6.7), the prefix's live count goes up, and
+    `open_linking_queue(&verified)` binds the queue. The answer is `PublishLinkingBundleResponse`.
+
+A request with several faults gets the first refusal of this order. A peer without the temporary identity key is
+refused after at most step 12, which is three `XEdDSA` verifications, paid for by one token of its own prefix.
+
+#### 2.6.2 The witness `VerifiedLinkingBundle`
+
+`pigeon-crypto` returns a `VerifiedLinkingBundle` only after steps 2, 3, 7, 8 and 12 have passed on the same bytes. Its
+constructor is private to the verifying module and its fields are private: the derived `account_id`, the identity
+key, the device key, the registration id, the signed prekey and the Kyber prekey (ids, keys and signatures),
+`created_at_ms` and the 1 881 bytes. The node uses the account, the device key and the bytes; the existing device
+also needs the identity key, the registration id and the prekeys to build the verified linking target (2.8.1), so the
+same witness serves both. **`IntroService::open_linking_queue` takes a `&VerifiedLinkingBundle` and nothing
+else** (no raw account, device id or key), and the temporary device id is `LINKING_DEVICE_ID` inside it. So the
+obligation that PS-582 wrote on the caller becomes a type: no code path can bind a temporary queue without a verified
+bundle. The same `verify` function serves the node and the existing device (2.7).
+
+#### 2.6.3 Lifetime and deletion
+
+All times on the **node's** clock, from the moment of step 13 (`received_at`), never from `created_at_ms`:
+
+| Window | From | To | What works |
+|---|---|---|---|
+| Invitation | `received_at` | `received_at + 120 s` | `FetchLinkingBundle` (spec: "expires after 2 minutes") |
+| Delivery grace | `received_at + 120 s` | `received_at + 120 s + grace` (LV1, proposed 60 s) | no fetch; `ReserveIntro`, `PutIntro`, `ReadIntro` and `CloseLinking` still work, so a provisioning that was confirmed and gated late in the invitation can still land and be read |
+
+At the end of the grace, at a `CloseLinking`, or at a node restart, the node deletes in one step the bundle, the
+binding of the temporary queue, every blob of that queue (`intro.db` with `secure_delete`) and the prefix's live count,
+and gives back every writer's per-prefix share of those blobs (ADR 0021 §2.7). A restart deletes every linking row
+(`IntroStore::delete_all_linking`, already in code), because bundles and bindings live in memory only. Expiry is swept
+periodically and checked lazily on every linking and intro request, like the intro expiry.
+
+#### 2.6.4 `FetchLinkingBundle`
+
+1. Size (56); decode; `account_id` exactly 32 bytes (`INVALID`).
+2. A live bundle for that `account_id` whose invitation window is open: answer its 1 881 bytes unchanged. Otherwise
+   `DENIED`.
+
+No other limit than the per-connection request bucket (PS-128): the bundle is public to whoever knows the temporary
+`AccountId`, and a fetch changes nothing. The node does not count fetches and does not make them single-use, because a
+racing observer could then lock the user's own device out.
+
+#### 2.6.5 `CloseLinking`
+
+The signed bytes, by the **temporary device key** (a device-auth-key domain), node-bound like the intro read proof:
+
+```text
+pigeon.linking-close.v1 || u8 len(node_peer_id) || node_peer_id || account_id (32) || nonce (32)
+```
+
+Domain `pigeon.linking-close.v1`, 23 ASCII bytes; prefix-free against every registered domain (it differs from
+`pigeon.linking-bundle.v1` at byte 15 and from `pigeon.intro-read.v1` at byte 7). `node_peer_id` is the peer id the
+authenticated connection proved, never a value from a message.
+
+1. Size (176); decode; exact lengths (`INVALID`).
+2. The nonce: a challenge entry with the purpose `LINKING_CLOSE`, the subject `intro_queue_key(account_id, 1)`, the same
+   authenticated `PeerId`, not expired; it is consumed (`DENIED` otherwise).
+3. A live bundle for `account_id`; the proof verifies under its device key with a canonical scalar (`DENIED`
+   otherwise).
+4. Delete as in 2.6.3. Answer `CloseLinkingResponse`.
+
+There is no stand-in-key verification for an unknown account: whoever knows a temporary `AccountId` can already learn
+whether it is live with a fetch, so equal work would hide nothing. A close is never needed for safety (expiry deletes
+everything); it frees the prefix's slot and the reserve early and makes "withdrawn together with the QR" true at the
+node. The new device closes after it accepted a provisioning (2.8.3 step N7) and when the user cancels; it does not
+close when the QR display ends at 120 s, because a provisioning may still be in flight during the grace.
+
+#### 2.6.6 Limits
+
+| Limit | Value | Source |
+|---|---|---|
+| Live temporary bundles per source prefix per node | 2 | user decision 2026-10-24 (ADR 0021 Q10) |
+| Publish rate per source prefix | 10 per hour, burst 5 (LV2) | proposal; validated node settings `linking_publish_per_hour` (range 1 to 60) and `linking_publish_burst` (range 1 to 20, at most the hourly value); the ranges follow the ADR 0014 §2.7 pattern and are the technical director's to confirm |
+| Live temporary bundles per node | `floor(linking_reserve_bytes / 262 144)`: 16 with the default reserve of a 1 GiB quota, 4 at the reserve floor (LV7) | derived, no new knob: the number of 256 KiB provisionings (2.8.1) the reserve can hold. It **counts** invitations and **does not earmark** reserve bytes for them: a live invitation reserves nothing, so the reserve can be full while the cap still admits invitations (2.10, R8) |
+| Blobs and bytes of a temporary queue | the per-queue caps of ADR 0021 §2.7 | unchanged |
+| Writers into a temporary queue | the intro limiter and the per-prefix share of ADR 0021 §2.7 | unchanged |
+
+The rate buckets and the per-prefix live counts live **in memory only**, keyed by prefix, never written to disk and
+never logged, and are dropped at restart (ADR 0014 §2.7, ADR 0021 §2.7). A bucket exists only after it was spent and is
+dropped when full again, as in PS-128.
+
+#### 2.6.7 What the node stores
+
+| Item | Where | Kept until |
+|---|---|---|
+| The bundle bytes, the derived `account_id`, the device key, `received_at` | memory | 2.6.3 |
+| The publishing prefix (to release the live count) | memory only, never on disk | 2.6.3 |
+| The binding of the temporary queue key to the device key | memory (`IntroService` state, as today) | 2.6.3 |
+| The blobs of the temporary queue | `intro.db`, flagged linking, drawing on the linking reserve | 2.6.3; deleted at start |
+
+The node never stores the linking nonce (it never sees it), the seed or any grant in clear. An `AccountId`, a queue key
+or a prefix is never written to a log line at info level or above (ADR 0014 §2.10, ADR 0021 §2.1).
+
+### 2.7 The existing device: fetch, authentication and refusals
+
+In this order, before anything is shown as "ready to send":
+
+- **E1. Parse** the code (2.4). A refusal stops the flow with the generic message.
+- **E2. Dial** the node of the code. The transport's authenticated `PeerId` must equal the final `/p2p` peer id of
+  the code; otherwise stop ("could not reach the node of this code"). This stops a network attacker from answering in
+  the node's place. The address in the code is a hint: a device that cannot use its transport (a browser needs
+  WebRTC-direct, ADR 0005; a native client dials QUIC) may dial any other address it learns for the same peer id in
+  the same network (2.14), under the same `PeerId` check. The connection is class N with a fresh `PeerId` (ADR 0021
+  §2.13).
+- **E3. Fetch** the bundle by `temporary_account_id`. `DENIED` means "the code has expired or is unknown".
+- **E4. Fingerprint.** The response is exactly 1 881 bytes and `SHA-256("pigeon.linking-fingerprint.v1" || bytes)`
+  equals the code's fingerprint; otherwise stop ("the node did not return the bundle of this code"). A wrong or
+  malicious node can only return the genuine bytes or fail here.
+- **E5. Verify** with `VerifiedLinkingBundle::verify` (structure, key forms, the three signatures) and compare the
+  **derived** `AccountId` with the code's `temporary_account_id`; otherwise stop. This is the spec's rule: the
+  `AccountId` in the code must be the hash of the key of the bundle that was fetched and checked.
+- **E6. Age** on the device's own clock: refuse when `created_at_ms` is more than `W` (300 s) in the future or older
+  than `120 s + grace + W`. The node's invitation window is the real bound; this check covers a node that serves a
+  stale bundle.
+- **E7. Single use on the sender side**: the device refuses a temporary `AccountId` that it already provisioned, kept in
+  memory for `120 s + grace + W`.
+- **E8. Ask.** The check code is computed from the `AccountId` derived in E5; the device asks "Send your account to
+  this device?", shows the check code, and requires the user to confirm that the new device shows the same code
+  (required on the paste path, shown on the QR path, spec §3.2); then the password or user-presence gate in the
+  core/SDK operation.
+- **E9. Send** (2.8.1): a session to (temporary `AccountId`, device 1, temporary device key) built from the verified
+  bundle, then `ReserveIntro(temporary_account_id, 1)` and `PutIntro` at the node of E2, on a class N connection.
+
+How each substitution is caught:
+
+| What an attacker changed | Caught at | Result |
+|---|---|---|
+| Only `node_address` (its own node, or another honest one) | E2 if the peer id was kept; E4 if the node serves other bytes; nothing if it serves the genuine public bundle | The provisioning is encrypted to the temporary identity, so a wrong node can only drop it (linking fails) or pass it on; it learns the existing device's address (T8) |
+| Only `fingerprint` | E4 | refused |
+| `fingerprint` and the bundle at the node (a bundle of its own temporary identity) | E5 (its key hashes to another `AccountId`) | refused |
+| `temporary_account_id`, `fingerprint` and node together (a complete code of its own) | E8: the check code differs in 80 bits from the one the new device shows | the user refuses; matching 80 bits of a fresh SHA-256 output takes about 2^80 work per invitation, inside 2 minutes |
+| The bundle bytes in transit | E2 (authenticated, encrypted channel), then E4 | refused |
+
+### 2.8 Provisioning
+
+#### 2.8.1 The message
+
+- The provisioning is a **session-starting message of ADR 0011 §2.6**: a libsignal `PreKeySignalMessage` (PQXDH) to the
+  temporary identity, from a session built from the verified bundle **without a one-time prekey**, whose padded
+  plaintext holds the first-message frame (version 1, the CB1 binding, the sender's `IdentityDoc` and `DeviceList`)
+  with the provisioning payload (2.8.2) as the frame's payload. The CB1 binding names the existing device as initiator
+  and (temporary `AccountId`, 1, temporary device key) as responder. Nothing new is parsed by the new device except the
+  payload, and it receives the sender's verified records with it.
+- **The verified linking target (amends ADR 0011 §2.6).** CB1 rule I1 binds only a session started from a verified
+  remote device, which otherwise comes from a verified `DeviceList`. The temporary device has none, and before this
+  ADR the provisioning was exempted from CB1 instead (no frame, no session record, no send). This ADR replaces that
+  exemption: the target is a **verified linking target** that `pigeon-crypto` builds only from the
+  `VerifiedLinkingBundle` of step E5 (temporary `AccountId`, device id 1, temporary device key, registration id, both
+  prekeys; libsignal address `device_address(temporary AccountId, temporary device key)`, device 1). No other path may
+  build a target without a `DeviceList`. The amended ADR 0011 §2.6 bullet is the rule; in short:
+  - **Existing device (initiator):** I1 to I4 with the verified linking target; the state is send-ready (`0x02`,
+    started here from a verified bundle); it sends exactly one message on it (the provisioning) and accepts exactly one
+    `SignalMessage` from it (the step-3 reply, 2.8.4), never a `PreKeySignalMessage`; the record is held in memory
+    only, inside the pending-linking state of 2.8.4, never in the session store, and deleted when the linking ends.
+  - **New device (responder):** decrypt-then-bind with the temporary identity, device key and prekeys as receiver; the
+    bound state is `0x01`; before its one send (the step-3 reply) it runs R3 (a `DeviceList` fetch of the account it
+    learned from the seed) and sends only if the initiator key is still the active holder; memory only; wiped with
+    the other temporary values.
+- **No one-time prekey**: libsignal accepts a bundle without one (ADR 0014 §2.6). Without it a first message can be
+  replayed, but the new device accepts at most one provisioning (2.8.3), and the signed prekey lives only for the
+  minutes of the invitation, so the forward-secrecy argument for a one-time key does not apply.
+- **Padding: always the 256 KiB bucket** (value LV8). The padded plaintext is exactly the largest padded size
+  (`PADDED_PLAINTEXT_BYTES[3]`, 258 048 bytes); with a floor equal to the largest size, the canonical-padding rule of
+  `crates/core/src/padding.rs` (the smallest size above the floor) yields exactly that size, so the encoding stays
+  unique. Why: a smaller bucket would tell the node a coarse grant count, which is a coarse contact count of the
+  account; the linking reserve is already sized in 256 KiB provisioning blobs (ADR 0021 §2.7, PS-579), and more grants
+  fit in the one message. **This is a named exception to the user's rule PS-477 Q2** (ADR 0011 §2.6: a first-message
+  frame goes in the smallest bucket that holds it, never below 16 KiB), **confirmed by the user on 2026-10-25** (LV8);
+  Q2 still governs every other first message.
+- **New production code on the receiving side.** `unpad_session_start` (floor 16 KiB, smallest size above it) refuses
+  a 258 048-byte plaintext whose payload would fit a smaller bucket (`NonMinimalSize`). The new device therefore needs
+  an unpad with the floor equal to the largest size, used only for the provisioning (requirement on PS-024, with its
+  own refusal tests: any other size is refused).
+- **Secret exit (ADR 0001 [A1], ADR 0021 §2.5).** The whole padded plaintext (padding header, frame, payload with the
+  seed and the private write keys, zero padding) is written into one `SecretPayload` of 258 048 bytes, whose only exits
+  encrypt (`seal_first_message` on the pending CB1 binding). The seed enters it through a `pigeon-crypto` function that
+  writes into the payload (the provisioning exit of ADR 0001 §2.5); the grants through `WriteGrant::append_to`. The
+  existing `pad` and frame functions that return a `Vec<u8>` are **not** used for this message (requirement on
+  PS-024/PS-594).
+- It travels with `ReserveIntro` and `PutIntro` into the temporary queue (ADR 0021 §2.7 step 2), on the node of the
+  code, under the intro limiter, drawing on the linking reserve.
+- It is the grant carrier between own devices that ADR 0021 §2.5 names ("linking provisioning"). The send rule of ADR
+  0021 §2.5 holds as written: the existing device's temporary state is `0x02` (started from a verified bundle), and its
+  recipient is the temporary identity that E4, E5 and E8 authenticated and the user approved behind the gate.
+
+#### 2.8.2 Payload layout
+
+The frame's payload field, version 1, every integer big-endian:
+
+| Offset | Bytes | Field | Rule |
+|---|---|---|---|
+| 0 | 1 | `provisioning_version` | `0x01` |
+| 1 | 64 | `seed` | the 64 canonical ASCII bytes (ADR 0001 §2.1); read with `Seed::from_provisioning(&payload[1..65])` straight from the `Zeroizing` plaintext, no `String`, no `Vec`, no protobuf |
+| 65 | 16 | `linking_nonce` | the nonce of the code |
+| 81 | 4 | `total_grant_count` | every grant the existing device holds at sending time, this message's included |
+| 85 | 2 | `grant_count` | entries in this message, at most `total_grant_count` |
+| 87 | ... | `grant_count` entries | below |
+
+Each entry:
+
+| Bytes | Field | Rule |
+|---|---|---|
+| 32 | `sender_account_id` | the account part of the sender's device address (ADR 0011 §2.6, S2) |
+| 32 | `sender_device_key_hash` | `SHA-256("pigeon.device-address.v1" \|\| sender device key)`, the device part of that address |
+| 75 to 329 | `grant` | the write-grant record of ADR 0021 §2.5 (`u8 version \|\| u8 len(network_id) \|\| network_id \|\| mailbox_id (32) \|\| write_private_key (32) \|\| u64 registration_version`), read with `WriteGrant::parse_prefix` |
+
+- **One encoding**: the payload is exactly `87 + sum of entry lengths` bytes (no trailing byte; the zero run belongs to
+  the padding layer), and the entries are in strictly ascending byte order of `sender_account_id ||
+  sender_device_key_hash || network_id`, which also forbids two grants for one (sender, network).
+- The existing device's **own** write grants (one per network: its own mailbox) are entries whose sender is itself; the
+  others are the received grants of the account (ADR 0021 §2.5 "Received grants are account-wide"). The new device
+  stores each under the store rules of ADR 0021 §2.5, under the record name `grant.v1.<sender device address>.<network
+  id>`.
+- **Room**: 258 048 − 5 (padding header) − 73 (frame) − the two records − 87. With an `IdentityDoc` of about 2.1 KB and
+  a `DeviceList` of a few devices, about 255 000 bytes remain: about 650 entries at the longest network id (393 bytes)
+  and about 1 500 at a 32-byte network id (170 bytes), in line with ADR 0021 §2.5 ("about 700"). The entries that do not
+  fit follow after linking step 4 by `Put` (ADR 0021 §2.5); `total_grant_count > grant_count` tells the new device to
+  expect them.
+- There is no history key (derived from the seed), no device id for the new device (the existing device chooses it
+  when it signs `DeviceList` v+1, step 4) and no address of the existing device (it is in the CB1 binding and the
+  records of the frame).
+
+#### 2.8.3 The new device, from publication to acceptance
+
+- **N0. Publish first.** The new device shows the QR or the text code only after `PublishLinkingBundle` succeeded, so
+  every code it shows names a bundle that the node holds. A refusal (`QUOTA_EXCEEDED`, a private-network gate, a
+  timestamp refusal after one corrected retry) makes it try another node (2.14) before anything is shown.
+- **Reading.** It reads its temporary queue with `ReadIntro` (purpose "intro read", proof by the temporary device key)
+  until the end of the grace, polling while the code is shown. A `DENIED` answer to `ReadIntro` or to its challenge
+  while the invitation should be live means the node lost the binding (a node restart deletes every linking row,
+  2.6.3): the device wipes the invitation and starts a new one with new values, and says so.
+
+For each blob read, in this order:
+
+- **N1.** libsignal decrypts it as a `PreKeySignalMessage` to the temporary identity with the temporary prekeys, on
+  copies (decrypt-then-bind, ADR 0011 §2.6).
+- **N2.** The plaintext is exactly the 256 KiB padded size and unpads canonically (2.8.1); the frame parses; the
+  sender's `IdentityDoc` verifies and its `AccountId` is the hash of the message's identity key; its `DeviceList`
+  verifies and lists the sender device key as the active holder of the sender device id; CB1 verifies with the
+  responder fields (temporary `AccountId`, 1, temporary device key).
+- **N3.** The payload parses strictly (2.8.2): version, exact length, counts, entry order, every grant record.
+- **N4.** `linking_nonce` equals the nonce of this invitation (compared in constant time). This is what a node or any
+  other party that did not see the code cannot produce: the temporary bundle is public at the node, so without the
+  nonce the node itself could provision the new device with an account of its own.
+- **N5.** `Seed::from_provisioning` accepts the seed, and the public key of `Seed::identity()` equals the identity key
+  of the `PreKeySignalMessage` (which libsignal authenticated in PQXDH), so the seed is the seed of the account that
+  sent it.
+
+Then, over the blobs:
+
+- **N6. At most one account, decided over everything read.** The device accepts a provisioning only at the end of a
+  read round in which it processed **every** blob the queue returned (a full `ReadIntro` answer of `MAX_GET_BLOBS`
+  blobs is followed by further reads until an answer is not full), and only if, over **every** blob read since the
+  invitation began, the blobs that passed N1 to N5 name exactly one `AccountId`. Two or more accounts: everything
+  received is refused and wiped, the device tells the user that another device answered this code, and a new
+  invitation is needed. Several blobs of the one account (a replay or a retry) count as one; the first is used. Blobs
+  that fail N1 to N5 do not count and are dropped without an answer; nothing of them is shown, stored or logged.
+- **N7.** The device closes the invitation (2.6.5), so no later blob can arrive.
+- **N8.** Before activation, the ADR 0022 §2.6 "Restore/link" rule: refuse to activate a sealed account. Then step 3
+  (the safety numbers, spec §3.2) and the reply of 2.8.4.
+
+**Which ADR 0021 §2.5 accept checks apply to the carried grants.** The grants arrive inside a provisioning that passed
+N1 to N6, which is the "linking checks" carrier of ADR 0021 §2.5, not a correspondent's session, so:
+
+| ADR 0021 §2.5 check | At provisioning | Why |
+|---|---|---|
+| Strict, canonical grant record | yes (N3, `WriteGrant::parse_prefix`) | |
+| Carried by an own device | yes: the provisioning itself (N2, N5) | the linking checks are the authority ADR 0021 §2.5 names |
+| Network in the **receiving** account's networks | yes: the network is listed in the account's `IdentityDoc` of the frame (N2) | the new device's account is that account |
+| Network in the **sender's** verified `IdentityDoc` | **deferred**: the original sender's `IdentityDoc` is not on hand. The existing device ran this check when it first accepted the grant; the new device runs it again before its first write with that grant, when it fetches the sender's records to open a session anyway, and drops the grant if it fails | the provisioning carries no correspondent records |
+| Store rules 1 to 5 | yes, under the record name `grant.v1.<sender device address>.<network id>`; the canonical order (2.8.2) makes a duplicate (sender, network) impossible | a new device holds no grant yet, so rule 1 (store) applies to each |
+| Grants whose sender is the existing device itself | yes, as above; the sender's `IdentityDoc` is the account's own, so the deferred check is already met | |
+
+Nothing is written to the store before activation (N8 and the confirmation of step 3): until then the grants stay in
+the `Zeroizing` plaintext, and a refusal at step 3 wipes them with the rest.
+
+#### 2.8.4 Step 3: the reply on the provisioning session, and step 4
+
+The new device must give the existing device its **permanent** device authentication key, which the existing device
+then lists in `DeviceList` v+1, and the grants of its own new mailboxes (ADR 0021 §2.5: "whose grant the new device's
+linking answer (step 3) carries"). The key that enters `DeviceList` v+1 gets full device authority, so this channel
+is authenticated to the device whose check code the user confirmed, and to nothing else.
+
+**The pending-linking state (existing device).** Created at E9 when the provisioning is sent. It holds, in memory
+only: the temporary session record (2.8.1), the temporary `AccountId` and identity key, the send time and whether the
+local user has confirmed the safety number. At most one exists per device; a second linking while one is pending is
+refused ("finish or cancel the linking in progress"). It ends, and is wiped, at the first of: a reply applied (A9), a
+reply of kind "refused" or one that fails A3, A7 or A8, the local user's "the numbers differ" or cancel, the timeout
+of **10 minutes** after the provisioning was sent (value LV10), or a restart of the app.
+
+**The reply** (new device to existing device): the plaintext of **one `SignalMessage` on the temporary session**,
+padded by the normal rule (the smallest bucket that holds it), built in a `SecretPayload` because it may carry
+private write keys. Version 1, every integer big-endian:
+
+| Offset | Bytes | Field | Rule |
+|---|---|---|---|
+| 0 | 1 | `reply_version` | `0x01` |
+| 1 | 1 | `kind` | closed list: `0x01` confirmed, `0x02` refused |
+| 2 | 33 | `permanent_device_auth_public_key` | kind `0x01` only; canonical (ADR 0001 §2.9); not the temporary device key |
+| 35 | 1 | `grant_count` | kind `0x01` only; 0 to the number of networks of the account's verified `IdentityDoc` |
+| 36 | ... | `grants` | kind `0x01` only; write-grant records (ADR 0021 §2.5) of the new device's own mailboxes, at most one per network, strictly ascending by `network_id` |
+
+A reply of kind `0x02` is exactly 2 bytes; one of kind `0x01` is exactly `36 + sum of grant lengths`. No trailing
+byte.
+
+**When the new device sends it.** Kind `0x01` only after the user confirmed the safety number on the new device (spec
+§3.2 step 3) and after the new device made its profile (root key hedged with the seed, ADR 0013 row 3), drew its
+permanent device key (ADR 0013 row 9, hedged with the new `HK`), registered its mailboxes (ADR 0021 §2.3, class U) and
+passed R3 on the temporary session (2.8.1). Kind `0x02` when the user says the numbers differ; the new device then
+wipes everything it received (spec §3.2 step 3). It sends the reply once, by `Put` into the existing device's mailbox
+with the grant whose sender is the existing device (provisioned, 2.8.2; ADR 0021 §2.7 step 3), and then wipes the
+temporary session and every temporary value.
+
+**Acceptance on the existing device**, in order:
+
+- **A1. Only while linking is pending.** A blob whose clear envelope header names the pending temporary identity key
+  and device 1 goes to the linking handler; nothing else does, and the linking handler is never reached from any other
+  session. Without a pending state such a blob is dropped.
+- **A2. Only a `SignalMessage` that decrypts on the pending temporary state.** A `PreKeySignalMessage` for that address
+  is refused (it never creates a state). The message is opened on a copy of the temporary record. A correspondent that
+  holds a write grant to this mailbox can store any blob with any header, but it cannot make a message that decrypts
+  on this state: its keys come from the PQXDH between this device's base key and the temporary prekeys, which only
+  this device and the holder of the temporary identity know. A blob that fails here is dropped and the wait goes on.
+- **A3. Strict parse** after the canonical unpad: the layout above. A message that decrypts on the state and fails
+  here ends the linking (only the temporary identity's holder could have sent it): fail closed.
+- **A4. Exactly once.** The first message that passes A2 ends the wait: the temporary record is deleted, so a replay or
+  a second message cannot decrypt.
+- **A5. Kind `0x02`:** the linking is cancelled, the state wiped, the user told.
+- **A6. Both confirmations.** A reply of kind `0x01` is held in memory until the local user has also confirmed the
+  safety number on this device (spec §3.2 step 3: "both confirm"). "The numbers differ", cancel or the timeout wipe it,
+  and nothing is signed.
+- **A7. The key.** Canonical; different from the temporary device key; absent from the account's join (neither
+  active, standby nor revoked: a new device has a fresh key, and a revoked key could not be listed again anyway, ADR
+  0014 §2.4). Otherwise the linking ends.
+- **A8. The grants are checked, not yet stored.** Each canonical, for a network of the account's verified
+  `IdentityDoc`, at most one per network; otherwise the linking ends. They stay in the `Zeroizing` plaintext until A9.
+- **A9. Step 4.** The device takes the lowest **free** device id in the account's join: an id that no active and no
+  standby key holds (ADR 0011 §2.6, points 2 and 4; an id whose holders are all revoked may be reused). It signs
+  `DeviceList` v+1 that lists the permanent key under it (the gate of E8 authorised this linking; no second prompt inside
+  the same pending state, and a new linking needs a new gate) and publishes it first (ADR 0014 §2.4 order). **Only after
+  the publication succeeded** it stores the grants of A8 under the ADR 0021 §2.5 store rules with the sender address (own
+  `AccountId`, `SHA-256("pigeon.device-address.v1" || permanent key)`), so a failed publication never leaves grants for a
+  key that no `DeviceList` lists; a failed publication ends the linking and drops them. Then it sends the overflow grants
+  of 2.8.2 by `Put` into the new device's mailbox, and wipes the pending state.
+
+**Why a correspondent cannot get its key listed.** A1 needs a pending linking and its exact temporary identity; A2
+needs the keys of a session that only the existing device and the temporary identity's holder share; A4 allows one
+message; A6 needs the local user's own confirmation. The only party that can produce an accepted reply is the holder
+of the temporary identity whose check code the user confirmed at E8, which is also the device that received the seed.
+The temporary device key is never listed in a `DeviceList`.
+
+**Tests the implementing card must ship** (PS-024; real libsignal, no fake crypto; every refusal with a planted-bug
+control that skips the check and is then accepted):
+`a_reply_from_a_grant_holder_that_does_not_decrypt_on_the_pending_session_is_dropped`,
+`a_prekey_message_naming_the_temporary_identity_is_refused`,
+`a_reply_without_a_pending_linking_is_dropped`,
+`a_second_or_replayed_reply_is_ignored`,
+`a_confirmed_reply_waits_for_the_local_safety_number_confirmation`,
+`a_local_mismatch_wipes_the_pending_linking_and_signs_nothing`,
+`a_refused_reply_cancels_the_linking`,
+`the_pending_linking_ends_at_the_timeout`,
+`a_restart_ends_the_pending_linking`,
+`a_second_linking_is_refused_while_one_is_pending`,
+`a_reply_that_decrypts_but_does_not_parse_ends_the_linking`,
+`a_reply_key_held_in_the_join_is_refused`, `a_reply_with_the_temporary_device_key_is_refused`,
+`a_non_canonical_reply_key_is_refused`,
+`a_reply_grant_for_a_network_outside_the_identity_doc_is_refused`,
+`the_new_device_replies_only_after_r3_confirms_the_initiator`,
+`device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_before_the_new_bundle`.
+
+### 2.9 Replay
+
+| What is replayed | Where | Outcome |
+|---|---|---|
+| A captured bundle, at the same node while live | step 9 | answered as applied; no new slot, no longer life |
+| A captured bundle, later | step 4 | refused once `created_at_ms` is more than `W` (300 s) old |
+| A captured bundle, within `W` after its close or expiry | steps 4 to 13 | accepted again, charged to the replayer's prefix; it opens an empty queue that only the temporary device key can read, and that key is gone (R3) |
+| A captured bundle, at another node | that node | the same; the existing device uses only the node of the code |
+| A provisioning, into the same queue | N6 | ignored (same account) |
+| A provisioning, to another invitation | N1 | does not decrypt (another temporary identity) |
+| A `ReadIntro` or `CloseLinking` proof | the node | node-bound, one-time nonce, purpose checked (ADR 0021 §2.4) |
+| An old code (a photo of an old QR) | node, E6, new device | the node no longer serves the bundle after 120 s; E6 refuses a stale one; the new device has wiped the identity |
+
+**What "single-use" means (spec §3.2: the code "works once").** The fetch is not single-use (2.6.4: a racing
+observer would lock the user out). The invitation is used once because: the new device accepts at most one account's
+provisioning and then closes the invitation (N6, N7); the existing device provisions a temporary `AccountId` at most
+once (E7); and the node deletes the bundle, the binding and the queue at the close or at expiry (2.6.3). The spec
+sentence is read this way (section 8 gives the text).
+
+### 2.10 Squatting and exhaustion
+
+- **A chosen `AccountId` cannot be squatted.** A temporary queue is bound only by a bundle signed under a key whose
+  hash is that id: choosing the id of a victim needs a SHA-256 preimage. The real `AccountId` of an account needs its
+  identity private key, and is refused anyway when the node stores that account (step 10). A live temporary id cannot
+  be taken over (step 10: other bytes are `DENIED`).
+- **The per-prefix cap is per prefix.** An attacker fills only its own prefix's 2 slots, unless it shares the user's
+  prefix (a carrier-grade NAT, the same LAN or the same reverse proxy, ADR 0014 §2.7). It cannot fill another prefix's
+  slots.
+- **The global cap** (16 by default) takes at least 8 prefixes at once to fill. To hold it, a prefix may publish 10
+  bundles an hour and each lives at most 180 s, so one prefix keeps on average 0.5 slots: holding all 16 for good takes
+  about 32 prefixes publishing at their limit. The user's new device then gets `QUOTA_EXCEEDED` and uses another node.
+- **The temporary queue and the reserve** keep the ADR 0021 §2.7 residuals: a code observer can fill the queue within
+  the limiter and its prefix share, and four prefixes at their share can hold a default reserve.
+- **The cap does not earmark the reserve (R8).** Four prefixes that each publish their own invitations and write their
+  1 MiB share of blobs into their own temporary queues hold a default reserve of 4 MiB while the global cap (16) still
+  admits other invitations. A user's invitation is then accepted, the user confirms and types the password, and the
+  provisioning fails at `PutIntro` with "full". The user starts again, at another node. Earmarking 256 KiB of the
+  reserve per live invitation at publish time (a temporary queue then uses only its earmark plus what is free) would
+  close it; it is a follow-up for the node intro card, not part of this design.
+
+### 2.11 What each actor learns
+
+The node of the code stores the provisioning and the reply path's blobs like any intro and mailbox blob, so the clear
+envelope header and the libsignal `PreKeySignalMessage` (both carry the sender identity key in clear,
+`crates/core/src/envelope.rs`, spec §4.8 "Swarm node" row) name the **real account** of the existing device to it.
+Sealed sender is Phase 2; v1 does not hide this.
+
+| Actor | Learns | Does not learn |
+|---|---|---|
+| Node of the code | that a device publishes an invitation (its IP, prefix, time); the temporary keys and `AccountId`; from the provisioning's envelope and `PreKeySignalMessage`, **the real `AccountId` of the linking account and the existing device's id**, with the existing device's IP; the new device's IP from the publication and the reads. Together: **"account X is adding a device, now at IP Y"**, and the two devices' addresses linked | the seed, the grants, the grant count (with LV8), the nonce, the safety number, the permanent device key (inside the reply) |
+| The node that stores the existing device's mailbox (step-3 reply) | that the temporary identity wrote to that mailbox (header), when, and from which address | the reply's content |
+| A wrong node named by an edited code that relays the provisioning (T8) | the same as the node of the code | the same |
+| Another node (no part in it) | nothing | — |
+| Network observer | encrypted traffic to the node and its timing | everything in it |
+| Someone who sees the code | the node address, the temporary `AccountId`, the fingerprint, the nonce; can fetch the bundle, write into the queue within the limiter, and send a provisioning of an account it holds (caught by N6 or at step 3) | the seed; the queue's contents (needs the temporary device key); a way to close it; the real account |
+| Existing device | the temporary identity and its keys | nothing secret of the new device |
+| New device | the account (by design, after the gate) | — |
+
+**Spec §4.8 requirement (to apply, section 8):** a row "Node of a linking code | that an account adds a device, when,
+and the addresses of both devices (the provisioning names the account like any blob, until sealed sender); not the
+seed, the grants or their number | Not protected in v1".
+
+### 2.12 Strings for the registry
+
+| String | Bytes | Kind | Input it separates | Use |
+|---|---|---|---|---|
+| `pigeon.linking-bundle.v1` | 24 | signing domain (identity key) | `XEdDSA` by a temporary identity key | the linking bundle (2.3) |
+| `pigeon.linking-fingerprint.v1` | 29 | hash prefix | SHA-256 of a 1 881-byte linking bundle | the fingerprint of the code (2.4) |
+| `pigeon.linking-close.v1` | 23 | signing domain (device auth key) | `XEdDSA` by a temporary device key, node-bound | the close proof (2.6.5) |
+
+The three are prefix-free against each other and against every registered string (no registered string starts with
+`pigeon.l`), follow `pigeon.<purpose>.v<N>`, and start with `p`. They are rows of the ADR 0001 [A4] table and lines in
+`IDENTITY_KEY_SIGNING_DOMAINS`, the hash-prefix list and `DEVICE_AUTH_SIGNING_DOMAINS` of
+`crates/proto/src/signing_domains.rs`. That table and those lists are checked against each other by tests, so they are
+written **in the same change** as the code, by PS-594 (whose paths must then include ADR 0001 and ADR 0011): this card
+records the rows in ADR 0011 and ADR 0012 outside the tested table (section 8). No HKDF info is registered (2.1).
+
+### 2.13 Requirements this ADR places on other cards
+
+- **PS-594 (crypto-engineer; node side).** `TemporaryIdentity` and `sign_linking_bundle`; `LinkingBundle` parse and
+  `VerifiedLinkingBundle::verify` (2.2, 2.3, 2.6.2) with the fingerprint and the close proof; the verified linking
+  target, buildable only from a `VerifiedLinkingBundle` (2.8.1, ADR 0011 §2.6 as amended); the wire of 2.5 with its
+  caps; the node order of 2.6.1, lifetime 2.6.3, fetch 2.6.4, close 2.6.5, limits 2.6.6 (two node settings), storage
+  2.6.7; `open_linking_queue(&VerifiedLinkingBundle)`; the registry rows of 2.12 (ADR 0001 [A4], the lists, the ADR 0011
+  table row); the zeroize test bound to field types (2.1); the tests of section 6 item 12.
+- **PS-024 (sdk-engineer; the flow).** The new device of 2.1, N0 to N8 (2.8.3) and the reply of 2.8.4; the existing
+  device of 2.7, 2.8.1 and A1 to A9 (2.8.4); the code and parser of 2.4; the payload of 2.8.2 and the reply built in a
+  `SecretPayload`; the provisioning unpad with the 258 048-byte floor (new production code, 2.8.1); the tests of 2.8.4;
+  the e2e test of F06 with the attacks of section 3 that a test can drive (T1, T5, T8, T9, T10, T11, T12, T19), on
+  native and, under flow F24, on the web (2.14).
+- **Node intro card (follow-up).** Earmark 256 KiB of the linking reserve per live invitation (R8, 2.10).
+- **F-R2a (follow-up; LV11 chose option (a) on 2026-10-25, so the gap is open until this is designed).** Under option (a) of 2.14, an account that lives only in private networks
+  cannot finish linking: the step-3 `Put` into the existing device's mailbox and the R3 `DeviceList` fetch go to a
+  private network, and the new device has no `pnet` key and no membership certificate. It needs a design for handing
+  the private-network credentials to a new device (for example inside the provisioning), with its own review.
+- **F-R2b (follow-up, PS-024).** A rule for the new device when `DeviceList` v+1 never lists its key (the existing
+  device timed out or was cancelled after the reply): how long it waits, then whether it wipes everything or restarts
+  the linking.
+- **Documents** (section 8): applied here where the card had the path; exact text given for the others.
+
+### 2.14 Which network, and which address (decided: option (a), LV11)
+
+**Facts.** The new device has no account, so it holds no `pnet` key and no membership certificate: the gate of a
+private network refuses it (spec §4.2, ADR 0003). Out of the box it knows only the public network's bootstrap nodes.
+A browser reaches a node only over WebRTC-direct (ADR 0005 W5); a native client dials QUIC in the public network
+(spec §1, "Network"). Flow F24 runs F06 on the web. The code carries one address.
+
+**Option (a): linking runs only through nodes of the public network.** The new device publishes at a public node and
+writes that node's address; the existing device dials it in the public network, also when the account lists only
+private networks.
+
+- For: the code layout of 2.4 stays as it is; no private gate changes; every new device can do it.
+- Against: the metadata of 2.11 (the account adds a device, both addresses) goes to a public node's operator even for
+  an account that chose private networks only; the existing device must be able to reach the public network; every
+  public node that serves linking must offer WebRTC-direct for F24.
+
+**Option (b): a network and transport selector in the code.** A byte before `node_address` names the network (`0x00`
+public; `0x01` a private network, followed by its network id) and the address kind.
+
+- For: an account kept off the public network can link through a node of its own network.
+- Against: the new device still cannot pass a private gate, so (b) needs a new admission rule at private gates for a
+  linking-only connection (publish, read and close of one temporary queue, nothing else), which is a new design that
+  no ADR has, with its own review; the code layout changes (a new prefix such as `psw2`, ADR 0012 V16); more parser
+  surface.
+
+**Decision: option (a), confirmed by the user on 2026-10-25 (LV11).** In v1 linking runs only through nodes of the
+public network, with the address-hint rule of E2 (the `/p2p` peer id authenticates; any address of that peer id in
+the public network may be dialled, so a browser and a native device can meet at one node). Option (b) cannot work
+without the private-gate design and may come later as `psw2`. Caveats that come with (a):
+
+- **R7 metadata goes to a public node.** The node of the code is a public node, so its operator learns that the
+  account adds a device and both devices' addresses (2.11), also for an account that chose private networks only.
+- **Private-only accounts cannot finish linking (follow-up F-R2a, 2.13).** The step-3 `Put` into the existing device's
+  mailbox and the R3 `DeviceList` fetch go to the account's networks; for an account that lives only in private
+  networks the new device has no `pnet` key and no membership certificate, so it cannot do either. Until F-R2a designs
+  how a new device receives private-network credentials, such an account cannot link a device in v1.
+
+**What does not depend on the choice:** the bundle (2.2, 2.3), the fingerprint, the wire (2.5), the node's checks and
+lifetime (2.6), the existing device's checks E3 to E9, the provisioning (2.8) and the reply (2.8.4). Only the code
+layout (2.4) and E2 would change under (b).
+
+**Refusals under (a).** A node of a private network refuses an unadmitted client at its gate, so a
+`PublishLinkingBundle` never reaches its linking handler; the new device then uses a public node (N0). An existing
+device that cannot reach the public network says "this device cannot reach the node of the code".
+
+## 3. Threat table
+
+| # | Attacker | Attack | Defence | Result |
+|---|---|---|---|---|
+| T1 | Anyone, no key | **Squatting**: publish a bundle for a chosen `AccountId` (a victim's real or temporary id) to bind its queue to a key it chooses | `account_id` derived from the signed key (2.3); three signatures (step 12); stored-account and live-id refusal (step 10) | needs a SHA-256 preimage or the victim's identity key; refused |
+| T2 | Anyone with the bundle bytes | Publish a victim's live bundle again, at the same node | step 9 | applied, nothing changes |
+| T3 | Same | Publish it at another node | — | opens a queue only the victim's temporary device key reads; the cost is on the attacker's prefix |
+| T4 | Many prefixes | Fill the per-node cap so that the user cannot publish | per-prefix cap 2, publish rate, cap derived from the reserve | needs at least 8 prefixes at once, about 32 to hold it; the user picks another node (R2) |
+| T5 | Anyone | **Replay** of an old bundle, provisioning, read or close proof, or step-3 reply | 2.9, A4 | refused, ignored or harmless (R3) |
+| T6 | A user behind the same NAT or proxy | Uses the shared prefix's 2 slots | per-prefix cap | the user cannot publish at that node while they last (R4) |
+| T7 | Network attacker | Answers in the node's place, or alters the bundle in transit | E2: authenticated `PeerId`; encrypted channel; E4 | refused |
+| T8 | Whoever edits the code | **Wrong-node QR**: the code names another node, `AccountId` and fingerprint kept | E2, E4; provisioning encrypted to the temporary identity | denial of service; that node learns the existing device's address and, if it relays the provisioning, the real account and that it adds a device (2.11, R5); no secret |
+| T9 | Whoever edits the code | **Fingerprint substitution**: a fingerprint of its own bundle, with or without its own `AccountId` | E4, E5; the 80-bit check code at E8 | refused, or a visible check-code mismatch; matching 80 bits needs about 2^80 work in 2 minutes |
+| T10 | Node of the code | Serves another bundle or a stale one | E4, E5, E6 | refused |
+| T11 | Node of the code | Writes a provisioning of an account it holds into the queue (the bundle is public to it) | N4: it never sees the nonce | refused |
+| T12 | Someone who sees the code | Writes a provisioning of an account it holds, with the nonce | N5 binds the seed to the sender; N6 refuses everything when two accounts were read; otherwise step 3 shows a different safety number | the user refuses at step 3 (R6); never gets the user's seed |
+| T13 | Someone who sees the code | Fills the temporary queue within the limiter | ADR 0021 §2.7 caps and share | linking is delayed; the user starts again (ADR 0021 residual) |
+| T14 | Someone who sends the user a code of its own | Social engineering: the user pastes it and confirms a check code the attacker dictates | spec §3.2 warning never to paste a code someone sent; required confirmation on the paste path; password or presence gate | not closable by cryptography; stated in the spec and the threat model §2.10 (R1) |
+| T15 | A future quantum adversary that records traffic | Decrypts the provisioning later | PQXDH with the Kyber1024 prekey of the bundle | confidential; the classical signatures only matter during the minutes of the invitation |
+| T16 | Someone who later reads the new device's memory or disk | Recovers the temporary identity and decrypts a recorded provisioning | temporary keys and the temporary session in memory only, wiped at the end; blob deleted at close or expiry | requires a live compromise during the minutes of linking, which yields the seed anyway; libsignal's own copies are a residual (R9) |
+| T17 | Node of the code | Learns the account's contact count from the provisioning size | fixed 256 KiB (LV8, confirmed by the user) | not learned. The node does learn the account itself (2.11, R7) |
+| T18 | Existing device or any seed holder | — | out of scope: it holds the account (ADR 0014 §2.4, ADR 0011 §2.6) | — |
+| T19 | A correspondent that holds a write grant to the existing device's mailbox | Stores a fake step-3 reply naming the temporary identity, to get its own key listed in `DeviceList` v+1 | A1 to A6: only while linking is pending, only a `SignalMessage` that decrypts on the temporary state, once, after both confirmations | refused; the key that enters `DeviceList` v+1 comes only from the temporary identity's holder |
+| T20 | Anyone | Fills the linking reserve with its own queues while invitations are still admitted | per-prefix share; the user retries at another node | the provisioning fails at `PutIntro` after the password (R8) |
+
+## 4. Residual risks
+
+| # | Residual | Mitigation |
+|---|---|---|
+| R1 | A user who pastes a code someone else sent and confirms the check code that person dictates gives that person the account (T14) | Spec §3.2: warning on the paste path, required confirmation, password or presence gate; the safety-number step does not take the seed back |
+| R2 | Linking denial of service at one node by many prefixes (T4) or by a code observer filling the queue (T13) | The new device uses another node; the user starts again |
+| R3 | A closed or expired bundle can be published again by anyone holding its bytes until `created_at_ms + W`; it opens an empty queue whose key is wiped | Harmless by construction; the cost is on the publisher's prefix |
+| R4 | Users behind one address share 2 live invitations per node (T6) | The new device uses another node |
+| R5 | An edited code makes the existing device connect to a node of the editor's choice, which learns its address and, if it relays, what R7 says (T8) | The dial is authenticated and carries nothing secret; spec §3.2 warning |
+| R6 | A code observer can race a provisioning of its own account; if the real one is not yet in the queue when the new device decides, the user sees a wrong safety number at step 3 (T12) | N6 catches it whenever both were read; step 3 catches it otherwise, before activation; nothing of the user's account leaks |
+| R7 | **The node of the code learns that account X adds a device**, when, and the addresses of both devices: the provisioning's clear envelope header and `PreKeySignalMessage` name the account (2.11); so does a relaying wrong node (T8) | Not protected in v1 (spec §4.8, until sealed sender, Phase 2); under 2.14 option (a) this node is a public node; the spec §4.8 row of section 8 states it |
+| R8 | The global cap counts invitations but does not earmark the reserve: four prefixes holding the reserve make an admitted invitation fail at `PutIntro` after the user typed the password (2.10, T20) | The user starts again at another node; follow-up: earmark 256 KiB per live invitation (2.13) |
+| R9 | libsignal's prekey and session records and its copies of decrypted plaintext are not wiped (ADR 0001 §3, [A1], [A15]) for the temporary identity and the temporary session | Memory only, short-lived; process hardening (spec §3.4 invariant 4) |
+
+## 5. Alternatives rejected
+
+1. **The temporary bundle as a directory record on `/pigeon/directory/0`.** It has none of a record's properties
+   (floors, replication, admission), and the queue it opens lives in the mailbox protocol (2.5).
+2. **Signing the bundle with the temporary device key.** The `AccountId` commits to the identity key only; ADR 0021
+   §2.7 asks for the identity key.
+3. **Two signatures (identity and device key).** A device-key proof of possession harms nobody when absent (2.3).
+4. **A protobuf bundle** like `DeviceBundle`. Several encodings, a canonical re-encoding check and a rebuild layer for
+   no gain; the bundle travels as one opaque field.
+5. **The nonce inside the bundle** (D1). It would be public at the node, which could then provision the new device
+   with its own account (T11).
+6. **An `account_id` in the publish request**, checked against the derived one. One more input to validate; the derived
+   value is the only one that counts.
+7. **A shorter, truncated fingerprint or account id in the code.** The spec fixes the payload; a QR and a pasted text
+   carry 336 bytes without trouble.
+8. **Expiry only, no `CloseLinking`.** The cap of 2 per prefix would block a quick retry for up to 3 minutes, and the
+   code would not be withdrawn at the node as the spec says.
+9. **An ML-DSA signature on the bundle.** Lifetime of minutes; no post-quantum key on a temporary identity; the
+   confidentiality that lasts is already post-quantum (2.3).
+10. **Padding to the smallest bucket that holds the provisioning** (the Q2 rule). Leaks a coarse contact count to the
+    node (T17); the user confirmed the exception (LV8).
+11. **A new provisioning envelope instead of the first-message frame.** A second parser and a second decryption path;
+    the frame already gives the new device the sender's verified records and the CB1 binding.
+12. **The temporary device key as the new device's permanent key.** It is drawn before any profile exists, so it cannot
+    follow ADR 0013 row 9; it is kept apart and wiped; the permanent key reaches the existing device on the
+    authenticated step-3 reply (2.8.4).
+13. **A single-use fetch.** A code observer who fetches first would lock the user's own device out (2.6.4).
+14. **A node-side list of closed temporary ids to stop R3.** State with its own bound for an outcome that is already
+    harmless.
+15. **Keeping the old ADR 0011 exemption** (provisioning without CB1, no session, no send) and sending the step-3 answer
+    on a new session from the new device. The new device's key is in no `DeviceList` yet, so that first message could
+    not pass CB1 either and would need a second exemption; and its only authenticator would be the account identity,
+    which says "a seed holder", not "the device whose check code the user confirmed". The reply on the provisioning
+    session (2.8.4) is bound to that device.
+16. **Accepting the step-3 reply from any session, or by a field inside a normal message.** Any correspondent that holds
+    a write grant could then get a key listed (T19).
+
+## 6. Custom-construction checklist for the security lead
+
+1. Every byte string that is hashed or signed has one encoding: fixed layout, exact lengths, canonical keys before
+   hashing, canonical scalars, canonical multiaddr, canonical base32, canonical padding at a fixed size, ordered grant
+   entries, the exact reply layout (2.2, 2.4, 2.8.2, 2.8.4).
+2. Domains and the hash prefix are new, prefix-free, of the right key kind, and outside the libsignal and protobuf
+   contexts (2.3, 2.12).
+3. The temporary `AccountId` is derived, never received, at the node and at the existing device (2.3, E5).
+4. The node binds a temporary queue only through `VerifiedLinkingBundle` (2.6.2); the existing device builds a session
+   target without a `DeviceList` only from it (2.8.1, ADR 0011 §2.6 amended).
+5. Counters and lookups precede signatures; a token is spent before signature work (2.6.1).
+6. The nonce never reaches the node and is checked in constant time (1.3, N4).
+7. The seed is bound to the sender's authenticated identity key (N5), and at most one account is accepted over every
+   blob read (N6).
+8. The key that enters `DeviceList` v+1 comes only from a `SignalMessage` on the pending temporary session, once,
+   after both confirmations (A1 to A9).
+9. The seed, the grants and the reply never leave `SecretPayload` in clear on the sending side, and are read without
+   copies on the receiving side (2.8.1, 2.8.2, 2.8.4).
+10. Temporary values and the temporary session live in memory only and are wiped; zeroize proven against field types
+    (2.1).
+11. Lifetimes are measured on the node's clock; no client value extends them (2.6.3, step 9).
+12. **Tests PS-594 must ship** (real crypto, no mocks): a bundle signed by a foreign key, a hash mismatch (code
+    `AccountId` against the key), a non-canonical identity key, a non-canonical scalar in each of the three signatures,
+    a wrong length, an unknown version, a Kyber type byte other than `0x08` and a registration id out of range each
+    leave no binding, and `ReadIntro`, `PutIntro` and `CloseLinking` on that id are `DENIED`; a byte-identical retry
+    does not extend the expiry; a different bundle for a live id and a bundle for a stored account are `DENIED`; the
+    third bundle of a prefix and the bundle past the global cap are `QUOTA_EXCEEDED` with no signature verified; a
+    `created_at_ms` past `W` is refused with the node's time; fetch works until 120 s and not after; the queue works
+    until the end of the grace and is gone after it, its blobs deleted and the shares released; a close with a proof
+    for another node, another account or an `INTRO_READ` nonce is `DENIED`; a restart leaves no linking row; a session
+    target without a `DeviceList` cannot be built except from a `VerifiedLinkingBundle` (compile-fail test); the
+    `TemporaryIdentity` zeroize test bound to field types; frozen vectors for the bundle, the fingerprint, the code and
+    the close proof; a planted-bug control that skips the bundle verification and is killed by those tests.
+13. **Tests PS-024 must ship:** the list of 2.8.4, plus N6 over a queue with two accounts read in two rounds, and the
+    provisioning unpad refusing every size but 258 048.
+14. No hand-rolled primitive: `XEdDSA`, SHA-256 and the libsignal session only.
+
+## 7. Values and decisions
+
+The spec has no number for these. The rows marked "confirmed by the user 2026-10-25" were decided by the user on
+that day (relayed by the producer); **derived** rows follow from a spec rule or an existing decision (security-lead
+review SL-R3 agreed) and need no separate decision.
+
+| # | Value | Proposal | Rationale | Status |
+|---|---|---|---|---|
+| LV1 | Delivery grace after the 120 s invitation | **60 s** | Covers a scan in the last seconds, the check-code comparison, the password and a 256 KiB upload; every extra second lengthens the window in which a code observer can write into the queue and a slot of the reserve stays taken. The alternative is 120 s | **confirmed by the user 2026-10-25** |
+| LV2 | Publish rate of temporary bundles per source prefix | **10 per hour, burst 5**, validated node settings (ranges 1 to 60 and 1 to 20) | The shape and numbers of the user's intro limiter (ADR 0021 Q1); a person links a device a few times a year; burst 5 allows retries; keeps the global cap from being held by few prefixes (2.10) | **confirmed by the user 2026-10-25** |
+| LV3 | Largest raw text-code input, checked first | **1 024 bytes** | The largest canonical code is 542 characters (336 bytes in base32 plus `psw1`); 1 024 leaves room for grouping spaces, line breaks and 2-byte NBSPs; the spec gives this value to the linking card | derived |
+| LV4 | Linking nonce | **16 bytes** (128 bits) | Unguessable by a node or anyone who did not see the code; keeps the code short | derived |
+| LV5 | Bundle size | **exactly 1 881 bytes**, request cap **1 905** | A fixed layout needs no separate cap; the request cap follows from the wire rule of `limits.rs` | derived |
+| LV6 | Node address in the code | **1 to 255 bytes**, binary multiaddr ending in `/p2p/<peer id>` | One length byte; holds DNS names and relayed addresses | derived |
+| LV7 | Live temporary bundles per node | **`floor(linking reserve / 256 KiB)`**: 16 by default, 4 at the reserve floor | Derived from the user's reserve (Q10), no new knob; counts, does not earmark (R8) | derived |
+| LV8 | Provisioning padding | **always the 256 KiB bucket** | Hides the account's grant count from the node; the reserve is already sized for it. **An exception to the user's rule PS-477 Q2** (smallest bucket, never below 16 KiB) | **confirmed by the user 2026-10-25** |
+| LV9 | Clock window for `created_at_ms` | **`W` = 300 s** | Reuse of the user's replay window (ADR 0021 Q2, spec §4.5); no new number | derived |
+| LV10 | Pending-linking timeout on the existing device | **10 minutes** after the provisioning is sent | The safety-number comparison of step 3 is a human step on two screens; the state is memory only and a restart ends it anyway; shorter makes a careful user start again, longer keeps an unused temporary session alive | **confirmed by the user 2026-10-25** |
+| LV11 | Network and address of the code (2.14) | **(a)** public network only, with the address-hint rule; caveats R7 and F-R2a (2.14) | (b) needs a private-gate admission design that does not exist; (a) changes nothing else | **confirmed by the user 2026-10-25** |
+
+Not open (already decided): the 2-minute invitation (spec §3.2), 2 live bundles per prefix per node (ADR 0021 Q10), the
+linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifetime (spec §4.5).
+
+## 8. Changes in other documents
+
+**Applied by this card** (the paths were given to it):
+
+- **ADR 0011 §2.2**: the record `LinkingBundle` with domain `pigeon.linking-bundle.v1`, recorded **below** the tested
+  table as a designed row that PS-594 moves into the table together with its line in `IDENTITY_KEY_SIGNING_DOMAINS`
+  (the test `the_adr_0011_table_lists_exactly_the_identity_key_domains` compares the table with that list); the
+  device-auth domain `pigeon.linking-close.v1` named.
+- **ADR 0011 §2.6 (rule change)**: the CB1 bypass bullet no longer exempts the provisioning; it describes the verified
+  linking target, the provenance and R3 of the temporary session on both sides, where each side holds it (memory only),
+  and LV8 as a named exception to Q2; the decrypt-then-bind "bypass paths" sentence follows. Amendment row says so.
+- **ADR 0012 §2.2**: V5 and V6 name the two domains; V10 names the new messages and the challenge purpose; a new row
+  V16 for the invitation format; an amendment row.
+- **ADR 0021**: §2.4 the fourth challenge purpose "linking close"; §2.7 linking step 1 points to this ADR for O3 and
+  the grace, step 2 pads to exactly 256 KiB (pending LV8); §2.13 lists the linking requests as class N; an amendment
+  row.
+- **ADR 0013 row 16**: the nonce is OS only, no domain; the temporary device key follows row 9.
+- **ADR 0014 O3**: closed by this ADR; an amendment row.
+- **Threat model** (`docs/security/threat-model.md`): §2.10 "M-code-shape" says what "works once" means; a new §2.11 with
+  the linking rows of this ADR; §3 names this construction.
+
+**Not applied here, with the exact text for a documentation card:**
+
+- **ADR 0001 [A4]** (PS-594, in the same change as the code): adding the rows now, even as "not yet in code", would
+  fail `the_adr_registry_matches_the_code` and `the_adr_marks_exactly_the_designed_strings_as_not_yet_in_code` until
+  `DESIGNED_NOT_YET_IN_CODE` and the kind lists in `crates/proto/src/signing_domains.rs` change, which is code. The rows:
+  - `` | `pigeon.linking-bundle.v1` | 24 | signing domain (identity key) | `XEdDSA` signature by a temporary identity key of device linking | <constant of PS-594> | Linking bundle: `"pigeon.linking-bundle.v1" || account_id (32) || bundle[0..1817]` (ADR 0025 §2.3) | ``
+  - `` | `pigeon.linking-fingerprint.v1` | 29 | hash prefix | SHA-256 of a 1 881-byte linking bundle | <constant of PS-594> | Fingerprint of the linking code: `SHA-256("pigeon.linking-fingerprint.v1" || bundle (1881))` (ADR 0025 §2.4) | ``
+  - `` | `pigeon.linking-close.v1` | 23 | signing domain (device auth key) | `XEdDSA` signature by a temporary device key, node-bound | <constant of PS-594> | Close proof: `"pigeon.linking-close.v1" || u8 len(node_peer_id) || node_peer_id || account_id (32) || nonce (32)` (ADR 0025 §2.6.5) | ``
+- **Spec §3.2 step 1**, after "It expires after 2 minutes and is single-use.": "Single use means that the new device
+  accepts one account's provisioning and then withdraws the code at the node, and that the existing device provisions a
+  code at most once; fetching the bundle is not limited (ADR 0025 §2.9). The temporary device id is 1; the nonce is in
+  the code and inside the encrypted provisioning only, never in the bundle."
+- **Spec §3.2 text-code parser**, "(the value belongs to the linking card)" becomes "(1 024 bytes, ADR 0025 §2.4)".
+- **Spec §3.2 step 3**, add: "The new device answers on the provisioning session with its permanent device key; the
+  existing device lists that key in `DeviceList` v+1 only after both users confirmed (ADR 0025 §2.8.4)."
+- **Spec §4.8 table**, new row: "Node of a linking code | that an account adds a device, when, and the addresses of both
+  devices (the provisioning names the account in its clear header like any blob, until sealed sender); not the seed,
+  the grants or their number | Not protected in v1".
+- **ADR 0021 digest** (`internal/adr-digests/0021-mailbox-write-permission.md`): the same four sentences as the ADR 0021
+  amendment row.
+
+## 9. Compliance with the card (PS-592)
+
+- **Criterion 1.** `LinkingBundle` v1 layout with strict lengths and canonical identity key: 2.2. What is signed, the
+  domain and the derived `account_id`: 2.3. QR and text payload and fingerprint with their strings: 2.4, 2.12, 2.14.
+  Publish and fetch wire on `/pigeon/mailbox/1`: 2.5, 2.6. Provisioning plaintext layout (ADR 0001 §2.5): 2.8. Numeric
+  values, each marked: section 7 (grace LV1, publish rate LV2, text size LV3, nonce LV4, bundle size LV5).
+- **Criterion 2.** Signing-domain rows in ADR 0011 and ADR 0012: section 8. Threat rows for squatting (T1 to T3),
+  replay (T5), wrong-node QR (T8) and fingerprint substitution (T9): section 3, and the threat model §2.11. The
+  security-lead review (approved, round 2) and the user's decisions (2026-10-25) are recorded on the board.
+
+## 10. References
+
+- `docs/architecture/v1-design.md` §1, §3.1, §3.2, §3.4, §3.6.4, §4.2, §4.3, §4.5, §4.8
+- ADR 0001 §2.1, §2.3 [A4] [A5], §2.5 [A1] [A2], §2.9, §3; ADR 0003; ADR 0005 W5; ADR 0011 §2.1 to §2.6; ADR 0012 §2.1,
+  §2.2, §2.8; ADR 0013 §3.3 rows 3, 9, 13, 14, 16; ADR 0014 §2.4 to §2.7, §2.11, O3; ADR 0021 §2.3, §2.4, §2.5, §2.7,
+  §2.12, §2.13; ADR 0022 §2.6
+- Code: `crates/crypto/src/intro_read_proof.rs`, `intro_queue_key.rs`, `account.rs`, `address.rs`, `write_grant.rs`,
+  `secret_payload.rs`, `bundle_wire.rs`, `device_bundle.rs`, `registration_id.rs`; `crates/core/src/envelope.rs`,
+  `frame.rs`, `padding.rs`; `crates/proto/proto/mailbox_v1.proto`, `crates/proto/src/mailbox_v1/limits.rs`,
+  `crates/proto/src/signing_domains.rs` and `signing_domains/adr_0011.rs`; `crates/node/src/intro/service.rs`,
+  `service/housekeeping.rs`, `store.rs`
+- Card PS-024 note of SDK-PS024 (2026-10-25), proposals D1 to D6; security-lead review SL-R3 of PS-592 (round 1)
+
+## 11. Amendments
+
+| Date | Card | Change |
+|---|---|---|
+| 2026-10-25 | PS-592 | ADR written from the proposals D1 to D6 of PS-024; status Proposed |
+| 2026-10-25 | PS-592 (user decisions, relayed by the producer) | LV1 = 60 s, LV2 = 10 per hour with a burst of 5 per source prefix, LV8 = provisioning always padded to 256 KiB (an exception to PS-477 Q2), LV10 = 10 minutes, LV11 = option (a), linking only through the public network in v1: section 7 marks them confirmed by the user on 2026-10-25; 2.14 states (a) as decided with the caveats R7 and F-R2a; 2.8.1 and ADR 0011 §2.6 state the LV8 exception as decided |
+| 2026-10-25 | PS-592 (fix-before-QA list of the security-lead approval, round 2) | 2.8.4 A8 and A9: the reply's grants are stored only after `DeviceList` v+1 was published; "free device id" defined as in ADR 0011 §2.6 points 2 and 4. 2.13: follow-ups F-R2a (private-only accounts under LV11 option (a)) and F-R2b (new device waiting for `DeviceList` v+1) |
+| 2026-10-25 | PS-592 (rework after security-lead review SL-R3, round 1) | F1: the provisioning goes to a verified linking target and ADR 0011 §2.6 is amended (2.8.1, section 8); LV8 named as an exception to Q2. F2: the step-3 reply designed in full (2.8.4, T19, LV10). F3: what the node learns corrected (2.11, R7, T8, T17) with a spec §4.8 row. F4: network and address choice with options, user decides (2.14, LV11). F5: the reserve-earmark residual (2.10, R8). F6: zeroize test bound to field types and the libsignal residual (2.1, R9). F7: amendments applied or given as text (section 8), "single use" (2.9), the witness field list (2.6.2). F8: N6 over every blob read and the grant accept checks (2.8.3). Info: unpad floor, publish before showing, restart, Kyber posture |

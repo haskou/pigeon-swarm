@@ -91,6 +91,20 @@ are signed by the identity keys of the network's administrators (spec §4.6).
 The domains of the **device authentication key** are not in this table: the device bundle, the prekey batch, the
 intro-queue read and the CB1 binding `pigeon.session-binding.v1` (2.6, PS-488) are registered in the ADR 0001 [A4]
 table and in `DEVICE_AUTH_SIGNING_DOMAINS`, and the tests of 2.5 keep them prefix-free against the domains here.
+ADR 0025 (PS-592) designs one more: `pigeon.linking-close.v1`, signed by the temporary device key of a linking
+invitation (ADR 0025 §2.6.5).
+
+**Designed by ADR 0025, not yet in the table above (PS-592).** The temporary identity of device linking (spec §3.2
+step 1) is a libsignal identity key, though not the account's: it signs its two libsignal prekeys, which 2.3 (b)
+covers unchanged, and one Pigeon record, so its domain belongs to the identity-key list and its first-byte rule. The
+row enters the table between the markers, and the domain enters `IDENTITY_KEY_SIGNING_DOMAINS`, **in the same change**
+(card PS-594): the test `the_adr_0011_table_lists_exactly_the_identity_key_domains` compares the two, so the row
+cannot sit in the table before the code has the line. The account identity key never signs this domain, and the
+temporary identity signs nothing else (ADR 0025 §2.1, a separate `TemporaryIdentity` type):
+
+| Record | Domain | Signed message | Fixed by |
+|---|---|---|---|
+| `LinkingBundle` | `pigeon.linking-bundle.v1` | `domain \|\| account_id (32) \|\| u8 version \|\| identity_public_key (33) \|\| device_auth_public_key (33) \|\| u32 registration_id (BE) \|\| u32 signed_prekey_id (BE) \|\| signed_prekey (33) \|\| signed_prekey_signature (64) \|\| u32 kyber_prekey_id (BE) \|\| kyber_prekey (1569) \|\| kyber_prekey_signature (64) \|\| u64 created_at_ms (BE)`, 1 873 bytes; `account_id` derived from the key, never received; signed by the temporary identity only, `XEdDSA` without ML-DSA | spec §3.2; ADR 0021 §2.7; ADR 0025 §2.3 |
 
 **To be registered by their design card** (also signed by identities, but their format is not designed yet; each
 design card adds its domain here and in the ADR 0001 [A4] table under the rules of 2.4):
@@ -947,11 +961,34 @@ stale first message of PS-441 is refused instead of attributed.
   attached list changed the holder; the attacker still pays a PQXDH initiation per blob. R3 costs one fetch per record in
   state `0x01` (per new device address), and only when the user sends. LOW, accepted.
 - **Bypass paths.** Every `PreKeySignalMessage` goes through `bind` (step 2); a `SignalMessage` cannot create a state.
-  The call-signal path (ADR 0015 §2.4) never creates a session. **The linking provisioning is the one exemption:** it
-  is a libsignal `PreKeySignalMessage` to the new device's temporary identity (spec §3.2, ADR 0021 §2.7) and carries no
-  CB1 frame. It is decrypted only by the linking flow, never enters a session record, and never sends; so V5 ("every
-  `PreKeySignalMessage` binds") covers every message that reaches a session, and no generic own-account bypass of
-  `bind` exists or may be added. The account-only constructors (`Session::accept`,
+  The call-signal path (ADR 0015 §2.4) never creates a session. **The linking provisioning is not an exemption
+  (amended by ADR 0025, card PS-592; it replaces the exemption this bullet held before).** It is a session-starting
+  message of this section, with the first-message frame and a CB1 binding, from an existing device to the new device's
+  temporary identity (spec §3.2, ADR 0021 §2.7, ADR 0025 §2.8). Its rules:
+  - **The verified linking target.** I1 binds only a state started from a verified remote device. The temporary
+    identity has no `DeviceList`, so its target is a **verified linking target** that `pigeon-crypto` builds only from
+    a `VerifiedLinkingBundle` (ADR 0025 §2.6.2): the temporary `AccountId` derived from the bundle's identity key,
+    device id 1, the temporary device key, the registration id and the two prekeys, after the existing device matched
+    the code's fingerprint and `AccountId` and the user passed the check code and the gate (ADR 0025 §2.7). It is the
+    only target without a `DeviceList`; no other such constructor exists or may be added, and no generic own-account
+    bypass of `bind` exists or may be added.
+  - **Existing device (initiator).** I1 to I4 apply with the verified linking target in place of the `RemoteDevice`.
+    The state is send-ready (`0x02`: started here from a verified bundle). The device sends exactly one message on it,
+    the provisioning, and accepts exactly one `SignalMessage` from it, the step-3 reply (ADR 0025 §2.8.4); it never
+    accepts a `PreKeySignalMessage` for that address. The record is held **in memory only**, in the pending-linking
+    state of ADR 0025 §2.8.4, never in the session store and never exported, and it is deleted when the linking ends
+    (reply applied, refusal, cancel, timeout or restart).
+  - **New device (responder).** Decrypt-then-bind (steps 2 to 6, V1 to V5) with the temporary identity, the temporary
+    device key and the temporary prekeys as the receiver; the bound state is `0x01`. Before its one send (the step-3
+    reply) R3 runs: the device fetches the initiator account's `DeviceList` (the account is known from the provisioned
+    seed) from the nodes a bundle fetch for that device would ask, and sends only if the initiator's key is still the
+    active holder of its id; then the byte becomes `0x02`. The record lives in memory only and is wiped with the other
+    temporary values (ADR 0025 §2.1). After the reply it never sends again.
+  - **Padding.** The provisioning frame is padded to exactly the 256 KiB bucket (ADR 0025 LV8), a **named exception to
+    the Q2 rule** of this section (a frame goes in the smallest bucket that holds it, never below 16 KiB),
+    **confirmed by the user on 2026-10-25** (ADR 0025 LV8); Q2 still governs every other first message.
+
+  So V5 ("every `PreKeySignalMessage` binds") covers every message that reaches a session, the provisioning included. The account-only constructors (`Session::accept`,
   `Session::initiate_with_registration_id`) have no device key and no provenance byte, so they are never exported;
   until the removal slice, the in-memory provenance rule of PS-438 keeps an account-only inbound session from sending.
   Outbound: a binding is made only for a state this device started (I1) and checked against the sealed output (I3).
@@ -1031,8 +1068,8 @@ key in the transaction that learns the revocation (point 5), and make a send reu
   first and then decrypt, for the same total. LOW, accepted.
 - **Bypass paths.** Two paths deliver a first message to a device: the `Put` into a contact mailbox (write proof, ADR
   0021 §2.5) and the intro queue read by `ReadIntro` (ADR 0021 §2.7); both end in the same decrypt-then-bind step. The
-  linking provisioning to a temporary identity is a third message path outside it, covered by the exemption of CB1
-  (bypass bullet above): only the linking flow decrypts it. The call-signal path (ADR 0015
+  linking provisioning to a temporary identity reaches the same decrypt-then-bind step on the new device, sent to a
+  verified linking target (bypass bullet above, amended by ADR 0025); only the linking flow holds that target. The call-signal path (ADR 0015
   §2.4) accepts a signal only under an existing session, so it never creates a session or carries records; that must
   stay so. Bridges never copy mailboxes (spec §4.7). On the outbound side a sender can attach only records its account
   signed: the receiver checks that the `IdentityDoc` key is the one libsignal authenticated.
@@ -1722,3 +1759,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-25 | PS-542 (rework after technical-director review TD-PS542R: 1 HIGH, 5 MEDIUM, 3 LOW, 1 INFO; producer rulings) | 2.7: clock-free progress rule (R1 one vote per round, R2 versions, R3 moving a vote while nothing at the height is complete, R4 vote record, closing state counts only its own local votes, pending the user's decision on ADR 0023 Q3(c)); spine approvals sign a round after the message; S4 folds seals into open proposals and never spends a vote; O2 counts latest votes from a persisted, relayed height vote record; O4 and O5 stated as no defence against a compromised key; V4 conflict only between complete admissions, re-admission majority of the eligible administrators; bounds for pending spine messages and incomplete admissions; V7 spine part provisional before finality; admission final when a final entry lists it; finality text qualified for versions and moves; answer to ADR 0023 §2.7 F4; requirements on PS-552; tests 1 c and 2 d on a fresh PeerId, tests 14 to 19 and four new mutation controls; ADR 0022 consequences 7 and 10 |
 | 2026-10-25 | PS-542 (fix-before-QA list of the technical director's approval, r2) | 2.7: items waiting on the user marked pending (R4 closing state, ADR 0023 Q3(c); S4 exemption, Q3(b); test 18, Q3(a) and (c)); O2 added to the not-a-defence sentence; an own-key approval in no device record is a key-exposure warning, never an adopted vote (R4); tests 14, 16 and 17 pinned (account ids, the concrete triple and the dropped sibling, equal rounds); a sibling that becomes greater through the vote record is fetched again; the vote record's verification bound in the DoS row and in PS-552 requirement 9; 2.2 governance row points to 2.7; ADR 0023 misalignment on moves recorded for PS-525 |
 | 2026-10-25 | PS-552 (design, security lead SL-PS552; status Proposed) | **Finality witnessed by member nodes: ADR 0024.** 2.7 opening, G1 decision paragraph, requirements on PS-552 and section 5 point to ADR 0024; an "Amended by ADR 0024" block lists what it changes here (provisional head and O1 to O5 only where no witness voted, final under ADR 0024 §2.5, V7 gate and keys, S5 narrowed through the witnesses, kind `0x03`, the grant operation, at least one witness, pruning, tests 1 f, 14, 16, 17). Findings D1 (a quorum of more than half is unsafe against one thief-hosted witness) and D2 (the literal never-two rule freezes finality after a split); the witness quorum, asked as Q-W1, is decided as `floor(2n / 3) + 1` (producer, 2026-10-25) |
+| 2026-10-25 | PS-592 (ADR 0025, crypto-engineer CE-PS592; rework after security-lead review SL-R3) | 2.2: the linking bundle's identity-key domain `pigeon.linking-bundle.v1` recorded as a designed row below the tested table (PS-594 moves it into the table with its line in `IDENTITY_KEY_SIGNING_DOMAINS`); the device-auth domain `pigeon.linking-close.v1` named. **2.6 rule change:** the CB1 bypass bullet no longer exempts the linking provisioning; it is a session-starting message with frame and CB1, sent to a verified linking target built only from a `VerifiedLinkingBundle`, held in memory only on both sides, `0x02` on the existing device (one send, one accepted `SignalMessage` reply), `0x01` then R3 on the new device (one send, the step-3 reply); its padding to exactly 256 KiB is a named exception to the Q2 rule, confirmed by the user on 2026-10-25 (ADR 0025 LV8). The decrypt-then-bind bypass sentence follows |

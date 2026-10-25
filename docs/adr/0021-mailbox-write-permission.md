@@ -148,7 +148,7 @@ tombstone, the held version with other bytes, a signature that does not verify) 
 prober that knows only `mailbox_public_key` cannot learn from the code whether the node holds or held that mailbox;
 the distinct codes `REGISTRATION_CLOSED` and `QUOTA_EXCEEDED` come only after the signature check, so only a holder of a
 validly signed record (the owner, or a node that holds the registration) can observe them (security-lead ruling,
-PS-527).
+PS-527). A refusal also costs what an accepted record costs (the equal-work paragraph of 2.5).
 
 - **The version floor outlives the registration.** If a registration is ever removed (garbage collection, O3), the
   node keeps a tombstone row (mailbox id, highest version), as ADR 0014 §2.6 keeps floor rows after a purge
@@ -291,10 +291,24 @@ verified:
    (timestamp and signature, 72 bytes) is stored with the blob, so a replica can verify it later.
 
 Steps 5 to 7 give the same **answer** to everyone who does not hold the write key, so the answer does not tell a
-prober whether a mailbox exists or where its floor is. The **timing** differs: an unknown id costs a lookup, a known
-one a hash and a signature check, so a prober who measures response times can tell whether an id is registered at
-that node. Learning that a random 256-bit id exists gives nothing unless the prober already knows the id; the
-implementation does not try to equalise the time.
+prober whether a mailbox exists or where its floor is. They also do the same **work**: an unknown id is verified,
+after the digest, against a stand-in write key whose private half was dropped at creation (as the read path does with
+its stand-in mailbox key, 2.4), so it costs the hash and the signature check of a bad proof for a registered mailbox.
+The same holds for `Register` (2.3): a record refused for the version floor, a tombstone or the held version with
+other bytes gets the signature check of an accepted one before it is refused, so the response time does not tell
+whether the node holds or held a mailbox. Tests: `crates/node/tests/constant_work.rs` (median time of each refusal
+against its reference).
+
+Measured (PS-554, real crypto, median of 201 interleaved runs): `Register` takes about 262 to 266 us in every case
+(accepted, floor, tombstone, held version with other bytes). `Put` with a 64 KiB blob takes about 570 to 650 us and with a
+64 byte blob about 205 to 245 us, and an unknown mailbox takes the same as the registered reference in both. The big
+blob proves the hash is done, the tiny blob that the signature check is done. These are timing tests: each asserts a
+lower bound of 50% of the reference median, so they catch skipped work (a skipped step leaves about 1% to 60% of the
+reference) and not small differences; they cannot see a difference of 30% or an extra pass of work. **Residual:** the
+registry lookup and, in the `sqlite` registry, the decode of the stored record are not equalised and not measured; a
+known id may take a little longer than an unknown one there. The lookup is a read by primary key and judged cheap next to
+the signature check, but that is a claim, not a number: measuring it is a criterion of the follow-up PS-559 (if it is
+more than 10% of the signature cost, it is equalised).
 
 **Replica treatment.** A `Put` or a `Register` gets replica treatment (no lower timestamp bound, no confirm floor, no
 admission switch, not forwarded again) only on a connection whose authenticated node `PeerId` is:
@@ -898,4 +912,5 @@ hand-back.
 | 2026-10-24 | PS-486 (rework r5, security-lead r4) | M: the per-source-prefix share is released only on confirm or expiry, never on read, because a read does not delete the blob (spec §4.5); otherwise a prefix could write into its own queue, read it without confirming and refill its share without limit. Aligned in 2.7, 2.11 (new node intro test: after a read without a confirm the share stays held and a write over the share is refused), Q11, the threat model 2.9 and the spec decision row |
 | 2026-10-24 | PS-507 (finding F2 of the independent review PS-490) | 2.5: a grant, a grant-only message included, goes only on a session that is bound and send-ready (provenance `0x02`, ADR 0011 §2.6 R2/R3), not on any bound session: a stale revoked device that a new responder bound from a stale attached list would otherwise get the write key before the `DeviceList` fetch. Test in the sending card (PS-484) |
 | 2026-10-25 | PS-497 | 2.14: the cost of a refused `Put` is measured and recorded with the formula (`t_dec`, `t_sha`, `t_xv`, worst case 1.65 CPU-seconds per second at the default limits). No rule of section 2.5 changes |
+| 2026-10-25 | PS-554 | 2.3, 2.5: the timing residual of 2.5 (unknown id cheaper than a known one) is removed, not accepted: a `Put` of an unknown mailbox is verified against a stand-in write key, and a `Register` refused for the version floor, a tombstone or the held version with other bytes still gets the signature check. Answers do not change (`DENIED`). Test `crates/node/tests/constant_work.rs` |
 | 2026-10-25 | PS-497 (security-lead review) | 2.5: clarified (no rule changes) that replica treatment needs an authenticated `--peer` connection and the `replica` flag, that the confirm floor applies to clients only and the confirmed set to both (2.8). 2.12: schema 2 to 3 drops blobs without a proof and keeps registrations and tombstones. 2.14: the rate check follows the decode (an over-rate request still costs `t_dec`), the 1.65 CPU-seconds figure needs about 10.7 Gbit/s of ingress, the 4 KiB case is about 0.48 CPU-seconds per second, `--peer` peers are exempt from the rate |

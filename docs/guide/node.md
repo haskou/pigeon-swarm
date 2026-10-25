@@ -216,10 +216,12 @@ order, and stores nothing until the signature verified:
    answers `QUOTA_EXCEEDED` only to its writer, and nothing is deleted.
 
 The node keeps the timestamp and the signature (72 bytes) with each blob, so a
-replica can verify the write later. It does not equalise the time of an
-answer: an unknown mailbox costs a lookup, a known one a hash and a signature
-check, so a prober that measures can tell whether it holds a mailbox. Learning
-that a 256-bit id exists is worth nothing unless the prober already knows it.
+replica can verify the write later. A `Put` for an unknown mailbox costs the
+same hash and signature check as a bad proof for a registered one (the node
+verifies against a key nobody holds), so the time of the answer does not tell
+a prober whether the node holds a mailbox. A `Register` refused for the version
+floor, a removed registration or the held version with other bytes gets the same
+signature check as an accepted one.
 
 **Replica treatment.** A write that a node replicates from another node is not
 bound by the lower timestamp limit or the confirm floor, since it may arrive

@@ -122,7 +122,7 @@ pub(crate) fn decide(
     count_registered: impl FnOnce() -> Result<u64, StoreError>,
     admission: AdmissionPolicy,
 ) -> Result<Decision, StoreError> {
-    Ok(match record.verify(&floor.as_floor()) {
+    Ok(match verify_with_constant_work(record, floor) {
         Err(error) => Decision::Refuse(RegisterRefusal::Record(error)),
         Ok(RegistrationOutcome::Repeat) => Decision::Keep,
         Ok(RegistrationOutcome::Newer) => match floor {
@@ -132,6 +132,31 @@ pub(crate) fn decide(
             }
         },
     })
+}
+
+/// [`MailboxRegistration::verify`] with the signature work of an accepted
+/// record in every case.
+///
+/// `pigeon-crypto` checks the version before the signature, so a record
+/// refused for the version floor, for a tombstone or for the held version with
+/// other bytes would return before any signature work, and a prober that knows
+/// only a mailbox public key could tell by the response time that the node
+/// holds or held that mailbox (ADR 0021 section 2.3). After such a refusal the
+/// signature is verified anyway against no floor and the result is dropped, so
+/// every refusal of a record costs one signature check, like an accepted one.
+/// The answer does not change: the refusal stays the version refusal.
+fn verify_with_constant_work(
+    record: &MailboxRegistration,
+    floor: &StoredFloor,
+) -> Result<RegistrationOutcome, MailboxRegistrationError> {
+    let verdict = record.verify(&floor.as_floor());
+    // `InvalidSignature` is left out: `verify` reports it only after the
+    // signature check ran, so that refusal already cost the signature work.
+    if verdict.is_err_and(|error| error != MailboxRegistrationError::InvalidSignature) {
+        // `black_box` keeps the discarded check from being optimised away.
+        std::hint::black_box(record.verify(&VersionFloor::Unset)).ok();
+    }
+    verdict
 }
 
 fn admit_new(

@@ -27,9 +27,10 @@
 //!
 //! The answer is the same for everyone who does not hold the write key
 //! (steps 5 to 7), so it does not tell a prober whether a mailbox exists or
-//! where its floor is. The time differs (a lookup against a hash and a
-//! signature check) and the ADR accepts that (section 2.5, last paragraph of
-//! the check order); no time is equalised here.
+//! where its floor is. The work is the same too: an unknown mailbox is
+//! checked, after the hash, against a stand-in write key whose private half
+//! nobody holds, so it costs what a bad proof for a registered mailbox costs
+//! (PS-554; the read path does the same since PS-527).
 //!
 //! **Nothing here logs a mailbox id, a blob, a proof or a key.** A failing
 //! store or registry is logged with its error text only.
@@ -38,6 +39,8 @@ use std::{sync::Arc, time::UNIX_EPOCH};
 
 use pigeon_crypto::{
     clock::Clock,
+    error::CryptoError,
+    mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
     mailbox_write_proof::{BlobDigest, MailboxWriteProof},
 };
 use pigeon_proto::mailbox_v1::{ErrorCode, Put, Response};
@@ -59,7 +62,16 @@ pub struct WriteService {
     confirms: Arc<dyn ConfirmState>,
     clock: Arc<dyn Clock>,
     window: ReplayWindow,
+    /// Verified against when the mailbox has no registration, so that case
+    /// costs the same as a bad proof. Its private half was dropped at creation,
+    /// so nothing can ever sign for it.
+    stand_in_key: MailboxWritePublicKey,
 }
+
+/// The stand-in write key could not be made.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot generate the stand-in write key: {0}")]
+pub struct WriteSetupError(#[from] CryptoError);
 
 /// What the service is made of.
 pub struct WriteParts {
@@ -76,16 +88,20 @@ pub struct WriteParts {
 }
 
 impl WriteService {
-    /// Builds the service from its parts.
-    #[must_use]
-    pub fn new(parts: WriteParts) -> Self {
-        Self {
+    /// Builds the service from its parts and makes its stand-in write key.
+    ///
+    /// # Errors
+    /// [`WriteSetupError`] when the stand-in key cannot be made.
+    pub fn new(parts: WriteParts) -> Result<Self, WriteSetupError> {
+        let stand_in_key = MailboxWriteKey::generate(None, parts.clock.as_ref())?.public_key()?;
+        Ok(Self {
             registry: parts.registry,
             store: parts.store,
             confirms: parts.confirms,
             clock: parts.clock,
             window: parts.window,
-        }
+            stand_in_key,
+        })
     }
 
     /// Answers one `Put`. `connection_has_replica_treatment` is true only when
@@ -110,9 +126,8 @@ impl WriteService {
                 node_time_ms: now_ms,
             };
         }
-        let registration = match self.registry.registration(&put.mailbox_id) {
-            Ok(Some(registration)) => registration,
-            Ok(None) => return denied(),
+        let registered_key = match self.registry.registration(&put.mailbox_id) {
+            Ok(registration) => registration.map(|held| *held.write_public_key()),
             Err(error) => return internal(&error, "write: registry lookup failed"),
         };
         let digest = BlobDigest::of(&put.blob);
@@ -120,10 +135,19 @@ impl WriteService {
         else {
             return denied();
         };
-        if proof
-            .verify(registration.write_public_key(), &put.mailbox_id, &digest)
-            .is_err()
-        {
+        // An unknown mailbox is verified against the stand-in key, so it costs
+        // the hash and the signature check of a bad proof (ADR 0021 section 2.5).
+        let proof_is_valid = proof
+            .verify(
+                registered_key.as_ref().unwrap_or(&self.stand_in_key),
+                &put.mailbox_id,
+                &digest,
+            )
+            .is_ok();
+        // `black_box` makes the verify result observable on every path, so a
+        // release build cannot sink the stand-in verify when the key is absent.
+        let proof_is_valid = std::hint::black_box(proof_is_valid);
+        if registered_key.is_none() || !proof_is_valid {
             return denied();
         }
         match self.replay_refusal(put, &digest, replica) {

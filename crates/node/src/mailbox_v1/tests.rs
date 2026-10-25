@@ -64,7 +64,8 @@ impl Node {
             confirms: confirms.clone(),
             clock: clock.clone(),
             window: ReplayWindow::default(),
-        });
+        })
+        .unwrap();
         Self {
             service: MailboxV1Service::new(
                 RegistrationService::new(registry.clone(), admission),

@@ -65,7 +65,8 @@ pub async fn serve_v1_with(extra_args: &[&str], confirms: Arc<dyn ConfirmState>)
         confirms,
         clock: clock.clone(),
         window: config.write.replay_window().unwrap(),
-    });
+    })
+    .unwrap();
     let service = MailboxV1Service::new(
         RegistrationService::new(store.clone(), config.admission_policy()),
         Arc::new(reads),

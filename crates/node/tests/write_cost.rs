@@ -97,7 +97,8 @@ fn make_fixture(blob_bytes: usize) -> Fixture {
         confirms: Arc::new(NoConfirms),
         clock: Arc::new(ManualClock::at_unix_secs(NOW_MS / 1000)),
         window: ReplayWindow::default(),
-    });
+    })
+    .unwrap();
     Fixture {
         service,
         registered,

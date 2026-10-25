@@ -62,7 +62,7 @@ pub mod replica;
 pub mod wiring;
 pub mod write;
 
-pub use write::{WriteParts, WriteService};
+pub use write::{WriteParts, WriteService, WriteSetupError};
 
 /// The two ends of one request: this node and the peer the transport
 /// authenticated. Neither comes from the message.

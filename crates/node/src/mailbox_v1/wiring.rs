@@ -9,7 +9,7 @@ use libp2p::PeerId;
 use pigeon_crypto::clock::Clock;
 
 use super::{
-    MailboxV1Service, WriteParts, WriteService,
+    MailboxV1Service, WriteParts, WriteService, WriteSetupError,
     replay::{NoConfirms, ReplayWindowError},
 };
 use crate::{
@@ -44,6 +44,9 @@ pub enum MailboxV1WiringError {
     /// The replay window is refused.
     #[error(transparent)]
     ReplayWindow(#[from] ReplayWindowError),
+    /// The stand-in write key could not be made.
+    #[error(transparent)]
+    WriteSetup(#[from] WriteSetupError),
 }
 
 /// What `/pigeon/mailbox/1` is made of: the service for the node, and the intro
@@ -94,7 +97,7 @@ pub fn build(
         confirms: Arc::new(NoConfirms),
         clock: clock.clone(),
         window: config.write.replay_window()?,
-    });
+    })?;
     let service = MailboxV1Service::new(
         RegistrationService::new(store.clone(), config.admission_policy()),
         Arc::new(reads),

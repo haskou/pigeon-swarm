@@ -255,6 +255,43 @@ fn every_intro_read_proof_vector_has_the_oracle_bytes_and_verifies() {
             Ok(()),
             "{id}"
         );
+        assert_eq!(
+            proof.verify_for_account_bytes(
+                &parts.key,
+                &parts.peer,
+                &bytes(entry, "account_id"),
+                parts.device,
+                &parts.nonce
+            ),
+            Ok(()),
+            "{id}: the oracle account id bytes verify the same proof"
+        );
+    }
+}
+
+#[test]
+fn every_intro_read_vector_is_refused_for_a_non_canonical_raw_account() {
+    let file = vector_file();
+    for entry in entries(&file, "intro_proofs") {
+        let id = text(entry, "id");
+        let parts = intro_parts(entry);
+        let proof = IntroReadProof::from_bytes(&bytes(entry, "signature")).expect("64 bytes");
+        let account = bytes(entry, "account_id");
+        let mut trailing = account.clone();
+        trailing.push(0);
+        let mut leading = vec![0];
+        leading.extend_from_slice(&account);
+        for (name, raw) in [
+            ("empty", Vec::new()),
+            ("31 bytes", account[..31].to_vec()),
+            ("trailing zero", trailing),
+            ("leading zero", leading),
+        ] {
+            let answer = proof
+                .verify_for_account_bytes(&parts.key, &parts.peer, &raw, parts.device, &parts.nonce)
+                .map_or_else(error_name, |()| "accepted".to_owned());
+            assert_eq!(answer, "InvalidSignature", "{id}: {name}");
+        }
     }
 }
 
@@ -282,6 +319,18 @@ fn every_intro_read_negative_vector_is_refused_with_the_oracle_error() {
             })
             .map_or_else(error_name, |()| "accepted".to_owned());
         assert_eq!(answer, text(entry, "expect"), "{id}");
+        let raw_answer = IntroReadProof::from_bytes(&bytes(entry, "signature"))
+            .and_then(|proof| {
+                proof.verify_for_account_bytes(
+                    &parts.key,
+                    &parts.peer,
+                    &bytes(entry, "account_id"),
+                    parts.device,
+                    &parts.nonce,
+                )
+            })
+            .map_or_else(error_name, |()| "accepted".to_owned());
+        assert_eq!(raw_answer, text(entry, "expect"), "{id}: raw account bytes");
     }
 }
 

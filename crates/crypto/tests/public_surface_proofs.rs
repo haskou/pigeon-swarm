@@ -103,6 +103,14 @@ fn the_intro_read_proof_functions_have_the_documented_signatures() {
         DeviceId,
         &ChallengeNonce,
     ) -> Result<(), MailboxProofError> = IntroReadProof::verify;
+    let _: fn(
+        &IntroReadProof,
+        &DeviceAuthPublicKey,
+        &[u8],
+        &[u8],
+        DeviceId,
+        &ChallengeNonce,
+    ) -> Result<(), MailboxProofError> = IntroReadProof::verify_for_account_bytes;
     let _: fn(&[u8], &AccountId, DeviceId, &ChallengeNonce) -> Result<Vec<u8>, MailboxProofError> =
         IntroReadProof::signed_bytes;
     let _: for<'a> fn(&'a IntroReadProof) -> &'a [u8; SIGNATURE_LEN] = IntroReadProof::as_bytes;

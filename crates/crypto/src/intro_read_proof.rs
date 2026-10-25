@@ -101,7 +101,47 @@ impl IntroReadProof {
         device_id: DeviceId,
         nonce: &ChallengeNonce,
     ) -> Result<(), MailboxProofError> {
-        let signed = Self::signed_bytes(node_peer_id, account_id, device_id, nonce)?;
+        self.verify_for_account_bytes(
+            device_public_key,
+            node_peer_id,
+            account_id.as_bytes(),
+            device_id,
+            nonce,
+        )
+    }
+
+    /// The node's check for an account it holds only as the 32 raw bytes that
+    /// came with the request, such as the temporary account of a linking
+    /// queue, which has no stored `IdentityDoc` to rebuild an [`AccountId`]
+    /// from. [`AccountId`] has no constructor from raw bytes on purpose, so
+    /// this takes the bytes and checks their only canonical property here.
+    ///
+    /// An account id is a full SHA-256 output (ADR 0001 section 2.9), so every
+    /// 32-byte string is a possible value and the length is the whole
+    /// canonical form: any other length is refused before a message is built,
+    /// so one account has exactly one encoding in the signed bytes. Whether the
+    /// account exists is the node's check, as for [`Self::verify`].
+    ///
+    /// # Errors
+    ///
+    /// [`MailboxProofError::InvalidSignature`] unless `account_id` is exactly
+    /// 32 bytes, and for any signature that does not verify;
+    /// [`MailboxProofError::NodePeerId`] for an empty or over-long peer id.
+    ///
+    /// The account length check runs before the peer id check, so an account of
+    /// the wrong length together with a bad peer id returns
+    /// [`MailboxProofError::InvalidSignature`], not
+    /// [`MailboxProofError::NodePeerId`].
+    pub fn verify_for_account_bytes(
+        &self,
+        device_public_key: &DeviceAuthPublicKey,
+        node_peer_id: &[u8],
+        account_id: &[u8],
+        device_id: DeviceId,
+        nonce: &ChallengeNonce,
+    ) -> Result<(), MailboxProofError> {
+        let signed =
+            Self::signed_bytes_for_account_bytes(node_peer_id, account_id, device_id, nonce)?;
         device_public_key
             .verify(&signed, &self.0)
             .map_err(|_| MailboxProofError::InvalidSignature)
@@ -119,10 +159,24 @@ impl IntroReadProof {
         device_id: DeviceId,
         nonce: &ChallengeNonce,
     ) -> Result<Vec<u8>, MailboxProofError> {
+        Self::signed_bytes_for_account_bytes(node_peer_id, account_id.as_bytes(), device_id, nonce)
+    }
+
+    /// [`Self::signed_bytes`] over raw account bytes; refuses any length but 32
+    /// so the layout stays fixed.
+    fn signed_bytes_for_account_bytes(
+        node_peer_id: &[u8],
+        account_id: &[u8],
+        device_id: DeviceId,
+        nonce: &ChallengeNonce,
+    ) -> Result<Vec<u8>, MailboxProofError> {
+        if account_id.len() != ACCOUNT_ID_LEN {
+            return Err(MailboxProofError::InvalidSignature);
+        }
         node_bound_message(
             INTRO_READ_DOMAIN,
             node_peer_id,
-            &[account_id.as_bytes(), &[device_id.get()], nonce.as_bytes()],
+            &[account_id, &[device_id.get()], nonce.as_bytes()],
         )
     }
 

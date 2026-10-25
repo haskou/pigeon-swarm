@@ -205,3 +205,148 @@ fn a_proof_reads_back_from_its_bytes() {
         IntroReadProof::sign(&key, PEER, &new_account(), device(1), &nonce(1)).expect("sign");
     assert_eq!(IntroReadProof::from_bytes(proof.as_bytes()), Ok(proof));
 }
+
+#[test]
+fn raw_account_bytes_verify_the_same_proof_as_the_typed_account() {
+    let key = DeviceAuthKey::generate().expect("key");
+    let account = new_account();
+    let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
+    assert_eq!(
+        proof.verify_for_account_bytes(
+            &public(&key),
+            PEER,
+            account.as_bytes(),
+            device(1),
+            &nonce(1)
+        ),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_raw_account_that_is_not_exactly_32_bytes_is_refused_even_with_a_valid_signature() {
+    let key = DeviceAuthKey::generate().expect("key");
+    let account = new_account();
+    let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
+    let mut longer = account.as_bytes().to_vec();
+    longer.push(0);
+    let mut prefixed = vec![0];
+    prefixed.extend_from_slice(account.as_bytes());
+    for (name, raw) in [
+        ("empty", Vec::new()),
+        ("31 bytes", account.as_bytes()[..31].to_vec()),
+        ("33 bytes, trailing zero", longer),
+        ("33 bytes, leading zero", prefixed),
+        ("64 bytes", [account.as_bytes().as_slice(); 2].concat()),
+    ] {
+        assert_eq!(
+            proof.verify_for_account_bytes(&public(&key), PEER, &raw, device(1), &nonce(1)),
+            Err(MailboxProofError::InvalidSignature),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_signature_over_a_non_canonical_account_encoding_is_refused() {
+    let key = DeviceAuthKey::generate().expect("key");
+    let account = new_account();
+    let mut trailing = account.as_bytes().to_vec();
+    trailing.push(0);
+    let mut leading = vec![0];
+    leading.extend_from_slice(account.as_bytes());
+    // The signer builds each message by hand with a differently sized account
+    // field: the forgeries that a missing or one-sided length check lets through.
+    for (name, raw) in [
+        ("empty", Vec::new()),
+        ("31 bytes", account.as_bytes()[..31].to_vec()),
+        ("33 bytes, trailing zero", trailing),
+        ("33 bytes, leading zero", leading),
+    ] {
+        let mut signed = INTRO_READ_DOMAIN.to_vec();
+        signed.push(u8::try_from(PEER.len()).expect("short"));
+        signed.extend_from_slice(PEER);
+        signed.extend_from_slice(&raw);
+        signed.push(1);
+        signed.extend_from_slice(nonce(1).as_bytes());
+        let proof = IntroReadProof::from_bytes(key.sign(&signed).expect("sign").as_bytes())
+            .expect("64 bytes");
+        assert_eq!(
+            proof.verify_for_account_bytes(&public(&key), PEER, &raw, device(1), &nonce(1)),
+            Err(MailboxProofError::InvalidSignature),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn raw_account_bytes_refuse_another_key_node_account_device_or_nonce() {
+    let key = DeviceAuthKey::generate().expect("key");
+    let account = new_account();
+    let other_account = new_account();
+    let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
+    let refused = Err(MailboxProofError::InvalidSignature);
+    let raw = account.as_bytes();
+    let other_key = DeviceAuthKey::generate().expect("key");
+    assert_eq!(
+        proof.verify_for_account_bytes(&public(&other_key), PEER, raw, device(1), &nonce(1)),
+        refused,
+        "another device key"
+    );
+    assert_eq!(
+        proof.verify_for_account_bytes(&public(&key), &PEER[..4], raw, device(1), &nonce(1)),
+        refused,
+        "another node"
+    );
+    assert_eq!(
+        proof.verify_for_account_bytes(
+            &public(&key),
+            PEER,
+            other_account.as_bytes(),
+            device(1),
+            &nonce(1)
+        ),
+        refused,
+        "another account"
+    );
+    assert_eq!(
+        proof.verify_for_account_bytes(&public(&key), PEER, raw, device(2), &nonce(1)),
+        refused,
+        "another device"
+    );
+    assert_eq!(
+        proof.verify_for_account_bytes(&public(&key), PEER, raw, device(1), &nonce(2)),
+        refused,
+        "another nonce"
+    );
+}
+
+#[test]
+fn raw_account_bytes_refuse_an_empty_or_over_long_peer_id() {
+    let key = DeviceAuthKey::generate().expect("key");
+    let account = new_account();
+    let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
+    for peer in [&[][..], &[1_u8; 256][..]] {
+        assert_eq!(
+            proof.verify_for_account_bytes(
+                &public(&key),
+                peer,
+                account.as_bytes(),
+                device(1),
+                &nonce(1)
+            ),
+            Err(MailboxProofError::NodePeerId)
+        );
+    }
+}
+
+#[test]
+fn raw_account_bytes_of_the_wrong_length_win_over_a_bad_peer_id() {
+    let key = DeviceAuthKey::generate().expect("key");
+    let account = new_account();
+    let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
+    assert_eq!(
+        proof.verify_for_account_bytes(&public(&key), &[], &[7_u8; 31], device(1), &nonce(1)),
+        Err(MailboxProofError::InvalidSignature)
+    );
+}

@@ -197,7 +197,7 @@ fn an_accepted_registration_is_recorded_for_that_node_only() {
 }
 
 #[test]
-fn a_rotation_leaves_the_record_of_the_older_version_behind() {
+fn a_rotation_removes_the_record_of_the_older_version_so_the_new_one_is_registered_again() {
     let profile = TestProfile::new();
     let vault = profile.vault();
     let mailbox = vault.create(&network(b"public"), &TestClock).unwrap();
@@ -205,12 +205,13 @@ fn a_rotation_leaves_the_record_of_the_older_version_behind() {
 
     let rotated = vault.rotate(&mailbox, &TestClock).unwrap();
 
-    assert_eq!(vault.registered_version(&rotated, NODE).unwrap(), Some(1));
-    assert_ne!(
+    assert_eq!(
         vault.registered_version(&rotated, NODE).unwrap(),
-        Some(rotated.registration_version()),
+        None,
         "the new version is not recorded until a node accepts it"
     );
+    vault.mark_registered(&rotated, NODE).unwrap();
+    assert_eq!(vault.registered_version(&rotated, NODE).unwrap(), Some(2));
 }
 
 #[test]
@@ -243,22 +244,26 @@ fn registered_record_name(network: &[u8], node_address: &str) -> String {
 }
 
 #[test]
-fn a_record_that_names_another_mailbox_is_not_trusted() {
+fn a_record_that_names_another_mailbox_is_refused() {
     let profile = TestProfile::new();
     let vault = profile.vault();
     let mailbox = vault.create(&network(b"public"), &TestClock).unwrap();
-    let mut planted = vec![0xAA; 32];
+    let mut planted = vec![1, 0xAA];
+    planted.extend_from_slice(&[0xAA; 31]);
     planted.extend_from_slice(&1_u64.to_be_bytes());
     profile
         .open_database()
         .put(&registered_record_name(b"public", NODE), &planted)
         .unwrap();
 
-    assert_eq!(vault.registered_version(&mailbox, NODE).unwrap(), None);
+    assert!(matches!(
+        vault.registered_version(&mailbox, NODE),
+        Err(StoreError::OwnMailboxMalformed)
+    ));
 }
 
 #[test]
-fn a_record_of_the_wrong_length_is_not_trusted() {
+fn a_record_of_the_wrong_length_is_refused() {
     let profile = TestProfile::new();
     let vault = profile.vault();
     let mailbox = vault.create(&network(b"public"), &TestClock).unwrap();
@@ -267,7 +272,10 @@ fn a_record_of_the_wrong_length_is_not_trusted() {
         .put(&registered_record_name(b"public", NODE), &[1, 2, 3])
         .unwrap();
 
-    assert_eq!(vault.registered_version(&mailbox, NODE).unwrap(), None);
+    assert!(matches!(
+        vault.registered_version(&mailbox, NODE),
+        Err(StoreError::OwnMailboxMalformed)
+    ));
 }
 
 #[test]
@@ -283,6 +291,8 @@ fn a_record_written_by_the_vault_has_the_documented_name() {
         .get(&registered_record_name(b"public", NODE))
         .unwrap()
         .expect("the record is under its documented name");
-    assert_eq!(stored.len(), 40);
-    assert_eq!(&stored[..32], mailbox.mailbox_id().as_bytes());
+    assert_eq!(stored.len(), 41);
+    assert_eq!(stored[0], 1, "format byte");
+    assert_eq!(&stored[1..33], mailbox.mailbox_id().as_bytes());
+    assert_eq!(&stored[33..], &1_u64.to_be_bytes());
 }

@@ -39,8 +39,10 @@ pub enum MailboxProofError {
 /// The signed bytes of a node-bound read proof:
 /// `domain || u8 len(node_peer_id) || node_peer_id || tail...`.
 ///
-/// The peer id is the only variable-length field, so it gets the length prefix
-/// of the retired `pigeon.mailbox-get.v1` proof message.
+/// The peer id is the only variable-length field, so it gets a one-byte length
+/// prefix, the one the retired `pigeon.mailbox-get.v1` proof message had (ADR
+/// 0001 [A21]). That message is no longer built or signed anywhere; only its
+/// layout lives on here.
 /// `node_peer_id` must be the peer id that the authenticated connection to the
 /// node proved, never one the node names in a message.
 pub(crate) fn node_bound_message(

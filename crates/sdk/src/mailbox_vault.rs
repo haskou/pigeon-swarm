@@ -14,16 +14,13 @@
 //! implements it over its database and root key, and a test implements it over
 //! a real database with the functions of this module.
 
-use std::{
-    fmt::Write as _,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pigeon_crypto::{
     clock::Clock, local_protection::RootKey, mailbox_key::MailboxKey,
     mailbox_write_key::MailboxWriteKey,
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     database::Database,
     error::StoreError,
@@ -34,17 +31,6 @@ use pigeon_store::{
 /// an id it holds no floor for (ADR 0021 section 2.3), so the first one is the
 /// smallest that is not zero; a rotation adds one.
 pub const FIRST_REGISTRATION_VERSION: u64 = 1;
-
-/// The name of the record that remembers which registration version a node
-/// accepted, followed by the network id and the node address, each in
-/// lower-case hex and separated by a dot. A registration is local to one node
-/// (ADR 0021 section 2.3), so a mailbox read from two nodes has two records. It
-/// holds no secret: the mailbox id and a version, both of which the node knows.
-const REGISTERED_RECORD_PREFIX: &str = "mailbox.registered.v1.";
-
-/// Length of the value of that record: the mailbox id (32) and the version (8,
-/// big endian).
-const REGISTERED_VALUE_LEN: usize = 32 + 8;
 
 /// The mailbox keys of this device, in the sealed store.
 ///
@@ -68,7 +54,8 @@ pub trait MailboxVault {
 
     /// Moves `mailbox` to the next registration version with a new write key,
     /// and drops the key it superseded, in one transaction (ADR 0021 section
-    /// 2.6). Returns the mailbox as stored after the step.
+    /// 2.6), together with the records of the nodes that accepted the version
+    /// it leaves (PS-569). Returns the mailbox as stored after the step.
     ///
     /// # Errors
     /// [`StoreError::OwnMailboxChanged`] when the stored mailbox is no longer
@@ -78,15 +65,15 @@ pub trait MailboxVault {
 
     /// The registration version of `mailbox` that the node at `node_address`
     /// accepted, as far as this device recorded it, or `None` when none was
-    /// (never registered there, a crash before the record was written, or a
-    /// record of another mailbox).
+    /// (never registered there, or a crash before the record was written).
     ///
     /// It decides whether a start registers again: a fresh signature over a
     /// version the node holds is other bytes, which the node refuses, so a
     /// device must not send the same version twice (ADR 0021 section 2.3).
     ///
     /// # Errors
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::OwnMailboxMalformed`] for a record that is not exactly
+    /// what the store writes or names another mailbox, [`StoreError::Sqlite`].
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
@@ -199,37 +186,13 @@ pub fn rotate_mailbox(
     clock: &dyn Clock,
 ) -> Result<OwnMailbox, StoreError> {
     let write_key = MailboxWriteKey::generate(Some(root_key), clock)?;
-    database.transaction(|transaction| {
-        let step = own_mailboxes::advance_in(transaction, root_key, mailbox, &write_key)?;
-        own_mailboxes::discard_superseded_write_key_in(transaction, &step)?;
-        Ok(())
-    })?;
+    own_mailboxes::advance(database, root_key, mailbox, &write_key)?;
     own_mailboxes::load(database, root_key, mailbox.network())?
         .ok_or(StoreError::OwnMailboxMalformed)
 }
 
-/// The record that remembers the version of the mailbox in `network` that the
-/// node at `node_address` accepted.
-fn registered_record_name(network: &NetworkId, node_address: &str) -> String {
-    let mut name = String::from(REGISTERED_RECORD_PREFIX);
-    push_hex(&mut name, network.as_bytes());
-    name.push('.');
-    push_hex(&mut name, node_address.as_bytes());
-    name
-}
-
-fn push_hex(text: &mut String, bytes: &[u8]) {
-    for byte in bytes {
-        // Writing to a `String` cannot fail.
-        let _ = write!(text, "{byte:02x}");
-    }
-}
-
-/// [`MailboxVault::registered_version`] over a database.
-///
-/// A value that is not exactly a mailbox id and a version, or that names
-/// another mailbox than `mailbox`, counts as no record: the only cost of
-/// reading it so is one more registration attempt, which is safe.
+/// [`MailboxVault::registered_version`] over a database. The record lives in
+/// `pigeon-store` ([`own_mailboxes::registered_version`], PS-569).
 ///
 /// # Errors
 /// As [`MailboxVault::registered_version`].
@@ -238,21 +201,11 @@ pub fn registered_version(
     mailbox: &OwnMailbox,
     node_address: &str,
 ) -> Result<Option<u64>, StoreError> {
-    let name = registered_record_name(mailbox.network(), node_address);
-    let Some(value) = database.get(&name)? else {
-        return Ok(None);
-    };
-    let Ok(value) = <[u8; REGISTERED_VALUE_LEN]>::try_from(value.as_slice()) else {
-        return Ok(None);
-    };
-    let (stored_id, version) = value.split_at(32);
-    if stored_id != mailbox.mailbox_id().as_bytes() {
-        return Ok(None);
-    }
-    Ok(<[u8; 8]>::try_from(version).ok().map(u64::from_be_bytes))
+    own_mailboxes::registered_version(database, mailbox, node_address)
 }
 
-/// [`MailboxVault::mark_registered`] over a database.
+/// [`MailboxVault::mark_registered`] over a database. The record lives in
+/// `pigeon-store` ([`own_mailboxes::mark_registered`], PS-569).
 ///
 /// # Errors
 /// As [`MailboxVault::mark_registered`].
@@ -261,12 +214,5 @@ pub fn mark_registered(
     mailbox: &OwnMailbox,
     node_address: &str,
 ) -> Result<(), StoreError> {
-    let id: MailboxId = mailbox.mailbox_id();
-    let mut value = Vec::with_capacity(REGISTERED_VALUE_LEN);
-    value.extend_from_slice(id.as_bytes());
-    value.extend_from_slice(&mailbox.registration_version().to_be_bytes());
-    database.put(
-        &registered_record_name(mailbox.network(), node_address),
-        &value,
-    )
+    own_mailboxes::mark_registered(database, mailbox, node_address)
 }

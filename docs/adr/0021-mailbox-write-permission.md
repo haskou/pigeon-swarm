@@ -162,6 +162,17 @@ PS-527). A refusal also costs what an accepted record costs (the equal-work para
 - The node-bound challenge of today's `Register` is dropped: freshness comes from the version floor, and a replayed
   record only registers the same mailbox again, which replication does anyway. Nothing in the record names a device
   or an account.
+- **The device remembers what each node accepted (PS-501, PS-569).** A registration is local to one node, and a fresh
+  signature over a version the node already holds is other bytes, which the node refuses with `DENIED`; the owner would
+  answer by rotating, which retires the write key and every grant held for it (2.6). A device therefore records, per
+  network and node, the version the node accepted, and a start registers again only when that version is not the
+  mailbox's current one. The record is `mailbox.registered.v1.<network id, hex>.<node address, hex>` in the
+  `pigeon-store` module `own_mailboxes`, with the value `format (1) = 1 | mailbox id (32) | version (8, BE)` (41
+  bytes), no secret and not sealed. It is read strictly: another length, format byte or mailbox id is refused whole
+  (`OwnMailboxMalformed`), never read as "not registered", because that reading would send the same version again and
+  end in a rotation. The record is written after the node accepted the version, and the transaction that moves the
+  mailbox to the next version removes the records of its network, so the move and the removal are stored together or not
+  at all.
 
 ### 2.4 Reading
 

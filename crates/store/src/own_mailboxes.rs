@@ -23,7 +23,20 @@
 //!
 //! mailbox.write-key.v1.<mailbox id, 64 hex>.<version, 16 hex>   one per (mailbox, version)
 //!   format (1) = 1 | WK_public (33) | sealed WK (61)                                  95 bytes
+//!
+//! mailbox.registered.v1.<network id, hex>.<node address, UTF-8 bytes in hex>
+//!   format (1) = 1 | mailbox id (32) | registered_version (8)                         41 bytes
 //! ```
+//!
+//! The third record, written by [`mark_registered`], is the version of the
+//! mailbox that the node at that address accepted (ADR 0021 sections 2.3 and
+//! 2.6, PS-501, PS-569): one per (network, node), because a registration is
+//! local to one node. It holds no secret and is not sealed. It is read by
+//! [`registered_version`], which refuses a record of another length, format or
+//! mailbox. A start registers again only when it differs from the current
+//! version of the mailbox. [`advance`] removes the records of the network in
+//! the transaction that moves the mailbox to its next version, and the new
+//! version is recorded only after a node accepted it.
 //!
 //! - ADR 0021 section 2.1 gives a device one mailbox per network, so the network
 //!   names the mailbox record. The mailbox id is not stored: it is
@@ -72,7 +85,15 @@
 //!   through a [`Transaction`], so the records of one step are stored together
 //!   or not at all.
 
+mod advance;
 mod records;
+mod registered;
+
+pub use self::advance::{Advance, advance, advance_in, discard_superseded_write_key_in};
+pub use self::registered::{
+    StaleRegistrations, discard_stale_registrations_in, mark_registered, registered_version,
+    stale_registrations,
+};
 
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::mailbox_key::{MailboxKey, MailboxPublicKey};
@@ -137,30 +158,6 @@ impl OwnMailbox {
     #[must_use]
     pub const fn write_key(&self) -> &MailboxWriteKey {
         &self.write_key
-    }
-}
-
-/// What [`advance_in`] did: the mailbox moved from `previous_version` to
-/// `version`. Public data. Only [`advance_in`] makes one, and it is the proof
-/// that [`discard_superseded_write_key_in`] asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Advance {
-    mailbox_id: MailboxId,
-    previous_version: u64,
-    version: u64,
-}
-
-impl Advance {
-    /// The version the mailbox is at after the step.
-    #[must_use]
-    pub const fn version(&self) -> u64 {
-        self.version
-    }
-
-    /// The version the step left behind.
-    #[must_use]
-    pub const fn previous_version(&self) -> u64 {
-        self.previous_version
     }
 }
 
@@ -301,107 +298,6 @@ pub fn load_write_key(
     MailboxWriteKey::open(root_key, &record.sealed, mailbox_id, &record.write_public)
         .map(Some)
         .map_err(open_error)
-}
-
-/// Moves `mailbox` to the next registration version with `new_write_key` and
-/// deletes the sealed write key of the version it leaves, all in one
-/// transaction (PS-558): a crash leaves both records or only the new one.
-/// Returns the step.
-///
-/// # Errors
-///
-/// See [`advance_in`].
-pub fn advance(
-    database: &Database,
-    root_key: &RootKey,
-    mailbox: &OwnMailbox,
-    new_write_key: &MailboxWriteKey,
-) -> Result<Advance, StoreError> {
-    database.transaction(|transaction| {
-        let step = advance_in(transaction, root_key, mailbox, new_write_key)?;
-        discard_superseded_write_key_in(transaction, &step)?;
-        Ok(step)
-    })
-}
-
-/// Moves `mailbox` (as the caller read it) to registration version `v + 1`
-/// with `new_write_key`, inside a [`Transaction`]: the version of the mailbox
-/// record is moved, by compare-and-swap on the bytes that were read, and the
-/// sealed key of `v + 1` is written, together with the other writes of the
-/// transaction. The key of version `v` stays until
-/// [`discard_superseded_write_key_in`] is called in the same transaction.
-///
-/// # Errors
-///
-/// - [`StoreError::OwnMailboxWriteKeyNotNew`]: `new_write_key` has the public
-///   half of the current one.
-/// - [`StoreError::OwnMailboxVersionExhausted`]: the version cannot go up.
-/// - [`StoreError::OwnMailboxChanged`]: the stored mailbox is no longer what
-///   `mailbox` was read from (checked first: a lost race is always this signal).
-/// - [`StoreError::OwnMailboxAlreadyExists`]: the mailbox is unchanged but a
-///   stray record of version `v + 1` exists.
-/// - [`StoreError::Protection`], [`StoreError::Crypto`]: sealing failed.
-/// - [`StoreError::Sqlite`]: the database failed.
-///
-/// The caller returns the error from its closure to roll back.
-pub fn advance_in(
-    transaction: &Transaction<'_>,
-    root_key: &RootKey,
-    mailbox: &OwnMailbox,
-    new_write_key: &MailboxWriteKey,
-) -> Result<Advance, StoreError> {
-    let mailbox_id = mailbox.mailbox_id();
-    let previous_version = mailbox.registration_version;
-    let version = previous_version
-        .checked_add(1)
-        .ok_or(StoreError::OwnMailboxVersionExhausted)?;
-    if new_write_key.public_key()? == mailbox.write_key.public_key()? {
-        return Err(StoreError::OwnMailboxWriteKeyNotNew);
-    }
-    let write_record = write_key_record(root_key, &mailbox_id, new_write_key)?;
-    let next_mailbox_record = MailboxRecord::with_version(&mailbox.stored, version)?;
-    // The compare-and-swap comes first: a stale read must be refused as
-    // `OwnMailboxChanged` (the retry signal of PS-558), not as the permanent
-    // `OwnMailboxAlreadyExists` that the winner's record of `v + 1` would give.
-    require_written(
-        transaction.replace_if(
-            &mailbox_name(&mailbox.network),
-            &mailbox.stored,
-            &next_mailbox_record,
-        )?,
-        StoreError::OwnMailboxChanged,
-    )?;
-    require_written(
-        transaction.put_if_absent(
-            &write_key_name(&mailbox_id, version),
-            &write_record.encode(),
-        )?,
-        StoreError::OwnMailboxAlreadyExists,
-    )?;
-    Ok(Advance {
-        mailbox_id,
-        previous_version,
-        version,
-    })
-}
-
-/// Deletes the sealed write key of the version that `advance` left behind,
-/// inside the transaction that wrote its successor (PS-558). The record goes
-/// only while the record of the new version is stored, in one statement, so a
-/// step that did not write the successor discards nothing. Returns `false`
-/// when the old record was not there.
-///
-/// # Errors
-///
-/// [`StoreError::Sqlite`].
-pub fn discard_superseded_write_key_in(
-    transaction: &Transaction<'_>,
-    advance: &Advance,
-) -> Result<bool, StoreError> {
-    transaction.delete_if_present(
-        &write_key_name(&advance.mailbox_id, advance.previous_version),
-        &write_key_name(&advance.mailbox_id, advance.version),
-    )
 }
 
 /// Seals `write_key` for `mailbox_id` and pairs it with its public half.

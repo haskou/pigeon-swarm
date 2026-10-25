@@ -26,7 +26,7 @@ use pigeon_sdk::{
     device::device_account,
     error::{SdkError, TransportError},
 };
-use pigeon_store::own_mailboxes::OwnMailbox;
+use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
 
 mod support;
 use support::{
@@ -465,6 +465,80 @@ async fn a_registration_the_node_accepted_but_the_device_never_recorded_is_rotat
             .version(),
         2
     );
+}
+
+// A damaged record of an accepted registration is an error, never "not
+// registered": reading it as absent would send a fresh signature over a held
+// version, be refused, and rotate the write key for nothing (ADR 0021
+// section 2.6, PS-569).
+
+/// The name the store gives to the record of `network` at `node_address`.
+fn registered_record_name(network: &[u8], node_address: &str) -> String {
+    use std::fmt::Write as _;
+    let hex = |bytes: &[u8]| {
+        bytes.iter().fold(String::new(), |mut text, byte| {
+            write!(text, "{byte:02x}").unwrap();
+            text
+        })
+    };
+    format!(
+        "mailbox.registered.v1.{}.{}",
+        hex(network),
+        hex(node_address.as_bytes())
+    )
+}
+
+/// Plants `value` as the registered record of the stored mailbox, publishes the
+/// inbox and checks the refusal: an error, no `register` request, and the
+/// mailbox at the same version with the same write key.
+async fn assert_a_planted_record_stops_the_registration(value: &[u8]) {
+    let fake = FakeNetwork::default();
+    let alice = Device::new(&fake, ALICE_SEED);
+    let public = network(b"public");
+    let stored = alice.vault.create(&public, &TestClock).unwrap();
+    alice
+        .profile
+        .open_database()
+        .put(&registered_record_name(b"public", NODE_A), value)
+        .unwrap();
+
+    let outcome = alice
+        .messenger
+        .publish_inbox(&public, &roles(&[NODE_A]))
+        .await;
+
+    assert!(matches!(
+        outcome,
+        Err(SdkError::Store(StoreError::OwnMailboxMalformed))
+    ));
+    let registrations = fake
+        .served()
+        .iter()
+        .filter(|served| served.request == "register")
+        .count();
+    assert_eq!(registrations, 0, "nothing is sent on a damaged record");
+    let after = alice.mailbox(&public);
+    assert_eq!(after.registration_version(), stored.registration_version());
+    assert_eq!(
+        after.write_key().public_key().unwrap().serialize(),
+        stored.write_key().public_key().unwrap().serialize(),
+        "no rotation"
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_registered_record_stops_the_registration_without_a_request_or_a_rotation() {
+    assert_a_planted_record_stops_the_registration(&[1, 2, 3]).await;
+}
+
+#[tokio::test]
+async fn a_registered_record_that_names_another_mailbox_stops_the_registration_without_a_request_or_a_rotation()
+ {
+    let mut other_mailbox = vec![1];
+    other_mailbox.extend_from_slice(&[0xAA; 32]);
+    other_mailbox.extend_from_slice(&1_u64.to_be_bytes());
+
+    assert_a_planted_record_stops_the_registration(&other_mailbox).await;
 }
 
 // Rotation after a refusal (ADR 0021 section 2.3, "VersionNotAboveFloor").

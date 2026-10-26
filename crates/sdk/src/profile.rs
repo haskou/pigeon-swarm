@@ -262,6 +262,7 @@ fn unlock(
     database_path: &Path,
     environment: &Environment,
 ) -> Result<(RootKey, Database), ProfileError> {
+    report_widened_modes(files, key_file.factor_kind());
     let password = Password::for_unlock(typed)?;
     let unlocked = environment.with(|unlock_environment| {
         unlock_password_only(
@@ -271,6 +272,12 @@ fn unlock(
             unlock_environment,
         )
     })?;
+    // The password opened the key file: only now is a wider mode found at
+    // read set back to 0600 (ADR 0008 section 2.10). A failure does not fail
+    // the unlock (the file holds no secret) and is retried at the next start.
+    if let Err(error) = files.restrict_to_owner(key_file.factor_kind()) {
+        tracing::warn!(%error, "the key files could not be set back to owner-only");
+    }
     let (root_key, raised) = unlocked.into_parts();
     if let Some(raised) = raised {
         // The old wrap still opens, so a failed write loses nothing (ADR 0002
@@ -282,6 +289,30 @@ fn unlock(
     let database_key: DatabaseKey = open_database_key(&root_key, &key_file.database_key)?;
     let database = Database::open(database_path, &database_key)?;
     Ok((root_key, database))
+}
+
+/// Reports each key file of `kind` whose mode is wider than owner-only, once
+/// per read. The read is not refused: the file holds no secret, and the mode
+/// is set back only after a successful unlock (ADR 0008 section 2.10, PS-248).
+/// A mode that cannot be read is warned about and skipped for the same reason:
+/// it does not refuse the unlock (ADR 0008 section 2.10 "reported, not
+/// refused"; review finding 1), and the next start checks it again. Only the
+/// path and the error are logged, never a password or a key.
+fn report_widened_modes(files: &KeyFiles<'_>, kind: u8) {
+    for (path, owner_only) in files.owner_only_modes(kind) {
+        match owner_only {
+            Ok(true) => {}
+            Ok(false) => tracing::warn!(
+                file = %path.display(),
+                "a key file is readable beyond its owner; it is set back to 0600 after a successful unlock"
+            ),
+            Err(error) => tracing::warn!(
+                file = %path.display(),
+                %error,
+                "the mode of a key file could not be read; the unlock goes on and the next start checks it again"
+            ),
+        }
+    }
 }
 
 /// Creates a new profile: key file first, then the database it opens.

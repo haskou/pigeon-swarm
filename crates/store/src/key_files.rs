@@ -25,6 +25,9 @@
 //!   old kind's locator. A crash at any point leaves a key file whose kind has
 //!   its locator. A locator of another kind left by a crash is removed only
 //!   after a successful unlock ([`KeyFiles::remove_other_locators`]);
+//! - a key file whose mode is wider than owner-only is not refused: it is
+//!   reported once with [`KeyFiles::owner_only_modes`] and set back with
+//!   [`KeyFiles::restrict_to_owner`] only after a successful unlock (PS-248);
 //! - nothing is deleted, truncated or rewritten automatically otherwise.
 
 use std::io;
@@ -38,6 +41,7 @@ use pigeon_platform::key_files::{self as platform_files, ReadError};
 use crate::error::StoreError;
 
 mod locator;
+mod modes;
 
 use locator::KINDS_WITH_A_LOCATOR;
 pub use locator::{LOCATOR_MAX_LEN, Locator};
@@ -152,6 +156,19 @@ pub trait FileSystem {
     ///
     /// Any other I/O failure.
     fn remove(&self, path: &Path) -> io::Result<()>;
+    /// Whether only the owner may read or write the file (always `true`
+    /// where the profile ACL protects it).
+    ///
+    /// # Errors
+    ///
+    /// The file's metadata cannot be read.
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool>;
+    /// Sets the file back to owner-only (0600 on unix; nothing elsewhere).
+    ///
+    /// # Errors
+    ///
+    /// The permissions cannot be changed.
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()>;
 }
 
 /// The real file system, through `pigeon_platform::key_files`.
@@ -173,6 +190,14 @@ impl FileSystem for PlatformFiles {
 
     fn remove(&self, path: &Path) -> io::Result<()> {
         platform_files::remove(path)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        platform_files::is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        platform_files::restrict_to_owner(path)
     }
 }
 

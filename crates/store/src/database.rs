@@ -17,11 +17,11 @@
 //! as set fails the open ([`StoreError::PolicyNotApplied`]), and an empty
 //! `cipher_version` (a plain `SQLite`) fails it before any data is written.
 
-use std::fs::OpenOptions;
 use std::path::Path;
 use std::sync::OnceLock;
 
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
+use pigeon_platform::key_files::create_new_private;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, ffi};
 use zeroize::Zeroizing;
 
@@ -64,14 +64,13 @@ impl Database {
         // Exclusive create (`O_EXCL`), not check-then-act: a second creator
         // fails here instead of keying someone else's file. An empty file is
         // an empty database for SQLite.
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|error| match error.kind() {
-                std::io::ErrorKind::AlreadyExists => StoreError::DatabaseFile,
-                _ => StoreError::from(error),
-            })?;
+        // Owner-only (0600 on unix), like the key files next to it: defence in
+        // depth for a database whose key an attacker cannot get (PS-248,
+        // ADR 0008 section 2.10).
+        create_new_private(path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => StoreError::DatabaseFile,
+            _ => StoreError::from(error),
+        })?;
         Self::connect(path, key, OpenFlags::SQLITE_OPEN_READ_WRITE).inspect_err(|_| {
             // The file is the one created just above and holds no data yet:
             // remove it so that a retry of the creation can work. Its own

@@ -13,12 +13,14 @@
 
 use std::cell::Cell;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
-use pigeon_platform::key_files::{ReadError, is_owner_only};
+use pigeon_platform::key_files::{
+    ReadError, is_owner_only, permission_bits, widen_permission_bits,
+};
 use pigeon_store::error::StoreError;
 use pigeon_store::key_files::{FileSystem, KeyFile, KeyFiles, Locator, PlatformFiles};
 
@@ -329,6 +331,15 @@ impl FileSystem for CrashingFiles {
         self.step()?;
         PlatformFiles.remove(path)
     }
+
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        self.step()?;
+        PlatformFiles.restrict_to_owner(path)
+    }
 }
 
 /// ADR 0008 section 2.10 "Changing the kind": a crash before step 1, between
@@ -507,4 +518,129 @@ fn a_crashed_creation_leaves_a_locator_that_the_next_creation_replaces() {
     std::fs::write(files.locator_path(0x10), [1, 0x10, 1, 2, 3]).unwrap();
     files.create(&key_file(0x10), Some(&locator(0x10))).unwrap();
     assert_eq!(files.read_for_unlock().unwrap().1, Some(locator(0x10)));
+}
+
+/// PS-248 (ADR 0008 section 2.10): a wider mode is not refused at read; the
+/// key file and the locator of its kind are listed once, and only the caller's
+/// explicit [`KeyFiles::restrict_to_owner`] after a successful unlock sets
+/// them back to 0600.
+#[test]
+fn a_wider_mode_is_listed_and_restricted_only_on_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
+    files.create(&key_file(0x10), Some(&locator(0x10))).unwrap();
+    for path in [files.key_file_path(), files.locator_path(0x10)] {
+        if !widen_permission_bits(&path).unwrap() {
+            // No permission bits to widen here: the profile ACL protects them.
+            return;
+        }
+    }
+
+    assert_eq!(files.read_for_unlock().unwrap().0.factor_kind(), 0x10);
+    let reported = files.owner_only_modes(0x10);
+    assert_eq!(reported.len(), 2);
+    assert_eq!(
+        reported.first().map(|(path, _)| path.clone()),
+        Some(files.key_file_path())
+    );
+    assert_eq!(
+        reported.last().map(|(path, _)| path.clone()),
+        Some(files.locator_path(0x10))
+    );
+    assert!(
+        reported
+            .iter()
+            .all(|(_, owner_only)| owner_only == &Ok(false)),
+        "still wide: {reported:?}"
+    );
+    assert!(
+        !is_owner_only(&files.key_file_path()).unwrap(),
+        "still wide"
+    );
+    assert_eq!(permission_bits(&files.key_file_path()).unwrap(), 0o644);
+
+    files.restrict_to_owner(0x10).unwrap();
+
+    assert!(
+        files
+            .owner_only_modes(0x10)
+            .iter()
+            .all(|(_, owner_only)| owner_only == &Ok(true)),
+        "not tightened"
+    );
+    assert!(is_owner_only(&files.key_file_path()).unwrap());
+    assert_eq!(permission_bits(&files.key_file_path()).unwrap(), 0o600);
+    assert!(is_owner_only(&files.locator_path(0x10)).unwrap());
+    assert_eq!(permission_bits(&files.locator_path(0x10)).unwrap(), 0o600);
+}
+
+/// The real file system except that tightening `refused` fails; every other
+/// path is still tightened, which is what the caller must observe.
+struct OnePathUntightenable {
+    refused: PathBuf,
+    tightened: Cell<usize>,
+}
+
+impl FileSystem for OnePathUntightenable {
+    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
+        PlatformFiles.read_bounded(path, max_len)
+    }
+
+    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(path, bytes)
+    }
+
+    fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(path, bytes)
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        PlatformFiles.remove(path)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        if path == self.refused {
+            return Err(io::Error::other("the mode cannot be changed"));
+        }
+        self.tightened.set(self.tightened.get() + 1);
+        PlatformFiles.restrict_to_owner(path)
+    }
+}
+
+/// Review PS-248 finding 2: a key file that cannot be tightened must not skip
+/// the locator of its kind, and the first error still reaches the caller.
+#[test]
+fn a_failed_restrict_of_the_key_file_still_tightens_the_locator() {
+    let directory = tempfile::tempdir().unwrap();
+    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
+    files.create(&key_file(0x10), Some(&locator(0x10))).unwrap();
+    for path in [files.key_file_path(), files.locator_path(0x10)] {
+        if !widen_permission_bits(&path).unwrap() {
+            // No permission bits to widen here: the profile ACL protects them.
+            return;
+        }
+    }
+    let key_file = files.key_file_path();
+    let refusing = OnePathUntightenable {
+        refused: key_file.clone(),
+        tightened: Cell::new(0),
+    };
+    let files = KeyFiles::new(&directory.path().join("profile.db"), &refusing).unwrap();
+
+    assert_eq!(
+        files.restrict_to_owner(0x10),
+        Err(StoreError::Io(io::ErrorKind::Other)),
+        "the first error is returned"
+    );
+    assert_eq!(refusing.tightened.get(), 1, "the locator was skipped");
+    assert_eq!(
+        permission_bits(&key_file).unwrap(),
+        0o644,
+        "the refused path changed"
+    );
+    assert_eq!(permission_bits(&files.locator_path(0x10)).unwrap(), 0o600);
 }

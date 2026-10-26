@@ -114,10 +114,24 @@ fn write_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let mut file = create_private(&temporary)?;
+    let mut file = create_new_private(&temporary)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(temporary)
+}
+
+/// Creates `path` exclusively (`O_CREAT | O_EXCL`) with mode **0600** on unix
+/// and returns the open file (the caller writes and syncs it). Elsewhere the
+/// profile directory's ACL is the protection and the create is the same
+/// without a mode (ADR 0008 section 2.10). Used for the key files and by the
+/// store for the database file next to them (PS-248).
+///
+/// # Errors
+///
+/// [`io::ErrorKind::AlreadyExists`] when `path` exists, or any I/O failure;
+/// `path` is then absent.
+pub fn create_new_private(path: &Path) -> io::Result<File> {
+    create_exclusive(path)
 }
 
 /// Removes `path` and makes the removal durable. A missing file is not an
@@ -167,6 +181,30 @@ pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
     restrict(path)
 }
 
+/// The permission bits of `path` (unix); `0o600` where the platform keeps none,
+/// so a caller reads one answer on every platform. Test support for the mode
+/// tests of `pigeon-store` and `pigeon-sdk` (PS-248), which must not carry
+/// platform cfg themselves (spec section 2.2).
+///
+/// # Errors
+///
+/// The file's metadata cannot be read.
+pub fn permission_bits(path: &Path) -> io::Result<u32> {
+    fs::metadata(path).map(|metadata| permission_bits_of(&metadata))
+}
+
+/// Widens `path` so the group and others may read it, for the tests that check a
+/// wide key file is reported and then tightened (PS-248). Returns `false` where
+/// the platform keeps no permission bits: such a build has nothing to widen, and
+/// the profile ACL already protects the file.
+///
+/// # Errors
+///
+/// The file's permissions cannot be read or changed.
+pub fn widen_permission_bits(path: &Path) -> io::Result<bool> {
+    widen(path)
+}
+
 /// `<file>.tmp` next to `path`; a path without a file name (`..`, `/`) is
 /// refused instead of writing a file called `.tmp` (code review CR-PS021).
 fn temporary_path(path: &Path) -> io::Result<PathBuf> {
@@ -182,17 +220,24 @@ fn temporary_path(path: &Path) -> io::Result<PathBuf> {
 }
 
 /// The mode of every key file (ADR 0008 sections 2.1 and 2.10).
-#[cfg(unix)]
 const OWNER_ONLY_MODE: u32 = 0o600;
+/// The mode the PS-248 tests widen a key file to: readable by the group and by
+/// others.
+#[cfg(unix)]
+const WIDENED_MODE: u32 = 0o644;
 /// The permission bits of the group and of others.
 #[cfg(unix)]
 const GROUP_AND_OTHER_BITS: u32 = 0o077;
 /// No permission bit.
 #[cfg(unix)]
 const NO_BITS: u32 = 0;
+/// Every permission bit of a file (unix), so a reported mode names the bits the
+/// owner, the group and others have.
+#[cfg(unix)]
+const ALL_PERMISSION_BITS: u32 = 0o777;
 
 #[cfg(unix)]
-fn create_private(path: &Path) -> io::Result<File> {
+fn create_exclusive(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
     OpenOptions::new()
         .write(true)
@@ -202,7 +247,7 @@ fn create_private(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(not(unix))]
-fn create_private(path: &Path) -> io::Result<File> {
+fn create_exclusive(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
 }
 
@@ -233,6 +278,33 @@ fn metadata_is_owner_only(metadata: &fs::Metadata) -> bool {
 #[cfg(not(unix))]
 fn metadata_is_owner_only(_metadata: &fs::Metadata) -> bool {
     true
+}
+
+#[cfg(unix)]
+fn permission_bits_of(metadata: &fs::Metadata) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    metadata.permissions().mode() & ALL_PERMISSION_BITS
+}
+
+#[cfg(not(unix))]
+fn permission_bits_of(_metadata: &fs::Metadata) -> u32 {
+    OWNER_ONLY_MODE
+}
+
+#[cfg(unix)]
+fn widen(path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(WIDENED_MODE))?;
+    Ok(true)
+}
+
+#[cfg(not(unix))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "same fallible signature as the unix version, so callers do not branch on the platform"
+)]
+fn widen(_path: &Path) -> io::Result<bool> {
+    Ok(false)
 }
 
 #[cfg(unix)]

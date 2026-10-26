@@ -26,7 +26,7 @@ use crate::config::{Config, IdentityAdmissionError};
 use crate::intro::{CombinedPurge, IntroPurgeAlreadyBound, IntroService};
 use crate::records::RecordStoreError;
 use crate::records::bundle::SqliteBundleStore;
-use crate::records::device_list::{AccountKeyLookup, SqliteDeviceListStore};
+use crate::records::device_list::SqliteDeviceListStore;
 use crate::records::identity_doc::{IdentityAdmission, SqliteIdentityDocStore};
 use crate::records::prekeys::{PrekeyLimits, PrekeyLimitsError};
 use crate::records::profile::SqliteProfileStore;
@@ -117,13 +117,6 @@ impl DirectoryStores {
     #[must_use]
     pub fn bundles(&self) -> Arc<SqliteBundleStore> {
         self.bundles.clone()
-    }
-
-    /// The keys of the stored `IdentityDoc`s: the intro read proof is checked
-    /// against the account id they hold.
-    #[must_use]
-    pub fn account_keys(&self) -> Arc<dyn AccountKeyLookup> {
-        self.identity_docs.clone()
     }
 
     /// Adds the intro queues of `service` to the one purge hook of the

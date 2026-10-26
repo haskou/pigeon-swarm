@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-core"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+pigeon-crypto = { path = "../crypto", features = ["test-support"] }
+
+[features]
+# Forwards the test-only constructors to every user of `fast`.
+fast = ["pigeon-crypto/test-support"]

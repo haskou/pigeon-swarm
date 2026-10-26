@@ -553,6 +553,7 @@ fn identity_records::linking_bundle::fingerprint::LinkingFingerprint::from_bytes
 fn identity_records::linking_bundle::target::VerifiedLinkingTarget::from_verified_bundle(bundle:&VerifiedLinkingBundle)->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::account_id(&self)->AccountId
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate(clock:&dyn Clock)->Result<Self,LinkingBundleError>
+fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate_with_registration_id(clock:&dyn Clock,registration_id:RegistrationId)->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::kyber_prekey_id(&self)->u32
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::nonce_matches(&self,candidate:&[u8])->bool
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_intro_read(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce)->Result<IntroReadProof,MailboxProofError>

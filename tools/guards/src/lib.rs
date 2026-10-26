@@ -32,6 +32,9 @@
 //!   its `test-support` feature (directly, through a platform feature that
 //!   enables it, through `default`, or by a feature forward) in any kind
 //!   but `[dev-dependencies]`, see [`testsupport`];
+//! - [`Rule::CryptoTestSupport`]: a `pigeon-crypto` entry that enables its
+//!   `test-support` feature (the test-only constructors, PS-611) in any kind
+//!   but `[dev-dependencies]`, by the same four ways, see [`testsupport`];
 //! - [`Rule::CryptoRand`]: `pigeon-crypto` names `rand` other than 0.9
 //!   (ADR 0001 rule 9, amendment A3), in any dependency kind;
 //! - [`Rule::CryptoRename`]: `pigeon-crypto` renames a dependency
@@ -218,12 +221,18 @@ fn check_member(
         );
     }
     let is_platform = member.name == rules::PLATFORM_CRATE;
-    let enabling = testsupport::enabling_features(members)?;
-    testsupport::check_forwarding(member, &enabling, report)?;
+    let guarded = testsupport::guarded_crates()
+        .map(|guarded| Ok((guarded, testsupport::enabling_features(members, guarded)?)))
+        .collect::<Result<Vec<_>, Error>>()?;
+    for (guarded, enabling) in &guarded {
+        testsupport::check_forwarding(member, guarded, enabling, report)?;
+    }
     for dependency in array_field(member.package, "dependencies")? {
         report.deps_checked += 1;
         deps::check_dependency(member, dependency, members, report)?;
-        testsupport::check_dependency(member.name, dependency, &enabling, report)?;
+        for (guarded, enabling) in &guarded {
+            testsupport::check_dependency(member.name, dependency, guarded, enabling, report)?;
+        }
         if !is_platform {
             deps::check_target_dependency(member.name, dependency, report)?;
         }

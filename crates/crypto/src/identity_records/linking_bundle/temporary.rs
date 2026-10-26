@@ -84,6 +84,33 @@ impl TemporaryIdentity {
     /// [`LinkingBundleError::Internal`] if libsignal refuses a key or a
     /// signature, which an honest draw never causes.
     pub fn generate(clock: &dyn Clock) -> Result<Self, LinkingBundleError> {
+        Self::generate_with(clock, RegistrationId::generate())
+    }
+
+    /// The same values as [`Self::generate`], with `registration_id` instead of
+    /// a fresh draw (PS-611). Compiled only with the `test-support` feature, so
+    /// a product build cannot choose the registration id of a temporary
+    /// device; it exists so a real signed linking bundle can be tested at both
+    /// ends of the accepted range (`1` and `0x3FFC`).
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::generate`].
+    #[cfg(feature = "test-support")]
+    pub fn generate_with_registration_id(
+        clock: &dyn Clock,
+        registration_id: RegistrationId,
+    ) -> Result<Self, LinkingBundleError> {
+        Self::generate_with(clock, registration_id)
+    }
+
+    /// The body of [`Self::generate`] and of the test-only constructor: every
+    /// value is drawn here, and `registration_id` is the only value a caller
+    /// chooses.
+    fn generate_with(
+        clock: &dyn Clock,
+        registration_id: RegistrationId,
+    ) -> Result<Self, LinkingBundleError> {
         let created = creation_timestamp(clock)?;
         let mut identity_scalar = Secret::<[u8; IDENTITY_SCALAR_LEN]>::zeroed();
         random::fill(identity_scalar.fill_in_place());
@@ -94,7 +121,8 @@ impl TemporaryIdentity {
         let device_key = DeviceAuthKey::generate().map_err(internal)?;
         let device_public_key = device_key.public_key().map_err(internal)?;
         let prekeys = NewPrekeys::sign_with(&signer)?;
-        let template = prekeys.template(&identity_public_key, &device_public_key)?;
+        let template =
+            prekeys.template(&identity_public_key, &device_public_key, registration_id)?;
         let mut nonce = Secret::<[u8; LINKING_NONCE_BYTES]>::zeroed();
         random::fill(nonce.fill_in_place());
         Ok(Self {
@@ -295,16 +323,18 @@ impl NewPrekeys {
     }
 
     /// The public fields of the bundle, without the creation time and the
-    /// bundle signature.
+    /// bundle signature. `registration_id` is the value the caller chose (the
+    /// fresh draw of [`RegistrationId::generate`] in a product build).
     fn template(
         &self,
         identity: &IdentityPublicKey,
         device_key: &DeviceAuthPublicKey,
+        registration_id: RegistrationId,
     ) -> Result<Fields, LinkingBundleError> {
         Ok(Fields {
             identity_public_key: identity.serialize(),
             device_auth_public_key: device_key.serialize(),
-            registration_id: RegistrationId::generate(),
+            registration_id,
             signed_prekey_id: u32::from(self.signed_id),
             signed_prekey: fixed::<CURVE_KEY_LEN>(&self.signed_pair.public_key.serialize())?,
             signed_prekey_signature: self.signed_signature,

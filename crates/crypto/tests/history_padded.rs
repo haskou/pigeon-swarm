@@ -25,9 +25,14 @@ use syn::{ImplItem, Item, ItemFn, ItemImpl, ItemMod, ItemStruct, ReturnType};
 const PADDED_SOURCE: &str = include_str!("../src/history/padded.rs");
 const CARGO_MANIFEST: &str = include_str!("../Cargo.toml");
 
-/// The features the crate may have. The one entry only compiles examples that
-/// must not build clean; none of them touches the history module.
-const ALLOWED_FEATURES: [&str; 1] = ["lint-negative-controls"];
+/// The features the crate may have. None of them may touch the history module,
+/// and none is on in a product build (the crate has no `default` feature):
+///
+/// - `lint-negative-controls` only compiles examples that must not build clean;
+/// - `test-support` only adds the PS-611 identity fixture constructor, and the
+///   `the_source_has_no_cfg_feature_gate` test below keeps `feature =` out of
+///   `src/history/padded.rs`, so no feature can switch a padded constructor on.
+const ALLOWED_FEATURES: [&str; 2] = ["lint-negative-controls", "test-support"];
 
 /// The ungated functions that may build or receive a `PaddedPlaintext`, by name.
 /// Empty until PS-383 decides the padding scheme; it then adds the one padding

@@ -1,11 +1,5 @@
-error[E0599]: no associated function or constant named `default` found for struct `TemporaryIdentity` in the current scope
- --> tests/ui/fail/temporary_identity_default.rs:6:28
+error[E0277]: the trait bound `TemporaryIdentity: Default` is not satisfied
+ --> tests/ui/fail/temporary_identity_default.rs:6:10
   |
-6 |         TemporaryIdentity::default()
-  |                            ^^^^^^^ associated function or constant not found in `TemporaryIdentity`
-  |
-note: if you're trying to build a new `TemporaryIdentity`, consider using `TemporaryIdentity::generate` which returns `Result<TemporaryIdentity, LinkingBundleError>`
- --> src/identity_records/linking_bundle/temporary.rs
-  |
-  |     pub fn generate(clock: &dyn Clock) -> Result<Self, LinkingBundleError> {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+6 |         <TemporaryIdentity as Default>::default()
+  |          ^^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `TemporaryIdentity`

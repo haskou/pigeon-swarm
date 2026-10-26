@@ -23,6 +23,13 @@ workspace = true
 # which is why the lints exist).
 lint-negative-controls = ["argon2/alloc", "argon2/simple"]
 
+# Exposes `TemporaryIdentity::generate_with_registration_id`, which signs a
+# linking bundle at a chosen registration id (PS-611). A product build must
+# never compile it, so enable it from `[dev-dependencies]` or a test command
+# line only; `tools/guards` reports a product edge that enables it
+# (`crypto-test-support`).
+test-support = []
+
 [[example]]
 name = "forbidden_calls"
 required-features = ["lint-negative-controls"]
@@ -38,6 +45,12 @@ required-features = ["lint-negative-controls"]
 [[example]]
 name = "forbidden_ml_dsa_calls"
 required-features = ["lint-negative-controls"]
+
+# PS-611: the test-only constructor of `TemporaryIdentity` at a chosen
+# registration id; absent from a product build.
+[[test]]
+name = "temporary_identity_registration_id"
+required-features = ["test-support"]
 
 [dependencies]
 # Argon2id of the password KDF, `zeroize` only (ADR 0002 section 2.1); only the

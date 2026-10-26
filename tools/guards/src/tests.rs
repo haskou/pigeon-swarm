@@ -874,3 +874,111 @@ fn platform_test_support_is_allowed_inside_the_platform_crate_itself() {
     let found = violations(&metadata);
     assert_eq!(found.len(), 0, "{found:?}");
 }
+
+/// Metadata with `pigeon-crypto` (features `crypto_features`) and
+/// `pigeon-core` holding `dependencies` and `features` (PS-611).
+fn crypto_and_core(
+    scratch: &Scratch,
+    crypto_features: Value,
+    dependencies: Value,
+    core_features: Value,
+) -> Value {
+    let mut crypto = lib_crate(scratch.root(), "pigeon-crypto", "//! ok\n");
+    crypto["features"] = crypto_features;
+    let mut core = lib_crate(scratch.root(), "pigeon-core", "//! ok\n");
+    core["dependencies"] = dependencies;
+    core["features"] = core_features;
+    workspace(scratch.root(), &[crypto, core])
+}
+
+fn crypto_dependency(kind: &Value, features: &[&str], uses_default_features: bool) -> Value {
+    json!({
+        "name": "pigeon-crypto", "req": "*", "kind": kind,
+        "features": features, "uses_default_features": uses_default_features,
+    })
+}
+
+#[test]
+fn crypto_test_support_is_reported_for_normal_and_build_but_not_dev() {
+    let scratch = Scratch::new("cryptoTsKinds");
+    for (kind, reported) in [
+        (Value::Null, true),
+        (json!("build"), true),
+        (json!("dev"), false),
+    ] {
+        let metadata = crypto_and_core(
+            &scratch,
+            json!({"test-support": []}),
+            json!([crypto_dependency(&kind, &["test-support"], false)]),
+            json!({}),
+        );
+        let found = violations(&metadata);
+        assert_eq!(found.len(), usize::from(reported), "{kind}: {found:?}");
+    }
+}
+
+#[test]
+fn crypto_test_support_is_reported_through_a_feature_and_a_forward() {
+    let scratch = Scratch::new("cryptoTsForward");
+    let metadata = crypto_and_core(
+        &scratch,
+        json!({"test-support": [], "sim": ["test-support"]}),
+        json!([crypto_dependency(&Value::Null, &["sim"], false)]),
+        json!({"fast": ["pigeon-crypto/test-support"]}),
+    );
+    let found = violations(&metadata);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(
+        found
+            .iter()
+            .any(|line| line.contains("enables pigeon-crypto feature `sim` (normal)")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|line| line.contains("feature `fast` forwards `pigeon-crypto/test-support`")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn crypto_test_support_is_allowed_inside_the_crypto_crate_itself() {
+    let scratch = Scratch::new("cryptoTsSelf");
+    let mut crypto = lib_crate(scratch.root(), "pigeon-crypto", "//! ok\n");
+    crypto["features"] = json!({"test-support": [], "sim": ["pigeon-crypto/test-support"]});
+    let metadata = workspace(scratch.root(), &[crypto]);
+    let found = violations(&metadata);
+    assert_eq!(found.len(), 0, "{found:?}");
+}
+
+#[test]
+fn both_guarded_crates_are_reported_independently() {
+    let scratch = Scratch::new("bothTs");
+    let mut platform = lib_crate(scratch.root(), "pigeon-platform", "//! ok\n");
+    platform["features"] = json!({"test-support": []});
+    let mut crypto = lib_crate(scratch.root(), "pigeon-crypto", "//! ok\n");
+    crypto["features"] = json!({"test-support": []});
+    // `pigeon-store` may depend on both guarded crates (ADR 0004).
+    let mut store = lib_crate(scratch.root(), "pigeon-store", "//! ok\n");
+    store["dependencies"] = json!([
+        platform_dependency(&Value::Null, &["test-support"], false),
+        crypto_dependency(&Value::Null, &["test-support"], false),
+    ]);
+    store["features"] = json!({});
+    let metadata = workspace(scratch.root(), &[platform, crypto, store]);
+    let found = violations(&metadata);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(
+        found
+            .iter()
+            .any(|line| line.starts_with("[platform-test-support]")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|line| line.starts_with("[crypto-test-support]")),
+        "{found:?}"
+    );
+}

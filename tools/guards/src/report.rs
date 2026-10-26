@@ -48,6 +48,11 @@ pub enum Rule {
     /// enabled through the `test-support` feature outside
     /// `[dev-dependencies]`, so a product build would compile it.
     PlatformTestSupport,
+    /// A `pigeon-crypto` test-only constructor
+    /// (`TemporaryIdentity::generate_with_registration_id`) is compiled through
+    /// the `test-support` feature enabled outside `[dev-dependencies]`, so a
+    /// product build would carry it (PS-611).
+    CryptoTestSupport,
     /// A cryptographic toolkit (`openssl*`, `aws-lc*`, `ring`, …) in the
     /// resolved dependency closure of a crate other than `pigeon-crypto`,
     /// outside the entries of `tools/guards/crypto-exceptions.txt`, or a
@@ -101,6 +106,7 @@ impl fmt::Display for Rule {
             Rule::CryptoRename => "crypto-rename",
             Rule::SecurityRandom => "security-random",
             Rule::PlatformTestSupport => "platform-test-support",
+            Rule::CryptoTestSupport => "crypto-test-support",
             Rule::TransitiveCrypto => "transitive-crypto",
             Rule::DrawSite => "draw-site",
             Rule::RngImpl => "rng-impl",

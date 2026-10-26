@@ -38,6 +38,17 @@ fn is_cfg_test(attribute: &Attribute) -> bool {
     attribute.path().is_ident("cfg") && compact(&attribute.meta) == "cfg(test)"
 }
 
+/// The `cfg` of the one Cargo feature that gates public items for tests:
+/// `test-support` of `pigeon-crypto` (PS-611), normalized by [`compact`].
+const TEST_SUPPORT_CFG: &str = "cfg(feature=\"test-support\")";
+
+/// Whether `attribute` is the `test-support` gate. Its items are public in the
+/// dev-only feature build, so they are listed as surface: a signature added
+/// behind the feature is reviewed like any other.
+fn is_cfg_test_support(attribute: &Attribute) -> bool {
+    attribute.path().is_ident("cfg") && compact(&attribute.meta) == TEST_SUPPORT_CFG
+}
+
 /// Attributes a `cfg_attr` may switch on: lint levels change no surface.
 const LINT_ATTRIBUTES: &[&str] = &["allow", "expect", "warn", "deny"];
 
@@ -70,8 +81,10 @@ fn check_cfg_attr(attribute: &Attribute, what: &str) -> Result<(), String> {
 /// Whether `attributes` mark the item as test-only; errors on any other `cfg`
 /// and on a `cfg_attr` that switches more than lint attributes.
 ///
-/// A test-only item is not compiled into the shipped crate, so it adds no
-/// surface and its callers return `Ok` without a line.
+/// A `#[cfg(test)]` item is not compiled into the shipped crate, so it adds no
+/// surface and its callers return `Ok` without a line. A `test-support` item is
+/// not skipped: it is public in the dev-only feature build, so it is listed
+/// like an unconditional item.
 pub(super) fn test_only(attributes: &[Attribute], what: &str) -> Result<bool, String> {
     let mut skip = false;
     for attribute in attributes {
@@ -79,9 +92,9 @@ pub(super) fn test_only(attributes: &[Attribute], what: &str) -> Result<bool, St
             skip = true;
         } else if attribute.path().is_ident("cfg_attr") {
             check_cfg_attr(attribute, what)?;
-        } else if attribute.path().is_ident("cfg") {
+        } else if attribute.path().is_ident("cfg") && !is_cfg_test_support(attribute) {
             return Err(format!(
-                "unsupported `{}` on {what}: only #[cfg(test)] is understood",
+                "unsupported `{}` on {what}: only #[cfg(test)] and #[cfg(feature = \"test-support\")] are understood",
                 compact(&attribute.meta)
             ));
         }

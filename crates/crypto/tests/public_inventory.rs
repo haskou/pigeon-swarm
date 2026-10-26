@@ -347,6 +347,26 @@ fn a_cfg_other_than_test_on_an_item_fails() {
 }
 
 #[test]
+fn a_test_support_item_is_listed_and_another_feature_is_still_refused() {
+    // PS-611: an item behind `pigeon-crypto`'s `test-support` feature is public
+    // in the dev-only feature build, so the inventory lists it and reviews its
+    // signature like any other; every other feature stays refused.
+    let keys = format!(
+        "{BASE_KEYS}\n#[cfg(feature = \"test-support\")]\nimpl Seed {{ pub fn test_only(&self) {{}} }}\n"
+    );
+    let dir = fixture(BASE_LIB, &keys, BASE_HIDDEN);
+    let lines =
+        build_inventory(&dir.path().join("src")).expect("the test-support gate is understood");
+    assert!(
+        lines.contains(&"fn keys::Seed::test_only(&self)".to_owned()),
+        "the gated method is surface: {lines:#?}"
+    );
+    run(&dir, &format!("{}\n", lines.join("\n"))).expect("the computed list passes");
+    let other = format!("{BASE_KEYS}\n#[cfg(feature = \"other\")]\npub fn gated() {{}}\n");
+    assert_fails(&other, BASE_LIB, "unsupported `cfg(feature=\"other\")`");
+}
+
+#[test]
 fn a_libsignal_type_in_a_public_signature_fails() {
     let keys =
         format!("{BASE_KEYS}\npub fn raw() -> libsignal_protocol::PrivateKey {{ loop {{}} }}\n");

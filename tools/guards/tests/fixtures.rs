@@ -343,6 +343,27 @@ fn platform_test_support_outside_dev_dependencies_fails() {
 }
 
 #[test]
+fn crypto_test_support_outside_dev_dependencies_fails() {
+    let report = run("bad-crypto-test-support", false);
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![(Rule::CryptoTestSupport, "pigeon-core"); 2],
+        "{text}"
+    );
+    for needle in [
+        // `[dependencies]` entry naming the feature.
+        "pigeon-core: Cargo.toml: enables pigeon-crypto feature `test-support` (normal)",
+        // Feature forward of the same feature.
+        "pigeon-core: Cargo.toml: feature `fast` forwards `pigeon-crypto/test-support`",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // The dev-dependency of pigeon-sdk enables the same feature and passes.
+    assert!(!text.contains("pigeon-sdk"), "{text}");
+}
+
+#[test]
 fn rand_0_9_outside_crypto_fails() {
     let report = run("bad-rand09-outside-crypto", false);
     let (pairs, text) = summary(&report);
@@ -751,6 +772,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     passes("pass-generated-code"),
     fails_with("bad-generated-code", "generated-code"),
     fails_with("bad-platform-test-support", "platform-test-support"),
+    fails_with("bad-crypto-test-support", "crypto-test-support"),
     fails_with("bad-lint-suppression", "lint-suppression"),
     passes("pass-store-sqlcipher"),
     passes("pass-codec-lookalikes"),

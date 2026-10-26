@@ -3,7 +3,7 @@ use pigeon_crypto::identity_records::linking_bundle::temporary::TemporaryIdentit
 
 fn main() {
     fn build() -> TemporaryIdentity {
-        TemporaryIdentity::default()
+        <TemporaryIdentity as Default>::default()
     }
     let _ = build;
 }

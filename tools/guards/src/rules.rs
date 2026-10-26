@@ -23,6 +23,12 @@ pub const CODEC_CRATE: &str = "pigeon-image";
 /// (`crates/platform/Cargo.toml`, `[features]`).
 pub const PLATFORM_TEST_SUPPORT_FEATURE: &str = "test-support";
 
+/// The feature of [`CRYPTO_CRATE`] that exposes its test-only constructors
+/// (`TemporaryIdentity::generate_with_registration_id`); only
+/// `[dev-dependencies]` may enable it (`crates/crypto/Cargo.toml`, `[features]`,
+/// PS-611).
+pub const CRYPTO_TEST_SUPPORT_FEATURE: &str = "test-support";
+
 /// Allowed internal edges: `(crate, crates it may depend on)`.
 ///
 /// Every workspace member must appear here; any internal edge not listed

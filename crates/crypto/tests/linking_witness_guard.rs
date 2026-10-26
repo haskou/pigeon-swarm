@@ -62,7 +62,12 @@ const KINDS: [&str; 14] = [
 /// `sign_linking_bundle`, `generate`), the accessors of public data, the two
 /// proofs signed inside `TemporaryIdentity`, the nonce borrow, and the derives
 /// and impls `Clone`, `Debug` and `ZeroizeOnDrop`. None hands out a key.
-const REVIEWED_LINES: [&str; 45] = [
+///
+/// `generate_with_registration_id` (PS-611) is the `test-support` twin of
+/// `generate`: same body, the chosen id instead of a drawn one. It exists only
+/// when the `test-support` feature is on, a product edge that enables that
+/// feature fails `tools/guards` (`crypto-test-support`), and it hands out no key.
+const REVIEWED_LINES: [&str; 46] = [
     "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::account_id(&self)->&AccountId",
     "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_id(&self)->DeviceId",
     "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_key(&self)->&DeviceAuthPublicKey",
@@ -86,6 +91,7 @@ const REVIEWED_LINES: [&str; 45] = [
     "fn identity_records::linking_bundle::target::VerifiedLinkingTarget::from_verified_bundle(bundle:&VerifiedLinkingBundle)->Result<Self,LinkingBundleError>",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::account_id(&self)->AccountId",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate(clock:&dyn Clock)->Result<Self,LinkingBundleError>",
+    "fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate_with_registration_id(clock:&dyn Clock,registration_id:RegistrationId)->Result<Self,LinkingBundleError>",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::kyber_prekey_id(&self)->u32",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::nonce_matches(&self,candidate:&[u8])->bool",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_intro_read(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce)->Result<IntroReadProof,MailboxProofError>",

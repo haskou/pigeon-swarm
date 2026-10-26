@@ -175,7 +175,7 @@ cryptographic. The code review of PS-021 found the gap: `crates/store` enables t
 wrapper crate could add the same kind of dependency below any other crate and no rule would notice.
 The same walk shows that the `libp2p` facade (spec §2.2, `CRYPTO_PATTERNS`) brings `ring` (through
 `libp2p-noise` -> `snow`, and `libp2p-quic`) and `aws-lc-rs` / `aws-lc-sys` (through `libp2p-quic` ->
-`quinn-proto`) below `pigeon-node` and `pigeon-sdk`.
+`quinn-proto`) below `pigeon-node`, `pigeon-sdk` and `pigeon-net`.
 
 **Decision.**
 
@@ -187,9 +187,9 @@ The same walk shows that the `libp2p` facade (spec §2.2, `CRYPTO_PATTERNS`) bri
      needs a crypto provider; the vendored build keeps it reproducible and independent of a system
      OpenSSL. It is the encryption of pages at rest, not a protocol primitive of Pigeon Swarm.
    - **The `libp2p` transport toolkits, `ring` and `aws-lc-rs` / `aws-lc-sys`, below the `libp2p` facade of
-     `pigeon-node` and `pigeon-sdk`.** This records, under the existing facade rule, what `libp2p` pulls
+     `pigeon-node`, `pigeon-sdk` and `pigeon-net`.** This records, under the existing facade rule, what `libp2p` pulls
      in for Noise and QUIC/TLS. `ring` is not pure Rust (it has a C and assembly core) and `aws-lc` is a
-     native C library; both are listed, not waved through. They reach `node` and `sdk` only: `cli` gets
+     native C library; both are listed, not waved through. They reach `node`, `sdk` and `net` only: `cli` gets
      them through `sdk`, and the walk does not enter another member. Removing `aws-lc` from the tree is
      the follow-up PS-281.
 2. **Store code never calls OpenSSL directly.** No crate named `openssl*` (or any other entry of
@@ -208,7 +208,7 @@ The same walk shows that the `libp2p` facade (spec §2.2, `CRYPTO_PATTERNS`) bri
    the list: the facade rule accepts them and they are not a second native implementation.
 4. **The allow-list is explicit**, `tools/guards/crypto-exceptions.txt`, one line per member, gateway
    and feature: `pigeon-store` / `rusqlite` / `bundled-sqlcipher-vendored-openssl` (`openssl-src`,
-   `openssl-sys`), and `pigeon-node` and `pigeon-sdk` / `libp2p` / `noise` (`ring`) and `quic`
+   `openssl-sys`), and `pigeon-node`, `pigeon-sdk` and `pigeon-net` / `libp2p` / `noise` (`ring`) and `quic`
    (`aws-lc-rs`, `aws-lc-sys`). An entry excuses its packages only below its **gateway**, the crates.io
    package that the member's own lock entry names (a git or path package with the same name is not the
    gateway); the same packages reached any other way are reported. Several entries may share a gateway

@@ -33,9 +33,9 @@
 //! - `transport`: one authenticated `libp2p` connection, shared by the adapters;
 //! - [`libp2p_node`]: the adapter that speaks `/pigeon/mailbox/1` over libp2p,
 //!   and only that version;
-//! - [`mailbox_codec`]: the request-response framing used by that adapter;
-//! - [`directory_node`] and [`directory_codec`]: the same for
-//!   `/pigeon/directory/0` (ADR 0014), on the wire types of `pigeon-net`;
+//! - `pigeon_net::mailbox_v1`: the request-response framing used by that adapter;
+//! - [`directory_node`]: the same for
+//!   `/pigeon/directory/0` (ADR 0014), on the wire layer of `pigeon-net`;
 //! - [`directory`]: typed calls of that protocol;
 //! - [`identity`]: create an identity, show its seed once, publish its records
 //!   and prekeys (flow F01);
@@ -44,8 +44,8 @@
 //!
 //! Module graph, without cycles: [`error`] ← [`port`] ← `registration` ←
 //! [`messenger`] (which also uses [`mailbox_vault`] and [`node_roles`]);
-//! [`mailbox_codec`] ← [`libp2p_node`] and [`directory_codec`] ←
-//! [`directory_node`] (which implement [`port`]) ← `transport`;
+//! `pigeon_net` codecs ← {[`libp2p_node`], [`directory_node`]} (which
+//! implement [`port`]) ← `transport`;
 //! [`port`] ← [`directory`] ← {[`identity`], [`peer`]}.
 
 #![deny(missing_docs)]
@@ -53,12 +53,10 @@
 pub mod contacts;
 pub mod device;
 pub mod directory;
-pub mod directory_codec;
 pub mod directory_node;
 pub mod error;
 pub mod identity;
 pub mod libp2p_node;
-pub mod mailbox_codec;
 pub mod mailbox_vault;
 pub mod messenger;
 pub mod node_roles;

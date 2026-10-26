@@ -19,8 +19,9 @@
 #    0004 section 6; the same facade rule that lets node and sdk use
 #    libp2p's Noise and TLS without naming them): `ring` (libp2p-noise via
 #    snow, libp2p-quic) and `aws-lc-rs` / `aws-lc-sys` (libp2p-quic through
-#    quinn-proto and rustls). They reach pigeon-node and pigeon-sdk only;
-#    pigeon-cli gets them through pigeon-sdk, which the walk does not enter.
+#    quinn-proto and rustls). They reach pigeon-node, pigeon-sdk and
+#    pigeon-net only; pigeon-cli gets them through pigeon-sdk, which the walk
+#    does not enter.
 #    ring is not pure Rust (it has a C and assembly core), and aws-lc is a
 #    native C library: both are listed, not waved through. Removing aws-lc is
 #    the follow-up PS-281.
@@ -29,3 +30,5 @@ allow member=pigeon-node dependency=libp2p feature=noise packages=ring
 allow member=pigeon-node dependency=libp2p feature=quic packages=aws-lc-rs,aws-lc-sys
 allow member=pigeon-sdk dependency=libp2p feature=noise packages=ring
 allow member=pigeon-sdk dependency=libp2p feature=quic packages=aws-lc-rs,aws-lc-sys
+allow member=pigeon-net dependency=libp2p feature=noise packages=ring
+allow member=pigeon-net dependency=libp2p feature=quic packages=aws-lc-rs,aws-lc-sys

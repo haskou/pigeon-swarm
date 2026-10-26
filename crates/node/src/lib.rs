@@ -11,7 +11,8 @@
 //! section 2.3 with its version floor and tombstone, and [`registration`] is the
 //! `Register` rule of `/pigeon/mailbox/1` under the owner's admission policy.
 //! The one-time [`challenge`] book stays. PS-527 serves `Register` and `Get` on
-//! `/pigeon/mailbox/1` ([`codec_v1`], [`mailbox_v1`], and [`read_auth`] for the
+//! `/pigeon/mailbox/1` ([`mailbox_v1`], the `libp2p` codec in
+//! `pigeon_net::mailbox_v1`, and [`read_auth`] for the
 //! read proof under the mailbox key).
 //! PS-515 serves the intro requests (`ReserveIntro`, `PutIntro`, `ReadIntro`) on
 //! the same protocol over the [`intro`] queues, with the production adapters of
@@ -19,7 +20,7 @@
 //! PS-497 serves `Put` on `/pigeon/mailbox/1` with the write-proof check of ADR
 //! 0021 section 2.5 ([`mailbox_v1::write`], [`mailbox_v1::replay`],
 //! [`mailbox_v1::replica`]); every stored blob keeps its proof ([`store`]); a
-//! request the codec refuses is answered `INVALID` ([`codec_v1`]); the forwarding
+//! request the codec refuses is answered `INVALID` (`pigeon_net::mailbox_v1`); the forwarding
 //! to peers and `--replicate` are gone.
 //! PS-143 adds [`logging`]: the node's log filter, with the audited dependency
 //! caps that `RUST_LOG` cannot raise.
@@ -30,7 +31,6 @@
 
 pub mod auth;
 pub mod challenge;
-pub mod codec_v1;
 pub mod config;
 pub mod connection_gate;
 pub mod directory;

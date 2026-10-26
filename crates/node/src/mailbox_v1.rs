@@ -24,7 +24,7 @@
 //!
 //! **A request that does not decode** (too large, malformed, not canonical, a
 //! challenge for the intro ticket purpose) never reaches this service: the codec
-//! hands the node a [`WireRequest::Refused`](crate::codec_v1::WireRequest) and
+//! hands the node a [`WireRequest::Refused`](pigeon_net::mailbox_v1::WireRequest) and
 //! the node answers `INVALID` for every such failure (`crate::node`).
 //!
 //! The intro confirm (PS-162, which adds it to the wire) is the one request that

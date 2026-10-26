@@ -176,17 +176,18 @@ fn build_swarm<C: ClientCodec>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mailbox_codec::{MailboxCodec, protocol};
+    use pigeon_net::mailbox_v1::{MailboxV1ClientCodec, protocol};
 
     #[tokio::test]
     async fn an_address_without_a_peer_id_is_refused() {
-        let result = Connection::<MailboxCodec>::open("/ip4/127.0.0.1/tcp/4001", protocol()).await;
+        let result =
+            Connection::<MailboxV1ClientCodec>::open("/ip4/127.0.0.1/tcp/4001", protocol()).await;
         assert_eq!(result.err(), Some(TransportError::InvalidAddress));
     }
 
     #[tokio::test]
     async fn a_text_that_is_not_a_multiaddr_is_refused() {
-        let result = Connection::<MailboxCodec>::open("node1:4001", protocol()).await;
+        let result = Connection::<MailboxV1ClientCodec>::open("node1:4001", protocol()).await;
         assert_eq!(result.err(), Some(TransportError::InvalidAddress));
     }
 

@@ -8,15 +8,21 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# `/pigeon/directory/0` (PS-353) is written here without `libp2p`: the
-# crypto-toolkit exceptions of ADR 0004 section 6 name `pigeon-node` and
-# `pigeon-sdk` as the only members below the `libp2p` facade, so the
-# `libp2p` codec that carries these messages stays in `pigeon-node` until
-# `tools/guards/crypto-exceptions.txt` gets an entry for this crate.
+# `/pigeon/directory/0` (PS-353) and the `libp2p` request-response codecs of
+# `/pigeon/directory/0` and `/pigeon/mailbox/1` (PS-161) live here, so that
+# `pigeon-node` and `pigeon-sdk` both use one copy. `libp2p` is the same
+# workspace dependency the other two use; ADR 0004 section 6 and
+# `tools/guards/crypto-exceptions.txt` place this crate below the `libp2p`
+# facade as well.
 [dependencies]
+libp2p = { workspace = true }
 pigeon-proto = { workspace = true }
 prost = { workspace = true }
 thiserror = { workspace = true }
+
+# The codec tests drive the async codec over an in-memory cursor.
+[dev-dependencies]
+tokio = { workspace = true }
 
 [lints]
 workspace = true

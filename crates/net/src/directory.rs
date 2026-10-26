@@ -14,6 +14,11 @@
 //! - **No policy.** Which request is served, how fast, and what a store
 //!   answers belongs to the node (`pigeon-node`); no key is checked for form
 //!   and no signature is verified here (ADR 0004).
+//!
+//! [`codec`] carries these messages over `libp2p`: one codec for the node
+//! side and one for the client side, both on this wire layer (PS-161).
+
+pub mod codec;
 
 mod caps;
 mod error;

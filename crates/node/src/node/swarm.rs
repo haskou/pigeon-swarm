@@ -11,12 +11,12 @@ use libp2p::{
     request_response::{self, ProtocolSupport},
     tcp, yamux,
 };
-
-use crate::{
-    codec_v1::{MailboxV1Codec, protocol as mailbox_v1_protocol},
-    connection_gate::{ConnectionGate, GateLimits},
-    directory::{DirectoryCodec, protocol as directory_protocol},
+use pigeon_net::{
+    directory::codec::{DirectoryCodec, protocol as directory_protocol},
+    mailbox_v1::{MailboxV1Codec, protocol as mailbox_v1_protocol},
 };
+
+use crate::connection_gate::{ConnectionGate, GateLimits};
 
 /// Protocol version announced by `identify`.
 const IDENTIFY_PROTOCOL_VERSION: &str = "/pigeon/0";

@@ -3142,9 +3142,11 @@ dependencies = [
 name = "pigeon-net"
 version = "0.0.0"
 dependencies = [
+ "libp2p",
  "pigeon-proto",
  "prost",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

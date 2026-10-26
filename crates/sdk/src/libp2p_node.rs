@@ -13,7 +13,7 @@
 //! section 2.13): `Libp2pNode<ClassU>` can register and read the device's own
 //! mailboxes and nothing else, `Libp2pNode<ClassN>` can write into another
 //! mailbox and nothing else, so one connection never carries both. Everything
-//! that comes back is already validated by [`crate::mailbox_codec`] (size cap,
+//! that comes back is already validated by `pigeon_net::mailbox_v1` (size cap,
 //! exact field lengths, one canonical encoding) before it reaches this code.
 
 use std::marker::PhantomData;
@@ -23,6 +23,7 @@ use pigeon_crypto::{
     mailbox_read_proof::MailboxReadProof, mailbox_registration::MailboxRegistration,
     mailbox_write_key::MailboxWriteKey, mailbox_write_proof::MailboxWriteProof,
 };
+use pigeon_net::mailbox_v1::{MailboxV1ClientCodec, protocol};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox::MailboxId,
@@ -31,7 +32,6 @@ use pigeon_proto::{
 
 use crate::{
     error::TransportError,
-    mailbox_codec::{MailboxCodec, protocol},
     port::{NodeConnector, OutboundNode, OwnMailboxNode},
     transport::Connection,
 };
@@ -66,7 +66,7 @@ impl NodeConnector for Libp2pConnector {
 /// One authenticated connection to a node, speaking `/pigeon/mailbox/1`, of
 /// the connection class `Class`.
 pub struct Libp2pNode<Class> {
-    connection: Connection<MailboxCodec>,
+    connection: Connection<MailboxV1ClientCodec>,
     class: PhantomData<fn() -> Class>,
 }
 
@@ -117,7 +117,7 @@ impl Libp2pNode<ClassU> {
     /// read", ADR 0021 section 2.4).
     async fn challenge(&mut self, mailbox: &MailboxId) -> Result<ChallengeNonce, TransportError> {
         let request = Request::Challenge(ChallengeRequest::MailboxRead(*mailbox));
-        match self.connection.request(request).await? {
+        match self.connection.request(request.into()).await? {
             Response::Challenge { nonce } => Ok(nonce),
             other => Err(unexpected(&other)),
         }
@@ -132,7 +132,7 @@ impl OwnMailboxNode for Libp2pNode<ClassU> {
             write_public_key: record.write_public_key().serialize(),
             signature: *record.signature().as_bytes(),
         });
-        match self.connection.request(request).await? {
+        match self.connection.request(request.into()).await? {
             Response::Register => Ok(()),
             other => Err(unexpected(&other)),
         }
@@ -152,7 +152,7 @@ impl OwnMailboxNode for Libp2pNode<ClassU> {
             auth_proof: *proof.as_bytes(),
             challenge_nonce: nonce,
         });
-        match self.connection.request(request).await? {
+        match self.connection.request(request.into()).await? {
             Response::Get { blobs } => Ok(blobs),
             other => Err(unexpected(&other)),
         }
@@ -178,7 +178,7 @@ impl OutboundNode for Libp2pNode<ClassN> {
                 signature: *proof.signature().as_bytes(),
             },
         });
-        match self.connection.request(request).await? {
+        match self.connection.request(request.into()).await? {
             Response::Put => Ok(()),
             other => Err(unexpected(&other)),
         }

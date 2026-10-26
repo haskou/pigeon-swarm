@@ -1,19 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `libp2p` request-response codec for `/pigeon/mailbox/1` (ADR 0021 section
-//! 2.12).
+//! `libp2p` request-response codecs for `/pigeon/mailbox/1` (ADR 0021 section
+//! 2.12, card PS-161), in the node and the client role.
 //!
 //! One request and one response per stream. Reads are capped at the protocol
 //! limit plus one byte *before* anything is buffered or parsed, so a peer can
-//! never make the node allocate more than the limit. `pigeon-proto` then
+//! never make the reader allocate more than the limit. `pigeon-proto` then
 //! applies the size cap of the request kind, the field checks and the canonical
 //! re-encode check, so a message that reaches the service has one encoding.
 //!
-//! **A request that fails any of those checks is not a stream error.** The codec
-//! hands the node a [`WireRequest::Refused`] with the reason, and the node
-//! answers the single `INVALID` code for every [`MailboxV1Error`] (ADR 0021
-//! section 2.5: the `ErrorCode` comment of `mailbox_v1.proto`), so a client with a
-//! bug is told, and a request cannot look like a dropped connection. The reason
-//! is logged by kind only: a [`MailboxV1Error`] never carries message content.
+//! Two roles share that framing, so it exists once:
+//!
+//! - [`MailboxV1Codec`] is the node side (`pigeon-node`). **A request that
+//!   fails any of those checks is not a stream error.** The codec hands the
+//!   node a [`WireRequest::Refused`] with the reason, and the node answers the
+//!   single `INVALID` code for every [`MailboxV1Error`] (ADR 0021 section 2.5:
+//!   the `ErrorCode` comment of `mailbox_v1.proto`), so a client with a bug is
+//!   told, and a request cannot look like a dropped connection.
+//! - [`MailboxV1ClientCodec`] is the client side (`pigeon-sdk`): it writes
+//!   requests as a node reads them and reads the responses. A request stream
+//!   it cannot decode stays an error of that stream, as it always was on the
+//!   client, which never serves the protocol and so never answers one.
+//!
+//! The reason a request is refused is logged by kind only: a
+//! [`MailboxV1Error`] never carries message content.
 
 use std::io;
 
@@ -33,9 +42,13 @@ pub const fn protocol() -> StreamProtocol {
     StreamProtocol::new(PROTOCOL_NAME)
 }
 
-/// Codec for the [`Request`] and [`Response`] of `/pigeon/mailbox/1`.
+/// The node side: codec for [`WireRequest`] and [`Response`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MailboxV1Codec;
+
+/// The client side: codec for [`WireRequest`] and [`Response`], outbound only.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MailboxV1ClientCodec;
 
 /// What a request stream held: a request, or the reason it is not one. A client
 /// sends the first form only ([`From<Request>`]); the second is what the node
@@ -81,6 +94,30 @@ fn invalid(err: MailboxV1Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, err)
 }
 
+/// Writes one request; a refused form is never sent, it is what a peer sent.
+async fn write_request<T>(io: &mut T, request: WireRequest) -> io::Result<()>
+where
+    T: AsyncWrite + Unpin + Send,
+{
+    let request = request.into_result().map_err(invalid)?;
+    io.write_all(&request.encode().map_err(invalid)?).await
+}
+
+async fn read_response<T>(io: &mut T) -> io::Result<Response>
+where
+    T: AsyncRead + Unpin + Send,
+{
+    let bytes = read_limited(io, MAX_RESPONSE_BYTES).await?;
+    Response::decode(&bytes).map_err(invalid)
+}
+
+async fn write_response<T>(io: &mut T, response: Response) -> io::Result<()>
+where
+    T: AsyncWrite + Unpin + Send,
+{
+    io.write_all(&response.encode().map_err(invalid)?).await
+}
+
 impl request_response::Codec for MailboxV1Codec {
     type Protocol = StreamProtocol;
     type Request = WireRequest;
@@ -101,8 +138,7 @@ impl request_response::Codec for MailboxV1Codec {
     where
         T: AsyncRead + Unpin + Send,
     {
-        let bytes = read_limited(io, MAX_RESPONSE_BYTES).await?;
-        Response::decode(&bytes).map_err(invalid)
+        read_response(io).await
     }
 
     async fn write_request<T>(
@@ -114,9 +150,7 @@ impl request_response::Codec for MailboxV1Codec {
     where
         T: AsyncWrite + Unpin + Send,
     {
-        // A refused request is what a peer sent; this side never sends one.
-        let request = request.into_result().map_err(invalid)?;
-        io.write_all(&request.encode().map_err(invalid)?).await
+        write_request(io, request).await
     }
 
     async fn write_response<T>(
@@ -128,7 +162,54 @@ impl request_response::Codec for MailboxV1Codec {
     where
         T: AsyncWrite + Unpin + Send,
     {
-        io.write_all(&response.encode().map_err(invalid)?).await
+        write_response(io, response).await
+    }
+}
+
+impl request_response::Codec for MailboxV1ClientCodec {
+    type Protocol = StreamProtocol;
+    type Request = WireRequest;
+    type Response = Response;
+
+    async fn read_request<T>(&mut self, _: &StreamProtocol, io: &mut T) -> io::Result<WireRequest>
+    where
+        T: AsyncRead + Unpin + Send,
+    {
+        let bytes = read_limited(io, MAX_REQUEST_BYTES).await?;
+        Request::decode(&bytes)
+            .map(WireRequest::Request)
+            .map_err(invalid)
+    }
+
+    async fn read_response<T>(&mut self, _: &StreamProtocol, io: &mut T) -> io::Result<Response>
+    where
+        T: AsyncRead + Unpin + Send,
+    {
+        read_response(io).await
+    }
+
+    async fn write_request<T>(
+        &mut self,
+        _: &StreamProtocol,
+        io: &mut T,
+        request: WireRequest,
+    ) -> io::Result<()>
+    where
+        T: AsyncWrite + Unpin + Send,
+    {
+        write_request(io, request).await
+    }
+
+    async fn write_response<T>(
+        &mut self,
+        _: &StreamProtocol,
+        io: &mut T,
+        response: Response,
+    ) -> io::Result<()>
+    where
+        T: AsyncWrite + Unpin + Send,
+    {
+        write_response(io, response).await
     }
 }
 
@@ -139,8 +220,8 @@ mod tests {
         challenge::ChallengeNonce,
         mailbox::MailboxId,
         mailbox_v1::{
-            ChallengeRequest, Get, IntroTicket, PutIntro, ReadIntro, RegistrationRecord,
-            ReserveIntro,
+            ChallengeRequest, Get, IntroTicket, Put, PutIntro, ReadIntro, RegistrationRecord,
+            ReserveIntro, WriteProof,
         },
     };
     use request_response::Codec as _;
@@ -375,5 +456,77 @@ mod tests {
                 "{request:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_request_survives_the_client_codec() {
+        let request = Request::Put(Put {
+            mailbox_id: MailboxId::new([3; 32]),
+            blob: vec![1, 2, 3],
+            replica: false,
+            proof: WriteProof {
+                timestamp_ms: 1_700_000_000_000,
+                signature: [9; 64],
+            },
+        });
+        let mut wire = Cursor::new(Vec::new());
+        MailboxV1ClientCodec
+            .write_request(&protocol(), &mut wire, request.clone().into())
+            .await
+            .unwrap();
+        let mut wire = Cursor::new(wire.into_inner());
+        let read = MailboxV1ClientCodec
+            .read_request(&protocol(), &mut wire)
+            .await
+            .unwrap();
+        assert_eq!(read, WireRequest::Request(request));
+    }
+
+    #[tokio::test]
+    async fn a_get_request_survives_the_client_codec() {
+        let request = Request::Get(Get {
+            mailbox_id: MailboxId::new([4; 32]),
+            auth_proof: [7; 64],
+            challenge_nonce: ChallengeNonce::new([5; 32]),
+        });
+        let mut wire = Cursor::new(Vec::new());
+        MailboxV1ClientCodec
+            .write_request(&protocol(), &mut wire, request.clone().into())
+            .await
+            .unwrap();
+        let mut wire = Cursor::new(wire.into_inner());
+        let read = MailboxV1ClientCodec
+            .read_request(&protocol(), &mut wire)
+            .await
+            .unwrap();
+        assert_eq!(read, WireRequest::Request(request));
+    }
+
+    #[test]
+    fn the_protocol_is_the_v1_name_and_never_the_v0_one() {
+        assert_eq!(protocol().as_ref(), "/pigeon/mailbox/1");
+    }
+
+    #[tokio::test]
+    async fn a_client_oversized_response_stream_is_rejected_without_reading_it_all() {
+        let mut wire = Cursor::new(vec![0xFF; MAX_RESPONSE_BYTES * 2]);
+        let err = MailboxV1ClientCodec
+            .read_response(&protocol(), &mut wire)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(wire.position(), MAX_RESPONSE_BYTES as u64 + 1);
+    }
+
+    /// The client never serves the protocol, so a request stream a peer sends
+    /// it stays an error of that stream, as it was before the move.
+    #[tokio::test]
+    async fn a_client_request_that_does_not_decode_is_a_stream_error() {
+        let mut wire = Cursor::new(vec![0xFF, 0xFF, 0xFF]);
+        let err = MailboxV1ClientCodec
+            .read_request(&protocol(), &mut wire)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 }

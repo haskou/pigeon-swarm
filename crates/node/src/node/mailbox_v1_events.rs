@@ -7,10 +7,11 @@
 //! reason, and never reaches the service.
 
 use libp2p::request_response::{self, Event, Message};
+use pigeon_net::mailbox_v1::WireRequest;
 use pigeon_proto::mailbox_v1::{ErrorCode, Response};
 
 use super::Node;
-use crate::{codec_v1::WireRequest, mailbox_v1::Peers};
+use crate::mailbox_v1::Peers;
 
 impl Node {
     /// A request of `/pigeon/mailbox/1`. It spends one token of its connection

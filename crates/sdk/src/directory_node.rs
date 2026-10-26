@@ -4,10 +4,12 @@
 //! in-memory identity, one authenticated connection, the node peer id taken
 //! from the handshake only.
 
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_net::directory::{
+    DirectoryRequest, DirectoryResponse,
+    codec::{DirectoryClientCodec, protocol},
+};
 
 use crate::{
-    directory_codec::{DirectoryCodec, protocol},
     error::TransportError,
     libp2p_node::Libp2pConnector,
     port::{DirectoryConnector, DirectoryNode},
@@ -16,7 +18,7 @@ use crate::{
 
 /// One authenticated connection to a node, speaking `/pigeon/directory/0`.
 pub struct Libp2pDirectoryNode {
-    connection: Connection<DirectoryCodec>,
+    connection: Connection<DirectoryClientCodec>,
 }
 
 impl Libp2pDirectoryNode {

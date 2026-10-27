@@ -1,0 +1,662 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Proves that a product build carries no `test-support` code (card PS-614,
+# findings SL-PS611 F1/F2).
+#
+# Why: `pigeon-crypto` and `pigeon-platform` have a `test-support` feature that
+# adds test-only constructors and helpers (`TemporaryIdentity::
+# generate_with_registration_id`, the clock doubles, the key-file mode helpers).
+# The dev-dependencies of `pigeon-node`, `pigeon-sdk` and `pigeon-store` switch
+# it on. Cargo unifies features per build: a recipe that builds tests in the same
+# invocation as the product (`--tests`, `--all-targets`, `--test <name>`) would
+# compile the feature into the shipped library. The static rules in
+# `tools/guards` watch the dependency edges; this script watches the build
+# itself, so a wrong recipe is caught even when the manifests are right.
+#
+# Five subcommands:
+#   check   <cargo-json-file> <package>...   a `cargo build --message-format=json`
+#           log: every `compiler-artifact` line carries a package id and a
+#           readable features array (anything else fails: a changed cargo
+#           format must not pass silently); no workspace artifact was built with
+#           the feature `test-support`; every listed package was built as a
+#           workspace package (an empty log must not pass); and no workspace
+#           library or binary file contains the symbol name of a `test-support`
+#           item (PAC_MARKERS);
+#   scan    <recipe-file>...                 no build line of a recipe (justfile,
+#           Dockerfile) asks for tests, benches, examples, all features or the
+#           feature. A build line is `cargo [+toolchain|-option]... b|build|
+#           install|rustc|r|run` or a call of this script's `build`; `\`
+#           continuation lines are joined and comment lines are ignored;
+#   wiring  <root>                           the recipes of <root> really run the
+#           checks: `product` is a stage, its recipe body runs `build`, `scan`
+#           and `sync`, each alone on its line with plain arguments (no `||`,
+#           `;`, `&`, `$`), and the body has no other line; each product
+#           Dockerfile is a closed list: only the instructions of
+#           PAC_DOCKERFILE_INSTRUCTIONS, no exec-form RUN, no `cargo` word in a
+#           RUN or a non-comment line, and every RUN has a shape of
+#           PAC_DOCKERFILE_RUN_PATTERNS / PAC_DOCKERFILE_RUN_EXACT (the build
+#           RUN is the checker `build --release -p <package>` then `&& install`,
+#           nothing else). A mention in a comment never counts;
+#   sync    [root]                           every item that `cfg` gates on
+#           `test-support` in crates/crypto and crates/platform is named in
+#           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
+#           crate defines the feature, so a new test-only item cannot go
+#           unscanned;
+#   build   [cargo build args...]            runs `cargo build --locked
+#           --message-format=json-render-diagnostics <args>` and then `check` on
+#           its log with the packages of PAC_REQUIRED (default
+#           `pigeon-crypto pigeon-platform`). The negative control passes
+#           `--all-targets` here and expects exit 1.
+#
+# Use:   bash tools/dev/product-artifact-check.sh build --release -p pigeon-node
+# Or source it and call the `pac_*` functions.
+# Self-test with planted bugs, docker-free: `bash tools/dev/product-artifact-check-selftest.sh`.
+#
+# Exit codes: 0 clean, 1 a finding, an unusable input or a missing argument, 2 unknown
+# subcommand.
+
+# The feature that must never reach a product artifact.
+PAC_FEATURE="test-support"
+
+# Names of the items that exist only in code gated by that feature. A file is
+# searched for the MANGLED form of a name, the decimal length followed by the
+# name (`21widen_permission_bits`, as in `_ZN...21widen_permission_bits17h..E`
+# and in v0 symbols), which only compiled code carries. The plain name is not
+# evidence: the metadata (`rmeta`, inside every `.rlib`) records the names of
+# items that `cfg` removed, with the `test-support` feature that would bring
+# them back, and the doc comments of the crates repeat type names. The type
+# names (`10FixedClock`, `11ManualClock`) catch the generic method names of the
+# clock doubles (`at`, `advance`) that cannot be searched alone. `sync` compares
+# this list with the gated items of the source.
+PAC_MARKERS=(
+    generate_with_registration_id
+    permission_bits
+    permission_bits_of
+    widen_permission_bits
+    at_unix_secs
+    FixedClock
+    ManualClock
+)
+
+# Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
+# required: an exclusion without one fails `sync`.
+PAC_SYNC_EXCLUDED=(
+    "WIDENED_MODE:a constant, it emits no symbol"
+    "ALL_PERMISSION_BITS:a constant, it emits no symbol"
+    "widen:a private helper of widen_permission_bits, its name is too short to search without false hits"
+)
+
+# The crates whose source `sync` reads, relative to the root.
+PAC_SYNC_DIRS=(crates/crypto/src crates/platform/src)
+
+# Cargo flags that build code other than the product, or switch the feature on,
+# on a build line.
+PAC_BUILD_FLAGS=(--all-targets --all-features --tests --test --benches --bench --examples --example)
+
+pac_say() { printf 'product-artifact-check: %s\n' "$*" >&2; }
+
+# True when <id> names a package of this workspace (a path source); cargo prints
+# `path+file:///dir#name@1.2.3` and, before 1.77, `name 1.2.3 (path+file://...)`.
+pac_is_workspace_package() {
+    [[ $1 == path+file://* || $1 == *"(path+file://"* ]]
+}
+
+# True when <id> names a package from outside the workspace.
+pac_is_external_package() {
+    [[ $1 == registry+* || $1 == sparse+* || $1 == git+* ||
+        $1 == *"(registry+"* || $1 == *"(sparse+"* || $1 == *"(git+"* ]]
+}
+
+# True when the cargo `package_id` <id> is the package named <name>
+# (`path+file:///dir#name@1.2.3`, `path+file:///dir/name#1.2.3` when the folder
+# has the package's name, or `name 1.2.3 (...)`).
+pac_package_is() {
+    local id=$1 name=$2
+    [[ $id == *"#$name@"* || $id == *"/$name#"* || $id == "$name "* ]]
+}
+
+# Prints each quoted string of the JSON array text <text>, one per line.
+pac_array_items() {
+    local rest=$1 item
+    local string_pattern='"([^"]*)"'
+    while [[ $rest =~ $string_pattern ]]; do
+        item=${BASH_REMATCH[1]}
+        printf '%s\n' "$item"
+        rest=${rest#*"${BASH_REMATCH[0]}"}
+    done
+}
+
+# True when the text between the brackets of a JSON array is a list of quoted
+# strings (or empty).
+pac_is_string_list() {
+    local list_pattern='^[[:space:]]*("[^"]*"[[:space:]]*(,[[:space:]]*"[^"]*"[[:space:]]*)*)?$'
+    [[ $1 =~ $list_pattern ]]
+}
+
+# pac_scan_file <path>: reports the first marker name inside <path>. Returns 1
+# when one is found or the file cannot be read.
+pac_scan_file() {
+    local path=$1 marker
+    if [[ ! -f $path || ! -r $path ]]; then
+        pac_say "cannot read the built file $path"
+        return 1
+    fi
+    for marker in "${PAC_MARKERS[@]}"; do
+        if grep -aqF -e "${#marker}$marker" "$path"; then
+            pac_say "FAIL: $path contains the symbol name '$marker', so $PAC_FEATURE code was compiled in"
+            return 1
+        fi
+    done
+}
+
+# pac_check_artifact_line <line>: checks one `compiler-artifact` line. Prints
+# the package name of a workspace package that passed to `pac_seen` (a global
+# array), returns 1 on a finding.
+pac_check_artifact_line() {
+    local line=$1
+    local id_pattern='"package_id"[[:space:]]*:[[:space:]]*"([^"]*)"'
+    local features_pattern='"features"[[:space:]]*:[[:space:]]*\[([^]]*)\]'
+    local files_pattern='"filenames"[[:space:]]*:[[:space:]]*\[([^]]*)\]'
+    local exe_pattern='"executable"[[:space:]]*:[[:space:]]*"([^"]*)"'
+    local id features item path status=0
+
+    if [[ ! $line =~ $id_pattern ]]; then
+        pac_say "FAIL: a compiler-artifact line has no package_id: ${line:0:120}"
+        return 1
+    fi
+    id=${BASH_REMATCH[1]}
+    if [[ ! $line =~ $features_pattern ]]; then
+        pac_say "FAIL: $id: the compiler-artifact line has no readable features array"
+        return 1
+    fi
+    features=${BASH_REMATCH[1]}
+    if ! pac_is_string_list "$features"; then
+        pac_say "FAIL: $id: the features array is not a list of strings: ${features:0:120}"
+        return 1
+    fi
+    if pac_is_external_package "$id"; then
+        # A registry crate may have a feature of that name for its own reasons.
+        return 0
+    fi
+    if ! pac_is_workspace_package "$id"; then
+        pac_say "FAIL: $id: unrecognised package_id format, so it cannot be told from a workspace package"
+        return 1
+    fi
+    while IFS= read -r item; do
+        if [[ $item == "$PAC_FEATURE" ]]; then
+            pac_say "FAIL: $id was built with the feature $PAC_FEATURE"
+            status=1
+        fi
+    done < <(pac_array_items "$features")
+    if [[ $line =~ $files_pattern ]]; then
+        while IFS= read -r path; do
+            pac_scan_file "$path" || status=1
+        done < <(pac_array_items "${BASH_REMATCH[1]}")
+    fi
+    if [[ $line =~ $exe_pattern ]]; then
+        pac_scan_file "${BASH_REMATCH[1]}" || status=1
+    fi
+    if [[ $status -eq 0 ]]; then
+        pac_seen+=("$id")
+    fi
+    return "$status"
+}
+
+# pac_check_stream <json-file> <package>... : see the header, check `check`.
+pac_check_stream() {
+    if [[ $# -lt 2 ]]; then
+        pac_say "usage: check <cargo-json-file> <package>..."
+        return 1
+    fi
+    local file=$1
+    shift
+    if [[ ! -f $file || ! -r $file ]]; then
+        pac_say "cannot read the cargo log $file"
+        return 1
+    fi
+    local -a wanted=("$@")
+    pac_seen=()
+    local reason_pattern='"reason"[[:space:]]*:[[:space:]]*"compiler-artifact"'
+    local line artifacts=0 status=0 name id found
+
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%$'\r'}
+        [[ -z $line ]] && continue
+        if [[ $line != \{*\} ]]; then
+            pac_say "FAIL: a line of the cargo log is not a JSON object: ${line:0:120}"
+            status=1
+            continue
+        fi
+        [[ $line =~ $reason_pattern ]] || continue
+        artifacts=$((artifacts + 1))
+        pac_check_artifact_line "$line" || status=1
+    done <"$file"
+
+    if [[ $artifacts -eq 0 ]]; then
+        pac_say "FAIL: no compiler-artifact line in $file (nothing was built, nothing was checked)"
+        return 1
+    fi
+    for name in "${wanted[@]}"; do
+        found=0
+        for id in ${pac_seen[@]+"${pac_seen[@]}"}; do
+            pac_package_is "$id" "$name" && found=1
+        done
+        if [[ $found -eq 0 ]]; then
+            pac_say "FAIL: $name was not built as a checked workspace package, so its features are unchecked"
+            status=1
+        fi
+    done
+    [[ $status -eq 0 ]] && pac_say "ok: $artifacts artifacts, none with $PAC_FEATURE, no marker name in a workspace file"
+    return "$status"
+}
+
+# pac_logical_lines <file>: the lines of a recipe file as one command per line:
+# comment lines are dropped (also inside a continued command) and a trailing
+# `\` joins the next line.
+pac_logical_lines() {
+    awk '
+        /^[[:space:]]*#/ { next }
+        {
+            if (sub(/\\[[:space:]]*$/, "")) { buffer = buffer $0 " " }
+            else { print buffer $0; buffer = "" }
+        }
+        END { if (buffer != "") { print buffer } }
+    ' "$1"
+}
+
+# pac_scan_recipes <file>... : see the header, check `scan`.
+pac_scan_recipes() {
+    if [[ $# -eq 0 ]]; then
+        pac_say "usage: scan <recipe-file>..."
+        return 1
+    fi
+    local recipe status=0 line flag
+    local build_pattern='(^|[^[:alnum:]_.-])cargo[[:space:]]+([^|;&]*[[:space:]])?(b|build|install|rustc|r|run)([[:space:]]|$)'
+    local checker_pattern='product-artifact-check\.sh[[:space:]]+build([[:space:]]|$)'
+    for recipe in "$@"; do
+        if [[ ! -f $recipe || ! -r $recipe ]]; then
+            pac_say "cannot read the recipe file $recipe"
+            status=1
+            continue
+        fi
+        while IFS= read -r line; do
+            [[ $line =~ $build_pattern || $line =~ $checker_pattern ]] || continue
+            for flag in "${PAC_BUILD_FLAGS[@]}"; do
+                if [[ $line =~ (^|[[:space:]])$flag([[:space:]=]|$) ]]; then
+                    pac_say "FAIL: $recipe builds the product with $flag: ${line:0:160}"
+                    status=1
+                fi
+            done
+            if [[ $line == *"$PAC_FEATURE"* ]]; then
+                pac_say "FAIL: $recipe builds the product with $PAC_FEATURE: ${line:0:160}"
+                status=1
+            fi
+        done < <(pac_logical_lines "$recipe")
+    done
+    return "$status"
+}
+
+# pac_recipe_body <justfile> <recipe>: the non-comment lines of the recipe.
+pac_recipe_body() {
+    awk -v name="$2" '
+        $0 ~ "^" name ":" { inside = 1; next }
+        inside && /^[^[:space:]]/ { inside = 0 }
+        inside && !/^[[:space:]]*#/ { print }
+    ' "$1"
+}
+
+# The instructions a product Dockerfile may use. ADD, SHELL and ONBUILD can
+# fetch, re-route or defer a command, so they are refused, not reviewed.
+PAC_DOCKERFILE_INSTRUCTIONS=" FROM ARG ENV WORKDIR COPY USER LABEL VOLUME EXPOSE ENTRYPOINT CMD HEALTHCHECK RUN "
+
+# The RUN lines a product Dockerfile may have, a closed list: a RUN that matches
+# none of them fails, so a build step cannot hide in a shape the cargo-word rule
+# does not read (a variable holding the program name, a command substitution,
+# `|| true` after the checker). Adding a RUN means adding its shape here, in a
+# reviewed change. A shape is matched against the whole RUN line after its
+# `--mount=` options are removed and its white space is collapsed.
+PAC_DOCKERFILE_RUN_PATTERNS=(
+    # The build: the checker with `--release -p <package>`, then the copy out of
+    # the cache-mounted target directory, joined by `&&` and nothing else.
+    '^bash tools/dev/product-artifact-check\.sh build --release -p [a-z-]+ && install -D -m 0755 target/release/[a-z-]+ /out/[a-z-]+$'
+    '^install -d -m 0700 -o 65532 -g 65532 /out/[a-z]+$'
+    '^apt-get update && apt-get install -y --no-install-recommends [a-z0-9 .+-]+ && rm -rf /var/lib/apt/lists/\*$'
+)
+PAC_DOCKERFILE_RUN_EXACT=(
+    $'channel="$(sed -n \'s/^channel *= *"\\(.*\\)"/\\1/p\' rust-toolchain.toml)" && rustc --version | grep -q "rustc ${channel} " || { echo "rust-toolchain.toml channel != image toolchain: $(rustc --version)" >&2; exit 1; }'
+)
+
+# pac_run_matches_allowlist <run-body>: 0 when it has a shape of the closed list.
+pac_run_matches_allowlist() {
+    local body=$1 pattern exact
+    for pattern in "${PAC_DOCKERFILE_RUN_PATTERNS[@]}"; do
+        [[ $body =~ $pattern ]] && return 0
+    done
+    for exact in "${PAC_DOCKERFILE_RUN_EXACT[@]}"; do
+        [[ $body == "$exact" ]] && return 0
+    done
+    return 1
+}
+
+# pac_check_dockerfile <path>: the Dockerfile builds only through the checker,
+# inside a shell-form RUN of a shape on the closed list, and copies the checker
+# into the build.
+pac_check_dockerfile() {
+    local path=$1 status=0 line instruction body
+    local cargo_pattern='(^|[^[:alnum:]_.-])cargo([[:space:]]|$)'
+    local run_cargo_pattern='(^|[^[:alnum:]_.-])cargo($|[^[:alnum:]_-])'
+    local option_pattern='^--mount=[^[:space:];|&$`()]+[[:space:]]+'
+    local exec_pattern='^\['
+    local builder_pattern=${PAC_DOCKERFILE_RUN_PATTERNS[0]}
+    local copy_pattern='^COPY tools/dev/product-artifact-check\.sh '
+    local runs=0 copies=0
+    if [[ ! -r $path ]]; then
+        pac_say "cannot read the Dockerfile $path"
+        return 1
+    fi
+    while IFS= read -r line; do
+        line=${line//$'\t'/ }
+        while [[ $line == " "* ]]; do line=${line# }; done
+        while [[ $line == *"  "* ]]; do line=${line//  / }; done
+        [[ -n $line ]] || continue
+        instruction=$(printf '%s' "${line%% *}" | tr '[:lower:]' '[:upper:]')
+        if [[ $PAC_DOCKERFILE_INSTRUCTIONS != *" $instruction "* ]]; then
+            pac_say "FAIL: $path has the instruction or script line '${instruction:0:40}', which a product Dockerfile does not use: ${line:0:160}"
+            status=1
+            continue
+        fi
+        if [[ $instruction != RUN ]]; then
+            if [[ $line =~ $cargo_pattern ]]; then
+                pac_say "FAIL: $path has a cargo command outside the checker: ${line:0:160}"
+                status=1
+            fi
+            [[ $line =~ $copy_pattern ]] && copies=$((copies + 1))
+            continue
+        fi
+        body=${line#* }
+        while [[ $body =~ $option_pattern ]]; do body=${body#"${BASH_REMATCH[0]}"}; done
+        if [[ $body =~ $exec_pattern ]]; then
+            pac_say "FAIL: $path has an exec-form RUN, which hides the command from every check: ${line:0:160}"
+            status=1
+            continue
+        fi
+        if [[ $body =~ $run_cargo_pattern ]]; then
+            pac_say "FAIL: $path has a cargo command outside the checker: ${line:0:160}"
+            status=1
+        fi
+        if [[ $body =~ $builder_pattern ]]; then
+            runs=$((runs + 1))
+        elif [[ $body == *product-artifact-check.sh* ]]; then
+            pac_say "FAIL: $path has a checker line that is not '<checker> build --release -p <package> && install ...' alone (a '||', ';' or a variable could skip or change the build): ${line:0:160}"
+            status=1
+        elif ! pac_run_matches_allowlist "$body"; then
+            pac_say "FAIL: $path has a RUN outside the closed list (PAC_DOCKERFILE_RUN_PATTERNS): ${line:0:160}"
+            status=1
+        fi
+    done < <(pac_logical_lines "$path")
+    if [[ $runs -eq 0 ]]; then
+        pac_say "FAIL: $path has no RUN that builds through product-artifact-check.sh"
+        status=1
+    fi
+    if [[ $copies -eq 0 ]]; then
+        pac_say "FAIL: $path does not copy product-artifact-check.sh into the build"
+        status=1
+    fi
+    return "$status"
+}
+
+# pac_check_wiring <root>: see the header, check `wiring`.
+pac_check_wiring() {
+    if [[ $# -ne 1 ]]; then
+        pac_say "usage: wiring <root>"
+        return 1
+    fi
+    local root=$1 status=0 dockerfile subcommand body line
+    local body_pattern='^[[:space:]]+bash[[:space:]]+tools/dev/product-artifact-check(-selftest)?\.sh([[:space:]][A-Za-z0-9_./ -]*)?$'
+    if ! grep -E '^ci_stages := ' "$root/justfile" | grep -qw 'product'; then
+        pac_say "FAIL: 'product' is not in ci_stages of $root/justfile"
+        status=1
+    fi
+    body=$(pac_recipe_body "$root/justfile" product)
+    for subcommand in build scan sync; do
+        # The arguments are plain words: a `||`, `;`, `&`, `$` or backtick after
+        # the checker could skip it or add flags that the scan cannot read.
+        if ! grep -qE "^[[:space:]]+bash tools/dev/product-artifact-check\\.sh $subcommand( [A-Za-z0-9_./ -]*)?\$" <<<"$body"; then
+            pac_say "FAIL: the body of the 'product' recipe does not run 'product-artifact-check.sh $subcommand' alone on a line (plain arguments, no '||', ';', '&', '\$')"
+            status=1
+        fi
+    done
+    # Every line of the body is the self-test or a checker call, so a `true`, an
+    # `exit 0` or a `|| true` line cannot cancel the checks above.
+    while IFS= read -r line; do
+        [[ -n ${line//[[:space:]]/} ]] || continue
+        if [[ ! $line =~ $body_pattern ]]; then
+            pac_say "FAIL: the body of the 'product' recipe has a line that is not a checker call: ${line:0:160}"
+            status=1
+        fi
+    done <<<"$body"
+    for dockerfile in Dockerfile e2e/cli/Dockerfile; do
+        pac_check_dockerfile "$root/$dockerfile" || status=1
+    done
+    if ! grep -qxF '!tools/dev/product-artifact-check.sh' "$root/.dockerignore"; then
+        pac_say "FAIL: .dockerignore does not let product-artifact-check.sh into the build context"
+        status=1
+    fi
+    return "$status"
+}
+
+# pac_gated_items <rust-file>: prints one `name` per item that the file gates
+# on the feature, and `ERROR file:line message` for a gate it cannot judge.
+# Handles `#[cfg(feature = "x")]`, `all(...)` with the feature as an operand,
+# `any(...)` whose operands are only `test` and the feature, attributes between
+# the gate and the item, and an item on the line of the gate.
+pac_gated_items() {
+    awk -v feature="$PAC_FEATURE" -v file="$1" '
+        function fail(message) { printf "ERROR %s:%d %s\n", file, NR, message }
+        function trim(text) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", text); return text }
+        # Splits `text` at commas of depth zero into operands[1..count].
+        function split_top(text,    depth, index_, character, current) {
+            count = 0; depth = 0; current = ""
+            for (index_ = 1; index_ <= length(text); index_++) {
+                character = substr(text, index_, 1)
+                if (character == "(") depth++
+                if (character == ")") depth--
+                if (character == "," && depth == 0) { operands[++count] = trim(current); current = "" }
+                else current = current character
+            }
+            operands[++count] = trim(current)
+        }
+        # Returns "gated", "plain" (does not need the feature) or "unknown".
+        function classify(expression,    index_, literal, other, inner) {
+            literal = "feature = \"" feature "\""
+            expression = trim(expression)
+            gsub(/feature[ \t]*=[ \t]*"/, "feature = \"", expression)
+            if (expression == literal) return "gated"
+            if (expression ~ /^all\(.*\)$/) {
+                inner = substr(expression, 5, length(expression) - 5)
+                split_top(inner)
+                other = 0
+                for (index_ = 1; index_ <= count; index_++) {
+                    if (operands[index_] == literal) other = -1000
+                    else if (index(operands[index_], feature) > 0) return "unknown"
+                }
+                return (other < 0) ? "gated" : "plain"
+            }
+            if (expression ~ /^any\(.*\)$/) {
+                inner = substr(expression, 5, length(expression) - 5)
+                split_top(inner)
+                other = 0
+                for (index_ = 1; index_ <= count; index_++) {
+                    if (index(operands[index_], feature) > 0 && operands[index_] != literal) return "unknown"
+                    if (operands[index_] != literal && operands[index_] != "test") other = 1
+                }
+                return other ? "plain" : "gated"
+            }
+            return "unknown"
+        }
+        # The name of the item on `text`, or "" when it cannot be judged.
+        function item_name(text,    name) {
+            if (match(text, /impl[^{]* for [A-Za-z_][A-Za-z0-9_]*/)) {
+                name = substr(text, RSTART, RLENGTH); sub(/.* for /, "", name); return name
+            }
+            if (match(text, /(^|[ \t])impl(<[^>]*>)?[ \t]+[A-Za-z_][A-Za-z0-9_]*/)) {
+                name = substr(text, RSTART, RLENGTH); sub(/.*impl(<[^>]*>)?[ \t]+/, "", name); return name
+            }
+            if (match(text, /(^|[ \t])fn[ \t]+[A-Za-z_][A-Za-z0-9_]*/)) {
+                name = substr(text, RSTART, RLENGTH); sub(/^[ \t]*fn[ \t]+/, "", name); return name
+            }
+            if (match(text, /(^|[ \t])(struct|enum|union|trait|type|mod|static|const)[ \t]+[A-Za-z_][A-Za-z0-9_]*/)) {
+                name = substr(text, RSTART, RLENGTH); sub(/^[ \t]*(struct|enum|union|trait|type|mod|static|const)[ \t]+/, "", name); return name
+            }
+            return ""
+        }
+        function emit_item(text,    name) {
+            if (text ~ /^(pub(\([a-z]+\))?[ \t]+)?use[ \t]/) return   # a `use` makes no symbol
+            name = item_name(text)
+            if (name == "") fail("cannot read the gated item: " text)
+            else print name
+        }
+        BEGIN { pending = 0; attribute_depth = 0 }
+        {
+            line = trim($0)
+            if (line == "") next
+            if (line ~ /^\/\//) next
+            if (attribute_depth > 0) {
+                opened = gsub(/\[/, "[", line); closed = gsub(/\]/, "]", line)
+                attribute_depth += opened - closed
+                next
+            }
+            if (line ~ /^#!\[cfg/ && index(line, feature) > 0) { fail("an inner cfg attribute names the feature, it gates a whole module"); next }
+            if (line ~ /cfg_attr/ && index(line, feature) > 0) { fail("a cfg_attr names the feature"); next }
+            if (line ~ /^#\[cfg\(/) {
+                if (index(line, feature) == 0) { next }
+                if (line !~ /\)\]/) { fail("a cfg attribute on several lines names the feature"); next }
+                expression = line
+                sub(/^#\[cfg\(/, "", expression)
+                position = 0
+                for (index_ = length(expression) - 1; index_ >= 1; index_--) {
+                    if (substr(expression, index_, 2) == ")]") { position = index_; break }
+                }
+                rest = trim(substr(expression, position + 2))
+                expression = substr(expression, 1, position - 1)
+                kind = classify(expression)
+                if (kind == "unknown") { fail("cannot judge the cfg expression: " expression); next }
+                if (kind == "gated") {
+                    if (rest != "") emit_item(rest)
+                    else pending = 1
+                }
+                next
+            }
+            if (!pending) {
+                if (line !~ /^#/ && line ~ /cfg!\(/ && index(line, feature) > 0) fail("cfg! names the feature")
+                next
+            }
+            if (line ~ /^#\[/) {
+                opened = gsub(/\[/, "[", line); closed = gsub(/\]/, "]", line)
+                attribute_depth = opened - closed
+                if (attribute_depth < 0) attribute_depth = 0
+                next
+            }
+            emit_item(line)
+            pending = 0
+        }
+        END { if (pending) fail("a cfg attribute is the last line of the file") }
+    ' "$1"
+}
+
+# pac_in_list <name> <array-entry>...: true when <name> is one entry, or the
+# part before the first `:` of one.
+pac_in_list() {
+    local name=$1 entry
+    shift
+    for entry in "$@"; do
+        [[ ${entry%%:*} == "$name" ]] && return 0
+    done
+    return 1
+}
+
+# pac_sync_markers [root]: see the header, check `sync`.
+pac_sync_markers() {
+    local root=${1:-.} status=0 entry directory file name total=0 manifest crate
+    for entry in ${PAC_SYNC_EXCLUDED[@]+"${PAC_SYNC_EXCLUDED[@]}"}; do
+        if [[ $entry != *:?* ]]; then
+            pac_say "FAIL: the exclusion '$entry' has no reason"
+            status=1
+        fi
+    done
+    for directory in "${PAC_SYNC_DIRS[@]}"; do
+        if [[ ! -d $root/$directory ]]; then
+            pac_say "FAIL: $root/$directory does not exist, nothing was compared"
+            status=1
+            continue
+        fi
+        while IFS= read -r file; do
+            while IFS= read -r name; do
+                if [[ $name == "ERROR "* ]]; then
+                    pac_say "FAIL: ${name#ERROR }"
+                    status=1
+                    continue
+                fi
+                total=$((total + 1))
+                if ! pac_in_list "$name" "${PAC_MARKERS[@]}" &&
+                    ! pac_in_list "$name" ${PAC_SYNC_EXCLUDED[@]+"${PAC_SYNC_EXCLUDED[@]}"}; then
+                    pac_say "FAIL: $file gates '$name' on $PAC_FEATURE, but it is neither in PAC_MARKERS nor in PAC_SYNC_EXCLUDED"
+                    status=1
+                fi
+            done < <(pac_gated_items "$file")
+        done < <(find "$root/$directory" -name '*.rs' | LC_ALL=C sort)
+    done
+    if [[ $total -eq 0 && $status -eq 0 ]]; then
+        pac_say "FAIL: no $PAC_FEATURE item found in ${PAC_SYNC_DIRS[*]}: the scan reads nothing"
+        status=1
+    fi
+    # No other crate may define the feature without a review of this list.
+    for manifest in "$root"/crates/*/Cargo.toml "$root"/apps/*/Cargo.toml; do
+        [[ -f $manifest ]] || continue
+        if grep -qE "^${PAC_FEATURE}[[:space:]]*=" "$manifest"; then
+            crate=${manifest%/Cargo.toml}
+            crate=${crate#"$root"/}
+            if [[ $crate != crates/crypto && $crate != crates/platform ]]; then
+                pac_say "FAIL: $crate defines the feature $PAC_FEATURE, which this check does not read (PAC_SYNC_DIRS)"
+                status=1
+            fi
+        fi
+    done
+    [[ $status -eq 0 ]] && pac_say "ok: $total gated items, each in PAC_MARKERS or excluded with a reason"
+    return "$status"
+}
+
+# pac_run_build [cargo build args...]: builds, then checks the log.
+pac_run_build() {
+    local log status=0
+    log=$(mktemp "${TMPDIR:-/tmp}/product-artifact-build.XXXXXX") || return 1
+    # The JSON goes to the log, rendered diagnostics to stderr (visible, not hidden).
+    if ! cargo build --locked --message-format=json-render-diagnostics "$@" >"$log"; then
+        pac_say "FAIL: cargo build $* failed"
+        rm -f "$log"
+        return 1
+    fi
+    local -a required
+    read -r -a required <<<"${PAC_REQUIRED:-pigeon-crypto pigeon-platform}"
+    pac_check_stream "$log" "${required[@]}" || status=1
+    rm -f "$log"
+    return "$status"
+}
+
+# Executed directly (not sourced): run the subcommand given as first argument.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    set -euo pipefail
+    command=${1:-}
+    [[ $# -gt 0 ]] && shift
+    case "$command" in
+        check) pac_check_stream "$@" ;;
+        scan) pac_scan_recipes "$@" ;;
+        wiring) pac_check_wiring "$@" ;;
+        sync) pac_sync_markers "$@" ;;
+        build) pac_run_build "$@" ;;
+        *)
+            pac_say "usage: product-artifact-check.sh check <json-file> <package>... | scan <recipe-file>... | wiring <root> | sync [root] | build [cargo args...]"
+            exit 2
+            ;;
+    esac
+fi

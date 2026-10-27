@@ -9,7 +9,7 @@ default:
     @just --list
 
 # Stages `just ci` runs, in spec §7.4 order. Adding a stage is one word here.
-ci_stages := "fmt clippy deny reuse guards flows doc test wasm shellcheck"
+ci_stages := "fmt clippy deny reuse guards flows doc test product wasm shellcheck"
 
 # Unlike a dependency chain it keeps going after a red stage and streams every
 # stage's output (tools/dev/ci-stages.sh).
@@ -25,6 +25,7 @@ ci-selftest:
     bash tools/dev/mutate-selftest.sh
     bash tools/dev/wasm/selftest.sh
     bash tools/dev/sccache-selftest.sh
+    bash tools/dev/product-artifact-check-selftest.sh
 
 # Rustdoc for the whole workspace, warnings are errors (broken or private intra-doc links).
 doc:
@@ -43,6 +44,19 @@ clippy:
 # Unit and integration tests; an empty workspace passes.
 test:
     cargo nextest run --workspace --locked --no-tests=pass
+
+# The product binaries (node, cli) are built the way the images build them, without
+# tests, benches or examples, so the `test-support` features of `pigeon-crypto` and
+# `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them
+# (PS-614, SL-PS611 F1/F2). Proves it on the cargo log and on the built files; the
+# checker's own tests, the scan of the recipes (justfile, Dockerfiles) and the
+# comparison of its marker list with the test-support items of the source run first.
+# Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must fail.
+product:
+    bash tools/dev/product-artifact-check-selftest.sh
+    bash tools/dev/product-artifact-check.sh scan justfile Dockerfile e2e/cli/Dockerfile
+    bash tools/dev/product-artifact-check.sh sync
+    bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli
 
 # Crypto tests on wasm32-unknown-unknown in Node 22 or later and in headless
 # Chromium (ADR 0005 section 2.2 gate G1, PS-068). Needs the wasm image: `./dev`

@@ -13,7 +13,9 @@ workspace = true
 
 [features]
 # Exposes the deterministic clock doubles `clock::FixedClock` and
-# `clock::ManualClock` to the tests of other crates. Enable it under
+# `clock::ManualClock` and the key-file mode helpers
+# `key_files::permission_bits` and `key_files::widen_permission_bits` (PS-613)
+# to the tests of other crates. Enable it under
 # `[dev-dependencies]` only, never in a product build.
 test-support = []
 

@@ -40,5 +40,9 @@ zeroize = { workspace = true }
 # key) in a temporary directory, the way `pigeon-store`'s own tests do.
 # The fake nodes of the tests draw challenge nonces from `rand` (test code only).
 [dev-dependencies]
+# The key-file mode helpers of `pigeon-platform` (`permission_bits`,
+# `widen_permission_bits`) exist only with `test-support`; enabled here, never
+# under `[dependencies]` (PS-613; `tools/guards` rule `platform-test-support`).
+pigeon-platform = { workspace = true, features = ["test-support"] }
 rand = { workspace = true }
 tempfile = { workspace = true }

@@ -184,11 +184,14 @@ pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
 /// The permission bits of `path` (unix); `0o600` where the platform keeps none,
 /// so a caller reads one answer on every platform. Test support for the mode
 /// tests of `pigeon-store` and `pigeon-sdk` (PS-248), which must not carry
-/// platform cfg themselves (spec section 2.2).
+/// platform cfg themselves (spec section 2.2). Compiled only with the
+/// `test-support` feature, which the other crates enable under
+/// `[dev-dependencies]` only (PS-613).
 ///
 /// # Errors
 ///
 /// The file's metadata cannot be read.
+#[cfg(feature = "test-support")]
 pub fn permission_bits(path: &Path) -> io::Result<u32> {
     fs::metadata(path).map(|metadata| permission_bits_of(&metadata))
 }
@@ -196,11 +199,13 @@ pub fn permission_bits(path: &Path) -> io::Result<u32> {
 /// Widens `path` so the group and others may read it, for the tests that check a
 /// wide key file is reported and then tightened (PS-248). Returns `false` where
 /// the platform keeps no permission bits: such a build has nothing to widen, and
-/// the profile ACL already protects the file.
+/// the profile ACL already protects the file. Compiled only with the
+/// `test-support` feature, like [`permission_bits`] (PS-613).
 ///
 /// # Errors
 ///
 /// The file's permissions cannot be read or changed.
+#[cfg(feature = "test-support")]
 pub fn widen_permission_bits(path: &Path) -> io::Result<bool> {
     widen(path)
 }
@@ -219,11 +224,13 @@ fn temporary_path(path: &Path) -> io::Result<PathBuf> {
     Ok(path.with_file_name(name))
 }
 
-/// The mode of every key file (ADR 0008 sections 2.1 and 2.10).
+/// The mode of every key file (ADR 0008 sections 2.1 and 2.10). Other
+/// platforms keep no mode; only the `test-support` report of a mode reads it.
+#[cfg(any(unix, feature = "test-support"))]
 const OWNER_ONLY_MODE: u32 = 0o600;
 /// The mode the PS-248 tests widen a key file to: readable by the group and by
 /// others.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "test-support"))]
 const WIDENED_MODE: u32 = 0o644;
 /// The permission bits of the group and of others.
 #[cfg(unix)]
@@ -233,7 +240,7 @@ const GROUP_AND_OTHER_BITS: u32 = 0o077;
 const NO_BITS: u32 = 0;
 /// Every permission bit of a file (unix), so a reported mode names the bits the
 /// owner, the group and others have.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "test-support"))]
 const ALL_PERMISSION_BITS: u32 = 0o777;
 
 #[cfg(unix)]
@@ -280,25 +287,25 @@ fn metadata_is_owner_only(_metadata: &fs::Metadata) -> bool {
     true
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "test-support"))]
 fn permission_bits_of(metadata: &fs::Metadata) -> u32 {
     use std::os::unix::fs::PermissionsExt as _;
     metadata.permissions().mode() & ALL_PERMISSION_BITS
 }
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), feature = "test-support"))]
 fn permission_bits_of(_metadata: &fs::Metadata) -> u32 {
     OWNER_ONLY_MODE
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "test-support"))]
 fn widen(path: &Path) -> io::Result<bool> {
     use std::os::unix::fs::PermissionsExt as _;
     fs::set_permissions(path, fs::Permissions::from_mode(WIDENED_MODE))?;
     Ok(true)
 }
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), feature = "test-support"))]
 #[allow(
     clippy::unnecessary_wraps,
     reason = "same fallible signature as the unix version, so callers do not branch on the platform"

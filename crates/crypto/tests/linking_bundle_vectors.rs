@@ -136,3 +136,114 @@ fn the_frozen_close_proof_fails_for_another_node_or_nonce() {
         Err(MailboxProofError::InvalidSignature)
     );
 }
+
+// Case A4 of ADR 0025 section 6 item 12 (PS-619, review finding SL-R610 F1):
+// the bundle signature is a real signature of one identity key over the wrong
+// account, so the hash of the key and the signed account disagree. The `a4_*`
+// entries share one identity key, prekeys and creation time; only
+// `bundle_signature` differs between the three bundles.
+
+/// Where `bundle_signature` starts: the end of the signed part (ADR 0025 section 2.2).
+const BUNDLE_SIGNATURE_AT: usize = 1817;
+
+fn a4_account(name: &str) -> [u8; 32] {
+    entry(name).try_into().expect("32 bytes")
+}
+
+#[test]
+fn the_a4_bundles_share_everything_but_the_bundle_signature() {
+    let honest = entry("a4_honest_bundle");
+    assert_eq!(honest.len(), 1881);
+    assert_eq!(&honest[1..34], entry("a4_identity_public_key").as_slice());
+    for name in ["a4_victim_bundle", "a4_no_domain_bundle"] {
+        let forged = entry(name);
+        assert_eq!(forged[..BUNDLE_SIGNATURE_AT], honest[..BUNDLE_SIGNATURE_AT]);
+        assert_ne!(forged[BUNDLE_SIGNATURE_AT..], honest[BUNDLE_SIGNATURE_AT..]);
+    }
+}
+
+#[test]
+fn the_a4_honest_control_verifies_and_names_the_derived_account() {
+    let bundle = VerifiedLinkingBundle::verify(
+        LinkingBundle::parse(&entry("a4_honest_bundle")).expect("parses"),
+    )
+    .expect("the control verifies");
+    assert_eq!(
+        bundle.account_id().as_bytes(),
+        &a4_account("a4_derived_account_id")
+    );
+}
+
+#[test]
+fn the_a4_signed_accounts_are_not_the_account_derived_from_the_key() {
+    let derived = a4_account("a4_derived_account_id");
+    assert_ne!(a4_account("a4_victim_account_id"), derived);
+    assert_ne!(a4_account("a4_no_domain_account_id"), derived);
+    assert_ne!(
+        a4_account("a4_victim_account_id"),
+        a4_account("a4_no_domain_account_id")
+    );
+}
+
+#[test]
+fn the_a4_bundles_are_well_formed_and_derive_the_frozen_account() {
+    for name in ["a4_victim_bundle", "a4_no_domain_bundle"] {
+        let canonical = LinkingBundle::parse(&entry(name))
+            .expect("parses")
+            .check_keys()
+            .expect("canonical keys");
+        assert_eq!(
+            canonical.account_id().as_bytes(),
+            &a4_account("a4_derived_account_id"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_bundle_whose_signature_covers_a_stored_victim_account_is_refused() {
+    let bundle = LinkingBundle::parse(&entry("a4_victim_bundle")).expect("parses");
+    assert_eq!(
+        VerifiedLinkingBundle::verify(bundle).err(),
+        Some(LinkingBundleError::InvalidSignature)
+    );
+}
+
+#[test]
+fn a_bundle_whose_signature_covers_the_hash_without_the_domain_is_refused() {
+    let bundle = LinkingBundle::parse(&entry("a4_no_domain_bundle")).expect("parses");
+    assert_eq!(
+        VerifiedLinkingBundle::verify(bundle).err(),
+        Some(LinkingBundleError::InvalidSignature)
+    );
+}
+
+#[test]
+fn the_a4_bundles_are_refused_by_the_split_check_too() {
+    for name in ["a4_victim_bundle", "a4_no_domain_bundle"] {
+        let canonical = LinkingBundle::parse(&entry(name))
+            .expect("parses")
+            .check_keys()
+            .expect("canonical keys");
+        assert_eq!(
+            canonical.verify().err(),
+            Some(LinkingBundleError::InvalidSignature),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_code_check_names_the_victim_account_as_a_mismatch_before_any_signature() {
+    let bundle = LinkingBundle::parse(&entry("a4_victim_bundle")).expect("parses");
+    let fingerprint = bundle.fingerprint();
+    assert_eq!(
+        VerifiedLinkingBundle::verify_for_code(
+            bundle,
+            &a4_account("a4_victim_account_id"),
+            &fingerprint,
+        )
+        .err(),
+        Some(LinkingBundleError::AccountMismatch)
+    );
+}

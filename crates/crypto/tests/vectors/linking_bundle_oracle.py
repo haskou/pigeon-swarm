@@ -8,9 +8,11 @@ verification written out in plain integers, with the XEdDSA conversion of the
 Curve25519 key (y = (u - 1) / (u + 1), the sign bit from the top bit of the
 signature). It re-derives the account id, the fingerprint, the intro queue key
 and the layout offsets, and verifies the bundle signature, the two prekey
-signatures and the close proof.
+signatures and the close proof. It also checks the negative A4 vectors (the
+`a4_*` entries, PS-619): bundles whose bundle signature is a valid signature of
+the identity key over another account than the one the key hashes to.
 
-Usage: python3 linking_bundle_oracle.py linking_bundle_v1.txt
+Usage: python3 linking_bundle_oracle.py linking_bundle_v1.txt [mirror file ...]
 """
 import hashlib, sys
 p = 2**255 - 19
@@ -77,6 +79,50 @@ checks = {
     "kyber prekey signature": xeddsa_verify(ident, kyber, ks),
     "close proof": xeddsa_verify(dev, close, vec["close_proof"]),
 }
+
+# Case A4 (PS-619): the bundle signature covers domain || X || bytes[0:1817]
+# for an account X that is not SHA-256("pigeon.account-id.v1" || identity key).
+# Each forged signature must be valid for X (it is a real signature by the
+# identity key) and invalid for the derived account the node computes.
+def check_a4(vec, label):
+    a4_ident = vec['a4_identity_public_key']
+    a4_derived = hashlib.sha256(b"pigeon.account-id.v1" + a4_ident).digest()
+    a4_no_domain = hashlib.sha256(a4_ident).digest()
+    a4_victim = vec['a4_victim_account_id']
+    assert len(a4_victim) == 32
+    assert a4_derived == vec['a4_derived_account_id'], "a4 derived account"
+    assert a4_no_domain == vec['a4_no_domain_account_id'], "a4 hash without domain"
+    assert len({a4_derived, a4_no_domain, a4_victim}) == 3, "a4 accounts differ"
+    def a4_message(account, bundle): return b"pigeon.linking-bundle.v1" + account + bundle[:1817]
+    a4 = {n: vec['a4_' + n + '_bundle'] for n in ('honest', 'victim', 'no_domain')}
+    for n, bundle in a4.items():
+        assert len(bundle) == 1881 and bundle[1:34] == a4_ident, n
+        assert bundle[:1817] == a4['honest'][:1817], n + " signed part"
+        assert int.from_bytes(bundle[1809:1817], 'big') == 1_800_000_000_000, n + " created_at"
+        assert bundle[1817:] != a4['honest'][1817:] or n == 'honest', n + " signature"
+        checks[label + " a4 " + n + " signed prekey signature"] = xeddsa_verify(a4_ident, bundle[75:108], bundle[108:172])
+        checks[label + " a4 " + n + " kyber prekey signature"] = xeddsa_verify(a4_ident, bundle[176:1745], bundle[1745:1809])
+    def a4_sig(n, account): return xeddsa_verify(a4_ident, a4_message(account, a4[n]), a4[n][1817:])
+    checks[label + " a4 honest signature valid for the derived account"] = a4_sig('honest', a4_derived)
+    checks[label + " a4 victim signature valid for the victim account"] = a4_sig('victim', a4_victim)
+    checks[label + " a4 victim signature invalid for the derived account"] = not a4_sig('victim', a4_derived)
+    checks[label + " a4 victim signature invalid for the other forged account"] = not a4_sig('victim', a4_no_domain)
+    checks[label + " a4 no-domain signature valid for the hash without domain"] = a4_sig('no_domain', a4_no_domain)
+    checks[label + " a4 no-domain signature invalid for the derived account"] = not a4_sig('no_domain', a4_derived)
+    checks[label + " a4 no-domain signature invalid for the victim account"] = not a4_sig('no_domain', a4_victim)
+check_a4(vec, "source")
+# The node tests keep a byte-for-byte mirror of the a4_* entries (they cannot
+# include a file of another crate): each extra file is checked the same way and
+# must hold exactly the same a4_* values.
+for extra in sys.argv[2:]:
+    mirror = {}
+    for line in open(extra):
+        if '=' in line and not line.startswith('#'):
+            k, v = line.strip().split('=', 1); mirror[k] = bytes.fromhex(v)
+    a4_keys = sorted(k for k in vec if k.startswith('a4_'))
+    assert sorted(mirror) == a4_keys, "the mirror holds exactly the a4 entries"
+    assert all(mirror[k] == vec[k] for k in a4_keys), "the mirror equals the source"
+    check_a4(mirror, "mirror")
 for name, ok in checks.items():
     print(name, "OK" if ok else "FAIL")
 print("created_at_ms", created)

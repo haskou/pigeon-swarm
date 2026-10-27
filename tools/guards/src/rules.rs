@@ -265,8 +265,8 @@ pub const CODEC_PATTERNS: &[&str] = &[
 /// post-quantum and curve libraries that are not `RustCrypto` (`pqcrypto*`,
 /// `oqs*`, `secp256k1-sys`, `blst`) and `ring` (Rust with a large C and
 /// assembly core). The libp2p transport stack brings `ring` and `aws-lc*`;
-/// ADR 0004 section 6 accepts them below the `libp2p` facade of `node` and
-/// `sdk` through two entries each, not by leaving them off this list. Every
+/// ADR 0004 section 6 accepts them below the `libp2p` facade of `node`, `sdk`
+/// and `net` through two entries each, not by leaving them off this list. Every
 /// pattern is also in [`CRYPTO_PATTERNS`] (a test checks it). Same pattern
 /// syntax as [`CRYPTO_PATTERNS`].
 pub const TRANSITIVE_CRYPTO_PATTERNS: &[&str] = &[

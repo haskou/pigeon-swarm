@@ -16,6 +16,14 @@
 //! the binding and the blobs go (ADR 0025 §2.6.3, values LV1 and LV2). Expiry
 //! is lazy: every linking request first deletes what has expired.
 //!
+//! **The limits (PS-616).** A source prefix holds a token bucket of publishes
+//! (10 an hour, burst 5, `--linking-publish-per-hour` and
+//! `--linking-publish-burst`), spent at step 6 whatever the later steps answer;
+//! at most 2 live bundles per prefix; and at most
+//! `floor(linking reserve / 256 KiB)` live bundles on the node. A bundle whose
+//! derived account already has a stored `IdentityDoc` is `DENIED` at step 10.
+//! The tracked buckets are bounded by `--max-incoming-connections` (ND5).
+//!
 //! **The gate.** Only a [`VerifiedLinkingBundle`] opens a binding: the publish
 //! handler runs the order of ADR 0025 §2.6.1 (cheap structure and time first,
 //! then lookups and caps, then the three signatures) and calls
@@ -45,14 +53,22 @@ use crate::{
     challenge::ChallengeBook, intro::IntroService, mailbox_v1::replay::ReplayWindow, store::lock,
 };
 
+mod accounts;
 mod close;
 mod fetch;
 mod limits;
 mod publish;
+mod rate;
+#[cfg(test)]
+mod rate_tests;
 mod registry;
 
+pub use accounts::{DirectoryStoredAccounts, StoredAccounts, StoredAccountsError};
 pub use close::CloseOutcome;
+pub use limits::LinkingLimits;
 pub use publish::PublishOutcome;
+use rate::PublishRates;
+pub use rate::{PublishRate, PublishRateError};
 use registry::{AccountKey, Registry};
 
 /// Whether this node serves the linking requests of ADR 0025 §2.5.
@@ -94,6 +110,11 @@ pub struct LinkingParts {
     pub window: ReplayWindow,
     /// Whether linking is served at all (ND1).
     pub mode: LinkingMode,
+    /// The accounts this node already holds an `IdentityDoc` for (step 10).
+    pub accounts: Arc<dyn StoredAccounts>,
+    /// The publish rate, the global cap and the room for rate buckets
+    /// (ADR 0025 §2.6.6).
+    pub limits: LinkingLimits,
 }
 
 /// The live linking bundles of one node (ADR 0025 §2.6). See the module
@@ -104,6 +125,9 @@ pub struct LinkingService {
     challenges: Arc<ChallengeBook>,
     intro: Arc<IntroService>,
     mode: LinkingMode,
+    accounts: Arc<dyn StoredAccounts>,
+    /// The publish buckets of step 6. Never held together with `state`.
+    rates: Mutex<PublishRates>,
     state: Mutex<Registry>,
 }
 
@@ -117,8 +141,20 @@ impl LinkingService {
             challenges: parts.challenges,
             intro: parts.intro,
             mode: parts.mode,
-            state: Mutex::new(Registry::default()),
+            accounts: parts.accounts,
+            rates: Mutex::new(PublishRates::new(
+                parts.limits.publish_rate,
+                parts.limits.max_tracked_prefixes,
+            )),
+            state: Mutex::new(Registry::new(parts.limits.live_cap())),
         }
+    }
+
+    /// How many source prefixes have a publish bucket that is not full: never
+    /// more than `max_tracked_prefixes` (ND5).
+    #[must_use]
+    pub fn tracked_publish_buckets(&self) -> usize {
+        lock(&self.rates).tracked()
     }
 
     /// Whether this node answers the linking requests of ADR 0025 §2.5.
@@ -146,6 +182,7 @@ impl LinkingService {
     /// whole or gone, never an entry without its binding. Lock order is always
     /// registry, then intro.
     fn expire(&self, now_ms: u64) {
+        lock(&self.rates).sweep(now_ms);
         let mut state = lock(&self.state);
         for account in state.take_expired(now_ms) {
             self.delete_queue(&account);

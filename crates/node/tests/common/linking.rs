@@ -20,7 +20,14 @@ use pigeon_crypto::{
     intro_queue_key::intro_queue_key,
     registration_id::RegistrationId,
 };
-use pigeon_node::connection_gate::SourcePrefix;
+use pigeon_node::{
+    challenge::{ChallengeBook, ChallengeLimits},
+    connection_gate::SourcePrefix,
+    linking::{
+        LinkingLimits, LinkingMode, LinkingParts, LinkingService, StoredAccounts,
+        StoredAccountsError,
+    },
+};
 use pigeon_platform::clock::{Clock as _, ManualClock};
 use pigeon_proto::{
     challenge::ChallengeNonce,
@@ -458,4 +465,118 @@ pub fn raw_challenge(purpose: u8, subject: &[u8]) -> Vec<u8> {
     let mut body = vec![0x08, purpose];
     body.extend(field(2, subject));
     field(3, &body)
+}
+
+/// `u = p + 1` for `p = 2^255 - 19`: a non-canonical encoding of the point with
+/// `u = 1` (ADR 0001 section 2.9, "x >= p").
+pub const NON_CANONICAL_POINT: [u8; 32] = {
+    let mut point = [0xFF; 32];
+    point[0] = 0xEE;
+    point[31] = 0x7F;
+    point
+};
+
+/// `PublishLinkingBundle` from the prefix `prefix` (IPv4, the whole address).
+pub fn publish_as(node: &IntroNode, prefix: u32, bytes: &[u8; LINKING_BUNDLE_BYTES]) -> Response {
+    publish_from(node, Some(SourcePrefix::V4(prefix)), bytes)
+}
+
+/// One publish that spends one token of `prefix` and nothing else: a real
+/// bundle whose identity key was replaced by a non-canonical point, which is
+/// `INVALID` at step 7, after the rate (ADR 0025 section 2.6.1 step 6) and
+/// before every lookup, cap and signature.
+pub fn spend_token(node: &IntroNode, prefix: u32) -> Response {
+    let invitation = Invitation::now(node);
+    let bytes = with_curve_point(invitation.bytes(), IDENTITY_AT, NON_CANONICAL_POINT);
+    publish_as(node, prefix, &bytes)
+}
+
+/// Asserts that `prefix` has exactly `tokens` publish tokens left: that many
+/// `spend_token` calls are answered `INVALID` (they reach step 7) and the next
+/// is `QUOTA_EXCEEDED` (step 6). It spends them.
+pub fn assert_tokens_left(node: &IntroNode, prefix: u32, tokens: usize) {
+    let invalid = Response::Error(pigeon_proto::mailbox_v1::ErrorCode::Invalid);
+    for spent in 0..tokens {
+        assert_eq!(
+            spend_token(node, prefix),
+            invalid,
+            "token {} of {tokens}",
+            spent + 1
+        );
+    }
+    assert_eq!(
+        spend_token(node, prefix),
+        Response::Error(pigeon_proto::mailbox_v1::ErrorCode::QuotaExceeded),
+        "the bucket must be empty after {tokens} tokens"
+    );
+}
+
+/// Stores a row in the `IdentityDoc` table of the node's directory for
+/// `account_id`, the way a real account's first document would sit there. The
+/// row holds the bytes of a real document of another account: the node only
+/// asks whether a row exists for this account (ADR 0025 section 2.6.1 step 10),
+/// and a temporary identity cannot sign a document for itself (ADR 0025
+/// section 2.1), so a row is the one way to stage "a stored `IdentityDoc` for
+/// the derived account".
+pub fn store_identity_row(node: &IntroNode, account_id: &[u8; ACCOUNT_ID_BYTES]) {
+    let record = super::records::Account::alice().doc(1, &[super::records::SERVED_NETWORK]);
+    let file = rusqlite::Connection::open(node.data_dir().join("directory.db")).unwrap();
+    file.execute(
+        "INSERT INTO identity_docs (account_id, record, format) VALUES (?1, ?2, 1)",
+        rusqlite::params![account_id.as_slice(), record],
+    )
+    .unwrap();
+}
+
+/// A directory without an `IdentityDoc`: step 10 never refuses, for the tests
+/// that build a `LinkingService` by hand and do not look at that step.
+pub struct NoStoredAccounts;
+
+impl StoredAccounts for NoStoredAccounts {
+    fn has_identity_doc(
+        &self,
+        _account_id: &[u8; ACCOUNT_ID_BYTES],
+    ) -> Result<bool, StoredAccountsError> {
+        Ok(false)
+    }
+}
+
+/// A `LinkingService` built by hand over the real intro queues of `node`, so a
+/// test can choose the stored-account lookup and the limits.
+pub fn linking_service(
+    node: &IntroNode,
+    accounts: std::sync::Arc<dyn StoredAccounts>,
+    limits: LinkingLimits,
+) -> LinkingService {
+    linking_service_in(node, LinkingMode::Public, accounts, limits)
+}
+
+/// As [`linking_service`], for a node in `mode`.
+pub fn linking_service_in(
+    node: &IntroNode,
+    mode: LinkingMode,
+    accounts: std::sync::Arc<dyn StoredAccounts>,
+    limits: LinkingLimits,
+) -> LinkingService {
+    let clock: std::sync::Arc<dyn pigeon_crypto::clock::Clock> = node.clock.clone();
+    let challenges = std::sync::Arc::new(
+        ChallengeBook::new(
+            ChallengeLimits {
+                ttl: Duration::from_secs(30),
+                max_outstanding: 16,
+                max_per_peer: 4,
+            },
+            clock.clone(),
+        )
+        .unwrap(),
+    );
+    LinkingService::new(LinkingParts {
+        clock,
+        challenges,
+        intro: node.intro.clone(),
+        window: node.config.write.replay_window().unwrap(),
+        mode,
+        accounts,
+        limits,
+    })
 }

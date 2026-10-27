@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The fixed values of the node side of device linking (ADR 0025 §2.6.3 and
 //! §2.6.6). They are not node settings: only the `created_at_ms` window (`W`,
-//! `--put-replay-window-secs`) and the publish rate (PS-616) are configurable.
+//! `--put-replay-window-secs`) and the publish rate (`--linking-publish-per-hour`
+//! and `--linking-publish-burst`, PS-616) are configurable.
+
+use super::rate::PublishRate;
 
 /// The invitation window of ADR 0025 §2.6.3: `FetchLinkingBundle` works in
 /// `[received_at, received_at + 120 s)`. The spec says the code expires after
@@ -21,7 +24,38 @@ pub(super) const LIVE_LIFETIME_MS: u64 = INVITATION_WINDOW_MS + DELIVERY_GRACE_M
 
 /// Live temporary bundles per source prefix per node (ADR 0025 §2.6.6):
 /// `QUOTA_EXCEEDED` from the third (ADR 0021 §2.7, user decision 2026-10-24
-/// Q10). The global cap of the same table is PS-616.
+/// Q10).
 pub(super) const LIVE_BUNDLES_PER_PREFIX: usize = 2;
 
+/// What one provisioning may take of the linking reserve, in bytes: the
+/// largest blob of a temporary queue, 256 KiB (ADR 0025 §2.6.6, ADR 0021
+/// §2.7). The global cap is the reserve divided by it, rounded down.
+const PROVISIONING_BYTES: u64 = 256 * 1024;
+
 const _: () = assert!(LIVE_LIFETIME_MS == 180_000);
+
+/// What the node hands the linking service to size its memory (ADR 0025
+/// §2.6.6): the publish rate, the reserve that sets the global cap and the room
+/// for the rate buckets.
+#[derive(Clone, Copy, Debug)]
+pub struct LinkingLimits {
+    /// The publish rate of one source prefix (step 6).
+    pub publish_rate: PublishRate,
+    /// Bytes of the intro budget reserved for temporary linking queues
+    /// (`--intro-linking-reserve-bytes`).
+    pub linking_reserve_bytes: u64,
+    /// Most publish buckets tracked: the request limiter's total of parked
+    /// buckets (`--max-incoming-connections`), so no new setting (ND5).
+    pub max_tracked_prefixes: usize,
+}
+
+impl LinkingLimits {
+    /// The most live bundles this node holds over all prefixes (step 11):
+    /// `floor(linking_reserve_bytes / 256 KiB)`, 16 at the default 4 MiB and 4 at
+    /// the 1 MiB floor. A reserve below one provisioning gives `0`: nothing is
+    /// admitted.
+    #[must_use]
+    pub fn live_cap(&self) -> usize {
+        usize::try_from(self.linking_reserve_bytes / PROVISIONING_BYTES).unwrap_or(usize::MAX)
+    }
+}

@@ -80,18 +80,28 @@ pub(super) enum Commit {
     Applied,
     /// Another bundle took the account meanwhile.
     Denied,
-    /// The prefix's slots filled meanwhile.
+    /// The prefix's slots or the node's global places filled meanwhile.
     QuotaExceeded,
 }
 
 /// The live invitations and the per-prefix counts of one node.
-#[derive(Default)]
 pub(super) struct Registry {
     live: HashMap<AccountKey, LiveBundle>,
     per_prefix: HashMap<SourcePrefix, usize>,
+    /// Most live invitations over all prefixes (ADR 0025 §2.6.6).
+    global_cap: usize,
 }
 
 impl Registry {
+    /// No live invitation; the node holds at most `global_cap` of them.
+    pub(super) fn new(global_cap: usize) -> Self {
+        Self {
+            live: HashMap::new(),
+            per_prefix: HashMap::new(),
+            global_cap,
+        }
+    }
+
     /// How a live account compares with `bytes` (ADR 0025 §2.6.1 steps 9 and
     /// 10).
     pub(super) fn duplicate(
@@ -110,6 +120,12 @@ impl Registry {
     /// (ADR 0025 §2.6.1 step 11, §2.6.6).
     pub(super) fn at_prefix_cap(&self, prefix: &SourcePrefix) -> bool {
         self.prefix_live(prefix) >= LIVE_BUNDLES_PER_PREFIX
+    }
+
+    /// Whether the node already holds its global cap of live bundles (ADR 0025
+    /// §2.6.1 step 11, §2.6.6).
+    pub(super) fn at_global_cap(&self) -> bool {
+        self.live.len() >= self.global_cap
     }
 
     /// The live bundles of `prefix`.
@@ -155,7 +171,7 @@ impl Registry {
             Duplicate::OtherBytes => return Commit::Denied,
             Duplicate::None => {}
         }
-        if self.at_prefix_cap(&prefix) {
+        if self.at_prefix_cap(&prefix) || self.at_global_cap() {
             return Commit::QuotaExceeded;
         }
         self.live.insert(

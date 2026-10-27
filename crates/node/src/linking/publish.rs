@@ -10,17 +10,23 @@
 //! - 4: `created_at_ms` inside `W` of the node's clock, otherwise
 //!   [`PublishOutcome::TimestampRefused`] with the node's time;
 //! - 5: the requester has a source prefix, otherwise `DENIED`;
+//! - 6: one token of the publish rate of the source prefix, otherwise
+//!   `QUOTA_EXCEEDED`. The token is spent whatever steps 7 to 13 answer, and
+//!   steps 1 to 5 spend none;
 //! - 7 and 8: the three curve keys in canonical form and the derived account id
 //!   (`LinkingBundle::check_keys`);
 //! - 9 to 11, read only: a byte-identical retry, another bundle for a live
-//!   account, the per-prefix cap;
+//!   account or an `IdentityDoc` stored for the account (`DENIED`), the
+//!   per-prefix cap and the global cap (`QUOTA_EXCEEDED`);
 //! - 12: the three signatures, outside every lock
 //!   ([`CanonicalLinkingBundle::verify`]);
 //! - 13: the commit under the lock: steps 9 to 11 checked again, the entry
 //!   stored, the temporary queue bound with the witness.
 //!
-//! The publish rate of step 6, the stored-account lookup of step 10 and the
-//! global cap of step 11 are not here: they are PS-616.
+//! The stored-account lookup of step 10 runs outside the registry lock, and
+//! step 13 does not repeat it: an `IdentityDoc` stored while a bundle is live
+//! does not unbind the queue before its expiry (ND4, producer ruling
+//! 2026-10-26).
 //!
 //! [`CanonicalLinkingBundle::verify`]: pigeon_crypto::identity_records::linking_bundle::verified::CanonicalLinkingBundle::verify
 
@@ -44,10 +50,12 @@ pub enum PublishOutcome {
     /// `INVALID`: a structure, key-form or length failure (ADR 0025 §2.6.1
     /// steps 2, 3 and 7).
     Invalid,
-    /// `DENIED`: no prefix, a live account with other bytes, or a signature
-    /// that does not verify.
+    /// `DENIED`: no prefix, a live account with other bytes, an account with a
+    /// stored `IdentityDoc` (or a lookup that failed), or a signature that does
+    /// not verify.
     Denied,
-    /// `QUOTA_EXCEEDED`: the prefix already holds its live bundles.
+    /// `QUOTA_EXCEEDED`: the publish rate of the prefix is spent, the prefix
+    /// already holds its live bundles, or the node holds its global cap.
     QuotaExceeded,
     /// `TimestampRefusedResponse`: `created_at_ms` outside `W`, with the node's
     /// time so the new device can sign again.
@@ -93,21 +101,31 @@ impl LinkingService {
         let Some(prefix) = source else {
             return PublishOutcome::Denied;
         };
+        // Step 6: the token, spent from here on whatever the answer.
+        if !lock(&self.rates).take(prefix, now_ms) {
+            return PublishOutcome::QuotaExceeded;
+        }
         // Steps 7 and 8: canonical key forms, then the derived account.
         let Ok(canonical) = parsed.check_keys() else {
             return PublishOutcome::Invalid;
         };
         let account = *canonical.account_id().as_bytes();
-        // Steps 9 to 11, read only, before any signature: a retry changes
-        // nothing, other bytes are refused, a full prefix is refused.
+        // Steps 9 and 10, read only, before any signature: a retry changes
+        // nothing, other bytes for a live account are refused.
+        match lock(&self.state).duplicate(&account, canonical.as_bytes()) {
+            Duplicate::SameBytes => return PublishOutcome::Applied,
+            Duplicate::OtherBytes => return PublishOutcome::Denied,
+            Duplicate::None => {}
+        }
+        // Step 10, the stored half, outside every lock: a lookup that cannot
+        // answer is a refusal, not "no account".
+        if self.accounts.has_identity_doc(&account).unwrap_or(true) {
+            return PublishOutcome::Denied;
+        }
+        // Step 11, read only: the prefix cap and the global cap.
         {
             let state = lock(&self.state);
-            match state.duplicate(&account, canonical.as_bytes()) {
-                Duplicate::SameBytes => return PublishOutcome::Applied,
-                Duplicate::OtherBytes => return PublishOutcome::Denied,
-                Duplicate::None => {}
-            }
-            if state.at_prefix_cap(&prefix) {
+            if state.at_prefix_cap(&prefix) || state.at_global_cap() {
                 return PublishOutcome::QuotaExceeded;
             }
         }

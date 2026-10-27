@@ -26,9 +26,9 @@ use common::{
         BUNDLE_SIGNATURE_AT, CREATED_AT_WINDOW_MS, CURVE_KEY_FIELDS, DEVICE_AT, IDENTITY_AT,
         INVITATION_WINDOW_MS, Invitation, KYBER_PREKEY_AT, KYBER_PREKEY_SIGNATURE_AT,
         SIGNATURE_FIELDS, SIGNED_PREKEY_AT, SIGNED_PREKEY_SIGNATURE_AT, VERSION_AT, advance_ms,
-        assert_nothing_bound, blobs_of, fetch, fetched_bundle, now_ms, publish, publish_from, read,
-        read_challenge, read_with, splice, with_byte, with_curve_point, with_malleated_scalar,
-        with_registration_id_bytes,
+        assert_nothing_bound, blobs_of, fetch, fetched_bundle, now_ms, publish, publish_as,
+        publish_from, read, read_challenge, read_with, splice, with_byte, with_curve_point,
+        with_malleated_scalar, with_registration_id_bytes,
     },
     records::{Account, Device},
 };
@@ -195,6 +195,9 @@ fn a_non_canonical_or_torsion_curve_key_is_invalid_and_binds_nothing() {
     // signature check would answer DENIED.
     let node = IntroNode::new(&[]);
     let invitation = Invitation::now(&node);
+    // Nine refusals pass step 6, so each comes from its own source prefix:
+    // one prefix holds a burst of five (ADR 0025 §2.6.6).
+    let mut prefix = 100;
     for at in CURVE_KEY_FIELDS {
         let mut high_bit_alias = [0; 32];
         high_bit_alias.copy_from_slice(&invitation.bytes()[at + 1..at + 33]);
@@ -205,7 +208,12 @@ fn a_non_canonical_or_torsion_curve_key_is_invalid_and_binds_nothing() {
             ("high bit set on the real key", high_bit_alias),
         ] {
             let forged = with_curve_point(invitation.bytes(), at, point);
-            assert_eq!(publish(&node, &forged), invalid(), "{name} at offset {at}");
+            prefix += 1;
+            assert_eq!(
+                publish_as(&node, prefix, &forged),
+                invalid(),
+                "{name} at offset {at}"
+            );
         }
     }
     assert_nothing_bound(&node, &invitation);

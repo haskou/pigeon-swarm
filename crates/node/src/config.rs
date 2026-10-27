@@ -18,6 +18,7 @@ use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 mod connection_limits;
 mod identity_admission;
 mod intro;
+mod linking;
 mod write;
 
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
@@ -334,6 +335,8 @@ impl Config {
             .map_err(|error| error.to_string())?;
         self.write
             .replay_window()
+            .map_err(|error| error.to_string())?;
+        self.linking_publish_rate()
             .map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());

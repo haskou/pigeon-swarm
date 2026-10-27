@@ -20,7 +20,10 @@ use crate::{
         IntroLimitsError, IntroService,
         wiring::{IntroWiring, IntroWiringError},
     },
-    linking::{LinkingMode, LinkingParts, LinkingService},
+    linking::{
+        DirectoryStoredAccounts, LinkingLimits, LinkingMode, LinkingParts, LinkingService,
+        PublishRateError,
+    },
     read_auth::{MailboxReadAuth, ReadAuthSetupError},
     registration::RegistrationService,
     store::SqliteMailboxStore,
@@ -39,6 +42,9 @@ pub enum MailboxV1WiringError {
     /// The intro queues could not be opened.
     #[error(transparent)]
     Intro(#[from] IntroWiringError),
+    /// The publish rate of the linking bundles is refused.
+    #[error(transparent)]
+    PublishRate(#[from] PublishRateError),
     /// The read authorization could not be set up.
     #[error(transparent)]
     ReadAuth(#[from] ReadAuthSetupError),
@@ -83,9 +89,10 @@ pub fn build(
         config.challenge_limits(),
         clock.clone(),
     )?);
+    let intro_limits = config.intro_limits()?;
     let intro = IntroWiring {
         data_dir: &config.data_dir,
-        limits: config.intro_limits()?,
+        limits: intro_limits,
         directory,
         node_peer_id,
         challenges: challenges.clone(),
@@ -101,6 +108,14 @@ pub fn build(
         intro: intro.clone(),
         window: config.write.replay_window()?,
         mode: LinkingMode::Public,
+        accounts: Arc::new(DirectoryStoredAccounts::new(directory.service())),
+        limits: LinkingLimits {
+            publish_rate: config.linking_publish_rate()?,
+            linking_reserve_bytes: intro_limits.linking_reserve_bytes(),
+            // The request limiter's total of parked buckets (ND5).
+            max_tracked_prefixes: usize::try_from(config.max_incoming_connections)
+                .unwrap_or(usize::MAX),
+        },
     }));
     let reads = MailboxReadAuth::new(store.clone(), challenges, clock.as_ref())?;
     let writes = WriteService::new(WriteParts {

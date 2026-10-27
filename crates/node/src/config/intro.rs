@@ -10,6 +10,7 @@
 
 use clap::Args;
 
+use super::linking::LinkingArgs;
 use crate::intro::{
     IntroLimits, IntroLimitsError, IntroSettings,
     sweep::{ExpirySweepInterval, SweepIntervalError},
@@ -66,6 +67,11 @@ pub struct IntroArgs {
     /// being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour`.
     #[arg(long, env = "PIGEON_INTRO_PREFIX_BURST", default_value_t = 20)]
     pub intro_prefix_burst: u32,
+
+    /// The publish rate of the temporary linking bundles (PS-616); nested here
+    /// so the settings of the intro queues stay in one place.
+    #[command(flatten)]
+    pub linking: LinkingArgs,
 }
 
 impl IntroArgs {

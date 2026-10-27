@@ -328,8 +328,10 @@ Cheap before expensive, counters and lookups before any signature, the same orde
    extends a lifetime. (The bytes equal a bundle that was verified when it was stored.)
 10. **Lookups**: a live bundle for this `account_id` with other bytes, or a stored `IdentityDoc` for this `account_id`
     (a real account), is `DENIED`. The second case can only arise if the account's own identity key signed a linking
-    bundle, which 2.1 forbids by type; it is refused anyway so that a real account's intro queue can never carry a
-    linking binding, which `queue_owner` would prefer over the custodian.
+    bundle, which 2.1 forbids by type; it is refused anyway so that a real account's intro queue is not bound at
+    publish time, because `queue_owner` prefers the binding over the custodian. The refusal is publish-time only: if
+    the `IdentityDoc` arrives later, the binding keeps answering for the temporary queue key until its expiry
+    (at most 180 s, ND4); the custodian wins only for an account that was stored when the bundle was published.
 11. **Caps** (read only): the prefix holds fewer than **2** live temporary bundles at this node (ADR 0021 §2.7, user
     decision Q10), and the node holds fewer than the global cap of 2.6.6 (value LV7); otherwise `QUOTA_EXCEEDED`.
 12. **Signatures**, all with canonical scalars (`s < L`), under `identity_public_key`: first `bundle_signature` over the
@@ -338,8 +340,9 @@ Cheap before expensive, counters and lookups before any signature, the same orde
     or a cap that filled meanwhile), then the bundle is stored (2.6.7), the prefix's live count goes up, and
     `open_linking_queue(&verified)` binds the queue. The answer is `PublishLinkingBundleResponse`.
 
-A request with several faults gets the first refusal of this order. A peer without the temporary identity key is
-refused after at most step 12, which is three `XEdDSA` verifications, paid for by one token of its own prefix.
+A request with several faults gets the first refusal of this order. A peer without the temporary identity key
+fails at the first verification (the bundle signature covers the other two); a peer with its own fresh key can force
+all three. Either way the refusal is paid for by one token of its own prefix.
 
 #### 2.6.2 The witness `VerifiedLinkingBundle`
 
@@ -408,7 +411,7 @@ close when the QR display ends at 120 s, because a provisioning may still be in 
 | Limit | Value | Source |
 |---|---|---|
 | Live temporary bundles per source prefix per node | 2 | user decision 2026-10-24 (ADR 0021 Q10) |
-| Publish rate per source prefix | 10 per hour, burst 5 (LV2) | proposal; validated node settings `linking_publish_per_hour` (range 1 to 60) and `linking_publish_burst` (range 1 to 20, at most the hourly value); the ranges follow the ADR 0014 §2.7 pattern and are the technical director's to confirm |
+| Publish rate per source prefix | 10 per hour, burst 5 (LV2) | proposal; validated node settings `linking_publish_per_hour` (range 1 to 60) and `linking_publish_burst` (range 1 to 20, at most the hourly value); the ranges follow the ADR 0014 §2.7 pattern and are fixed by the acceptance criteria of PS-616 (values confirmed by the user on 2026-10-25); the flags are `--linking-publish-per-hour` and `--linking-publish-burst` |
 | Live temporary bundles per node | `floor(linking_reserve_bytes / 262 144)`: 16 with the default reserve of a 1 GiB quota, 4 at the reserve floor (LV7) | derived, no new knob: the number of 256 KiB provisionings (2.8.1) the reserve can hold. It **counts** invitations and **does not earmark** reserve bytes for them: a live invitation reserves nothing, so the reserve can be full while the cap still admits invitations (2.10, R8) |
 | Blobs and bytes of a temporary queue | the per-queue caps of ADR 0021 §2.7 | unchanged |
 | Writers into a temporary queue | the intro limiter and the per-prefix share of ADR 0021 §2.7 | unchanged |
@@ -854,9 +857,14 @@ without the private-gate design and may come later as `psw2`. Caveats that come 
 lifetime (2.6), the existing device's checks E3 to E9, the provisioning (2.8) and the reply (2.8.4). Only the code
 layout (2.4) and E2 would change under (b).
 
-**Refusals under (a).** A node of a private network refuses an unadmitted client at its gate, so a
-`PublishLinkingBundle` never reaches its linking handler; the new device then uses a public node (N0). An existing
-device that cannot reach the public network says "this device cannot reach the node of the code".
+**Refusals under (a).** The membership gate of a private network applies to node-to-node connections only: the client
+endpoint of a private-network node admits any `PeerId` (ADR 0026 §1.2, ADR 0018 §1 and O8), so a linking request from a
+new device is **not** stopped before the handler. The handler of a node of a private network refuses it: every linking
+request (`PublishLinkingBundle`, `FetchLinkingBundle`, `CloseLinking` and the `LINKING_CLOSE` challenge) is answered
+`DENIED`, the same answer as a node without the service, with no state kept, no nonce issued and no publish token
+spent. The mode is an internal setting of the node, never a wire flag or a client choice (card PS-610, ND1). The new
+device then uses a public node (N0). An existing device that cannot reach the public network says "this device cannot
+reach the node of the code".
 
 ## 3. Threat table
 
@@ -1068,3 +1076,4 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-10-25 | PS-592 (fix-before-QA list of the security-lead approval, round 2) | 2.8.4 A8 and A9: the reply's grants are stored only after `DeviceList` v+1 was published; "free device id" defined as in ADR 0011 §2.6 points 2 and 4. 2.13: follow-ups F-R2a (private-only accounts under LV11 option (a)) and F-R2b (new device waiting for `DeviceList` v+1) |
 | 2026-10-25 | PS-603 | 2.13 and 2.14: F-R2a points to ADR 0026 (Proposed; client-endpoint hints in the provisioning, option H chosen by the user on 2026-10-25). The amendments of 2.7, 2.8.2, 2.8.3 and 2.8.4 that ADR 0026 proposes are given as text in its section 9, for a docs card |
 | 2026-10-25 | PS-592 (rework after security-lead review SL-R3, round 1) | F1: the provisioning goes to a verified linking target and ADR 0011 §2.6 is amended (2.8.1, section 8); LV8 named as an exception to Q2. F2: the step-3 reply designed in full (2.8.4, T19, LV10). F3: what the node learns corrected (2.11, R7, T8, T17) with a spec §4.8 row. F4: network and address choice with options, user decides (2.14, LV11). F5: the reserve-earmark residual (2.10, R8). F6: zeroize test bound to field types and the libsignal residual (2.1, R9). F7: amendments applied or given as text (section 8), "single use" (2.9), the witness field list (2.6.2). F8: N6 over every blob read and the grant accept checks (2.8.3). Info: unpad floor, publish before showing, restart, Kyber posture |
+| 2026-10-27 | PS-616 (user decision 2026-10-26, ND1; producer rulings 2026-10-26, ND4 and ND5) | 2.14 "Refusals under (a)": a private network gate does not stop a client-endpoint linking request before the handler (the client endpoint admits any `PeerId`, ADR 0026 §1.2, ADR 0018 O8); the private-mode handler answers `DENIED` with no state, no nonce and no token. 2.6.1 steps 6, 10 and 11 and 2.6.6 are implemented as written (publish rate settings `--linking-publish-per-hour` 1 to 60 and `--linking-publish-burst` 1 to 20, at most the hourly rate; stored-`IdentityDoc` refusal; global cap `floor(linking_reserve_bytes / 262 144)`). ND4: step 10 is a publish-time check only: an `IdentityDoc` stored while a bundle is live does not drop the binding, which keeps answering for the temporary queue key until its expiry (at most 180 s); the custodian wins only for accounts stored at publish time (A26). ND5: the tracked publish buckets are bounded by the total of the request limiter (`--max-incoming-connections`, no new knob); at the bound the oldest bucket is dropped, so a source that rotates through that many prefixes gets a fresh burst per prefix (residual of PS-128) |

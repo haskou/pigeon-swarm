@@ -116,6 +116,8 @@ meaning and what validation refuses.
 | `--intro-target-per-hour <n>` | `PIGEON_INTRO_TARGET_PER_HOUR` | 200 | Intro tickets issued per hour for one device, over all requesters. 1 to 1000, and not below `--intro-requester-per-hour`. |
 | `--intro-prefix-per-hour <n>` | `PIGEON_INTRO_PREFIX_PER_HOUR` | 100 | Intro tickets one source prefix may take per hour over all devices. 1 to 1000. |
 | `--intro-prefix-burst <n>` | `PIGEON_INTRO_PREFIX_BURST` | 20 | Intro tickets one source prefix may take over all devices at once after being idle. 1 to 100, and not above `--intro-prefix-per-hour`. |
+| `--linking-publish-per-hour <n>` | `PIGEON_LINKING_PUBLISH_PER_HOUR` | 10 | Temporary device-linking bundles one source prefix may publish per hour (ADR 0025 section 2.6.6). One token is spent for every publish that gets past the checks of its size, structure, time and source prefix, whatever the answer. 1 to 60. |
+| `--linking-publish-burst <n>` | `PIGEON_LINKING_PUBLISH_BURST` | 5 | Linking publishes one source prefix may make at once after being idle. 1 to 20, and not above `--linking-publish-per-hour`. |
 | `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
 
@@ -291,6 +293,47 @@ holder of its device id, the queue of that device is deleted, once inside the
 list's transaction and once more after it commits. The node never writes a
 source prefix to disk, so after a restart the per-source shares start again at
 zero.
+
+## Device linking
+
+A new device that wants to join an account publishes a temporary *linking
+bundle* at a node of the public network and shows its code (ADR 0025). The node
+keeps the bundle in memory only, for two minutes plus a one-minute grace, and
+answers the requests of ADR 0025 section 2.5 on `/pigeon/mailbox/1`. A node of a
+private network answers every one of them `DENIED`, keeps no state and issues no
+challenge. The node checks a publish in this order, cheap before expensive, and
+the first refusal is the answer (section 2.6.1):
+
+1. A request over 1905 bytes is refused while it is read, and a bundle that is
+   not exactly 1881 bytes, or has a wrong version, key type or registration id,
+   is `INVALID`.
+2. A `created_at_ms` further than `--put-replay-window-secs` from the node's
+   clock gets the node's time back. A connection with no IP source address is
+   `DENIED`.
+3. **The publish rate of the source prefix** (`--linking-publish-per-hour`,
+   `--linking-publish-burst`): a prefix with no token left gets
+   `QUOTA_EXCEEDED`. Otherwise one token is spent here, whatever the later checks
+   answer, so a stream of bad bundles costs the sender its allowance. The refusals
+   of the first two points spend none. A prefix has a bucket only while it is not
+   full; the buckets are kept in memory, never written to disk or logged, and
+   bounded by the same number as the request-rate buckets of closed connections
+   (`--max-incoming-connections`): past it the oldest bucket is dropped, so a
+   source that rotates through that many prefixes can get a fresh burst for each
+   (the connection limits still apply to it).
+4. The three keys must be in canonical form (`INVALID`).
+5. A byte-identical retry of a live bundle is answered as applied and changes
+   nothing. Other bytes for a live account, or an account that already has an
+   `IdentityDoc` stored on this node, are `DENIED`. The refusal is publish-time
+   only: if the `IdentityDoc` arrives later, the binding keeps answering for the
+   temporary queue key until its expiry (at most 180 seconds). A node that
+   cannot read its directory answers `DENIED` as well.
+6. **The caps**: a source prefix holds at most 2 live bundles, and the node holds
+   at most `floor(--intro-linking-reserve-bytes / 262144)` (16 with the default
+   reserve, 4 at the 1 MiB floor); the next is `QUOTA_EXCEEDED`. The count is of
+   invitations, not of reserved bytes.
+7. Only then are the three signatures verified; any failure is `DENIED`.
+
+The rate, the live counts and the bundles are forgotten at a restart.
 
 ## Logs
 

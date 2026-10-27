@@ -24,7 +24,10 @@ mod common;
 
 use common::{
     intro_node::{IntroNode, ServedIntro, denied},
-    linking::{Invitation, assert_nothing_bound, field, raw_close, raw_fetch, raw_publish},
+    linking::{
+        IDENTITY_AT, Invitation, NON_CANONICAL_POINT, assert_nothing_bound, field, raw_close,
+        raw_fetch, raw_publish, with_curve_point,
+    },
     raw_v1::RawClient,
 };
 use libp2p::PeerId;
@@ -243,5 +246,32 @@ async fn a_refused_publish_stream_leaves_the_connection_able_to_ask_again() {
     assert_eq!(
         wire.try_send(raw_fetch(&[0x42; ACCOUNT_ID_BYTES])).await,
         Some(denied())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publishes_refused_by_size_spend_no_publish_token() {
+    // PS-616 (SL-R618 review): step 1 of ADR 0025 section 2.6.1 comes before the
+    // rate of step 6, so a refusal by size costs the sender no token. Eight
+    // over-cap publishes, more than the burst of five, leave all five tokens:
+    // five publishes that reach step 7 are `INVALID` and the sixth is
+    // `QUOTA_EXCEEDED`.
+    let mut wire = Wire::start().await;
+    for _ in 0..8 {
+        let mut stream = raw_publish(wire.invitation.bytes());
+        stream.resize(THREE_HUNDRED_KIB, 0);
+        wire.expect_refused(stream, "publish + 300 KiB").await;
+    }
+    let non_canonical = with_curve_point(wire.invitation.bytes(), IDENTITY_AT, NON_CANONICAL_POINT);
+    for token in 1..=5 {
+        assert_eq!(
+            wire.try_send(raw_publish(&non_canonical)).await,
+            Some(Response::Error(ErrorCode::Invalid)),
+            "token {token}"
+        );
+    }
+    assert_eq!(
+        wire.try_send(raw_publish(&non_canonical)).await,
+        Some(Response::Error(ErrorCode::QuotaExceeded))
     );
 }

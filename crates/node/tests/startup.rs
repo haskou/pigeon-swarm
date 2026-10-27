@@ -160,3 +160,38 @@ fn an_intro_database_that_cannot_be_opened_stops_the_node_at_startup() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("cannot open the intro queues"), "{stderr}");
 }
+
+#[test]
+fn a_linking_publish_rate_out_of_range_stops_the_node_at_startup() {
+    // PS-616, SL-T610 B7: the publish rate of device linking is validated by
+    // `Config::validate` before the node opens anything. The text is the
+    // range refusal of the validation, not a parser message.
+    for (flags, refusal) in [
+        (
+            ["--linking-publish-per-hour", "61"],
+            "--linking-publish-per-hour must be 1 to 60",
+        ),
+        (
+            ["--linking-publish-burst", "21"],
+            "--linking-publish-burst must be 1 to 20",
+        ),
+        (
+            ["--linking-publish-burst", "0"],
+            "--linking-publish-burst must be 1 to 20",
+        ),
+        (
+            ["--linking-publish-per-hour", "4"],
+            "--linking-publish-burst must not exceed --linking-publish-per-hour",
+        ),
+    ] {
+        let stderr = refused_start_stderr(&flags);
+        assert!(stderr.contains(refusal), "{flags:?}: {stderr}");
+    }
+}
+
+#[test]
+fn an_unknown_linking_flag_stops_the_node_at_startup() {
+    let stderr = refused_start_stderr(&["--linking-publish-per-day", "5"]);
+    assert!(stderr.contains("unexpected argument"), "{stderr}");
+    assert!(stderr.contains("--linking-publish-per-day"), "{stderr}");
+}

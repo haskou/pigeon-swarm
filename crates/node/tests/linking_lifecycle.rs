@@ -20,10 +20,10 @@ use std::sync::Arc;
 use common::{
     intro_node::{INTRO_BLOB_BYTES, IntroNode, denied},
     linking::{
-        BUNDLE_SIGNATURE_AT, INVITATION_WINDOW_MS, Invitation, LIFETIME_MS, advance_ms, blobs_of,
-        close, close_as, close_challenge, deliver_blob, fetch, fetched_bundle, now_ms, publish,
-        publish_from, put, put_device, queue_key, read, read_challenge, read_with, reserve,
-        reserve_device, with_malleated_scalar,
+        BUNDLE_SIGNATURE_AT, INVITATION_WINDOW_MS, Invitation, LIFETIME_MS, NoStoredAccounts,
+        advance_ms, blobs_of, close, close_as, close_challenge, deliver_blob, fetch,
+        fetched_bundle, now_ms, publish, publish_from, put, put_device, queue_key, read,
+        read_challenge, read_with, reserve, reserve_device, with_malleated_scalar,
     },
     records::{Account, Device},
 };
@@ -33,7 +33,7 @@ use pigeon_node::{
     challenge::{ChallengeBook, ChallengeLimits},
     connection_gate::SourcePrefix,
     intro::QueueKind,
-    linking::{LinkingMode, LinkingParts, LinkingService},
+    linking::{LinkingLimits, LinkingMode, LinkingParts, LinkingService, PublishRate},
     mailbox_v1::Peers,
 };
 use pigeon_proto::mailbox_v1::{
@@ -721,6 +721,12 @@ fn mailbox_with_mode(
         intro: node.intro.clone(),
         window: node.config.write.replay_window().unwrap(),
         mode,
+        accounts: Arc::new(NoStoredAccounts),
+        limits: LinkingLimits {
+            publish_rate: PublishRate::default(),
+            linking_reserve_bytes: 4 * 1024 * 1024,
+            max_tracked_prefixes: 512,
+        },
     });
     (
         node.mailbox.clone().serving_linking(Arc::new(linking)),

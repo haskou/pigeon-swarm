@@ -33,10 +33,17 @@ fn bundle(identity: &TemporaryIdentity, created_at_ms: u64) -> VerifiedLinkingBu
 
 const PREFIX: SourcePrefix = SourcePrefix::V4(7);
 
+/// A global cap that these tests do not reach.
+const ROOMY: usize = 1_000;
+
+fn registry() -> Registry {
+    Registry::new(ROOMY)
+}
+
 #[test]
 fn a_prefix_holds_two_live_bundles_and_refuses_a_third() {
     let clock = clock();
-    let mut registry = Registry::default();
+    let mut registry = registry();
     for _ in 0..2 {
         let account = bundle(&identity(&clock), START_MS);
         assert!(matches!(
@@ -57,7 +64,7 @@ fn a_prefix_holds_two_live_bundles_and_refuses_a_third() {
 #[test]
 fn another_prefix_is_not_charged_for_a_full_one() {
     let clock = clock();
-    let mut registry = Registry::default();
+    let mut registry = registry();
     for _ in 0..2 {
         let account = bundle(&identity(&clock), START_MS);
         assert!(matches!(
@@ -75,7 +82,7 @@ fn another_prefix_is_not_charged_for_a_full_one() {
 #[test]
 fn the_same_bytes_again_are_applied_and_keep_the_original_lifetime() {
     let clock = clock();
-    let mut registry = Registry::default();
+    let mut registry = registry();
     let original = bundle(&identity(&clock), START_MS);
     let account = *original.account_id().as_bytes();
     assert!(matches!(
@@ -106,7 +113,7 @@ fn the_same_bytes_again_are_applied_and_keep_the_original_lifetime() {
 fn other_bytes_for_a_live_account_are_denied_and_the_original_stays() {
     let clock = clock();
     let same_identity = identity(&clock);
-    let mut registry = Registry::default();
+    let mut registry = registry();
     let original = bundle(&same_identity, START_MS);
     let account = *original.account_id().as_bytes();
     assert!(matches!(
@@ -129,7 +136,7 @@ fn other_bytes_for_a_live_account_are_denied_and_the_original_stays() {
 #[test]
 fn a_bundle_is_fetchable_until_the_invitation_window_closes() {
     let clock = clock();
-    let mut registry = Registry::default();
+    let mut registry = registry();
     let original = bundle(&identity(&clock), START_MS);
     let account = *original.account_id().as_bytes();
     assert!(matches!(
@@ -153,7 +160,7 @@ fn a_bundle_is_fetchable_until_the_invitation_window_closes() {
 #[test]
 fn the_grace_ends_the_invitation_and_gives_the_prefix_slot_back() {
     let clock = clock();
-    let mut registry = Registry::default();
+    let mut registry = registry();
     let original = bundle(&identity(&clock), START_MS);
     let account = *original.account_id().as_bytes();
     assert!(matches!(
@@ -184,4 +191,87 @@ fn the_grace_ends_the_invitation_and_gives_the_prefix_slot_back() {
 fn a_private_node_serves_no_linking_request() {
     assert!(LinkingMode::Public.serves());
     assert!(!LinkingMode::Private.serves());
+}
+
+// --- the global cap (ADR 0025 §2.6.1 step 11, §2.6.6; SL-T610 B5) ---
+
+#[test]
+fn a_node_holds_the_global_cap_and_refuses_one_more_from_a_free_prefix() {
+    let clock = clock();
+    let mut registry = Registry::new(3);
+    for index in 0..3 {
+        let account = bundle(&identity(&clock), START_MS);
+        assert!(matches!(
+            registry.commit(account, START_MS, SourcePrefix::V4(index)),
+            Commit::Inserted
+        ));
+    }
+    assert!(registry.at_global_cap());
+    let fourth = bundle(&identity(&clock), START_MS);
+    assert_eq!(
+        registry.commit(fourth, START_MS, SourcePrefix::V4(99)),
+        Commit::QuotaExceeded
+    );
+    assert_eq!(registry.live_count(), 3);
+    assert_eq!(registry.prefix_live(&SourcePrefix::V4(99)), 0);
+}
+
+#[test]
+fn one_below_the_global_cap_still_admits() {
+    let clock = clock();
+    let mut registry = Registry::new(3);
+    for index in 0..2 {
+        let account = bundle(&identity(&clock), START_MS);
+        assert!(matches!(
+            registry.commit(account, START_MS, SourcePrefix::V4(index)),
+            Commit::Inserted
+        ));
+    }
+    assert!(!registry.at_global_cap());
+}
+
+#[test]
+fn a_byte_identical_retry_at_the_global_cap_is_applied() {
+    // Step 9 comes before step 11.
+    let clock = clock();
+    let mut registry = Registry::new(1);
+    let original = bundle(&identity(&clock), START_MS);
+    assert!(matches!(
+        registry.commit(original.clone(), START_MS, PREFIX),
+        Commit::Inserted
+    ));
+    assert_eq!(
+        registry.commit(original, START_MS, SourcePrefix::V4(8)),
+        Commit::Applied
+    );
+    assert_eq!(registry.live_count(), 1);
+}
+
+#[test]
+fn an_expired_invitation_is_a_global_place_again() {
+    let clock = clock();
+    let mut registry = Registry::new(1);
+    let first = bundle(&identity(&clock), START_MS);
+    assert!(matches!(
+        registry.commit(first, START_MS, PREFIX),
+        Commit::Inserted
+    ));
+    assert_eq!(registry.take_expired(START_MS + LIVE_LIFETIME_MS).len(), 1);
+    let next = bundle(&identity(&clock), START_MS);
+    assert!(matches!(
+        registry.commit(next, START_MS + LIVE_LIFETIME_MS, PREFIX),
+        Commit::Inserted
+    ));
+}
+
+#[test]
+fn a_cap_of_zero_admits_nothing() {
+    let clock = clock();
+    let mut registry = Registry::new(0);
+    let account = bundle(&identity(&clock), START_MS);
+    assert_eq!(
+        registry.commit(account, START_MS, PREFIX),
+        Commit::QuotaExceeded
+    );
+    assert_eq!(registry.live_count(), 0);
 }

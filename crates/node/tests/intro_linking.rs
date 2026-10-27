@@ -30,7 +30,7 @@ use std::{
 
 use common::{
     intro_node::{INTRO_BLOB_BYTES, IntroNode, denied},
-    linking::{self as invitations, Invitation},
+    linking::{self as invitations, Invitation, NoStoredAccounts},
     raw_v1::RawClient,
     records::{Account, Device},
 };
@@ -52,7 +52,9 @@ use pigeon_node::{
         adapters::{CryptoIntroQueueKeys, CryptoIntroReadVerifier},
         ports::{IntroDevices, IntroPortError, IntroReadVerifier},
     },
-    linking::{LinkingMode, LinkingParts, LinkingService, PublishOutcome},
+    linking::{
+        LinkingLimits, LinkingMode, LinkingParts, LinkingService, PublishOutcome, PublishRate,
+    },
     mailbox_v1::replay::ReplayWindow,
 };
 use pigeon_platform::clock::ManualClock;
@@ -1085,6 +1087,12 @@ fn a_queue_closed_while_the_proof_is_verified_is_denied() {
         intro: service.clone(),
         window: ReplayWindow::default(),
         mode: LinkingMode::Public,
+        accounts: Arc::new(NoStoredAccounts),
+        limits: LinkingLimits {
+            publish_rate: PublishRate::default(),
+            linking_reserve_bytes: 4 * 1024 * 1024,
+            max_tracked_prefixes: 512,
+        },
     });
     let linking = Temporary::new();
     assert_eq!(

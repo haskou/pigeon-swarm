@@ -1,0 +1,14 @@
+error[E0624]: method `close_linking_queue` is private
+ --> tests/ui/fail/close_linking_queue_is_not_public.rs:9:25
+  |
+9 |           let _ = service.close_linking_queue(account, 1);
+  |                           ^^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/intro/service/housekeeping.rs
+  |
+  | /     pub(crate) fn close_linking_queue(
+  | |         &self,
+  | |         account_id: &[u8; ACCOUNT_ID_BYTES],
+  | |         device_id: u8,
+  | |     ) -> Result<usize, IntroStoreError> {
+  | |_______________________________________- private method defined here

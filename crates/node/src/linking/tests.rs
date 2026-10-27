@@ -41,7 +41,7 @@ fn a_prefix_holds_two_live_bundles_and_refuses_a_third() {
         let account = bundle(&identity(&clock), START_MS);
         assert!(matches!(
             registry.commit(account, START_MS, PREFIX),
-            Commit::Inserted { .. }
+            Commit::Inserted
         ));
     }
     assert!(registry.at_prefix_cap(&PREFIX));
@@ -62,13 +62,13 @@ fn another_prefix_is_not_charged_for_a_full_one() {
         let account = bundle(&identity(&clock), START_MS);
         assert!(matches!(
             registry.commit(account, START_MS, PREFIX),
-            Commit::Inserted { .. }
+            Commit::Inserted
         ));
     }
     let other = bundle(&identity(&clock), START_MS);
     assert!(matches!(
         registry.commit(other, START_MS, SourcePrefix::V6(9)),
-        Commit::Inserted { .. }
+        Commit::Inserted
     ));
 }
 
@@ -80,7 +80,7 @@ fn the_same_bytes_again_are_applied_and_keep_the_original_lifetime() {
     let account = *original.account_id().as_bytes();
     assert!(matches!(
         registry.commit(original.clone(), START_MS, PREFIX),
-        Commit::Inserted { .. }
+        Commit::Inserted
     ));
     // 100 s later the retry changes nothing: no second entry, no new time.
     let retry_at = START_MS + 100_000;
@@ -111,7 +111,7 @@ fn other_bytes_for_a_live_account_are_denied_and_the_original_stays() {
     let account = *original.account_id().as_bytes();
     assert!(matches!(
         registry.commit(original.clone(), START_MS, PREFIX),
-        Commit::Inserted { .. }
+        Commit::Inserted
     ));
     let other = bundle(&same_identity, START_MS + 1);
     assert_eq!(
@@ -134,7 +134,7 @@ fn a_bundle_is_fetchable_until_the_invitation_window_closes() {
     let account = *original.account_id().as_bytes();
     assert!(matches!(
         registry.commit(original, START_MS, PREFIX),
-        Commit::Inserted { .. }
+        Commit::Inserted
     ));
     assert!(
         registry
@@ -158,7 +158,7 @@ fn the_grace_ends_the_invitation_and_gives_the_prefix_slot_back() {
     let account = *original.account_id().as_bytes();
     assert!(matches!(
         registry.commit(original, START_MS, PREFIX),
-        Commit::Inserted { .. }
+        Commit::Inserted
     ));
     assert_eq!(
         registry.take_expired(START_MS + LIVE_LIFETIME_MS - 1),
@@ -176,7 +176,7 @@ fn the_grace_ends_the_invitation_and_gives_the_prefix_slot_back() {
     let next = bundle(&identity(&clock), START_MS);
     assert!(matches!(
         registry.commit(next, START_MS + LIVE_LIFETIME_MS, PREFIX),
-        Commit::Inserted { .. }
+        Commit::Inserted
     ));
 }
 

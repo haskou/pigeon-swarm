@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/open_linking_queue_from_the_bundle_bytes.rs:7:36
+  |
+7 |         service.open_linking_queue(bytes);
+  |                 ------------------ ^^^^^ expected `&VerifiedLinkingBundle`, found `&[u8; 1881]`
+  |                 |
+  |                 arguments to this method are incorrect
+  |
+  = note: expected reference `&pigeon_crypto::identity_records::linking_bundle::verified::VerifiedLinkingBundle`
+             found reference `&[u8; 1881]`
+note: method defined here
+ --> src/intro/service/housekeeping.rs
+  |
+  |     pub fn open_linking_queue(&self, witness: &VerifiedLinkingBundle) {
+  |            ^^^^^^^^^^^^^^^^^^

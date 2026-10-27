@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/open_linking_queue_from_a_canonical_bundle.rs:9:36
+  |
+9 |         service.open_linking_queue(unchecked);
+  |                 ------------------ ^^^^^^^^^ expected `&VerifiedLinkingBundle`, found `&CanonicalLinkingBundle`
+  |                 |
+  |                 arguments to this method are incorrect
+  |
+  = note: expected reference `&VerifiedLinkingBundle`
+             found reference `&CanonicalLinkingBundle`
+note: method defined here
+ --> src/intro/service/housekeeping.rs
+  |
+  |     pub fn open_linking_queue(&self, witness: &VerifiedLinkingBundle) {
+  |            ^^^^^^^^^^^^^^^^^^

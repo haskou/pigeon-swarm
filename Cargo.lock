@@ -3159,13 +3159,17 @@ dependencies = [
  "pigeon-net",
  "pigeon-platform",
  "pigeon-proto",
+ "proc-macro2",
+ "quote",
  "rand 0.10.3",
  "rusqlite",
+ "syn 2.0.119",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "trybuild",
 ]
 
 [[package]]

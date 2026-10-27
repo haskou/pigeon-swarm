@@ -18,8 +18,10 @@
 //!
 //! The requests reach the service through `crate::mailbox_v1`. The confirm waits
 //! for the wire message of PS-162: [`IntroService::confirm`] is not called from
-//! the protocol yet. `open_linking_queue` and `close_linking_queue` are for the
-//! linking card (PS-024), which gets the service from [`wiring::IntroWiring::open`].
+//! the protocol yet. The linking service (`crate::linking`) gets the service from
+//! [`wiring::IntroWiring::open`]: it opens a temporary queue with
+//! `open_linking_queue`, which takes only the witness of a verified bundle, and
+//! it alone closes one (`close_linking_queue` is crate-private).
 
 pub mod adapters;
 pub mod ledger;

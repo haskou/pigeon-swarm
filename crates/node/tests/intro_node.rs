@@ -25,6 +25,7 @@ use common::{
         DAY, INTRO_BLOB_BYTES, IntroNode, denied, put_request, read_challenge_request,
         read_request, reserve_request,
     },
+    linking::{self as invitations, Invitation},
     records::{Account, Device},
 };
 use libp2p::PeerId;
@@ -817,11 +818,13 @@ async fn the_periodic_sweep_deletes_expired_blobs_and_gives_their_budget_back() 
 }
 
 #[test]
-fn the_linking_code_opens_and_closes_a_queue_through_the_wired_service() {
+fn a_published_bundle_opens_and_the_close_closes_a_queue_through_the_wired_service() {
     let node = IntroNode::new(&[]);
     // A temporary account: no identity document, no device list, no pool. The
-    // linking card (PS-024) opens it with the key of the temporary bundle.
-    let (temporary_id, temporary_device) = ([0xEE_u8; 32], Device::new(1));
+    // publish handler opens its queue with the witness of the signed bundle
+    // (PS-615); the close handler, after the proof check, closes it.
+    let invitation = Invitation::now(&node);
+    let temporary_id = invitation.account_id();
     let client = PeerId::random();
     let reserve = Request::ReserveIntro(ReserveIntro {
         account_id: temporary_id,
@@ -829,8 +832,10 @@ fn the_linking_code_opens_and_closes_a_queue_through_the_wired_service() {
     });
     assert_eq!(node.handle(&client, &reserve), denied(), "not open yet");
 
-    node.intro
-        .open_linking_queue(&temporary_id, 1, temporary_device.public_key());
+    assert_eq!(
+        invitations::publish(&node, invitation.bytes()),
+        Response::PublishLinkingBundle
+    );
     let ticket = ticket_of(node.handle(&client, &reserve));
     let put = Request::PutIntro(PutIntro {
         account_id: temporary_id,
@@ -861,7 +866,10 @@ fn the_linking_code_opens_and_closes_a_queue_through_the_wired_service() {
     });
     assert_eq!(node.handle(&client, &read), denied());
 
-    assert_eq!(node.intro.close_linking_queue(&temporary_id, 1).unwrap(), 1);
+    assert_eq!(
+        invitations::close(&node, &invitation),
+        Response::CloseLinking
+    );
     assert_eq!(node.intro.slice_bytes(QueueKind::Linking), 0);
     assert_eq!(node.handle(&client, &reserve), denied(), "closed again");
 }
@@ -872,14 +880,17 @@ fn the_intro_blobs_survive_a_restart_and_the_temporary_queues_do_not() {
     let (account, device) = (Account::alice(), Device::new(1));
     first.make_custodian(&account, &device);
     write(&first, &PeerId::random(), &account, 1, 0x55);
-    first
-        .intro
-        .open_linking_queue(&[0xEE; 32], 1, Device::new(1).public_key());
+    let invitation = Invitation::now(&first);
+    let temporary_id = invitation.account_id();
+    assert_eq!(
+        invitations::publish(&first, invitation.bytes()),
+        Response::PublishLinkingBundle
+    );
     let client = PeerId::random();
     let ticket = ticket_of(first.handle(
         &client,
         &Request::ReserveIntro(ReserveIntro {
-            account_id: [0xEE; 32],
+            account_id: temporary_id,
             device_id: 1,
         }),
     ));
@@ -887,7 +898,7 @@ fn the_intro_blobs_survive_a_restart_and_the_temporary_queues_do_not() {
         first.handle(
             &client,
             &Request::PutIntro(PutIntro {
-                account_id: [0xEE; 32],
+                account_id: temporary_id,
                 device_id: 1,
                 ticket,
                 blob: vec![0x66; INTRO_BLOB_BYTES],

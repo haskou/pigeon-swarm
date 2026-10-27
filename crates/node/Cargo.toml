@@ -51,6 +51,14 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # `test-support` exposes the platform clock doubles (`ManualClock`) to the tests.
 pigeon-platform = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
+# The compile-fail tests of the linking gate (PS-615, SL-T610 E2 and E4).
+trybuild = { workspace = true }
+# `syn`, `quote` and `proc-macro2` read the crate's own source in
+# `tests/surface_guards.rs` (SL-T610 E1, E3, E4, E5 and E7); the same versions
+# as the source rules of `pigeon-crypto`, already in the lockfile.
+proc-macro2 = "1.0.107"
+quote = "1.0.40"
+syn = { version = "2.0.98", features = ["full", "visit"] }
 
 [lints]
 workspace = true

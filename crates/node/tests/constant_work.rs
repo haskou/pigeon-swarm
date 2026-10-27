@@ -42,6 +42,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
+mod linking_witness;
 
 use std::{
     hint::black_box,
@@ -56,8 +57,10 @@ use common::{
     records::{Account, Device},
 };
 use libp2p::PeerId;
+use linking_witness::Temporary;
 use pigeon_crypto::{
-    identity_records::device_join::stand_in::StandInDeviceJoin,
+    device::DeviceId, device_auth::DeviceAuthKey,
+    identity_records::device_join::stand_in::StandInDeviceJoin, intro_read_proof::IntroReadProof,
     mailbox_registration::MailboxRegistration,
 };
 use pigeon_node::{
@@ -326,22 +329,74 @@ fn a_put_of_an_unknown_mailbox_does_the_signature_work_of_a_bad_proof() {
     assert_unknown_put_costs_a_bad_proof(TINY_BLOB_BYTES);
 }
 
+/// A signer of a `ReadIntro` proof: the node it names and the challenge nonce
+/// in, the 64 proof bytes out.
+type ProofSigner<'a> = Box<dyn Fn(&PeerId, &ChallengeNonce) -> [u8; 64] + 'a>;
+
 /// One queue a `ReadIntro` case reads: the 32 account bytes and the device id
-/// of the request, and the account whose signer the proof names.
+/// of the request, the proof of the key the queue is bound to (where the case
+/// has one) and a proof of a key it is not bound to.
 struct ReadTarget<'a> {
     account_bytes: [u8; 32],
     device_id: u8,
-    proof_account: &'a Account,
+    right_proof: ProofSigner<'a>,
+    wrong_proof: ProofSigner<'a>,
+}
+
+impl<'a> ReadTarget<'a> {
+    /// A queue of a stored `account`: `right` is the device the queue is
+    /// bound to, `wrong` a device it is not bound to.
+    fn stored(
+        account_bytes: [u8; 32],
+        device_id: u8,
+        account: &'a Account,
+        right: &'a Device,
+        wrong: &'a Device,
+    ) -> Self {
+        Self {
+            account_bytes,
+            device_id,
+            right_proof: Box::new(move |node, nonce| {
+                account.intro_read_proof(right, device_id, node, nonce)
+            }),
+            wrong_proof: Box::new(move |node, nonce| {
+                account.intro_read_proof(wrong, device_id, node, nonce)
+            }),
+        }
+    }
+
+    /// The temporary linking queue of `temporary`: the right proof is the one
+    /// `TemporaryIdentity::sign_intro_read` signs, the wrong one is a fresh key
+    /// signing for the same account bytes.
+    fn temporary(temporary: &'a Temporary, wrong_key: &'a DeviceAuthKey) -> Self {
+        let account = temporary.identity.account_id();
+        Self {
+            account_bytes: temporary.id(),
+            device_id: INTRO_DEVICE_ID,
+            right_proof: Box::new(move |node, nonce| temporary.read_proof(node, nonce)),
+            wrong_proof: Box::new(move |node, nonce| {
+                *IntroReadProof::sign(
+                    wrong_key,
+                    &node.to_bytes(),
+                    &account,
+                    DeviceId::new(INTRO_DEVICE_ID).unwrap(),
+                    nonce,
+                )
+                .unwrap()
+                .as_bytes()
+            }),
+        }
+    }
 }
 
 /// `count` read requests for `target`, each on its own fresh challenge for its
-/// own peer and each carrying a proof of `wrong_device`, a key the queue is not
-/// bound to. They are made before the timing starts, so the timed work is the
-/// `read` call alone (the challenge is redeemed inside it, as in production).
+/// own peer and each carrying the wrong proof of the target, a key the queue is
+/// not bound to. They are made before the timing starts, so the timed work is
+/// the `read` call alone (the challenge is redeemed inside it, as in
+/// production).
 fn bad_proof_reads(
     node: &IntroNode,
     target: &ReadTarget<'_>,
-    wrong_device: &Device,
     count: usize,
 ) -> Vec<(ReadIntro, PeerId)> {
     let queue = CryptoIntroQueueKeys.queue_key(&target.account_bytes, target.device_id);
@@ -349,12 +404,7 @@ fn bad_proof_reads(
         .map(|_| {
             let reader = PeerId::random();
             let nonce = node.intro.issue_read_challenge(&queue, &reader).unwrap();
-            let auth_proof = target.proof_account.intro_read_proof(
-                wrong_device,
-                target.device_id,
-                &node.peer,
-                &nonce,
-            );
+            let auth_proof = (target.wrong_proof)(&node.peer, &nonce);
             let request = ReadIntro {
                 account_id: target.account_bytes,
                 device_id: target.device_id,
@@ -392,7 +442,7 @@ fn read_case<'a>(
 #[test]
 fn a_read_intro_with_a_bad_proof_costs_the_same_for_every_queue_owner() {
     let node = IntroNode::new(&[]);
-    let (alice, bob) = (Account::alice(), Account::bob());
+    let alice = Account::alice();
     // The node is the custodian of device 1 of `alice`; the others are listed (a
     // join and a bundle) but the node holds no prekeys for them.
     // The list has 4 devices on purpose: as many as the stand-in join of the
@@ -411,38 +461,53 @@ fn a_read_intro_with_a_bad_proof_costs_the_same_for_every_queue_owner() {
     all_devices.extend(&other_devices);
     node.publish_account(&alice, &all_devices);
     node.publish_prekeys(&alice, &custodian_device, 1);
-    // `bob` is a temporary linking account: no record, only a bound queue.
-    let linking_device = Device::new(INTRO_DEVICE_ID);
-    node.intro
-        .open_linking_queue(&bob.id(), INTRO_DEVICE_ID, linking_device.public_key());
+    // A temporary linking account: no record, only a queue bound by the witness
+    // of a real signed bundle (PS-615, ADR 0025 section 2.6.2, A37). Its good
+    // proof is the one `TemporaryIdentity::sign_intro_read` signs.
+    let temporary = Temporary::new();
+    node.intro.open_linking_queue(&temporary.witness);
     let wrong_device = Device::new(INTRO_DEVICE_ID);
+    let wrong_key = DeviceAuthKey::generate().unwrap();
 
-    let target = |account_bytes, device_id, proof_account| ReadTarget {
-        account_bytes,
-        device_id,
-        proof_account,
-    };
-    let custodian = target(alice.id(), INTRO_DEVICE_ID, &alice);
-    let listed = target(alice.id(), LISTED_DEVICE_ID, &alice);
+    let custodian = ReadTarget::stored(
+        alice.id(),
+        INTRO_DEVICE_ID,
+        &alice,
+        &custodian_device,
+        &wrong_device,
+    );
+    let listed = ReadTarget::stored(
+        alice.id(),
+        LISTED_DEVICE_ID,
+        &alice,
+        &wrong_device,
+        &wrong_device,
+    );
     // An account this node has never heard of. The proof is made by `alice`
     // whatever the account bytes of the request: a signature check of a
     // well-formed proof costs the same for any message, and the stand-in key
     // rejects it as a bound key would.
-    let unknown = target([0x5C; 32], INTRO_DEVICE_ID, &alice);
-    let linking = target(bob.id(), INTRO_DEVICE_ID, &bob);
+    let unknown = ReadTarget::stored(
+        [0x5C; 32],
+        INTRO_DEVICE_ID,
+        &alice,
+        &wrong_device,
+        &wrong_device,
+    );
+    let linking = ReadTarget::temporary(&temporary, &wrong_key);
 
     // The answers first: the fixtures are what they claim to be. The proof of
     // the right device reads a custodian queue and a linking queue; a bad proof
     // is `Denied` on all four.
-    for (target, device) in [(&custodian, &custodian_device), (&linking, &linking_device)] {
-        let (request, reader) = good_read(&node, target, device);
+    for target in [&custodian, &linking] {
+        let (request, reader) = good_read(&node, target);
         assert!(matches!(
             node.intro.read(&request, &reader).unwrap(),
             ReadOutcome::Blobs(_)
         ));
     }
     for target in [&custodian, &listed, &unknown, &linking] {
-        let (request, reader) = bad_proof_reads(&node, target, &wrong_device, 1).remove(0);
+        let (request, reader) = bad_proof_reads(&node, target, 1).remove(0);
         assert_eq!(
             node.intro.read(&request, &reader).unwrap(),
             ReadOutcome::Denied
@@ -453,28 +518,28 @@ fn a_read_intro_with_a_bad_proof_costs_the_same_for_every_queue_owner() {
     // proof of a prepared read, repeated.
     let verifier = CryptoIntroReadVerifier::new(&node.peer);
     let yardstick_key = custodian_device.public_key();
-    let (yardstick, _) = bad_proof_reads(&node, &custodian, &wrong_device, 1).remove(0);
+    let (yardstick, _) = bad_proof_reads(&node, &custodian, 1).remove(0);
 
     let mut cases = [
         read_case(
             "read intro: bad proof, custodian (reference)",
             &node,
-            bad_proof_reads(&node, &custodian, &wrong_device, ROUNDS * ROUND_RUNS),
+            bad_proof_reads(&node, &custodian, ROUNDS * ROUND_RUNS),
         ),
         read_case(
             "read intro: bad proof, listed, not custodian",
             &node,
-            bad_proof_reads(&node, &listed, &wrong_device, ROUNDS * ROUND_RUNS),
+            bad_proof_reads(&node, &listed, ROUNDS * ROUND_RUNS),
         ),
         read_case(
             "read intro: unknown account",
             &node,
-            bad_proof_reads(&node, &unknown, &wrong_device, ROUNDS * ROUND_RUNS),
+            bad_proof_reads(&node, &unknown, ROUNDS * ROUND_RUNS),
         ),
         read_case(
             "read intro: bad proof, linking queue",
             &node,
-            bad_proof_reads(&node, &linking, &wrong_device, ROUNDS * ROUND_RUNS),
+            bad_proof_reads(&node, &linking, ROUNDS * ROUND_RUNS),
         ),
         Case {
             name: "one signature check (yardstick)",
@@ -496,15 +561,12 @@ fn a_read_intro_with_a_bad_proof_costs_the_same_for_every_queue_owner() {
     assert_difference_within_bound(reads, signature);
 }
 
-/// A read request with the proof of `device`, the key the queue is bound to.
-fn good_read(node: &IntroNode, target: &ReadTarget<'_>, device: &Device) -> (ReadIntro, PeerId) {
+/// A read request with the proof of the key the queue is bound to.
+fn good_read(node: &IntroNode, target: &ReadTarget<'_>) -> (ReadIntro, PeerId) {
     let queue = CryptoIntroQueueKeys.queue_key(&target.account_bytes, target.device_id);
     let reader = PeerId::random();
     let nonce: ChallengeNonce = node.intro.issue_read_challenge(&queue, &reader).unwrap();
-    let auth_proof =
-        target
-            .proof_account
-            .intro_read_proof(device, target.device_id, &node.peer, &nonce);
+    let auth_proof = (target.right_proof)(&node.peer, &nonce);
     let request = ReadIntro {
         account_id: target.account_bytes,
         device_id: target.device_id,

@@ -24,9 +24,7 @@
 //!
 //! [`CanonicalLinkingBundle::verify`]: pigeon_crypto::identity_records::linking_bundle::verified::CanonicalLinkingBundle::verify
 
-use pigeon_crypto::identity_records::linking_bundle::{
-    bundle::LinkingBundle, verified::LINKING_DEVICE_ID,
-};
+use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
 use pigeon_proto::mailbox_v1::LinkingBundleBytes;
 
 use super::{
@@ -119,13 +117,9 @@ impl LinkingService {
         };
         // Step 13: steps 9 to 11 again, then store and bind in one step.
         let mut state = lock(&self.state);
-        match state.commit(verified, now_ms, prefix) {
-            Commit::Inserted {
-                account,
-                device_key,
-            } => {
-                self.intro
-                    .open_linking_queue(&account, LINKING_DEVICE_ID, device_key);
+        match state.commit(verified.clone(), now_ms, prefix) {
+            Commit::Inserted => {
+                self.intro.open_linking_queue(&verified);
                 PublishOutcome::Applied
             }
             Commit::Applied => PublishOutcome::Applied,

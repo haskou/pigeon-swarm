@@ -7,20 +7,28 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod intro_common;
+mod linking_witness;
 
 use std::{fs, time::Duration};
 
 use intro_common::{BUCKET, GOOD_PROOF, Harness, KIB, MIB, queue_key, requester, settings};
 use libp2p::PeerId;
+use linking_witness::Temporary;
 use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, mailbox_write_proof::MailboxWriteProof};
 use pigeon_node::{
     connection_gate::SourcePrefix,
-    intro::{IntroBlobId, IntroStore, PutOutcome, QueueKind, ReadOutcome, Requester},
+    intro::{
+        IntroBlobId, IntroStore, PutOutcome, QueueKind, ReadOutcome, Requester, ReserveOutcome,
+        ports::IntroQueueKeys as _,
+    },
     store::{
         MailboxStore as _, MemoryMailboxStore, ProvenBlob, PutOutcome as MailboxPut, StoreLimits,
     },
 };
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::{
+    mailbox::MailboxId,
+    mailbox_v1::{ChallengePurpose, PutIntro, ReadIntro, ReserveIntro, limits::ACCOUNT_ID_BYTES},
+};
 
 /// Budget 64 MiB, reserve 4 MiB: caps of 1 MiB; wide limiter rates.
 fn harness() -> Harness {
@@ -38,6 +46,54 @@ fn custodian_of_many(harness: &Harness) {
     for device in 1..=10 {
         harness.custodian(1, device);
     }
+}
+
+/// Reserve and put in one step for a queue named by its full account id: the
+/// temporary accounts of the linking tests have real, derived ids.
+fn write_to(
+    harness: &Harness,
+    who: &Requester,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+    device: u8,
+    size: usize,
+) -> PutOutcome {
+    let ReserveOutcome::Ticket(ticket) = harness.service.reserve(
+        &ReserveIntro {
+            account_id: *account_id,
+            device_id: device,
+        },
+        who,
+    ) else {
+        panic!("ReserveIntro was denied");
+    };
+    harness
+        .service
+        .put(
+            &PutIntro {
+                account_id: *account_id,
+                device_id: device,
+                ticket,
+                blob: vec![0xA5; size],
+            },
+            who,
+        )
+        .unwrap()
+}
+
+/// A temporary account whose queue is open on the harness's service, through
+/// the witness of its real signed bundle (PS-615).
+fn open_temporary(harness: &Harness) -> Temporary {
+    let temporary = Temporary::new();
+    harness.service.open_linking_queue(&temporary.witness);
+    temporary
+}
+
+/// The queue key the harness's naming double gives (`account_id`, `device`).
+fn queue_key_of(
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+    device: u8,
+) -> pigeon_proto::mailbox_v1::IntroQueueKey {
+    intro_common::NamedQueueKeys.queue_key(account_id, device)
 }
 
 fn read_ids(harness: &Harness, device: u8) -> Vec<IntroBlobId> {
@@ -122,15 +178,19 @@ fn the_share_counts_across_the_linking_reserve_and_the_stranger_slice() {
     custodian_of_many(&harness);
     harness.custodian(2, 1);
     let who = requester(1);
-    harness
-        .service
-        .open_linking_queue(&[3; 32], 1, harness.custodian(3, 1));
+    let linking = open_temporary(&harness);
     assert_eq!(harness.write(&who, 1, 1, 512 * KIB / 2), PutOutcome::Stored);
-    assert_eq!(harness.write(&who, 3, 1, 256 * KIB), PutOutcome::Stored);
+    assert_eq!(
+        write_to(&harness, &who, &linking.id(), 1, 256 * KIB),
+        PutOutcome::Stored
+    );
     assert_eq!(harness.write(&who, 1, 2, 512 * KIB / 2), PutOutcome::Stored);
     assert_eq!(harness.write(&who, 1, 3, 256 * KIB), PutOutcome::Stored);
     assert_eq!(harness.service.prefix_bytes(who.prefix), MIB as u64);
-    assert_eq!(harness.write(&who, 3, 1, BUCKET), PutOutcome::QuotaExceeded);
+    assert_eq!(
+        write_to(&harness, &who, &linking.id(), 1, BUCKET),
+        PutOutcome::QuotaExceeded
+    );
     assert_eq!(harness.write(&who, 1, 4, BUCKET), PutOutcome::QuotaExceeded);
 }
 
@@ -155,11 +215,10 @@ fn the_reserve_is_refused_to_strangers_and_the_rest_to_linking_queues() {
         PutOutcome::QuotaExceeded
     );
     // Linking queues draw on the reserve: four prefixes fill 1 MiB.
-    let linking_key = harness.custodian(5, 1);
-    harness.service.open_linking_queue(&[5; 32], 1, linking_key);
+    let linking = open_temporary(&harness);
     for n in 200..204 {
         assert_eq!(
-            harness.write(&requester(n), 5, 1, 256 * KIB / 4),
+            write_to(&harness, &requester(n), &linking.id(), 1, 256 * KIB / 4),
             PutOutcome::Stored
         );
     }
@@ -172,23 +231,21 @@ fn the_reserve_is_refused_to_strangers_and_the_rest_to_linking_queues() {
 #[test]
 fn the_linking_reserve_fills_after_four_prefixes_and_then_refuses() {
     let harness = Harness::new(settings(16 * MIB, MIB));
-    for device in 1..=5 {
-        let key = harness.custodian(7, device);
-        harness.service.open_linking_queue(&[7; 32], device, key);
-    }
-    for (n, device) in (0..4_u32).zip(1..=4_u8) {
+    // A linking queue is always device 1 of its own temporary account, so five
+    // queues are five accounts.
+    let temporaries: Vec<Temporary> = (0..5).map(|_| open_temporary(&harness)).collect();
+    for (n, temporary) in (0..4_u32).zip(&temporaries) {
         assert_eq!(
-            harness.write(&requester(n), 7, device, 256 * KIB),
+            write_to(&harness, &requester(n), &temporary.id(), 1, 256 * KIB),
             PutOutcome::Stored
         );
     }
     assert_eq!(
-        harness.write(&requester(9), 7, 5, BUCKET),
+        write_to(&harness, &requester(9), &temporaries[4].id(), 1, BUCKET),
         PutOutcome::QuotaExceeded
     );
     // The strangers' slice is untouched: a normal queue still takes a blob.
     harness.custodian(8, 1);
-    harness.service.close_linking_queue(&[7; 32], 5).unwrap();
     assert_eq!(
         harness.write(&requester(9), 8, 1, BUCKET),
         PutOutcome::Stored
@@ -198,37 +255,34 @@ fn the_linking_reserve_fills_after_four_prefixes_and_then_refuses() {
 #[test]
 fn a_linking_queue_is_read_with_the_key_it_is_bound_to_and_not_the_join() {
     let harness = Harness::new(settings(16 * MIB, MIB));
-    let temporary_key = harness.custodian(6, 1);
-    // The join knows no such device: only the binding opens the queue.
-    harness.directory.remove(6, 1);
-    harness
-        .service
-        .open_linking_queue(&[6; 32], 1, temporary_key);
+    // The directory (the join) has no entry for this derived account id: only
+    // the binding opens the queue.
+    let temporary = open_temporary(&harness);
+    harness.verifier.set_signer(temporary.device_key());
     assert_eq!(
-        harness.write(&requester(1), 6, 1, BUCKET),
+        write_to(&harness, &requester(1), &temporary.id(), 1, BUCKET),
         PutOutcome::Stored
     );
     let reader = PeerId::random();
-    let request = harness.read_request(&reader, 6, 1, GOOD_PROOF);
+    let nonce = harness
+        .book
+        .issue(
+            ChallengePurpose::IntroRead,
+            queue_key_of(&temporary.id(), 1).as_bytes(),
+            &reader,
+        )
+        .unwrap();
+    let request = ReadIntro {
+        account_id: temporary.id(),
+        device_id: 1,
+        auth_proof: GOOD_PROOF,
+        challenge_nonce: nonce,
+    };
     let ReadOutcome::Blobs(blobs) = harness.service.read(&request, &reader).unwrap() else {
         panic!("read denied");
     };
     assert_eq!(blobs.len(), 1);
-    assert_eq!(harness.verifier.asked(), vec![temporary_key]);
-}
-
-#[test]
-fn closing_a_linking_queue_deletes_its_blobs_and_frees_the_reserve() {
-    let harness = Harness::new(settings(16 * MIB, MIB));
-    let key = harness.custodian(6, 1);
-    harness.service.open_linking_queue(&[6; 32], 1, key);
-    assert_eq!(
-        harness.write(&requester(1), 6, 1, 256 * KIB),
-        PutOutcome::Stored
-    );
-    assert_eq!(harness.service.close_linking_queue(&[6; 32], 1).unwrap(), 1);
-    assert_eq!(harness.service.slice_bytes(QueueKind::Linking), 0);
-    assert_eq!(harness.service.prefix_bytes(requester(1).prefix), 0);
+    assert_eq!(harness.verifier.asked(), vec![temporary.device_key()]);
 }
 
 #[test]
@@ -338,10 +392,9 @@ fn a_restart_drops_the_linking_rows_but_keeps_the_stranger_rows() {
             harness.write(&requester(1), 1, 1, BUCKET),
             PutOutcome::Stored
         );
-        let linking_key = harness.custodian(5, 1);
-        harness.service.open_linking_queue(&[5; 32], 1, linking_key);
+        let linking = open_temporary(&harness);
         assert_eq!(
-            harness.write(&requester(2), 5, 1, BUCKET),
+            write_to(&harness, &requester(2), &linking.id(), 1, BUCKET),
             PutOutcome::Stored
         );
         assert_eq!(

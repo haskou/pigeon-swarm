@@ -1,0 +1,21 @@
+error[E0061]: this method takes 1 argument but 3 arguments were supplied
+ --> tests/ui/fail/open_linking_queue_from_raw_parts.rs:9:17
+  |
+9 |         service.open_linking_queue(account, 1, key);
+  |                 ^^^^^^^^^^^^^^^^^^ -------  -  --- unexpected argument #3 of type `DeviceAuthPublicKey`
+  |                                    |        |
+  |                                    |        unexpected argument #2 of type `{integer}`
+  |                                    expected `&VerifiedLinkingBundle`, found `&[u8; 32]`
+  |
+  = note: expected reference `&VerifiedLinkingBundle`
+             found reference `&[u8; 32]`
+note: method defined here
+ --> src/intro/service/housekeeping.rs
+  |
+  |     pub fn open_linking_queue(&self, witness: &VerifiedLinkingBundle) {
+  |            ^^^^^^^^^^^^^^^^^^
+help: remove the extra arguments
+  |
+9 -         service.open_linking_queue(account, 1, key);
+9 +         service.open_linking_queue(/* &VerifiedLinkingBundle */);
+  |

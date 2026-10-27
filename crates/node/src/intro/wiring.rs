@@ -55,7 +55,7 @@ impl IntroWiring<'_> {
     /// Opens the intro database, builds the [`IntroService`] over the real
     /// adapters and adds its queues to the purge hook of the device lists. The
     /// caller hands the service to `MailboxV1Service::serving_intro`, and to the
-    /// linking code (PS-024) for `open_linking_queue` and `close_linking_queue`.
+    /// linking service, which opens and closes the temporary queues.
     ///
     /// # Errors
     /// [`IntroWiringError`] when the database cannot be opened or the purge is

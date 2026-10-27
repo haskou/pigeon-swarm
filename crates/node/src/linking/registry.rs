@@ -14,10 +14,7 @@
 
 use std::collections::HashMap;
 
-use pigeon_crypto::{
-    device_auth::DeviceAuthPublicKey,
-    identity_records::linking_bundle::verified::VerifiedLinkingBundle,
-};
+use pigeon_crypto::identity_records::linking_bundle::verified::VerifiedLinkingBundle;
 use pigeon_proto::mailbox_v1::{
     LinkingBundleBytes,
     limits::{ACCOUNT_ID_BYTES, LINKING_BUNDLE_BYTES},
@@ -77,13 +74,8 @@ pub(super) enum Duplicate {
 /// steps 9 to 11 checked again, then the entry and its prefix count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Commit {
-    /// Stored: the account and the device key to bind the queue to.
-    Inserted {
-        /// The derived account of the bundle.
-        account: AccountKey,
-        /// The temporary device key the queue is bound to.
-        device_key: DeviceAuthPublicKey,
-    },
+    /// Stored: the queue is bound with the witness the caller still holds.
+    Inserted,
     /// A byte-identical retry raced in first: answered as applied, unchanged.
     Applied,
     /// Another bundle took the account meanwhile.
@@ -166,7 +158,6 @@ impl Registry {
         if self.at_prefix_cap(&prefix) {
             return Commit::QuotaExceeded;
         }
-        let device_key = *bundle.device_auth_public_key();
         self.live.insert(
             account,
             LiveBundle {
@@ -176,10 +167,7 @@ impl Registry {
             },
         );
         *self.per_prefix.entry(prefix).or_insert(0) += 1;
-        Commit::Inserted {
-            account,
-            device_key,
-        }
+        Commit::Inserted
     }
 
     /// Deletes the invitation of `account`, with its prefix count. Returns the

@@ -1,0 +1,14 @@
+error[E0624]: method `close_linking_queue` is private
+ --> tests/ui/fail/close_linking_queue_as_a_function_value.rs:6:31
+  |
+6 |       let close = IntroService::close_linking_queue;
+  |                                 ^^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/intro/service/housekeeping.rs
+  |
+  | /     pub(crate) fn close_linking_queue(
+  | |         &self,
+  | |         account_id: &[u8; ACCOUNT_ID_BYTES],
+  | |         device_id: u8,
+  | |     ) -> Result<usize, IntroStoreError> {
+  | |_______________________________________- private method defined here

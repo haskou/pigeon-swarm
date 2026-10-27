@@ -2,9 +2,11 @@
 //! `libp2p` request-response codecs for `/pigeon/mailbox/1` (ADR 0021 section
 //! 2.12, card PS-161), in the node and the client role.
 //!
-//! One request and one response per stream. Reads are capped at the protocol
-//! limit plus one byte *before* anything is buffered or parsed, so a peer can
-//! never make the reader allocate more than the limit. `pigeon-proto` then
+//! One request and one response per stream. Reads are capped at the limit of
+//! the message plus one byte *before* anything is buffered or parsed, so a peer
+//! can never make the reader allocate more than the limit: the protocol limit,
+//! or for a linking request the much smaller one its first byte names (`caps`,
+//! ADR 0025 section 2.5). `pigeon-proto` then
 //! applies the size cap of the request kind, the field checks and the canonical
 //! re-encode check, so a message that reaches the service has one encoding.
 //!
@@ -28,13 +30,14 @@ use std::io;
 
 use libp2p::{
     StreamProtocol,
-    futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
+    futures::{AsyncRead, AsyncWrite, AsyncWriteExt as _},
     request_response,
 };
-use pigeon_proto::mailbox_v1::{
-    MailboxV1Error, PROTOCOL_NAME, Request, Response,
-    limits::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES},
-};
+use pigeon_proto::mailbox_v1::{MailboxV1Error, PROTOCOL_NAME, Request, Response};
+
+use self::caps::{read_capped, request_cap, response_cap};
+
+mod caps;
 
 /// The protocol identifier, as a `libp2p` type.
 #[must_use]
@@ -80,16 +83,6 @@ impl WireRequest {
     }
 }
 
-async fn read_limited<T>(io: &mut T, max: usize) -> io::Result<Vec<u8>>
-where
-    T: AsyncRead + Unpin + Send,
-{
-    let mut buf = Vec::new();
-    // One byte over the limit is enough for the decoder to reject the message.
-    io.take(max as u64 + 1).read_to_end(&mut buf).await?;
-    Ok(buf)
-}
-
 fn invalid(err: MailboxV1Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, err)
 }
@@ -107,7 +100,7 @@ async fn read_response<T>(io: &mut T) -> io::Result<Response>
 where
     T: AsyncRead + Unpin + Send,
 {
-    let bytes = read_limited(io, MAX_RESPONSE_BYTES).await?;
+    let bytes = read_capped(io, response_cap).await?;
     Response::decode(&bytes).map_err(invalid)
 }
 
@@ -127,7 +120,7 @@ impl request_response::Codec for MailboxV1Codec {
     where
         T: AsyncRead + Unpin + Send,
     {
-        let bytes = read_limited(io, MAX_REQUEST_BYTES).await?;
+        let bytes = read_capped(io, request_cap).await?;
         Ok(match Request::decode(&bytes) {
             Ok(request) => WireRequest::Request(request),
             Err(error) => WireRequest::Refused(error),
@@ -175,7 +168,7 @@ impl request_response::Codec for MailboxV1ClientCodec {
     where
         T: AsyncRead + Unpin + Send,
     {
-        let bytes = read_limited(io, MAX_REQUEST_BYTES).await?;
+        let bytes = read_capped(io, request_cap).await?;
         Request::decode(&bytes)
             .map(WireRequest::Request)
             .map_err(invalid)
@@ -214,6 +207,9 @@ impl request_response::Codec for MailboxV1ClientCodec {
 }
 
 #[cfg(test)]
+mod caps_tests;
+
+#[cfg(test)]
 mod tests {
     use libp2p::futures::io::Cursor;
     use pigeon_proto::{
@@ -222,6 +218,7 @@ mod tests {
         mailbox_v1::{
             ChallengeRequest, Get, IntroTicket, Put, PutIntro, ReadIntro, RegistrationRecord,
             ReserveIntro, WriteProof,
+            limits::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES},
         },
     };
     use request_response::Codec as _;

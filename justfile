@@ -26,6 +26,7 @@ ci-selftest:
     bash tools/dev/wasm/selftest.sh
     bash tools/dev/sccache-selftest.sh
     bash tools/dev/product-artifact-check-selftest.sh
+    bash tools/dev/nextest-groups-selftest.sh
 
 # Rustdoc for the whole workspace, warnings are errors (broken or private intra-doc links).
 doc:
@@ -41,8 +42,12 @@ clippy:
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
 
-# Unit and integration tests; an empty workspace passes.
+# Unit and integration tests; an empty workspace passes. nextest runs 4 tests at a
+# time, with at most 2 real-Argon2id tests and 1 nested-cargo test among them
+# (.config/nextest.toml, PS-633). The checker first fails when a heavy test is not
+# in its group; its own tests are in `ci-selftest`.
 test:
+    python3 -I tools/dev/nextest-groups-check.py
     cargo nextest run --workspace --locked --no-tests=pass
 
 # The product binaries (node, cli) are built the way the images build them, without

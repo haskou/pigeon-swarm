@@ -1,0 +1,745 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Check the nextest groups and the thread cap of `.config/nextest.toml` (PS-633).
+
+Why: the development VM has 7.5 GiB. Every test that runs the production
+Argon2id (256 MiB or more) or starts a nested `cargo` (clippy, trybuild, a
+`cargo build`) is heavy; nextest runs every test in its own process, with as
+many processes at once as it has threads. `.config/nextest.toml` therefore caps
+the threads and puts the heavy tests into test groups with a small
+`max-threads`. A heavy test that is not in a group silently runs next to all the
+others, so this check finds the heavy tests by their source and fails when one
+is outside its group.
+
+What it checks (exit 1 with one line per finding, 0 when clean):
+  - `[profile.default] test-threads` is 4, the groups `argon2-heavy` (max-threads
+    2) and `nested-cargo` (max-threads 1) exist, nothing else is in
+    `[test-groups]`, and no profile has a `default-filter` (a hidden skip);
+  - every `test-group` override filter uses only the supported grammar (below),
+    and every package, binary and module it names exists (a filter that names
+    something unreachable forbids nothing);
+  - every test binary (`tests/*.rs`, `tests/*/main.rs`) and every unit-test
+    module (`src/**`: an inline `mod x { .. }` or a `mod x;` file gated by a cfg
+    that names `test`, below) whose source, or the helper module it declares with
+    `mod x;`, contains a heavy marker lands in a group of that kind, taking
+    nextest's rule that the first matching override wins.
+
+Heavy markers (source text, comments included: a comment that names one only
+over-groups a test, which is harmless):
+  - argon2-heavy: calls of `exclusive_memory_lock`, `create_password_only`,
+    `create_password_only_with_seed`, `unlock_password_only`, `change_password`,
+    `reduce_memory_use`, `strengthen_now`, `pw_key`;
+  - nested-cargo: the word `trybuild`; `env!("CARGO")`, `var_os("CARGO")` and
+    `var("CARGO")` (also with `"RUSTC"`, also `option_env!`); and any string
+    literal that is exactly `"cargo"`, `"rustc"`, `"cargo-clippy"` or
+    `"clippy-driver"` (also as `r"..."`), which covers `Command::new("cargo")`,
+    the `"cargo".into()` fallback of `var_os("CARGO")` and `const TOOL: &str =
+    "cargo"`. `CARGO_BIN_EXE_`, `"Cargo.toml"` and `"cargo-deny"` are not
+    markers: they do not start a compiler.
+
+Filter grammar (a subset of nextest's filterset language, anything else is an
+error so the check never guesses): `a | b`, `a & b`, parentheses and the
+predicates `package(name)`, `binary(name)`, `kind(lib|bin)` and
+`test(/^module::path::/)`. An integration binary is covered by a term only if
+the term does not depend on the test name; a unit module is covered by a
+`test(/^m::/)` whose module `m` is the module or an ancestor of it.
+
+Test-gated module: any `#[cfg(..)]` that names the predicate `test` and can hold
+when `test` is set: `test`, `all(test, unix)`, `any(test, feature = "x")` and
+`any(unix, not(test))` are; `not(test)`, `all(not(test), unix)` and
+`feature = "test-support"` are not. A cfg that names `test` and does not parse is
+an error, never a pass.
+
+Limits, so nobody trusts it for more than it does: a tool name built at run time
+(`concat!`, an escape such as `"\x63argo"`, a variable read from the environment)
+is not seen; a `mod x;` declared inside an inline test module is not followed; a module path comes from the
+file path (a `#[path]` attribute on a unit-test module is not followed; one on
+an integration helper is); a helper module declared inside a function body is
+not seen.
+
+Use:    python3 tools/dev/nextest-groups-check.py [root]   (default: repo root)
+        python3 tools/dev/nextest-groups-check.py --list [root]  (the inventory)
+Self-test with planted bugs: bash tools/dev/nextest-groups-selftest.sh
+"""
+
+import re
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+REQUIRED_TEST_THREADS = 4
+# Group name -> required max-threads. The order is the order of the overrides:
+# the first matching override wins, so a test that is both nested-cargo and
+# argon2-heavy must land in the stricter nested-cargo group.
+REQUIRED_GROUPS = {"nested-cargo": 1, "argon2-heavy": 2}
+
+MARKERS = {
+    "argon2-heavy": re.compile(
+        r"(?<!fn )\b(?:exclusive_memory_lock|create_password_only(?:_with_seed)?"
+        r"|unlock_password_only|change_password|reduce_memory_use|strengthen_now"
+        r"|pw_key)\b"
+    ),
+    "nested-cargo": re.compile(
+        r"""\btrybuild\b"""
+        r"""|env!\(\s*"(?:CARGO|RUSTC)"\s*\)|var(?:_os)?\(\s*"(?:CARGO|RUSTC)"\s*\)"""
+        # A string literal that is exactly a compiler tool name covers every way
+        # to spawn it by name: `Command::new("cargo")`, `"cargo".into()` as the
+        # fallback of `var_os("CARGO")`, `const TOOL: &str = "cargo"`, `r"cargo"`.
+        r"""|"(?:cargo|rustc|cargo-clippy|clippy-driver)\""""
+    ),
+}
+
+# Run over `code_view(text)`: `mod x;` inside a string literal or a comment (a
+# scanner's fixture such as "pub mod z;\n") is text, not a module declaration.
+MOD_DECLARATION = re.compile(
+    r"""(?P<attributes>(?:\#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(?P<name>\w+)\s*;""",
+)
+PATH_ATTRIBUTE = re.compile(r"""\#\[path\s*=\s*"([^"]+)"\s*\]""")
+MODULE_REGEX = re.compile(r"^/\^((?:[A-Za-z0-9_]+::)+)/$")
+
+
+class CheckError(Exception):
+    """A finding that stops the check: unusable input or an unsupported shape."""
+
+
+@dataclass(frozen=True)
+class Unit:
+    """One thing nextest runs: an integration binary or a unit-test module."""
+
+    package: str
+    kind: str  # "test" for an integration binary, "lib" or "bin" for unit tests
+    binary: str | None  # integration binary name, else None
+    module: str | None  # unit-test module path (empty string: the crate root)
+    source: Path
+    needs: frozenset[str]
+
+    def label(self) -> str:
+        if self.binary is not None:
+            return f"{self.package} binary {self.binary} ({self.source})"
+        return f"{self.package} unit tests in module '{self.module}' ({self.source})"
+
+    def test_name(self) -> str | None:
+        """A representative test name of a unit module, None for a binary."""
+        if self.module is None:
+            return None
+        # The inline module is `tests`; a separate test file's name is its path.
+        return f"{self.module}::a_test" if self.module else "a_test"
+
+
+def markers_in(text: str) -> frozenset[str]:
+    return frozenset(name for name, pattern in MARKERS.items() if pattern.search(text))
+
+
+def read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise CheckError(f"cannot read {path}: {error}") from error
+
+
+def code_view(text: str) -> str:
+    """`text` with comments and string literals blanked, same length and newlines.
+
+    Quotes of a string stay, its content becomes spaces, so `#[path = "x"]`
+    keeps its shape but is read from the raw text by `module_declarations`.
+    """
+    out, index, length = [], 0, len(text)
+
+    def blank(chunk: str) -> str:
+        return "".join(c if c == "\n" else " " for c in chunk)
+
+    while index < length:
+        two = text[index:index + 2]
+        if two == "//":
+            end = text.find("\n", index)
+            end = length if end < 0 else end
+            out.append(blank(text[index:end]))
+            index = end
+        elif two == "/*":
+            depth, end = 1, index + 2
+            while end < length and depth:
+                if text.startswith("/*", end):
+                    depth, end = depth + 1, end + 2
+                elif text.startswith("*/", end):
+                    depth, end = depth - 1, end + 2
+                else:
+                    end += 1
+            out.append(blank(text[index:end]))
+            index = end
+        else:
+            raw = re.match(r'b?r(#*)"', text[index:])
+            if raw:
+                closing = '"' + raw.group(1)
+                end = text.find(closing, index + raw.end())
+                end = length if end < 0 else end + len(closing)
+                out.append(blank(text[index:end]))
+                index = end
+            elif text[index] == '"' or text.startswith('b"', index):
+                end = index + (2 if text[index] == "b" else 1)
+                while end < length and text[end] != '"':
+                    end += 2 if text[end] == "\\" else 1
+                end = min(end + 1, length)
+                out.append(blank(text[index:end]))
+                index = end
+            else:
+                char = re.match(r"'(?:\\.[^']{0,8}|[^\\'])'", text[index:])
+                if char:
+                    out.append(blank(char.group(0)))
+                    index += char.end()
+                else:
+                    out.append(text[index])
+                    index += 1
+    return "".join(out)
+
+
+def module_declarations(text: str):
+    """The `mod x;` declarations of the code in `text`, not of strings or comments.
+
+    Each is a dict: `name`, `attributes` and `inline`, the names of the inline
+    `mod y { ... }` blocks around it (rustc looks in a `y/` directory for it).
+    """
+    view = code_view(text)
+    events = sorted(
+        [(m.start(), "open", m["name"]) for m in re.finditer(r"\bmod\s+(?P<name>\w+)\s*\{", view)]
+        + [(m.start(), "brace", "") for m in re.finditer(r"\{", view)
+           if not re.search(r"\bmod\s+\w+\s*$", view[:m.start()])]
+        + [(m.start(), "close", "") for m in re.finditer(r"\}", view)]
+        + [(m.start(), "declare", m) for m in MOD_DECLARATION.finditer(view)],
+        key=lambda event: event[0],
+    )
+    stack: list[str | None] = []
+    for _, kind, payload in events:
+        if kind == "open":
+            stack.append(payload)
+        elif kind == "brace":
+            stack.append(None)
+        elif kind == "close":
+            if stack:
+                stack.pop()
+        else:
+            # The attributes are read from the raw text at the same offsets.
+            attributes = text[payload.start("attributes"):payload.end("attributes")]
+            yield {
+                "name": payload["name"],
+                "attributes": attributes,
+                "inline": [name for name in stack if name],
+            }
+
+
+def children_directory(path: Path, is_root: bool) -> Path:
+    """Where the `mod x;` files of the module in `path` live (rustc's rule).
+
+    A crate root (`tests/x.rs`, `tests/x/main.rs`) and a `mod.rs` keep them
+    beside the file; any other `y.rs` keeps them in a `y/` directory.
+    """
+    if is_root or path.name == "mod.rs":
+        return path.parent
+    return path.parent / path.stem
+
+
+def resolve_module(path: Path, is_root: bool, declaration: dict) -> Path:
+    """The file of the `mod <name>;` declaration made in `path`."""
+    name = declaration["name"]
+    explicit = PATH_ATTRIBUTE.search(declaration["attributes"])
+    if explicit:
+        candidates = [path.parent.joinpath(*declaration["inline"], explicit.group(1))]
+    else:
+        children = children_directory(path, is_root).joinpath(*declaration["inline"])
+        candidates = [children / f"{name}.rs", children / name / "mod.rs"]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise CheckError(f"cannot resolve `mod {name};` in {path} (looked for {', '.join(map(str, candidates))})")
+
+
+def module_markers(path: Path, is_root: bool, seen: set[Path]) -> frozenset[str]:
+    """Markers of the file at `path` and of every `mod x;` module it declares."""
+    if path in seen:
+        return frozenset()
+    seen.add(path)
+    text = read(path)
+    found = set(markers_in(text))
+    for declaration in module_declarations(text):
+        child = resolve_module(path, is_root, declaration)
+        found |= module_markers(child, False, seen)
+    return frozenset(found)
+
+
+def integration_units(package: str, directory: Path) -> list[Unit]:
+    tests = directory / "tests"
+    if not tests.is_dir():
+        return []
+    units = []
+    for entry in sorted(tests.iterdir()):
+        if entry.is_file() and entry.suffix == ".rs":
+            binary, root = entry.stem, entry
+        elif (entry / "main.rs").is_file():
+            binary, root = entry.name, entry / "main.rs"
+        else:
+            continue
+        found = module_markers(root, True, set())
+        units.append(Unit(package, "test", binary, None, root, found))
+    return units
+
+
+def module_path(relative: Path) -> str:
+    parts = list(relative.with_suffix("").parts)
+    if parts and parts[-1] in ("mod", "lib", "main"):
+        parts.pop()
+    return "::".join(parts)
+
+
+def is_test_file(relative: Path) -> bool:
+    name = relative.name
+    return name == "tests.rs" or name.endswith("_tests.rs") or "tests" in relative.parts[:-1]
+
+
+INLINE_MODULE = re.compile(
+    r"(?P<attributes>(?:#\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?mod\s+(?P<name>\w+)\s*\{"
+)
+ATTRIBUTE = re.compile(r"#\[(?P<body>[^\]]*)\]")
+CFG_TOKEN = re.compile(r"""\s*(?:(?P<ident>[A-Za-z_][A-Za-z0-9_]*)|(?P<string>"(?:[^"\\]|\\.)*")|(?P<punct>[(),=]))""")
+WORD_TEST = re.compile(r"\btest\b")
+
+
+def cfg_tokens(body: str) -> list[tuple[str, str]]:
+    tokens, index = [], 0
+    while body[index:].strip():
+        match = CFG_TOKEN.match(body, index)
+        if not match:
+            raise CheckError(f"cannot parse the cfg attribute `{body.strip()}` (it names `test`)")
+        kind = match.lastgroup
+        tokens.append((kind, match[kind]))
+        index = match.end()
+    return tokens
+
+
+def cfg_expression(body: str, tokens: list[tuple[str, str]], position: int):
+    """Parse one cfg predicate at `position`: (can_be_true, can_be_false, next position).
+
+    `test` is fixed to true (this is the unit-test build); every other predicate
+    is unknown, so it can be either. A module is test-gated when the attribute
+    names `test` and can hold in the test build: `test`, `all(test, unix)`,
+    `any(test, feature = "x")` and `any(unix, not(test))` are; `not(test)`,
+    `all(not(test), unix)` and `feature = "test-support"` are not.
+    """
+    def fail(reason: str):
+        raise CheckError(f"cannot parse the cfg attribute `{body.strip()}` (it names `test`): {reason}")
+
+    if position >= len(tokens) or tokens[position][0] != "ident":
+        fail("expected a predicate")
+    name = tokens[position][1]
+    position += 1
+    following = tokens[position] if position < len(tokens) else ("end", "")
+    if following == ("punct", "="):
+        if position + 1 >= len(tokens) or tokens[position + 1][0] != "string":
+            fail("expected a string after `=`")
+        return True, True, position + 2
+    if following != ("punct", "("):
+        return (True, False, position) if name == "test" else (True, True, position)
+    if name not in ("cfg", "all", "any", "not"):
+        fail(f"unknown combinator `{name}`")
+    position += 1
+    operands = []
+    while position < len(tokens) and tokens[position] != ("punct", ")"):
+        can_true, can_false, position = cfg_expression(body, tokens, position)
+        operands.append((can_true, can_false))
+        if position < len(tokens) and tokens[position] == ("punct", ","):
+            position += 1
+        elif position >= len(tokens) or tokens[position] != ("punct", ")"):
+            fail("expected `,` or `)`")
+    if position >= len(tokens):
+        fail("missing `)`")
+    position += 1
+    if name in ("cfg", "not"):
+        if len(operands) != 1:
+            fail(f"`{name}` takes one predicate")
+        if name == "cfg":
+            return operands[0][0], operands[0][1], position
+        return operands[0][1], operands[0][0], position
+    if name == "all":
+        return all(t for t, _ in operands), any(f for _, f in operands), position
+    return any(t for t, _ in operands), all(f for _, f in operands), position
+
+
+def cfg_gates_tests(attributes: str) -> bool:
+    """Whether a run of attributes puts the item after it in the unit-test build.
+
+    True for any `#[cfg(..)]` that names the predicate `test` and can hold when
+    `test` is set (see `cfg_expression`). An attribute that names `test` and does
+    not parse is an error, never a pass.
+    """
+    view = code_view(attributes)
+    for match in ATTRIBUTE.finditer(view):
+        body = attributes[match.start("body"):match.end("body")]
+        if not re.match(r"\s*cfg\s*\(", body):
+            continue
+        # `test` inside a string (`feature = "test-support"`) is blanked in `view`.
+        if not WORD_TEST.search(view[match.start("body"):match.end("body")]):
+            continue
+        tokens = cfg_tokens(body)
+        can_true, _, position = cfg_expression(body, tokens, 0)
+        if position != len(tokens):
+            raise CheckError(f"cannot parse the cfg attribute `{body.strip()}` (it names `test`): trailing text")
+        if can_true:
+            return True
+    return False
+
+
+def inline_test_modules(text: str) -> list[tuple[str, str]]:
+    """(name, body) of every test-gated `mod name { ... }` block of `text`."""
+    view = code_view(text)
+    blocks = []
+    for match in INLINE_MODULE.finditer(view):
+        if not cfg_gates_tests(text[match.start("attributes"):match.end("attributes")]):
+            continue
+        depth, end = 1, match.end()
+        while end < len(view) and depth:
+            depth += {"{": 1, "}": -1}.get(view[end], 0)
+            end += 1
+        blocks.append((match["name"], text[match.start():end]))
+    return blocks
+
+
+def declared_test_files(source: Path) -> set[Path]:
+    """Files declared as `#[cfg(test)] mod x;` and the modules they declare."""
+    found: set[Path] = set()
+
+    def add_with_children(path: Path) -> None:
+        if path in found:
+            return
+        found.add(path)
+        for declaration in module_declarations(read(path)):
+            add_with_children(resolve_module(path, False, declaration))
+
+    for path in sorted(source.rglob("*.rs")):
+        is_root = path.name in ("lib.rs", "main.rs") and path.parent == source
+        for declaration in module_declarations(read(path)):
+            if cfg_gates_tests(declaration["attributes"]):
+                add_with_children(resolve_module(path, is_root, declaration))
+    return found
+
+
+def unit_test_units(package: str, directory: Path) -> list[Unit]:
+    source = directory / "src"
+    if not source.is_dir():
+        return []
+    kind = "lib" if (source / "lib.rs").is_file() else "bin"
+    declared = declared_test_files(source)
+    units = []
+    for path in sorted(source.rglob("*.rs")):
+        relative = path.relative_to(source)
+        text = read(path)
+        base = module_path(relative)
+        if is_test_file(relative) or path in declared:
+            bodies = [(base, text)]
+        else:
+            bodies = [(f"{base}::{name}" if base else name, body)
+                      for name, body in inline_test_modules(text)]
+        for module, body in bodies:
+            found = markers_in(body)
+            if found:
+                units.append(Unit(package, kind, None, module, path, found))
+    return units
+
+
+def discover(root: Path) -> list[Unit]:
+    units: list[Unit] = []
+    manifests = sorted([*root.glob("crates/*/Cargo.toml"), *root.glob("apps/*/Cargo.toml")])
+    if not manifests:
+        raise CheckError(f"no crate under {root}/crates or {root}/apps")
+    for manifest in manifests:
+        data = tomllib.loads(read(manifest))
+        package = data.get("package", {}).get("name")
+        if not package:
+            raise CheckError(f"{manifest}: no package name")
+        for table in data.get("test", []):
+            if "path" in table:
+                raise CheckError(f"{manifest}: a [[test]] with a custom path is not supported")
+        units += integration_units(package, manifest.parent)
+        units += unit_test_units(package, manifest.parent)
+    return [unit for unit in units if unit.needs]
+
+
+# ---- filter language -------------------------------------------------------
+
+TOKEN = re.compile(r"\s*(?:(?P<op>[()&|])|(?P<predicate>[a-z_]+)\((?P<argument>[^()]*)\))")
+
+
+class Filter:
+    """A parsed filterset in the supported grammar."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.tokens = self._tokenise(text)
+        self.position = 0
+        self.tree = self._or()
+        if self.position != len(self.tokens):
+            raise CheckError(f"filter `{text}`: unexpected `{self.tokens[self.position][1]}`")
+
+    @staticmethod
+    def _tokenise(text: str) -> list[tuple[str, str]]:
+        tokens, index = [], 0
+        while index < len(text):
+            if text[index:].strip() == "":
+                break
+            match = TOKEN.match(text, index)
+            if not match:
+                raise CheckError(f"filter `{text}`: unsupported syntax near `{text[index:index + 20].strip()}`")
+            if match["op"]:
+                tokens.append(("op", match["op"]))
+            else:
+                name, argument = match["predicate"], match["argument"].strip()
+                tokens.append(("predicate", (name, argument)))
+            index = match.end()
+        if not tokens:
+            raise CheckError("empty filter")
+        return tokens
+
+    def _peek(self) -> tuple[str, object] | None:
+        return self.tokens[self.position] if self.position < len(self.tokens) else None
+
+    def _or(self):
+        node = self._and()
+        while self._peek() == ("op", "|"):
+            self.position += 1
+            node = ("or", node, self._and())
+        return node
+
+    def _and(self):
+        node = self._atom()
+        while self._peek() == ("op", "&"):
+            self.position += 1
+            node = ("and", node, self._atom())
+        return node
+
+    def _atom(self):
+        token = self._peek()
+        if token is None:
+            raise CheckError(f"filter `{self.text}`: ends early")
+        self.position += 1
+        if token == ("op", "("):
+            node = self._or()
+            if self._peek() != ("op", ")"):
+                raise CheckError(f"filter `{self.text}`: missing `)`")
+            self.position += 1
+            return node
+        if token[0] != "predicate":
+            raise CheckError(f"filter `{self.text}`: unexpected `{token[1]}`")
+        name, argument = token[1]
+        if name in ("package", "binary") and re.fullmatch(r"[A-Za-z0-9_-]+", argument):
+            return ("predicate", name, argument)
+        if name == "kind" and argument in ("lib", "bin"):
+            return ("predicate", name, argument)
+        if name == "test":
+            match = MODULE_REGEX.match(argument)
+            if match:
+                return ("predicate", name, match.group(1)[:-2])
+        raise CheckError(f"filter `{self.text}`: unsupported predicate `{name}({argument})`")
+
+    def predicates(self):
+        stack, found = [self.tree], []
+        while stack:
+            node = stack.pop()
+            if node[0] == "predicate":
+                found.append(node)
+            else:
+                stack += [node[1], node[2]]
+        return found
+
+    def matches(self, unit: Unit) -> bool:
+        return self._evaluate(self.tree, unit)
+
+    def _evaluate(self, node, unit: Unit) -> bool:
+        if node[0] == "or":
+            return self._evaluate(node[1], unit) or self._evaluate(node[2], unit)
+        if node[0] == "and":
+            return self._evaluate(node[1], unit) and self._evaluate(node[2], unit)
+        _, name, argument = node
+        if name == "package":
+            return unit.package == argument
+        if name == "binary":
+            return unit.binary == argument
+        if name == "kind":
+            return unit.kind == argument
+        # test(/^m::/): module `m` covers the unit when it is the module or an ancestor.
+        if unit.module is None:
+            return False
+        module = argument  # "a::b" without the trailing "::"
+        return unit.module == module or unit.module.startswith(module + "::")
+
+
+# ---- configuration ---------------------------------------------------------
+
+def load_config(root: Path) -> dict:
+    path = root / ".config" / "nextest.toml"
+    try:
+        return tomllib.loads(read(path))
+    except tomllib.TOMLDecodeError as error:
+        raise CheckError(f"{path}: {error}") from error
+
+
+def config_findings(config: dict) -> list[str]:
+    findings = []
+    profiles = config.get("profile", {})
+    default = profiles.get("default", {})
+    if default.get("test-threads") != REQUIRED_TEST_THREADS:
+        findings.append(
+            f"[profile.default] test-threads must be {REQUIRED_TEST_THREADS}, "
+            f"is {default.get('test-threads')!r}"
+        )
+    for name, profile in profiles.items():
+        if "default-filter" in profile:
+            findings.append(f"[profile.{name}] default-filter hides tests; remove it")
+    groups = config.get("test-groups", {})
+    for name, limit in REQUIRED_GROUPS.items():
+        if name not in groups:
+            findings.append(f"[test-groups] has no `{name}` group")
+        elif groups[name].get("max-threads") != limit:
+            findings.append(
+                f"test group `{name}` max-threads must be {limit}, is {groups[name].get('max-threads')!r}"
+            )
+    for name in groups:
+        if name not in REQUIRED_GROUPS:
+            findings.append(f"test group `{name}` is not one of {sorted(REQUIRED_GROUPS)}")
+    return findings
+
+
+def group_filters(config: dict) -> list[tuple[str, Filter]]:
+    """The (group, filter) of every default-profile override that sets a group, in order."""
+    overrides = config.get("profile", {}).get("default", {}).get("overrides", [])
+    result = []
+    for override in overrides:
+        group = override.get("test-group")
+        if group is None:
+            continue
+        if group not in REQUIRED_GROUPS:
+            raise CheckError(f"an override uses the unknown test group `{group}`")
+        if "filter" not in override:
+            raise CheckError(f"the override of group `{group}` has no filter")
+        for key in override:
+            if key not in ("filter", "test-group"):
+                raise CheckError(f"the override of group `{group}` sets `{key}`; keep it to filter and test-group")
+        result.append((group, Filter(override["filter"])))
+    return result
+
+
+def reachability_findings(root: Path, filters: list[tuple[str, Filter]]) -> list[str]:
+    """Every package, binary and module a filter names must exist."""
+    findings = []
+    packages: dict[str, Path] = {}
+    for manifest in sorted([*root.glob("crates/*/Cargo.toml"), *root.glob("apps/*/Cargo.toml")]):
+        packages[tomllib.loads(read(manifest))["package"]["name"]] = manifest.parent
+    for group, parsed in filters:
+        for _, name, argument in parsed.predicates():
+            if name == "package" and argument not in packages:
+                findings.append(f"group `{group}`: package `{argument}` does not exist")
+        findings += binding_findings(group, parsed, packages)
+    return findings
+
+
+def binding_findings(group: str, parsed: Filter, packages: dict[str, Path]) -> list[str]:
+    """Each conjunction of a term must name things that exist together."""
+    findings = []
+    for term in conjunctions(parsed.tree):
+        named = {name: argument for _, name, argument in term}
+        package = named.get("package")
+        if package is None or package not in packages:
+            if package is None:
+                findings.append(f"group `{group}`: a term without package(): {parsed.text.strip()}")
+            continue
+        directory = packages[package]
+        binary = named.get("binary")
+        if binary and not ((directory / "tests" / f"{binary}.rs").is_file()
+                           or (directory / "tests" / binary / "main.rs").is_file()):
+            findings.append(f"group `{group}`: package `{package}` has no test binary `{binary}`")
+        module = named.get("test")
+        if module and not module_exists(directory / "src", module):
+            findings.append(f"group `{group}`: package `{package}` has no module `{module}`")
+    return findings
+
+
+def conjunctions(node) -> list[list]:
+    """The conjunctions of a tree in disjunctive normal form (each a list of predicates)."""
+    if node[0] == "predicate":
+        return [[node]]
+    left, right = conjunctions(node[1]), conjunctions(node[2])
+    if node[0] == "or":
+        return left + right
+    return [a + b for a in left for b in right]
+
+
+def module_exists(source: Path, module: str) -> bool:
+    parts = module.split("::")
+    base = source.joinpath(*parts)
+    return base.with_suffix(".rs").is_file() or (base / "mod.rs").is_file() or inline_module_exists(source, parts)
+
+
+def inline_module_exists(source: Path, parts: list[str]) -> bool:
+    """`a::b::tests` where `a::b` is a file and `tests` an inline module of it."""
+    if len(parts) < 2:
+        return False
+    parent = source.joinpath(*parts[:-1])
+    for candidate in (parent.with_suffix(".rs"), parent / "mod.rs"):
+        if candidate.is_file():
+            return re.search(rf"\bmod\s+{re.escape(parts[-1])}\b", read(candidate)) is not None
+    return False
+
+
+def landing_group(unit: Unit, filters: list[tuple[str, Filter]]) -> str | None:
+    for group, parsed in filters:
+        if parsed.matches(unit):
+            return group
+    return None
+
+
+def expected_group(unit: Unit) -> str:
+    """The group a unit must land in: the first of REQUIRED_GROUPS it needs.
+
+    A test is in one group only, so one that is both argon2-heavy and
+    nested-cargo goes to the stricter nested-cargo group (max-threads 1).
+    """
+    return next(group for group in REQUIRED_GROUPS if group in unit.needs)
+
+
+def check(root: Path) -> list[str]:
+    config = load_config(root)
+    findings = config_findings(config)
+    filters = group_filters(config)
+    findings += reachability_findings(root, filters)
+    for unit in discover(root):
+        group = landing_group(unit, filters)
+        wanted = expected_group(unit)
+        if group != wanted:
+            where = f"is in group `{group}`" if group else "is in no group"
+            findings.append(f"{unit.label()} needs group `{wanted}` but {where}")
+    return findings
+
+
+def main(argv: list[str]) -> int:
+    list_only = "--list" in argv
+    arguments = [argument for argument in argv if argument != "--list"]
+    if len(arguments) > 1:
+        print(__doc__.split("\n\n")[0], file=sys.stderr)
+        return 2
+    root = Path(arguments[0]) if arguments else Path(__file__).resolve().parents[2]
+    try:
+        if list_only:
+            for unit in discover(root):
+                print(f"{','.join(sorted(unit.needs))}\t{unit.label()}")
+            return 0
+        findings = check(root)
+    except CheckError as error:
+        print(f"nextest-groups-check: {error}", file=sys.stderr)
+        return 1
+    for finding in findings:
+        print(f"nextest-groups-check: {finding}", file=sys.stderr)
+    if findings:
+        return 1
+    print("nextest-groups-check: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

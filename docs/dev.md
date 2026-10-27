@@ -139,6 +139,7 @@ stage alone while iterating:
 | `./dev just guards` | Architecture rules of spec section 2.2 (crate graph, ADR 0004): the guard tool's own tests, then the real workspace |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, duplicate versions, sources (`deny.toml`) |
 | `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of `pigeon-crypto` and `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has five subcommands. `build` runs `cargo build --locked` with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in `crates/crypto/src` and `crates/platform/src` and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) |
+| `./dev just test` | `cargo nextest run --workspace`, capped for the 7.5 GiB VM: 4 tests at a time, at most 2 real-Argon2id tests and 1 nested-cargo test among them (see "Test memory: nextest threads and groups"). `tools/dev/nextest-groups-check.py` runs first and fails when a heavy test is not in its group; its own tests with planted heavy tests run in `just ci-selftest` (docker-free: `bash tools/dev/nextest-groups-selftest.sh`) |
 | `./dev just shellcheck` | Shell lint: the pinned `shellcheck` over `dev` and every shell script under `e2e/` and `tools/` (see "Shell lint" below); the stage's own tests, with planted bad scripts, run first |
 | `./dev just reuse` | REUSE 3.3 compliance of the repository (`tools/guards/reuse-lint.sh`: scope list, negative controls; `e2e/artifacts` and `e2e/.cache` are left out) |
 | `./dev just wasm` | Crypto on the web target (ADR 0005 gate G1): `cargo test --target wasm32-unknown-unknown -p pigeon-crypto` on Node 22 or later and in headless Chromium, with real libsignal cryptography. Runs in a derived image that `./dev` selects by itself (see "The wasm stage" below); the checks' own tests run first |
@@ -146,6 +147,48 @@ stage alone while iterating:
 | `just clean-clone-ci` | Host only (needs git and Docker): copies the files `git ls-files --cached --others --exclude-standard` lists (tracked plus untracked-not-ignored, so it works before the first commit) into `/tmp/pigeon-clean-clone.XXXXXX`, runs `./dev just ci` there, removes the clone and exits with the CI exit code. Catches a CI that only passes because of ignored or untracked files. Without `just` on the host: `bash tools/dev/clean-clone-ci.sh`. Inside `./dev` git cannot see the worktree, so the script stops with an explicit message instead of copying everything. `CLEAN_CLONE_KEEP=1` keeps the clone; the cargo volumes are shared with the working tree unless `DEV_VOL_TARGET` says otherwise. Its self-test (host, git only): `bash tools/dev/clean-clone-ci-selftest.sh` |
 | `just public-api <package>` | Host only (needs Docker). Prints the public API of one crate, one item per line, sorted, for a before/after diff of a refactor: `just public-api pigeon-crypto > before.txt`, refactor, `just public-api pigeon-crypto > after.txt`, `diff before.txt after.txt` (empty = same API). Uses `cargo-public-api` 0.52.0 and `nightly-2026-10-01` (rustdoc JSON is nightly-only), both pinned in `tools/refactor/Dockerfile`, a derived image built on first use on top of the `./dev` image (main image untouched; first build takes several minutes). Build output goes to its own volume `pigeon-target-refactor`. Without `just`: `bash tools/refactor/public-api.sh <package>`. `PUBLIC_API_ARGS` overrides the default `--omit blanket-impls,auto-trait-impls` |
 | `just loc [--strict] [--limit N] [dir ...]` | Non-test lines per Rust file under `crates/` and `apps/`, largest first; files over 400 are marked `OVER 400` (`--strict` exits 1 on them). Blank lines and test code (`#[cfg(test)]` items, files they declare, `tests/` and `benches/` directories) are not counted; comments are. A parse problem or an empty scan is an error, never a zero. Tests run in `just flows` (`tools/refactor/test_loc.py`) |
+
+## Test memory: nextest threads and groups
+
+nextest starts one process per test and, by default, as many at once as the VM
+has CPUs. A test that runs the production Argon2id allocates 256 MiB or more
+(`RamPolicy::Checked` refuses to start when the free RAM is too low, so too many
+at once fail as `NotEnoughMemory` or are OOM-killed), and a test that starts a
+nested `cargo` (clippy, trybuild, `cargo build`) holds the compiler's memory and
+the target directory lock. `.config/nextest.toml` therefore sets:
+
+| Setting | Value | Applies to |
+| --- | --- | --- |
+| `test-threads` | 4 | every test of the default profile |
+| test group `argon2-heavy` | `max-threads = 2` | the tests that run the real Argon2id: the `pigeon-store` binaries, the `pigeon-crypto` binaries and unit-test modules with real root keys, the `pigeon-sdk` and `pigeon-cli` profile tests |
+| test group `nested-cargo` | `max-threads = 1` | `clippy_disallowed` and `secret_types_ui` of `pigeon-crypto`, `linking_gate_ui` of `pigeon-node`, and the `pigeon-sdk` binaries that start a node (`node_wire`, with `messenger` and `mailbox_vault`, which share its helper module) |
+
+A test is in one group only (the first override that matches wins). A test that
+is both goes to `nested-cargo`, so the override of that group comes first. The
+`constant_work` override (`threads-required = "num-cpus"`) is unchanged: with
+`test-threads = 4` nextest caps it at 4, so each of those tests still runs alone.
+No test is skipped, no retry is added and no time bound is widened.
+
+Add a new heavy test to a group in the same change. `just test` runs
+`python3 tools/dev/nextest-groups-check.py` first. It finds the heavy tests by
+their source: a test binary (`tests/*.rs`, `tests/*/main.rs`, with the helper
+modules it declares) or a unit-test module (`src/**`: modules and files gated by
+any `#[cfg(..)]` that names `test` and can hold in the test build, such as
+`cfg(test)`, `cfg(all(test, unix))` or `cfg(any(test, feature = "x"))`, but not
+`cfg(not(test))` or `feature = "test-support"`; a cfg that names `test` and does
+not parse fails the check) that calls `exclusive_memory_lock`, `create_password_only`,
+`unlock_password_only`, `change_password`, `reduce_memory_use`, `strengthen_now`
+or `pw_key`, or that starts a compiler: `trybuild`, `env!("CARGO")` or
+`var_os("CARGO")` (also `RUSTC`), or any string literal that is exactly
+`"cargo"`, `"rustc"`, `"cargo-clippy"` or `"clippy-driver"` (`Command::new("cargo")`,
+a `"cargo".into()` fallback, a `const`), and fails when it is in no group, or in the wrong one. It also
+refuses a filter that names a package, binary or module that does not exist, a
+`default-filter` (a hidden skip), and a changed thread cap or group size.
+`python3 tools/dev/nextest-groups-check.py --list` prints what it found.
+The filters of the group overrides use a small subset of the nextest filterset
+language (`package()`, `binary()`, `kind()`, `test(/^module::path::/)`, `&`, `|`
+and parentheses); the check refuses the rest. To see what nextest itself puts in
+a group: `./dev cargo nextest show-config test-groups -p <crate>`.
 
 ## The wasm stage
 

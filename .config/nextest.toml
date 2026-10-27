@@ -2,6 +2,61 @@
 # `cargo nextest` configuration. `just test` (and so `just ci`) picks up the
 # default profile of this file.
 
+# Memory (PS-633). The development VM has 7.5 GiB, and nextest runs every test in
+# its own process, as many at once as it has threads (the default is the number
+# of CPUs, 8). Tests that run the production Argon2id (256 MiB or more) or start
+# a nested `cargo` (clippy, trybuild, `cargo build`) are heavy, so:
+# - `test-threads = 4` caps the parallel tests;
+# - the group `argon2-heavy` lets at most 2 real-Argon2id tests run at once (they
+#   also hold the cross-process `exclusive_memory_lock` around the matrix itself);
+# - the group `nested-cargo` lets one nested-cargo test run at a time (two nested
+#   builds fight over the target directory lock and double the compiler memory).
+# A test is in one group only (the first override that matches wins), so a test
+# that is both goes to `nested-cargo`, the stricter group; the order of the two
+# overrides below is that rule. Nothing is skipped and no retry is added.
+# `tools/dev/nextest-groups-check.py` (run by `just test`) finds the heavy tests
+# by their source and fails when one is outside its group; the filters name each
+# binary or unit-test module, so a new heavy test is added here (docs/dev.md).
+[test-groups]
+nested-cargo = { max-threads = 1 }
+argon2-heavy = { max-threads = 2 }
+
+[profile.default]
+test-threads = 4
+
+[[profile.default.overrides]]
+filter = """
+(package(pigeon-crypto) & (binary(clippy_disallowed) | binary(secret_types_ui)))
+| (package(pigeon-node) & binary(linking_gate_ui))
+| (package(pigeon-sdk) & (binary(messenger) | binary(mailbox_vault) | binary(node_wire)))
+"""
+test-group = "nested-cargo"
+
+[[profile.default.overrides]]
+filter = """
+(package(pigeon-cli) & (binary(profile) | test(/^profile::tests::/)))
+| (package(pigeon-crypto) & (
+    binary(factor_vectors) | binary(mailbox_keys) | binary(prekey_removal)
+    | binary(public_surface) | binary(wrap_versioning)
+    | test(/^history::seal_tests::/) | test(/^kdf::combine::tests::/)
+    | test(/^kdf::vectors::/) | test(/^local_protection::tests::/)
+    | test(/^local_protection::wrap_versioning_tests::/) | test(/^mailbox_scalar::tests::/)
+  ))
+| (package(pigeon-sdk) & (
+    test(/^identity::tests::/) | test(/^profile::tests::/)
+    | test(/^profile::first_message::tests::/) | test(/^profile::own_records::tests::/)
+    | test(/^profile::stored_contacts::tests::/)
+  ))
+| (package(pigeon-store) & (
+    binary(batch_sequence) | binary(contacts) | binary(database) | binary(device_state)
+    | binary(own_mailboxes) | binary(own_records) | binary(private_prekeys)
+    | binary(profile_records) | binary(received_grants) | binary(transaction)
+    | test(/^device_state::tests::/)
+  ))
+"""
+test-group = "argon2-heavy"
+
+
 # The constant-work tests compare wall-clock times of different code paths with
 # a tight bound (ADR 0021 section 2.14: no case differs from another by more
 # than a tenth of one signature check, a few tens of microseconds). That bound

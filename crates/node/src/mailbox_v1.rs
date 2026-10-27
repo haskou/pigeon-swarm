@@ -21,6 +21,11 @@
 //!   with the purpose "intro read" are handed to the [`IntroService`] when the
 //!   node serves intro queues (ADR 0021 section 2.7). Without one they are
 //!   answered `DENIED`.
+//! - **`PublishLinkingBundle`**, **`FetchLinkingBundle`**, **`CloseLinking`**
+//!   and the `Challenge` with the purpose "linking close" are handed to the
+//!   [`LinkingService`] when the node serves
+//!   device linking (ADR 0025 section 2.5). Without one, and on a node of a
+//!   private network, they are answered `DENIED` (ND1).
 //!
 //! **A request that does not decode** (too large, malformed, not canonical, a
 //! challenge for the intro ticket purpose) never reaches this service: the codec
@@ -52,11 +57,13 @@ use crate::{
     auth::{AuthDecision, GetAuthRequest, MailboxAuth},
     connection_gate::SourcePrefix,
     intro::IntroService,
+    linking::LinkingService,
     registration::RegistrationService,
     store::MailboxStore,
 };
 
 mod intro;
+mod linking;
 pub mod replay;
 pub mod replica;
 pub mod wiring;
@@ -93,6 +100,8 @@ pub struct MailboxV1Service {
     store: Arc<dyn MailboxStore>,
     /// The intro queues, when this node serves them (PS-515).
     intro: Option<Arc<IntroService>>,
+    /// The temporary linking bundles, when this node serves linking (PS-610).
+    linking: Option<Arc<LinkingService>>,
 }
 
 impl MailboxV1Service {
@@ -112,6 +121,7 @@ impl MailboxV1Service {
             writes,
             store,
             intro: None,
+            linking: None,
         }
     }
 
@@ -120,6 +130,16 @@ impl MailboxV1Service {
     #[must_use]
     pub fn serving_intro(mut self, intro: Arc<IntroService>) -> Self {
         self.intro = Some(intro);
+        self
+    }
+
+    /// Serves the device-linking requests (`PublishLinkingBundle`,
+    /// `FetchLinkingBundle`, `CloseLinking` and the `LinkingClose` challenge)
+    /// with `linking` (ADR 0025 §2.5). Without this they are `DENIED`, like
+    /// every linking request on a private-network node (ND1).
+    #[must_use]
+    pub fn serving_linking(mut self, linking: Arc<LinkingService>) -> Self {
+        self.linking = Some(linking);
         self
     }
 
@@ -144,13 +164,13 @@ impl MailboxV1Service {
             Request::PutIntro(put) => self.put_intro(peers, put),
             Request::ReadIntro(read) => self.read_intro(peers, read),
             Request::Put(put) => self.writes.put(peers.replica_treatment, put),
-            // ADR 0025 linking requests: decoded by `pigeon-proto` since
-            // PS-594, served from PS-610. Until then a node refuses them
-            // (fail closed), like a node without the intro service.
-            Request::PublishLinkingBundle(_)
-            | Request::FetchLinkingBundle(_)
-            | Request::CloseLinking(_)
-            | Request::Challenge(ChallengeRequest::LinkingClose(_)) => denied(),
+            // ADR 0025 §2.5: the linking requests of device linking (PS-610).
+            Request::PublishLinkingBundle(bundle) => self.publish_linking(peers, bundle),
+            Request::FetchLinkingBundle(fetch) => self.fetch_linking(fetch),
+            Request::CloseLinking(close) => self.close_linking(peers, close),
+            Request::Challenge(ChallengeRequest::LinkingClose(queue)) => {
+                self.close_linking_challenge(queue, peers.remote)
+            }
         }
     }
 

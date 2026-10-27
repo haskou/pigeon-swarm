@@ -20,6 +20,7 @@ use crate::{
         IntroLimitsError, IntroService,
         wiring::{IntroWiring, IntroWiringError},
     },
+    linking::{LinkingMode, LinkingParts, LinkingService},
     read_auth::{MailboxReadAuth, ReadAuthSetupError},
     registration::RegistrationService,
     store::SqliteMailboxStore,
@@ -61,8 +62,9 @@ pub struct MailboxV1Parts {
 /// Builds the service of `/pigeon/mailbox/1`: `Register` under the owner's
 /// admission policy (closed unless `--allow-new-mailboxes`), `Get` under the
 /// mailbox key, `Put` under the write proof within `--put-replay-window-secs`,
-/// and the intro requests over the intro queues, all over the one challenge
-/// book that `--challenge-*` and `--max-challenges*` size.
+/// the intro requests over the intro queues, and the device-linking requests
+/// over the in-memory linking registry (ADR 0025 §2.6), all over the one
+/// challenge book that `--challenge-*` and `--max-challenges*` size.
 ///
 /// Nothing is confirmed on a node yet (PS-162 adds the confirm), so the confirm
 /// floor and the confirmed set read as empty ([`NoConfirms`]).
@@ -90,6 +92,16 @@ pub fn build(
         clock: clock.clone(),
     }
     .open()?;
+    // The temporary bundles of device linking (ADR 0025 §2.6). The mode is an
+    // internal setting: a public node serves linking; PS-073 passes `Private`
+    // for the nodes of a private network (ND1).
+    let linking = Arc::new(LinkingService::new(LinkingParts {
+        clock: clock.clone(),
+        challenges: challenges.clone(),
+        intro: intro.clone(),
+        window: config.write.replay_window()?,
+        mode: LinkingMode::Public,
+    }));
     let reads = MailboxReadAuth::new(store.clone(), challenges, clock.as_ref())?;
     let writes = WriteService::new(WriteParts {
         registry: store.clone(),
@@ -104,6 +116,7 @@ pub fn build(
         writes,
         store.clone(),
     )
-    .serving_intro(intro.clone());
+    .serving_intro(intro.clone())
+    .serving_linking(linking);
     Ok(MailboxV1Parts { service, intro })
 }

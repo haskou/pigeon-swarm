@@ -43,6 +43,11 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+# `test-support` of `pigeon-crypto` adds `TemporaryIdentity::generate_with_registration_id`
+# (PS-611), so the linking tests publish real signed bundles at both ends of the
+# registration id range. Dev-dependency only: a product build never compiles it
+# (the `crypto-test-support` guard of `tools/guards`).
+pigeon-crypto = { workspace = true, features = ["test-support"] }
 # `test-support` exposes the platform clock doubles (`ManualClock`) to the tests.
 pigeon-platform = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }

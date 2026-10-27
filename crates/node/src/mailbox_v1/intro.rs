@@ -34,6 +34,7 @@ impl MailboxV1Service {
 
     /// `ReserveIntro`: a ticket, or `DENIED`.
     pub(super) fn reserve_intro(&self, peers: Peers<'_>, reserve: &ReserveIntro) -> Response {
+        self.expire_linking();
         let (Some(intro), Some(requester)) = (&self.intro, requester_of(peers)) else {
             return denied();
         };
@@ -45,6 +46,7 @@ impl MailboxV1Service {
 
     /// `PutIntro`: stored, `DENIED` or `QUOTA_EXCEEDED`.
     pub(super) fn put_intro(&self, peers: Peers<'_>, put: &PutIntro) -> Response {
+        self.expire_linking();
         let (Some(intro), Some(requester)) = (&self.intro, requester_of(peers)) else {
             return denied();
         };
@@ -58,6 +60,7 @@ impl MailboxV1Service {
 
     /// `ReadIntro`: the blobs, or `DENIED`.
     pub(super) fn read_intro(&self, peers: Peers<'_>, read: &ReadIntro) -> Response {
+        self.expire_linking();
         let Some(intro) = &self.intro else {
             return denied();
         };

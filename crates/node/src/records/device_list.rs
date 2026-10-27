@@ -39,6 +39,7 @@ mod format;
 mod ports;
 mod publication;
 mod sqlite;
+mod stand_in;
 
 #[cfg(test)]
 mod conflict_tests;
@@ -57,3 +58,4 @@ pub use format::RecordFormat;
 pub use ports::{AccountKeyLookup, DeviceListStore, DevicePurge, PublishOutcome, PurgeScope};
 pub use sqlite::SqliteDeviceListStore;
 pub(in crate::records) use sqlite::{active_device_in, create_table, delete_row};
+pub(in crate::records) use stand_in::StandInListRecord;

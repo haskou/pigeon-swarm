@@ -66,6 +66,12 @@ impl Account {
         *self.signer().keys().account_id().as_bytes()
     }
 
+    /// The identity public key as it is serialized in a linking bundle: the
+    /// type byte `0x05` and 32 bytes.
+    pub fn identity_public_key_bytes(&self) -> [u8; 33] {
+        self.signer().keys().identity_public_key().serialize()
+    }
+
     /// An `IdentityDoc` of `version` listing `networks`.
     pub fn doc(&self, version: u64, networks: &[&str]) -> Vec<u8> {
         let networks = networks

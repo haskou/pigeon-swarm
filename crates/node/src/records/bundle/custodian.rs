@@ -63,10 +63,12 @@ impl SqliteBundleStore {
     /// work, and the response time of a `ReadIntro` would tell a custodian
     /// (or any account whose list the node holds) from a stranger. So a miss
     /// reads one row of the pool table and decodes the stand-in join of
-    /// [`StandInDeviceJoin`] with a lookup of the device in it, and drops both
-    /// (the row read stands for the read of the stored join row). The stand-in has the typical device
-    /// count; a real join decodes in time proportional to its own count, a
-    /// residual that is documented in the ADR.
+    /// [`StandInDeviceJoin`] with a lookup of the device in it, copies and
+    /// decodes a stand-in list record (the hit does the same with the stored
+    /// `record`, `StandInListRecord`), and drops all three (the row read
+    /// stands for the read of the stored join row). The stand-in has the
+    /// typical device count; a real join decodes in time proportional to its
+    /// own count, a residual that is documented in the ADR.
     fn active_holder(
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
@@ -94,6 +96,7 @@ impl SqliteBundleStore {
             device_id,
         };
         black_box(pool::read_state(&self.database.reader(), &target)?);
+        self.stand_in_record.read_and_check();
         // A fault here is the node's own (the stand-in is made at open and
         // always decodes): log it, carrying no key or identifier, and answer
         // as for an unknown account.

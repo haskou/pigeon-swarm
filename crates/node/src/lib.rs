@@ -36,6 +36,7 @@ pub mod connection_gate;
 pub mod directory;
 pub mod health;
 pub mod intro;
+pub mod linking;
 pub mod logging;
 pub mod mailbox_v1;
 pub mod node;

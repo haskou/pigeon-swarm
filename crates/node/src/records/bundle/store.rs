@@ -23,7 +23,7 @@ use crate::connection_gate::SourcePrefix;
 use crate::records::RecordStoreError;
 use crate::records::database::RecordDatabase;
 use crate::records::device_floors;
-use crate::records::device_list::{AccountKeyLookup, DeviceListStore};
+use crate::records::device_list::{AccountKeyLookup, DeviceListStore, StandInListRecord};
 use crate::records::prekeys::{
     PrekeyLimits, PrekeyPublishOutcome, PrekeyRateLimiter, TargetDevice, batch,
 };
@@ -41,6 +41,9 @@ pub struct SqliteBundleStore {
     /// What a custodian lookup decodes for an account it has no join for, so a
     /// miss costs what a hit costs (`custodian.rs`, ADR 0021 section 2.14).
     pub(super) stand_in_join: StandInDeviceJoin,
+    /// The copy and decode of a stored list that the same lookup repeats for a
+    /// miss (`custodian.rs`).
+    pub(super) stand_in_record: StandInListRecord,
 }
 
 impl std::fmt::Debug for SqliteBundleStore {
@@ -81,6 +84,8 @@ impl SqliteBundleStore {
             database: RecordDatabase::open(path)?,
             rate: Mutex::new(PrekeyRateLimiter::new(limits)),
             stand_in_join: StandInDeviceJoin::typical()
+                .map_err(|error| RecordStoreError::Collaborator(Box::new(error)))?,
+            stand_in_record: StandInListRecord::new(StandInDeviceJoin::TYPICAL_DEVICE_COUNT)
                 .map_err(|error| RecordStoreError::Collaborator(Box::new(error)))?,
         })
     }

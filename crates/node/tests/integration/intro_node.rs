@@ -577,65 +577,6 @@ fn control_without_the_purge_after_the_commit_the_blob_of_the_window_stays() {
 }
 
 #[test]
-fn the_custodian_lookup_does_not_wait_for_a_write_that_waits_for_the_database() {
-    // Another connection holds the write lock of the records file. Two
-    // publishes (a device list and a prekey batch) then wait for it, each
-    // holding the mutex of its store's writer for up to the busy timeout. A
-    // lookup through a writer would queue behind them; the read connections do
-    // not.
-    let node = IntroNode::new(&[]);
-    let (custodian, custodian_device) = (Account::alice(), Device::new(1));
-    node.make_custodian(&custodian, &custodian_device);
-    let (other, other_device) = (Account::bob(), Device::new(1));
-    node.publish_account(&other, &[&other_device]);
-
-    let blocker = rusqlite::Connection::open(node.data_dir().join("directory.db")).unwrap();
-    blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
-    std::thread::scope(|scope| {
-        let batch = other.batch(&node.peer, &other_device, 1, 5);
-        let list = other.list_of(2, &[&other_device]);
-        let node = &node;
-        let prekeys = scope.spawn(move || {
-            node.directory_request(DirectoryRequest::PublishPrekeys(Box::new(batch)))
-        });
-        let device_list = scope.spawn(move || {
-            node.directory_request(DirectoryRequest::PublishRecord {
-                kind: RecordKind::DeviceList,
-                record: list,
-            })
-        });
-        // Let both reach the lock they wait for. A writer that is late only
-        // weakens the test (the lookup then has nothing to queue behind), it
-        // never fails it.
-        std::thread::sleep(Duration::from_millis(400));
-        let answer = node.handle(&PeerId::random(), &reserve_request(&custodian, 1));
-        assert!(
-            matches!(answer, Response::ReserveIntro { .. }),
-            "{answer:?}"
-        );
-        // The publishes really were stuck while it was answered. The lock is
-        // released only after the lookup returned, so a lookup that queued
-        // behind a writer comes back only when the busy timeout of the store
-        // (production, 5 s) ended that writer: it is finished here and the
-        // test fails. No stopwatch decides, a slow machine cannot fail it.
-        assert!(
-            !prekeys.is_finished() && !device_list.is_finished(),
-            "the lookup returned only after a writer gave up on the database lock"
-        );
-        blocker.execute_batch("ROLLBACK").unwrap();
-        // Once the lock is free both publishes are accepted. A writer that gave
-        // up on the lock answers with an error whatever the speed of the
-        // machine, so this does not depend on any timing.
-        for response in [prekeys.join().unwrap(), device_list.join().unwrap()] {
-            assert!(
-                !matches!(response, DirectoryResponse::Error { .. }),
-                "a publish failed: {response:?}"
-            );
-        }
-    });
-}
-
-#[test]
 fn a_proof_of_another_key_node_device_or_flipped_bit_is_denied_and_the_honest_one_is_not() {
     let node = IntroNode::new(&[]);
     let (account, device) = (Account::alice(), Device::new(1));

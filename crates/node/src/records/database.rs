@@ -78,8 +78,19 @@ impl RecordDatabase {
     }
 
     /// The connection for writes. Hold it for the transaction only.
+    #[cfg(not(test))]
     pub(super) fn writer(&self) -> MutexGuard<'_, Connection> {
         lock(&self.writer)
+    }
+
+    /// The connection for writes. Hold it for the transaction only. The test
+    /// build tells `probe::writer_held` once the mutex is held; the product
+    /// build above has no such call (PS-679).
+    #[cfg(test)]
+    pub(super) fn writer(&self) -> MutexGuard<'_, Connection> {
+        let connection = lock(&self.writer);
+        super::probe::writer_held();
+        connection
     }
 
     /// The read-only connection, for fetches and for reads that need no lock.

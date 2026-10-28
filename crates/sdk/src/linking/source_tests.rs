@@ -5,11 +5,18 @@
 //! must flag a planted use of each pattern.
 
 /// The sources of the module, each with its file name.
-const SOURCES: [(&str, &str); 4] = [
+const SOURCES: [(&str, &str); 11] = [
     ("connect.rs", include_str!("connect.rs")),
     ("error.rs", include_str!("error.rs")),
+    ("existing.rs", include_str!("existing.rs")),
+    ("grants.rs", include_str!("grants.rs")),
     ("invitation.rs", include_str!("invitation.rs")),
+    ("offer.rs", include_str!("offer.rs")),
+    ("payload.rs", include_str!("payload.rs")),
+    ("pending.rs", include_str!("pending.rs")),
+    ("provisioning.rs", include_str!("provisioning.rs")),
     ("publish.rs", include_str!("publish.rs")),
+    ("sent_accounts.rs", include_str!("sent_accounts.rs")),
 ];
 
 /// Names that read or write files, open the store, or make temporary files.

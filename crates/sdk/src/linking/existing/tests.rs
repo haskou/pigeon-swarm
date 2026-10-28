@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The existing device end to end up to the wire: E1 to E9, the pending
+//! linking and its timeout (ADR 0025 sections 2.7 and 2.8.4), with real
+//! signed bundles and real libsignal sessions. The node is scripted so the
+//! tests can read what was put; the wire against a real node is in
+//! `tests/linking_provisioning.rs`.
+
+use std::{sync::Arc, time::Duration};
+
+use pigeon_crypto::{
+    clock::Clock, identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
+};
+use pigeon_platform::clock::ManualClock;
+
+use super::*;
+use crate::error::TransportError;
+use crate::linking::{
+    PENDING_LINKING_TIMEOUT,
+    grants::GrantError,
+    payload::parse_payload,
+    test_support::{
+        Existing, NewDevice, ScriptedConnector, code_text, grant, manual_clock, millis_now,
+        node_address, payload_of,
+    },
+};
+
+const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
+
+struct Scene {
+    clock: Arc<ManualClock>,
+    existing: Existing,
+    new: NewDevice,
+    code: String,
+    connector: ScriptedConnector,
+    device: ExistingDevice,
+}
+
+fn scene() -> Scene {
+    let clock = manual_clock();
+    let existing = Existing::new(clock.as_ref());
+    let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
+    let (address, peer) = node_address();
+    let code = code_text(&address, &new.bundle, NONCE);
+    let connector = ScriptedConnector::serving(&peer, &new.bundle);
+    let device = ExistingDevice::new(Arc::clone(&clock) as Arc<dyn Clock>);
+    Scene {
+        clock,
+        existing,
+        new,
+        code,
+        connector,
+        device,
+    }
+}
+
+impl Scene {
+    async fn confirmed(&mut self) -> ConfirmedOffer<crate::linking::test_support::ScriptedNode> {
+        let offer = self
+            .device
+            .offer(&self.connector, &self.code, CodeOrigin::Pasted)
+            .await
+            .expect("offer");
+        let shown = offer.check_code().to_display_text();
+        offer.confirm_typed(&shown).expect("confirmed")
+    }
+
+    async fn send(
+        &mut self,
+        grants: Vec<CarriedGrant>,
+    ) -> Result<ProvisioningReceipt, LinkingError> {
+        let offer = self.confirmed().await;
+        self.device.send(offer, &self.existing.own(), grants).await
+    }
+}
+
+#[tokio::test]
+async fn a_confirmed_offer_puts_one_provisioning_the_new_device_opens() {
+    let mut scene = scene();
+    let grants = vec![
+        grant(1, b"public", scene.clock.as_ref()),
+        grant(2, b"public", scene.clock.as_ref()),
+    ];
+    let receipt = scene.send(grants).await.expect("sent");
+    assert_eq!(
+        receipt,
+        ProvisioningReceipt {
+            grants_sent: 2,
+            grants_pending: 0,
+            grants_total: 2
+        }
+    );
+    assert_eq!(scene.connector.reserved(), 1);
+    let blobs = scene.connector.put_blobs();
+    let [blob] = blobs.as_slice() else {
+        panic!("exactly one blob must be put");
+    };
+    let bound = scene.new.receive(
+        &scene.existing,
+        blob,
+        Arc::clone(&scene.clock) as Arc<dyn Clock>,
+    );
+    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    // N4: the nonce is the one of the code the user scanned.
+    assert_eq!(parsed.nonce(), &NONCE);
+    assert_eq!(parsed.grants().len(), 2);
+}
+
+#[tokio::test]
+async fn sending_starts_the_pending_linking_with_the_temporary_account() {
+    let mut scene = scene();
+    assert!(scene.device.pending().is_none());
+    scene.send(Vec::new()).await.expect("sent");
+    let pending = scene.device.pending().expect("pending");
+    assert_eq!(pending.temporary_account(), scene.new.bundle.account_id());
+    assert_eq!(
+        pending.temporary_identity_key(),
+        scene.new.bundle.identity_public_key()
+    );
+    assert_eq!(
+        pending.temporary_device_key(),
+        scene.new.bundle.device_auth_public_key()
+    );
+    assert!(!pending.safety_number_confirmed());
+    pending.confirm_safety_number();
+    assert!(pending.safety_number_confirmed());
+}
+
+#[tokio::test]
+async fn a_second_linking_is_refused_while_one_is_pending() {
+    let mut scene = scene();
+    scene.send(Vec::new()).await.expect("sent");
+    let refused = scene
+        .device
+        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
+        .await;
+    assert!(matches!(refused, Err(LinkingError::LinkingInProgress)));
+}
+
+#[tokio::test]
+async fn an_offer_made_before_another_linking_began_cannot_send_after_it() {
+    let mut scene = scene();
+    let first = scene.confirmed().await;
+    let second_code = {
+        let other = NewDevice::new(scene.clock.as_ref(), millis_now(scene.clock.as_ref()));
+        let (address, peer) = node_address();
+        let text = code_text(&address, &other.bundle, NONCE);
+        (other, peer, text)
+    };
+    let other_connector = ScriptedConnector::serving(&second_code.1, &second_code.0.bundle);
+    let second = {
+        let offer = scene
+            .device
+            .offer(&other_connector, &second_code.2, CodeOrigin::Pasted)
+            .await
+            .expect("offer");
+        let shown = offer.check_code().to_display_text();
+        offer.confirm_typed(&shown).expect("confirmed")
+    };
+    scene
+        .device
+        .send(first, &scene.existing.own(), Vec::new())
+        .await
+        .expect("first send");
+    let refused = scene
+        .device
+        .send(second, &scene.existing.own(), Vec::new())
+        .await;
+    assert!(matches!(refused, Err(LinkingError::LinkingInProgress)));
+    assert_eq!(other_connector.put_blobs(), Vec::<Vec<u8>>::new());
+}
+
+#[tokio::test]
+async fn the_pending_linking_ends_at_the_timeout() {
+    let mut scene = scene();
+    scene.send(Vec::new()).await.expect("sent");
+    scene
+        .clock
+        .advance(PENDING_LINKING_TIMEOUT.saturating_sub(Duration::from_secs(1)));
+    assert!(scene.device.pending().is_some(), "still waiting at 9m59s");
+    scene.clock.advance(Duration::from_secs(1));
+    assert!(scene.device.pending().is_none(), "over at 10 minutes");
+}
+
+#[tokio::test]
+async fn after_the_timeout_the_old_code_is_refused_for_its_age() {
+    let mut scene = scene();
+    scene.send(Vec::new()).await.expect("sent");
+    scene.clock.advance(PENDING_LINKING_TIMEOUT);
+    // The pending state is gone, so a new linking may begin; the old code is
+    // refused on its own: the bundle is 10 minutes old, past the 8 of E6 and E7.
+    let refused = scene
+        .device
+        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
+        .await;
+    assert!(matches!(refused, Err(LinkingError::BundleTooOld)));
+}
+
+#[tokio::test]
+async fn a_restart_ends_the_pending_linking() {
+    let mut scene = scene();
+    scene.send(Vec::new()).await.expect("sent");
+    assert!(scene.device.pending().is_some());
+    let mut restarted = ExistingDevice::new(Arc::clone(&scene.clock) as Arc<dyn Clock>);
+    assert!(restarted.pending().is_none());
+}
+
+#[tokio::test]
+async fn cancelling_wipes_the_pending_linking_and_lets_a_new_one_begin() {
+    let mut scene = scene();
+    scene.send(Vec::new()).await.expect("sent");
+    scene.device.cancel_pending();
+    assert!(scene.device.pending().is_none());
+    // The same code is still refused: it was provisioned (E7).
+    let refused = scene
+        .device
+        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
+        .await;
+    assert!(matches!(refused, Err(LinkingError::AlreadyProvisioned)));
+}
+
+#[tokio::test]
+async fn a_code_confirmed_twice_before_sending_is_provisioned_once() {
+    let mut scene = scene();
+    let first = scene.confirmed().await;
+    let second = scene.confirmed().await;
+    scene
+        .device
+        .send(first, &scene.existing.own(), Vec::new())
+        .await
+        .expect("first send");
+    scene.device.cancel_pending();
+    let refused = scene
+        .device
+        .send(second, &scene.existing.own(), Vec::new())
+        .await;
+    assert!(matches!(refused, Err(LinkingError::AlreadyProvisioned)));
+    assert_eq!(scene.connector.put_blobs().len(), 1);
+}
+
+#[tokio::test]
+async fn a_confirmed_offer_that_waited_past_the_bundle_age_is_refused_at_the_send() {
+    let mut scene = scene();
+    let offer = scene.confirmed().await;
+    scene.clock.advance(Duration::from_secs(481));
+    let refused = scene
+        .device
+        .send(offer, &scene.existing.own(), Vec::new())
+        .await;
+    assert!(matches!(refused, Err(LinkingError::BundleTooOld)));
+    assert_eq!(scene.connector.put_blobs(), Vec::<Vec<u8>>::new());
+}
+
+#[tokio::test]
+async fn the_grants_that_do_not_fit_wait_in_the_pending_state_in_order() {
+    let mut scene = scene();
+    let grants: Vec<CarriedGrant> = (0..700_u32)
+        .map(|index| {
+            let mut network = vec![b'n'; 255];
+            network[..4].copy_from_slice(&index.to_be_bytes());
+            grant(1, &network, scene.clock.as_ref())
+        })
+        .collect();
+    let receipt = scene.send(grants).await.expect("sent");
+    assert_eq!(receipt.grants_total, 700);
+    assert_eq!(receipt.grants_sent + receipt.grants_pending, 700);
+    assert!(receipt.grants_pending > 0);
+    let pending = scene.device.pending().expect("pending");
+    assert_eq!(pending.total_grants(), 700);
+    assert_eq!(pending.overflow_grants().len(), receipt.grants_pending);
+    let taken = pending.take_overflow_grants();
+    assert_eq!(taken.len(), receipt.grants_pending);
+    assert!(pending.overflow_grants().is_empty());
+}
+
+#[tokio::test]
+async fn a_put_that_fails_after_the_ticket_leaves_no_pending_and_the_code_stays_spent() {
+    let mut scene = scene();
+    scene.connector.put_error = Some(TransportError::UnexpectedResponse);
+    let refused = scene.send(Vec::new()).await;
+    assert!(matches!(
+        refused,
+        Err(LinkingError::Transport(TransportError::UnexpectedResponse))
+    ));
+    assert_eq!(scene.connector.reserved(), 1);
+    assert!(scene.device.pending().is_none());
+    // The node may have taken the blob before the answer was lost: E7 keeps the
+    // code spent, so the same code is never provisioned twice.
+    let again = scene
+        .device
+        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
+        .await;
+    assert!(matches!(again, Err(LinkingError::AlreadyProvisioned)));
+}
+
+#[tokio::test]
+async fn a_payload_that_cannot_be_sealed_reserves_no_ticket_and_spends_no_code() {
+    let mut scene = scene();
+    let duplicated = vec![
+        grant(1, b"public", scene.clock.as_ref()),
+        grant(1, b"public", scene.clock.as_ref()),
+    ];
+    let refused = scene.send(duplicated).await;
+    assert!(matches!(
+        refused,
+        Err(LinkingError::Grants(GrantError::Duplicate))
+    ));
+    assert_eq!(scene.connector.reserved(), 0);
+    assert!(scene.device.pending().is_none());
+    let again = scene
+        .device
+        .offer(&scene.connector, &scene.code, CodeOrigin::Pasted)
+        .await;
+    assert!(again.is_ok());
+}

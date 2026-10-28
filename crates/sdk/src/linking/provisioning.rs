@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The existing device builds and seals the provisioning (ADR 0025 section
+//! 2.8.1 and 2.8.2; step E9 up to the wire).
+//!
+//! The padded plaintext is one `SecretPayload` (the `ProvisioningPlaintext` of
+//! PS-680): the padding header, the first-message frame of ADR 0011 section 2.6
+//! (version, the CB1 binding, the sender's `IdentityDoc` and `DeviceList`) and
+//! the payload of [`super::payload`]. The seed and the private write keys enter
+//! it through the `pigeon-crypto` exits and leave it only encrypted by the
+//! libsignal session of a `VerifiedLinkingTarget`. The frame is written here
+//! field by field because `pigeon_core::frame::encode` returns a plain `Vec`,
+//! which a secret must never pass through; a test reads the result back with
+//! `pigeon_core::frame::FrameLayout` so the two layouts cannot drift apart.
+
+use std::sync::Arc;
+
+use pigeon_core::{
+    envelope::Envelope,
+    frame::{FRAME_OVERHEAD_BYTES, FRAME_VERSION},
+};
+use pigeon_crypto::{
+    clock::Clock,
+    device::DeviceId,
+    device_auth::DeviceAuthKey,
+    identity_records::{
+        device_list::VerifiedDeviceList,
+        linking_bundle::{target::VerifiedLinkingTarget, temporary::LINKING_NONCE_BYTES},
+    },
+    registration_id::RegistrationId,
+    seed::Seed,
+    session::linking::{
+        initiator::ProvisioningSession,
+        plaintext::{MAX_PROVISIONING_FRAME_BYTES, ProvisioningPlaintext},
+    },
+};
+use pigeon_proto::identity_records::MAX_RECORD_BYTES;
+
+use super::{
+    LinkingError,
+    grants::{GrantPlan, entry_room, plan_grants},
+    payload::{CarriedGrant, PAYLOAD_HEADER_BYTES, write_payload},
+};
+
+/// What the existing device sends from: its seed, its device and the records
+/// it signed. Borrowed, so the caller keeps the owner of every secret.
+pub struct OwnDevice<'a> {
+    /// The seed of the account. The provisioning is the one place it leaves
+    /// the device (ADR 0001 section 2.5, exit A1).
+    pub seed: &'a Seed,
+    /// This device's id in the account's `DeviceList`.
+    pub device_id: DeviceId,
+    /// This device's registration id.
+    pub registration_id: RegistrationId,
+    /// This device's authentication key, which signs the CB1 binding.
+    pub device_key: &'a DeviceAuthKey,
+    /// The signed `IdentityDoc` bytes, as published.
+    pub identity_doc: &'a [u8],
+    /// The signed `DeviceList` bytes, as published.
+    pub device_list: &'a [u8],
+    /// The same `DeviceList` verified: CB1 rule I2 checks this device is active.
+    pub verified_device_list: &'a VerifiedDeviceList,
+}
+
+/// A sealed provisioning and what stays on the device.
+pub(super) struct Sealed {
+    /// The blob for `PutIntro`: an envelope around the ciphertext.
+    pub(super) blob: Vec<u8>,
+    /// The session, to read the reply on (state `0x02`, one message sent).
+    pub(super) session: ProvisioningSession,
+    /// The grants that did not fit, in order, for the `Put` after step 4.
+    pub(super) overflow: Vec<CarriedGrant>,
+    /// How many grants the message carries.
+    pub(super) in_message: usize,
+    /// How many grants the account holds, all together.
+    pub(super) total: u32,
+}
+
+/// Builds the plaintext and seals it to `target`.
+pub(super) fn seal_provisioning(
+    own: &OwnDevice<'_>,
+    target: &VerifiedLinkingTarget,
+    nonce: &[u8; LINKING_NONCE_BYTES],
+    grants: Vec<CarriedGrant>,
+    clock: Arc<dyn Clock>,
+) -> Result<Sealed, LinkingError> {
+    for record in [own.identity_doc, own.device_list] {
+        if record.is_empty() || record.len() > MAX_RECORD_BYTES {
+            return Err(LinkingError::OwnRecordUnusable);
+        }
+    }
+    let identity = own.seed.identity()?;
+    let mut session =
+        ProvisioningSession::start(&identity, own.device_id, own.registration_id, target, clock)?;
+    let fixed = FRAME_OVERHEAD_BYTES + own.identity_doc.len() + own.device_list.len();
+    let plan = plan_grants(grants, entry_room(MAX_PROVISIONING_FRAME_BYTES, fixed))?;
+    let frame_length = fixed + payload_length(&plan);
+    let pending = session.bind(own.device_key, own.verified_device_list)?;
+    let mut plaintext = ProvisioningPlaintext::new(frame_length)?;
+    plaintext.extend_from_slice(&[FRAME_VERSION])?;
+    plaintext.extend_from_slice(pending.binding().as_bytes())?;
+    for record in [own.identity_doc, own.device_list] {
+        // Checked above: at most `MAX_RECORD_BYTES`, so it fits four bytes.
+        let length = u32::try_from(record.len()).map_err(|_| LinkingError::OwnRecordUnusable)?;
+        plaintext.extend_from_slice(&length.to_be_bytes())?;
+        plaintext.extend_from_slice(record)?;
+    }
+    write_payload(
+        &mut plaintext,
+        own.seed,
+        nonce,
+        plan.total,
+        &plan.in_message,
+    )?;
+    let ciphertext = pending.seal(plaintext)?;
+    let envelope = Envelope {
+        sender_identity: identity.public_key()?,
+        sender_device: own.device_id,
+        ciphertext,
+    };
+    Ok(Sealed {
+        blob: envelope.encode(),
+        session,
+        in_message: plan.in_message.len(),
+        total: plan.total,
+        overflow: plan.overflow,
+    })
+}
+
+/// The bytes of the payload of `plan`.
+fn payload_length(plan: &GrantPlan) -> usize {
+    PAYLOAD_HEADER_BYTES
+        + plan
+            .in_message
+            .iter()
+            .map(CarriedGrant::entry_len)
+            .sum::<usize>()
+}
+
+#[cfg(test)]
+mod tests;

@@ -33,11 +33,14 @@
 //! A refusal is [`LinkingCodeError::NotALinkingCode`], which carries nothing of
 //! the input: it never echoes the text or a part of it.
 
+mod check_code;
 mod crockford;
 #[cfg(test)]
 mod tests;
 
 use std::fmt;
+
+pub use check_code::{CHECK_CODE_BYTES, CHECK_CODE_SYMBOLS, CheckCode};
 
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 use zeroize::{Zeroize, Zeroizing};

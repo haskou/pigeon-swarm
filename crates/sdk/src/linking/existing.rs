@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The existing device's side of device linking (ADR 0025 sections 2.7 and
+//! 2.8; flow F06 part 2): the checks E1 to E8, the send of E9, and the one
+//! pending-linking state.
+//!
+//! [`ExistingDevice`] owns the two things that live between calls and nowhere
+//! else (memory only, gone with a restart): the temporary accounts it already
+//! provisioned (E7) and the pending linking (section 2.8.4). The steps are
+//! typed so that a step cannot be skipped:
+//!
+//! 1. [`ExistingDevice::offer`]: E1 to E7 on the text of a code, giving a
+//!    [`LinkingOffer`] that shows the check code;
+//! 2. the user compares it: [`LinkingOffer::confirm_typed`] or
+//!    [`LinkingOffer::confirm_displayed_match`] gives a [`ConfirmedOffer`] (E8;
+//!    the password or presence gate of E8 is the card PS-401 and sits in front
+//!    of this call);
+//! 3. [`ExistingDevice::send`]: E9, which seals the provisioning to the
+//!    verified target, puts it at the node of E2 and starts the pending
+//!    linking.
+
+use std::{sync::Arc, time::SystemTime};
+
+use pigeon_crypto::clock::Clock;
+
+use super::{
+    LinkingError,
+    offer::{CodeOrigin, ConfirmedOffer, LinkingOffer, check_bundle_age, fetch_offer},
+    payload::CarriedGrant,
+    pending::{PendingLinking, PendingParts},
+    provisioning::{OwnDevice, seal_provisioning},
+    publish::now_ms,
+    sent_accounts::SentAccounts,
+};
+use crate::port::{LinkingConnector, LinkingNode};
+
+/// What a sent provisioning carried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProvisioningReceipt {
+    /// The grants in the provisioning.
+    pub grants_sent: usize,
+    /// The grants that did not fit and wait for the `Put` after step 4.
+    pub grants_pending: usize,
+    /// Every grant the account held, the two together.
+    pub grants_total: u32,
+}
+
+/// The state of an existing device that links others: what it provisioned
+/// lately and the one linking in progress.
+pub struct ExistingDevice {
+    clock: Arc<dyn Clock>,
+    sent: SentAccounts,
+    pending: Option<PendingLinking>,
+}
+
+impl ExistingDevice {
+    /// A device with nothing provisioned and nothing pending (what a restart
+    /// gives).
+    #[must_use]
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            clock,
+            sent: SentAccounts::default(),
+            pending: None,
+        }
+    }
+
+    /// The linking in progress, if any and not timed out. A linking whose
+    /// timeout is over is wiped here and reads as none.
+    pub fn pending(&mut self) -> Option<&mut PendingLinking> {
+        self.end_pending_at_timeout();
+        self.pending.as_mut()
+    }
+
+    /// Ends the linking in progress and wipes it: the local user said the
+    /// numbers differ, or cancelled.
+    pub fn cancel_pending(&mut self) {
+        self.pending = None;
+    }
+
+    /// E1 to E7 for the text of a code: parse, dial the node and check its peer
+    /// id, fetch the bundle, check the fingerprint, the derived account and the
+    /// signatures, check the age, and refuse a code already provisioned.
+    ///
+    /// `origin` says how the text arrived: a [`CodeOrigin::Pasted`] code can be
+    /// confirmed only by typing the check code (spec section 3.2).
+    ///
+    /// Nothing is sent. A linking already pending is refused first, before the
+    /// node is dialled ("finish or cancel the linking in progress").
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::LinkingInProgress`] first; then the error of the first
+    /// check that fails (see [`LinkingError`]).
+    pub async fn offer<C: LinkingConnector>(
+        &mut self,
+        connector: &C,
+        code_text: &str,
+        origin: CodeOrigin,
+    ) -> Result<LinkingOffer<C::Node>, LinkingError> {
+        self.refuse_while_pending()?;
+        fetch_offer(
+            connector,
+            code_text,
+            origin,
+            self.clock.as_ref(),
+            &mut self.sent,
+        )
+        .await
+    }
+
+    /// E9: seals the provisioning to the verified target, reserves a ticket and
+    /// puts the blob in the temporary queue at the node of E2, then starts the
+    /// pending linking.
+    ///
+    /// `grants` are every grant the account holds (its own and the received
+    /// ones). They go in the provisioning in the payload's order as far as
+    /// they fit; the rest waits in the pending state.
+    ///
+    /// The temporary account is remembered as provisioned before the blob is
+    /// put: a put that fails after the node took the blob must not allow a
+    /// second provisioning to the same code (E7).
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::LinkingInProgress`] and [`LinkingError::AlreadyProvisioned`]
+    /// (the state may have changed since the offer), the age errors of E6, the
+    /// errors of building the payload and of the node.
+    pub async fn send<N: LinkingNode>(
+        &mut self,
+        offer: ConfirmedOffer<N>,
+        own: &OwnDevice<'_>,
+        grants: Vec<CarriedGrant>,
+    ) -> Result<ProvisioningReceipt, LinkingError> {
+        self.refuse_while_pending()?;
+        let now = self.clock.now();
+        let ConfirmedOffer {
+            mut node,
+            bundle,
+            target,
+            nonce,
+        } = offer;
+        if self.sent.contains(bundle.account_id(), now) {
+            return Err(LinkingError::AlreadyProvisioned);
+        }
+        check_bundle_age(bundle.created_at_ms(), now_ms(self.clock.as_ref())?)?;
+        // The session is built and the payload sealed before a ticket is
+        // reserved, as E9 orders it: a seal error then spends no node ticket.
+        let sealed = seal_provisioning(own, &target, &nonce, grants, Arc::clone(&self.clock))?;
+        let ticket = node.reserve_linking_intro(&bundle).await?;
+        self.sent.record(bundle.account_id(), now);
+        node.put_linking_intro(&bundle, ticket, sealed.blob).await?;
+        let receipt = ProvisioningReceipt {
+            grants_sent: sealed.in_message,
+            grants_pending: sealed.overflow.len(),
+            grants_total: sealed.total,
+        };
+        self.pending = Some(PendingLinking::new(PendingParts {
+            session: sealed.session,
+            temporary_account: *bundle.account_id(),
+            temporary_identity_key: *bundle.identity_public_key(),
+            temporary_device_key: *bundle.device_auth_public_key(),
+            sent_at: self.clock.now(),
+            overflow: sealed.overflow,
+            total_grants: sealed.total,
+        }));
+        Ok(receipt)
+    }
+
+    fn refuse_while_pending(&mut self) -> Result<(), LinkingError> {
+        self.end_pending_at_timeout();
+        if self.pending.is_some() {
+            return Err(LinkingError::LinkingInProgress);
+        }
+        Ok(())
+    }
+
+    fn end_pending_at_timeout(&mut self) {
+        let now: SystemTime = self.clock.now();
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.is_expired_at(now))
+        {
+            self.pending = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -2,11 +2,16 @@
 //! Why a linking invitation failed. No variant carries a key, a nonce, a
 //! bundle or a blob.
 
-use pigeon_crypto::identity_records::linking_bundle::error::LinkingBundleError;
+use pigeon_crypto::{
+    error::CryptoError, identity_records::linking_bundle::error::LinkingBundleError,
+    session::linking::error::ProvisioningError,
+};
 
+use super::{grants::GrantError, payload::PayloadWriteError};
 use crate::{error::TransportError, linking_code::LinkingCodeError};
 
-/// Everything the invitation side of device linking can fail with.
+/// Everything device linking can fail with, on the new device's invitation and
+/// on the existing device's checks E1 to E9.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LinkingError {
     /// No node address was given to publish at.
@@ -39,4 +44,48 @@ pub enum LinkingError {
     /// (ADR 0025 section 2.6.3). The invitation still reads during the grace.
     #[error("the linking code has expired")]
     CodeExpired,
+    /// The node does not hold a bundle for the code: the code has expired or
+    /// is unknown (ADR 0025 section 2.7, E3). The node says no more than that.
+    #[error("the linking code has expired or is unknown")]
+    CodeUnknownOrExpired,
+    /// The bundle says it was made more than the clock window in the future of
+    /// this device's clock (ADR 0025 section 2.7, E6; value LV9).
+    #[error("the linking bundle is dated in the future")]
+    BundleFromTheFuture,
+    /// The bundle is older than the invitation, its grace and the clock window
+    /// (ADR 0025 section 2.7, E6), so a node is serving a stale bundle.
+    #[error("the linking bundle is too old")]
+    BundleTooOld,
+    /// This device already provisioned that temporary account in the last
+    /// minutes (ADR 0025 section 2.7, E7).
+    #[error("this device already sent its account to that linking code")]
+    AlreadyProvisioned,
+    /// A linking is pending on this device (ADR 0025 section 2.8.4): finish or
+    /// cancel it first.
+    #[error("finish or cancel the linking in progress")]
+    LinkingInProgress,
+    /// The check code the user typed is not the one of the fetched bundle (ADR
+    /// 0025 section 2.7, E8).
+    #[error("the check code does not match")]
+    CheckCodeMismatch,
+    /// The code was pasted as text, so the check code must be typed, not
+    /// confirmed by eye (spec section 3.2).
+    #[error("type the check code the new device shows")]
+    TypedCheckCodeRequired,
+    /// The device's own `IdentityDoc` or `DeviceList` is empty or larger than a
+    /// record may be, so no frame can carry it.
+    #[error("an own record does not fit the provisioning frame")]
+    OwnRecordUnusable,
+    /// The grants cannot be put in a provisioning.
+    #[error(transparent)]
+    Grants(#[from] GrantError),
+    /// The payload could not be written.
+    #[error(transparent)]
+    Payload(#[from] PayloadWriteError),
+    /// The provisioning session refused (CB1 rules I1 to I4, a second seal).
+    #[error(transparent)]
+    Provisioning(#[from] ProvisioningError),
+    /// A key could not be derived or a session failed.
+    #[error(transparent)]
+    Crypto(#[from] CryptoError),
 }

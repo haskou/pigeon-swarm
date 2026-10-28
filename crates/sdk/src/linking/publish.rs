@@ -124,7 +124,7 @@ async fn publish_with_one_correction<N: LinkingNode>(
 }
 
 /// The clock's time in milliseconds since the Unix epoch.
-fn now_ms(clock: &dyn Clock) -> Result<u64, LinkingError> {
+pub(super) fn now_ms(clock: &dyn Clock) -> Result<u64, LinkingError> {
     clock
         .now()
         .duration_since(UNIX_EPOCH)

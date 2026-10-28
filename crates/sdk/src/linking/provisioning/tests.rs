@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The sealed provisioning on real libsignal sessions (ADR 0025 sections 2.8.1
+//! and 2.8.2, ADR 0021 section 2.7 writer side): what the new device reads
+//! back, the always-full bucket, the grant room and the overflow.
+
+use pigeon_core::frame::FrameLayout;
+use pigeon_crypto::session::linking::plaintext::PROVISIONING_PLAINTEXT_BYTES;
+
+use super::*;
+use crate::linking::{
+    grants::GrantError,
+    payload::parse_payload,
+    test_support::{Existing, NewDevice, grant, manual_clock, payload_of, provision},
+};
+
+const NONCE: [u8; LINKING_NONCE_BYTES] = [5; LINKING_NONCE_BYTES];
+
+/// The most two sealed blobs of the same shape may differ by. The session
+/// message around the bucket carries random ids as protobuf varints: the signed
+/// and the Kyber prekey ids are drawn from `1..=0xFF_FFFF` (`MAX_PREKEY_ID`),
+/// which takes 1 to 4 bytes, so each id adds up to 3 bytes more than the
+/// shortest; the registration id is in `1..=0x3FFC` (`RegistrationId`), 1 to 2
+/// bytes, so it adds at most 1. Total: 3 + 3 + 1 = 7.
+const MAX_VARINT_JITTER_BYTES: usize = 7;
+
+/// What a blob carries besides the bucket when every random varint is at its
+/// longest (4 bytes for each prekey id, 2 for the registration id): the
+/// `Envelope`, the session message headers, the ratchet and Kyber material, and
+/// the AEAD tag. Measured on the real session; a change of the wire format
+/// moves it and this test with it, on purpose.
+const LONGEST_VARINT_OVERHEAD_BYTES: usize = 1_803;
+
+fn devices() -> (
+    std::sync::Arc<pigeon_platform::clock::ManualClock>,
+    Existing,
+    NewDevice,
+) {
+    let clock = manual_clock();
+    let existing = Existing::new(clock.as_ref());
+    let new = NewDevice::new(clock.as_ref(), 0);
+    (clock, existing, new)
+}
+
+#[test]
+fn the_new_device_reads_the_frame_the_existing_device_sealed() {
+    let (clock, existing, new) = devices();
+    let (_sealed, bound) = provision(&existing, &new, &NONCE, Vec::new(), &clock);
+    let layout = FrameLayout::locate(bound.frame()).expect("frame layout of the core reader");
+    assert_eq!(layout.identity_doc(bound.frame()), existing.identity_doc);
+    assert_eq!(layout.device_list(bound.frame()), existing.device_list);
+    assert_eq!(bound.initiator().device_id(), existing.account.device_id());
+}
+
+#[test]
+fn the_seed_and_the_nonce_arrive_and_the_seed_is_the_senders_account() {
+    let (clock, existing, new) = devices();
+    let (_sealed, bound) = provision(&existing, &new, &NONCE, Vec::new(), &clock);
+    let payload = payload_of(bound.frame());
+    let parsed = parse_payload(payload).expect("strict reader");
+    assert_eq!(parsed.nonce(), &NONCE);
+    let seed = parsed.seed().expect("canonical seed");
+    // N5: the public key of the seed is the identity key libsignal authenticated.
+    assert_eq!(
+        &seed
+            .identity()
+            .expect("identity")
+            .public_key()
+            .expect("key"),
+        bound.sender_identity_key()
+    );
+}
+
+#[test]
+fn the_grants_arrive_in_order_whatever_the_order_they_were_given_in() {
+    let (clock, existing, new) = devices();
+    let grants = vec![
+        grant(3, b"public", clock.as_ref()),
+        grant(1, b"private-b", clock.as_ref()),
+        grant(1, b"private-a", clock.as_ref()),
+    ];
+    let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
+    assert_eq!(
+        (sealed.in_message, sealed.total, sealed.overflow.len()),
+        (3, 3, 0)
+    );
+    let payload = payload_of(bound.frame());
+    let parsed = parse_payload(payload).expect("strict reader");
+    let received: Vec<(u8, Vec<u8>)> = parsed
+        .grants()
+        .iter()
+        .map(|carried| {
+            (
+                carried.sender().account_id()[0],
+                carried.grant().network_id().as_bytes().to_vec(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        received,
+        vec![
+            (1, b"private-a".to_vec()),
+            (1, b"private-b".to_vec()),
+            (3, b"public".to_vec()),
+        ]
+    );
+}
+
+#[test]
+fn the_grant_the_new_device_reads_holds_the_write_key_the_sender_held() {
+    let (clock, existing, new) = devices();
+    let sent = grant(4, b"public", clock.as_ref());
+    let sent_public_key = sent.grant().write_key().public_key().expect("public key");
+    let (_sealed, bound) = provision(&existing, &new, &NONCE, vec![sent], &clock);
+    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    let [received] = parsed.grants() else {
+        panic!("one grant expected");
+    };
+    assert_eq!(
+        received
+            .grant()
+            .write_key()
+            .public_key()
+            .expect("public key"),
+        sent_public_key
+    );
+}
+
+#[test]
+fn the_ciphertext_has_the_same_size_for_no_grant_and_for_many() {
+    let (clock, existing, new) = devices();
+    let (empty, _) = provision(&existing, &new, &NONCE, Vec::new(), &clock);
+    let (other_clock, other_existing, other_new) = devices();
+    let many = (1..=20)
+        .map(|sender| grant(sender, b"public", other_clock.as_ref()))
+        .collect();
+    let (full, _) = provision(&other_existing, &other_new, &NONCE, many, &other_clock);
+    // The plaintext is always the 256 KiB bucket (ADR 0025 section 2.8.1, LV8):
+    // the node learns no coarse grant count from the blob's length. Twenty
+    // grants unpadded would add thousands of bytes; the band allows only the
+    // varint jitter above the fixed overhead.
+    let longest = PROVISIONING_PLAINTEXT_BYTES + LONGEST_VARINT_OVERHEAD_BYTES;
+    let shortest = longest - MAX_VARINT_JITTER_BYTES;
+    for blob in [&empty.blob, &full.blob] {
+        assert!(
+            (shortest..=longest).contains(&blob.len()),
+            "{} outside {shortest}..={longest}",
+            blob.len()
+        );
+    }
+    assert!(empty.blob.len().abs_diff(full.blob.len()) <= MAX_VARINT_JITTER_BYTES);
+}
+
+#[test]
+fn grants_that_do_not_fit_go_to_the_overflow_and_the_total_counts_them_all() {
+    let (clock, existing, new) = devices();
+    // 255-byte network ids make the longest entries: 393 bytes each, so about
+    // 650 fit beside the two records and 700 do not.
+    let grants: Vec<CarriedGrant> = (0..700_u32)
+        .map(|index| {
+            let mut network = vec![b'n'; 255];
+            network[..4].copy_from_slice(&index.to_be_bytes());
+            grant(1, &network, clock.as_ref())
+        })
+        .collect();
+    let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
+    assert_eq!(sealed.total, 700);
+    assert_eq!(sealed.in_message + sealed.overflow.len(), 700);
+    assert!(
+        (600..700).contains(&sealed.in_message),
+        "{}",
+        sealed.in_message
+    );
+
+    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    assert_eq!(parsed.total_grant_count(), 700);
+    assert_eq!(parsed.grants().len(), sealed.in_message);
+
+    // The overflow continues the order: the first one is above the last sent.
+    let last_sent = parsed.grants().last().expect("grants sent");
+    let first_left = sealed.overflow.first().expect("overflow");
+    assert!(last_sent.order_key() < first_left.order_key());
+}
+
+#[test]
+fn the_message_never_passes_the_bucket_even_with_more_grants_than_fit() {
+    let (clock, existing, new) = devices();
+    let grants: Vec<CarriedGrant> = (0..900_u32)
+        .map(|index| {
+            let mut network = vec![b'n'; 255];
+            network[..4].copy_from_slice(&index.to_be_bytes());
+            grant(2, &network, clock.as_ref())
+        })
+        .collect();
+    let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
+    assert!(sealed.overflow.len() >= 200);
+    assert!(bound.frame().len() < PROVISIONING_PLAINTEXT_BYTES);
+}
+
+#[test]
+fn two_grants_for_one_sender_and_network_are_refused() {
+    let (clock, existing, new) = devices();
+    let grants = vec![
+        grant(1, b"public", clock.as_ref()),
+        grant(1, b"public", clock.as_ref()),
+    ];
+    let refused = seal_provisioning(
+        &existing.own(),
+        &new.target(),
+        &NONCE,
+        grants,
+        clock as std::sync::Arc<dyn pigeon_crypto::clock::Clock>,
+    );
+    assert!(matches!(
+        refused.err(),
+        Some(LinkingError::Grants(GrantError::Duplicate))
+    ));
+}
+
+#[test]
+fn an_empty_or_oversized_own_record_is_refused_before_anything_is_sealed() {
+    let (clock, existing, new) = devices();
+    let mut own = existing.own();
+    own.identity_doc = &[];
+    let empty = seal_provisioning(&own, &new.target(), &NONCE, Vec::new(), clock.clone());
+    assert!(matches!(empty.err(), Some(LinkingError::OwnRecordUnusable)));
+    let huge = vec![1_u8; MAX_RECORD_BYTES + 1];
+    own.identity_doc = &existing.identity_doc;
+    own.device_list = &huge;
+    let oversized = seal_provisioning(&own, &new.target(), &NONCE, Vec::new(), clock);
+    assert!(matches!(
+        oversized.err(),
+        Some(LinkingError::OwnRecordUnusable)
+    ));
+}
+
+#[test]
+fn the_provisioning_session_accepts_no_second_seal() {
+    let (clock, existing, new) = devices();
+    let (mut sealed, _bound) = provision(&existing, &new, &NONCE, Vec::new(), &clock);
+    let again = sealed
+        .session
+        .bind(&existing.device_key, &existing.verified_list)
+        .err();
+    assert!(again.is_some(), "a sealed session binds nothing more");
+}

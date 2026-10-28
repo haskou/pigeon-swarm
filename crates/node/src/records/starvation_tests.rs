@@ -7,12 +7,16 @@
 //!
 //! - **Verification holds no lock.** At the point where a store checks the
 //!   signatures of a record, another thread publishes for another account and
-//!   fetches, through the same stores, and finishes within a bound
-//!   ([`probe`](super::probe)). A store that verified under its mutex or under
-//!   the database write lock would leave that thread waiting.
+//!   fetches, through the same stores, and finishes while the check is still
+//!   waiting for it ([`probe`](super::probe)). A store that verified under its
+//!   mutex or under the database write lock would leave that thread waiting.
 //! - **Reads do not queue behind a write.** A write that waits for the database
 //!   write lock (held here by a writer on another handle, standing for a slow
 //!   publisher or another process) leaves the fetches of every store free.
+//!
+//! Both are progress properties, not speed claims (user decision 2026-10-28):
+//! no test measures a duration, so a slow or loaded machine cannot fail one.
+//! The only deadline is [`HANG_GUARD`], which ends a wait that would never end.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,20 +32,14 @@ use super::profile::{ProfileStore as _, SqliteProfileStore};
 use super::versioned::RecordPublishOutcome;
 use pigeon_crypto::device::DeviceId;
 
-/// How long the work of another account may take while a signature check is
-/// running. A lock held through the check would never release it.
-const OTHER_WORK_BOUND: Duration = Duration::from_secs(2);
-
-/// How long a fetch may take while a write waits for the database lock; the
-/// lock is held for [`WRITE_LOCK_HELD`].
-const FETCH_BOUND: Duration = Duration::from_millis(750);
-
-/// How long the write lock is held in the tests of the busy wait. Under the
-/// busy timeout of the stores (5 seconds), so the waiting write still succeeds.
-const WRITE_LOCK_HELD: Duration = Duration::from_millis(2500);
+/// The longest the check waits for the work of another account. The wait ends
+/// the moment that work finishes, so this only stops a hang: a lock held
+/// through the check would never release it, and the test reports it after this
+/// long instead of never.
+const HANG_GUARD: Duration = Duration::from_secs(30);
 
 /// Runs `work` on another thread when the hook fires and records whether it
-/// finished within [`OTHER_WORK_BOUND`].
+/// finished while the check waited for it (at most [`HANG_GUARD`]).
 struct OtherWork {
     finished_in_time: Arc<AtomicBool>,
     threads: Arc<Mutex<Vec<JoinHandle<()>>>>,
@@ -65,7 +63,7 @@ impl OtherWork {
                     let _ = done.send(());
                 });
                 threads.lock().unwrap().push(handle);
-                if waiting.recv_timeout(OTHER_WORK_BOUND).is_ok() {
+                if waiting.recv_timeout(HANG_GUARD).is_ok() {
                     finished_in_time.store(true, Ordering::SeqCst);
                 }
             })
@@ -200,8 +198,9 @@ fn a_bundle_is_verified_without_holding_any_lock() {
         }
     }));
 
-    let outcome = node
-        .store
+    // Alice publishes through the same store instance as Bob: a lock of that
+    // store held during the check (not only the database lock) would show.
+    let outcome = bundles
         .publish_bundle(&bundle_bytes(&node.alice, &device, 1))
         .unwrap();
 
@@ -213,7 +212,10 @@ fn a_bundle_is_verified_without_holding_any_lock() {
 }
 
 /// A node that serves Alice's device 1, and a handle that holds the database
-/// write lock for [`WRITE_LOCK_HELD`] while a write of Bob's waits for it.
+/// write lock while a write of Bob's waits for it. The lock is released only
+/// after the three fetches returned: a fetch that queued behind the waiting
+/// write could then be freed only by the busy timeout of the stores (5 seconds,
+/// production), which fails the waiting write, and the test fails on that.
 #[test]
 fn fetches_are_served_while_a_write_waits_for_the_database_lock() {
     let node = Node::new();
@@ -222,14 +224,27 @@ fn fetches_are_served_while_a_write_waits_for_the_database_lock() {
     node.publish_bundle(&device, 1);
     let holder = node.raw();
     holder.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let held_since = Instant::now();
     let lists = node.lists.clone();
     let bob_list = node.bob.list(1, &set_of(&[&Device::new(1)]));
-    let waiting_write = thread::spawn(move || lists.publish(&bob_list).unwrap());
-    // Long enough for the write to be past its checks and waiting for the lock.
+    let (decided, write_decided) = std::sync::mpsc::channel();
+    let waiting_write = thread::spawn(move || {
+        // The hook belongs to this thread: it fires when the write has decided
+        // to store and is about to ask for the lock.
+        let _hook = probe::install_after_decision(move || {
+            let _ = decided.send(());
+        });
+        lists.publish(&bob_list)
+    });
+    // The write is past its checks: only the lock is left. Waiting for this
+    // event (a hang guard, not a deadline) means the fetches cannot run before
+    // the write exists, so a late writer cannot give a false green.
+    write_decided
+        .recv_timeout(HANG_GUARD)
+        .expect("the write never reached the database lock");
+    // Long enough for the write to be inside the lock wait; a shorter wait only
+    // weakens the test, it never fails it.
     thread::sleep(Duration::from_millis(300));
 
-    let started = Instant::now();
     let list = node.lists.fetch(&node.alice.bytes()).unwrap();
     let doc = node.docs.fetch(&node.alice.bytes()).unwrap();
     let bundle = node
@@ -241,19 +256,16 @@ fn fetches_are_served_while_a_write_waits_for_the_database_lock() {
             Instant::now(),
         )
         .unwrap();
-    let waited = started.elapsed();
-    println!("three fetches took {waited:?} while a write waited for the lock");
 
     assert!(list.is_some() && doc.is_some());
     assert!(matches!(bundle, BundleFetchOutcome::Served { .. }));
     assert!(
-        waited < FETCH_BOUND,
-        "three fetches took {waited:?} while a write waited for the lock"
+        !waiting_write.is_finished(),
+        "the write ended while the lock was held: the fetches came back only after its busy timeout"
     );
-    thread::sleep(WRITE_LOCK_HELD.saturating_sub(held_since.elapsed()));
     holder.execute_batch("COMMIT").unwrap();
     assert!(matches!(
-        waiting_write.join().unwrap(),
+        waiting_write.join().unwrap().unwrap(),
         PublishOutcome::Accepted { .. }
     ));
 }

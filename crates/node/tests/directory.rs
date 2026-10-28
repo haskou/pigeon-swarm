@@ -14,7 +14,7 @@
 
 mod common;
 
-use std::{sync::Arc, time::Duration};
+use std::{sync::Arc, time::Instant};
 
 use clap::Parser as _;
 use common::records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX};
@@ -320,14 +320,47 @@ async fn mailbox_probe_answered(client: &mut TestClient, node: PeerId) -> bool {
         .is_ok_and(|response| is_probe_answer(&response))
 }
 
+/// Whether `answered` stays within what a bucket of `burst` and one request per
+/// second can have answered after `seconds`. Time only raises the bound, so a
+/// slow machine can never fail a test that asserts "at most this many" (the
+/// refill arithmetic is proven with injected time in `request_limiter.rs`).
+fn within_rate(answered: u32, burst: u32, seconds: f64) -> bool {
+    f64::from(answered) <= f64::from(burst) + seconds
+}
+
+/// Sends `requests` directory fetches one after the other and counts the
+/// answers; a request over the rate limit gets none.
+async fn directory_answered(
+    client: &mut TestClient,
+    node: PeerId,
+    alice: &Account,
+    requests: u32,
+) -> u32 {
+    let mut answered = 0;
+    for _ in 0..requests {
+        if client
+            .directory_request(node, fetch(RecordKind::Profile, alice))
+            .await
+            .is_ok()
+        {
+            answered += 1;
+        }
+    }
+    answered
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn directory_and_mailbox_requests_spend_one_bucket_per_connection() {
+    const BURST: u32 = 3;
+    const FLOOD_PAIRS: u32 = 15;
     let node = serve_both(&["--requests-per-second", "1", "--request-burst", "3"]).await;
     let alice = Account::alice();
+    let started = Instant::now();
     let mut client = TestClient::new();
     let peer = client.connect(&node.addr).await;
 
-    // Two mailbox requests and one directory request use the burst of three.
+    // Two mailbox requests and one directory request use the burst of three:
+    // the burst is there from the first instant, so none of them is refused.
     assert!(mailbox_probe_answered(&mut client, peer).await);
     assert!(mailbox_probe_answered(&mut client, peer).await);
     let answer = client
@@ -336,35 +369,34 @@ async fn directory_and_mailbox_requests_spend_one_bucket_per_connection() {
         .unwrap();
     assert_eq!(answer, DirectoryResponse::error(ErrorCode::NotFound));
 
-    // The fourth, of either protocol, finds the bucket empty: no answer.
+    // A flood of both protocols, 10 times the burst. One bucket serves both, so
+    // the total answered stays within the burst plus what the rate earned
+    // meanwhile; a bucket per protocol would answer a second burst.
+    let mut answered = BURST;
+    for _ in 0..FLOOD_PAIRS {
+        answered += directory_answered(&mut client, peer, &alice, 1).await;
+        answered += u32::from(mailbox_probe_answered(&mut client, peer).await);
+    }
+    let seconds = started.elapsed().as_secs_f64();
     assert!(
-        client
-            .directory_request(peer, fetch(RecordKind::Profile, &alice))
-            .await
-            .is_err()
+        within_rate(answered, BURST, seconds),
+        "{answered} of {} requests answered in {seconds:.2}s over the two protocols",
+        BURST + 2 * FLOOD_PAIRS
     );
-    assert!(!mailbox_probe_answered(&mut client, peer).await);
 
-    // Another connection has a bucket of its own.
+    // Another connection has a bucket of its own, full whatever the first spent.
     let mut other = TestClient::new();
     let other_peer = other.connect(&node.addr).await;
-    let answer = other
-        .directory_request(other_peer, fetch(RecordKind::Profile, &alice))
-        .await
-        .unwrap();
-    assert_eq!(answer, DirectoryResponse::error(ErrorCode::NotFound));
-
-    // A second later the first connection has earned a request back.
-    tokio::time::sleep(Duration::from_millis(1100)).await;
-    let answer = client
-        .directory_request(peer, fetch(RecordKind::Profile, &alice))
-        .await
-        .unwrap();
-    assert_eq!(answer, DirectoryResponse::error(ErrorCode::NotFound));
+    assert_eq!(
+        directory_answered(&mut other, other_peer, &alice, BURST).await,
+        BURST
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_configured_peer_is_not_rate_limited_on_the_directory_protocol_and_others_are() {
+    const BURST: u32 = 3;
+    const FLOOD: u32 = 30;
     let keypair = Keypair::generate_ed25519();
     let listed = PeerId::from(keypair.public());
     // The address is never dialed successfully: the node matches the peer id
@@ -391,21 +423,19 @@ async fn a_configured_peer_is_not_rate_limited_on_the_directory_protocol_and_oth
         assert_eq!(answer, DirectoryResponse::error(ErrorCode::NotFound));
     }
 
+    let started = Instant::now();
     let mut stranger = TestClient::new();
     let stranger_peer = stranger.connect(&node.addr).await;
-    for _ in 0..3 {
-        assert!(
-            stranger
-                .directory_request(stranger_peer, fetch(RecordKind::Profile, &alice))
-                .await
-                .is_ok()
-        );
-    }
+    assert_eq!(
+        directory_answered(&mut stranger, stranger_peer, &alice, BURST).await,
+        BURST
+    );
+    let answered = BURST + directory_answered(&mut stranger, stranger_peer, &alice, FLOOD).await;
+    let seconds = started.elapsed().as_secs_f64();
     assert!(
-        stranger
-            .directory_request(stranger_peer, fetch(RecordKind::Profile, &alice))
-            .await
-            .is_err()
+        within_rate(answered, BURST, seconds),
+        "{answered} of {} requests answered in {seconds:.2}s: the stranger was not limited",
+        BURST + FLOOD
     );
 }
 

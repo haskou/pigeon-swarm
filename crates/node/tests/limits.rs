@@ -23,6 +23,16 @@ use libp2p::{PeerId, identity::Keypair};
 use pigeon_node::{mailbox_v1::replay::NoConfirms, node::NodeEvent};
 use tokio::sync::mpsc;
 
+/// A freed connection slot is polled for up to `SLOT_ATTEMPTS x SLOT_POLL`
+/// (30 s): a hang guard only, the wait ends the moment the node has seen the
+/// connection close.
+const SLOT_ATTEMPTS: u32 = 300;
+const SLOT_POLL: Duration = Duration::from_millis(100);
+
+/// The reconnect test polls every 5 ms for up to `RECONNECT_ATTEMPTS` (30 s):
+/// a hang guard only.
+const RECONNECT_ATTEMPTS: u32 = 6000;
+
 async fn serve(extra_args: &[&str]) -> Served {
     serve_as(extra_args, Keypair::generate_ed25519()).await.0
 }
@@ -46,26 +56,53 @@ async fn is_answered(client: &mut TestClient, node: PeerId) -> bool {
         .is_ok_and(|response| is_probe_answer(&response))
 }
 
+/// How many of `requests` probes the node answers on this connection, one after
+/// the other. A request over the rate limit gets no answer.
+async fn answered_of(client: &mut TestClient, node: PeerId, requests: u32) -> u32 {
+    let mut answered = 0;
+    for _ in 0..requests {
+        if is_answered(client, node).await {
+            answered += 1;
+        }
+    }
+    answered
+}
+
+/// Whether `answered` stays within what a bucket of `burst` and one request per
+/// second can have answered after `seconds`. Time only raises the bound, so a
+/// slow machine can never fail a test that asserts "at most this many" (the
+/// refill arithmetic itself is proven with injected time in `request_limiter.rs`).
+fn within_rate(answered: u32, burst: u32, seconds: f64) -> bool {
+    f64::from(answered) <= f64::from(burst) + seconds
+}
+
+/// The connection that floods is cut off to its burst plus what the rate earns
+/// in the time the test took, whatever the speed of the machine, and another
+/// connection has a bucket of its own.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connection_over_its_request_rate_is_not_served_and_others_are() {
+    const BURST: u32 = 3;
+    const FLOOD: u32 = 30;
     let node = serve(&["--requests-per-second", "1", "--request-burst", "3"]).await;
+    let started = Instant::now();
     let mut greedy = TestClient::new();
     let greedy_peer = greedy.connect(&node.addr).await;
-    for _ in 0..3 {
-        assert!(is_answered(&mut greedy, greedy_peer).await);
-    }
-    // The fourth request in the same instant finds the bucket empty: the node
-    // ends the stream without an answer.
-    assert!(!is_answered(&mut greedy, greedy_peer).await);
+    // The burst is there from the first instant: it is never refused.
+    assert_eq!(answered_of(&mut greedy, greedy_peer, BURST).await, BURST);
+    // A flood of 10 times the burst: without a limiter every request would be
+    // answered; with one, only what the rate earned meanwhile.
+    let answered = BURST + answered_of(&mut greedy, greedy_peer, FLOOD).await;
+    let seconds = started.elapsed().as_secs_f64();
+    assert!(
+        within_rate(answered, BURST, seconds),
+        "{answered} of {} requests answered in {seconds:.2}s: the connection was not limited",
+        BURST + FLOOD
+    );
 
-    // Another connection has a bucket of its own.
+    // Another connection has a bucket of its own, full whatever greedy spent.
     let mut calm = TestClient::new();
     let calm_peer = calm.connect(&node.addr).await;
-    assert!(is_answered(&mut calm, calm_peer).await);
-
-    // One second later the greedy connection has earned a request back.
-    tokio::time::sleep(Duration::from_millis(1100)).await;
-    assert!(is_answered(&mut greedy, greedy_peer).await);
+    assert_eq!(answered_of(&mut calm, calm_peer, BURST).await, BURST);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -89,12 +126,12 @@ async fn a_source_prefix_over_its_share_is_refused_while_a_member_keeps_being_se
     drop(second);
     let mut newcomer = TestClient::new();
     let mut admitted = false;
-    for _ in 0..50 {
+    for _ in 0..SLOT_ATTEMPTS {
         if newcomer.try_connect(&node.addr).await {
             admitted = true;
             break;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(SLOT_POLL).await;
     }
     assert!(admitted, "the slot of the closed connection was not freed");
 }
@@ -130,10 +167,13 @@ async fn a_third_connection_is_refused_when_the_incoming_per_peer_and_per_prefix
 /// One slot, a burst of 5 and 1 request per second: a client that reconnects as
 /// fast as the node lets it must still stay within `slots x (burst + rate x t)`.
 /// Before the bucket of a closed connection was kept, every reconnect brought a
-/// fresh burst (1980 requests in 2 s in the security review's probe).
+/// fresh burst (1980 requests in 2 s in the security review's probe). The
+/// number of reconnects is fixed, not the time: a slow machine only raises the
+/// bound.
 #[tokio::test(flavor = "multi_thread")]
 async fn reconnecting_does_not_bring_back_the_burst() {
     const BURST: u32 = 5;
+    const RECONNECTS: u32 = 6;
     let node = serve(&[
         "--requests-per-second",
         "1",
@@ -145,13 +185,12 @@ async fn reconnecting_does_not_bring_back_the_burst() {
     .await;
     let peer = common::peer_of(&node.addr);
     let started = Instant::now();
-    let mut served = 0_u32;
-    let mut cycles = 0_u32;
-    while started.elapsed() < Duration::from_secs(2) {
+    let mut served = 0;
+    for _ in 0..RECONNECTS {
         let mut client = TestClient::new();
         // The previous connection's slot is free once the node saw it close.
         let mut connected = false;
-        for _ in 0..200 {
+        for _ in 0..RECONNECT_ATTEMPTS {
             if client.try_connect(&node.addr).await {
                 connected = true;
                 break;
@@ -159,69 +198,57 @@ async fn reconnecting_does_not_bring_back_the_burst() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(connected, "could not reconnect");
-        for _ in 0..BURST {
-            if is_answered(&mut client, peer).await {
-                served += 1;
-            }
-        }
-        cycles += 1;
+        served += answered_of(&mut client, peer, BURST).await;
     }
     let seconds = started.elapsed().as_secs_f64();
-    println!("reconnect cycling: served={served} cycles={cycles} in {seconds:.2}s");
+    println!("reconnect cycling: served={served} reconnects={RECONNECTS} in {seconds:.2}s");
     // The bucket started after `started`, so the earned part is below
     // `rate x seconds`; whole requests only.
-    let bound = f64::from(BURST) + seconds;
     assert!(
-        f64::from(served) <= bound,
-        "served {served} in {seconds:.2}s over {cycles} reconnects, the bound is {bound:.2}"
+        within_rate(served, BURST, seconds),
+        "served {served} in {seconds:.2}s over {RECONNECTS} reconnects, the bound is {BURST} plus the seconds"
     );
-    assert!(
-        cycles > 3,
-        "the test must actually reconnect ({cycles} cycles)"
-    );
+    // Not vacuous: the first connection had its whole burst.
+    assert!(served >= BURST, "the burst was refused ({served} served)");
 }
 
 /// Starts B, which lists the identity of A (or does not), and sends it 60
-/// requests on one connection as A; returns how many B answered. A request that
-/// was rate limited gets no answer.
-async fn requests_answered_for_sixty(b_lists_a: bool) -> usize {
-    const REQUESTS: usize = 60;
+/// requests on one connection as A; returns how many B answered and how many
+/// seconds the run took. A request that was rate limited gets no answer. B's
+/// rate is the slowest the flags allow (1 request per second, burst 1), so
+/// only the listing can explain 60 answers.
+async fn requests_answered_for_sixty(b_lists_a: bool) -> (u32, f64) {
+    const REQUESTS: u32 = 60;
     let a_keypair = Keypair::generate_ed25519();
     let a_peer = a_keypair.public().to_peer_id();
     // B lists A at an address nobody listens on: the listing is what matters,
     // because it is the authenticated peer id that exempts A's requests.
     let a_listing = format!("/ip4/127.0.0.1/tcp/9/p2p/{a_peer}");
-    let b_args: Vec<&str> = if b_lists_a {
-        vec!["--peer", &a_listing, "--redial-secs", "3600"]
-    } else {
-        vec![]
-    };
+    let mut b_args: Vec<&str> = vec!["--requests-per-second", "1", "--request-burst", "1"];
+    if b_lists_a {
+        b_args.extend(["--peer", &a_listing, "--redial-secs", "3600"]);
+    }
     let (b, _b_events) = serve_as(&b_args, Keypair::generate_ed25519()).await;
+    let started = Instant::now();
     let mut as_a = TestClient::with_keypair(a_keypair);
     let b_peer = as_a.connect(&b.addr).await;
-    let mut answered = 0;
-    for _ in 0..REQUESTS {
-        if is_answered(&mut as_a, b_peer).await {
-            answered += 1;
-        }
-    }
-    answered
+    let answered = answered_of(&mut as_a, b_peer, REQUESTS).await;
+    (answered, started.elapsed().as_secs_f64())
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn requests_from_a_configured_peer_are_not_rate_limited() {
-    assert_eq!(
-        requests_answered_for_sixty(true).await,
-        60,
-        "a request of the listed peer was dropped"
-    );
+    let (answered, _) = requests_answered_for_sixty(true).await;
+    assert_eq!(answered, 60, "a request of the listed peer was dropped");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn requests_are_rate_limited_when_the_receiver_does_not_list_the_sender() {
-    let answered = requests_answered_for_sixty(false).await;
+    let (answered, seconds) = requests_answered_for_sixty(false).await;
     assert!(
-        answered < 60,
-        "B answered {answered} of 60: the exemption must come from the listing"
+        within_rate(answered, 1, seconds),
+        "B answered {answered} of 60 in {seconds:.2}s: the exemption must come from the listing"
     );
+    // Not vacuous: the burst of the first request is never refused.
+    assert!(answered >= 1, "B answered nothing");
 }

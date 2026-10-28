@@ -6,7 +6,6 @@
 
 use std::{
     fmt::{Debug, Write as _},
-    fs::{File, OpenOptions},
     io,
     path::{Path, PathBuf},
     sync::{
@@ -22,23 +21,12 @@ use pigeon_platform::{
 };
 use tracing::{Event, Level, Metadata, field::Field, field::Visit, span};
 
+use super::test_environment::UnknownMemory;
 use super::*;
+use crate::kdf_slots::exclusive_memory_lock;
 
 const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &str = "correct horse battery staple";
-
-/// Serializes the 256 MiB Argon2 matrices across test processes (the same
-/// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
-fn exclusive_memory_lock() -> File {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-        .unwrap();
-    file.lock().unwrap();
-    file
-}
 
 fn database_path(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().join("profile.db")
@@ -563,16 +551,6 @@ fn a_failed_write_of_the_raised_wrap_only_warns_and_the_unlock_succeeds() {
 }
 
 // ---- PS-248: the mode of the key files and of the database ----------------------
-
-/// Reports unknown memory: no advisory check and never a raise, so these tests
-/// see exactly one read of the key files per open (ADR 0002 section 2.5).
-struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 fn quiet_environment() -> Environment {
     Environment::with_ports(

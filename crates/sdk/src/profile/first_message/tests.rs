@@ -4,8 +4,8 @@
 //! records and prekey batches. The only doubles are the hooks that make another
 //! handle write in the gap between reading a record and replacing it.
 
+use crate::kdf_slots::exclusive_memory_lock;
 use std::{
-    fs::{File, OpenOptions},
     path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -86,19 +86,6 @@ impl Clock for TestClock {
 
 fn clock() -> Arc<dyn Clock> {
     Arc::new(TestClock)
-}
-
-/// Serializes the 256 MiB Argon2 matrices across test processes (handbook
-/// "Toolchain").
-fn exclusive_memory_lock() -> File {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-        .unwrap();
-    file.lock().unwrap();
-    file
 }
 
 /// A seed of 64 characters of `[0-9a-z]` made from `word`.

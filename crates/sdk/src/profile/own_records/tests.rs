@@ -4,10 +4,8 @@
 //! records really signed. A restart is the profile dropped and opened again
 //! from its file.
 
-use std::{
-    fs::{File, OpenOptions},
-    path::PathBuf,
-};
+use crate::kdf_slots::exclusive_memory_lock;
+use std::path::PathBuf;
 
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
@@ -31,20 +29,6 @@ const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijkl
 const BOB_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
 const PASSWORD: &str = "own records test password";
 const RECORD_NAME: &str = "own.records.v1";
-
-/// Serializes the 256 MiB Argon2 matrices across test processes (the same
-/// lock file as `pigeon-crypto`'s tests, handbook "Toolchain"). Held only
-/// while a profile opens, so a test can hold two profiles.
-fn exclusive_memory_lock() -> File {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-        .unwrap();
-    file.lock().unwrap();
-    file
-}
 
 /// A profile file of the account of `seed`, which can be opened again.
 struct Disk {

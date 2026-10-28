@@ -2,9 +2,9 @@
 //! Tests of the identity creation and publication use cases, over a directory
 //! double that replaces the transport only: seeds, keys and records are real.
 
+use crate::kdf_slots::exclusive_memory_lock;
 use std::{
     collections::BTreeSet,
-    fs::{File, OpenOptions},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -43,19 +43,6 @@ fn request(prekeys: usize) -> PublishRequest {
 }
 
 const PASSWORD: &str = "identity test password";
-
-/// Serializes the 256 MiB Argon2 matrices across test processes (the same
-/// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
-fn exclusive_memory_lock() -> File {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-        .unwrap();
-    file.lock().unwrap();
-    file
-}
 
 /// A confirmed identity with its profile in a temporary directory, and the
 /// seed text: the test copies the displayed text only to answer the

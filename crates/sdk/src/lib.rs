@@ -56,6 +56,8 @@ pub mod directory;
 pub mod directory_node;
 pub mod error;
 pub mod identity;
+#[cfg(test)]
+mod kdf_slots;
 pub mod libp2p_node;
 pub mod mailbox_vault;
 pub mod messenger;

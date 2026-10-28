@@ -6,10 +6,8 @@
 mod fixture;
 mod revoked_keys;
 
-use std::{
-    fs::{File, OpenOptions},
-    path::PathBuf,
-};
+use crate::kdf_slots::{KdfSlot, exclusive_memory_lock};
+use std::path::PathBuf;
 
 use pigeon_crypto::{
     device_auth::DeviceAuthKey, error::RecordError, identity_records::device_list::DeviceSet,
@@ -23,24 +21,11 @@ use crate::{error::SdkError, peer::PeerPins, profile::Profile};
 const OWNER_SEED: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
 const PASSWORD: &str = "contacts test password";
 
-/// Serializes the 256 MiB Argon2 matrices across test processes (the same
-/// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
-fn exclusive_memory_lock() -> File {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-        .unwrap();
-    file.lock().unwrap();
-    file
-}
-
 /// A profile file that can be opened again.
 struct Disk {
     _directory: tempfile::TempDir,
     path: PathBuf,
-    _lock: File,
+    _lock: KdfSlot,
 }
 
 impl Disk {

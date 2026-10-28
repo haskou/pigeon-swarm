@@ -55,7 +55,7 @@ use pigeon_crypto::{
     password::Password,
     seed::Seed,
 };
-use pigeon_platform::memory::{MemoryProbe, SystemMemoryProbe};
+use pigeon_platform::memory::MemoryProbe;
 use pigeon_store::{
     account_binding,
     database::Database,
@@ -155,7 +155,7 @@ impl Profile {
             password,
             seed,
             &PlatformFiles,
-            &Environment::system(),
+            &Environment::for_open(),
         )
     }
 
@@ -355,10 +355,34 @@ pub(crate) struct Environment {
 }
 
 impl Environment {
-    /// The real memory reading and clock of this process.
+    /// The real memory reading and clock of this process. Unit tests of this
+    /// crate use [`Environment::for_open`] instead.
+    #[cfg(not(test))]
     pub(crate) fn system() -> Self {
         Self::with_ports(
-            Box::new(SystemMemoryProbe),
+            Box::new(pigeon_platform::memory::SystemMemoryProbe),
+            Box::new(ProcessClock(Instant::now())),
+        )
+    }
+
+    /// The environment of [`Profile::open_or_create`] in a product build: the
+    /// real memory reading and clock.
+    #[cfg(not(test))]
+    fn for_open() -> Self {
+        Self::system()
+    }
+
+    /// The environment of [`Profile::open_or_create`] in the unit tests of
+    /// this crate: the memory reading is unknown, so the raise of ADR 0002
+    /// section 2.5 is never tried. On a development machine the raise made
+    /// every second open of a test derive a key at 576 MiB or more after the
+    /// one at 256 MiB, and stored the raised wrap (PS-650). The Argon2id is
+    /// still the real one at the production cost; the raise has its own tests,
+    /// which pass a raising environment to `open_in`.
+    #[cfg(test)]
+    fn for_open() -> Self {
+        Self::with_ports(
+            Box::new(test_environment::UnknownMemory),
             Box::new(ProcessClock(Instant::now())),
         )
     }
@@ -397,6 +421,8 @@ mod first_message;
 mod held_prekeys;
 pub mod own_records;
 mod stored_contacts;
+#[cfg(test)]
+mod test_environment;
 #[cfg(test)]
 mod tests;
 mod vault;

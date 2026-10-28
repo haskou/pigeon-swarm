@@ -181,6 +181,12 @@ pub struct Published {
 }
 
 impl DeviceIdentity {
+    /// The identity of a device whose profile and account were made elsewhere
+    /// in the crate (recovery from the seed, `crate::recovery`).
+    pub(crate) const fn from_parts(account: Account, profile: Profile) -> Self {
+        Self { account, profile }
+    }
+
     /// The public account id.
     ///
     /// # Errors

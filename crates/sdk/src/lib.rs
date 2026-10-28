@@ -42,6 +42,10 @@
 //! - [`linking`]: the invitation of the new device: publish first, show the code,
 //!   poll the intro queue, restart on `DENIED`, close on success, cancel and
 //!   expiry (ADR 0025, flow F06 part 1);
+//! - [`recovery`]: recover the identity on a new device with the seed: fetch and
+//!   verify the `IdentityDoc` and `DeviceList`, refuse a seed no node knows,
+//!   list the device under the lowest free id and publish its bundle (flow F08,
+//!   card PS-026);
 //! - [`peer`]: fetch the records and the bundle of a peer device and verify
 //!   them, the first step of a session with it.
 //!
@@ -71,6 +75,7 @@ pub mod node_roles;
 pub mod peer;
 pub mod port;
 pub mod profile;
+pub mod recovery;
 pub(crate) mod registration;
 #[cfg(test)]
 mod scripted;
@@ -95,3 +100,4 @@ pub use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 pub use pigeon_proto::identity_records::NetworkId;
 pub use pigeon_store::device_state::DeviceState;
 pub use profile::{Profile, ProfileError};
+pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};

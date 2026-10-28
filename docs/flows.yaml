@@ -92,7 +92,7 @@ flows:
     title: "Recover with the seed on a new device, including the account history"
     milestone: M1
     card: PS-026
-    test: pending
+    test: f08_recover_identity
   - id: F09
     title: "Verify the fingerprint; a change of a verified identity blocks sending"
     milestone: M1

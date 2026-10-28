@@ -58,6 +58,25 @@ impl Profile {
         )
     }
 
+    /// As [`Profile::open_or_create_as_device`], for a seed that is already
+    /// parsed: recovery from the seed holds it as a `Seed` from the first
+    /// moment (`crate::recovery`).
+    pub(crate) fn open_or_create_with_seed_as_device(
+        database_path: &Path,
+        password: &[u8],
+        seed: &Seed,
+        device_id: DeviceId,
+    ) -> Result<Self, ProfileError> {
+        Self::open_in_as(
+            database_path,
+            password,
+            seed,
+            Some(device_id),
+            &PlatformFiles,
+            &Environment::for_open(),
+        )
+    }
+
     /// The id of this device in its account: 1 for the first device, otherwise
     /// the lowest free id it took when the profile was made (ADR 0025 A9).
     #[must_use]

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The first half of a recovery: derive the account from the seed and check
+//! that the node holds it, before anything is written to disk (spec section
+//! 3.5, flow F08).
+
+use pigeon_crypto::{
+    account::AccountId,
+    identity_records::{device_list::DeviceSet, identity_doc::VerifiedIdentityDoc},
+    seed::Seed,
+};
+use pigeon_net::directory::RecordKind;
+use pigeon_proto::identity_records::NetworkId;
+
+use super::{
+    error::RecoveryError,
+    fetch::{device_list_error, fetch_if_held},
+};
+use crate::{
+    directory::DirectoryClient,
+    error::SdkError,
+    peer::{verify_device_list, verify_identity_doc},
+    port::DirectoryConnector,
+};
+
+/// An account found on a node for a typed seed, before it is activated. Holds
+/// the seed, so it has no `Debug`, `Clone` or `Serialize`, and the seed is
+/// wiped when it is dropped.
+pub struct RecoveryCandidate {
+    pub(super) seed: Seed,
+    pub(super) account_id: AccountId,
+    pub(super) node_address: String,
+    pub(super) identity_doc: VerifiedIdentityDoc,
+    pub(super) identity_doc_bytes: Vec<u8>,
+    /// Every device the fetched list names, revoked ones included.
+    pub(super) listed: DeviceSet,
+    /// The version of the fetched list.
+    pub(super) list_version: u64,
+}
+
+impl RecoveryCandidate {
+    /// The account the seed derives, to show the user before the device is
+    /// activated (the safety number is shown by the verification flow, F09).
+    #[must_use]
+    pub const fn account_id(&self) -> &AccountId {
+        &self.account_id
+    }
+
+    /// The networks the account's `IdentityDoc` lists.
+    #[must_use]
+    pub fn networks(&self) -> &[NetworkId] {
+        self.identity_doc.network_ids()
+    }
+
+    /// The node the account was found on and the recovery publishes to.
+    #[must_use]
+    pub fn node_address(&self) -> &str {
+        &self.node_address
+    }
+}
+
+/// Derives the account of `typed_seed` (what a human typed or pasted, ADR 0001
+/// section 2.2) and fetches its `IdentityDoc` and `DeviceList` from the node at
+/// `node_address`, verifying both under the keys of the seed.
+///
+/// This writes nothing to disk. A seed with a typo derives another account,
+/// whose `IdentityDoc` no node holds, so it ends in [`RecoveryError::NoIdentity`]
+/// and the caller creates no profile.
+///
+/// # Errors
+/// [`RecoveryError::Seed`] for a seed that is not canonical;
+/// [`RecoveryError::NoIdentity`] when the node holds no `IdentityDoc` for the
+/// account; [`RecoveryError::DeviceListMissing`] when it holds the
+/// `IdentityDoc` but no `DeviceList`; [`RecoveryError::IdentityDoc`] and [`RecoveryError::DeviceList`]
+/// when a served record does not verify; [`RecoveryError::Sdk`] when the node
+/// cannot be reached or refuses a fetch.
+pub async fn begin_recovery<C: DirectoryConnector>(
+    connector: &C,
+    node_address: &str,
+    typed_seed: &str,
+) -> Result<RecoveryCandidate, RecoveryError> {
+    let seed = Seed::parse_typed(typed_seed)?;
+    let identity = seed.identity().map_err(SdkError::from)?;
+    let account_id = AccountId::of(&identity.public_key().map_err(SdkError::from)?);
+    // The PQ key is pinned to the one the seed derives, so a served document
+    // can only be the account's own (ADR 0012 section 2.8).
+    let identity_pq = seed
+        .identity_pq()
+        .and_then(|key| key.public_key())
+        .map_err(SdkError::from)?;
+
+    let node = connector.connect_directory(node_address).await?;
+    let mut directory = DirectoryClient::new(node);
+    let account = *account_id.as_bytes();
+
+    let identity_doc_bytes = fetch_if_held(&mut directory, RecordKind::IdentityDoc, account)
+        .await?
+        .ok_or(RecoveryError::NoIdentity)?;
+    let identity_doc =
+        verify_identity_doc(&identity_doc_bytes, &account_id, Some(&identity_pq), None)
+            .map_err(identity_doc_error)?;
+
+    // An account with an IdentityDoc has a DeviceList (ADR 0014 section 2.4
+    // writes it second). A node that holds the first and not the second is
+    // behind or withholds it: starting from an empty list would pick device id
+    // 1 and list a device the real list does not know (ADR 0011 section 2.6
+    // point 4), so the recovery stops and the caller tries another node.
+    let served = fetch_if_held(&mut directory, RecordKind::DeviceList, account)
+        .await?
+        .ok_or(RecoveryError::DeviceListMissing)?;
+    let list = verify_device_list(&served, identity_doc.keys(), None).map_err(device_list_error)?;
+    let (listed, list_version) = (list.devices().clone(), list.version());
+    Ok(RecoveryCandidate {
+        seed,
+        account_id,
+        node_address: node_address.to_owned(),
+        identity_doc,
+        identity_doc_bytes,
+        listed,
+        list_version,
+    })
+}
+
+/// A served `IdentityDoc` that fails its verifier.
+fn identity_doc_error(error: SdkError) -> RecoveryError {
+    match error {
+        SdkError::PeerRecord(record) => RecoveryError::IdentityDoc(record),
+        other => RecoveryError::Sdk(other),
+    }
+}

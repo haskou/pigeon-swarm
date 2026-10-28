@@ -40,7 +40,7 @@ test-threads = 4
 filter = """
 (package(pigeon-crypto) & (binary(clippy_disallowed) | binary(secret_types_ui)))
 | (package(pigeon-node) & binary(linking_gate_ui))
-| (package(pigeon-sdk) & (binary(messenger) | binary(mailbox_vault) | binary(node_wire) | binary(linking_invitation) | binary(linking_provisioning)))
+| (package(pigeon-sdk) & (binary(messenger) | binary(mailbox_vault) | binary(node_wire) | binary(linking_invitation) | binary(linking_provisioning) | binary(recovery)))
 """
 test-group = "nested-cargo"
 

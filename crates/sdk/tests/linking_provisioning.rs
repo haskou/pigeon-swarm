@@ -38,7 +38,6 @@ use pigeon_crypto::{
     local_protection::MonotonicClock,
     mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
-    seed::Seed,
     session::linking::responder::UnboundProvisioning,
     write_grant::WriteGrant,
 };
@@ -58,9 +57,8 @@ use support::node_process::NodeProcess;
 
 const SEED_TEXT: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
-/// The existing device: seed, account, device key and the records it signed.
+/// The existing device: account (which holds the seed), device key and the records it signed.
 struct Existing {
-    seed: Seed,
     account: Account,
     device_key: DeviceAuthKey,
     identity_doc: Vec<u8>,
@@ -84,7 +82,6 @@ impl Existing {
         let verified_list =
             VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).unwrap();
         Self {
-            seed: Seed::from_provisioning(SEED_TEXT).unwrap(),
             account,
             device_key,
             identity_doc: records.identity_doc,
@@ -95,9 +92,7 @@ impl Existing {
 
     fn own(&self) -> OwnDevice<'_> {
         OwnDevice {
-            seed: &self.seed,
-            device_id: self.account.device_id(),
-            registration_id: self.account.registration_id(),
+            account: &self.account,
             device_key: &self.device_key,
             identity_doc: &self.identity_doc,
             device_list: &self.device_list,

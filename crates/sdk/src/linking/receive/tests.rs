@@ -122,7 +122,7 @@ fn n1_a_header_that_names_another_sender_than_the_message_does_not_decrypt() {
     let mut envelope = Envelope::decode(&blob).expect("envelope");
     let stranger = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
     envelope.sender_identity = stranger
-        .seed
+        .account
         .identity()
         .expect("identity")
         .public_key()

@@ -3,7 +3,7 @@
 //! and 2.8.2, ADR 0021 section 2.7 writer side): what the new device reads
 //! back, the always-full bucket, the grant room and the overflow.
 
-use pigeon_core::frame::FrameLayout;
+use pigeon_core::{envelope::Envelope, frame::FrameLayout};
 use pigeon_crypto::session::linking::plaintext::PROVISIONING_PLAINTEXT_BYTES;
 
 use super::*;
@@ -69,6 +69,74 @@ fn the_seed_and_the_nonce_arrive_and_the_seed_is_the_senders_account() {
         bound.sender_identity_key()
     );
 }
+
+/// The seed sent is read from the account of `OwnDevice`: two accounts of two
+/// seeds send two different seeds, each the one its own identity key proves.
+#[test]
+fn the_seed_sent_is_the_seed_of_the_account_the_own_device_borrows() {
+    let clock = manual_clock();
+    let first = Existing::new(clock.as_ref());
+    let second = Existing::with_seed(
+        b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+        clock.as_ref(),
+    );
+    let mut sent = Vec::new();
+    for existing in [&first, &second] {
+        let new = NewDevice::new(clock.as_ref(), 0);
+        let (_sealed, bound) = provision(existing, &new, &NONCE, Vec::new(), &clock);
+        let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+        let seed = parsed.seed().expect("canonical seed");
+        let received = seed
+            .identity()
+            .expect("identity")
+            .public_key()
+            .expect("key");
+        let own = existing
+            .account
+            .identity()
+            .expect("identity")
+            .public_key()
+            .expect("key");
+        assert_eq!(received, own);
+        sent.push(received);
+    }
+    assert_ne!(sent[0], sent[1]);
+}
+
+/// The envelope names the sender by the identity and the device id of the
+/// borrowed account (PS-690), not by values passed in beside it.
+#[test]
+fn the_envelope_names_the_identity_and_device_id_of_the_borrowed_account() {
+    let (clock, existing, new) = devices();
+    let (sealed, _bound) = provision(&existing, &new, &NONCE, Vec::new(), &clock);
+    let envelope = Envelope::decode(&sealed.blob).expect("envelope");
+    assert_eq!(envelope.sender_device, existing.account.device_id());
+    assert_eq!(
+        envelope.sender_identity,
+        existing
+            .account
+            .identity()
+            .expect("identity")
+            .public_key()
+            .expect("key")
+    );
+}
+
+/// `OwnDevice` carries the account by reference and no `Seed` of its own: the
+/// type has no way to hold a second copy of the secret (PS-690).
+const _: for<'a> fn(OwnDevice<'a>) -> &'a Account = |own| own.account;
+
+/// The destructuring names every field: a `Seed`, a `DeviceId` or a
+/// `RegistrationId` added next to the account would stop this from compiling.
+const _: fn(OwnDevice<'_>) = |own| {
+    let OwnDevice {
+        account: _,
+        device_key: _,
+        identity_doc: _,
+        device_list: _,
+        verified_device_list: _,
+    } = own;
+};
 
 #[test]
 fn the_grants_arrive_in_order_whatever_the_order_they_were_given_in() {

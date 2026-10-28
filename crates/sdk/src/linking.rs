@@ -22,6 +22,9 @@
 //!   it at the node of the code. It then holds the one [`PendingLinking`]
 //!   (10 minutes, memory only). The payload layout, writer and strict reader,
 //!   are in [`payload`].
+//!   `send` takes the seed from the `Account` that [`OwnDevice`] borrows
+//!   (`Account::seed`, never copied) and the grants from
+//!   `Profile::received_grants` (PS-690).
 //!
 //! What this module does not do, because the next cards own it: checks N1 to N8
 //! on the blobs the invitation returns, the reply and its acceptance A1 to A9

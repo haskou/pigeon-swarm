@@ -93,6 +93,20 @@ impl Account {
         self.registration_id
     }
 
+    /// The seed of the account, borrowed: the account keeps the one owner of
+    /// the secret, and the return type cannot be copied out of it (`Seed` has
+    /// no `Clone`, `Debug`, `Display` or `Serialize`).
+    ///
+    /// This is for the one exit of the seed, the provisioning of a new device
+    /// (ADR 0025 section 2.8.2, ADR 0001 section 2.5 exit A1): the writer of
+    /// `pigeon_sdk::linking` reads it through `Seed::provision_into` straight
+    /// into the secret plaintext. Everything else uses [`Self::identity`],
+    /// [`Self::identity_pq`] and [`Self::account_id`].
+    #[must_use]
+    pub const fn seed(&self) -> &Seed {
+        &self.seed
+    }
+
     /// Derives the identity private key; the caller drops it after use.
     ///
     /// # Errors
@@ -152,6 +166,72 @@ mod tests {
         let id = registration_id();
         let account = Account::from_seed_bytes(SEED, id).unwrap();
         assert_eq!(account.registration_id(), id);
+    }
+
+    /// The accessor returns the account's own field, not a rebuilt value.
+    #[test]
+    fn the_seed_accessor_borrows_the_seed_the_account_holds() {
+        let account = Account::from_seed_bytes(SEED, registration_id()).unwrap();
+        assert!(std::ptr::eq(account.seed(), &raw const account.seed));
+    }
+
+    /// The signature ties the returned seed to the borrow of the account: an
+    /// owned `Seed`, or one with a longer life, would not coerce to this type.
+    const _: for<'a> fn(&'a Account) -> &'a Seed = Account::seed;
+
+    #[test]
+    fn the_borrowed_seed_is_the_seed_of_the_account() {
+        let account = Account::from_seed_bytes(SEED, registration_id()).unwrap();
+        let from_seed = account.seed().identity().unwrap().public_key().unwrap();
+        let from_account = account.identity().unwrap().public_key().unwrap();
+        assert_eq!(from_seed, from_account);
+        let other = Account::from_seed_bytes(
+            b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+            registration_id(),
+        )
+        .unwrap();
+        let from_other = other.seed().identity().unwrap().public_key().unwrap();
+        assert_ne!(from_seed, from_other);
+    }
+
+    /// Probe by method resolution: the inherent constant exists only for a
+    /// type that implements the trait, so a type without it reads `false`.
+    macro_rules! implements {
+        ($type:ty, $bound:path) => {{
+            struct Probe<T>(std::marker::PhantomData<T>);
+            #[allow(
+                dead_code,
+                reason = "used only where the type does not implement the trait"
+            )]
+            trait Otherwise {
+                const YES: bool = false;
+            }
+            impl<T> Otherwise for Probe<T> {}
+            #[allow(
+                dead_code,
+                reason = "read only where the type implements the trait; the other expansions use the fallback"
+            )]
+            impl<T: $bound> Probe<T> {
+                const YES: bool = true;
+            }
+            <Probe<$type>>::YES
+        }};
+    }
+
+    #[test]
+    fn the_seed_and_the_account_cannot_be_copied_or_printed() {
+        assert!(!implements!(Seed, Clone));
+        assert!(!implements!(Seed, std::fmt::Debug));
+        assert!(!implements!(Seed, std::fmt::Display));
+        assert!(!implements!(Account, Clone));
+        assert!(!implements!(Account, std::fmt::Debug));
+        assert!(!implements!(Account, std::fmt::Display));
+    }
+
+    #[test]
+    fn the_probe_sees_a_type_that_does_implement_the_trait() {
+        assert!(implements!(String, Clone));
+        assert!(implements!(String, std::fmt::Debug));
     }
 
     #[test]

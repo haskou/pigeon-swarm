@@ -186,7 +186,7 @@ async fn a_blob_whose_header_names_another_identity_or_device_is_not_for_the_lin
     let mut other_identity = Envelope::decode(&blob).expect("envelope");
     other_identity.sender_identity = scene
         .existing
-        .seed
+        .account
         .identity()
         .expect("identity")
         .public_key()

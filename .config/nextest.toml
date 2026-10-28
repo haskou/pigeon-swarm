@@ -57,6 +57,7 @@ filter = """
 | (package(pigeon-sdk) & (
     test(/^identity::tests::/) | test(/^kdf_slots::/) | test(/^profile::tests::/)
     | test(/^profile::first_message::tests::/) | test(/^profile::own_records::tests::/)
+    | test(/^profile::received_grants::tests::/)
     | test(/^profile::stored_contacts::tests::/)
   ))
 | (package(pigeon-store) & (

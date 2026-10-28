@@ -15,19 +15,17 @@
 use std::sync::Arc;
 
 use pigeon_core::{
+    account::Account,
     envelope::Envelope,
     frame::{FRAME_OVERHEAD_BYTES, FRAME_VERSION},
 };
 use pigeon_crypto::{
     clock::Clock,
-    device::DeviceId,
     device_auth::DeviceAuthKey,
     identity_records::{
         device_list::VerifiedDeviceList,
         linking_bundle::{target::VerifiedLinkingTarget, temporary::LINKING_NONCE_BYTES},
     },
-    registration_id::RegistrationId,
-    seed::Seed,
     session::linking::{
         initiator::ProvisioningSession,
         plaintext::{MAX_PROVISIONING_FRAME_BYTES, ProvisioningPlaintext},
@@ -41,16 +39,17 @@ use super::{
     payload::{CarriedGrant, PAYLOAD_HEADER_BYTES, write_payload},
 };
 
-/// What the existing device sends from: its seed, its device and the records
-/// it signed. Borrowed, so the caller keeps the owner of every secret.
+/// What the existing device sends from: its account and the records it
+/// signed. Borrowed, so the caller keeps the owner of every secret.
 pub struct OwnDevice<'a> {
-    /// The seed of the account. The provisioning is the one place it leaves
-    /// the device (ADR 0001 section 2.5, exit A1).
-    pub seed: &'a Seed,
-    /// This device's id in the account's `DeviceList`.
-    pub device_id: DeviceId,
-    /// This device's registration id.
-    pub registration_id: RegistrationId,
+    /// The account of this device. The provisioning reads the seed, the
+    /// device id and the registration id from it: the seed is borrowed from
+    /// the account ([`Account::seed`]) and written straight into the sealed
+    /// plaintext, never copied, parsed again or held here (ADR 0001 section
+    /// 2.5, exit A1; ADR 0025 section 2.8.2). Taking all three from one
+    /// account also rules out a device id or registration id of another
+    /// account next to this seed.
+    pub account: &'a Account,
     /// This device's authentication key, which signs the CB1 binding.
     pub device_key: &'a DeviceAuthKey,
     /// The signed `IdentityDoc` bytes, as published.
@@ -88,9 +87,14 @@ pub(super) fn seal_provisioning(
             return Err(LinkingError::OwnRecordUnusable);
         }
     }
-    let identity = own.seed.identity()?;
-    let mut session =
-        ProvisioningSession::start(&identity, own.device_id, own.registration_id, target, clock)?;
+    let identity = own.account.identity()?;
+    let mut session = ProvisioningSession::start(
+        &identity,
+        own.account.device_id(),
+        own.account.registration_id(),
+        target,
+        clock,
+    )?;
     let fixed = FRAME_OVERHEAD_BYTES + own.identity_doc.len() + own.device_list.len();
     let plan = plan_grants(grants, entry_room(MAX_PROVISIONING_FRAME_BYTES, fixed))?;
     let frame_length = fixed + payload_length(&plan);
@@ -106,7 +110,7 @@ pub(super) fn seal_provisioning(
     }
     write_payload(
         &mut plaintext,
-        own.seed,
+        own.account.seed(),
         nonce,
         plan.total,
         &plan.in_message,
@@ -114,7 +118,7 @@ pub(super) fn seal_provisioning(
     let ciphertext = pending.seal(plaintext)?;
     let envelope = Envelope {
         sender_identity: identity.public_key()?,
-        sender_device: own.device_id,
+        sender_device: own.account.device_id(),
         ciphertext,
     };
     Ok(Sealed {

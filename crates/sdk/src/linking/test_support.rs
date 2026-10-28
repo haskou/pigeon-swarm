@@ -33,7 +33,6 @@ use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
     secret_payload::SecretPayload,
-    seed::Seed,
     session::linking::{
         initiator::ProvisioningSession,
         plaintext::ProvisioningPlaintext,
@@ -59,9 +58,8 @@ pub(super) fn manual_clock() -> Arc<ManualClock> {
     Arc::new(ManualClock::at(SystemTime::now()))
 }
 
-/// The existing device: seed, account, device key and the records it signed.
+/// The existing device: account (which holds the seed), device key and the records it signed.
 pub(super) struct Existing {
-    pub(super) seed: Seed,
     pub(super) account: Account,
     pub(super) device_key: DeviceAuthKey,
     pub(super) identity_doc: Vec<u8>,
@@ -92,7 +90,6 @@ impl Existing {
         let verified_list =
             VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).expect("list");
         Self {
-            seed: Seed::from_provisioning(seed_bytes).expect("seed"),
             account,
             device_key,
             identity_doc: records.identity_doc,
@@ -163,9 +160,7 @@ impl Existing {
 
     pub(super) fn own(&self) -> OwnDevice<'_> {
         OwnDevice {
-            seed: &self.seed,
-            device_id: self.account.device_id(),
-            registration_id: self.account.registration_id(),
+            account: &self.account,
             device_key: &self.device_key,
             identity_doc: &self.identity_doc,
             device_list: &self.device_list,
@@ -446,7 +441,7 @@ pub(super) fn seal_payload_with_binding(
     clock: &Arc<ManualClock>,
     tamper: impl FnOnce(&mut Vec<u8>),
 ) -> (Vec<u8>, ProvisioningSession) {
-    let identity = existing.seed.identity().expect("identity");
+    let identity = existing.account.identity().expect("identity");
     let mut session = ProvisioningSession::start(
         &identity,
         existing.account.device_id(),

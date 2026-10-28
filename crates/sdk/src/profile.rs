@@ -379,6 +379,7 @@ mod environment;
 mod first_message;
 mod held_prekeys;
 pub mod own_records;
+mod received_grants;
 mod stored_contacts;
 #[cfg(test)]
 mod test_environment;

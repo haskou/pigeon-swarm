@@ -1,0 +1,9 @@
+error[E0277]: `BoundProvisioning` doesn't implement `std::fmt::Display`
+ --> tests/ui/fail/bound_provisioning_display.rs:6:18
+  |
+6 |         format!("{secret}")
+  |                  ^^^^^^^^ `BoundProvisioning` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `BoundProvisioning`
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+  = note: required for `&BoundProvisioning` to implement `std::fmt::Display`

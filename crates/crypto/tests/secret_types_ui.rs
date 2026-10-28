@@ -19,7 +19,11 @@
 //! `identity_public_key_*`, `libsignal_types_are_not_reexported`,
 //! `secret_blocks_are_private`, and since PS-310
 //! `session_initiate_to_device_public_bundle`: a bare `PublicBundle` cannot
-//! start a device-bound session).
+//! start a device-bound session; and since PS-680 the provisioning of device
+//! linking: `provisioning_session_start_from_*` (only a `VerifiedLinkingTarget`
+//! starts one), `verified_linking_target_public_bundle_is_private`,
+//! `provisioning_plaintext_no_read` and the forbidden traits of the
+//! provisioning types).
 //!
 //! `tests/ui/pass/` is the negative control: a deliberately printable,
 //! cloneable, copyable, comparable, hashable, defaultable, serializable and

@@ -20,9 +20,9 @@
 //! sealed with `session_binding` and opened with `UnboundFirstMessage` and
 //! `bind`. The two account-only constructors ([`Session::accept`] and
 //! [`Session::initiate_with_registration_id`]) are exempt, because they have no
-//! device key to sign or verify a binding with and the linking flow opens its
-//! provisioning message through one of them. They are the only way around the
+//! device key to sign or verify a binding with. They are the only way around the
 //! guard (a test pins that), and they go away with the removal slice of PS-438.
+//! The linking provisioning is bound too, through [`linking`] (ADR 0025 §2.8.1).
 
 use std::sync::Arc;
 
@@ -130,9 +130,8 @@ impl Session {
     /// **No session binding.** A first message opened through this session
     /// skips rules V1 to V5 of ADR 0011 section 2.6: nothing proves which device
     /// started the state. This account-only form is exempt from the
-    /// refusal of [`Session::decrypt`] (it has no device key to bind with, and
-    /// the linking flow opens its provisioning message through it) until the
-    /// removal slice of PS-438 drops it.
+    /// refusal of [`Session::decrypt`] (it has no device key to bind with)
+    /// until the removal slice of PS-438 drops it; [`linking`] does not use it.
     ///
     /// # Errors
     ///
@@ -277,7 +276,7 @@ impl Session {
             clock,
         )?;
         session.initiation = Some(Initiation {
-            responder: *remote,
+            responder: remote.into(),
             own_account: AccountId::of(&own.public_key()?),
             own_device: own_device_id,
         });
@@ -415,6 +414,7 @@ pub mod binding;
 mod decrypt;
 pub mod first_message;
 mod handshake;
+pub mod linking;
 
 #[cfg(test)]
 mod fixture;

@@ -19,8 +19,8 @@ use crate::ready::run_ready;
 /// `DeviceBound` is the default of every constructor, so a constructor added
 /// later enforces CB1 until someone chooses otherwise. Only the two
 /// account-only constructors opt out: they have no device key to sign a binding
-/// with, and the linking flow opens its provisioning message (a
-/// `PreKeySignalMessage` to a temporary identity) through one of them.
+/// with. The linking provisioning is device-bound like every other first
+/// message (`session::linking`, ADR 0025 §2.8.1).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Addressing {
     /// Account and device id only; no binding is possible.

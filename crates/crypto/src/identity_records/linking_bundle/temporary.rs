@@ -8,12 +8,16 @@
 //! has no function that does, and a `TemporaryIdentity` is never built from a
 //! seed.
 //!
-//! It holds, each in a wiped heap block: the identity private scalar (generated
-//! by the OS generator through the aborting draw path, ADR 0013 row 14), the
-//! temporary device authentication key (row 9, OS only), the private halves of
-//! the signed prekey and the Kyber prekey (rows 13 and 14; no one-time prekey),
+//! It holds, each in a wiped heap block: the identity private key (a scalar
+//! drawn by the OS generator through the aborting draw path, ADR 0013 row 14),
+//! the temporary device authentication key (row 9, OS only), the private halves
+//! of the signed prekey and the Kyber prekey (rows 13 and 14; no one-time
+//! prekey) as the prekey set of device [`LINKING_DEVICE_ID`](super::verified::LINKING_DEVICE_ID),
 //! and the 16-byte linking nonce (row 16, OS only, no domain). The registration
-//! id and the public halves are public data.
+//! id and the public halves are public data. The identity key and the prekey
+//! set are held in the types a first message is opened with, so the
+//! provisioning open (`session::linking`, ADR 0025 §2.8.1) borrows them and
+//! never copies a secret out.
 //!
 //! No `Clone`, `Debug`, `Display`, `Serialize`, bytes getter, wrap or store.
 //! The libsignal `PrivateKey` and `KeyPair` values that exist for the length of
@@ -35,20 +39,25 @@ use crate::clock::{Clock, epoch_millis};
 use crate::curve_key::{PUBLIC_KEY_LEN as CURVE_KEY_LEN, SIGNATURE_LEN};
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use crate::error::CryptoError;
-use crate::identity::IdentityPublicKey;
+use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::intro_read_proof::IntroReadProof;
 use crate::mailbox_proof::MailboxProofError;
-use crate::prekeys::{KyberPrekeySecret, MAX_PREKEY_ID, SignedPrekeySecret};
+use crate::prekeys::{KyberPrekeySecret, MAX_PREKEY_ID, PrivatePrekeys, SignedPrekeySecret};
 use crate::random::{self, AbortingRng};
 use crate::registration_id::RegistrationId;
 use crate::secret::Secret;
+use crate::session::first_message::ReceiverDevice;
 use pigeon_proto::challenge::ChallengeNonce;
-
-/// Length of the temporary identity private scalar.
-const IDENTITY_SCALAR_LEN: usize = 32;
 
 /// Length of the linking nonce (ADR 0025 §2.1, value LV4): 128 random bits.
 pub const LINKING_NONCE_BYTES: usize = 16;
+
+/// The permission to draw a random identity key
+/// (`IdentityPrivateKey::draw_for_linking`). Its field is private to this
+/// module, so only the temporary identity of a linking invitation draws one:
+/// every other identity key of the crate is derived from a seed (ADR 0001
+/// section 2.3, ADR 0025 §2.1).
+pub(crate) struct LinkingIdentityDraw(());
 
 /// The secret values of one linking invitation.
 ///
@@ -57,10 +66,10 @@ pub const LINKING_NONCE_BYTES: usize = 16;
 /// binds each field type, so a field that stops being wiped does not compile).
 pub struct TemporaryIdentity {
     /// The identity private scalar; libsignal clamps it when it reads it.
-    identity_scalar: Secret<[u8; IDENTITY_SCALAR_LEN]>,
+    identity: IdentityPrivateKey,
     device_key: DeviceAuthKey,
-    signed_prekey: SignedPrekeySecret,
-    kyber_prekey: KyberPrekeySecret,
+    /// The signed and the Kyber prekey of device 1, no one-time prekey.
+    prekeys: PrivatePrekeys,
     nonce: Secret<[u8; LINKING_NONCE_BYTES]>,
     /// Public data: everything of the bundle except the creation time and the
     /// bundle signature.
@@ -112,12 +121,9 @@ impl TemporaryIdentity {
         registration_id: RegistrationId,
     ) -> Result<Self, LinkingBundleError> {
         let created = creation_timestamp(clock)?;
-        let mut identity_scalar = Secret::<[u8; IDENTITY_SCALAR_LEN]>::zeroed();
-        random::fill(identity_scalar.fill_in_place());
-        let signer = PrivateKey::deserialize(identity_scalar.expose()).map_err(internal)?;
-        let identity_public_key =
-            IdentityPublicKey::from_libsignal(&signer.public_key().map_err(internal)?)
-                .map_err(internal)?;
+        let identity = IdentityPrivateKey::draw_for_linking(LinkingIdentityDraw(()));
+        let signer = libsignal_signer(&identity)?;
+        let identity_public_key = identity.public_key().map_err(internal)?;
         let device_key = DeviceAuthKey::generate().map_err(internal)?;
         let device_public_key = device_key.public_key().map_err(internal)?;
         let prekeys = NewPrekeys::sign_with(&signer)?;
@@ -125,11 +131,17 @@ impl TemporaryIdentity {
             prekeys.template(&identity_public_key, &device_public_key, registration_id)?;
         let mut nonce = Secret::<[u8; LINKING_NONCE_BYTES]>::zeroed();
         random::fill(nonce.fill_in_place());
+        let prekeys = PrivatePrekeys {
+            registration_id: registration_id.get(),
+            device_id: LINKING_DEVICE,
+            one_time: Vec::new(),
+            signed: prekeys.signed_secret(created)?,
+            kyber: prekeys.kyber_secret(created)?,
+        };
         Ok(Self {
-            identity_scalar,
+            identity,
             device_key,
-            signed_prekey: prekeys.signed_secret(created)?,
-            kyber_prekey: prekeys.kyber_secret(created)?,
+            prekeys,
             nonce,
             template,
             identity_public_key,
@@ -165,13 +177,13 @@ impl TemporaryIdentity {
     /// The id of the signed prekey in the bundle.
     #[must_use]
     pub fn signed_prekey_id(&self) -> u32 {
-        u32::from(self.signed_prekey.id())
+        u32::from(self.prekeys.signed.id())
     }
 
     /// The id of the Kyber prekey in the bundle.
     #[must_use]
     pub fn kyber_prekey_id(&self) -> u32 {
-        u32::from(self.kyber_prekey.id())
+        u32::from(self.prekeys.kyber.id())
     }
 
     /// Runs `show` on the 16-byte linking nonce, to write it into the code and
@@ -235,10 +247,18 @@ impl TemporaryIdentity {
         )
     }
 
+    /// This invitation as the receiver of the provisioning (ADR 0025 §2.8.1,
+    /// new device): the temporary identity key, the temporary device key (the
+    /// responder key of the CB1 binding) and the temporary prekeys, borrowed.
+    /// Crate-private: only `session::linking` opens a provisioning with it.
+    pub(crate) const fn receiver(&self) -> ReceiverDevice<'_> {
+        ReceiverDevice::new(&self.identity, self.device_public_key, &self.prekeys)
+    }
+
     /// The identity signer for the length of one call. Private: a libsignal
     /// `PrivateKey` is `Copy` and never wiped, so only this module makes one.
     fn signer(&self) -> Result<PrivateKey, LinkingBundleError> {
-        PrivateKey::deserialize(self.identity_scalar.expose()).map_err(internal)
+        libsignal_signer(&self.identity)
     }
 
     /// The same signer, for the tests that forge bundles with it.
@@ -277,6 +297,15 @@ pub fn sign_linking_bundle(
     fields.bundle_signature = fixed(&signature)?;
     let bundle = LinkingBundle::from_fields(&fields)?;
     VerifiedLinkingBundle::verify(bundle).map_err(|_| LinkingBundleError::Internal)
+}
+
+/// libsignal's view of the temporary identity scalar, for the length of one
+/// call (a `PrivateKey` is `Copy` and never wiped).
+fn libsignal_signer(identity: &IdentityPrivateKey) -> Result<PrivateKey, LinkingBundleError> {
+    identity
+        .libsignal_pair()
+        .map(|pair| *pair.private_key())
+        .map_err(internal)
 }
 
 /// The time that stamps the prekey records, from the injected clock.

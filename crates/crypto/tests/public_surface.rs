@@ -98,15 +98,24 @@ use pigeon_crypto::prekeys::{
     generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
 };
 use pigeon_crypto::registration_id::RegistrationId;
+use pigeon_crypto::secret_payload::SecretPayload;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::binding::{BindingError, PendingBinding, SessionBinding};
 use pigeon_crypto::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
+use pigeon_crypto::session::linking::error::ProvisioningError;
+use pigeon_crypto::session::linking::initiator::{PendingProvisioning, ProvisioningSession};
+use pigeon_crypto::session::linking::plaintext::{
+    MAX_PROVISIONING_FRAME_BYTES, PROVISIONING_PADDING_HEADER_BYTES, PROVISIONING_PLAINTEXT_BYTES,
+    ProvisioningPlaintext,
+};
+use pigeon_crypto::session::linking::responder::{BoundProvisioning, UnboundProvisioning};
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
     first_message_one_time_prekey_id,
 };
+use pigeon_crypto::write_grant::WriteGrant;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox::MailboxId;
 use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes};
@@ -803,6 +812,73 @@ fn every_linking_bundle_function_has_the_documented_signature() {
     // target.rs: the only constructor takes the witness.
     let _: fn(&VerifiedLinkingBundle) -> Result<VerifiedLinkingTarget, LinkingBundleError> =
         VerifiedLinkingTarget::from_verified_bundle;
-    let _: for<'a> fn(&'a VerifiedLinkingTarget) -> &'a PublicBundle =
-        VerifiedLinkingTarget::public_bundle;
+    // `VerifiedLinkingTarget::public_bundle` is crate-private since PS-680: the
+    // one session that starts from the target is `ProvisioningSession::start`.
+}
+
+/// Card PS-680 (ADR 0025 section 2.8.1, 2.8.2 and 2.8.4): the provisioning
+/// session of the existing device, the open of the new device, the padded
+/// plaintext and the seed's provisioning exit.
+#[test]
+fn every_provisioning_function_has_the_documented_signature() {
+    // initiator: started from a verified linking target only.
+    let _: fn(
+        &IdentityPrivateKey,
+        DeviceId,
+        RegistrationId,
+        &VerifiedLinkingTarget,
+        Arc<dyn Clock>,
+    ) -> Result<ProvisioningSession, ProvisioningError> = ProvisioningSession::start;
+    let _: for<'a> fn(
+        &'a mut ProvisioningSession,
+        &DeviceAuthKey,
+        &VerifiedDeviceList,
+    ) -> Result<PendingProvisioning<'a>, ProvisioningError> = ProvisioningSession::bind;
+    let _: fn(&mut ProvisioningSession, &[u8]) -> Result<Zeroizing<Vec<u8>>, ProvisioningError> =
+        ProvisioningSession::open_reply;
+    let _: for<'a> fn(&'a PendingProvisioning<'static>) -> &'a SessionBinding =
+        PendingProvisioning::binding;
+    let _: fn(
+        PendingProvisioning<'static>,
+        ProvisioningPlaintext,
+    ) -> Result<Vec<u8>, ProvisioningError> = PendingProvisioning::seal;
+    // plaintext: one `SecretPayload` of the full size, no read-back.
+    let _: fn(usize) -> Result<ProvisioningPlaintext, ProvisioningError> =
+        ProvisioningPlaintext::new;
+    let _: fn(&mut ProvisioningPlaintext, &[u8]) -> Result<(), ProvisioningError> =
+        ProvisioningPlaintext::extend_from_slice;
+    let _: fn(&mut ProvisioningPlaintext, &WriteGrant) -> Result<(), ProvisioningError> =
+        ProvisioningPlaintext::append_grant;
+    let _: fn(&ProvisioningPlaintext) -> usize = ProvisioningPlaintext::remaining_frame_bytes;
+    let _: fn(&Seed, &mut ProvisioningPlaintext) -> Result<(), ProvisioningError> =
+        Seed::provision_into;
+    assert_eq!(PROVISIONING_PLAINTEXT_BYTES, 258_048);
+    assert_eq!(PROVISIONING_PADDING_HEADER_BYTES, 5);
+    assert_eq!(MAX_PROVISIONING_FRAME_BYTES, 258_043);
+    // responder: opened with the temporary identity, bound, one reply.
+    let _: fn(
+        &'static TemporaryIdentity,
+        &AccountId,
+        DeviceId,
+        &[u8],
+        Arc<dyn Clock>,
+    ) -> Result<UnboundProvisioning<'static>, ProvisioningError> = UnboundProvisioning::open;
+    let _: for<'a> fn(&'a UnboundProvisioning<'static>) -> &'a [u8] =
+        UnboundProvisioning::untrusted_frame;
+    let _: for<'a> fn(&'a UnboundProvisioning<'static>) -> &'a IdentityPublicKey =
+        UnboundProvisioning::sender_identity_key;
+    let _: fn(
+        UnboundProvisioning<'static>,
+        &RemoteDevice,
+        &SessionBinding,
+    ) -> Result<BoundProvisioning, ProvisioningError> = UnboundProvisioning::bind;
+    let _: for<'a> fn(&'a BoundProvisioning) -> &'a [u8] = BoundProvisioning::frame;
+    let _: for<'a> fn(&'a BoundProvisioning) -> &'a RemoteDevice = BoundProvisioning::initiator;
+    let _: for<'a> fn(&'a BoundProvisioning) -> &'a IdentityPublicKey =
+        BoundProvisioning::sender_identity_key;
+    let _: fn(
+        &mut BoundProvisioning,
+        &VerifiedDeviceList,
+        &SecretPayload,
+    ) -> Result<Vec<u8>, ProvisioningError> = BoundProvisioning::seal_reply;
 }

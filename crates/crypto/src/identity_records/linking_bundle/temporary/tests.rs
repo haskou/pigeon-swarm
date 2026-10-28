@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::clock::tests::{FixedClock, clock_at_millis};
+use crate::device::DeviceId;
+use crate::prekeys::OneTimePrekeySecret;
 use crate::registration_id::RegistrationId;
 use std::time::UNIX_EPOCH;
 
@@ -15,31 +17,44 @@ fn identity() -> TemporaryIdentity {
 /// The `ZeroizeOnDrop` marker on `TemporaryIdentity` is hand-written, so this
 /// test binds each secret field to its type (ADR 0025 §2.1): if a field stops
 /// being a wiped holder (for example a libsignal `PrivateKey`, which is `Copy`
-/// and never wiped) this does not compile. The destructuring below names every
-/// field and has no `..`, so a field added later must be classified here.
+/// and never wiped) this does not compile. The destructurings below name every
+/// field of `TemporaryIdentity` and of the prekey set it holds and have no
+/// `..`, so a field added later must be classified here. `PrivatePrekeys` has
+/// no marker of its own: each of its secret fields is bound instead, and its
+/// two other fields are public numbers.
 #[test]
 fn temporary_identity_secret_fields_are_zeroize_on_drop() {
-    const _: fn(TemporaryIdentity) -> Secret<[u8; IDENTITY_SCALAR_LEN]> =
-        |temporary| temporary.identity_scalar;
+    const _: fn(TemporaryIdentity) -> IdentityPrivateKey = |temporary| temporary.identity;
     const _: fn(TemporaryIdentity) -> DeviceAuthKey = |temporary| temporary.device_key;
-    const _: fn(TemporaryIdentity) -> SignedPrekeySecret = |temporary| temporary.signed_prekey;
-    const _: fn(TemporaryIdentity) -> KyberPrekeySecret = |temporary| temporary.kyber_prekey;
+    const _: fn(TemporaryIdentity) -> PrivatePrekeys = |temporary| temporary.prekeys;
+    const _: fn(PrivatePrekeys) -> Vec<OneTimePrekeySecret> = |prekeys| prekeys.one_time;
+    const _: fn(PrivatePrekeys) -> SignedPrekeySecret = |prekeys| prekeys.signed;
+    const _: fn(PrivatePrekeys) -> KyberPrekeySecret = |prekeys| prekeys.kyber;
+    const _: fn(PrivatePrekeys) -> (u32, DeviceId) =
+        |prekeys| (prekeys.registration_id, prekeys.device_id);
     const _: fn(TemporaryIdentity) -> Secret<[u8; LINKING_NONCE_BYTES]> =
         |temporary| temporary.nonce;
     const _: fn(TemporaryIdentity) = |temporary| {
         let TemporaryIdentity {
-            identity_scalar: _,
+            identity: _,
             device_key: _,
-            signed_prekey: _,
-            kyber_prekey: _,
+            prekeys:
+                PrivatePrekeys {
+                    registration_id: _,
+                    device_id: _,
+                    one_time: _,
+                    signed: _,
+                    kyber: _,
+                },
             nonce: _,
             template: _,
             identity_public_key: _,
             device_public_key: _,
         } = temporary;
     };
-    assert_zeroize_on_drop::<Secret<[u8; IDENTITY_SCALAR_LEN]>>();
+    assert_zeroize_on_drop::<IdentityPrivateKey>();
     assert_zeroize_on_drop::<DeviceAuthKey>();
+    assert_zeroize_on_drop::<Vec<OneTimePrekeySecret>>();
     assert_zeroize_on_drop::<SignedPrekeySecret>();
     assert_zeroize_on_drop::<KyberPrekeySecret>();
     assert_zeroize_on_drop::<Secret<[u8; LINKING_NONCE_BYTES]>>();
@@ -47,13 +62,22 @@ fn temporary_identity_secret_fields_are_zeroize_on_drop() {
 }
 
 #[test]
-fn the_secret_values_are_heap_blocks_of_the_documented_lengths() {
-    assert_eq!(IDENTITY_SCALAR_LEN, 32);
+fn the_temporary_prekey_set_is_device_one_without_a_one_time_prekey() {
+    let temporary = identity();
+    assert_eq!(temporary.prekeys.device_id, LINKING_DEVICE);
+    assert_eq!(
+        temporary.prekeys.registration_id,
+        temporary.registration_id().get()
+    );
+    assert!(temporary.prekeys.one_time.is_empty());
+}
+
+#[test]
+fn the_nonce_is_a_heap_block_of_the_documented_length() {
     assert_eq!(LINKING_NONCE_BYTES, 16);
     let temporary = identity();
-    assert_eq!(temporary.identity_scalar.expose().len(), 32);
     assert_eq!(temporary.nonce.expose().len(), 16);
-    assert_eq!(size_of::<Secret<[u8; 32]>>(), size_of::<usize>());
+    assert_eq!(size_of::<Secret<[u8; 16]>>(), size_of::<usize>());
 }
 
 #[test]
@@ -65,10 +89,6 @@ fn two_invitations_share_no_key_nonce_or_account() {
         second.device_auth_public_key()
     );
     assert_ne!(first.account_id(), second.account_id());
-    assert_ne!(
-        first.identity_scalar.expose(),
-        second.identity_scalar.expose()
-    );
     assert_ne!(first.nonce.expose(), second.nonce.expose());
     assert_ne!(
         first.device_auth_public_key().serialize(),

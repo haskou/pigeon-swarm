@@ -9,7 +9,8 @@
 //! key, the registration id and both prekeys. There is no other constructor and
 //! no field is public, so no code can name a target without the three
 //! signature checks having passed on the same bytes. The session start itself
-//! (one send, no one-time prekey, memory only) is the linking flow's (PS-024).
+//! (one send, no one-time prekey, memory only) is
+//! `session::linking::ProvisioningSession::start` (PS-680).
 
 use libsignal_protocol::{IdentityKey, KyberPreKeyId, PreKeyBundle, SignedPreKeyId};
 
@@ -92,8 +93,13 @@ impl VerifiedLinkingTarget {
     }
 
     /// The prekey bundle (no one-time prekey) to start the session from.
+    /// Crate-private: the only session that starts from it is
+    /// `session::linking::ProvisioningSession::start`, which binds the session
+    /// to this target (CB1 rule I1 as amended by ADR 0025 §2.8.1). A public
+    /// bundle would let a caller start an unbound account-only session to the
+    /// temporary identity instead.
     #[must_use]
-    pub const fn public_bundle(&self) -> &PublicBundle {
+    pub(crate) const fn public_bundle(&self) -> &PublicBundle {
         &self.public_bundle
     }
 }

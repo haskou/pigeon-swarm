@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The padded provisioning plaintext (ADR 0025 §2.8.1, value LV8): the writer
+//! and the unpad with the floor at the largest size, with a real seed and a
+//! real write key. The path through real libsignal sessions is in
+//! `session::linking::tests`.
+
+use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::mailbox::MailboxId;
+use zeroize::ZeroizeOnDrop;
+
+use super::*;
+use crate::clock::tests::clock_at_millis;
+use crate::mailbox_write_key::MailboxWriteKey;
+use crate::seed::Seed;
+
+/// The four padded sizes of `pigeon-core`'s padding (`PADDED_PLAINTEXT_BYTES`):
+/// the 4, 16, 64 and 256 KiB buckets minus the 4 KiB ciphertext reserve.
+const CORE_PADDED_SIZES: [usize; 4] = [1024, 13 * 1024, 61 * 1024, 252 * 1024];
+
+const SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
+
+fn padded(frame: &[u8]) -> Vec<u8> {
+    let mut plaintext = ProvisioningPlaintext::new(frame.len()).expect("fits");
+    plaintext.extend_from_slice(frame).expect("declared");
+    plaintext
+        .into_padded()
+        .expect("complete")
+        .plaintext_for_tests()
+        .to_vec()
+}
+
+/// A padded plaintext in core's layout of any size, for the refusal tests.
+fn core_layout(size: usize, frame_length: u32) -> Vec<u8> {
+    let mut bytes = vec![0; size];
+    bytes[0] = 1;
+    bytes[1..5].copy_from_slice(&frame_length.to_be_bytes());
+    bytes
+}
+
+fn grant() -> WriteGrant {
+    let key = MailboxWriteKey::generate(None, &clock_at_millis(1)).expect("write key");
+    let network = NetworkId::new(b"public".to_vec()).expect("network id");
+    WriteGrant::new(network, MailboxId::new([7; 32]), &key, 3)
+}
+
+#[test]
+fn the_provisioning_size_is_the_largest_padded_size_of_core() {
+    assert_eq!(PROVISIONING_PLAINTEXT_BYTES, 258_048);
+    assert_eq!(PROVISIONING_PLAINTEXT_BYTES, CORE_PADDED_SIZES[3]);
+    assert_eq!(MAX_PROVISIONING_FRAME_BYTES, 258_043);
+}
+
+#[test]
+fn the_plaintext_is_the_core_header_the_frame_and_zeros_to_the_full_size() {
+    let bytes = padded(b"frame");
+    assert_eq!(bytes.len(), PROVISIONING_PLAINTEXT_BYTES);
+    assert_eq!(&bytes[..5], &[1, 0, 0, 0, 5]);
+    assert_eq!(&bytes[5..10], b"frame");
+    assert!(bytes[10..].iter().all(|byte| *byte == 0));
+}
+
+#[test]
+fn the_largest_frame_fills_the_plaintext_without_padding() {
+    let frame = vec![0xAB; MAX_PROVISIONING_FRAME_BYTES];
+    let bytes = padded(&frame);
+    assert_eq!(bytes.len(), PROVISIONING_PLAINTEXT_BYTES);
+    assert_eq!(&bytes[1..5], &258_043_u32.to_be_bytes());
+    assert_eq!(*bytes.last().expect("non-empty"), 0xAB);
+}
+
+#[test]
+fn a_frame_past_the_largest_is_refused() {
+    assert_eq!(
+        ProvisioningPlaintext::new(MAX_PROVISIONING_FRAME_BYTES + 1).err(),
+        Some(ProvisioningError::FrameTooLarge)
+    );
+}
+
+#[test]
+fn a_write_past_the_declared_frame_is_refused_and_writes_nothing() {
+    let mut plaintext = ProvisioningPlaintext::new(4).expect("fits");
+    plaintext.extend_from_slice(b"ab").expect("room");
+    assert_eq!(
+        plaintext.extend_from_slice(b"cde"),
+        Err(ProvisioningError::FrameLengthMismatch)
+    );
+    assert_eq!(plaintext.remaining_frame_bytes(), 2);
+}
+
+#[test]
+fn a_grant_past_the_declared_frame_is_refused_and_writes_nothing() {
+    let grant = grant();
+    let mut plaintext = ProvisioningPlaintext::new(grant.encoded_len() - 1).expect("fits");
+    assert_eq!(
+        plaintext.append_grant(&grant),
+        Err(ProvisioningError::FrameLengthMismatch)
+    );
+    assert_eq!(plaintext.remaining_frame_bytes(), grant.encoded_len() - 1);
+}
+
+#[test]
+fn a_grant_is_written_as_its_record_and_parses_back() {
+    let grant = grant();
+    let mut plaintext = ProvisioningPlaintext::new(grant.encoded_len()).expect("fits");
+    plaintext.append_grant(&grant).expect("room");
+    let bytes = plaintext
+        .into_padded()
+        .expect("complete")
+        .plaintext_for_tests()
+        .to_vec();
+    let (parsed, used) = WriteGrant::parse_prefix(&bytes[5..]).expect("record");
+    assert_eq!(used, grant.encoded_len());
+    assert_eq!(parsed.mailbox_id(), grant.mailbox_id());
+    assert_eq!(
+        parsed.write_key().public_key().expect("public"),
+        grant.write_key().public_key().expect("public")
+    );
+}
+
+#[test]
+fn the_seed_exit_writes_the_64_canonical_bytes_where_the_frame_stands() {
+    let seed = Seed::from_provisioning(SEED).expect("seed");
+    let mut plaintext = ProvisioningPlaintext::new(65).expect("fits");
+    plaintext.extend_from_slice(&[1]).expect("room");
+    seed.provision_into(&mut plaintext).expect("room");
+    let bytes = plaintext
+        .into_padded()
+        .expect("complete")
+        .plaintext_for_tests()
+        .to_vec();
+    assert_eq!(&bytes[6..70], SEED);
+}
+
+#[test]
+fn the_seed_exit_past_the_declared_frame_is_refused() {
+    let seed = Seed::from_provisioning(SEED).expect("seed");
+    let mut plaintext = ProvisioningPlaintext::new(63).expect("fits");
+    assert_eq!(
+        seed.provision_into(&mut plaintext),
+        Err(ProvisioningError::FrameLengthMismatch)
+    );
+    assert_eq!(plaintext.remaining_frame_bytes(), 63);
+}
+
+#[test]
+fn a_frame_shorter_than_declared_is_not_padded() {
+    let mut plaintext = ProvisioningPlaintext::new(4).expect("fits");
+    plaintext.extend_from_slice(b"abc").expect("room");
+    assert_eq!(
+        plaintext.into_padded().err(),
+        Some(ProvisioningError::FrameLengthMismatch)
+    );
+}
+
+#[test]
+fn the_unpad_returns_the_frame_the_writer_put_in() {
+    let bytes = padded(b"the frame");
+    let range = frame_range(&bytes).expect("canonical");
+    assert_eq!(&bytes[range], b"the frame");
+}
+
+#[test]
+fn every_smaller_padded_size_of_core_is_under_the_floor_and_refused() {
+    for size in &CORE_PADDED_SIZES[..3] {
+        assert_eq!(
+            frame_range(&core_layout(*size, 0)),
+            Err(ProvisioningError::WrongPlaintextSize),
+            "size {size}"
+        );
+    }
+}
+
+#[test]
+fn a_plaintext_one_byte_off_the_full_size_is_refused() {
+    for size in [
+        PROVISIONING_PLAINTEXT_BYTES - 1,
+        PROVISIONING_PLAINTEXT_BYTES + 1,
+    ] {
+        assert_eq!(
+            frame_range(&core_layout(size, 0)),
+            Err(ProvisioningError::WrongPlaintextSize),
+            "size {size}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_padding_version_is_refused() {
+    let mut bytes = core_layout(PROVISIONING_PLAINTEXT_BYTES, 0);
+    bytes[0] = 2;
+    assert_eq!(
+        frame_range(&bytes),
+        Err(ProvisioningError::UnknownPaddingVersion)
+    );
+}
+
+#[test]
+fn a_declared_length_past_the_end_is_refused() {
+    let bytes = core_layout(PROVISIONING_PLAINTEXT_BYTES, 258_044);
+    assert_eq!(
+        frame_range(&bytes),
+        Err(ProvisioningError::PaddingLengthOutOfRange)
+    );
+}
+
+#[test]
+fn a_declared_length_that_ends_at_the_last_byte_is_accepted() {
+    let bytes = core_layout(PROVISIONING_PLAINTEXT_BYTES, 258_043);
+    assert_eq!(frame_range(&bytes), Ok(5..PROVISIONING_PLAINTEXT_BYTES));
+}
+
+#[test]
+fn a_non_zero_byte_in_the_padding_is_refused() {
+    let mut bytes = padded(b"frame");
+    *bytes.last_mut().expect("non-empty") = 1;
+    assert_eq!(frame_range(&bytes), Err(ProvisioningError::NonZeroPadding));
+}
+
+/// Binds the field types: a field that stops being wiped does not compile.
+#[test]
+fn the_provisioning_plaintext_is_held_in_wiped_memory() {
+    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    fn fields(plaintext: ProvisioningPlaintext) -> (SecretPayload, usize) {
+        let ProvisioningPlaintext { payload, frame_end } = plaintext;
+        (payload, frame_end)
+    }
+    assert_zeroize_on_drop::<SecretPayload>();
+    assert_zeroize_on_drop::<ProvisioningPlaintext>();
+    let _ = fields;
+}

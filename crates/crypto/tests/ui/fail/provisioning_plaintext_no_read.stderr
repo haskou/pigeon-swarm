@@ -1,0 +1,5 @@
+error[E0599]: no method named `as_bytes` found for reference `&ProvisioningPlaintext` in the current scope
+ --> tests/ui/fail/provisioning_plaintext_no_read.rs:7:19
+  |
+7 |         plaintext.as_bytes()
+  |                   ^^^^^^^^ method not found in `&ProvisioningPlaintext`

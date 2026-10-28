@@ -121,9 +121,30 @@ impl fmt::Debug for SessionBinding {
 /// was started with and who this device is (ADR 0011 section 2.6, I2).
 #[derive(Clone)]
 pub(super) struct Initiation {
-    pub(super) responder: RemoteDevice,
+    pub(super) responder: Responder,
     pub(super) own_account: AccountId,
     pub(super) own_device: DeviceId,
+}
+
+/// The responder fields of a binding statement: the device a session was
+/// started with. Made only from a [`RemoteDevice`] (a verified `DeviceList`)
+/// or from a `VerifiedLinkingTarget` (a verified linking bundle, ADR 0025
+/// §2.8.1 amending ADR 0011 §2.6), the two verified sources rule I1 accepts.
+#[derive(Clone, Copy)]
+pub(super) struct Responder {
+    pub(super) account_id: AccountId,
+    pub(super) device_id: DeviceId,
+    pub(super) key: DeviceAuthPublicKey,
+}
+
+impl From<&RemoteDevice> for Responder {
+    fn from(device: &RemoteDevice) -> Self {
+        Self {
+            account_id: *device.account_id(),
+            device_id: device.device_id(),
+            key: *device.key(),
+        }
+    }
 }
 
 /// The two devices and the base key that a statement names.
@@ -264,9 +285,9 @@ impl Session {
             initiator_account: &initiation.own_account,
             initiator_device: initiation.own_device,
             initiator_key: &own_key,
-            responder_account: initiation.responder.account_id(),
-            responder_device: initiation.responder.device_id(),
-            responder_key: initiation.responder.key(),
+            responder_account: &initiation.responder.account_id,
+            responder_device: initiation.responder.device_id,
+            responder_key: &initiation.responder.key,
             base_key: &base_key,
         })?;
         let signature = device_key.sign(&bytes)?;

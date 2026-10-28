@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The new device's side of the provisioning (ADR 0025 §2.8.1 and §2.8.3, N1
+//! and N2): decrypt-then-bind with the temporary identity as the receiver
+//! (PS-594 review F7), the 256 KiB unpad floor, and the one reply after R3.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use zeroize::Zeroizing;
+
+use super::error::ProvisioningError;
+use super::plaintext::frame_range;
+use crate::account::AccountId;
+use crate::clock::Clock;
+use crate::device::DeviceId;
+use crate::error::CryptoError;
+use crate::identity::IdentityPublicKey;
+use crate::identity_records::device_list::{RemoteDevice, VerifiedDeviceList};
+use crate::identity_records::linking_bundle::temporary::TemporaryIdentity;
+use crate::secret_payload::SecretPayload;
+use crate::session::Session;
+use crate::session::binding::SessionBinding;
+use crate::session::first_message::{HeldSessions, ProvisionalSender, UnboundFirstMessage};
+
+/// The temporary device holds no session: every provisioning opens on an
+/// empty record.
+struct NoHeldSessions;
+
+impl HeldSessions for NoHeldSessions {
+    fn held_session(&self, _device: &RemoteDevice) -> Result<Option<&Session>, CryptoError> {
+        Ok(None)
+    }
+}
+
+/// A provisioning that libsignal decrypted with the temporary identity and
+/// whose padding is canonical, but that is not bound to a device yet (ADR 0011
+/// §2.6 step 3; ADR 0025 §2.8.3 N1 and the size check of N2).
+///
+/// The frame is only lent ([`UnboundProvisioning::untrusted_frame`]) so the
+/// sdk can parse it and verify the sender's records and read the binding;
+/// nothing read through the loan is shown, stored or acted on except that
+/// verification. The plaintext leaves only through
+/// [`UnboundProvisioning::bind`]; a dropped value wipes it. No `Debug`,
+/// `Clone` or `Serialize`.
+pub struct UnboundProvisioning<'a> {
+    message: UnboundFirstMessage<'a>,
+    frame: Range<usize>,
+}
+
+impl<'a> UnboundProvisioning<'a> {
+    /// Opens a framed provisioning (N1) on copies, with `identity`'s temporary
+    /// identity key, device key and prekeys as the receiver, and checks the
+    /// unpad floor (N2): the plaintext must be exactly
+    /// [`PROVISIONING_PLAINTEXT_BYTES`](super::plaintext::PROVISIONING_PLAINTEXT_BYTES)
+    /// in canonical padding.
+    ///
+    /// `sender_account_id` and `sender_device_id` are the sender the envelope
+    /// names; libsignal refuses a message whose identity key is not that
+    /// account's.
+    ///
+    /// # Errors
+    ///
+    /// [`ProvisioningError::Crypto`] with the errors of
+    /// `UnboundFirstMessage::open` (the size cap before parsing, a malformed or
+    /// non-session-starting message, a message to other prekeys, an
+    /// untrusted identity); [`ProvisioningError::WrongPlaintextSize`],
+    /// [`ProvisioningError::UnknownPaddingVersion`],
+    /// [`ProvisioningError::PaddingLengthOutOfRange`] or
+    /// [`ProvisioningError::NonZeroPadding`] for a plaintext that is not the
+    /// canonical 256 KiB padding.
+    pub fn open(
+        identity: &'a TemporaryIdentity,
+        sender_account_id: &AccountId,
+        sender_device_id: DeviceId,
+        ciphertext: &[u8],
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, ProvisioningError> {
+        let sender = ProvisionalSender::unknown(sender_account_id, sender_device_id);
+        let message = UnboundFirstMessage::open(
+            identity.receiver(),
+            &sender,
+            &NoHeldSessions,
+            ciphertext,
+            clock,
+        )?;
+        let frame = frame_range(message.untrusted_plaintext())?;
+        Ok(Self { message, frame })
+    }
+
+    /// The frame (first-message frame with the provisioning payload), lent for
+    /// verification only: it is authenticated by libsignal but not yet bound
+    /// to a device.
+    #[must_use]
+    pub fn untrusted_frame(&self) -> &[u8] {
+        &self.message.untrusted_plaintext()[self.frame.clone()]
+    }
+
+    /// The identity key libsignal authenticated in the message: the sender's
+    /// `IdentityDoc` must carry it, and the seed of the payload must derive it
+    /// (N2, N5).
+    #[must_use]
+    pub const fn sender_identity_key(&self) -> &IdentityPublicKey {
+        self.message.sender_identity_key()
+    }
+
+    /// Verifies the CB1 `binding` of the frame for `initiator`, the active
+    /// holder of the claimed device id in the sender's verified `DeviceList`
+    /// of the frame, with the temporary device as the responder (N2; V1 to
+    /// V5), and only then releases the plaintext.
+    ///
+    /// # Errors
+    ///
+    /// [`ProvisioningError::Binding`] with the errors of
+    /// `UnboundFirstMessage::bind`: [`crate::session::binding::BindingError::DeviceMismatch`]
+    /// when `initiator` is not the claimed sender,
+    /// [`crate::session::binding::BindingError::Invalid`] when the binding does
+    /// not verify (another responder, another base key, a forged signature).
+    pub fn bind(
+        self,
+        initiator: &RemoteDevice,
+        binding: &SessionBinding,
+    ) -> Result<BoundProvisioning, ProvisioningError> {
+        let sender_identity = *self.message.sender_identity_key();
+        let bound = self.message.bind(initiator, binding)?;
+        Ok(BoundProvisioning {
+            plaintext: bound.plaintext,
+            frame: self.frame,
+            session: bound.session,
+            initiator: *initiator,
+            sender_identity,
+            replied: false,
+        })
+    }
+}
+
+/// A provisioning bound to the existing device that sent it (state `0x01`).
+///
+/// Holds the plaintext (with the seed and the private write keys), wiped on
+/// drop, and the temporary session, which sends exactly one message: the reply
+/// of ADR 0025 §2.8.4, after R3. No store, export, `Debug`, `Clone` or
+/// `Serialize`; it is wiped with the other temporary values.
+pub struct BoundProvisioning {
+    plaintext: Zeroizing<Vec<u8>>,
+    frame: Range<usize>,
+    session: Session,
+    initiator: RemoteDevice,
+    sender_identity: IdentityPublicKey,
+    replied: bool,
+}
+
+impl BoundProvisioning {
+    /// The frame, bound: the sdk reads the payload from it (N3 to N5) and keeps
+    /// the grants in it until activation.
+    #[must_use]
+    pub fn frame(&self) -> &[u8] {
+        &self.plaintext[self.frame.clone()]
+    }
+
+    /// The existing device the binding verified for.
+    #[must_use]
+    pub const fn initiator(&self) -> &RemoteDevice {
+        &self.initiator
+    }
+
+    /// The identity key libsignal authenticated in the message.
+    #[must_use]
+    pub const fn sender_identity_key(&self) -> &IdentityPublicKey {
+        &self.sender_identity
+    }
+
+    /// Encrypts `reply` as the one reply on the temporary session (ADR 0025
+    /// §2.8.4), after R3 (ADR 0011 §2.6): `initiator_devices` is the
+    /// account's current `DeviceList`, fetched for this send, and the
+    /// initiator's key must still be the active holder of its id in it.
+    ///
+    /// # Errors
+    ///
+    /// [`ProvisioningError::AlreadySealed`] after one reply;
+    /// [`ProvisioningError::InitiatorNotActive`] when R3 fails (nothing is
+    /// encrypted); [`ProvisioningError::Crypto`] with the errors of
+    /// `Session::encrypt`.
+    pub fn seal_reply(
+        &mut self,
+        initiator_devices: &VerifiedDeviceList,
+        reply: &SecretPayload,
+    ) -> Result<Vec<u8>, ProvisioningError> {
+        if self.replied {
+            return Err(ProvisioningError::AlreadySealed);
+        }
+        if initiator_devices.active_device(self.initiator.device_id()) != Some(self.initiator) {
+            return Err(ProvisioningError::InitiatorNotActive);
+        }
+        let ciphertext = reply.encrypt(&mut self.session)?;
+        self.replied = true;
+        Ok(ciphertext)
+    }
+}
+
+#[cfg(test)]
+mod tests;

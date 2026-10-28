@@ -1,0 +1,10 @@
+error[E0624]: method `public_bundle` is private
+ --> tests/ui/fail/verified_linking_target_public_bundle_is_private.rs:8:24
+  |
+8 |         let _ = target.public_bundle();
+  |                        ^^^^^^^^^^^^^ private method
+  |
+ ::: src/identity_records/linking_bundle/target.rs
+  |
+  |     pub(crate) const fn public_bundle(&self) -> &PublicBundle {
+  |     --------------------------------------------------------- private method defined here

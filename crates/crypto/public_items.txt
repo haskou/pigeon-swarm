@@ -48,7 +48,6 @@ const fn identity_records::linking_bundle::fingerprint::LinkingFingerprint::as_b
 const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::account_id(&self)->&AccountId
 const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_id(&self)->DeviceId
 const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_key(&self)->&DeviceAuthPublicKey
-const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::public_bundle(&self)->&PublicBundle
 const fn identity_records::linking_bundle::temporary::TemporaryIdentity::device_auth_public_key(&self)->&DeviceAuthPublicKey
 const fn identity_records::linking_bundle::temporary::TemporaryIdentity::identity_public_key(&self)->&IdentityPublicKey
 const fn identity_records::linking_bundle::temporary::TemporaryIdentity::registration_id(&self)->RegistrationId
@@ -85,6 +84,10 @@ const fn session::first_message::ProvisionalSender::held(holder:&RemoteDevice)->
 const fn session::first_message::ProvisionalSender::unknown(account_id:&AccountId,device_id:DeviceId)->Self
 const fn session::first_message::ReceiverDevice<'a>::new(identity:&'a IdentityPrivateKey,device_key:DeviceAuthPublicKey,prekeys:&'a PrivatePrekeys)->Self in impl<'a>
 const fn session::first_message::UnboundFirstMessage<'a>::sender_identity_key(&self)->&IdentityPublicKey in impl<'a>
+const fn session::linking::initiator::PendingProvisioning<'_>::binding(&self)->&SessionBinding
+const fn session::linking::responder::BoundProvisioning::initiator(&self)->&RemoteDevice
+const fn session::linking::responder::BoundProvisioning::sender_identity_key(&self)->&IdentityPublicKey
+const fn session::linking::responder::UnboundProvisioning<'a>::sender_identity_key(&self)->&IdentityPublicKey in impl<'a>
 const history::CIPHER_ID:u8
 const history::FORMAT_VERSION:u8
 const history::HEADER_LEN:usize
@@ -115,6 +118,9 @@ const prekeys::MAX_PREKEY_ID:u32
 const session::CIPHERTEXT_OVERHEAD_BYTES:usize
 const session::MAX_CIPHERTEXT_BYTES:usize
 const session::MAX_PLAINTEXT_BYTES:usize
+const session::linking::plaintext::MAX_PROVISIONING_FRAME_BYTES:usize
+const session::linking::plaintext::PROVISIONING_PADDING_HEADER_BYTES:usize
+const session::linking::plaintext::PROVISIONING_PLAINTEXT_BYTES:usize
 const work_count::NO_WORK:WorkCounts
 const write_grant::MAX_WRITE_GRANT_LEN:usize
 const write_grant::WRITE_GRANT_VERSION:u8
@@ -188,6 +194,7 @@ derive Clone for session::binding::BindingError
 derive Clone for session::binding::SessionBinding
 derive Clone for session::first_message::ProvisionalSender
 derive Clone for session::first_message::ReceiverDevice
+derive Clone for session::linking::error::ProvisioningError
 derive Clone for work_count::WorkCounts
 derive Clone for write_grant::WriteGrantError
 derive Copy for account::AccountId
@@ -233,6 +240,7 @@ derive Copy for secret_payload::SecretPayloadError
 derive Copy for session::binding::BindingError
 derive Copy for session::first_message::ProvisionalSender
 derive Copy for session::first_message::ReceiverDevice
+derive Copy for session::linking::error::ProvisioningError
 derive Copy for work_count::WorkCounts
 derive Copy for write_grant::WriteGrantError
 derive Debug for account::AccountId
@@ -287,6 +295,7 @@ derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for registration_id::RegistrationId
 derive Debug for secret_payload::SecretPayloadError
 derive Debug for session::binding::BindingError
+derive Debug for session::linking::error::ProvisioningError
 derive Debug for work_count::WorkCounts
 derive Debug for write_grant::WriteGrantError
 derive Default for identity_records::device_list::DeviceSet
@@ -354,6 +363,7 @@ derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Eq for registration_id::RegistrationId
 derive Eq for secret_payload::SecretPayloadError
 derive Eq for session::binding::BindingError
+derive Eq for session::linking::error::ProvisioningError
 derive Eq for work_count::WorkCounts
 derive Eq for write_grant::WriteGrantError
 derive Error for error::AlreadyDisplayed
@@ -373,6 +383,7 @@ derive Error for identity_records::linking_bundle::error::LinkingBundleError
 derive Error for mailbox_proof::MailboxProofError
 derive Error for secret_payload::SecretPayloadError
 derive Error for session::binding::BindingError
+derive Error for session::linking::error::ProvisioningError
 derive Error for write_grant::WriteGrantError
 derive Hash for account::AccountId
 derive Hash for device::DeviceId
@@ -444,6 +455,7 @@ derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialEq for registration_id::RegistrationId
 derive PartialEq for secret_payload::SecretPayloadError
 derive PartialEq for session::binding::BindingError
+derive PartialEq for session::linking::error::ProvisioningError
 derive PartialEq for work_count::WorkCounts
 derive PartialEq for write_grant::WriteGrantError
 derive PartialOrd for device::DeviceId
@@ -471,6 +483,7 @@ enum mailbox_registration::RegistrationOutcome
 enum mailbox_registration::VersionFloor
 enum secret_payload::SecretPayloadError
 enum session::binding::BindingError
+enum session::linking::error::ProvisioningError
 enum write_grant::WriteGrantError
 field identity_records::profile::ProfileContent.avatar_original:Option<ImageReference>
 field identity_records::profile::ProfileContent.avatar_thumbnail:Option<Thumbnail>
@@ -685,6 +698,7 @@ fn seed::Seed::from_provisioning(payload:&[u8])->Result<Self,SeedError>
 fn seed::Seed::identity(&self)->Result<IdentityPrivateKey,CryptoError>
 fn seed::Seed::identity_pq(&self)->Result<IdentityPqKey,CryptoError>
 fn seed::Seed::parse_typed(input:&str)->Result<Self,SeedError>
+fn seed::Seed::provision_into(&self,plaintext:&mut ProvisioningPlaintext)->Result<(),ProvisioningError>
 fn session::Session::accept(own:&IdentityPrivateKey,prekeys:&PrivatePrekeys,remote_account:&AccountId,remote_device:DeviceId,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::accept_from_device(own:&IdentityPrivateKey,prekeys:&PrivatePrekeys,remote:&RemoteDevice,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
@@ -698,6 +712,19 @@ fn session::first_message::UnboundFirstMessage<'a>::bind(self,remote:&RemoteDevi
 fn session::first_message::UnboundFirstMessage<'a>::open(receiver:ReceiverDevice<'a>,sender:&ProvisionalSender,held:&'a dyn HeldSessions,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,CryptoError> in impl<'a>
 fn session::first_message::UnboundFirstMessage<'a>::untrusted_plaintext(&self)->&[u8] in impl<'a>
 fn session::first_message_one_time_prekey_id(ciphertext:&[u8])->Result<Option<u32>,CryptoError>
+fn session::linking::initiator::PendingProvisioning<'_>::seal(self,plaintext:ProvisioningPlaintext)->Result<Vec<u8>,ProvisioningError>
+fn session::linking::initiator::ProvisioningSession::bind(&mut self,device_key:&DeviceAuthKey,own_devices:&VerifiedDeviceList)->Result<PendingProvisioning<'_>,ProvisioningError>
+fn session::linking::initiator::ProvisioningSession::open_reply(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,ProvisioningError>
+fn session::linking::initiator::ProvisioningSession::start(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,target:&VerifiedLinkingTarget,clock:Arc<dyn Clock>)->Result<Self,ProvisioningError>
+fn session::linking::plaintext::ProvisioningPlaintext::append_grant(&mut self,grant:&WriteGrant)->Result<(),ProvisioningError>
+fn session::linking::plaintext::ProvisioningPlaintext::extend_from_slice(&mut self,bytes:&[u8])->Result<(),ProvisioningError>
+fn session::linking::plaintext::ProvisioningPlaintext::new(frame_length:usize)->Result<Self,ProvisioningError>
+fn session::linking::plaintext::ProvisioningPlaintext::remaining_frame_bytes(&self)->usize
+fn session::linking::responder::BoundProvisioning::frame(&self)->&[u8]
+fn session::linking::responder::BoundProvisioning::seal_reply(&mut self,initiator_devices:&VerifiedDeviceList,reply:&SecretPayload)->Result<Vec<u8>,ProvisioningError>
+fn session::linking::responder::UnboundProvisioning<'a>::bind(self,initiator:&RemoteDevice,binding:&SessionBinding)->Result<BoundProvisioning,ProvisioningError> in impl<'a>
+fn session::linking::responder::UnboundProvisioning<'a>::open(identity:&'a TemporaryIdentity,sender_account_id:&AccountId,sender_device_id:DeviceId,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,ProvisioningError> in impl<'a>
+fn session::linking::responder::UnboundProvisioning<'a>::untrusted_frame(&self)->&[u8] in impl<'a>
 fn session::starts_session(ciphertext:&[u8])->Result<bool,CryptoError>
 fn work_count::reset()
 fn work_count::take()->WorkCounts
@@ -727,6 +754,7 @@ impl ZeroizeOnDrop for mailbox_write_key::MailboxWriteKey
 impl ZeroizeOnDrop for password::Password
 impl ZeroizeOnDrop for secret_payload::SecretPayload
 impl ZeroizeOnDrop for seed::Seed
+impl ZeroizeOnDrop for session::linking::plaintext::ProvisioningPlaintext
 impl ZeroizeOnDrop for write_grant::WriteGrant
 impl fmt::Debug for dual_signature::DualSignature
 impl fmt::Debug for identity_pq::IdentityPqPublicKey
@@ -791,6 +819,11 @@ mod seed
 mod session
 mod session::binding
 mod session::first_message
+mod session::linking
+mod session::linking::error
+mod session::linking::initiator
+mod session::linking::plaintext
+mod session::linking::responder
 mod work_count
 mod write_grant
 struct account::AccountId
@@ -864,6 +897,11 @@ struct session::first_message::BoundFirstMessage
 struct session::first_message::ProvisionalSender
 struct session::first_message::ReceiverDevice
 struct session::first_message::UnboundFirstMessage
+struct session::linking::initiator::PendingProvisioning
+struct session::linking::initiator::ProvisioningSession
+struct session::linking::plaintext::ProvisioningPlaintext
+struct session::linking::responder::BoundProvisioning
+struct session::linking::responder::UnboundProvisioning
 struct work_count::WorkCounts
 struct write_grant::WriteGrant
 trait local_protection::MonotonicClock
@@ -1009,6 +1047,19 @@ variant session::binding::BindingError::Invalid
 variant session::binding::BindingError::NotSessionStarting
 variant session::binding::BindingError::OwnDeviceNotActive
 variant session::binding::BindingError::StaleStart
+variant session::linking::error::ProvisioningError::AlreadyAnswered
+variant session::linking::error::ProvisioningError::AlreadySealed
+variant session::linking::error::ProvisioningError::Binding(BindingError)
+variant session::linking::error::ProvisioningError::Crypto(CryptoError)
+variant session::linking::error::ProvisioningError::FrameLengthMismatch
+variant session::linking::error::ProvisioningError::FrameTooLarge
+variant session::linking::error::ProvisioningError::InitiatorNotActive
+variant session::linking::error::ProvisioningError::NonZeroPadding
+variant session::linking::error::ProvisioningError::NotSealed
+variant session::linking::error::ProvisioningError::PaddingLengthOutOfRange
+variant session::linking::error::ProvisioningError::Payload(SecretPayloadError)
+variant session::linking::error::ProvisioningError::UnknownPaddingVersion
+variant session::linking::error::ProvisioningError::WrongPlaintextSize
 variant write_grant::WriteGrantError::EmptyNetworkId
 variant write_grant::WriteGrantError::Internal
 variant write_grant::WriteGrantError::TrailingBytes

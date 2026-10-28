@@ -63,15 +63,22 @@ const KINDS: [&str; 14] = [
 /// proofs signed inside `TemporaryIdentity`, the nonce borrow, and the derives
 /// and impls `Clone`, `Debug` and `ZeroizeOnDrop`. None hands out a key.
 ///
+/// PS-680 removed `VerifiedLinkingTarget::public_bundle` from the public
+/// surface (crate-private: a public bundle let a caller start an unbound
+/// account-only session to the temporary identity) and added the two
+/// provisioning entries: `ProvisioningSession::start` takes the target and
+/// `UnboundProvisioning::open` borrows the temporary identity as the receiver.
+/// Neither hands out a key: the session seals one message and opens one reply,
+/// and the open lends the frame only.
+///
 /// `generate_with_registration_id` (PS-611) is the `test-support` twin of
 /// `generate`: same body, the chosen id instead of a drawn one. It exists only
 /// when the `test-support` feature is on, a product edge that enables that
 /// feature fails `tools/guards` (`crypto-test-support`), and it hands out no key.
-const REVIEWED_LINES: [&str; 46] = [
+const REVIEWED_LINES: [&str; 47] = [
     "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::account_id(&self)->&AccountId",
     "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_id(&self)->DeviceId",
     "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_key(&self)->&DeviceAuthPublicKey",
-    "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::public_bundle(&self)->&PublicBundle",
     "const fn identity_records::linking_bundle::temporary::TemporaryIdentity::device_auth_public_key(&self)->&DeviceAuthPublicKey",
     "const fn identity_records::linking_bundle::temporary::TemporaryIdentity::identity_public_key(&self)->&IdentityPublicKey",
     "const fn identity_records::linking_bundle::temporary::TemporaryIdentity::registration_id(&self)->RegistrationId",
@@ -114,6 +121,8 @@ const REVIEWED_LINES: [&str; 46] = [
     "struct identity_records::linking_bundle::temporary::TemporaryIdentity",
     "struct identity_records::linking_bundle::verified::CanonicalLinkingBundle",
     "struct identity_records::linking_bundle::verified::VerifiedLinkingBundle",
+    "fn session::linking::initiator::ProvisioningSession::start(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,target:&VerifiedLinkingTarget,clock:Arc<dyn Clock>)->Result<Self,ProvisioningError>",
+    "fn session::linking::responder::UnboundProvisioning<'a>::open(identity:&'a TemporaryIdentity,sender_account_id:&AccountId,sender_device_id:DeviceId,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,ProvisioningError> in impl<'a>",
 ];
 
 /// Every violation of the rule in `list`.

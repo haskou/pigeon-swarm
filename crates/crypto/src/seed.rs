@@ -10,6 +10,8 @@ use crate::history::keys::HistoryKey;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_pq::IdentityPqKey;
 use crate::secret::Secret;
+use crate::session::linking::error::ProvisioningError;
+use crate::session::linking::plaintext::ProvisioningPlaintext;
 use rand09::CryptoRng;
 use zeroize::ZeroizeOnDrop;
 
@@ -24,7 +26,8 @@ pub(crate) const SEED_LEN: usize = 64;
 ///
 /// Implemented so far: strict reading ([`Seed::from_provisioning`]), the
 /// typed-input normalizer ([`Seed::parse_typed`]) and the identity derivation
-/// ([`Seed::identity`]). A new seed comes only from the creation flow
+/// ([`Seed::identity`]); its one exit is the provisioning
+/// ([`Seed::provision_into`]). A new seed comes only from the creation flow
 /// ([`crate::creation::begin`]); the history key belongs to a later card
 /// (ADR 0001 section 2.5).
 pub struct Seed(Secret<[u8; SEED_LEN]>);
@@ -158,6 +161,24 @@ impl Seed {
             &[],
             root_key,
         );
+    }
+
+    /// The provisioning exit of the seed (ADR 0001 section 2.5 \[A1\]; ADR
+    /// 0025 §2.8.1 "Secret exit" and §2.8.2): writes the 64 canonical bytes
+    /// into `plaintext`, at the payload's `seed` field, which the caller has
+    /// reached by writing the frame before it. The bytes go straight from the
+    /// seed's block into the provisioning `SecretPayload`, whose only exit is
+    /// the sealed provisioning; no copy is made on the way.
+    ///
+    /// # Errors
+    ///
+    /// [`ProvisioningError::FrameLengthMismatch`] when the 64 bytes would pass
+    /// the declared frame length; nothing is written then.
+    pub fn provision_into(
+        &self,
+        plaintext: &mut ProvisioningPlaintext,
+    ) -> Result<(), ProvisioningError> {
+        plaintext.append_secret(self.0.expose())
     }
 }
 

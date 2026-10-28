@@ -2,7 +2,8 @@
 //! The account identity key pair (spec §3.1, ADR 0001 sections 2.3 and 2.9).
 //!
 //! [`IdentityPrivateKey`] is the secret half, derived on demand from the
-//! [`crate::seed::Seed`]. [`IdentityPublicKey`] is the only way a public
+//! [`crate::seed::Seed`] (or, for the temporary identity of a linking
+//! invitation only, drawn once from the OS generator, ADR 0025 §2.1). [`IdentityPublicKey`] is the only way a public
 //! identity key enters or leaves the crate, and it exists only in canonical
 //! form (ADR 0001 section 2.9).
 
@@ -12,6 +13,8 @@ use zeroize::ZeroizeOnDrop;
 use crate::curve_key::{self, PUBLIC_KEY_LEN, PublicKeyBytes};
 use crate::derive::{self, DERIVED_KEY_LEN};
 use crate::error::{CryptoError, IdentityKeyError};
+use crate::identity_records::linking_bundle::temporary::LinkingIdentityDraw;
+use crate::random;
 use crate::secret::Secret;
 use crate::seed::SEED_LEN;
 
@@ -36,6 +39,18 @@ impl IdentityPrivateKey {
         let mut key = Self(Secret::zeroed());
         derive::expand_label(seed, derive::IDENTITY_LABEL, key.0.fill_in_place())?;
         Ok(key)
+    }
+
+    /// A fresh scalar from the OS generator through the aborting draw path, for
+    /// the temporary identity of one linking invitation only (ADR 0025 §2.1,
+    /// ADR 0013 row 14): never an account key and never derived from a seed.
+    /// It takes a [`LinkingIdentityDraw`], which only the `temporary` module of
+    /// the linking bundle can make, so the compiler keeps every other module of
+    /// the crate from drawing an identity key.
+    pub(crate) fn draw_for_linking(_permission: LinkingIdentityDraw) -> Self {
+        let mut key = Self(Secret::zeroed());
+        random::fill(key.0.fill_in_place());
+        key
     }
 
     /// The public half, validated like any key from outside (ADR 0001 section 2.9

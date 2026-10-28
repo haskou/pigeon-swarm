@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `BoundProvisioning: Clone` is not satisfied
+ --> tests/ui/fail/bound_provisioning_clone.rs:8:20
+  |
+8 |     assert_clone::<BoundProvisioning>();
+  |                    ^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `BoundProvisioning`
+  |
+note: required by a bound in `assert_clone`
+ --> tests/ui/fail/bound_provisioning_clone.rs:4:20
+  |
+4 | fn assert_clone<T: Clone>() {}
+  |                    ^^^^^ required by this bound in `assert_clone`
+
+error[E0599]: no method named `clone` found for struct `BoundProvisioning` in the current scope
+  --> tests/ui/fail/bound_provisioning_clone.rs:12:24
+   |
+12 |         let _ = secret.clone();
+   |                        ^^^^^ method not found in `BoundProvisioning`

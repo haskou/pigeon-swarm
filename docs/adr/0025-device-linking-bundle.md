@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0025 — The temporary bundle of device linking: layout, signature, invitation code, wire and provisioning
 
-- Status: **Proposed** (2026-10-25, card PS-592; reworked the same day after the security-lead review SL-R3, round 1:
+- Status: **Accepted** (2026-10-28, card PS-680): the security-lead review SL-R3 of card PS-592 approved it in round 2
+  on 2026-10-25, and the user decided LV1, LV2, LV8, LV10 and LV11 on 2026-10-25 (section 7). History: Proposed
+  (2026-10-25, card PS-592; reworked the same day after the security-lead review SL-R3, round 1:
   1 HIGH, 3 MEDIUM, 4 LOW). Custom construction: **yes** (a new signed object of a temporary identity key, a new hash
   over it, a new node-side gate that opens a temporary intro queue, a new close proof, the layout of the provisioning
   payload, and the step-3 reply that carries the key the existing device lists). It needs the independent
@@ -404,7 +406,9 @@ There is no stand-in-key verification for an unknown account: whoever knows a te
 whether it is live with a fetch, so equal work would hide nothing. A close is never needed for safety (expiry deletes
 everything); it frees the prefix's slot and the reserve early and makes "withdrawn together with the QR" true at the
 node. The new device closes after it accepted a provisioning (2.8.3 step N7) and when the user cancels; it does not
-close when the QR display ends at 120 s, because a provisioning may still be in flight during the grace.
+close when the QR display ends at 120 s, because a provisioning may still be in flight during the grace. At the end of
+the read grace (180 s, the 120 s invitation plus the LV1 grace) the new device sends one best-effort `CloseLinking`:
+the node has deleted by then, so `DENIED` counts as done and any other failure is ignored (PS-681 review).
 
 #### 2.6.6 Limits
 
@@ -1077,3 +1081,4 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-10-25 | PS-603 | 2.13 and 2.14: F-R2a points to ADR 0026 (Proposed; client-endpoint hints in the provisioning, option H chosen by the user on 2026-10-25). The amendments of 2.7, 2.8.2, 2.8.3 and 2.8.4 that ADR 0026 proposes are given as text in its section 9, for a docs card |
 | 2026-10-25 | PS-592 (rework after security-lead review SL-R3, round 1) | F1: the provisioning goes to a verified linking target and ADR 0011 §2.6 is amended (2.8.1, section 8); LV8 named as an exception to Q2. F2: the step-3 reply designed in full (2.8.4, T19, LV10). F3: what the node learns corrected (2.11, R7, T8, T17) with a spec §4.8 row. F4: network and address choice with options, user decides (2.14, LV11). F5: the reserve-earmark residual (2.10, R8). F6: zeroize test bound to field types and the libsignal residual (2.1, R9). F7: amendments applied or given as text (section 8), "single use" (2.9), the witness field list (2.6.2). F8: N6 over every blob read and the grant accept checks (2.8.3). Info: unpad floor, publish before showing, restart, Kyber posture |
 | 2026-10-27 | PS-616 (user decision 2026-10-26, ND1; producer rulings 2026-10-26, ND4 and ND5) | 2.14 "Refusals under (a)": a private network gate does not stop a client-endpoint linking request before the handler (the client endpoint admits any `PeerId`, ADR 0026 §1.2, ADR 0018 O8); the private-mode handler answers `DENIED` with no state, no nonce and no token. 2.6.1 steps 6, 10 and 11 and 2.6.6 are implemented as written (publish rate settings `--linking-publish-per-hour` 1 to 60 and `--linking-publish-burst` 1 to 20, at most the hourly rate; stored-`IdentityDoc` refusal; global cap `floor(linking_reserve_bytes / 262 144)`). ND4: step 10 is a publish-time check only: an `IdentityDoc` stored while a bundle is live does not drop the binding, which keeps answering for the temporary queue key until its expiry (at most 180 s); the custodian wins only for accounts stored at publish time (A26). ND5: the tracked publish buckets are bounded by the total of the request limiter (`--max-incoming-connections`, no new knob); at the bound the oldest bucket is dropped, so a source that rotates through that many prefixes gets a fresh burst per prefix (residual of PS-128) |
+| 2026-10-28 | PS-680 | Status set to Accepted, citing the security-lead SL-R3 round-2 approval of PS-592 (2026-10-25) and the user decisions of 2026-10-25 (section 7). 2.6.5: one sentence records the best-effort `CloseLinking` of the new device at the end of the read grace (180 s; `DENIED` counts as done, a failure is ignored; still no close at the 120 s mark), from the PS-681 review. No other decision changed. The provisioning of 2.8.1 is implemented in `crates/crypto/src/session/linking` |

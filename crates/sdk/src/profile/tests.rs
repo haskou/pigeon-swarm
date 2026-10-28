@@ -12,14 +12,19 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
-use pigeon_crypto::{error::LocalProtectionError, prekeys::MAX_PREKEY_ID};
+use pigeon_crypto::{
+    error::LocalProtectionError, local_protection::MonotonicClock, prekeys::MAX_PREKEY_ID,
+};
 use pigeon_platform::{
     key_files::{ReadError, permission_bits, widen_permission_bits},
-    memory::MemInfo,
+    memory::{MemInfo, MemoryProbe},
 };
 use tracing::{Event, Level, Metadata, field::Field, field::Visit, span};
+
+mod device_id;
 
 use super::test_environment::UnknownMemory;
 use super::*;

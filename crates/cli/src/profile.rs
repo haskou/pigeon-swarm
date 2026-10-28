@@ -8,13 +8,13 @@
 //! It goes to the `sdk` as bytes in a buffer that is wiped when dropped, and is
 //! never logged.
 
-use std::{fs::File, io::Write, path::Path, sync::Arc};
+use std::{fs::File, io::Write, path::Path};
 
 use pigeon_platform::{
     key_files::file_is_owner_only,
     terminal::{Echo, SecretLines},
 };
-use pigeon_sdk::{DeviceState, Profile, SharedVault};
+use pigeon_sdk::{Account, Profile, SharedVault};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -52,16 +52,20 @@ pub fn open_profile(args: &ProfileArgs, input: &mut Input) -> Result<OpenedProfi
     input.wipe_password();
     let profile = opened?;
     tracing::info!("profile opened");
+    // The device id comes from the profile, so a device that is not the first
+    // of its account sends and receives as the device it is.
+    let account = profile.account(input.seed())?;
     Ok(OpenedProfile {
-        device: Arc::clone(profile.device()),
+        account,
         vault: SharedVault::new(profile),
     })
 }
 
 /// What a command takes from the profile it opened.
 pub struct OpenedProfile {
-    /// The registration id and the authentication key of this device.
-    pub device: Arc<DeviceState>,
+    /// The account of the seed as this device: the device id and the registration
+    /// id of the profile (spec §3.2, ADR 0025 A9).
+    pub account: Account,
     /// The sealed mailbox keys of this device.
     pub vault: SharedVault,
 }
@@ -194,18 +198,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            typed.device.registration_id(),
-            from_file.device.registration_id()
+            typed.account.registration_id(),
+            from_file.account.registration_id()
         );
-        assert_eq!(
-            typed.device.auth_key().public_key().unwrap().serialize(),
-            from_file
-                .device
-                .auth_key()
-                .public_key()
-                .unwrap()
-                .serialize()
-        );
+        assert_eq!(typed.account.device_id(), from_file.account.device_id());
     }
 
     #[test]

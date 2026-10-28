@@ -22,8 +22,7 @@ use std::{
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
-    ContactCard, MailboxVault, Messenger, NodeRoles, SharedVault,
-    device::device_account,
+    Account, ContactCard, MailboxVault, Messenger, NodeRoles, SharedVault,
     error::{SdkError, TransportError},
 };
 use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
@@ -81,7 +80,7 @@ impl Device {
         let vault = SharedVault::new(test_vault);
         let messenger = Messenger::new(
             fake.clone(),
-            device_account(seed, &device).unwrap(),
+            Account::from_seed_bytes(seed, device.registration_id()).unwrap(),
             vault.clone(),
             Arc::new(TestClock),
         );
@@ -776,23 +775,4 @@ async fn a_restarted_device_publishes_the_registration_id_it_had_before() {
         .unwrap();
 
     assert_eq!(registration_id_of(&card), before.get());
-}
-
-#[test]
-fn the_account_of_a_device_carries_the_registration_id_of_its_state() {
-    let device = TestProfile::new().device_state();
-
-    let account = device_account(ALICE_SEED, &device).unwrap();
-
-    assert_eq!(account.registration_id(), device.registration_id());
-}
-
-#[test]
-fn a_seed_that_is_not_canonical_is_refused_without_echoing_it() {
-    let device = TestProfile::new().device_state();
-
-    let error = device_account(b"SECRETSEED", &device).err().unwrap();
-
-    assert!(matches!(error, SdkError::Core(_)));
-    assert!(!error.to_string().contains("SECRETSEED"));
 }

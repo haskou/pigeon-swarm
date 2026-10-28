@@ -35,27 +35,22 @@
 //! `Password` type; this module never copies, logs or stores it. A wrong
 //! password and an edited key file are one error on purpose (ADR 0002).
 
-use std::{
-    path::Path,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{path::Path, sync::Arc};
 
 use pigeon_core::error::CoreError;
 use pigeon_crypto::{
     account::AccountId,
+    device::DeviceId,
     error::{CryptoError, LocalProtectionError, PasswordError, SeedError},
-    kdf::{RamPolicy, UnlockBudget},
+    kdf::RamPolicy,
     local_protection::{
-        MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate,
-        create_password_only_with_seed,
+        RootKey, create_password_only_with_seed,
         database_key::{DatabaseKey, create_database_key, open_database_key},
         unlock_password_only,
     },
     password::Password,
     seed::Seed,
 };
-use pigeon_platform::memory::MemoryProbe;
 use pigeon_store::{
     account_binding,
     database::Database,
@@ -66,7 +61,7 @@ use pigeon_store::{
 };
 
 pub use self::first_message::{ProfileInbox, ReceiveError};
-use self::{claims::PrekeyIdClaims, held_prekeys::mark_held_ids_used};
+use self::{claims::PrekeyIdClaims, environment::Environment, held_prekeys::mark_held_ids_used};
 
 /// Why a profile could not be opened or created. No variant carries the
 /// password, the seed or a key.
@@ -89,6 +84,14 @@ pub enum ProfileError {
     /// Neither the seed nor either account id is in the error.
     #[error("the profile belongs to another account than this seed")]
     AccountMismatch,
+    /// The profile holds another device id than the one asked for (ADR 0025
+    /// A9): a device keeps the id it was created with.
+    #[error("the profile holds another device id")]
+    DeviceIdMismatch,
+    /// The stored device id is not one id of `1..=127`; nothing is rewritten
+    /// over it.
+    #[error("the stored device id is malformed")]
+    DeviceIdMalformed,
     /// A profile already exists at this path: a new one is not made over it.
     #[error("a profile already exists at this path")]
     AlreadyExists,
@@ -109,6 +112,8 @@ pub enum ProfileError {
 /// `Clone` or `Serialize`.
 pub struct Profile {
     device: Arc<DeviceState>,
+    /// The id of this device in its account, fixed when the profile was made.
+    device_id: DeviceId,
     database: Database,
     /// Seals the private prekeys the profile keeps (PS-421). Zeroizes on drop.
     root_key: RootKey,
@@ -170,24 +175,48 @@ impl Profile {
         file_system: &dyn FileSystem,
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
+        Self::open_in_as(
+            database_path,
+            password,
+            seed,
+            None,
+            file_system,
+            environment,
+        )
+    }
+
+    /// As [`Profile::open_in`], asking for the device id `requested` (`None`
+    /// keeps the id an existing profile has and gives a new one the first id).
+    pub(crate) fn open_in_as(
+        database_path: &Path,
+        password: &[u8],
+        seed: &Seed,
+        requested: Option<DeviceId>,
+        file_system: &dyn FileSystem,
+        environment: &Environment,
+    ) -> Result<Self, ProfileError> {
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
         let files = KeyFiles::new(database_path, file_system)?;
         let (root_key, database) = match files.read_for_unlock() {
             Ok((key_file, _locator)) => {
                 unlock(&files, &key_file, typed, database_path, environment)?
             }
-            Err(StoreError::NoProfile) => create(&files, typed, seed, database_path, environment)?,
+            Err(StoreError::NoProfile) => {
+                create(&files, typed, seed, requested, database_path, environment)?
+            }
             Err(error) => return Err(error.into()),
         };
         // Bound before the device state is drawn, so a seed of another account
         // is refused with nothing written for it (PS-417).
         bind_account(&database, seed)?;
+        let device_id = device_id::bind_or_check(&database, requested)?;
         let device = DeviceState::load_or_create(&database, &root_key)?;
         // After the device state: it proves the root key, so a held set that
         // does not open is a mismatch of ids, not a wrong password (PS-421).
-        mark_held_ids_used(&database, &root_key, device.registration_id())?;
+        mark_held_ids_used(&database, &root_key, device.registration_id(), device_id)?;
         Ok(Self {
             device: Arc::new(device),
+            device_id,
             database,
             root_key,
         })
@@ -315,11 +344,13 @@ fn report_widened_modes(files: &KeyFiles<'_>, kind: u8) {
     }
 }
 
-/// Creates a new profile: key file first, then the database it opens.
+/// Creates a new profile: key file first, then the database it opens, which
+/// holds the device id from its first moment (`device_id::create_database`).
 fn create(
     files: &KeyFiles<'_>,
     typed: &str,
     seed: &Seed,
+    requested: Option<DeviceId>,
     database_path: &Path,
     environment: &Environment,
 ) -> Result<(RootKey, Database), ProfileError> {
@@ -338,85 +369,13 @@ fn create(
         database_key: wrapped_database_key,
     };
     files.create(&key_file, None)?;
-    let database = Database::create(database_path, &database_key)?;
+    let database = device_id::create_database(database_path, &database_key, requested)?;
     Ok((root_key, database))
 }
 
-/// The platform side of the unlock chain: memory reading, a monotonic clock
-/// and the one raise attempt of this process (ADR 0002 section 2.5).
-///
-/// The password rule is [`PasswordRule::Mandatory`]: this client only writes
-/// password-only profiles, so a wrap of another mode is refused (ADR 0008
-/// section 2.9 rule 1) instead of being read.
-pub(crate) struct Environment {
-    memory: Box<dyn MemoryProbe>,
-    clock: Box<dyn MonotonicClock>,
-    gate: UpgradeGate,
-}
-
-impl Environment {
-    /// The real memory reading and clock of this process. Unit tests of this
-    /// crate use [`Environment::for_open`] instead.
-    #[cfg(not(test))]
-    pub(crate) fn system() -> Self {
-        Self::with_ports(
-            Box::new(pigeon_platform::memory::SystemMemoryProbe),
-            Box::new(ProcessClock(Instant::now())),
-        )
-    }
-
-    /// The environment of [`Profile::open_or_create`] in a product build: the
-    /// real memory reading and clock.
-    #[cfg(not(test))]
-    fn for_open() -> Self {
-        Self::system()
-    }
-
-    /// The environment of [`Profile::open_or_create`] in the unit tests of
-    /// this crate: the memory reading is unknown, so the raise of ADR 0002
-    /// section 2.5 is never tried. On a development machine the raise made
-    /// every second open of a test derive a key at 576 MiB or more after the
-    /// one at 256 MiB, and stored the raised wrap (PS-650). The Argon2id is
-    /// still the real one at the production cost; the raise has its own tests,
-    /// which pass a raising environment to `open_in`.
-    #[cfg(test)]
-    fn for_open() -> Self {
-        Self::with_ports(
-            Box::new(test_environment::UnknownMemory),
-            Box::new(ProcessClock(Instant::now())),
-        )
-    }
-
-    /// An environment over the given ports, with a raise attempt not yet taken.
-    pub(crate) fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
-        Self {
-            memory,
-            clock,
-            gate: UpgradeGate::new(),
-        }
-    }
-
-    fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
-        operation(&UnlockEnvironment {
-            password_rule: PasswordRule::Mandatory,
-            memory: self.memory.as_ref(),
-            clock: self.clock.as_ref(),
-            budget: UnlockBudget::DEFAULT,
-            upgrade_gate: &self.gate,
-        })
-    }
-}
-
-/// Monotonic time since the process built it, for the raise policy.
-struct ProcessClock(Instant);
-
-impl MonotonicClock for ProcessClock {
-    fn now(&self) -> Duration {
-        self.0.elapsed()
-    }
-}
-
 mod claims;
+mod device_id;
+mod environment;
 mod first_message;
 mod held_prekeys;
 pub mod own_records;

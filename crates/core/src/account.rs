@@ -20,7 +20,9 @@ use pigeon_crypto::{
 
 use crate::error::CoreError;
 
-/// The device id of the first (and, in the skeleton, only) device of an account.
+/// The device id of the first device of an account. Every later device takes
+/// the lowest free id of the account's `DeviceList` instead
+/// ([`crate::device_id::lowest_free_device_id`], ADR 0025 A9).
 pub const FIRST_DEVICE_ID: u8 = 1;
 
 /// A device's identity: seed, device id and registration id. No `Debug`,
@@ -57,11 +59,25 @@ impl Account {
         registration_id: RegistrationId,
     ) -> Result<Self, CoreError> {
         let device_id = DeviceId::new(FIRST_DEVICE_ID)?;
-        Ok(Self {
+        Ok(Self::for_device(seed, device_id, registration_id))
+    }
+
+    /// Opens the account of `seed` as the device `device_id`, which is not
+    /// necessarily the first: a device that recovers the account from the seed
+    /// or is linked to it takes the lowest free id of the verified
+    /// `DeviceList` ([`crate::device_id::lowest_free_device_id`]). The seed
+    /// moves in; it is not copied.
+    #[must_use]
+    pub const fn for_device(
+        seed: Seed,
+        device_id: DeviceId,
+        registration_id: RegistrationId,
+    ) -> Self {
+        Self {
             seed,
             device_id,
             registration_id,
-        })
+        }
     }
 
     /// This device's id.
@@ -119,6 +135,16 @@ mod tests {
         let second = Account::from_seed_bytes(SEED, registration_id()).unwrap();
         assert_eq!(first.account_id().unwrap(), second.account_id().unwrap());
         assert_eq!(first.device_id().get(), FIRST_DEVICE_ID);
+    }
+
+    #[test]
+    fn a_device_other_than_the_first_carries_its_own_id() {
+        let seed = Seed::from_provisioning(SEED).unwrap();
+        let second = DeviceId::new(2).unwrap();
+        let account = Account::for_device(seed, second, registration_id());
+        assert_eq!(account.device_id(), second);
+        let first = Account::from_seed_bytes(SEED, registration_id()).unwrap();
+        assert_eq!(account.account_id().unwrap(), first.account_id().unwrap());
     }
 
     #[test]

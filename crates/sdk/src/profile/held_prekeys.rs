@@ -4,7 +4,6 @@
 //! check that a publication still fits under the cap, and the step that makes
 //! every held id a used id.
 
-use pigeon_core::account::FIRST_DEVICE_ID;
 use pigeon_crypto::{
     device::DeviceId, local_protection::RootKey, prekeys::PrivatePrekeys,
     registration_id::RegistrationId,
@@ -14,12 +13,6 @@ use pigeon_store::{
 };
 
 use super::Profile;
-
-/// The id of this device. A profile holds the first device of an account; the
-/// other devices come with linking (spec section 3.2).
-pub(super) fn device_id() -> Result<DeviceId, StoreError> {
-    Ok(DeviceId::new(FIRST_DEVICE_ID)?)
-}
 
 impl Profile {
     /// Checks, before any id is drawn, that this device can publish
@@ -38,7 +31,7 @@ impl Profile {
             &self.database,
             &self.root_key,
             self.device.registration_id(),
-            device_id()?,
+            self.device_id,
         )?;
         match held {
             None => Ok(()),
@@ -70,7 +63,7 @@ impl Profile {
             &self.database,
             &self.root_key,
             self.device.registration_id(),
-            device_id()?,
+            self.device_id,
         )?
         .map(|held| held.one_time_prekey_ids())
         .unwrap_or_default())
@@ -89,9 +82,9 @@ pub(super) fn mark_held_ids_used(
     database: &Database,
     root_key: &RootKey,
     registration_id: RegistrationId,
+    device_id: DeviceId,
 ) -> Result<(), StoreError> {
-    let Some(held) = private_prekeys::load(database, root_key, registration_id, device_id()?)?
-    else {
+    let Some(held) = private_prekeys::load(database, root_key, registration_id, device_id)? else {
         return Ok(());
     };
     // Ids already recorded are left as they are.

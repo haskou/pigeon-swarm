@@ -7,6 +7,7 @@
 //! values):
 //!
 //! - [`account`]: the identity of a device, derived from the recovery seed;
+//! - [`device_id`]: the id a new device of an account takes;
 //! - [`contact`]: the public card a device hands out so others can write to it;
 //! - [`envelope`]: what travels inside a mailbox blob next to the ciphertext;
 //! - [`frame`]: what a session-starting message carries inside its padded
@@ -22,6 +23,7 @@
 
 pub mod account;
 pub mod contact;
+pub mod device_id;
 pub mod envelope;
 pub mod error;
 pub mod frame;

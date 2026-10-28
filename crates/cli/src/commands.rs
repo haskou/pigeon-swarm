@@ -6,7 +6,7 @@ use std::{fs, io::Write as _, path::Path, sync::Arc, time::Duration};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     ContactCard, DeviceIdentity, Libp2pConnector, Messenger, NetworkId, NodeRoles, ProfileError,
-    PublishRequest, device::device_account, error::SdkError,
+    PublishRequest, error::SdkError,
 };
 
 use crate::{
@@ -90,17 +90,13 @@ pub enum CommandError {
 /// `DeviceState` (spec §3.2); the mailbox key and write key of every mailbox
 /// come from the profile's sealed store, one pair per network (ADR 0021 section
 /// 2.1). The same device on the next run uses the same ones.
-fn messenger(
-    input: &Input,
-    profile: OpenedProfile,
-) -> Result<Messenger<Libp2pConnector>, CommandError> {
-    let account = device_account(input.seed(), &profile.device)?;
-    Ok(Messenger::new(
+fn messenger(profile: OpenedProfile) -> Messenger<Libp2pConnector> {
+    Messenger::new(
         Libp2pConnector,
-        account,
+        profile.account,
         profile.vault,
         Arc::new(SystemClock),
-    ))
+    )
 }
 
 /// The network of `bytes`.
@@ -136,12 +132,8 @@ fn read_card(path: &Path) -> Result<ContactCard, CommandError> {
 /// # Errors
 /// [`CommandError`] for a bad seed or card, a node that cannot be used, or a
 /// contact whose write key this device does not hold.
-pub async fn send(
-    args: &SendArgs,
-    input: &Input,
-    profile: OpenedProfile,
-) -> Result<(), CommandError> {
-    let messenger = messenger(input, profile)?;
+pub async fn send(args: &SendArgs, profile: OpenedProfile) -> Result<(), CommandError> {
+    let messenger = messenger(profile);
     let _card = read_card(&args.to)?;
     let roles = NodeRoles::choose(&args.node)?;
     let (_receiver, own_card) = messenger
@@ -164,7 +156,7 @@ pub async fn receive(
     input: &Input,
     profile: OpenedProfile,
 ) -> Result<(), CommandError> {
-    let messenger = messenger(input, profile)?;
+    let messenger = messenger(profile);
     let roles = NodeRoles::choose(&args.node)?;
     let (mut receiver, card) = messenger
         .publish_inbox(&network(&args.network.0)?, &roles)

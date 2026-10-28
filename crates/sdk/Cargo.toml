@@ -36,8 +36,6 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 zeroize = { workspace = true }
 
-# The `device_account` tests build a real profile (`SQLCipher` database and root
-# key) in a temporary directory, the way `pigeon-store`'s own tests do.
 # The fake nodes of the tests draw challenge nonces from `rand` (test code only).
 [dev-dependencies]
 # The key-file mode helpers of `pigeon-platform` (`permission_bits`,

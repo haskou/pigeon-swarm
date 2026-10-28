@@ -44,9 +44,8 @@ pub struct Messenger<C: NodeConnector> {
 impl<C: NodeConnector> Messenger<C> {
     /// Builds a messenger for `account` whose mailbox keys are in `vault`.
     ///
-    /// `account` should come from [`crate::device::device_account`] with the
-    /// device state of the same profile, so that the bundles carry its
-    /// registration id. There is no way to pass a key: every mailbox key comes
+    /// `account` should come from [`crate::Profile::account`] of the same
+    /// profile, so that the bundles carry its device id and registration id. There is no way to pass a key: every mailbox key comes
     /// from `vault`, made fresh for its mailbox and never the device key
     /// (ADR 0021 section 2.12).
     pub fn new(connector: C, account: Account, vault: SharedVault, clock: Arc<dyn Clock>) -> Self {

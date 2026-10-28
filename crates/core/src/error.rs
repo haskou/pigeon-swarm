@@ -54,4 +54,8 @@ pub enum CoreError {
     /// account-only one, which has no device key to bind with.
     #[error("the conversation is not bound to a device")]
     NotDeviceBound,
+    /// The account already has an active device under every id from 1 to
+    /// 127, so a new device cannot take one (ADR 0011 section 2.6).
+    #[error("the account has no free device id")]
+    NoFreeDeviceId,
 }

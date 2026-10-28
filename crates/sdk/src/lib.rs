@@ -8,8 +8,6 @@
 //!
 //! - [`contacts`]: a contact with the signed records the profile last accepted,
 //!   verified again on load and handed to [`peer`] as its pins (PS-446);
-//! - [`device`]: the account of a device, opened with the `registration_id` that
-//!   its `DeviceState` keeps (spec §3.2);
 //! - [`mailbox_vault`]: where the mailbox keys of the device live, sealed in the
 //!   store, one mailbox key and write key per network (ADR 0021 section 2.1); the
 //!   device authentication key is no mailbox key any more, so a messenger can
@@ -58,7 +56,6 @@
 #![deny(missing_docs)]
 
 pub mod contacts;
-pub mod device;
 pub mod directory;
 pub mod directory_node;
 pub mod error;
@@ -93,7 +90,7 @@ pub use node_roles::NodeRoles;
 pub use peer::{HeldDeviceList, HeldIdentityDoc, PeerPins, ResolvedPeer, resolve_peer};
 pub use pigeon_core::{account::Account, contact::ContactCard};
 pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
-pub use pigeon_crypto::registration_id::RegistrationId;
+pub use pigeon_crypto::{device::DeviceId, registration_id::RegistrationId};
 pub use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 pub use pigeon_proto::identity_records::NetworkId;
 pub use pigeon_store::device_state::DeviceState;

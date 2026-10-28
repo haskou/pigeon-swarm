@@ -69,7 +69,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Send(args) => {
             let mut input = read_input(&args.profile)?;
             let profile = profile::open_profile(&args.profile, &mut input)?;
-            runtime()?.block_on(commands::send(args, &input, profile))?;
+            runtime()?.block_on(commands::send(args, profile))?;
             Ok(())
         }
         Command::Receive(args) => {

@@ -58,7 +58,7 @@ use pigeon_crypto::{account::AccountId, clock::Clock};
 use pigeon_store::{error::StoreError, private_prekeys};
 use zeroize::Zeroizing;
 
-use super::{Profile, held_prekeys::device_id, stored_contacts::ReadContact};
+use super::{Profile, stored_contacts::ReadContact};
 use crate::{
     contacts::{Source, StoredContact, accept_from},
     error::SdkError,
@@ -331,7 +331,7 @@ impl ProfileInbox<'_> {
     ) -> Result<(), ReceiveError> {
         let profile = self.profile;
         let registration_id = profile.device.registration_id();
-        let device_id = device_id()?;
+        let device_id = profile.device_id;
         let mut held = private_prekeys::load_with_seal(
             &profile.database,
             &profile.root_key,
@@ -364,7 +364,7 @@ impl ProfileInbox<'_> {
             &self.profile.database,
             &self.profile.root_key,
             self.profile.device.registration_id(),
-            device_id()?,
+            self.profile.device_id,
         )?
         .ok_or(ReceiveError::NoHeldPrekeys)?;
         Ok(Inbox::with_prekeys(held, Arc::clone(&self.clock)))

@@ -140,7 +140,8 @@ impl ConfirmedIdentity {
         password: &[u8],
     ) -> Result<DeviceIdentity, ProfileError> {
         let profile = Profile::open_or_create_with_seed(database_path, password, &self.seed)?;
-        let account = Account::from_confirmed_seed(self.seed, profile.device().registration_id())?;
+        let registration_id = profile.device().registration_id();
+        let account = Account::for_device(self.seed, profile.device_id(), registration_id);
         Ok(DeviceIdentity { account, profile })
     }
 }

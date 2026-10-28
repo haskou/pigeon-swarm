@@ -19,6 +19,7 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     account::AccountId,
+    device::DeviceId,
     device_auth::DeviceAuthKey,
     device_bundle::VerifiedDeviceBundle,
     identity_records::{
@@ -27,6 +28,7 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
     },
     registration_id::RegistrationId,
+    seed::Seed,
     session::binding::BindingError,
 };
 use pigeon_proto::directory::OneTimePrekey;
@@ -132,7 +134,16 @@ struct Sender {
 }
 
 fn sender(word: &str) -> Sender {
-    let account = Account::from_seed_bytes(&seed_of(word), RegistrationId::generate()).unwrap();
+    sender_as_device(word, 1)
+}
+
+/// A sender that is the device `device_id` of its account.
+fn sender_as_device(word: &str, device_id: u8) -> Sender {
+    let account = Account::for_device(
+        Seed::from_provisioning(&seed_of(word)).unwrap(),
+        DeviceId::new(device_id).unwrap(),
+        RegistrationId::generate(),
+    );
     let key = DeviceAuthKey::generate().unwrap();
     let records = first_records(
         &account,
@@ -226,18 +237,24 @@ impl Receiver {
 }
 
 fn receiver(batch_size: usize) -> Receiver {
+    receiver_as_device(batch_size, 1)
+}
+
+/// A receiver whose profile is the device `device_id` of its account.
+fn receiver_as_device(batch_size: usize, device_id: u8) -> Receiver {
     let seed = seed_of("receiver");
     let directory = tempfile::tempdir().unwrap();
     let profile = {
         let _lock = exclusive_memory_lock();
-        Profile::open_or_create(
+        Profile::open_or_create_as_device(
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
             &seed,
+            DeviceId::new(device_id).unwrap(),
         )
         .unwrap()
     };
-    let account = Account::from_seed_bytes(&seed, profile.device().registration_id()).unwrap();
+    let account = profile.account(&seed).unwrap();
     let key = profile.device().auth_key();
     let mut records = first_records(
         &account,
@@ -331,6 +348,69 @@ fn a_first_message_opens_with_the_prekeys_the_profile_holds() {
     let plaintext = inbox.open(&bob.device.account, &first).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"hello bob");
+}
+
+#[test]
+fn a_device_with_id_two_receives_a_first_message_from_a_contact() {
+    let bob = receiver_as_device(3, 2);
+    let alice = sender("alice");
+    assert_eq!(bob.profile.device_id(), DeviceId::new(2).unwrap());
+    let first = bob.first_message_from(&alice, 0, b"hello device two");
+    let mut inbox = bob.profile.inbox(clock());
+
+    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
+
+    assert_eq!(plaintext.as_slice(), b"hello device two");
+}
+
+#[test]
+fn a_device_with_id_two_spends_its_one_time_prekey_from_the_record_it_holds() {
+    let bob = receiver_as_device(3, 2);
+    let alice = sender("alice");
+    let published = bob.published_ids();
+    let first = bob.first_message_from(&alice, 1, b"hello");
+
+    bob.profile
+        .inbox(clock())
+        .open(&bob.device.account, &first)
+        .unwrap();
+
+    assert_eq!(
+        sorted(bob.held_ids()),
+        sorted(without(&published, &[published[1]]))
+    );
+}
+
+#[test]
+fn a_device_with_id_two_sends_a_first_message_that_a_contact_receives() {
+    let bob = receiver(3);
+    let alice = sender_as_device("alice", 2);
+    assert_eq!(alice.device.account.device_id(), DeviceId::new(2).unwrap());
+    let first = bob.first_message_from(&alice, 0, b"from device two");
+    let mut inbox = bob.profile.inbox(clock());
+
+    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
+
+    assert_eq!(plaintext.as_slice(), b"from device two");
+    let contact = bob.contact_of(&alice).unwrap();
+    assert!(
+        contact
+            .device_list()
+            .active_device(DeviceId::new(2).unwrap())
+            .is_some()
+    );
+}
+
+#[test]
+fn a_device_with_id_two_receives_from_a_contact_that_is_also_device_two() {
+    let bob = receiver_as_device(3, 2);
+    let alice = sender_as_device("alice", 2);
+    let first = bob.first_message_from(&alice, 0, b"two to two");
+    let mut inbox = bob.profile.inbox(clock());
+
+    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
+
+    assert_eq!(plaintext.as_slice(), b"two to two");
 }
 
 #[test]
@@ -533,7 +613,7 @@ fn other_handle_removes_the_last_id(other: &Profile) {
         &other.database,
         &other.root_key,
         other.device.registration_id(),
-        device_id().unwrap(),
+        other.device_id,
     )
     .unwrap()
     .unwrap();
@@ -543,7 +623,7 @@ fn other_handle_removes_the_last_id(other: &Profile) {
         &other.database,
         &other.root_key,
         other.device.registration_id(),
-        device_id().unwrap(),
+        other.device_id,
         &held.sealed,
         &held.prekeys,
     )

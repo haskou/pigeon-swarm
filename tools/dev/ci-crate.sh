@@ -18,6 +18,36 @@
 # cover at least those crates, and a crate in the closure without tests costs
 # nothing extra. The live self-test asserts nextest's set is inside the closure.
 #
+# Always-on tests (PS-670, SL-PS652R1, SL-PS670R1): some tests depend on files
+# outside their own crate, so a change somewhere else can turn them red, whatever
+# crate set the card names, and `rdeps(<given>)` alone skips them when their
+# crate is not a dependent of the given one (SL-PS652R1: `ci-crate pigeon-crypto`
+# skipped pigeon-proto, so a red `signing_domains` registry test stayed unseen).
+# The nextest expression therefore always carries one extra term per `cc_scan`
+# entry below. Categories and members (audited 2026-10-28):
+#   1. Tests that walk the sources of the whole workspace:
+#      - pigeon-proto  `signing_domains::` (lib tests): the registry of `pigeon.`
+#        literals scans every .rs file of crates/ and apps/.
+#      - pigeon-crypto `trusted_revocations` (test binary): only the allowed
+#        product files may name the unsigned revocation function.
+#   2. Tests that run ANOTHER crate's binary: pigeon-sdk `node_wire` starts the
+#      real `pigeon-node` (the sdk cannot depend on node, ADR 0004), so a change
+#      in node or in any crate it uses breaks it while `rdeps(pigeon-node)` never
+#      selects the sdk. Always on, not "when pigeon-node is in the closure": it
+#      takes about 12 s on a warm volume and needs no gate that would itself need
+#      a proof.
+#   3. Tests that read a document of docs/: pigeon-cli and pigeon-node
+#      `guide_tests::` compare docs/guide/{cli,node}.md with the program, so a
+#      guide edit alone (a docs-only card) is checked.
+# Not on the list, with the reason, in the completeness guard of
+# ci-crate-selftest.sh (every .rs file under crates/ and apps/ with a marker such as
+# `"../../` is either covered by a scan entry or on a reviewed exclusion list
+# there). A new test of these categories goes into this list AND that guard in the
+# same card. Every entry also names an anchor (a file, optionally a needle text
+# in it): cc_nextest fails loudly when the anchor is gone, because a renamed test
+# file or module would otherwise leave the term empty. The live self-test proves
+# every term selects at least one test in this repository.
+#
 # Use:   bash tools/dev/ci-crate.sh [--plan] <package>...
 #        `--plan` prints the closure, the stage list and every command without
 #        running anything (the self-test drives it this way).
@@ -261,17 +291,61 @@ cc_stage_clippy() {
     fi
 }
 
+# Always-on nextest terms (see "Always-on tests" in the header), index-aligned:
+# the filter term (parenthesised: `&` and `|` mix inside it), an anchor file
+# that must exist, an optional needle that must be in it, and a glob of the
+# files with a completeness-guard marker that the entry covers.
+CC_SCAN_TERMS=()
+CC_SCAN_ANCHORS=()
+CC_SCAN_NEEDLES=()
+CC_SCAN_COVERS=()
+cc_scan() {
+    CC_SCAN_TERMS+=("$1")
+    CC_SCAN_ANCHORS+=("$2")
+    CC_SCAN_NEEDLES+=("$3")
+    CC_SCAN_COVERS+=("$4")
+}
+cc_scan '(package(pigeon-proto) & test(signing_domains::))' crates/proto/src/lib.rs 'mod signing_domains;' 'crates/proto/src/signing_domains*'
+cc_scan '(package(pigeon-crypto) & binary(trusted_revocations))' crates/crypto/tests/trusted_revocations.rs '' 'crates/crypto/tests/trusted_revocations.rs'
+cc_scan '(package(pigeon-sdk) & binary(node_wire))' crates/sdk/tests/node_wire.rs '' 'crates/sdk/tests/support/node_process.rs'
+cc_scan '(package(pigeon-cli) & test(guide_tests::))' crates/cli/src/main.rs 'mod guide_tests;' 'crates/cli/src/guide_tests.rs'
+cc_scan '(package(pigeon-node) & test(guide_tests::))' crates/node/src/lib.rs 'mod guide_tests;' 'crates/node/src/guide_tests.rs'
+
+# Fails loudly when an anchor of a scan term is gone (a renamed test file or
+# module would leave the term selecting nothing, or make nextest refuse it).
+# Paths are relative to the repository root, like the rest of this script.
+cc_check_scan_anchors() {
+    local index anchor needle bad=0
+    for ((index = 0; index < ${#CC_SCAN_TERMS[@]}; index++)); do
+        anchor=${CC_SCAN_ANCHORS[index]}
+        needle=${CC_SCAN_NEEDLES[index]}
+        if [[ ! -f $anchor ]]; then
+            echo "ci-crate: scan anchor missing: $anchor (term ${CC_SCAN_TERMS[index]}): update cc_scan in tools/dev/ci-crate.sh" >&2
+            bad=1
+        elif [[ -n $needle ]] && ! grep -qF -- "$needle" "$anchor"; then
+            echo "ci-crate: scan anchor $anchor no longer contains '$needle' (term ${CC_SCAN_TERMS[index]}): update cc_scan in tools/dev/ci-crate.sh" >&2
+            bad=1
+        fi
+    done
+    return "$bad"
+}
+
 # The nextest run of the card tier. Split from the stage so the live self-test
 # (a scratch workspace, no repository files) can run exactly this command.
 cc_nextest() {
     # One rdeps() term per package GIVEN on the command line, not per closure
     # member: nextest expands rdeps itself, and the closure is what it yields.
-    local expr="" pkg
+    # The workspace-scanning tests are added after them, whatever the packages.
+    cc_check_scan_anchors || return 1
+    local expr="" pkg term
     for pkg in "${CC_GIVEN[@]}"; do
         if [[ -n $expr ]]; then
             expr+=" | "
         fi
         expr+="rdeps($pkg)"
+    done
+    for term in "${CC_SCAN_TERMS[@]}"; do
+        expr+=" | $term"
     done
     cc_exec cargo nextest run --locked --workspace --no-tests=pass -E "$expr"
 }
@@ -391,7 +465,7 @@ cc_main() {
         printf 'stages: %s\n' "${CC_STAGES[*]}"
         local stage
         for stage in "${CC_STAGES[@]}"; do
-            "cc_stage_${stage}"
+            "cc_stage_${stage}" || return 1
         done
         return 0
     fi

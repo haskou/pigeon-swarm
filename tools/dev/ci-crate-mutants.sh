@@ -26,6 +26,7 @@ import subprocess
 import sys
 
 here, work = sys.argv[1:3]
+repo_root = os.path.normpath(os.path.join(here, "..", ".."))
 SELF_TEST_SECONDS = 600
 
 # (id, what the plant breaks, old text, new text). `old` must occur exactly once.
@@ -96,16 +97,71 @@ MUTANTS = [
      ' --no-tests=pass', ''),
     ("M23", "closure walk follows only direct dependents",
      '            queue.append(dependent)', '            pass'),
+    ("M24", "workspace-scan terms never added to the nextest expression (PS-670)",
+     '    for term in "${CC_SCAN_TERMS[@]}"; do\n        expr+=" | $term"\n    done\n', ''),
+    ("M25", "proto signing_domains scan entry dropped (PS-670)",
+     "cc_scan '(package(pigeon-proto) & test(signing_domains::))' crates/proto/src/lib.rs 'mod signing_domains;' 'crates/proto/src/signing_domains*'\n", ''),
+    ("M26", "crypto trusted_revocations scan entry dropped (PS-670)",
+     "cc_scan '(package(pigeon-crypto) & binary(trusted_revocations))' crates/crypto/tests/trusted_revocations.rs '' 'crates/crypto/tests/trusted_revocations.rs'\n", ''),
+    ("M27", "sdk node_wire scan entry dropped (SL-PS670R1 F1)",
+     "cc_scan '(package(pigeon-sdk) & binary(node_wire))' crates/sdk/tests/node_wire.rs '' 'crates/sdk/tests/support/node_process.rs'\n", ''),
+    ("M28", "cli guide_tests scan entry dropped (SL-PS670R1 F4)",
+     "cc_scan '(package(pigeon-cli) & test(guide_tests::))' crates/cli/src/main.rs 'mod guide_tests;' 'crates/cli/src/guide_tests.rs'\n", ''),
+    ("M29", "node guide_tests scan entry dropped (SL-PS670R1 F4)",
+     "cc_scan '(package(pigeon-node) & test(guide_tests::))' crates/node/src/lib.rs 'mod guide_tests;' 'crates/node/src/guide_tests.rs'\n", ''),
+    ("M30", "anchor check never called (SL-PS670R1 F2)",
+     '    cc_check_scan_anchors || return 1\n', ''),
+    ("M31", "anchor needle never checked (SL-PS670R1 F2)",
+     'elif [[ -n $needle ]] &&', 'elif false &&'),
+    ("M32", "anchor file existence never checked (SL-PS670R1 F2)",
+     'if [[ ! -f $anchor ]]; then', 'if false; then'),
+    ("M33", "plan mode ignores a red stage (SL-PS670R1 F2)",
+     '"cc_stage_${stage}" || return 1', '"cc_stage_${stage}" || true'),
+    ("M34", "covers glob of node_wire points at a file without a marker (SL-PS670R1 F3)",
+     "crates/sdk/tests/node_wire.rs '' 'crates/sdk/tests/support/node_process.rs'", "crates/sdk/tests/node_wire.rs '' 'crates/sdk/tests/support/nothing.rs'"),
+    ("M35", "proto needle loses its `;` again (SL-PS670R1 R2 F2)",
+     "crates/proto/src/lib.rs 'mod signing_domains;'", "crates/proto/src/lib.rs 'mod signing_domains'"),
+    ("M36", "cli guide_tests entry anchors only the file again (SL-PS670R1 R2 F2)",
+     "crates/cli/src/main.rs 'mod guide_tests;'", "crates/cli/src/guide_tests.rs ''"),
+    ("M37", "node guide_tests entry anchors only the file again (SL-PS670R1 R2 F2)",
+     "crates/node/src/lib.rs 'mod guide_tests;'", "crates/node/src/guide_tests.rs ''"),
+]
+
+# Mutations of the self-test itself (SL-PS670R1 R2): the completeness guard and
+# its fixtures live there, so a marker removed from its regex or a needle check
+# dropped must turn the self-test red. Same rule: `old` occurs exactly once.
+SELFTEST_MUTANTS = [
+    ("S1", "guard marker `\"/?..` dropped (concat!/Path::new/read_to_string shapes)",
+     'r""""/?\\.\\.|', 'r"""'),
+    ("S3", "guard marker `ancestors()` dropped",
+     '|ancestors\\(\\)|', '|'),
+    ("S4", "guard marker `parent() .. parent()` dropped",
+     '    r"""|parent\\(\\)[^;{}]*?(?:\\.parent\\(\\)|Path::parent)"""\n', ''),
+    ("S5", "guard marker `var(\"CARGO\")` dropped",
+     '|var\\("CARGO"\\)|', '|'),
+    ("S6a", "allowlist marker CARGO_MANIFEST_DIR dropped (SL-PS670R1 R3)",
+     'r"""|CARGO_MANIFEST_DIR|ParentDir', 'r"""|ParentDir'),
+    ("S6b", "allowlist marker ParentDir dropped (SL-PS670R1 R3)",
+     '|ParentDir|current_dir', '|current_dir'),
+    ("S6c", "allowlist marker current_dir() dropped (SL-PS670R1 R3)",
+     '|current_dir\\(\\)|current_exe', '|current_exe'),
+    ("S6d", "allowlist marker current_exe() dropped (SL-PS670R1 R3)",
+     '|current_exe\\(\\)|file!', '|file!'),
+    ("S6e", "allowlist marker file!() dropped (SL-PS670R1 R3)",
+     '|file!\\(\\)"""', '"""'),
+    ("S6", "module-entry control never runs the anchor check",
+     '    if cc_check_scan_anchors 2>"$work/anchor.err"; then\n        fail "scan anchors: a module declaration',
+     '    if false; then\n        fail "scan anchors: a module declaration'),
 ]
 
 survivors = []
 stale = []
-for ident, label, old, new in MUTANTS:
+for ident, label, old, new, name in [m + ("ci-crate.sh",) for m in MUTANTS] + [m + ("ci-crate-selftest.sh",) for m in SELFTEST_MUTANTS]:
     target = os.path.join(work, ident)
     os.makedirs(target)
-    for name in ("ci-crate.sh", "ci-crate-selftest.sh", "ci-stages.sh"):
-        shutil.copy(os.path.join(here, name), os.path.join(target, name))
-    path = os.path.join(target, "ci-crate.sh")
+    for copied in ("ci-crate.sh", "ci-crate-selftest.sh", "ci-stages.sh"):
+        shutil.copy(os.path.join(here, copied), os.path.join(target, copied))
+    path = os.path.join(target, name)
     with open(path, encoding="utf-8") as handle:
         text = handle.read()
     # Mutations M9-M11 share one anchor; the anchor must exist exactly once.
@@ -118,6 +174,7 @@ for ident, label, old, new in MUTANTS:
     try:
         run = subprocess.run(
             ["bash", os.path.join(target, "ci-crate-selftest.sh")],
+            cwd=repo_root, env=dict(os.environ, CI_CRATE_SELFTEST_ROOT=repo_root),
             capture_output=True, text=True, timeout=SELF_TEST_SECONDS, check=False)
         code, output = run.returncode, run.stdout + run.stderr
     except subprocess.TimeoutExpired:
@@ -130,8 +187,9 @@ for ident, label, old, new in MUTANTS:
     print("%-4s killed   %s  [%s]" % (ident, label, first.strip()[:100]))
 
 print()
+total = len(MUTANTS) + len(SELFTEST_MUTANTS)
 print("mutants: %d, killed: %d, survived: %d, stale: %d" % (
-    len(MUTANTS), len(MUTANTS) - len(survivors) - len(stale), len(survivors), len(stale)))
+    total, total - len(survivors) - len(stale), len(survivors), len(stale)))
 if stale:
     sys.stderr.write("stale mutations (update tools/dev/ci-crate-mutants.sh): %s\n" % "; ".join(stale))
     sys.exit(2)

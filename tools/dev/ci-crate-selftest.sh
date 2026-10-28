@@ -14,6 +14,10 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=tools/dev/ci-crate.sh
 source "$here/ci-crate.sh"
+# The scan anchors and the completeness guard read repository files, relative
+# to the root like the script itself. The mutation script runs a copy of this
+# file from a scratch directory and names the real root in the environment.
+cd "${CI_CRATE_SELFTEST_ROOT:-$here/../..}"
 
 # ---------------------------------------------------------------------------
 # Live mode: `bash tools/dev/ci-crate-selftest.sh --live`, through ./dev
@@ -221,6 +225,116 @@ live_nextest_json() {
     fi
 }
 
+# live_scan_case <repo root>: the workspace-scanning tests run whatever the crate
+# set (PS-670, SL-PS652R1). A scratch workspace holds a copy of the sources, the
+# real pigeon-proto as its member (and the ADRs its registry tests read) plus `pigeon-live-other`, a crate that does
+# NOT depend on proto. Planting an unregistered `pigeon.` literal in it must turn
+# cc_nextest red, while the old `rdeps(pigeon-live-other)` expression stays green
+# (the false green this card removes). Nothing under the repository is written.
+live_scan_case() {
+    local root_dir=$1 scan_ws=$live_scratch/scan
+    echo "== live: workspace-scanning tests run for a crate outside rdeps(proto) =="
+    # All sources are copied (the registry tests expect to find the strings that
+    # the other crates define) but only proto and the new crate are members.
+    mkdir -p "$scan_ws/docs"
+    cp -R "$root_dir/crates" "$root_dir/apps" "$scan_ws/"
+    mkdir -p "$scan_ws/crates/other/src"
+    cp -R "$root_dir/docs/adr" "$scan_ws/docs/adr"
+    cp "$root_dir/Cargo.lock" "$root_dir/rust-toolchain.toml" "$scan_ws/"
+    python3 -I - "$root_dir/Cargo.toml" "$scan_ws/Cargo.toml" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+text, count = re.subn(r"members = \[[^\]]*\]", 'members = ["crates/proto", "crates/other"]', text, count=1)
+if count != 1:
+    sys.stderr.write("live scan case: no members list in the root Cargo.toml\n")
+    sys.exit(1)
+open(sys.argv[2], "w", encoding="utf-8").write(text)
+PY
+    printf '[package]\nname = "pigeon-live-other"\nversion.workspace = true\nedition.workspace = true\npublish.workspace = true\n' \
+        >"$scan_ws/crates/other/Cargo.toml"
+    printf '//! A crate that does not depend on pigeon-proto.\n' >"$scan_ws/crates/other/src/lib.rs"
+    # Prunes the lockfile to the two members; needs no network.
+    (cd "$scan_ws" && cargo metadata --offline --format-version 1 >/dev/null) \
+        || { live_fail "scan case: cannot prepare the scratch workspace"; return; }
+
+    # Only the terms whose package exists in the scratch workspace (see the
+    # note in selftest_live); the crypto term is proven by
+    # live_scan_terms_select_tests in the real repository.
+    local index saved_terms=("${CC_SCAN_TERMS[@]}") saved_anchors=("${CC_SCAN_ANCHORS[@]}")
+    local saved_needles=("${CC_SCAN_NEEDLES[@]}") saved_covers=("${CC_SCAN_COVERS[@]}")
+    CC_SCAN_TERMS=() CC_SCAN_ANCHORS=() CC_SCAN_NEEDLES=() CC_SCAN_COVERS=()
+    for ((index = 0; index < ${#saved_terms[@]}; index++)); do
+        if [[ ${saved_terms[index]} == *'package(pigeon-proto)'* ]]; then
+            cc_scan "${saved_terms[index]}" "${saved_anchors[index]}" "${saved_needles[index]}" "${saved_covers[index]}"
+        fi
+    done
+    if [[ ${#CC_SCAN_TERMS[@]} -eq 0 ]]; then
+        live_fail "scan case: no scan term names pigeon-proto"
+        return
+    fi
+    local saved_ws=$live_ws
+    live_ws=$scan_ws
+    live_set pigeon-live-other
+    if [[ ${CC_CLOSURE[*]} != pigeon-live-other ]]; then
+        live_fail "scan case: closure of the crate outside rdeps(proto): '${CC_CLOSURE[*]}'"
+    fi
+    live_stage "scan case: clean scratch workspace" pass cc_nextest
+    printf 'pub const PLANTED: &str = "pigeon.planted.unregistered.v1";\n' >>"$scan_ws/crates/other/src/lib.rs"
+    live_stage "scan case: planted unregistered pigeon. literal outside rdeps(proto)" fail cc_nextest
+    live_stage "scan case control: rdeps() alone does not see it (the old false green)" pass live_nextest_rdeps_only
+    live_ws=$saved_ws
+    CC_SCAN_TERMS=("${saved_terms[@]}") CC_SCAN_ANCHORS=("${saved_anchors[@]}")
+    CC_SCAN_NEEDLES=("${saved_needles[@]}") CC_SCAN_COVERS=("${saved_covers[@]}")
+}
+
+# live_count_matches <nextest list json>: how many tests the filter selected.
+live_count_matches() {
+    python3 -I - "$1" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    suites = json.load(handle)["rust-suites"]
+print(sum(
+    1
+    for suite in suites.values()
+    for case in suite["testcases"].values()
+    if case["filter-match"]["status"] == "matches"
+))
+PY
+}
+
+# Every scan term must select at least one test in THIS repository: a renamed
+# test, module or binary would otherwise leave the term empty and the guard
+# silent. Control: a term that matches nothing must be counted as zero.
+live_scan_terms_select_tests() {
+    local root_dir=$1 term count index=0
+    echo "== live: every workspace-scan term selects tests in this repository =="
+    for term in "${CC_SCAN_TERMS[@]}"; do
+        index=$((index + 1))
+        live_nextest_json "$root_dir" "$live_scratch/scan-term-$index.json" "$term"
+        count=$(live_count_matches "$live_scratch/scan-term-$index.json")
+        if [[ $count -gt 0 ]]; then
+            echo "ok: scan term $term selects $count tests"
+        else
+            live_fail "scan term selects no test: $term"
+        fi
+    done
+    live_nextest_json "$root_dir" "$live_scratch/scan-term-none.json" 'package(pigeon-proto) & test(no_such_test_ps670)'
+    if [[ $(live_count_matches "$live_scratch/scan-term-none.json") -eq 0 ]]; then
+        echo "ok: control counts an empty selection as zero"
+    else
+        live_fail "control: a term that matches nothing was counted"
+    fi
+}
+
+# The expression of ci-crate before PS-670: rdeps() terms only, no scan terms.
+live_nextest_rdeps_only() {
+    cc_exec cargo nextest run --locked --workspace --no-tests=pass -E 'rdeps(pigeon-live-other)'
+}
+
 selftest_live() {
     local tool
     for tool in cargo cargo-nextest cargo-clippy; do
@@ -232,6 +346,13 @@ selftest_live() {
     live_ws=$live_scratch/ws
     mkdir -p "$live_ws"
     live_write_workspace
+
+    # The scratch workspace has no pigeon-proto or pigeon-crypto, and nextest
+    # refuses a filter that names a package or binary that does not exist. The
+    # scan terms are therefore off here and tested on their own further down.
+    local real_scan_terms=("${CC_SCAN_TERMS[@]}") real_scan_anchors=("${CC_SCAN_ANCHORS[@]}")
+    local real_scan_needles=("${CC_SCAN_NEEDLES[@]}") real_scan_covers=("${CC_SCAN_COVERS[@]}")
+    CC_SCAN_TERMS=() CC_SCAN_ANCHORS=() CC_SCAN_NEEDLES=() CC_SCAN_COVERS=()
 
     echo "== live: scratch workspace, planted bugs in dependents =="
     # The stages run with a target directory of their own (live_stage), never the
@@ -323,6 +444,11 @@ RS
         echo "ok: control rejects a closure that lost a member ($(head -n 1 "$live_scratch/control.err"))"
     fi
 
+    CC_SCAN_TERMS=("${real_scan_terms[@]}") CC_SCAN_ANCHORS=("${real_scan_anchors[@]}")
+    CC_SCAN_NEEDLES=("${real_scan_needles[@]}") CC_SCAN_COVERS=("${real_scan_covers[@]}")
+    live_scan_terms_select_tests "$root_dir"
+    live_scan_case "$root_dir"
+
     if [[ $live_failures -ne 0 ]]; then
         echo "ci-crate live self-test: $live_failures FAILED" >&2
         exit 1
@@ -339,8 +465,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fixture=$work/metadata.json
 
-# The fixture mirrors this workspace's shape. Two edges matter most:
-#   sdk -dev-> node   : node's rdeps reach through a dev-dependency only
+# The fixture is synthetic, shaped like this workspace but not a copy of it. Two
+# edges matter most:
+#   sdk -dev-> node   : a SYNTHETIC edge (in the real workspace the sdk cannot
+#                       depend on node, ADR 0004): node's rdeps reach through a
+#                       dev-dependency only
 #   platform -dev-> crypto with crypto -> platform : a dev-dependency cycle
 #   codegen -build-> proto : a build-dependency edge
 #   winshim -(cfg(windows))-> proto : a target-specific edge (cargo metadata lists
@@ -738,11 +867,300 @@ plan_run pigeon-proto pigeon-net
 [[ $plan_code -eq 0 ]] || fail "plan two packages: exit $plan_code: $plan_out"
 grep -qx 'crates: pigeon-cli pigeon-client pigeon-codegen pigeon-net pigeon-node pigeon-proto pigeon-sdk pigeon-sdk-node pigeon-winshim' <<<"$plan_out" \
     || fail "plan two packages: crates line"
-grep -qF -- '-E rdeps(pigeon-proto) | rdeps(pigeon-net)' <<<"$plan_out" \
+grep -qF -- '-E rdeps(pigeon-proto) | rdeps(pigeon-net) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))' <<<"$plan_out" \
     || fail "plan two packages: nextest expression"
 if grep -qF 'rdeps(pigeon-sdk)' <<<"$plan_out"; then
     fail "plan two packages: nextest gained a closure-member term"
 fi
+
+# Always-on scan terms (PS-670, SL-PS652R1, SL-PS670R1): the nextest expression
+# always carries them, whatever the crate set. The crate sets below do NOT
+# contain pigeon-proto (rdeps(pigeon-crypto) skips pigeon-proto: the false green),
+# pigeon-node or pigeon-sdk in most cases, yet every term is in the expression,
+# once each.
+scan_all=(
+    '(package(pigeon-proto) & test(signing_domains::))'
+    '(package(pigeon-crypto) & binary(trusted_revocations))'
+    '(package(pigeon-sdk) & binary(node_wire))'
+    '(package(pigeon-cli) & test(guide_tests::))'
+    '(package(pigeon-node) & test(guide_tests::))'
+)
+[[ ${#CC_SCAN_TERMS[@]} -eq ${#scan_all[@]} ]] \
+    || fail "scan terms: ${#CC_SCAN_TERMS[@]} entries in ci-crate.sh, ${#scan_all[@]} expected here"
+for scan_given in pigeon-crypto pigeon-image pigeon-cli pigeon-net pigeon-sdk pigeon-platform; do
+    plan_run "$scan_given"
+    [[ $plan_code -eq 0 ]] || fail "scan terms $scan_given: exit $plan_code: $plan_out"
+    scan_line=$(grep -F 'cargo nextest run' <<<"$plan_out" || true)
+    for scan_term in "${scan_all[@]}"; do
+        if [[ $(grep -oF -- "$scan_term" <<<"$scan_line" | wc -l | tr -d ' ') != 1 ]]; then
+            fail "scan terms $scan_given: '$scan_term' not exactly once in: $scan_line"
+        fi
+    done
+done
+plan_run pigeon-crypto
+if grep -qx 'crates: .*pigeon-proto.*' <<<"$plan_out"; then
+    fail "scan terms: the crate set of pigeon-crypto gained pigeon-proto (the case no longer proves the point)"
+fi
+plan_run pigeon-image
+if ! grep -qF -- "-E rdeps(pigeon-image) | ${scan_all[0]} | ${scan_all[1]} | ${scan_all[2]} | ${scan_all[3]} | ${scan_all[4]}" <<<"$plan_out"; then
+    fail "scan terms pigeon-image: expression is not rdeps then the scan terms: $plan_out"
+fi
+
+# Anchors (SL-PS670R1 F2): a missing anchor file or needle must stop the test
+# stage loudly in plan mode and in a real run, and the intact anchors must not.
+if ! cc_check_scan_anchors 2>"$work/anchor.err"; then
+    fail "scan anchors: the real anchors are refused: $(cat "$work/anchor.err")"
+fi
+saved_anchor=${CC_SCAN_ANCHORS[2]}
+CC_SCAN_ANCHORS[2]=crates/sdk/tests/ps670_no_such_test.rs
+if cc_check_scan_anchors 2>"$work/anchor.err"; then
+    fail "scan anchors: a missing anchor file passed"
+elif ! grep -qF 'scan anchor missing: crates/sdk/tests/ps670_no_such_test.rs' "$work/anchor.err"; then
+    fail "scan anchors: missing file refused without the message: $(cat "$work/anchor.err")"
+fi
+plan_run pigeon-image
+if [[ $plan_code -eq 0 ]] || ! grep -qF 'scan anchor missing' <<<"$plan_out"; then
+    fail "scan anchors: plan mode did not fail loudly on a missing anchor (exit $plan_code): $plan_out"
+fi
+if ( cc_exec() { :; }; CC_PLAN=0; CC_GIVEN=(pigeon-image); cc_stage_test ) >/dev/null 2>"$work/anchor.err"; then
+    fail "scan anchors: a real test stage passed with a missing anchor"
+elif ! grep -qF 'scan anchor missing' "$work/anchor.err"; then
+    fail "scan anchors: real stage refused without the message: $(cat "$work/anchor.err")"
+fi
+CC_SCAN_ANCHORS[2]=$saved_anchor
+saved_needle=${CC_SCAN_NEEDLES[0]}
+CC_SCAN_NEEDLES[0]='mod ps670_no_such_module'
+if cc_check_scan_anchors 2>"$work/anchor.err"; then
+    fail "scan anchors: a missing needle passed"
+elif ! grep -qF "no longer contains 'mod ps670_no_such_module'" "$work/anchor.err"; then
+    fail "scan anchors: missing needle refused without the message: $(cat "$work/anchor.err")"
+fi
+CC_SCAN_NEEDLES[0]=$saved_needle
+# The entries that name a module declaration must keep the needle that proves
+# the module is still compiled (SL-PS670R1 R2 F2): the test file alone survives
+# a deleted `mod guide_tests;` and the term would select nothing. Each such
+# entry is checked against a scratch copy of its anchor without the needle line.
+module_entries=0
+for ((entry = 0; entry < ${#CC_SCAN_TERMS[@]}; entry++)); do
+    case ${CC_SCAN_TERMS[entry]} in
+    *'test(signing_domains::)'* | *'test(guide_tests::)'*) ;;
+    *) continue ;;
+    esac
+    module_entries=$((module_entries + 1))
+    if [[ ${CC_SCAN_NEEDLES[entry]} != mod\ *\; ]]; then
+        fail "scan anchors: module entry ${CC_SCAN_TERMS[entry]} has needle '${CC_SCAN_NEEDLES[entry]}', want 'mod <name>;'"
+    fi
+    saved_anchor=${CC_SCAN_ANCHORS[entry]}
+    grep -vF -- "${CC_SCAN_NEEDLES[entry]}" "$saved_anchor" >"$work/anchor-without-needle.rs" || true
+    if grep -qF -- "${CC_SCAN_NEEDLES[entry]}" "$work/anchor-without-needle.rs"; then
+        fail "scan anchors: control file still holds the needle of ${CC_SCAN_TERMS[entry]}"
+    fi
+    CC_SCAN_ANCHORS[entry]=$work/anchor-without-needle.rs
+    if cc_check_scan_anchors 2>"$work/anchor.err"; then
+        fail "scan anchors: a module declaration missing from its anchor passed (${CC_SCAN_TERMS[entry]})"
+    elif ! grep -qF "no longer contains '${CC_SCAN_NEEDLES[entry]}'" "$work/anchor.err"; then
+        fail "scan anchors: missing module declaration refused without the message: $(cat "$work/anchor.err")"
+    fi
+    CC_SCAN_ANCHORS[entry]=$saved_anchor
+done
+if [[ $module_entries -ne 3 ]]; then
+    fail "scan anchors: expected 3 module entries (signing_domains, cli and node guide_tests), found $module_entries"
+fi
+
+# ---------------------------------------------------------------------------
+# Completeness guard of the always-on scan terms (SL-PS670R1 F3). Docker-free.
+#
+# Why: CC_SCAN_TERMS is a hand-kept list. A new test that walks the workspace,
+# reads a file of another crate or runs another crate's binary would be left out
+# silently, which is the false green this card removes. Every .rs file under
+# crates/ and apps/ that carries a MARKER of such a test must therefore be
+# either covered by a `cc_scan` entry (its `covers` glob) or named on the
+# reviewed exclusion list below, with the reason it needs no always-on term.
+# Both directions are checked: a marker file that is neither fails, and a
+# `covers` glob or an exclusion that matches no marker file fails (a stale
+# entry silently forbids nothing).
+#
+# Markers: the guard is a closed allowlist (SL-PS670R1 R3; the deny-list of walk
+# shapes grew three rounds and was still escaped). A file is a marker file when
+# it names where it lives or climbs out of its crate, whatever the shape of the
+# walk: a `"..` or `"/..` literal (also inside `Path::new`, `concat!`, `join`),
+# `CARGO_MANIFEST_DIR`, `ParentDir`, `ancestors()`, `current_dir()`,
+# `current_exe()`, `file!()`, `parent()` followed by another `parent()` or
+# `Path::parent` in one statement (a bare `parent()` is not a marker: it is
+# everywhere), a CARGO_BIN_EXE_<name> of ANOTHER crate (a crate's own binary is
+# the crate's own business), `cargo build -p` or a build argument list with
+# `-p`, and a call of the cargo that runs the tests (`env!("CARGO")`,
+# `var_os("CARGO")`, `var("CARGO")`, `Command::new("cargo")`). A marker file that
+# only reads its own crate, or only names the text, gets a reasoned exclusion row.
+# Every shape is planted below as a permanent fixture.
+# ---------------------------------------------------------------------------
+scan_exclusions=(
+    'crates/crypto/src/dual_signature/tests.rs|include_str of the crate'\''s own tests/vectors files'
+    'crates/crypto/src/identity_pq/tests.rs|include_str of the crate'\''s own tests/vectors files'
+    'crates/crypto/src/kdf/vectors.rs|include_str of the crate'\''s own tests/vectors files'
+    'crates/crypto/src/local_protection/wrap_versioning_tests.rs|include_str of the crate'\''s own tests/vectors files'
+    'crates/crypto/src/local_protection/mailbox_key_wrap/tests.rs|include_str of the crate'\''s own tests/vectors files'
+    'crates/crypto/src/history/vector_tests.rs|one fixed ADR vector file (docs/adr/vectors): an ADR edit names pigeon-crypto (docs/dev.md, card tier item 5)'
+    'crates/crypto/src/mailbox_scalar/tests.rs|one fixed ADR vector file (docs/adr/vectors): an ADR edit names pigeon-crypto'
+    'crates/crypto/src/session/binding/tests.rs|one fixed ADR vector file (docs/adr/vectors): an ADR edit names pigeon-crypto'
+    'crates/crypto/tests/factor_vectors.rs|one fixed ADR file (docs/adr/0008): an ADR edit names pigeon-crypto'
+    'crates/crypto/tests/history_header.rs|one fixed ADR vector file: an ADR edit names pigeon-crypto'
+    'crates/crypto/tests/intro_queue_key_vectors.rs|one fixed ADR vector file: an ADR edit names pigeon-crypto'
+    'crates/crypto/tests/mailbox_proof_vectors.rs|one fixed ADR vector file: an ADR edit names pigeon-crypto'
+    'crates/crypto/tests/mailbox_vectors.rs|one fixed ADR vector file: an ADR edit names pigeon-crypto'
+    'crates/crypto/src/password.rs|reads Cargo.lock only; a Cargo.lock change is on the full tier'
+    'crates/platform/src/key_log.rs|reads Cargo.lock only; a Cargo.lock change is on the full tier'
+    'crates/crypto/tests/clippy_disallowed.rs|runs cargo on the crate'\''s own manifest and on scratch crates, and reads Cargo.lock'
+    'crates/node/src/records/write_statement_tests/include_walk_tests.rs|builds a "../../" path to prove that it is refused; reads no repository file'
+    # Closed allowlist (SL-PS670R1 R3): a file that names CARGO_MANIFEST_DIR, a
+    # `".."` literal, ParentDir, ancestors(), current_dir(), current_exe() or
+    # file!() is a marker file. These read only their own crate, or only name
+    # the text in a string or a comment. A new row needs that reason checked.
+    'crates/cli/src/profile.rs|#[path] to the crate'\''s own tests/kdf_slots module; reads no other crate'
+    'crates/crypto/src/history/tests.rs|include_str of the crate'\''s own history.rs'
+    'crates/crypto/src/random.rs|current_exe of its own test binary and include_str of the crate'\''s own tests/vectors file'
+    'crates/crypto/src/session/guard_tests.rs|walks the crate'\''s own src via CARGO_MANIFEST_DIR'
+    'crates/crypto/tests/history_padded.rs|include_str of the crate'\''s own src and Cargo.toml'
+    'crates/crypto/tests/linking_witness_guard.rs|reads the crate'\''s own public_items.txt via CARGO_MANIFEST_DIR'
+    'crates/crypto/tests/public_inventory.rs|reads the crate'\''s own public_items.txt and src via CARGO_MANIFEST_DIR; the "../outside.rs" is test data'
+    'crates/crypto/tests/source_rules.rs|walks the crate'\''s own src and tests/fixtures via CARGO_MANIFEST_DIR'
+    'crates/node/src/records/bundle/purge_tests.rs|include_str of the crate'\''s own sources'
+    'crates/node/src/records/write_statement_tests.rs|walks the crate'\''s own src via CARGO_MANIFEST_DIR'
+    'crates/node/src/records/write_statement_tests/module_declarations_tests.rs|names #[path = ".."] in doc comments and strings; reads no file'
+    'crates/node/src/records/write_statement_tests/module_resolver_tests.rs|names "..." in doc comments; reads the files that write_statement_tests.rs (own src) hands it, and scratch crates'
+    'crates/node/src/records/write_statement_tests/sql_tokenizer_tests.rs|names "..." in doc comments; tokenizes strings, reads no file'
+    'crates/node/tests/surface_guards.rs|walks the crate'\''s own src via CARGO_MANIFEST_DIR'
+    'crates/node/tests/surface_guards/scanner.rs|names path = ".." in doc comments; scans text given to it'
+    'crates/platform/src/key_files.rs|Path::new("..") as a path the key-file code must refuse; reads no repository file'
+    'crates/proto/src/identity_records/fields.rs|writes the text ".." into an error message; reads no file'
+    'crates/store/tests/key_files.rs|".." as a path the key-file code must refuse; works in a scratch directory'
+)
+
+# scan_guard <root> <exclusions-file>: prints each problem, returns 1 on any.
+scan_guard() {
+    python3 -I - "$1" "$2" "${CC_SCAN_COVERS[@]}" <<'PY'
+import fnmatch
+import os
+import re
+import sys
+
+root, exclusion_file, covers = sys.argv[1], sys.argv[2], sys.argv[3:]
+marker = re.compile(
+    r""""/?\.\.|ancestors\(\)|cargo build -p|\["build"[^\]]*"-p\""""
+    r"""|parent\(\)[^;{}]*?(?:\.parent\(\)|Path::parent)"""
+    r"""|CARGO_MANIFEST_DIR|ParentDir|current_dir\(\)|current_exe\(\)|file!\(\)"""
+    r"""|var_os\("CARGO"\)|var\("CARGO"\)|env!\("CARGO"\)|Command::new\("cargo"\)"""
+)
+binary = re.compile(r"CARGO_BIN_EXE_([A-Za-z0-9_-]+)")
+exclusions = []
+with open(exclusion_file, encoding="utf-8") as handle:
+    for line in handle:
+        line = line.rstrip("\n")
+        if line:
+            glob, _, reason = line.partition("|")
+            exclusions.append((glob, reason))
+
+marked = []
+for top in ("crates", "apps"):
+    for directory, subdirectories, names in os.walk(os.path.join(root, top)):
+        subdirectories[:] = [d for d in subdirectories if d not in ("target", "node_modules")]
+        for name in names:
+            if not name.endswith(".rs"):
+                continue
+            path = os.path.join(directory, name)
+            relative = os.path.relpath(path, root).replace(os.sep, "/")
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            own = "pigeon-" + relative.split("/")[1]
+            foreign = [b for b in binary.findall(text) if b != own]
+            if marker.search(text) or foreign:
+                marked.append(relative)
+
+problems = []
+for relative in sorted(marked):
+    if not any(fnmatch.fnmatchcase(relative, glob) for glob in covers):
+        if not any(fnmatch.fnmatchcase(relative, glob) for glob, _ in exclusions):
+            problems.append("marker file not covered by a cc_scan entry or the exclusion list: " + relative)
+for glob, reason in exclusions:
+    if not reason.strip():
+        problems.append("exclusion without a reason: " + glob)
+    if not any(fnmatch.fnmatchcase(relative, glob) for relative in marked):
+        problems.append("exclusion matches no marker file (stale): " + glob)
+for glob in covers:
+    if not any(fnmatch.fnmatchcase(relative, glob) for relative in marked):
+        problems.append("cc_scan covers glob matches no marker file (stale): " + glob)
+if not marked:
+    problems.append("no marker file found: the scan is broken")
+for problem in problems:
+    sys.stderr.write("scan guard: " + problem + "\n")
+sys.exit(1 if problems else 0)
+PY
+}
+
+echo "== scan completeness guard =="
+printf '%s\n' "${scan_exclusions[@]}" >"$work/exclusions.txt"
+scan_guard . "$work/exclusions.txt" 2>"$work/guard.err" || fail "scan guard on this repository: $(cat "$work/guard.err")"
+# Controls: a marker planted in a scratch copy of the sources, a stale
+# exclusion and a missing reason must each be refused, for the stated reason.
+cp -R crates apps "$work/" || fail "scan guard control: cannot copy the sources"
+mkdir -p "$work/crates/sdk/tests"
+printf 'fn planted() { let _ = "/../../docs/x"; }\n' >"$work/crates/sdk/tests/ps670_planted_marker.rs"
+if scan_guard "$work" "$work/exclusions.txt" 2>"$work/guard.err"; then
+    fail "scan guard control: a planted marker file passed"
+elif ! grep -qF 'not covered' "$work/guard.err" || ! grep -qF 'ps670_planted_marker.rs' "$work/guard.err"; then
+    fail "scan guard control: planted marker refused for another reason: $(cat "$work/guard.err")"
+fi
+rm -f "$work/crates/sdk/tests/ps670_planted_marker.rs"
+# One fixture per way of climbing out of a crate that the literal markers miss
+# (SL-PS670R1 R2 F1). Each file carries ONE shape and must be refused on its own.
+# They live in the scratch copy only; a real file of these shapes is the case.
+shape_names=(concat_dotdot path_new_dotdot join_dotdot_twice parent_parent ancestors_nth env_var_cargo parent_parent_lines
+    manifest_join_dotdot manifest_concat_dotdot cwd_relative_read manifest_parent_join parent_dir_twice
+    current_dir_call current_exe_call file_macro)
+shape_sources=(
+    'fn planted() { let _ = concat!(env!("CARGO_MANIFEST_DIR"), "/../.."); }'
+    'fn planted() { let _ = std::path::Path::new("../.."); }'
+    'fn planted(base: &std::path::Path) { let _ = base.join("..").join(".."); }'
+    'fn planted(base: &std::path::Path) { let _ = base.parent().unwrap().parent().unwrap(); }'
+    'fn planted(base: &std::path::Path) { let _ = base.ancestors().nth(2); }'
+    'fn planted() { let _ = std::env::var("CARGO"); }'
+    $'fn planted(base: &std::path::Path) {\n    let _ = base\n        .parent()\n        .unwrap()\n        .parent();\n}'
+    'fn planted() { let _ = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/src"); }'
+    'fn planted() { let _ = concat!(env!("CARGO_MANIFEST_DIR"), "/../proto/src/lib.rs"); }'
+    'fn planted() { let _ = std::fs::read_to_string("../proto/src/lib.rs"); }'
+    'fn planted() { let _ = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("proto/src"); }'
+    'fn planted(base: &std::path::Path) { let _ = base.join(std::path::Component::ParentDir).join(std::path::Component::ParentDir); }'
+    'fn planted() { let _ = std::env::current_dir(); }'
+    'fn planted() { let _ = std::env::current_exe(); }'
+    'fn planted() { let _ = file!(); }'
+)
+for ((shape = 0; shape < ${#shape_names[@]}; shape++)); do
+    shape_file="crates/sdk/tests/ps670_planted_shape_${shape_names[shape]}.rs"
+    printf '%s\n' "${shape_sources[shape]}" >"$work/$shape_file"
+    if scan_guard "$work" "$work/exclusions.txt" 2>"$work/guard.err"; then
+        fail "scan guard control: planted shape ${shape_names[shape]} passed"
+    elif ! grep -qF "not covered by a cc_scan entry or the exclusion list: $shape_file" "$work/guard.err"; then
+        fail "scan guard control: planted shape ${shape_names[shape]} not refused as 'not covered': $(cat "$work/guard.err")"
+    fi
+    rm -f "$work/$shape_file"
+done
+# A bare parent() is everywhere and must stay unmarked, or the guard drowns.
+printf 'fn planted(base: &std::path::Path) { let _ = base.parent().expect("has a parent"); }\n' >"$work/crates/sdk/tests/ps670_planted_bare_parent.rs"
+scan_guard "$work" "$work/exclusions.txt" 2>"$work/guard.err" || fail "scan guard control: a bare parent() call is refused: $(cat "$work/guard.err")"
+rm -f "$work/crates/sdk/tests/ps670_planted_bare_parent.rs"
+printf '%s\n' "${scan_exclusions[@]}" 'crates/crypto/src/no_such_file.rs|stale' >"$work/exclusions-stale.txt"
+if scan_guard . "$work/exclusions-stale.txt" 2>"$work/guard.err"; then
+    fail "scan guard control: a stale exclusion passed"
+elif ! grep -qF 'stale' "$work/guard.err"; then
+    fail "scan guard control: stale exclusion refused for another reason: $(cat "$work/guard.err")"
+fi
+printf '%s\n' "${scan_exclusions[@]}" | grep -v 'password.rs' >"$work/exclusions-gap.txt"
+if scan_guard . "$work/exclusions-gap.txt" 2>"$work/guard.err"; then
+    fail "scan guard control: a marker file dropped from the exclusions passed"
+elif ! grep -qF 'password.rs' "$work/guard.err"; then
+    fail "scan guard control: dropped exclusion refused for another reason: $(cat "$work/guard.err")"
+fi
+rm -rf "$work/crates" "$work/apps"
 
 echo "== golden plan: every command line verbatim =="
 # The plan IS the contract between this script and the card tier: a stage that
@@ -759,7 +1177,7 @@ stages: fmt clippy test doc guards reuse flows product wasm
 + cargo clippy --locked --all-targets -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node -- -D warnings
 + cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
 + python3 -I tools/dev/nextest-groups-check.py
-+ cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-platform)
++ cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-platform) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node
 + echo guards
 + echo reuse
@@ -784,7 +1202,7 @@ stages: fmt clippy test doc guards reuse flows product
 + cargo fmt -p pigeon-cli --check
 + cargo clippy --locked --all-targets -p pigeon-cli -- -D warnings
 + python3 -I tools/dev/nextest-groups-check.py
-+ cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-cli)
++ cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-cli) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli
 + echo guards
 + echo reuse

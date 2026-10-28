@@ -180,7 +180,7 @@ packages you name and everything that depends on them:
    | --- | --- |
    | `fmt` | `cargo fmt -p <set> --check` |
    | `clippy` | `cargo clippy --locked --all-targets -p <set> -- -D warnings`; with `pigeon-platform` in the set also its `wasm32-unknown-unknown` run, as in `just clippy` |
-   | `test` | `nextest-groups-check.py`, then one `cargo nextest run --workspace -E 'rdeps(<package>) \| ...'` with one term per package you named |
+   | `test` | `nextest-groups-check.py`, then one `cargo nextest run --workspace -E 'rdeps(<package>) \| ... \| <scan terms>'` with one term per package you named, plus the workspace-scanning tests (below) |
    | `doc` | `RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps -p <set>` |
    | `guards`, `reuse`, `flows` | the recipes of the same name, whole repository (they are cheap) |
    | `product` | `just product`, only when `pigeon-crypto`, `pigeon-platform`, `pigeon-node` or `pigeon-cli` is in the set |
@@ -190,6 +190,32 @@ packages you name and everything that depends on them:
    `Cargo.toml` runs `./dev just deny` too (and `./dev just shellcheck` if it touches a
    shell script, which already puts it on the full tier, item 5). There is no timing
    stage.
+   **Tests that depend on files outside their crate always run.** The `test` stage
+   adds them to every run, whatever the packages, because `rdeps()` alone skips them
+   when their crate is not a dependent of the one you named. They are the `cc_scan`
+   entries of `tools/dev/ci-crate.sh`, whose header says why:
+   - Walk the whole workspace: `pigeon-proto` `signing_domains::` (the registry of
+     `pigeon.` literals scans every `.rs` file of `crates/` and `apps/`) and
+     `pigeon-crypto` `trusted_revocations` (only the allowed product files may name
+     the unsigned revocation function).
+   - Run another crate's binary: `pigeon-sdk` `node_wire` starts the real
+     `pigeon-node` (the sdk cannot depend on node, ADR 0004).
+   - Read a guide: `pigeon-cli` and `pigeon-node` `guide_tests::` compare
+     `docs/guide/cli.md` and `docs/guide/node.md` with the program.
+
+   Each entry names an anchor file that must exist, and the module entries
+   (`signing_domains`, the two `guide_tests`) also a `mod <name>;` declaration in it;
+   if either is gone the `test` stage fails with "scan anchor missing" or "no longer
+   contains" instead of selecting nothing. A new test of these kinds goes into
+   `cc_scan` in the same card: the completeness guard in `ci-crate-selftest.sh` fails
+   for any `.rs` file under `crates/` or `apps/` that carries a marker (a `"../..`
+   literal, `ancestors()`, two `parent()` calls in one statement,
+   `var("CARGO")`, `CARGO_MANIFEST_DIR`, `ParentDir`, `current_dir()`, `current_exe()`,
+   `file!()`, another crate's `CARGO_BIN_EXE_`, `cargo build -p`) and is neither
+   covered nor on its reviewed exclusion list (the guard is a closed allowlist: a
+   file that names where it lives is a marker file, whatever the shape of the walk;
+   a new file of that kind needs a reasoned row). Every marker is planted in a
+   scratch copy by the self-test.
 3. **`wasm` needs the wasm image.** `./dev` picks it only for `just ci` and `just
    wasm`; for the card tier write `DEV_WASM=1 ./dev just ci-crate pigeon-crypto`.
    Without the image the stage fails with that hint, it never skips.
@@ -207,20 +233,33 @@ packages you name and everything that depends on them:
    would not see them go red. Use a warm volume (handbook, "Warm volumes"): on a cold
    volume the first run compiles everything.
 
+   A card that changes a file under `docs/` or `internal/` still names the crate whose
+   tests read it (the `cc_scan` guide tests run in every call, but the `fmt`, `clippy`
+   and `doc` stages cover only the crates you name):
+
+   | File | Crate to name |
+   | --- | --- |
+   | `docs/guide/cli.md` | `pigeon-cli` |
+   | `docs/guide/node.md` | `pigeon-node` |
+   | `docs/adr/` (ADR text and `docs/adr/vectors/`) | `pigeon-crypto` and `pigeon-proto` |
+
 Self-tests: `bash tools/dev/ci-crate-selftest.sh` (docker-free; fake metadata with
 dev, build and target-specific edges, planted bugs in the set computation, the golden
 plan of every command line, and `cc_main` run end to end with a fake command runner:
 each command prefix failing in turn must turn its own stage red, exit codes 0, 1
 and 2; part of `just ci-selftest`), `bash tools/dev/ci-crate-mutants.sh` (docker-free;
-mutates a copy of `ci-crate.sh` in 23 ways, for example a masked clippy
-status, `fmt` without `--check`, dropped build or target edges; the self-test must
+mutates a copy of `ci-crate.sh` in 37 ways and a copy of the self-test in 10 (47 mutants in all; a
+dropped guard marker or anchor control), for example a masked clippy
+status, `fmt` without `--check`, dropped build or target edges, dropped scan terms; the self-test must
 fail for every one, and the runner exits 1 listing any survivor; `just
 ci-crate-mutants`) and `./dev just ci-crate-live-selftest` (a scratch workspace
 with the real toolchain: a planted failing dependent test, a planted clippy warning,
 an unformatted file and a broken doc link in a dependent are caught; nextest's
 `rdeps()` set is inside the closure for the scratch workspace, with an optional
 dependent that only `--all-features` finds, and for `pigeon-crypto`, `pigeon-sdk` and
-`pigeon-node` of this repository).
+`pigeon-node` of this repository; a planted unregistered `pigeon.` literal in a
+crate outside `rdeps(pigeon-proto)` turns the `test` stage red, while `rdeps()` alone
+stays green).
 
 ## Test memory: nextest threads and groups
 

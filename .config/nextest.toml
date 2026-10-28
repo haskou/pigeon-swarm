@@ -11,6 +11,18 @@
 #   also hold the cross-process `exclusive_memory_lock` around the matrix itself);
 # - the group `nested-cargo` lets one nested-cargo test run at a time (two nested
 #   builds fight over the target directory lock and double the compiler memory).
+# Memory budget of `argon2-heavy` (PS-658): value x 256 MiB per derivation x slots
+# per test process. Each test is its own process, and the `kdf_slots` copies of
+# `sdk`, `store` and `cli` allow 2 derivations per process, so the worst case is
+# max-threads x 2 x 256 MiB = 1 GiB (2 x 256 MiB = 512 MiB when a test takes one
+# slot, the usual case). The other `test-threads` slots hold light tests, and one
+# nested `cargo` adds ~1 GiB, so the VM (7.5 GiB) keeps a wide margin: the largest
+# container peak seen in 7 workspace runs was 2.4 GiB (sampled `docker stats`),
+# with no OOM kill. Raising the value to 3 or 4 was measured and gave no wall-time
+# gain (the run is CPU bound at load ~8 and capped by `test-threads = 4`; noise of
+# 50 s between identical runs hid any gain), so it stays 2. A host with other RAM
+# sets the value so that max-threads x 2 x 256 MiB + 2.5 GiB fits in its memory
+# (PS-641); `tools/dev/nextest-groups-check.py` pins the value.
 # A test is in one group only (the first override that matches wins), so a test
 # that is both goes to `nested-cargo`, the stricter group; the order of the two
 # overrides below is that rule. Nothing is skipped and no retry is added.
@@ -34,7 +46,7 @@ test-group = "nested-cargo"
 
 [[profile.default.overrides]]
 filter = """
-(package(pigeon-cli) & (binary(profile) | test(/^profile::tests::/)))
+(package(pigeon-cli) & (binary(profile) | binary(kdf_slots_semantics) | test(/^profile::tests::/)))
 | (package(pigeon-crypto) & (
     binary(factor_vectors) | binary(mailbox_keys) | binary(prekey_removal)
     | binary(public_surface) | binary(wrap_versioning)
@@ -43,12 +55,13 @@ filter = """
     | test(/^local_protection::wrap_versioning_tests::/) | test(/^mailbox_scalar::tests::/)
   ))
 | (package(pigeon-sdk) & (
-    test(/^identity::tests::/) | test(/^profile::tests::/)
+    test(/^identity::tests::/) | test(/^kdf_slots::/) | test(/^profile::tests::/)
     | test(/^profile::first_message::tests::/) | test(/^profile::own_records::tests::/)
     | test(/^profile::stored_contacts::tests::/)
   ))
 | (package(pigeon-store) & (
     binary(batch_sequence) | binary(contacts) | binary(database) | binary(device_state)
+    | binary(kdf_slots_semantics)
     | binary(own_mailboxes) | binary(own_records) | binary(private_prekeys)
     | binary(profile_records) | binary(received_grants) | binary(transaction)
     | test(/^device_state::tests::/)

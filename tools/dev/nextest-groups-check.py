@@ -28,7 +28,9 @@ Heavy markers (source text, comments included: a comment that names one only
 over-groups a test, which is harmless):
   - argon2-heavy: calls of `exclusive_memory_lock`, `create_password_only`,
     `create_password_only_with_seed`, `unlock_password_only`, `change_password`,
-    `reduce_memory_use`, `strengthen_now`, `pw_key`;
+    `reduce_memory_use`, `strengthen_now`, `pw_key`, `take_slot` (the slot of
+    the `kdf_slots` copies in store, cli and sdk: a test that takes a slot runs
+    a derivation, so it must be inside the group too);
   - nested-cargo: the word `trybuild`; `env!("CARGO")`, `var_os("CARGO")` and
     `var("CARGO")` (also with `"RUSTC"`, also `option_env!`); and any string
     literal that is exactly `"cargo"`, `"rustc"`, `"cargo-clippy"` or
@@ -78,7 +80,7 @@ MARKERS = {
     "argon2-heavy": re.compile(
         r"(?<!fn )\b(?:exclusive_memory_lock|create_password_only(?:_with_seed)?"
         r"|unlock_password_only|change_password|reduce_memory_use|strengthen_now"
-        r"|pw_key)\b"
+        r"|pw_key|take_slot)\b"
     ),
     "nested-cargo": re.compile(
         r"""\btrybuild\b"""

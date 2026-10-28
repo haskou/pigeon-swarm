@@ -170,6 +170,7 @@ EOF
 cat >"$work/good/crates/alpha/tests/support/mod.rs" <<'EOF'
 pub fn definition_only() {}
 pub fn exclusive_memory_lock() {}
+pub fn take_slot() {}
 EOF
 expect_pass "the good fixture workspace" "$work/good"
 
@@ -194,6 +195,13 @@ tree=$(make_tree plant-main-rs-binary)
 mkdir -p "$tree/crates/alpha/tests/folder"
 printf '#[test]\nfn x() { pw_key(); }\n' >"$tree/crates/alpha/tests/folder/main.rs"
 expect_fail "a tests/<dir>/main.rs binary" "pigeon-alpha binary folder" "$tree"
+
+# PS-658 / SE-PS657 F1: the `kdf_slots` copies of store, cli and sdk expose
+# `take_slot`; a test that takes a slot runs a derivation (256 MiB).
+tree=$(make_tree plant-take-slot)
+printf '#[test]\nfn planted() { let _slot = take_slot(); }\n' >"$tree/crates/alpha/tests/slot_user.rs"
+expect_fail "a binary that calls take_slot outside the group" "pigeon-alpha binary slot_user" "$tree"
+expect_fail "its message names the group (take_slot)" "needs group \`argon2-heavy\` but is in no group" "$tree"
 
 tree=$(make_tree plant-unit-file)
 mkdir -p "$tree/crates/alpha/src/ledger"

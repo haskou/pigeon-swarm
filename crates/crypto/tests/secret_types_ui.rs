@@ -34,7 +34,15 @@
 
 #[test]
 fn secret_types_have_none_of_the_forbidden_trait_impls() {
-    let ui = trybuild::TestCases::new();
-    ui.pass("tests/ui/pass/*.rs");
-    ui.compile_fail("tests/ui/fail/*.rs");
+    // Two `TestCases`, one per kind: trybuild checks all the compile-fail files
+    // of a run that has no `pass` file with one `cargo check --keep-going`, and
+    // builds a run that mixes both kinds one file at a time (191 nested `cargo`
+    // calls here, PS-648). Every file is still compiled and its `.stderr`
+    // compared, so nothing is checked less; the pass run goes first, as before.
+    {
+        let pass = trybuild::TestCases::new();
+        pass.pass("tests/ui/pass/*.rs");
+    }
+    let fail = trybuild::TestCases::new();
+    fail.compile_fail("tests/ui/fail/*.rs");
 }

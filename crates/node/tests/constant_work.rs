@@ -3,39 +3,53 @@
 //! sections 2.3 and 2.5): a prober that can time a node must not tell from the
 //! response time whether the node holds a mailbox.
 //!
+//! Since PS-653 (user decision 2026-10-28) the property is proved by operation
+//! counts, not by time: "the same work in every path" is "the same signature
+//! checks, canonical key checks and hashed bytes", read from
+//! `pigeon_crypto::work_count` (card PS-652, feature `test-support`). A count is
+//! exact, cannot flake under host load, and is stronger than a ratio: it fails
+//! on redundant work as well as on skipped work. Every test has two halves: the
+//! reference path has the absolute counts pinned below (so an all-zero or an
+//! all-equal mutant cannot pass), and every other path equals the reference
+//! exactly. The counts belong to the calling thread; every step under test runs
+//! on the test's own thread (the services are synchronous).
+//!
 //! - `Register` refused for the version floor, a tombstone or the held version
 //!   with other bytes costs one signature check, like a record that is accepted
 //!   again (the reference: the held record sent a second time, which verifies
-//!   its signature and changes nothing). Timed at the registry port, where the
+//!   its signature and changes nothing). Counted at the registry port, where the
 //!   rule lives.
 //! - `Put` of an unknown mailbox costs the hash and the signature check of a
-//!   bad proof for a registered mailbox (the reference). A big blob (the hash
-//!   dominates) and a tiny one (the signature check dominates) are timed apart,
-//!   so a skipped half cannot hide behind the other.
-//!
+//!   bad proof for a registered mailbox (the reference). A big blob and a tiny
+//!   one are counted apart, so the hashed bytes follow the blob.
 //! - `ReadIntro` with a bad proof costs one signature check whichever way the
 //!   queue is owned (PS-588, SL-PS584 F2): a queue this node is the custodian of
 //!   (a database read plus the join decode), a listed account the node holds no
 //!   prekeys for, an unknown account (an empty query), and a linking queue (a map
-//!   hit). Each is also held to the lookup bound of PS-559: no case differs from
-//!   another by more than a tenth of one signature check. A read costs about
-//!   five signature checks, so that bound is a small share of a read: each case
-//!   is the lowest of several round medians, which a loaded machine cannot push
-//!   apart unevenly (BUG-015).
+//!   hit). All four do identical work under two conditions: the linking queue
+//!   does the custodian lookup too and drops its answer (`queue_owner` of
+//!   `intro/service.rs`), so it pays the same join decode as a custodian queue,
+//!   and there is no difference to pin: a change to either side moves a count
+//!   (ADR 0021 section 2.14). The two conditions of the equality are:
+//!   (a) the stored join has `StandInDeviceJoin::TYPICAL_DEVICE_COUNT` = 4
+//!   entries, the size of the stand-in join; at another size the decode costs
+//!   one canonical key check per entry and the counts differ (the residual of
+//!   ADR 0021 section 2.14); (b) the identity-key cache is warm. After a restart
+//!   the first lookup of a stored account runs `VerifiedIdentityDoc::verify`,
+//!   for the custodian and listed accounts only, and counts more; the test
+//!   reads the custodian queue once with a good proof before it counts.
 //!
-//! The work is measured in time with the real `pigeon-crypto`: a skipped
-//! signature check is far cheaper than a done one, so the median of each
-//! refusal must reach half of the reference median. Cases are interleaved, so a
-//! slow moment of the machine hits all of them. The numbers are printed (run
-//! with `--nocapture`). Planted-bug control: remove the extra check in
-//! `verify_with_constant_work` of `registry.rs`, or let the `Put` skip the
-//! stand-in verification (tiny blob) or the hash (big blob), and these tests
-//! fail.
-//!
-//! Wall-clock timing needs a quiet machine: `.config/nextest.toml` runs this
-//! binary alone (every test slot is taken) and retries a failed attempt twice,
-//! because a gap that comes from the code is there in every attempt and noise
-//! is not (BUG-016). The bound is not widened.
+//! What counts cannot show: the cost of one operation (cache and heap layout)
+//! and the database reads, which are not counted. The custodian queue reads the
+//! `device_lists` row and the pool row; an unknown account and a linking queue
+//! read the `IdentityDoc` row (a miss) and 2 pool rows; the copy and `peek` of
+//! the `StandInListRecord` is not counted either. It is a residual of
+//! microseconds that no gate could resolve on a loaded machine (BUG-015,
+//! BUG-016); it stays an on-demand measurement for a human, not an assertion.
+//! Planted-bug control: remove the
+//! extra check in `verify_with_constant_work` of `registry.rs`, let the `Put`
+//! skip the stand-in verification or the hash, or remove the stand-in or its
+//! decode on a `ReadIntro`, and these tests fail on a changed count.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -44,12 +58,7 @@
 mod common;
 mod linking_witness;
 
-use std::{
-    hint::black_box,
-    num::NonZeroU64,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{num::NonZeroU64, sync::Arc};
 
 use common::{
     intro_node::IntroNode,
@@ -59,16 +68,15 @@ use common::{
 use libp2p::PeerId;
 use linking_witness::Temporary;
 use pigeon_crypto::{
-    device::DeviceId, device_auth::DeviceAuthKey,
-    identity_records::device_join::stand_in::StandInDeviceJoin, intro_read_proof::IntroReadProof,
+    device::DeviceId,
+    device_auth::DeviceAuthKey,
+    identity_records::device_join::stand_in::StandInDeviceJoin,
+    intro_read_proof::IntroReadProof,
     mailbox_registration::MailboxRegistration,
+    work_count::{self, WorkCounts},
 };
 use pigeon_node::{
-    intro::{
-        ReadOutcome,
-        adapters::{CryptoIntroQueueKeys, CryptoIntroReadVerifier},
-        ports::{IntroQueueKeys, IntroReadVerifier},
-    },
+    intro::{ReadOutcome, adapters::CryptoIntroQueueKeys, ports::IntroQueueKeys},
     mailbox_v1::{
         WriteParts, WriteService,
         replay::{NoConfirms, ReplayWindow},
@@ -83,102 +91,53 @@ use pigeon_proto::{
     mailbox_v1::{ErrorCode, ReadIntro, RegistrationRecord, Response},
 };
 
-/// Runs of each case. The median of this many is stable on a busy machine.
-const RUNS: usize = 201;
-/// Rounds of the `ReadIntro` comparison, and runs of each case in a round
-/// (`lowest_round_medians`). A read costs about five signature checks, so the
-/// 10 % bound is a small share of it and a single median of a loaded machine
-/// can miss it by chance (BUG-015).
-const ROUNDS: usize = 9;
-const ROUND_RUNS: usize = 41;
-/// A refusal must cost at least this share of the reference. A skipped
-/// signature check leaves close to nothing of the cost, so half is a wide
-/// margin against noise.
-const MINIMUM_SHARE_PERCENT: u128 = 50;
-/// The most one `ReadIntro` case may differ from another, as a share of one
-/// signature check: the bound PS-559 set for a registry hit against a miss
-/// (`registry_lookup_work.rs`).
-const MAXIMUM_DIFFERENCE_PERCENT: u128 = 10;
 /// The device whose queue most `ReadIntro` cases read.
 const INTRO_DEVICE_ID: u8 = 1;
 /// A device the custodian account lists but the node holds no prekeys for.
 const LISTED_DEVICE_ID: u8 = 2;
 /// The node clock of the `Put` fixture, in milliseconds.
 const NOW_MS: u64 = 1_800_000_000_000;
-/// A blob big enough that its hash is more than half of the cost of a `Put`
-/// (the hash of 64 KiB is about twice the signature check).
+/// A big blob: its hash dominates the hashed bytes of a `Put`.
 const BIG_BLOB_BYTES: usize = 65_536;
-/// A blob so small that its hash costs next to nothing: the signature check is
-/// almost the whole cost of a `Put`.
+/// A tiny blob: the hashed bytes of a `Put` are almost only the fixed ones, so
+/// the count shows the blob follows the hash and the rest does not.
 const TINY_BLOB_BYTES: usize = 64;
+/// The work of one `Register` at the registry port, whatever its answer: one
+/// signature check, and the hash of the mailbox id: 53 = 20 (prefix
+/// `pigeon.mailbox-id.v1`) + 33 (serialized mailbox key), ADR 0001 prefix table.
+const REGISTER_WORK: WorkCounts = WorkCounts {
+    classical_signature_checks: 1,
+    post_quantum_signature_checks: 0,
+    canonical_key_checks: 0,
+    hashed_bytes: 53,
+};
+/// The fixed work of a `Put` with a bad proof besides the hash of the blob: one
+/// signature check. The mailbox id is not hashed again: the hashed bytes are
+/// the blob alone.
+const PUT_WORK_WITHOUT_BLOB: WorkCounts = WorkCounts {
+    classical_signature_checks: 1,
+    post_quantum_signature_checks: 0,
+    canonical_key_checks: 0,
+    hashed_bytes: 0,
+};
+/// The work of a `ReadIntro` with a bad proof for a queue of an account (the
+/// custodian, a listed device, an unknown account): one signature check, the
+/// join decode (or its stand-in, 4 entries: one canonical key check each) and
+/// the hash of the queue key: 58 = 25 (prefix `pigeon.intro-queue-key.v1`) + 32
+/// (account id) + 1 (device id), ADR 0001 prefix table.
+const ACCOUNT_READ_WORK: WorkCounts = WorkCounts {
+    classical_signature_checks: 1,
+    post_quantum_signature_checks: 0,
+    canonical_key_checks: 4,
+    hashed_bytes: 58,
+};
 
-/// A named piece of work to time.
-struct Case<'a> {
-    name: &'static str,
-    work: Box<dyn FnMut() + 'a>,
-}
-
-/// Median time of each case over `runs` interleaved runs.
-fn run_medians(cases: &mut [Case<'_>], runs: usize) -> Vec<Duration> {
-    let mut timings: Vec<Vec<Duration>> = vec![Vec::with_capacity(runs); cases.len()];
-    for _ in 0..runs {
-        for (case, timing) in cases.iter_mut().zip(&mut timings) {
-            let start = Instant::now();
-            (case.work)();
-            timing.push(start.elapsed());
-        }
-    }
-    timings
-        .into_iter()
-        .map(|mut timing| {
-            timing.sort();
-            timing[runs / 2]
-        })
-        .collect()
-}
-
-/// Median time of each case over [`RUNS`] interleaved runs.
-fn medians(cases: &mut [Case<'_>]) -> Vec<Duration> {
-    run_medians(cases, RUNS)
-}
-
-/// The lowest of [`ROUNDS`] medians of each case, each median over
-/// [`ROUND_RUNS`] interleaved runs. Other work on the machine only ever adds
-/// time, and it adds unevenly to the cases, so a spread of whole-run medians
-/// under load says nothing about the code. The lowest round median of a case
-/// is the one that load touched least; a real cost difference of the code is in
-/// every round and stays in the lowest one, so the bound still tells it.
-fn lowest_round_medians(cases: &mut [Case<'_>]) -> Vec<Duration> {
-    let mut lowest = run_medians(cases, ROUND_RUNS);
-    for _ in 1..ROUNDS {
-        for (lowest, round) in lowest.iter_mut().zip(run_medians(cases, ROUND_RUNS)) {
-            *lowest = (*lowest).min(round);
-        }
-    }
-    lowest
-}
-
-/// Checks that every case after the first (the reference) costs at least
-/// [`MINIMUM_SHARE_PERCENT`] of it, and prints the numbers.
-fn assert_equal_work(cases: &mut [Case<'_>]) {
-    let medians = medians(cases);
-    assert_share_of_reference(cases, &medians);
-}
-
-/// The check of [`assert_equal_work`] over medians that are already measured.
-fn assert_share_of_reference(cases: &[Case<'_>], medians: &[Duration]) {
-    let reference = medians[0];
-    for (case, median) in cases.iter().zip(medians) {
-        println!("{:<40} median {median:?}", case.name);
-    }
-    for (case, median) in cases.iter().zip(medians).skip(1) {
-        assert!(
-            median.as_nanos() * 100 >= reference.as_nanos() * MINIMUM_SHARE_PERCENT,
-            "{} costs {median:?}, the reference {:?}: work was skipped",
-            case.name,
-            cases[0].name,
-        );
-    }
+/// Runs `work` and returns its result with the operations it did on this
+/// thread. Earlier work (fixtures sign and verify too) is dropped first.
+fn counted<T>(work: impl FnOnce() -> T) -> (T, WorkCounts) {
+    work_count::reset();
+    let result = work();
+    (result, work_count::take())
 }
 
 fn wire(record: &MailboxRegistration) -> RegistrationRecord {
@@ -227,36 +186,24 @@ fn a_refused_register_does_the_signature_work_of_an_accepted_one() {
         assert_eq!(service.register(&wire(refused)), RegisterDecision::Denied);
     }
 
-    // Timed at the registry, where the rule lives: through the service every
+    // Counted at the registry, where the rule lives: through the service every
     // request also pays for the canonical check of its keys, which is the same
     // for all of them and would hide a skipped signature check.
-    let mut cases = [
-        registry_case("register: held record again (reference)", &registry, &held),
-        registry_case("register: version below the floor", &registry, &below_floor),
-        registry_case(
-            "register: same version, other bytes",
-            &registry,
-            &other_bytes,
-        ),
-        registry_case("register: tombstone floor", &registry, &removed),
-    ];
-    assert_equal_work(&mut cases);
-}
-
-/// A `Register` of `record` at the registry, under an open admission policy.
-fn registry_case<'a>(
-    name: &'static str,
-    registry: &'a MemoryMailboxRegistry,
-    record: &'a MailboxRegistration,
-) -> Case<'a> {
     let admission = AdmissionPolicy::Open {
         max_mailboxes: NonZeroU64::new(8).unwrap(),
     };
-    Case {
-        name,
-        work: Box::new(move || {
-            black_box(registry.register(record, admission).unwrap());
-        }),
+    let reference = counted(|| registry.register(&held, admission).unwrap()).1;
+    assert_eq!(
+        reference, REGISTER_WORK,
+        "the held record again (reference)"
+    );
+    for (name, refused) in [
+        ("version below the floor", &below_floor),
+        ("same version, other bytes", &other_bytes),
+        ("tombstone floor", &removed),
+    ] {
+        let (_, work) = counted(|| registry.register(refused, admission).unwrap());
+        assert_eq!(work, reference, "register: {name}");
     }
 }
 
@@ -278,9 +225,18 @@ fn is_denied(response: &Response) -> bool {
     matches!(response, Response::Error(ErrorCode::Denied))
 }
 
+/// The work of a `Put` with a bad proof for a blob of `blob_bytes`.
+fn put_work(blob_bytes: usize) -> WorkCounts {
+    WorkCounts {
+        hashed_bytes: PUT_WORK_WITHOUT_BLOB.hashed_bytes + blob_bytes,
+        ..PUT_WORK_WITHOUT_BLOB
+    }
+}
+
 /// The `Put` of an unknown mailbox against a bad proof for a known one, for a
-/// blob of `blob_bytes`.
-fn assert_unknown_put_costs_a_bad_proof(blob_bytes: usize) {
+/// blob of `blob_bytes`: both hash the blob and check one signature (the
+/// unknown one against the stand-in key), and the hashed bytes follow the blob.
+fn assert_unknown_put_does_the_work_of_a_bad_proof(blob_bytes: usize) {
     let (registry, registration) = registration_service();
     let known = Owner::new();
     assert_eq!(
@@ -294,39 +250,34 @@ fn assert_unknown_put_costs_a_bad_proof(blob_bytes: usize) {
     let bad_proof = known.put_signed_by(&fresh_write_key(), &blob, NOW_MS);
     let unknown = Owner::new().put(&blob, NOW_MS);
 
-    assert!(is_denied(&service.put(false, &bad_proof)));
-    assert!(is_denied(&service.put(false, &unknown)));
-
-    let mut cases = [
-        Case {
-            name: "put: bad proof, known mailbox (reference)",
-            work: Box::new(|| {
-                black_box(service.put(false, &bad_proof));
-            }),
-        },
-        Case {
-            name: "put: unknown mailbox",
-            work: Box::new(|| {
-                black_box(service.put(false, &unknown));
-            }),
-        },
-    ];
-    assert_equal_work(&mut cases);
+    let (response, reference) = counted(|| service.put(false, &bad_proof));
+    assert!(is_denied(&response));
+    assert_eq!(
+        reference,
+        put_work(blob_bytes),
+        "put: bad proof, known mailbox (reference), {blob_bytes} byte blob"
+    );
+    let (response, work) = counted(|| service.put(false, &unknown));
+    assert!(is_denied(&response));
+    assert_eq!(
+        work, reference,
+        "put: unknown mailbox, {blob_bytes} byte blob"
+    );
 }
 
-/// The hash dominates the reference (about 60 % of it), so a `Put` that
-/// skipped the hash but kept the signature check falls below the bound.
+/// The hashed bytes of the blob are in the count, so a `Put` that skipped the
+/// hash falls short by the size of the blob.
 #[test]
 fn a_put_of_an_unknown_mailbox_does_the_hash_work_of_a_bad_proof() {
-    assert_unknown_put_costs_a_bad_proof(BIG_BLOB_BYTES);
+    assert_unknown_put_does_the_work_of_a_bad_proof(BIG_BLOB_BYTES);
 }
 
-/// The hash is negligible, the signature check dominates, so a `Put` that
-/// hashed but skipped the signature check falls below the bound, which the big
-/// blob cannot show (the hash alone is above half of its reference).
+/// With a tiny blob the fixed work is the whole count, so a `Put` that hashed
+/// but skipped the signature check (or the key check) differs in its own count,
+/// which the big blob cannot make plainer.
 #[test]
 fn a_put_of_an_unknown_mailbox_does_the_signature_work_of_a_bad_proof() {
-    assert_unknown_put_costs_a_bad_proof(TINY_BLOB_BYTES);
+    assert_unknown_put_does_the_work_of_a_bad_proof(TINY_BLOB_BYTES);
 }
 
 /// A signer of a `ReadIntro` proof: the node it names and the challenge nonce
@@ -391,8 +342,8 @@ impl<'a> ReadTarget<'a> {
 
 /// `count` read requests for `target`, each on its own fresh challenge for its
 /// own peer and each carrying the wrong proof of the target, a key the queue is
-/// not bound to. They are made before the timing starts, so the timed work is
-/// the `read` call alone (the challenge is redeemed inside it, as in
+/// not bound to. They are made before the counting starts, so the counted work
+/// is the `read` call alone (the challenge is redeemed inside it, as in
 /// production).
 fn bad_proof_reads(
     node: &IntroNode,
@@ -416,42 +367,28 @@ fn bad_proof_reads(
         .collect()
 }
 
-/// A `ReadIntro` case that spends the prepared `reads` one per run and checks
-/// each answer is `Denied`.
-fn read_case<'a>(
-    name: &'static str,
-    node: &'a IntroNode,
-    reads: Vec<(ReadIntro, PeerId)>,
-) -> Case<'a> {
-    let mut reads = reads.into_iter();
-    Case {
-        name,
-        work: Box::new(move || {
-            let (request, reader) = reads.next().unwrap();
-            let outcome = node.intro.read(&request, &reader).unwrap();
-            assert_eq!(black_box(outcome), ReadOutcome::Denied);
-        }),
-    }
-}
-
 /// A `ReadIntro` with a bad proof costs one signature check and the same
 /// lookup work, whoever owns the queue (SL-PS584 F2, ADR 0021 sections 2.4 and
 /// 2.7): the custodian lookup of a hit reads the database and decodes the join,
-/// a miss reads nothing, a linking queue is a map hit. The signature check is
-/// timed apart as the yardstick of the difference bound.
+/// a miss decodes the stand-in join, a linking queue is a map hit that makes
+/// the custodian lookup anyway and drops it. All four equal the pinned count:
+/// the linking queue's equalisation is part of the property, so a linking
+/// queue that skipped it differs by the key checks of the join.
 #[test]
-fn a_read_intro_with_a_bad_proof_costs_the_same_for_every_queue_owner() {
+fn a_read_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner() {
     let node = IntroNode::new(&[]);
     let alice = Account::alice();
     // The node is the custodian of device 1 of `alice`; the others are listed (a
     // join and a bundle) but the node holds no prekeys for them.
     // The list has 4 devices on purpose: as many as the stand-in join of the
-    // custodian lookup (the decode costs one key check per entry; a list of
-    // another size decodes in proportion, about 24.5 us per device in release:
-    // the residual of ADR 0021 section 2.14, so the 10% bound holds only near 4
-    // entries). Planted bugs: removing the stand-in, its decode or the linking
-    // lookup fails this test in debug; removing only the pool row read on a
-    // miss fails it in release only (about 1 us, below the debug bound).
+    // custodian lookup (the decode costs one key check per entry, so a list of
+    // another size would decode in proportion and the counts would differ: the
+    // residual of ADR 0021 section 2.14). Planted bugs: removing the stand-in,
+    // its decode or the linking lookup changes a count. Removing only a
+    // database read changes no count: the custodian queue reads the
+    // `device_lists` and pool rows, an unknown or linking queue reads the
+    // `IdentityDoc` row (a miss) and 2 pool rows, and the `StandInListRecord`
+    // copy and `peek` is not counted either.
     let custodian_device = Device::new(INTRO_DEVICE_ID);
     let other_devices: Vec<Device> = (LISTED_DEVICE_ID..)
         .take(StandInDeviceJoin::TYPICAL_DEVICE_COUNT - 1)
@@ -514,51 +451,35 @@ fn a_read_intro_with_a_bad_proof_costs_the_same_for_every_queue_owner() {
         );
     }
 
-    // One signature check, the yardstick: the adapter on the stand-in-like bad
-    // proof of a prepared read, repeated.
-    let verifier = CryptoIntroReadVerifier::new(&node.peer);
-    let yardstick_key = custodian_device.public_key();
-    let (yardstick, _) = bad_proof_reads(&node, &custodian, 1).remove(0);
-
-    let mut cases = [
-        read_case(
-            "read intro: bad proof, custodian (reference)",
-            &node,
-            bad_proof_reads(&node, &custodian, ROUNDS * ROUND_RUNS),
-        ),
-        read_case(
-            "read intro: bad proof, listed, not custodian",
-            &node,
-            bad_proof_reads(&node, &listed, ROUNDS * ROUND_RUNS),
-        ),
-        read_case(
-            "read intro: unknown account",
-            &node,
-            bad_proof_reads(&node, &unknown, ROUNDS * ROUND_RUNS),
-        ),
-        read_case(
-            "read intro: bad proof, linking queue",
-            &node,
-            bad_proof_reads(&node, &linking, ROUNDS * ROUND_RUNS),
-        ),
-        Case {
-            name: "one signature check (yardstick)",
-            work: Box::new(|| {
-                black_box(verifier.verifies(
-                    &yardstick_key,
-                    &yardstick.account_id,
-                    yardstick.device_id,
-                    &yardstick.challenge_nonce,
-                    &yardstick.auth_proof,
-                ));
-            }),
-        },
-    ];
-    let medians = lowest_round_medians(&mut cases);
-    let (reads, signature) = (&medians[..4], medians[4]);
-    assert_share_of_reference(&cases[..4], reads);
-    println!("one signature check (yardstick)          median {signature:?}");
-    assert_difference_within_bound(reads, signature);
+    // Each read is made before the counting starts; the counted work is the
+    // `read` call alone.
+    let reads_of = |target: &ReadTarget<'_>| bad_proof_reads(&node, target, 1).remove(0);
+    let work_of = |target: &ReadTarget<'_>| {
+        let (request, reader) = reads_of(target);
+        let (outcome, work) = counted(|| node.intro.read(&request, &reader).unwrap());
+        assert_eq!(outcome, ReadOutcome::Denied);
+        work
+    };
+    let custodian_work = work_of(&custodian);
+    assert_eq!(
+        custodian_work, ACCOUNT_READ_WORK,
+        "read intro: bad proof, custodian (reference)"
+    );
+    assert_eq!(
+        work_of(&listed),
+        custodian_work,
+        "read intro: bad proof, listed, not custodian"
+    );
+    assert_eq!(
+        work_of(&unknown),
+        custodian_work,
+        "read intro: unknown account"
+    );
+    assert_eq!(
+        work_of(&linking),
+        custodian_work,
+        "read intro: bad proof, linking queue"
+    );
 }
 
 /// A read request with the proof of the key the queue is bound to.
@@ -574,18 +495,4 @@ fn good_read(node: &IntroNode, target: &ReadTarget<'_>) -> (ReadIntro, PeerId) {
         challenge_nonce: nonce,
     };
     (request, reader)
-}
-
-/// Checks that the slowest and the fastest of `medians` differ by at most
-/// [`MAXIMUM_DIFFERENCE_PERCENT`] of one `signature` check.
-fn assert_difference_within_bound(medians: &[Duration], signature: Duration) {
-    let slowest = medians.iter().max().unwrap();
-    let fastest = medians.iter().min().unwrap();
-    let difference = slowest.abs_diff(*fastest);
-    println!("slowest - fastest read                   {difference:?}");
-    assert!(
-        difference.as_nanos() * 100 <= signature.as_nanos() * MAXIMUM_DIFFERENCE_PERCENT,
-        "the cases differ by {difference:?}, over {MAXIMUM_DIFFERENCE_PERCENT}% of a signature \
-         check ({signature:?}): the lookup costs tell the owners apart"
-    );
 }

@@ -10,30 +10,35 @@
 //! its own identity key around a bad kyber signature, and a test cannot make
 //! one (the signing key never leaves `pigeon-crypto`, and this crate depends on
 //! no cryptographic library). Its cost is bounded by that of an accepted
-//! publish, which also checks all three signatures and then stores. So three
-//! publishes are timed through the real handler, each run from a fresh source
-//! prefix so the rate never gets in the way:
+//! publish, which also checks all three signatures and then stores.
+//!
+//! Since PS-653 (user decision 2026-10-28) the cost is proved by operation
+//! counts from `pigeon_crypto::work_count` (card PS-652), not by time. Three
+//! publishes go through the real handler, each from a fresh source prefix so the
+//! rate never gets in the way, and each has exactly the counts pinned below:
 //!
 //! - step 7: a non-canonical identity key, refused at the first key form check
-//!   (one `is_canonical` and what comes before it);
+//!   (no signature check at all);
 //! - step 12 on the first signature (one `XEdDSA` verification);
 //! - an accepted publish (three verifications, then the commit): the ceiling of
 //!   a refusal on the last signature.
 //!
-//! The numbers are printed (run with `--nocapture`) and recorded on the card.
-//! The asserts keep the order the numbers must have, which a handler that
-//! skipped a signature check or ran the check before the rate would break. The
-//! token count is exact, not timed: five refusals from one prefix empty its
-//! bucket, the sixth is `QUOTA_EXCEEDED`.
+//! The denial-of-service bound of the ADR is then a comparison of counts: the signature checks
+//! of a refusal are never more than those of an accepted publish, and a refusal
+//! at step 7 does fewer than one at step 12. A handler that skipped a signature
+//! check, ran one twice, or ran the check before the rate changes a count. The
+//! token count is exact too: five refusals from one prefix empty its bucket, the
+//! sixth is `QUOTA_EXCEEDED`.
+//!
+//! What counts cannot show: the cost of one operation, or the commit. The
+//! commit is a database write, not a counted operation; it is the part of the
+//! accepted publish that only the ceiling argument above covers.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
 
 use common::{
     intro_node::IntroNode,
@@ -42,14 +47,43 @@ use common::{
         NON_CANONICAL_POINT, NoStoredAccounts, linking_service, splice, with_curve_point,
     },
 };
+use pigeon_crypto::work_count::{self, WorkCounts};
 use pigeon_node::{
     connection_gate::SourcePrefix,
     linking::{LinkingLimits, LinkingService, PublishOutcome, PublishRate},
 };
 use pigeon_proto::mailbox_v1::LinkingBundleBytes;
 
-/// Runs of each refusal: the median of this many is stable on a busy machine.
-const RUNS: usize = 101;
+/// The work of a publish refused at step 7: the key form check refuses the
+/// identity key after its canonical key check, so no signature is checked and
+/// nothing is hashed.
+const AT_KEY_FORMS_WORK: WorkCounts = WorkCounts {
+    classical_signature_checks: 0,
+    post_quantum_signature_checks: 0,
+    canonical_key_checks: 1,
+    hashed_bytes: 0,
+};
+/// The work of a publish refused at step 12 on the first signature: the three
+/// key form checks of the bundle, the 53 bytes of `AccountId::of` (53 = 20
+/// prefix `pigeon.account-id.v1` + 33 serialized identity key, ADR 0001 prefix
+/// table), and one signature check. `publish` never hashes the linking
+/// fingerprint.
+const AT_FIRST_SIGNATURE_WORK: WorkCounts = WorkCounts {
+    classical_signature_checks: 1,
+    post_quantum_signature_checks: 0,
+    canonical_key_checks: 3,
+    hashed_bytes: 53,
+};
+/// The work of an accepted publish: the work of the first-signature refusal,
+/// two more signature checks, and the queue key of `open_linking_queue`: 111 =
+/// 53 + 58, where 58 = 25 (prefix `pigeon.intro-queue-key.v1`) + 32 (account id)
+/// + 1 (device id).
+const ACCEPTED_WORK: WorkCounts = WorkCounts {
+    classical_signature_checks: 3,
+    post_quantum_signature_checks: 0,
+    canonical_key_checks: 3,
+    hashed_bytes: 111,
+};
 
 fn service(node: &IntroNode) -> LinkingService {
     linking_service(
@@ -57,7 +91,7 @@ fn service(node: &IntroNode) -> LinkingService {
         Arc::new(NoStoredAccounts),
         LinkingLimits {
             publish_rate: PublishRate::default(),
-            // Room for every accepted publish of the timing run.
+            // Room for the accepted publish.
             linking_reserve_bytes: u64::MAX,
             max_tracked_prefixes: 4_096,
         },
@@ -87,34 +121,20 @@ fn forged_at(node: &IntroNode, offset: usize) -> LinkingBundleBytes {
     LinkingBundleBytes::new(splice(victim.bytes(), other.bytes(), offset))
 }
 
-/// One publish to time: the requests (one per run, each sent from its own
-/// source prefix) and the answer every request must get.
-struct Timed {
-    requests: Vec<LinkingBundleBytes>,
+/// One publish to count: the request and the answer it must get.
+struct Case {
+    name: &'static str,
+    request: LinkingBundleBytes,
     answer: PublishOutcome,
+    work: WorkCounts,
 }
 
-/// Median time of each case over its runs. The cases are interleaved, one
-/// run of each in turn, so a slow moment of the machine reaches all of them.
-fn interleaved_medians(service: &LinkingService, cases: &[Timed]) -> Vec<Duration> {
-    let mut timings: Vec<Vec<Duration>> = vec![Vec::with_capacity(RUNS); cases.len()];
-    for run in 0..RUNS {
-        for (index, (case, timing)) in cases.iter().zip(&mut timings).enumerate() {
-            // A prefix of its own for every request: the rate never answers.
-            let prefix = SourcePrefix::V6(u128::try_from(index * RUNS + run).unwrap());
-            let start = Instant::now();
-            let outcome = service.publish(&case.requests[run], Some(prefix));
-            timing.push(start.elapsed());
-            assert_eq!(outcome, case.answer, "case {index}, run {run}");
-        }
-    }
-    timings
-        .into_iter()
-        .map(|mut timing| {
-            timing.sort();
-            timing[RUNS / 2]
-        })
-        .collect()
+/// Runs `work` and returns its result with the operations it did on this
+/// thread. Earlier work (the fixtures sign and verify too) is dropped first.
+fn counted<T>(work: impl FnOnce() -> T) -> (T, WorkCounts) {
+    work_count::reset();
+    let result = work();
+    (result, work_count::take())
 }
 
 #[test]
@@ -122,42 +142,44 @@ fn the_worst_refusal_at_step_12_costs_at_most_an_accepted_publish() {
     let node = IntroNode::new(&[]);
     let service = service(&node);
     let cases = [
-        Timed {
-            requests: (0..RUNS).map(|_| at_key_forms(&node)).collect(),
+        Case {
+            name: "step 7, non-canonical identity key",
+            request: at_key_forms(&node),
             answer: PublishOutcome::Invalid,
+            work: AT_KEY_FORMS_WORK,
         },
-        Timed {
-            requests: (0..RUNS)
-                .map(|_| forged_at(&node, BUNDLE_SIGNATURE_AT))
-                .collect(),
+        Case {
+            name: "step 12, first signature (1 verify)",
+            request: forged_at(&node, BUNDLE_SIGNATURE_AT),
             answer: PublishOutcome::Denied,
+            work: AT_FIRST_SIGNATURE_WORK,
         },
-        Timed {
-            requests: (0..RUNS).map(|_| accepted(&node)).collect(),
+        Case {
+            name: "accepted (3 verifies + commit), ceiling",
+            request: accepted(&node),
             answer: PublishOutcome::Applied,
+            work: ACCEPTED_WORK,
         },
     ];
-    let medians = interleaved_medians(&service, &cases);
-    let (key_form, one_verify, accepted) = (medians[0], medians[1], medians[2]);
-    // Both include the same key form checks; the second adds two verifications
-    // and the commit, so the difference over two is a ceiling of one verification.
-    let per_verify = accepted.saturating_sub(one_verify) / 2;
-    println!("step 7, non-canonical identity key        median {key_form:?}");
-    println!("step 12, first signature (1 verify)       median {one_verify:?}");
-    println!("accepted (3 verifies + commit), ceiling   median {accepted:?}");
-    println!("one verification, at most                 about {per_verify:?}");
-    println!(
-        "worst refusal / first-signature refusal <= {:.2}",
-        accepted.as_secs_f64() / one_verify.as_secs_f64(),
-    );
-
+    let mut measured = Vec::new();
+    for (index, case) in cases.iter().enumerate() {
+        // A prefix of its own for every request: the rate never answers.
+        let prefix = SourcePrefix::V6(u128::try_from(index).unwrap());
+        let (outcome, work) = counted(|| service.publish(&case.request, Some(prefix)));
+        assert_eq!(outcome, case.answer, "{}", case.name);
+        assert_eq!(work, case.work, "{}", case.name);
+        measured.push(work);
+    }
+    // The DoS bound as a comparison of counts: a refusal at step 12 checks more
+    // than one at step 7, and an accepted publish checks more than a
+    // first-signature refusal, so no refusal does more than an accepted one.
+    let signature_checks: Vec<u32> = measured
+        .iter()
+        .map(|work| work.classical_signature_checks)
+        .collect();
     assert!(
-        one_verify > key_form,
-        "a refusal at step 12 costs more than one at step 7"
-    );
-    assert!(
-        accepted > one_verify,
-        "an accepted publish checks two more signatures than a first-signature refusal"
+        signature_checks[0] < signature_checks[1] && signature_checks[1] < signature_checks[2],
+        "signature checks per case: {signature_checks:?}"
     );
 }
 

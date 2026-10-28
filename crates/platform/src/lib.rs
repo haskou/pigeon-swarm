@@ -8,7 +8,8 @@
 //! key files next to the database ([`key_files`], ADR 0008 section 2.10) and the
 //! platform capabilities of the key protection ([`capability`], ADR 0008
 //! section 2.9 rule 1) and the unbuffered, optionally echo-free reading of
-//! secret lines from standard input ([`terminal`], PS-408). Real logic for the other adapters
+//! secret lines from standard input ([`terminal`], PS-408) and the
+//! suspend-counting monotonic clock of deadlines ([`monotonic`], PS-233). Real logic for the other adapters
 //! lands in later cards.
 
 pub mod capability;
@@ -17,6 +18,7 @@ mod hardening;
 pub mod key_files;
 mod key_log;
 pub mod memory;
+pub mod monotonic;
 pub mod terminal;
 
 pub use hardening::{HardenError, Hardening, harden_process};

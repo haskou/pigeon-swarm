@@ -6,20 +6,24 @@
 //! the targets is a wasm problem. On a native target `wasm_bindgen_test` leaves
 //! the cases out, which is why these files are harmless in `cargo test`.
 //!
-//! One case is not cryptography: it asserts the platform capability the key
-//! protection reads on the web build (ADR 0008 section 2.9 rule 1, card PS-307),
-//! which only a real `wasm32` build can show.
+//! Three cases are not cryptography: they assert the platform capability and
+//! the password rule the key protection reads on the web build (ADR 0008
+//! section 2.9 rule 1, cards PS-307 and PS-233) and the browser readings of
+//! the suspend-counting monotonic clock (PS-233), which only a real `wasm32`
+//! build can show.
 //!
 //! This directory has a `mod.rs`, so cargo does not build it as a test target of
 //! its own; the two files above include it with `mod wasm_cases;`.
 
 use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::local_protection::{MonotonicClock, PasswordRule};
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_registration::{MailboxRegistration, RegistrationOutcome, VersionFloor};
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::prekeys::generate_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::capability::{NoPasswordCapability, PlatformClass};
+use pigeon_platform::monotonic::{SuspendCountingClock, UNREADABLE_READING_STEP};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 use crate::support::{Peer, SEED_V1, SEED_V2, clock, hex, identity_of};
@@ -89,6 +93,31 @@ fn the_web_build_has_no_no_password_mode() {
         NoPasswordCapability::CURRENT,
         NoPasswordCapability::Unavailable
     );
+}
+
+/// Card PS-233: the web build requires the password (ADR 0008 section 2.5 D3),
+/// read through the re-export of the key protection.
+#[wasm_bindgen_test]
+fn the_web_build_requires_the_password() {
+    assert_eq!(PasswordRule::CURRENT, PasswordRule::Mandatory);
+}
+
+/// Card PS-233: the production monotonic clock reads `performance.now()` in
+/// the browser and in Node (a failed reading would report at least
+/// `UNREADABLE_READING_STEP`) and advances.
+#[wasm_bindgen_test]
+fn the_web_suspend_counting_clock_reads_the_platform_and_advances() {
+    let clock = SuspendCountingClock::start();
+    let first = clock.now();
+    assert!(
+        first < UNREADABLE_READING_STEP,
+        "a reading failed: {first:?}"
+    );
+    // `Instant` panics on this target: the bound is a number of reads, far
+    // more than a coarsened `performance.now()` (100 microseconds) needs.
+    let advanced = (0..50_000_000_u32).any(|_| clock.now() > first);
+    assert!(advanced, "the clock did not advance");
+    assert!(clock.now() < UNREADABLE_READING_STEP);
 }
 
 /// Card PS-493: a mailbox registration record is signed and verified with real

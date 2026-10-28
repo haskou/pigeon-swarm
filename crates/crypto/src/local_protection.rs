@@ -33,6 +33,14 @@
 //!   unlock may pass `Proceed` (section 2.4 rule (d));
 //! - every re-wrap opens the current wrap first, in the same call, so the root
 //!   key, `m` and `pinned` it carries over come from a verified tag.
+// Module-wide because clippy refuses lint attributes on a `use` item
+// (`useless_attribute`); `public_items.txt` lists every re-export, and
+// `tests/public_inventory.rs` fails on any `pub use` it does not list.
+#![expect(
+    clippy::pub_use,
+    reason = "card PS-233: `PasswordRule` and `MonotonicClock` moved to pigeon-platform \
+              and keep their public paths here; `public_items.txt` lists the re-exports"
+)]
 
 pub mod database_key;
 pub mod device_key_wrap;
@@ -50,7 +58,6 @@ mod wrap_versioning_tests;
 mod wrap_writer;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use pigeon_platform::memory::MemoryProbe;
 use subtle::ConstantTimeEq as _;
@@ -65,32 +72,16 @@ use crate::random;
 use crate::secret::Secret;
 use crate::seed::Seed;
 
-/// Whether this platform may write or read a wrap without a password (ADR
-/// 0002 section 2.6): a capability of the platform, not a user choice.
-///
-/// The writer and the reader also consult the platform capability of
-/// `pigeon-platform` themselves (ADR 0008 section 2.9 rule 1): on the web and
-/// on mobile the no-password mode is refused even when this rule says
-/// [`PasswordRule::Optional`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PasswordRule {
-    /// Desktop: the password is optional (only with a hardware factor).
-    Optional,
-    /// Web, and mobile in v1: the password is mandatory; no-password wraps
-    /// are refused.
-    Mandatory,
-}
-
-/// A monotonic time source for the Argon2 duration of the raise policy (ADR
-/// 0002 section 2.5: "the monotonic time of the Argon2 call just performed").
-///
-/// Read only when a raise is possible (a password mode, a known memory
-/// reading and an untaken [`UpgradeGate`]), so the web, whose probe reads
-/// `None`, never needs one that works.
-pub trait MonotonicClock: Send + Sync {
-    /// Time since an arbitrary fixed origin; never decreases.
-    fn now(&self) -> Duration;
-}
+/// The platform capability of ADR 0002 section 2.6 (`password_optional`) and
+/// the monotonic time port: both moved to `pigeon-platform` (card PS-233),
+/// next to their adapters (`PasswordRule::CURRENT`, `SuspendCountingClock`),
+/// and keep their public paths here, as `crate::clock::Clock` does (ADR 0004
+/// section 4). The writer and the reader still consult the platform
+/// capability `NoPasswordCapability::CURRENT` themselves (ADR 0008 section
+/// 2.9 rule 1).
+pub use pigeon_platform::capability::PasswordRule;
+/// The monotonic time port; see [`PasswordRule`] for why it moved (card PS-233).
+pub use pigeon_platform::monotonic::MonotonicClock;
 
 /// "At most one raise attempt per process start" (ADR 0002 section 2.5 rule
 /// 1). The process creates one at start-up and passes it to every unlock.

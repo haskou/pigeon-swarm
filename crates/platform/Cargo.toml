@@ -28,9 +28,12 @@ zeroize = { workspace = true }
 # Android) safely, so this crate keeps `unsafe_code = "forbid"`. Only unix has
 # resource limits; the other targets compile `harden_process` as a documented
 # no-op. The `termios` feature (no new crate: it only turns on a module of the
-# same `rustix`) turns the echo of a terminal off for `terminal` (PS-408).
+# same `rustix`) turns the echo of a terminal off for `terminal` (PS-408). The
+# `time` feature (no new crate either) reads the suspend-counting clocks
+# `CLOCK_BOOTTIME` (Linux, Android) and Apple's `CLOCK_MONOTONIC` for
+# `monotonic` (PS-233).
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["termios"] }
+rustix = { workspace = true, features = ["termios", "time"] }
 
 # The browser has no system clock that `std` can read (`SystemTime::now` panics
 # on `wasm32-unknown-unknown`), so `clock::SystemClock` reads JavaScript

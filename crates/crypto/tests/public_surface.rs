@@ -75,9 +75,9 @@ use pigeon_crypto::local_protection::mailbox_key_wrap::{
     WrappedMailboxKey, WrappedMailboxWriteKey,
 };
 use pigeon_crypto::local_protection::{
-    MonotonicClock, RootKey, UnlockEnvironment, Unlocked, UpgradeGate, WrappedRootKey,
-    change_password, create_password_only, create_password_only_with_seed, reduce_memory_use,
-    strengthen_now, unlock_password_only,
+    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, Unlocked, UpgradeGate,
+    WrappedRootKey, change_password, create_password_only, create_password_only_with_seed,
+    reduce_memory_use, strengthen_now, unlock_password_only,
 };
 use pigeon_crypto::mailbox_key::{
     MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature, mailbox_id_of,
@@ -363,6 +363,10 @@ fn every_local_protection_function_has_the_documented_signature() {
         &UnlockEnvironment<'a>,
     ) -> Result<WrappedRootKey, LocalProtectionError> = strengthen_now;
     let _: fn(&(dyn MonotonicClock + 'static)) -> Duration = <dyn MonotonicClock>::now;
+    // PS-233: both re-exported from pigeon-platform with their variants and
+    // the platform rule of this build.
+    let _: [PasswordRule; 2] = [PasswordRule::Optional, PasswordRule::Mandatory];
+    let _: PasswordRule = PasswordRule::CURRENT;
     let _: fn(&WrappedRootKey) -> u8 = WrappedRootKey::factor_kind_id;
     // PS-235 (ADR 0013): the root key hedged with the seed; the health check.
     let _: for<'a> fn(

@@ -2,14 +2,16 @@
 //! The platform side of opening a profile: memory reading, a monotonic clock
 //! and the one raise attempt of this process (ADR 0002 section 2.5). Moved out
 //! of `profile.rs` unchanged (PS-685) to keep that file under the size limit.
-
-use std::time::{Duration, Instant};
+//!
+//! The monotonic clock is `pigeon_platform::monotonic::SuspendCountingClock`,
+//! which counts the time the device is suspended (card PS-233); the `Instant`
+//! of `std` does not on Linux, Android, macOS and iOS.
 
 use pigeon_crypto::{
     kdf::UnlockBudget,
     local_protection::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate},
 };
-use pigeon_platform::memory::MemoryProbe;
+use pigeon_platform::{memory::MemoryProbe, monotonic::SuspendCountingClock};
 
 /// The platform side of the unlock chain: memory reading, a monotonic clock
 /// and the one raise attempt of this process (ADR 0002 section 2.5).
@@ -30,7 +32,7 @@ impl Environment {
     pub(crate) fn system() -> Self {
         Self::with_ports(
             Box::new(pigeon_platform::memory::SystemMemoryProbe),
-            Box::new(ProcessClock(Instant::now())),
+            Box::new(SuspendCountingClock::start()),
         )
     }
 
@@ -52,7 +54,7 @@ impl Environment {
     pub(super) fn for_open() -> Self {
         Self::with_ports(
             Box::new(super::test_environment::UnknownMemory),
-            Box::new(ProcessClock(Instant::now())),
+            Box::new(SuspendCountingClock::start()),
         )
     }
 
@@ -73,14 +75,5 @@ impl Environment {
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &self.gate,
         })
-    }
-}
-
-/// Monotonic time since the process built it, for the raise policy.
-struct ProcessClock(Instant);
-
-impl MonotonicClock for ProcessClock {
-    fn now(&self) -> Duration {
-        self.0.elapsed()
     }
 }

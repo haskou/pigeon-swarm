@@ -12,8 +12,15 @@
 //!   (Secure Enclave access control, a Windows Hello key, a TPM policy) makes
 //!   the chip require user presence at every use, never a prompt inside the app.
 //!
+//! - [`PasswordRule`] is the `password_optional` capability of ADR 0002
+//!   section 2.6, narrowed by ADR 0008 section 2.5 D3: the password is optional
+//!   only on a desktop with hardware that enforces user presence
+//!   ([`PresenceHardware`]: macOS and Windows), never on Linux, mobile or the
+//!   web in v1 (card PS-233).
+//!
 //! The target `cfg` lives here because this crate is the only one with platform
-//! `cfg` (ADR 0004); the crypto crate reads [`NoPasswordCapability::CURRENT`].
+//! `cfg` (ADR 0004); the crypto crate reads [`NoPasswordCapability::CURRENT`]
+//! and re-exports [`PasswordRule`] as `pigeon_crypto::local_protection::PasswordRule`.
 
 /// The kind of platform this build runs on, as far as key protection cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +96,62 @@ pub enum Presence {
     NotEnforced,
 }
 
+/// Whether this platform has hardware that can make a key require user
+/// presence at every use (ADR 0008 section 2.5 D3): Touch ID with the Secure
+/// Enclave on macOS, Windows Hello on Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresenceHardware {
+    /// macOS and Windows.
+    Available,
+    /// Linux (a TPM PIN is a password, not presence) and every other target.
+    Absent,
+}
+
+impl PresenceHardware {
+    /// The presence hardware of the target this crate was compiled for.
+    pub const CURRENT: Self = if cfg!(any(target_os = "macos", target_os = "windows")) {
+        Self::Available
+    } else {
+        Self::Absent
+    };
+}
+
+/// Whether this platform may write or read a wrap without a password (ADR
+/// 0002 section 2.6, `password_optional`): a capability of the platform, not a
+/// user choice. Moved here from `pigeon-crypto` (card PS-233), which
+/// re-exports it as `pigeon_crypto::local_protection::PasswordRule`.
+///
+/// The writer and the reader of `pigeon-crypto` also consult
+/// [`NoPasswordCapability::CURRENT`] themselves (ADR 0008 section 2.9 rule 1):
+/// on the web and on mobile the no-password mode is refused even when a caller
+/// passes [`PasswordRule::Optional`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordRule {
+    /// A desktop with presence hardware: the password is optional (only with
+    /// a hardware factor whose key enforces presence).
+    Optional,
+    /// Linux, mobile and the web in v1: the password is mandatory; no-password
+    /// wraps are refused.
+    Mandatory,
+}
+
+impl PasswordRule {
+    /// The rule of a platform of `class` with `hardware` (ADR 0008 section 2.5
+    /// D3: optional only where user presence can be enforced, never on Linux,
+    /// mobile or the web in v1).
+    #[must_use]
+    pub const fn of(class: PlatformClass, hardware: PresenceHardware) -> Self {
+        match (class, hardware) {
+            (PlatformClass::Desktop, PresenceHardware::Available) => Self::Optional,
+            (PlatformClass::Desktop, PresenceHardware::Absent)
+            | (PlatformClass::Web | PlatformClass::Mobile, _) => Self::Mandatory,
+        }
+    }
+
+    /// The rule of this build.
+    pub const CURRENT: Self = Self::of(PlatformClass::CURRENT, PresenceHardware::CURRENT);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +184,68 @@ mod tests {
             NoPasswordCapability::CURRENT,
             NoPasswordCapability::of(PlatformClass::CURRENT)
         );
+    }
+
+    const ALL_CLASSES: [PlatformClass; 3] = [
+        PlatformClass::Desktop,
+        PlatformClass::Web,
+        PlatformClass::Mobile,
+    ];
+    const ALL_HARDWARE: [PresenceHardware; 2] =
+        [PresenceHardware::Available, PresenceHardware::Absent];
+
+    #[test]
+    fn the_password_is_optional_only_on_a_desktop_with_presence_hardware() {
+        assert_eq!(
+            PasswordRule::of(PlatformClass::Desktop, PresenceHardware::Available),
+            PasswordRule::Optional
+        );
+    }
+
+    #[test]
+    fn a_desktop_without_presence_hardware_requires_the_password() {
+        assert_eq!(
+            PasswordRule::of(PlatformClass::Desktop, PresenceHardware::Absent),
+            PasswordRule::Mandatory
+        );
+    }
+
+    #[test]
+    fn web_and_mobile_require_the_password_whatever_their_hardware() {
+        for class in [PlatformClass::Web, PlatformClass::Mobile] {
+            for hardware in ALL_HARDWARE {
+                assert_eq!(
+                    PasswordRule::of(class, hardware),
+                    PasswordRule::Mandatory,
+                    "{class:?} {hardware:?}"
+                );
+            }
+        }
+    }
+
+    /// No platform makes the password optional where the writer's own
+    /// capability has no no-password mode.
+    #[test]
+    fn an_optional_password_implies_the_no_password_capability() {
+        for class in ALL_CLASSES {
+            for hardware in ALL_HARDWARE {
+                if PasswordRule::of(class, hardware) == PasswordRule::Optional {
+                    assert_eq!(
+                        NoPasswordCapability::of(class),
+                        NoPasswordCapability::PresenceEnforcedOnly,
+                        "{class:?} {hardware:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The test host is Linux: no presence hardware, so the password is
+    /// mandatory (ADR 0008 section 2.5 D3: no no-password mode on Linux).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn this_linux_build_requires_the_password() {
+        assert_eq!(PresenceHardware::CURRENT, PresenceHardware::Absent);
+        assert_eq!(PasswordRule::CURRENT, PasswordRule::Mandatory);
     }
 }

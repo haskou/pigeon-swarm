@@ -1,0 +1,425 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The checks N1 to N6 of the new device (ADR 0025 section 2.8.3) with a real
+//! seed, real records, a real temporary identity and real libsignal sessions.
+//! Every refusal is asserted by the rule that fired, so a test cannot pass
+//! because an earlier rule refused for another reason.
+
+use std::sync::Arc;
+
+use pigeon_core::envelope::Envelope;
+use pigeon_crypto::{
+    clock::Clock, device_auth::DeviceAuthKey,
+    identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
+};
+use pigeon_platform::clock::ManualClock;
+
+use super::*;
+use crate::linking::{
+    LinkingError,
+    payload::{CarriedGrant, PayloadError},
+    test_support::{
+        Existing, NewDevice, bare_payload, grant, manual_clock, millis_now, provision,
+        seal_payload_bytes, seal_payload_with_binding,
+    },
+};
+
+const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+
+struct Scene {
+    clock: Arc<ManualClock>,
+    existing: Existing,
+    new: NewDevice,
+    nonce: [u8; LINKING_NONCE_BYTES],
+}
+
+fn scene() -> Scene {
+    let clock = manual_clock();
+    let existing = Existing::new(clock.as_ref());
+    let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
+    let nonce = new.identity.with_nonce(|nonce| *nonce);
+    Scene {
+        clock,
+        existing,
+        new,
+        nonce,
+    }
+}
+
+impl Scene {
+    fn as_clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock) as Arc<dyn Clock>
+    }
+
+    fn judge(&self, blob: &[u8]) -> Result<AcceptedProvisioning, BlobRefusal> {
+        judge_blob(&self.new.identity, &self.as_clock(), blob)
+    }
+
+    fn blob(&self) -> Vec<u8> {
+        provision(&self.existing, &self.new, &self.nonce, vec![], &self.clock)
+            .0
+            .blob
+    }
+
+    fn payload_blob(&self, payload: &[u8]) -> Vec<u8> {
+        seal_payload_bytes(&self.existing, &self.new, payload, &self.clock).0
+    }
+
+    fn refusal(&self, blob: &[u8]) -> BlobRefusal {
+        match self.judge(blob) {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("the blob was accepted"),
+        }
+    }
+}
+
+#[test]
+fn a_provisioning_that_passes_n1_to_n5_is_accepted_with_its_seed_records_and_grants() {
+    let scene = scene();
+    let grants = vec![
+        grant(1, b"public", scene.clock.as_ref()),
+        grant(2, b"public", scene.clock.as_ref()),
+    ];
+    let (sealed, _) = provision(
+        &scene.existing,
+        &scene.new,
+        &scene.nonce,
+        grants,
+        &scene.clock,
+    );
+    let accepted = scene.judge(&sealed.blob).expect("accepted");
+    assert_eq!(
+        accepted.account_id(),
+        &scene.existing.account.account_id().expect("account id")
+    );
+    assert_eq!(accepted.total_grants(), 2);
+    assert_eq!(accepted.grants().len(), 2);
+    assert_eq!(
+        accepted.initiator().device_id(),
+        scene.existing.account.device_id()
+    );
+    assert_eq!(
+        accepted.identity_doc_bytes(),
+        scene.existing.identity_doc.as_slice()
+    );
+    assert_eq!(
+        accepted.device_list_bytes(),
+        scene.existing.device_list.as_slice()
+    );
+}
+
+#[test]
+fn n1_a_blob_for_another_invitation_does_not_decrypt() {
+    let scene = scene();
+    let other = NewDevice::new(scene.clock.as_ref(), millis_now(scene.clock.as_ref()));
+    let (sealed, _) = provision(&scene.existing, &other, &scene.nonce, vec![], &scene.clock);
+    assert!(matches!(scene.refusal(&sealed.blob), BlobRefusal::Open(_)));
+}
+
+#[test]
+fn n1_a_header_that_names_another_sender_than_the_message_does_not_decrypt() {
+    let scene = scene();
+    let blob = scene.blob();
+    let mut envelope = Envelope::decode(&blob).expect("envelope");
+    let stranger = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
+    envelope.sender_identity = stranger
+        .seed
+        .identity()
+        .expect("identity")
+        .public_key()
+        .expect("key");
+    assert!(matches!(
+        scene.refusal(&envelope.encode()),
+        BlobRefusal::Open(_)
+    ));
+}
+
+#[test]
+fn n1_bytes_that_are_no_envelope_are_dropped() {
+    let scene = scene();
+    for junk in [vec![], vec![0; 10], vec![1; 4000]] {
+        assert!(matches!(
+            scene.refusal(&junk),
+            BlobRefusal::Envelope(_) | BlobRefusal::Open(_)
+        ));
+    }
+}
+
+#[test]
+fn n2_an_identity_doc_of_another_account_is_refused() {
+    let mut scene = scene();
+    let stranger = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
+    scene.existing.identity_doc = stranger.identity_doc.clone();
+    let blob = scene.blob();
+    assert!(matches!(scene.refusal(&blob), BlobRefusal::IdentityDoc(_)));
+}
+
+#[test]
+fn n2_a_device_list_that_does_not_verify_under_the_senders_keys_is_refused() {
+    let mut scene = scene();
+    let stranger = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
+    scene.existing.device_list = stranger.device_list.clone();
+    let blob = scene.blob();
+    assert!(matches!(scene.refusal(&blob), BlobRefusal::DeviceList(_)));
+}
+
+#[test]
+fn n2_a_device_list_that_revokes_the_sender_key_is_refused() {
+    let mut scene = scene();
+    scene.existing.device_list = scene.existing.device_list_revoking_this_device(2);
+    let blob = scene.blob();
+    assert_eq!(scene.refusal(&blob), BlobRefusal::SenderNotActive);
+}
+
+#[test]
+fn n2_a_device_list_that_gives_the_senders_id_to_another_key_is_refused() {
+    let mut scene = scene();
+    let other_key = DeviceAuthKey::generate().expect("device key");
+    scene.existing.device_list = scene.existing.device_list_listing(&other_key, 2);
+    let blob = scene.blob();
+    assert!(matches!(scene.refusal(&blob), BlobRefusal::Open(_)));
+}
+
+#[test]
+fn n3_a_payload_that_breaks_the_strict_reader_is_refused() {
+    let scene = scene();
+    let seed = crate::linking::test_support::SEED;
+    let mut trailing = bare_payload(seed, &scene.nonce, 0);
+    trailing.push(0);
+    let mut wrong_version = bare_payload(seed, &scene.nonce, 0);
+    wrong_version[0] = 2;
+    let mut count_above_total = bare_payload(seed, &scene.nonce, 0);
+    let length = count_above_total.len();
+    count_above_total[length - 1] = 1;
+    let truncated = bare_payload(seed, &scene.nonce, 0)[..80].to_vec();
+    for (payload, expected) in [
+        (trailing, PayloadError::TrailingBytes),
+        (wrong_version, PayloadError::UnknownVersion),
+        (count_above_total, PayloadError::CountAboveTotal),
+        (truncated, PayloadError::Truncated),
+    ] {
+        let blob = scene.payload_blob(&payload);
+        assert_eq!(scene.refusal(&blob), BlobRefusal::Payload(expected));
+    }
+}
+
+#[test]
+fn n4_a_provisioning_with_another_nonce_than_the_invitation_is_refused() {
+    let scene = scene();
+    let mut nonce = scene.nonce;
+    nonce[LINKING_NONCE_BYTES - 1] ^= 1;
+    let (sealed, _) = provision(&scene.existing, &scene.new, &nonce, vec![], &scene.clock);
+    assert_eq!(scene.refusal(&sealed.blob), BlobRefusal::Nonce);
+}
+
+#[test]
+fn n5_a_seed_of_another_account_than_the_sender_is_refused() {
+    let scene = scene();
+    let blob = scene.payload_blob(&bare_payload(OTHER_SEED, &scene.nonce, 0));
+    assert_eq!(scene.refusal(&blob), BlobRefusal::SeedNotTheSenders);
+}
+
+#[test]
+fn n5_a_seed_that_is_not_canonical_is_refused() {
+    let scene = scene();
+    let blob = scene.payload_blob(&bare_payload(&[b'!'; 64], &scene.nonce, 0));
+    assert_eq!(scene.refusal(&blob), BlobRefusal::Seed);
+}
+
+/// One complete read round (the answer was not full) on a fresh accumulator.
+fn one_round(scene: &Scene, blobs: &[Vec<u8>]) -> Result<RoundOutcome, LinkingError> {
+    ProvisioningRounds::default().add_round(&scene.new.identity, &scene.as_clock(), blobs, false)
+}
+
+fn accepted(outcome: Result<RoundOutcome, LinkingError>) -> AcceptedProvisioning {
+    match outcome {
+        Ok(RoundOutcome::Accepted(accepted)) => *accepted,
+        Ok(RoundOutcome::Waiting) => panic!("the round kept waiting"),
+        Ok(RoundOutcome::AnotherDeviceAnswered) => panic!("another device answered"),
+        Err(error) => panic!("the round failed: {error}"),
+    }
+}
+
+impl Scene {
+    fn blob_of(&self, existing: &Existing) -> Vec<u8> {
+        provision(existing, &self.new, &self.nonce, vec![], &self.clock)
+            .0
+            .blob
+    }
+}
+
+#[test]
+fn n2_a_grant_for_a_network_outside_the_frames_identity_doc_is_refused() {
+    let scene = scene();
+    let outside = vec![grant(1, b"elsewhere", scene.clock.as_ref())];
+    let (sealed, _) = provision(
+        &scene.existing,
+        &scene.new,
+        &scene.nonce,
+        outside,
+        &scene.clock,
+    );
+    assert_eq!(
+        scene.refusal(&sealed.blob),
+        BlobRefusal::GrantNetworkNotInIdentityDoc
+    );
+}
+
+#[test]
+fn n2_a_binding_that_does_not_verify_for_the_temporary_responder_is_refused() {
+    let scene = scene();
+    let payload = bare_payload(crate::linking::test_support::SEED, &scene.nonce, 0);
+    let (blob, _) = seal_payload_with_binding(
+        &scene.existing,
+        &scene.new,
+        &payload,
+        &scene.clock,
+        |binding| binding[0] ^= 1,
+    );
+    assert!(matches!(
+        scene.refusal(&blob),
+        BlobRefusal::Open(ProvisioningError::Binding(_))
+    ));
+}
+
+#[test]
+fn n6_blobs_of_two_accounts_that_pass_n1_to_n5_end_the_invitation_and_accept_nothing() {
+    let scene = scene();
+    let other = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
+    let blobs = [scene.blob(), scene.blob_of(&other)];
+    assert!(matches!(
+        one_round(&scene, &blobs),
+        Ok(RoundOutcome::AnotherDeviceAnswered)
+    ));
+}
+
+#[test]
+fn n6_the_order_of_the_blobs_does_not_decide_which_account_counts() {
+    let scene = scene();
+    let other = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
+    let blobs = [scene.blob_of(&other), scene.blob()];
+    assert!(matches!(
+        one_round(&scene, &blobs),
+        Ok(RoundOutcome::AnotherDeviceAnswered)
+    ));
+}
+
+#[test]
+fn n6_several_blobs_of_one_account_count_as_one_and_the_first_is_used() {
+    let scene = scene();
+    let blobs = [scene.blob(), scene.blob()];
+    let taken = accepted(one_round(&scene, &blobs));
+    assert_eq!(
+        taken.account_id(),
+        &scene.existing.account.account_id().expect("id")
+    );
+}
+
+#[test]
+fn n6_blobs_that_fail_n1_to_n5_do_not_count_and_do_not_block_a_valid_one() {
+    let scene = scene();
+    let other = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
+    let mut wrong_nonce = scene.nonce;
+    wrong_nonce[0] ^= 0xFF;
+    let junk = provision(&other, &scene.new, &wrong_nonce, vec![], &scene.clock)
+        .0
+        .blob;
+    let blobs = [vec![0; 3], junk, scene.blob()];
+    assert!(matches!(
+        one_round(&scene, &blobs),
+        Ok(RoundOutcome::Accepted(_))
+    ));
+}
+
+#[test]
+fn n6_a_round_without_a_valid_blob_keeps_waiting() {
+    let scene = scene();
+    assert!(matches!(
+        one_round(&scene, &[vec![0; 3]]),
+        Ok(RoundOutcome::Waiting)
+    ));
+    assert!(matches!(one_round(&scene, &[]), Ok(RoundOutcome::Waiting)));
+}
+
+#[test]
+fn n6_two_accounts_read_in_two_rounds_end_the_invitation_and_accept_nothing() {
+    let scene = scene();
+    let other = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
+    let mut rounds = ProvisioningRounds::default();
+    let identity = &scene.new.identity;
+    let clock = scene.as_clock();
+    let first = rounds.add_round(identity, &clock, &[scene.blob()], true);
+    assert!(
+        matches!(first, Ok(RoundOutcome::Waiting)),
+        "a full answer is not the end"
+    );
+    let second = rounds.add_round(identity, &clock, &[scene.blob_of(&other)], false);
+    assert!(matches!(second, Ok(RoundOutcome::AnotherDeviceAnswered)));
+    let after = rounds.add_round(identity, &clock, &[scene.blob()], false);
+    assert!(
+        matches!(after, Err(LinkingError::Ended)),
+        "nothing is accepted afterwards"
+    );
+}
+
+#[test]
+fn n6_the_account_of_an_earlier_round_counts_whichever_account_came_later() {
+    let scene = scene();
+    let other = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
+    let mut rounds = ProvisioningRounds::default();
+    let identity = &scene.new.identity;
+    let clock = scene.as_clock();
+    let first = rounds.add_round(identity, &clock, &[scene.blob_of(&other)], true);
+    assert!(matches!(first, Ok(RoundOutcome::Waiting)));
+    let second = rounds.add_round(identity, &clock, &[scene.blob()], false);
+    assert!(matches!(second, Ok(RoundOutcome::AnotherDeviceAnswered)));
+}
+
+#[test]
+fn n6_a_provisioning_is_accepted_only_when_the_last_answer_was_not_full() {
+    let scene = scene();
+    let mut rounds = ProvisioningRounds::default();
+    let identity = &scene.new.identity;
+    let clock = scene.as_clock();
+    let full = rounds.add_round(identity, &clock, &[scene.blob()], true);
+    assert!(matches!(full, Ok(RoundOutcome::Waiting)));
+    let next = rounds.add_round(identity, &clock, &[], false);
+    assert!(matches!(next, Ok(RoundOutcome::Accepted(_))));
+}
+
+#[test]
+fn n6_a_replay_of_the_same_account_in_a_later_round_is_not_a_second_account() {
+    let scene = scene();
+    let mut rounds = ProvisioningRounds::default();
+    let identity = &scene.new.identity;
+    let clock = scene.as_clock();
+    let first = rounds.add_round(identity, &clock, &[scene.blob()], true);
+    assert!(matches!(first, Ok(RoundOutcome::Waiting)));
+    let second = rounds.add_round(identity, &clock, &[scene.blob()], false);
+    assert!(matches!(second, Ok(RoundOutcome::Accepted(_))));
+}
+
+/// The marker on `AcceptedProvisioning` is its own wipe: the seed and the
+/// grants are wiped holders and the plaintext is the session's `Zeroizing`
+/// buffer. The destructuring names every field and has no `..`, so a field
+/// added later must be classified here (review SL-PS024 F6).
+#[test]
+fn the_secret_fields_of_an_accepted_provisioning_are_wiped_holders() {
+    fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+    const _: fn(AcceptedProvisioning) -> Seed = |accepted| accepted.seed;
+    const _: fn(AcceptedProvisioning) -> Vec<CarriedGrant> = |accepted| accepted.grants;
+    const _: fn(AcceptedProvisioning) -> BoundProvisioning = |accepted| accepted.bound;
+    const _: fn(AcceptedProvisioning) = |accepted| {
+        let AcceptedProvisioning {
+            bound: _,
+            layout: _,
+            account_id: _,
+            seed: _,
+            grants: _,
+            total_grants: _,
+            identity_doc: _,
+            device_list: _,
+        } = accepted;
+    };
+    assert_zeroize_on_drop::<Seed>();
+    assert_zeroize_on_drop::<pigeon_crypto::write_grant::WriteGrant>();
+}

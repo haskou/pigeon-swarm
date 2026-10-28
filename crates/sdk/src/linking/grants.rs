@@ -48,7 +48,7 @@ pub fn plan_grants(mut grants: Vec<CarriedGrant>, room: usize) -> Result<GrantPl
     grants.sort_by(|left, right| left.order_key().cmp(&right.order_key()));
     if grants
         .windows(2)
-        .any(|pair| pair[0].order_key() == pair[1].order_key())
+        .any(|pair| matches!(pair, [left, right] if left.order_key() == right.order_key()))
     {
         return Err(GrantError::Duplicate);
     }

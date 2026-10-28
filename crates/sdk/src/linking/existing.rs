@@ -18,9 +18,9 @@
 //!    verified target, puts it at the node of E2 and starts the pending
 //!    linking.
 
-use std::{sync::Arc, time::SystemTime};
+use std::{sync::Arc, time::Duration};
 
-use pigeon_crypto::clock::Clock;
+use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
 
 use super::{
     LinkingError,
@@ -48,17 +48,21 @@ pub struct ProvisioningReceipt {
 /// lately and the one linking in progress.
 pub struct ExistingDevice {
     clock: Arc<dyn Clock>,
+    monotonic: Arc<dyn MonotonicClock>,
     sent: SentAccounts,
     pending: Option<PendingLinking>,
 }
 
 impl ExistingDevice {
     /// A device with nothing provisioned and nothing pending (what a restart
-    /// gives).
+    /// gives). `clock` is the wall clock of the checks on dates; `monotonic`
+    /// times the wait for the reply (ADR 0025 section 2.8.4, value LV10), so
+    /// that a wall clock set forward or back neither ends it nor extends it.
     #[must_use]
-    pub fn new(clock: Arc<dyn Clock>) -> Self {
+    pub fn new(clock: Arc<dyn Clock>, monotonic: Arc<dyn MonotonicClock>) -> Self {
         Self {
             clock,
+            monotonic,
             sent: SentAccounts::default(),
             pending: None,
         }
@@ -159,7 +163,7 @@ impl ExistingDevice {
             temporary_account: *bundle.account_id(),
             temporary_identity_key: *bundle.identity_public_key(),
             temporary_device_key: *bundle.device_auth_public_key(),
-            sent_at: self.clock.now(),
+            sent_at: self.monotonic.now(),
             overflow: sealed.overflow,
             total_grants: sealed.total,
         }));
@@ -174,8 +178,8 @@ impl ExistingDevice {
         Ok(())
     }
 
-    fn end_pending_at_timeout(&mut self) {
-        let now: SystemTime = self.clock.now();
+    pub(super) fn end_pending_at_timeout(&mut self) {
+        let now: Duration = self.monotonic.now();
         if self
             .pending
             .as_ref()
@@ -185,6 +189,10 @@ impl ExistingDevice {
         }
     }
 }
+
+mod accept;
+
+pub use accept::{AcceptedReply, ReplyEvent};
 
 #[cfg(test)]
 mod tests;

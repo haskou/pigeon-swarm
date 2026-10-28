@@ -14,14 +14,15 @@ use std::{sync::Arc, time::SystemTime};
 use pigeon_core::{
     account::Account,
     envelope::Envelope,
-    frame::{self, FrameLayout},
+    frame::{self, FRAME_OVERHEAD_BYTES, FRAME_VERSION, FrameLayout},
     registration::{first_records, network_ids},
 };
 use pigeon_crypto::{
     clock::Clock,
-    device_auth::DeviceAuthKey,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
-        device_list::VerifiedDeviceList,
+        RecordSigner,
+        device_list::{DeviceSet, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
         linking_bundle::{
             target::VerifiedLinkingTarget,
@@ -31,8 +32,13 @@ use pigeon_crypto::{
     },
     mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
+    secret_payload::SecretPayload,
     seed::Seed,
-    session::linking::responder::{BoundProvisioning, UnboundProvisioning},
+    session::linking::{
+        initiator::ProvisioningSession,
+        plaintext::ProvisioningPlaintext,
+        responder::{BoundProvisioning, UnboundProvisioning},
+    },
     write_grant::WriteGrant,
 };
 use pigeon_platform::clock::ManualClock;
@@ -61,11 +67,18 @@ pub(super) struct Existing {
     pub(super) identity_doc: Vec<u8>,
     pub(super) device_list: Vec<u8>,
     pub(super) verified_list: VerifiedDeviceList,
+    pub(super) doc: VerifiedIdentityDoc,
 }
 
 impl Existing {
     pub(super) fn new(clock: &dyn Clock) -> Self {
-        let account = Account::from_seed_bytes(SEED, RegistrationId::generate()).expect("account");
+        Self::with_seed(SEED, clock)
+    }
+
+    /// An existing device of the account of `seed_bytes`.
+    pub(super) fn with_seed(seed_bytes: &[u8; 64], clock: &dyn Clock) -> Self {
+        let account =
+            Account::from_seed_bytes(seed_bytes, RegistrationId::generate()).expect("account");
         let device_key = DeviceAuthKey::generate().expect("device key");
         let networks = network_ids(&[b"public".to_vec()]).expect("networks");
         let records = first_records(&account, &device_key, networks, clock).expect("records");
@@ -79,13 +92,73 @@ impl Existing {
         let verified_list =
             VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).expect("list");
         Self {
-            seed: Seed::from_provisioning(SEED).expect("seed"),
+            seed: Seed::from_provisioning(seed_bytes).expect("seed"),
             account,
             device_key,
             identity_doc: records.identity_doc,
             device_list: records.device_list,
             verified_list,
+            doc,
         }
+    }
+
+    /// A `DeviceList` of this account, signed by its keys, that lists
+    /// `listed` under the id of this device (and so not this device's key), at
+    /// `version`.
+    pub(super) fn device_list_listing(&self, listed: &DeviceAuthKey, version: u64) -> Vec<u8> {
+        let mut devices = DeviceSet::new();
+        devices
+            .add(
+                self.account.device_id(),
+                listed.public_key().expect("public key"),
+            )
+            .expect("added");
+        self.signed_list(version, &devices)
+    }
+
+    /// A `DeviceList` of this account that lists this device's key and then
+    /// revokes it, at `version`.
+    pub(super) fn device_list_revoking_this_device(&self, version: u64) -> Vec<u8> {
+        let mut devices = DeviceSet::new();
+        let key = self.device_key.public_key().expect("public key");
+        devices.add(self.account.device_id(), key).expect("added");
+        devices.revoke(&key).expect("revoked");
+        self.signed_list(version, &devices)
+    }
+
+    /// A `DeviceList` of this account, signed by its keys, in which this
+    /// device's key and a fresh one both claim this device's id: the larger
+    /// key holds the id and the smaller is on standby. Returns the list and
+    /// the key on standby.
+    pub(super) fn device_list_with_a_standby_key(
+        &self,
+        version: u64,
+    ) -> (Vec<u8>, DeviceAuthPublicKey) {
+        let own = self.device_key.public_key().expect("public key");
+        let other = DeviceAuthKey::generate()
+            .expect("device key")
+            .public_key()
+            .expect("public key");
+        let mut first = DeviceSet::new();
+        first.add(self.account.device_id(), own).expect("added");
+        let mut second = DeviceSet::new();
+        second.add(self.account.device_id(), other).expect("added");
+        let merged = first.merge(&second).expect("merged");
+        let standby = if own.serialize() < other.serialize() {
+            own
+        } else {
+            other
+        };
+        (self.signed_list(version, &merged), standby)
+    }
+
+    fn signed_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
+        let identity = self.account.identity().expect("identity");
+        let identity_pq = self.account.identity_pq().expect("identity pq");
+        RecordSigner::new(&identity, &identity_pq)
+            .expect("signer")
+            .device_list(version, devices)
+            .expect("signed")
     }
 
     pub(super) fn own(&self) -> OwnDevice<'_> {
@@ -185,6 +258,9 @@ pub(super) struct ScriptedConnector {
     pub(super) proven_peer: Vec<u8>,
     /// What `FetchLinkingBundle` answers.
     pub(super) served: Result<LinkingBundleBytes, TransportError>,
+    /// The bundle the node took by `PublishLinkingBundle`, served instead of
+    /// `served` once there is one.
+    published: Arc<Mutex<Option<LinkingBundleBytes>>>,
     /// The blobs that were put, in order.
     pub(super) puts: Arc<Mutex<Vec<Vec<u8>>>>,
     /// How many tickets were reserved.
@@ -198,6 +274,7 @@ pub(super) struct ScriptedConnector {
 pub(super) struct ScriptedNode {
     proven_peer: Vec<u8>,
     served: Result<LinkingBundleBytes, TransportError>,
+    published: Arc<Mutex<Option<LinkingBundleBytes>>>,
     puts: Arc<Mutex<Vec<Vec<u8>>>>,
     reserves: Arc<Mutex<usize>>,
     put_error: Option<TransportError>,
@@ -209,6 +286,7 @@ impl ScriptedConnector {
         Self {
             proven_peer: peer.to_bytes(),
             served: Ok(bundle.to_wire()),
+            published: Arc::new(Mutex::new(None)),
             puts: Arc::new(Mutex::new(Vec::new())),
             reserves: Arc::new(Mutex::new(0)),
             put_error: None,
@@ -231,6 +309,7 @@ impl LinkingConnector for ScriptedConnector {
         Ok(ScriptedNode {
             proven_peer: self.proven_peer.clone(),
             served: self.served.clone(),
+            published: Arc::clone(&self.published),
             puts: Arc::clone(&self.puts),
             reserves: Arc::clone(&self.reserves),
             put_error: self.put_error.clone(),
@@ -245,20 +324,24 @@ impl LinkingNode for ScriptedNode {
 
     async fn publish_linking_bundle(
         &mut self,
-        _bundle: &VerifiedLinkingBundle,
+        bundle: &VerifiedLinkingBundle,
     ) -> Result<(), TransportError> {
-        Err(TransportError::UnexpectedResponse)
+        *self.published.lock().expect("published") = Some(bundle.to_wire());
+        Ok(())
     }
 
     async fn fetch_linking_bundle(
         &mut self,
         _account_id: &[u8; ACCOUNT_ID_LEN],
     ) -> Result<LinkingBundleBytes, TransportError> {
-        self.served.clone()
+        match self.published.lock().expect("published").clone() {
+            Some(bundle) => Ok(bundle),
+            None => self.served.clone(),
+        }
     }
 
     async fn close_linking(&mut self, _identity: &TemporaryIdentity) -> Result<(), TransportError> {
-        Err(TransportError::UnexpectedResponse)
+        Ok(())
     }
 
     async fn reserve_linking_intro(
@@ -286,7 +369,7 @@ impl LinkingNode for ScriptedNode {
         &mut self,
         _identity: &TemporaryIdentity,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
-        Err(TransportError::UnexpectedResponse)
+        Ok(self.puts.lock().expect("puts").clone())
     }
 }
 
@@ -338,4 +421,141 @@ pub(super) fn provision(
     .expect("sealed");
     let bound = new.receive(existing, &sealed.blob, Arc::clone(clock) as Arc<dyn Clock>);
     (sealed, bound)
+}
+
+/// Seals `payload`, whatever it holds, as the provisioning of `existing` to
+/// `new`: the frame, the binding and the session are the real ones; only the
+/// payload bytes are the test's, so a test can break one rule of N3 at a time.
+/// Returns the blob and the session, in state "one message sent".
+pub(super) fn seal_payload_bytes(
+    existing: &Existing,
+    new: &NewDevice,
+    payload: &[u8],
+    clock: &Arc<ManualClock>,
+) -> (Vec<u8>, ProvisioningSession) {
+    seal_payload_with_binding(existing, new, payload, clock, |_| {})
+}
+
+/// As [`seal_payload_bytes`], but `tamper` may change the CB1 binding bytes
+/// that go into the frame (the session and its message stay real), so a test
+/// can show that a binding which does not verify for the responder is refused.
+pub(super) fn seal_payload_with_binding(
+    existing: &Existing,
+    new: &NewDevice,
+    payload: &[u8],
+    clock: &Arc<ManualClock>,
+    tamper: impl FnOnce(&mut Vec<u8>),
+) -> (Vec<u8>, ProvisioningSession) {
+    let identity = existing.seed.identity().expect("identity");
+    let mut session = ProvisioningSession::start(
+        &identity,
+        existing.account.device_id(),
+        existing.account.registration_id(),
+        &new.target(),
+        Arc::clone(clock) as Arc<dyn Clock>,
+    )
+    .expect("session");
+    let pending = session
+        .bind(&existing.device_key, &existing.verified_list)
+        .expect("bind");
+    let fixed = FRAME_OVERHEAD_BYTES + existing.identity_doc.len() + existing.device_list.len();
+    let mut plaintext = ProvisioningPlaintext::new(fixed + payload.len()).expect("plaintext");
+    plaintext
+        .extend_from_slice(&[FRAME_VERSION])
+        .expect("version");
+    let mut binding = pending.binding().as_bytes().to_vec();
+    tamper(&mut binding);
+    plaintext.extend_from_slice(&binding).expect("binding");
+    for record in [&existing.identity_doc, &existing.device_list] {
+        let length = u32::try_from(record.len()).expect("record length");
+        plaintext
+            .extend_from_slice(&length.to_be_bytes())
+            .expect("length");
+        plaintext.extend_from_slice(record).expect("record");
+    }
+    plaintext.extend_from_slice(payload).expect("payload");
+    let ciphertext = pending.seal(plaintext).expect("sealed");
+    let envelope = Envelope {
+        sender_identity: identity.public_key().expect("public key"),
+        sender_device: existing.account.device_id(),
+        ciphertext,
+    };
+    (envelope.encode(), session)
+}
+
+/// A payload as the writer of PS-682 would write it for `seed`, `nonce`, a
+/// total of `total` grants and no entry in the message.
+pub(super) fn bare_payload(
+    seed: &[u8; 64],
+    nonce: &[u8; LINKING_NONCE_BYTES],
+    total: u32,
+) -> Vec<u8> {
+    let mut bytes = vec![1];
+    bytes.extend_from_slice(seed);
+    bytes.extend_from_slice(nonce);
+    bytes.extend_from_slice(&total.to_be_bytes());
+    bytes.extend_from_slice(&0_u16.to_be_bytes());
+    bytes
+}
+
+/// What `payload` becomes after one reply sealed by a real new device and
+/// opened by a real existing device on a real provisioning session.
+pub(super) fn through_a_session(payload: &SecretPayload, clock: &Arc<ManualClock>) -> Vec<u8> {
+    let existing = Existing::new(clock.as_ref());
+    let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
+    let (mut sealed, mut bound) =
+        provision(&existing, &new, &[1; LINKING_NONCE_BYTES], vec![], clock);
+    let ciphertext = bound
+        .seal_reply(&existing.verified_list, payload)
+        .expect("sealed");
+    sealed
+        .session
+        .open_reply(&ciphertext)
+        .expect("opens")
+        .to_vec()
+}
+
+/// A monotonic clock the tests move by hand; it never moves on its own and
+/// is independent of the wall clock, as the real one is.
+pub(super) struct ManualMonotonic(Mutex<std::time::Duration>);
+
+impl ManualMonotonic {
+    pub(super) fn new() -> Arc<Self> {
+        Arc::new(Self(Mutex::new(std::time::Duration::ZERO)))
+    }
+
+    pub(super) fn advance(&self, by: std::time::Duration) {
+        *self.0.lock().expect("monotonic") += by;
+    }
+}
+
+impl pigeon_crypto::local_protection::MonotonicClock for ManualMonotonic {
+    fn now(&self) -> std::time::Duration {
+        *self.0.lock().expect("monotonic")
+    }
+}
+
+/// A write grant for `network` with a fresh write key.
+pub(super) fn write_grant(network: &[u8], clock: &dyn Clock) -> WriteGrant {
+    let key = MailboxWriteKey::generate(None, clock).expect("write key");
+    WriteGrant::new(
+        NetworkId::new(network.to_vec()).expect("network id"),
+        MailboxId::new([network[0]; 32]),
+        &key,
+        1,
+    )
+}
+
+/// The blob a new device puts for a reply `ciphertext`: the clear header names
+/// its temporary identity key and device 1 (ADR 0025 section 2.8.4, A1).
+pub(super) fn reply_blob(new: &NewDevice, ciphertext: Vec<u8>) -> Vec<u8> {
+    Envelope {
+        sender_identity: *new.identity.identity_public_key(),
+        sender_device: pigeon_crypto::device::DeviceId::new(
+            pigeon_crypto::identity_records::linking_bundle::verified::LINKING_DEVICE_ID,
+        )
+        .expect("device 1"),
+        ciphertext,
+    }
+    .encode()
 }

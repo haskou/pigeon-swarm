@@ -9,6 +9,7 @@ use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::{
     clock::Clock, identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
+    local_protection::MonotonicClock,
 };
 use pigeon_platform::clock::ManualClock;
 
@@ -19,8 +20,8 @@ use crate::linking::{
     grants::GrantError,
     payload::parse_payload,
     test_support::{
-        Existing, NewDevice, ScriptedConnector, code_text, grant, manual_clock, millis_now,
-        node_address, payload_of,
+        Existing, ManualMonotonic, NewDevice, ScriptedConnector, code_text, grant, manual_clock,
+        millis_now, node_address, payload_of,
     },
 };
 
@@ -28,6 +29,7 @@ const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
 
 struct Scene {
     clock: Arc<ManualClock>,
+    monotonic: Arc<ManualMonotonic>,
     existing: Existing,
     new: NewDevice,
     code: String,
@@ -42,9 +44,14 @@ fn scene() -> Scene {
     let (address, peer) = node_address();
     let code = code_text(&address, &new.bundle, NONCE);
     let connector = ScriptedConnector::serving(&peer, &new.bundle);
-    let device = ExistingDevice::new(Arc::clone(&clock) as Arc<dyn Clock>);
+    let monotonic = ManualMonotonic::new();
+    let device = ExistingDevice::new(
+        Arc::clone(&clock) as Arc<dyn Clock>,
+        Arc::clone(&monotonic) as Arc<dyn MonotonicClock>,
+    );
     Scene {
         clock,
+        monotonic,
         existing,
         new,
         code,
@@ -174,11 +181,28 @@ async fn the_pending_linking_ends_at_the_timeout() {
     let mut scene = scene();
     scene.send(Vec::new()).await.expect("sent");
     scene
-        .clock
+        .monotonic
         .advance(PENDING_LINKING_TIMEOUT.saturating_sub(Duration::from_secs(1)));
     assert!(scene.device.pending().is_some(), "still waiting at 9m59s");
-    scene.clock.advance(Duration::from_secs(1));
+    scene.monotonic.advance(Duration::from_secs(1));
     assert!(scene.device.pending().is_none(), "over at 10 minutes");
+}
+
+#[tokio::test]
+async fn a_wall_clock_set_forward_does_not_end_the_pending_linking() {
+    let mut scene = scene();
+    scene.send(Vec::new()).await.expect("sent");
+    scene.clock.advance(PENDING_LINKING_TIMEOUT * 3);
+    assert!(scene.device.pending().is_some());
+}
+
+#[tokio::test]
+async fn a_wall_clock_set_back_does_not_extend_the_pending_linking() {
+    let mut scene = scene();
+    scene.send(Vec::new()).await.expect("sent");
+    scene.clock.set_back(Duration::from_hours(1));
+    scene.monotonic.advance(PENDING_LINKING_TIMEOUT);
+    assert!(scene.device.pending().is_none());
 }
 
 #[tokio::test]
@@ -186,6 +210,7 @@ async fn after_the_timeout_the_old_code_is_refused_for_its_age() {
     let mut scene = scene();
     scene.send(Vec::new()).await.expect("sent");
     scene.clock.advance(PENDING_LINKING_TIMEOUT);
+    scene.monotonic.advance(PENDING_LINKING_TIMEOUT);
     // The pending state is gone, so a new linking may begin; the old code is
     // refused on its own: the bundle is 10 minutes old, past the 8 of E6 and E7.
     let refused = scene
@@ -200,7 +225,10 @@ async fn a_restart_ends_the_pending_linking() {
     let mut scene = scene();
     scene.send(Vec::new()).await.expect("sent");
     assert!(scene.device.pending().is_some());
-    let mut restarted = ExistingDevice::new(Arc::clone(&scene.clock) as Arc<dyn Clock>);
+    let mut restarted = ExistingDevice::new(
+        Arc::clone(&scene.clock) as Arc<dyn Clock>,
+        Arc::clone(&scene.monotonic) as Arc<dyn MonotonicClock>,
+    );
     assert!(restarted.pending().is_none());
 }
 

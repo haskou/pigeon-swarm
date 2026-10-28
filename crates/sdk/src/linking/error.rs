@@ -7,7 +7,7 @@ use pigeon_crypto::{
     session::linking::error::ProvisioningError,
 };
 
-use super::{grants::GrantError, payload::PayloadWriteError};
+use super::{grants::GrantError, payload::PayloadWriteError, reply::ReplyError};
 use crate::{error::TransportError, linking_code::LinkingCodeError};
 
 /// Everything device linking can fail with, on the new device's invitation and
@@ -72,6 +72,11 @@ pub enum LinkingError {
     /// confirmed by eye (spec section 3.2).
     #[error("type the check code the new device shows")]
     TypedCheckCodeRequired,
+    /// Provisionings of two different accounts passed the checks N1 to N5 on
+    /// one invitation (ADR 0025 section 2.8.3, N6): the invitation ends and
+    /// accepts neither.
+    #[error("two different accounts answered the linking invitation")]
+    AnotherDeviceAnswered,
     /// The device's own `IdentityDoc` or `DeviceList` is empty or larger than a
     /// record may be, so no frame can carry it.
     #[error("an own record does not fit the provisioning frame")]
@@ -88,4 +93,20 @@ pub enum LinkingError {
     /// A key could not be derived or a session failed.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
+    /// The reply decrypted on the pending session and then broke the strict
+    /// reader (ADR 0025 section 2.8.4, A3), so only the temporary identity's
+    /// holder can have sent it: the linking ends.
+    #[error("the linking reply is not valid: {0}")]
+    ReplyUnreadable(ReplyError),
+    /// The reply offers the temporary device key as the permanent one (A7).
+    #[error("the linking reply offers the temporary device key")]
+    ReplyKeyIsTemporary,
+    /// The reply key is already in the account's join: active, standby or
+    /// revoked (A7).
+    #[error("the linking reply offers a device key the account already knows")]
+    ReplyKeyKnown,
+    /// The reply carries a grant for a network the account's `IdentityDoc`
+    /// does not list (A8).
+    #[error("the linking reply carries a grant for a network the account is not in")]
+    ReplyGrantForUnknownNetwork,
 }

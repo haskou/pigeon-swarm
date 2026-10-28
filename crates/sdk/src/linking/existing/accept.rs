@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The existing device accepts the reply of the new device: rules A1 to A8 of
+//! ADR 0025 section 2.8.4. Step 4 (A9: the `DeviceList` v+1, the grants and the
+//! overflow) is not here; it takes the [`AcceptedReply`] this module gives.
+//!
+//! Two calls, because two parties act:
+//!
+//! - [`ExistingDevice::handle_reply_blob`] takes a blob read from this
+//!   device's mailbox. A1 and A2 drop what is not for the linking handler or
+//!   does not decrypt on the pending temporary session, and the wait goes on.
+//!   A message that decrypts ends the wait (A4) and is read strictly (A3): a
+//!   refusal is A5, a confirmation is held, and anything else ends the linking.
+//! - [`ExistingDevice::accept_reply`] needs the local user's own confirmation of
+//!   the safety number (A6), then checks the key against the account's device
+//!   list (A7) and the grants against its networks (A8).
+//!
+//! Every failure after the reply decrypted ends the linking and wipes the
+//! pending state with the held reply in it.
+
+use pigeon_core::envelope::Envelope;
+use pigeon_crypto::{
+    device_auth::DeviceAuthPublicKey,
+    identity_records::{
+        device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
+        linking_bundle::verified::LINKING_DEVICE_ID,
+    },
+    write_grant::WriteGrant,
+};
+
+use super::ExistingDevice;
+use crate::linking::{
+    LinkingError,
+    reply::{ConfirmedReply, ParsedReply, read_padded_reply},
+};
+
+/// What one blob did to the pending linking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyEvent {
+    /// The blob is not for the linking handler (A1), or does not decrypt on the
+    /// pending session (A2), or is a second message (A4). Nothing changed and
+    /// the wait goes on.
+    Dropped,
+    /// A reply of kind "confirmed" decrypted and parsed. It is held until the
+    /// local user confirms the safety number too (A6).
+    Held,
+    /// The new device refused (A5): the pending linking is wiped and the user
+    /// is told.
+    Cancelled,
+}
+
+/// A reply that passed A1 to A8 and is ready for step 4. It holds the new
+/// device's private write keys: no `Clone`, `Debug` or `Display`.
+pub struct AcceptedReply {
+    device_key: DeviceAuthPublicKey,
+    grants: Vec<WriteGrant>,
+}
+
+impl AcceptedReply {
+    /// The permanent device key `DeviceList` v+1 lists.
+    #[must_use]
+    pub const fn device_key(&self) -> &DeviceAuthPublicKey {
+        &self.device_key
+    }
+
+    /// The write grants of the new device's own mailboxes, ascending by
+    /// network id, each for a network of the account.
+    #[must_use]
+    pub fn grants(&self) -> &[WriteGrant] {
+        &self.grants
+    }
+
+    /// Consumes the reply and returns the device key and the grants, which the
+    /// caller then owns (and wipes on drop).
+    #[must_use]
+    pub fn into_parts(self) -> (DeviceAuthPublicKey, Vec<WriteGrant>) {
+        (self.device_key, self.grants)
+    }
+}
+
+impl ExistingDevice {
+    /// A1 to A5 on one blob of this device's mailbox.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::ReplyUnreadable`] when the reply decrypted on the
+    /// pending session and then broke the strict reader (A3): the linking is
+    /// over and the pending state is wiped. Everything else that does not
+    /// qualify is [`ReplyEvent::Dropped`], not an error, so a hostile blob
+    /// cannot tell a probe from a hit.
+    pub fn handle_reply_blob(&mut self, blob: &[u8]) -> Result<ReplyEvent, LinkingError> {
+        self.end_pending_at_timeout();
+        let Some(pending) = self.pending.as_mut() else {
+            return Ok(ReplyEvent::Dropped);
+        };
+        let Ok(envelope) = Envelope::decode(blob) else {
+            return Ok(ReplyEvent::Dropped);
+        };
+        let names_the_pending_identity = &envelope.sender_identity
+            == pending.temporary_identity_key()
+            && envelope.sender_device.get() == LINKING_DEVICE_ID;
+        if !names_the_pending_identity {
+            return Ok(ReplyEvent::Dropped);
+        }
+        let Ok(plaintext) = pending.session_mut().open_reply(&envelope.ciphertext) else {
+            return Ok(ReplyEvent::Dropped);
+        };
+        match read_padded_reply(&plaintext) {
+            Ok(ParsedReply::Confirmed(reply)) => {
+                pending.hold_reply(reply);
+                Ok(ReplyEvent::Held)
+            }
+            Ok(ParsedReply::Refused) => {
+                self.pending = None;
+                Ok(ReplyEvent::Cancelled)
+            }
+            Err(error) => {
+                self.pending = None;
+                Err(LinkingError::ReplyUnreadable(error))
+            }
+        }
+    }
+
+    /// A6 to A8: the held reply, once the local user confirmed the safety
+    /// number, checked against `device_list` and `identity_doc`.
+    ///
+    /// A7 checks the key against this local list, the account's current
+    /// verified `DeviceList` as this device holds it, not against the node's
+    /// `DeviceListJoin` (which the new device has not written yet).
+    ///
+    /// Returns `None` while there is no pending linking, no held reply, or no
+    /// local confirmation. The pending state stays so the caller can finish
+    /// step 4 and then end it with [`ExistingDevice::cancel_pending`].
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::ReplyKeyIsTemporary`] and [`LinkingError::ReplyKeyKnown`]
+    /// (A7), [`LinkingError::ReplyGrantForUnknownNetwork`] (A8). Each ends the
+    /// linking and wipes the pending state.
+    pub fn accept_reply(
+        &mut self,
+        device_list: &VerifiedDeviceList,
+        identity_doc: &VerifiedIdentityDoc,
+    ) -> Result<Option<AcceptedReply>, LinkingError> {
+        self.end_pending_at_timeout();
+        let Some(pending) = self.pending.as_mut() else {
+            return Ok(None);
+        };
+        if !pending.safety_number_confirmed() {
+            return Ok(None);
+        }
+        let temporary_key = *pending.temporary_device_key();
+        let Some(reply) = pending.take_reply() else {
+            return Ok(None);
+        };
+        match check_reply(reply, &temporary_key, device_list, identity_doc) {
+            Ok(accepted) => Ok(Some(accepted)),
+            Err(error) => {
+                self.pending = None;
+                Err(error)
+            }
+        }
+    }
+}
+
+/// A7 and A8.
+fn check_reply(
+    reply: ConfirmedReply,
+    temporary_key: &DeviceAuthPublicKey,
+    device_list: &VerifiedDeviceList,
+    identity_doc: &VerifiedIdentityDoc,
+) -> Result<AcceptedReply, LinkingError> {
+    let (device_key, grants) = reply.into_parts();
+    if &device_key == temporary_key {
+        return Err(LinkingError::ReplyKeyIsTemporary);
+    }
+    if device_list.devices().status(&device_key).is_some() {
+        return Err(LinkingError::ReplyKeyKnown);
+    }
+    let networks = identity_doc.network_ids();
+    if grants
+        .iter()
+        .any(|grant| !networks.contains(grant.network_id()))
+    {
+        return Err(LinkingError::ReplyGrantForUnknownNetwork);
+    }
+    Ok(AcceptedReply { device_key, grants })
+}
+
+#[cfg(test)]
+mod tests;

@@ -12,7 +12,10 @@
 
 mod support;
 
-use std::{sync::Arc, time::SystemTime};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
 
 use libp2p::{Multiaddr, multiaddr::Protocol};
 use pigeon_core::{
@@ -32,6 +35,7 @@ use pigeon_crypto::{
             verified::VerifiedLinkingBundle,
         },
     },
+    local_protection::MonotonicClock,
     mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
     seed::Seed,
@@ -158,8 +162,34 @@ fn manual_clock() -> Arc<ManualClock> {
     Arc::new(ManualClock::at(SystemTime::now()))
 }
 
+/// A monotonic clock the test moves by hand.
+struct ManualMonotonic(Mutex<Duration>);
+
+impl ManualMonotonic {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Duration::ZERO)))
+    }
+
+    fn advance(&self, by: Duration) {
+        *self.0.lock().unwrap() += by;
+    }
+}
+
+impl MonotonicClock for ManualMonotonic {
+    fn now(&self) -> Duration {
+        *self.0.lock().unwrap()
+    }
+}
+
 fn device(clock: &Arc<ManualClock>) -> ExistingDevice {
-    ExistingDevice::new(Arc::clone(clock) as Arc<dyn Clock>)
+    device_timed_by(clock, &ManualMonotonic::new())
+}
+
+fn device_timed_by(clock: &Arc<ManualClock>, monotonic: &Arc<ManualMonotonic>) -> ExistingDevice {
+    ExistingDevice::new(
+        Arc::clone(clock) as Arc<dyn Clock>,
+        Arc::clone(monotonic) as Arc<dyn MonotonicClock>,
+    )
 }
 
 /// The check code the new device shows for its temporary account.
@@ -381,7 +411,8 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
     let second = new_device_publishing(&address).await;
     let existing = Existing::new();
     let clock = manual_clock();
-    let mut linking = device(&clock);
+    let monotonic = ManualMonotonic::new();
+    let mut linking = device_timed_by(&clock, &monotonic);
     let offer = linking
         .offer(&Libp2pConnector, &first.code, CodeOrigin::Pasted)
         .await
@@ -398,6 +429,7 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
     assert_eq!(refused.err(), Some(LinkingError::LinkingInProgress));
 
     clock.advance(PENDING_LINKING_TIMEOUT);
+    monotonic.advance(PENDING_LINKING_TIMEOUT);
     assert!(linking.pending().is_none());
     // The pending state is over, so the second code is accepted again (the
     // clock of the existing device moved ten minutes; the bundle is older than

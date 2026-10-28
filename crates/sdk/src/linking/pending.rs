@@ -9,17 +9,22 @@
 //! first of: a reply applied (A9), a reply of kind "refused" or one that fails
 //! A3, A7 or A8, the local user's "the numbers differ" or cancel, the timeout
 //! of [`PENDING_LINKING_TIMEOUT`] after the send (value LV10), or a restart of
-//! the app. The reply handling (A1 to A9) is card PS-024; this module is the
-//! state it works on.
+//! the app. The reply handling (A1 to A8) is in [`super::existing`]'s
+//! `accept` module; this module is the state it works on.
+//!
+//! The timeout counts on a monotonic clock, read when the provisioning is
+//! sent: a wall clock that is set forward or back (by the user, by a time
+//! sync, or by someone who wants the wait to end early or to last) neither
+//! ends the wait nor extends it.
 
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use pigeon_crypto::{
     account::AccountId, device_auth::DeviceAuthPublicKey, identity::IdentityPublicKey,
     session::linking::initiator::ProvisioningSession,
 };
 
-use super::payload::CarriedGrant;
+use super::{payload::CarriedGrant, reply::ConfirmedReply};
 
 /// How long a pending linking waits for the reply: 10 minutes after the
 /// provisioning was sent (ADR 0025 section 2.8.4, value LV10, confirmed by the
@@ -33,8 +38,9 @@ pub struct PendingLinking {
     temporary_account: AccountId,
     temporary_identity_key: IdentityPublicKey,
     temporary_device_key: DeviceAuthPublicKey,
-    sent_at: SystemTime,
+    sent_at: Duration,
     safety_number_confirmed: bool,
+    reply: Option<ConfirmedReply>,
     overflow: Vec<CarriedGrant>,
     total_grants: u32,
 }
@@ -45,7 +51,7 @@ pub(super) struct PendingParts {
     pub(super) temporary_account: AccountId,
     pub(super) temporary_identity_key: IdentityPublicKey,
     pub(super) temporary_device_key: DeviceAuthPublicKey,
-    pub(super) sent_at: SystemTime,
+    pub(super) sent_at: Duration,
     pub(super) overflow: Vec<CarriedGrant>,
     pub(super) total_grants: u32,
 }
@@ -59,24 +65,26 @@ impl PendingLinking {
             temporary_device_key: parts.temporary_device_key,
             sent_at: parts.sent_at,
             safety_number_confirmed: false,
+            reply: None,
             overflow: parts.overflow,
             total_grants: parts.total_grants,
         }
     }
 
-    /// When the provisioning was sent, on this device's clock.
+    /// When the provisioning was sent, as a reading of this device's monotonic
+    /// clock.
     #[must_use]
-    pub const fn sent_at(&self) -> SystemTime {
+    pub const fn sent_at(&self) -> Duration {
         self.sent_at
     }
 
-    /// Whether the timeout is over at `now`. A clock that went back does not
-    /// extend the wait past the timeout once it moves forward again, and a
-    /// clock that reads before `sent_at` is not yet over.
+    /// Whether the timeout is over at the monotonic reading `now`. A reading
+    /// below `sent_at` (another clock, which cannot happen on one device) is
+    /// not yet over.
     #[must_use]
-    pub fn is_expired_at(&self, now: SystemTime) -> bool {
-        now.duration_since(self.sent_at)
-            .is_ok_and(|waited| waited >= PENDING_LINKING_TIMEOUT)
+    pub fn is_expired_at(&self, now: Duration) -> bool {
+        now.checked_sub(self.sent_at)
+            .is_some_and(|waited| waited >= PENDING_LINKING_TIMEOUT)
     }
 
     /// The temporary `AccountId` of the new device.
@@ -110,6 +118,22 @@ impl PendingLinking {
         self.safety_number_confirmed = true;
     }
 
+    /// Keeps the confirmed reply until the local user also confirms (A6).
+    pub(super) fn hold_reply(&mut self, reply: ConfirmedReply) {
+        self.reply = Some(reply);
+    }
+
+    /// Whether a reply of kind "confirmed" is held (A6).
+    #[must_use]
+    pub const fn holds_reply(&self) -> bool {
+        self.reply.is_some()
+    }
+
+    /// Takes the held reply out for A7 and A8, leaving none behind.
+    pub(super) fn take_reply(&mut self) -> Option<ConfirmedReply> {
+        self.reply.take()
+    }
+
     /// The temporary session, to open the one reply on (A2, A4). The session
     /// sends nothing more and accepts exactly one `SignalMessage`.
     pub const fn session_mut(&mut self) -> &mut ProvisioningSession {
@@ -134,3 +158,6 @@ impl PendingLinking {
         std::mem::take(&mut self.overflow)
     }
 }
+
+#[cfg(test)]
+mod tests;

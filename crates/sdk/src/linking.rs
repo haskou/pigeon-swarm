@@ -43,6 +43,8 @@ pub mod payload;
 mod pending;
 mod provisioning;
 mod publish;
+mod receive;
+mod reply;
 mod sent_accounts;
 
 #[cfg(test)]
@@ -54,13 +56,20 @@ use std::time::Duration;
 
 pub use connect::connect_to_node;
 pub use error::LinkingError;
-pub use existing::{ExistingDevice, ProvisioningReceipt};
+pub use existing::{AcceptedReply, ExistingDevice, ProvisioningReceipt, ReplyEvent};
 pub use grants::{GrantError, GrantPlan, plan_grants};
 pub use invitation::{Invitation, Phase, PollOutcome};
 pub use offer::{CodeOrigin, ConfirmedOffer, LinkingOffer, check_bundle_age};
 pub use payload::{CarriedGrant, GrantSender, PayloadError, ProvisioningPayload, parse_payload};
 pub use pending::{PENDING_LINKING_TIMEOUT, PendingLinking};
 pub use provisioning::OwnDevice;
+pub use receive::{
+    AcceptedProvisioning, BlobRefusal, ProvisioningRounds, RoundOutcome, judge_blob,
+};
+pub use reply::{
+    ConfirmedReply, ParsedReply, REPLY_VERSION, ReplyBody, ReplyError, parse_reply,
+    read_padded_reply, write_reply,
+};
 pub use sent_accounts::SENT_ACCOUNT_MEMORY;
 
 /// How long the code is shown and the node serves the bundle: 2 minutes (spec

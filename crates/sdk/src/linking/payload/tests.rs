@@ -224,3 +224,19 @@ fn a_sender_address_is_read_only_in_its_canonical_text() {
         );
     }
 }
+
+/// A carried grant owns its private write key through a `WriteGrant`, which
+/// wipes on drop (review SL-PS024 F6). Naming both fields with no `..` makes a
+/// field added later fail to compile until it is classified.
+#[test]
+fn a_carried_grant_holds_its_secret_in_a_wiped_grant() {
+    fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+    const _: fn(CarriedGrant) = |carried| {
+        let CarriedGrant {
+            sender: _,
+            grant: _,
+        } = carried;
+    };
+    const _: fn(CarriedGrant) -> WriteGrant = |carried| carried.grant;
+    assert_zeroize_on_drop::<WriteGrant>();
+}

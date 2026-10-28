@@ -13,6 +13,7 @@
 const account::ACCOUNT_ID_LEN:usize
 const creation::GROUP_COUNT:usize
 const creation::GROUP_LEN:usize
+const device_auth::DEVICE_ADDRESS_HASH_LEN:usize
 const device_auth::SIGNATURE_LEN:usize
 const dual_signature::CLASSICAL_SIGNATURE_LEN:usize
 const fn device::DeviceId::get(self)->u8
@@ -509,6 +510,7 @@ fn creation::begin()->Result<PendingSeed,CryptoError>
 fn device_auth::DeviceAuthKey::generate()->Result<Self,CryptoError>
 fn device_auth::DeviceAuthKey::public_key(&self)->Result<DeviceAuthPublicKey,CryptoError>
 fn device_auth::DeviceAuthKey::sign(&self,message:&[u8])->Result<DeviceAuthSignature,CryptoError>
+fn device_auth::DeviceAuthPublicKey::device_address_hash(&self)->[u8;DEVICE_ADDRESS_HASH_LEN]
 fn device_auth::DeviceAuthPublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
 fn device_auth::DeviceAuthPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
 fn device_auth::DeviceAuthPublicKey::verify(&self,message:&[u8],signature:&DeviceAuthSignature)->Result<(),CryptoError>

@@ -4,7 +4,11 @@
 //! back, the always-full bucket, the grant room and the overflow.
 
 use pigeon_core::{envelope::Envelope, frame::FrameLayout};
-use pigeon_crypto::session::linking::plaintext::PROVISIONING_PLAINTEXT_BYTES;
+use pigeon_crypto::{
+    mailbox_write_key::MailboxWriteKey, session::linking::plaintext::PROVISIONING_PLAINTEXT_BYTES,
+    write_grant::WriteGrant,
+};
+use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 
 use super::*;
 use crate::linking::{
@@ -120,6 +124,58 @@ fn the_envelope_names_the_identity_and_device_id_of_the_borrowed_account() {
             .public_key()
             .expect("key")
     );
+}
+
+/// The own grant sender is derived from the keys this device holds (PS-691):
+/// the account part is the `AccountId` of the verified `DeviceList`, the device
+/// part the `pigeon-crypto` address hash of this device's key as that list
+/// publishes it.
+#[test]
+fn the_own_grant_sender_names_this_device_by_its_listed_key() {
+    let (_clock, existing, _new) = devices();
+    let sender = existing.own().grant_sender().expect("derived");
+    let listed = existing
+        .verified_list
+        .active_device(existing.account.device_id())
+        .expect("this device is active");
+    assert_eq!(
+        sender.account_id(),
+        existing.verified_list.account_id().as_bytes()
+    );
+    assert_eq!(
+        sender.device_key_hash(),
+        &listed.key().device_address_hash()
+    );
+    assert_eq!(
+        sender,
+        GrantSender::of_device(listed.account_id(), listed.key())
+    );
+}
+
+/// An own grant (ADR 0025 section 2.8.2: an entry whose sender is the existing
+/// device itself) reaches the new device under the sender the keys derive.
+#[test]
+fn an_own_grant_arrives_under_the_derived_own_sender() {
+    let (clock, existing, new) = devices();
+    let own_sender = existing.own().grant_sender().expect("derived");
+    let write_key = MailboxWriteKey::generate(None, clock.as_ref()).expect("write key");
+    let own_grant = CarriedGrant::new(
+        own_sender,
+        WriteGrant::new(
+            NetworkId::new(b"public".to_vec()).expect("network id"),
+            MailboxId::new([7; 32]),
+            &write_key,
+            1,
+        ),
+    );
+    let (_sealed, bound) = provision(&existing, &new, &NONCE, vec![own_grant], &clock);
+    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    let senders: Vec<GrantSender> = parsed
+        .grants()
+        .iter()
+        .map(|carried| *carried.sender())
+        .collect();
+    assert_eq!(senders, vec![own_sender]);
 }
 
 /// `OwnDevice` carries the account by reference and no `Seed` of its own: the

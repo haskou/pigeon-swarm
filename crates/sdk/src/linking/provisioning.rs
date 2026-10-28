@@ -36,7 +36,7 @@ use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 use super::{
     LinkingError,
     grants::{GrantPlan, entry_room, plan_grants},
-    payload::{CarriedGrant, PAYLOAD_HEADER_BYTES, write_payload},
+    payload::{CarriedGrant, GrantSender, PAYLOAD_HEADER_BYTES, write_payload},
 };
 
 /// What the existing device sends from: its account and the records it
@@ -58,6 +58,25 @@ pub struct OwnDevice<'a> {
     pub device_list: &'a [u8],
     /// The same `DeviceList` verified: CB1 rule I2 checks this device is active.
     pub verified_device_list: &'a VerifiedDeviceList,
+}
+
+impl OwnDevice<'_> {
+    /// The sender address of this device's own grants in the payload (ADR
+    /// 0025 section 2.8.2: the existing device's own write grants are entries
+    /// whose sender is itself): the account's `AccountId` and the
+    /// `pigeon-crypto` hash of this device's canonical public key, computed
+    /// from the keys held, never read back from stored text.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::Crypto`] if a key of the account or the device cannot
+    /// be derived, which an honest key never causes.
+    pub fn grant_sender(&self) -> Result<GrantSender, LinkingError> {
+        Ok(GrantSender::of_device(
+            &self.account.account_id()?,
+            &self.device_key.public_key()?,
+        ))
+    }
 }
 
 /// A sealed provisioning and what stays on the device.

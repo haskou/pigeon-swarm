@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 
 use crate::account::AccountId;
 use crate::device::DeviceId;
-use crate::device_auth::DeviceAuthPublicKey;
+use crate::device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey};
 use crate::error::CryptoError;
 use crate::identity::IdentityPublicKey;
 
@@ -66,6 +66,25 @@ pub(crate) fn protocol_address(
     ))
 }
 
+/// `SHA-256("pigeon.device-address.v1" || device_key)`, the device part of a
+/// [`device_address`] name (ADR 0011 section 2.6, S2) and the
+/// `sender_device_key_hash` of a provisioning entry (ADR 0025 section 2.8.2).
+///
+/// The one place this hash is computed. It takes only a
+/// [`DeviceAuthPublicKey`], which exists only after the canonical-form check
+/// of ADR 0001 section 2.9 (`DeviceAuthPublicKey::from_serialized`, or the
+/// validated public half of a `DeviceAuthKey`), so one device key has one
+/// hash: a second encoding of the same point never reaches the hasher.
+pub(crate) fn device_key_hash(device_key: &DeviceAuthPublicKey) -> [u8; DEVICE_ADDRESS_HASH_LEN] {
+    let device_key_bytes = device_key.serialize();
+    #[cfg(feature = "test-support")]
+    crate::work_count::record_hashed_bytes(DEVICE_ADDRESS_PREFIX.len() + device_key_bytes.len());
+    let mut hasher = Sha256::new();
+    hasher.update(DEVICE_ADDRESS_PREFIX);
+    hasher.update(device_key_bytes);
+    hasher.finalize().into()
+}
+
 /// The libsignal address of the device that holds `device` of `account` with
 /// `device_key` (decision S2): a new key under the same id is a new address.
 pub(crate) fn device_address(
@@ -73,16 +92,10 @@ pub(crate) fn device_address(
     device_key: &DeviceAuthPublicKey,
     device: DeviceId,
 ) -> Result<ProtocolAddress, CryptoError> {
-    let device_key_bytes = device_key.serialize();
-    #[cfg(feature = "test-support")]
-    crate::work_count::record_hashed_bytes(DEVICE_ADDRESS_PREFIX.len() + device_key_bytes.len());
-    let mut hasher = Sha256::new();
-    hasher.update(DEVICE_ADDRESS_PREFIX);
-    hasher.update(device_key_bytes);
     let name = format!(
         "{}{NAME_SEPARATOR}{}",
         hex(account.as_bytes()),
-        hex(&hasher.finalize())
+        hex(&device_key_hash(device_key))
     );
     Ok(ProtocolAddress::new(name, device.to_libsignal()?))
 }
@@ -110,6 +123,7 @@ pub(crate) fn names_identity(address: &ProtocolAddress, identity: &IdentityPubli
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::IdentityKeyError;
     use crate::identity::IdentityPublicKey;
 
     /// ADR 0001 section 2.4 vector 1 public key.
@@ -153,6 +167,69 @@ mod tests {
         assert!(names_identity(&address, &vector_1_key()));
         assert_eq!(DEVICE_ADDRESS_PREFIX.len(), 24);
     }
+
+    #[test]
+    fn the_device_key_hash_is_the_known_answer_of_the_prefixed_canonical_key() {
+        assert_eq!(hex(&device_key_hash(&device_key())), DEVICE_ADDRESS_KAT);
+        assert_eq!(
+            hex(&device_key().device_address_hash()),
+            DEVICE_ADDRESS_KAT,
+            "the public function is the crate-private derivation"
+        );
+    }
+
+    #[test]
+    fn the_public_device_address_hash_is_the_device_part_of_the_device_address() {
+        let account = AccountId::of(&vector_1_key());
+        let other_key =
+            DeviceAuthPublicKey::from_serialized(&vector_1_key().serialize()).expect("canonical");
+        for key in [device_key(), other_key] {
+            let address =
+                device_address(&account, &key, DeviceId::new(1).expect("valid")).expect("ok");
+            let (account_part, device_part) = address
+                .name()
+                .split_once(NAME_SEPARATOR)
+                .expect("two parts");
+            assert_eq!(account_part, hex(account.as_bytes()));
+            assert_eq!(device_part, hex(&key.device_address_hash()));
+        }
+    }
+
+    /// The vector 2 key with bit 255 set: the second encoding of the same
+    /// `u` (libsignal masks the bit when it reads the point). It never becomes
+    /// a `DeviceAuthPublicKey`, so it never gets a second hash; hashed raw it
+    /// would name a second address for one device.
+    #[test]
+    fn a_non_canonical_device_key_is_refused_before_it_can_be_hashed() {
+        let canonical = device_key().serialize();
+        let mut second_encoding = canonical;
+        second_encoding[32] |= 0x80;
+        assert_eq!(
+            DeviceAuthPublicKey::from_serialized(&second_encoding),
+            Err(IdentityKeyError::NotCanonical)
+        );
+        let mut wrong_type = canonical;
+        wrong_type[0] = 0x06;
+        assert_eq!(
+            DeviceAuthPublicKey::from_serialized(&wrong_type),
+            Err(IdentityKeyError::BadType)
+        );
+        assert_eq!(
+            DeviceAuthPublicKey::from_serialized(&canonical[..32]),
+            Err(IdentityKeyError::BadLength)
+        );
+        let mut raw = Sha256::new();
+        raw.update(DEVICE_ADDRESS_PREFIX);
+        raw.update(second_encoding);
+        let raw_hash: [u8; DEVICE_ADDRESS_HASH_LEN] = raw.finalize().into();
+        assert_ne!(hex(&raw_hash), DEVICE_ADDRESS_KAT);
+    }
+
+    /// The only input the hash takes is the validated key type: no byte slice
+    /// reaches the hasher without the canonical-form check.
+    const _: fn(&DeviceAuthPublicKey) -> [u8; DEVICE_ADDRESS_HASH_LEN] = device_key_hash;
+    const _: fn(&DeviceAuthPublicKey) -> [u8; DEVICE_ADDRESS_HASH_LEN] =
+        DeviceAuthPublicKey::device_address_hash;
 
     #[test]
     fn two_keys_under_one_device_id_have_two_addresses() {

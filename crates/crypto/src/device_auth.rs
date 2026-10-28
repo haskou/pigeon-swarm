@@ -21,6 +21,10 @@ pub(crate) const DEVICE_KEY_LEN: usize = 32;
 /// Length of an `XEdDSA` signature in bytes.
 pub const SIGNATURE_LEN: usize = 64;
 
+/// Length of [`DeviceAuthPublicKey::device_address_hash`]: a full SHA-256
+/// output, never truncated (ADR 0011 section 2.6, S2).
+pub const DEVICE_ADDRESS_HASH_LEN: usize = 32;
+
 /// The private half of a device authentication key pair.
 ///
 /// Generated from the operating system random source straight into a zeroizing
@@ -123,6 +127,19 @@ impl DeviceAuthPublicKey {
     #[must_use]
     pub fn serialize(&self) -> [u8; PUBLIC_KEY_LEN] {
         self.0
+    }
+
+    /// `SHA-256("pigeon.device-address.v1" || key)`: the device part of the
+    /// libsignal address of the device that holds this key (ADR 0011 section
+    /// 2.6, S2) and the `sender_device_key_hash` of a provisioning entry (ADR
+    /// 0025 section 2.8.2). The same derivation the sessions use, so a caller
+    /// that knows the key never rebuilds the address from text.
+    ///
+    /// The key is in canonical form by construction (ADR 0001 section 2.9
+    /// point 4), so one device key has exactly one hash.
+    #[must_use]
+    pub fn device_address_hash(&self) -> [u8; DEVICE_ADDRESS_HASH_LEN] {
+        crate::address::device_key_hash(self)
     }
 
     /// Checks an `XEdDSA` signature over `message`. A signature whose scalar

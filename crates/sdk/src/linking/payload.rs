@@ -21,7 +21,8 @@
 //! `Vec` copy of the seed is made.
 
 use pigeon_crypto::{
-    account::ACCOUNT_ID_LEN,
+    account::{ACCOUNT_ID_LEN, AccountId},
+    device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey},
     error::SeedError,
     identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
     seed::Seed,
@@ -40,7 +41,7 @@ pub const SEED_LEN: usize = 64;
 pub const PAYLOAD_HEADER_BYTES: usize = 1 + SEED_LEN + LINKING_NONCE_BYTES + 4 + 2;
 
 /// The bytes that name the sender of a grant: account id and device-key hash.
-pub const GRANT_SENDER_BYTES: usize = 2 * ACCOUNT_ID_LEN;
+pub const GRANT_SENDER_BYTES: usize = ACCOUNT_ID_LEN + DEVICE_ADDRESS_HASH_LEN;
 
 /// Why a grant sender address cannot be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -52,16 +53,31 @@ pub struct SenderAddressError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GrantSender {
     account_id: [u8; ACCOUNT_ID_LEN],
-    device_key_hash: [u8; ACCOUNT_ID_LEN],
+    device_key_hash: [u8; DEVICE_ADDRESS_HASH_LEN],
 }
 
 impl GrantSender {
+    /// The sender address of the device of `account_id` that holds
+    /// `device_key`: the device part is computed by `pigeon-crypto`
+    /// ([`DeviceAuthPublicKey::device_address_hash`]) from the canonical key,
+    /// the same derivation as the libsignal address of that device (ADR 0011
+    /// section 2.6, S2). The way to name a device whose key is known (this
+    /// device, a key of a verified `DeviceList`), so no address is rebuilt
+    /// from stored text.
+    #[must_use]
+    pub fn of_device(account_id: &AccountId, device_key: &DeviceAuthPublicKey) -> Self {
+        Self {
+            account_id: *account_id.as_bytes(),
+            device_key_hash: device_key.device_address_hash(),
+        }
+    }
+
     /// The sender from its two 32-byte parts: the `AccountId` and
     /// `SHA-256("pigeon.device-address.v1" || device key)`.
     #[must_use]
     pub const fn from_parts(
         account_id: [u8; ACCOUNT_ID_LEN],
-        device_key_hash: [u8; ACCOUNT_ID_LEN],
+        device_key_hash: [u8; DEVICE_ADDRESS_HASH_LEN],
     ) -> Self {
         Self {
             account_id,
@@ -92,10 +108,13 @@ impl GrantSender {
 
     /// The device part of the address.
     #[must_use]
-    pub const fn device_key_hash(&self) -> &[u8; ACCOUNT_ID_LEN] {
+    pub const fn device_key_hash(&self) -> &[u8; DEVICE_ADDRESS_HASH_LEN] {
         &self.device_key_hash
     }
 }
+
+// Both parts of an address are 32 bytes, so one reader serves both.
+const _: () = assert!(ACCOUNT_ID_LEN == DEVICE_ADDRESS_HASH_LEN);
 
 /// 64 lower-case hex digits as 32 bytes.
 fn unhex_32(text: &str) -> Result<[u8; 32], SenderAddressError> {
@@ -326,7 +345,7 @@ fn take_array<const N: usize>(bytes: &[u8]) -> Result<([u8; N], &[u8]), PayloadE
 /// The sender of an entry and the bytes after it.
 fn take_sender(bytes: &[u8]) -> Result<(GrantSender, &[u8]), PayloadError> {
     let (account_id, rest) = take_array::<ACCOUNT_ID_LEN>(bytes)?;
-    let (device_key_hash, rest) = take_array::<ACCOUNT_ID_LEN>(rest)?;
+    let (device_key_hash, rest) = take_array::<DEVICE_ADDRESS_HASH_LEN>(rest)?;
     Ok((GrantSender::from_parts(account_id, device_key_hash), rest))
 }
 

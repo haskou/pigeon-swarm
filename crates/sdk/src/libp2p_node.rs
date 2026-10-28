@@ -12,7 +12,9 @@
 //! The connection class is a type parameter ([`ClassU`] or [`ClassN`], ADR 0021
 //! section 2.13): `Libp2pNode<ClassU>` can register and read the device's own
 //! mailboxes and nothing else, `Libp2pNode<ClassN>` can write into another
-//! mailbox and nothing else, so one connection never carries both. Everything
+//! mailbox, and fetch, close and read the temporary linking bundle of a new device
+//! (`linking`, ADR 0025), and nothing else, so one connection never carries
+//! both. Everything
 //! that comes back is already validated by `pigeon_net::mailbox_v1` (size cap,
 //! exact field lengths, one canonical encoding) before it reaches this code.
 
@@ -35,6 +37,8 @@ use crate::{
     port::{NodeConnector, OutboundNode, OwnMailboxNode},
     transport::Connection,
 };
+
+mod linking;
 
 /// Class U of ADR 0021 section 2.13 (own, unnamed): the marker of a
 /// [`Libp2pNode`] that serves the device's own mailboxes. It has no values.

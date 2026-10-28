@@ -39,6 +39,11 @@
 //! - [`directory`]: typed calls of that protocol;
 //! - [`identity`]: create an identity, show its seed once, publish its records
 //!   and prekeys (flow F01);
+//! - [`linking_code`]: the `psw1` text code of a device-linking invitation, one
+//!   writer and one parser (ADR 0025 section 2.4);
+//! - [`linking`]: the invitation of the new device: publish first, show the code,
+//!   poll the intro queue, restart on `DENIED`, close on success, cancel and
+//!   expiry (ADR 0025, flow F06 part 1);
 //! - [`peer`]: fetch the records and the bundle of a peer device and verify
 //!   them, the first step of a session with it.
 //!
@@ -46,7 +51,9 @@
 //! [`messenger`] (which also uses [`mailbox_vault`] and [`node_roles`]);
 //! `pigeon_net` codecs ← {[`libp2p_node`], [`directory_node`]} (which
 //! implement [`port`]) ← `transport`;
-//! [`port`] ← [`directory`] ← {[`identity`], [`peer`]}.
+//! [`port`] ← [`directory`] ← {[`identity`], [`peer`]};
+//! [`linking_code`] ← [`linking`] (which uses [`port`] and is implemented by
+//! [`libp2p_node`]).
 
 #![deny(missing_docs)]
 
@@ -59,6 +66,8 @@ pub mod identity;
 #[cfg(test)]
 mod kdf_slots;
 pub mod libp2p_node;
+pub mod linking;
+pub mod linking_code;
 pub mod mailbox_vault;
 pub mod messenger;
 pub mod node_roles;
@@ -76,6 +85,8 @@ pub use identity::{
     begin_identity,
 };
 pub use libp2p_node::Libp2pConnector;
+pub use linking::{Invitation, LinkingError, PollOutcome, connect_to_node};
+pub use linking_code::{LinkingCode, LinkingCodeError};
 pub use mailbox_vault::{MailboxVault, SharedVault};
 pub use messenger::{Messenger, Receiver};
 pub use node_roles::NodeRoles;

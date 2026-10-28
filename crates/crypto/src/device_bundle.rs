@@ -233,9 +233,12 @@ fn verify_prekey_signature(
     signature: &[u8; curve_key::SIGNATURE_LEN],
 ) -> Result<(), DirectoryError> {
     let identity_key = identity.to_libsignal().map_err(internal)?;
-    if signature_scalar_is_canonical(signature)
-        && identity_key.verify_signature(serialized_prekey, signature)
-    {
+    let verified = signature_scalar_is_canonical(signature) && {
+        #[cfg(feature = "test-support")]
+        crate::work_count::record_classical_signature_check();
+        identity_key.verify_signature(serialized_prekey, signature)
+    };
+    if verified {
         Ok(())
     } else {
         Err(invalid_signature())

@@ -138,9 +138,12 @@ impl DeviceAuthPublicKey {
     ) -> Result<(), CryptoError> {
         let key = curve_key::to_libsignal(&self.0).map_err(|_| CryptoError::Internal)?;
         // `s < L` first: libsignal alone also accepts `s + L` (`curve_key`).
-        if curve_key::signature_scalar_is_canonical(&signature.0)
-            && key.verify_signature(message, &signature.0)
-        {
+        let verified = curve_key::signature_scalar_is_canonical(&signature.0) && {
+            #[cfg(feature = "test-support")]
+            crate::work_count::record_classical_signature_check();
+            key.verify_signature(message, &signature.0)
+        };
+        if verified {
             Ok(())
         } else {
             Err(CryptoError::InvalidSignature)

@@ -122,6 +122,8 @@ impl MailboxPublicKey {
     /// (ADR 0021 section 2.1). Only a validated key reaches this function.
     #[must_use]
     pub fn mailbox_id(&self) -> MailboxId {
+        #[cfg(feature = "test-support")]
+        crate::work_count::record_hashed_bytes(MAILBOX_ID_PREFIX.len() + self.0.len());
         let mut hasher = Sha256::new();
         hasher.update(MAILBOX_ID_PREFIX);
         hasher.update(self.0);

@@ -33,6 +33,9 @@
 //!   [`secret_payload::SecretPayload`] that a session encrypts.
 //! - [`intro_queue_key`] is the one place that hashes the key of a device's intro
 //!   queue (ADR 0021 section 2.7, PS-555); the node never hashes (ADR 0004).
+//! - `work_count` (feature `test-support` only) counts the signature checks,
+//!   canonical key checks and hashed bytes of the calling thread, so the
+//!   constant-work tests of the node compare exact counts (PS-652).
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
 //! rule 1). The test `tests/public_inventory.rs` fails on any new public item
@@ -109,6 +112,10 @@ pub mod secret_payload;
 pub mod seed;
 pub mod session;
 pub mod write_grant;
+// Exact operation counts for the constant-work tests of other crates (PS-652);
+// absent from a product build (`tools/dev/product-artifact-check.sh`).
+#[cfg(feature = "test-support")]
+pub mod work_count;
 
 mod address;
 mod bundle_wire;

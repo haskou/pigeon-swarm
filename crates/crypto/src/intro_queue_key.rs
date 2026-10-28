@@ -37,6 +37,8 @@ const _: () = assert!(INTRO_QUEUE_KEY_PREFIX.len() == 25);
 /// [`crate::device::DeviceId`] is the caller's choice. The function cannot fail.
 #[must_use]
 pub fn intro_queue_key(account_id: &[u8; ACCOUNT_ID_LEN], device_id: u8) -> IntroQueueKey {
+    #[cfg(feature = "test-support")]
+    crate::work_count::record_hashed_bytes(INTRO_QUEUE_KEY_PREFIX.len() + account_id.len() + 1);
     let mut hasher = Sha256::new();
     hasher.update(INTRO_QUEUE_KEY_PREFIX);
     hasher.update(account_id);

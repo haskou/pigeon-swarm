@@ -33,6 +33,8 @@ impl LinkingFingerprint {
     /// The fingerprint of the exact bundle bytes. Private to the bundle types:
     /// a caller asks the bundle for it.
     pub(super) fn of(bundle: &[u8; LINKING_BUNDLE_BYTES]) -> Self {
+        #[cfg(feature = "test-support")]
+        crate::work_count::record_hashed_bytes(LINKING_FINGERPRINT_PREFIX.len() + bundle.len());
         let mut hasher = Sha256::new();
         hasher.update(LINKING_FINGERPRINT_PREFIX);
         hasher.update(bundle);

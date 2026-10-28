@@ -62,8 +62,11 @@ pub(crate) fn verify_xeddsa(
     message: &[u8],
     signature: &[u8; SIGNATURE_LEN],
 ) -> bool {
-    signature_scalar_is_canonical(signature)
-        && to_libsignal(key).is_ok_and(|key| key.verify_signature(message, signature))
+    signature_scalar_is_canonical(signature) && {
+        #[cfg(feature = "test-support")]
+        crate::work_count::record_classical_signature_check();
+        to_libsignal(key).is_ok_and(|key| key.verify_signature(message, signature))
+    }
 }
 
 /// Checks `input` in the order of ADR 0001 section 2.9 and returns the exact
@@ -84,6 +87,8 @@ pub(crate) fn validate_public_key(input: &[u8]) -> Result<PublicKeyBytes, Identi
     if bytes[0] != CURVE_KEY_TYPE {
         return Err(IdentityKeyError::BadType);
     }
+    #[cfg(feature = "test-support")]
+    crate::work_count::record_canonical_key_check();
     let key = PublicKey::deserialize(&bytes).map_err(|_| IdentityKeyError::NotACurvePoint)?;
     if !key.is_canonical() {
         return Err(IdentityKeyError::NotCanonical);

@@ -109,6 +109,8 @@ pub fn image_reference(
         .ok()
         .filter(|length| *length > 0)
         .ok_or(RecordError::InvalidImage)?;
+    #[cfg(feature = "test-support")]
+    crate::work_count::record_hashed_bytes(original.len());
     Ok(ImageReference {
         format,
         sha256: Sha256::digest(original).into(),
@@ -123,8 +125,11 @@ pub fn image_reference(
 /// holds.
 #[must_use]
 pub fn original_matches(reference: &ImageReference, original: &[u8]) -> bool {
-    u32::try_from(original.len()).is_ok_and(|length| length == reference.byte_length)
-        && <[u8; 32]>::from(Sha256::digest(original)) == reference.sha256
+    u32::try_from(original.len()).is_ok_and(|length| length == reference.byte_length) && {
+        #[cfg(feature = "test-support")]
+        crate::work_count::record_hashed_bytes(original.len());
+        <[u8; 32]>::from(Sha256::digest(original)) == reference.sha256
+    }
 }
 
 impl RecordSigner<'_> {

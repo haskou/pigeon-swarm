@@ -56,6 +56,8 @@ impl BlobDigest {
     /// The digest of `blob`.
     #[must_use]
     pub fn of(blob: &[u8]) -> Self {
+        #[cfg(feature = "test-support")]
+        crate::work_count::record_hashed_bytes(blob.len());
         Self(Sha256::digest(blob).into())
     }
 

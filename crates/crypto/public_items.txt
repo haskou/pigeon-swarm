@@ -115,6 +115,7 @@ const prekeys::MAX_PREKEY_ID:u32
 const session::CIPHERTEXT_OVERHEAD_BYTES:usize
 const session::MAX_CIPHERTEXT_BYTES:usize
 const session::MAX_PLAINTEXT_BYTES:usize
+const work_count::NO_WORK:WorkCounts
 const write_grant::MAX_WRITE_GRANT_LEN:usize
 const write_grant::WRITE_GRANT_VERSION:u8
 derive Clone for account::AccountId
@@ -187,6 +188,7 @@ derive Clone for session::binding::BindingError
 derive Clone for session::binding::SessionBinding
 derive Clone for session::first_message::ProvisionalSender
 derive Clone for session::first_message::ReceiverDevice
+derive Clone for work_count::WorkCounts
 derive Clone for write_grant::WriteGrantError
 derive Copy for account::AccountId
 derive Copy for device::DeviceId
@@ -231,6 +233,7 @@ derive Copy for secret_payload::SecretPayloadError
 derive Copy for session::binding::BindingError
 derive Copy for session::first_message::ProvisionalSender
 derive Copy for session::first_message::ReceiverDevice
+derive Copy for work_count::WorkCounts
 derive Copy for write_grant::WriteGrantError
 derive Debug for account::AccountId
 derive Debug for device::DeviceId
@@ -284,11 +287,13 @@ derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for registration_id::RegistrationId
 derive Debug for secret_payload::SecretPayloadError
 derive Debug for session::binding::BindingError
+derive Debug for work_count::WorkCounts
 derive Debug for write_grant::WriteGrantError
 derive Default for identity_records::device_list::DeviceSet
 derive Default for identity_records::profile::ProfileContent
 derive Default for kdf::RamPolicy
 derive Default for local_protection::UpgradeGate
+derive Default for work_count::WorkCounts
 derive Eq for account::AccountId
 derive Eq for device::DeviceId
 derive Eq for device_auth::DeviceAuthPublicKey
@@ -349,6 +354,7 @@ derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Eq for registration_id::RegistrationId
 derive Eq for secret_payload::SecretPayloadError
 derive Eq for session::binding::BindingError
+derive Eq for work_count::WorkCounts
 derive Eq for write_grant::WriteGrantError
 derive Error for error::AlreadyDisplayed
 derive Error for error::ConfirmError
@@ -438,6 +444,7 @@ derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialEq for registration_id::RegistrationId
 derive PartialEq for secret_payload::SecretPayloadError
 derive PartialEq for session::binding::BindingError
+derive PartialEq for work_count::WorkCounts
 derive PartialEq for write_grant::WriteGrantError
 derive PartialOrd for device::DeviceId
 enum error::ConfirmError
@@ -482,6 +489,10 @@ field prekey_batch::PrekeyBatchContent.sequence:u64
 field session::first_message::BoundFirstMessage.plaintext:Zeroizing<Vec<u8>>
 field session::first_message::BoundFirstMessage.session:Session
 field session::first_message::BoundFirstMessage.spent_one_time_prekey_id:Option<u32>
+field work_count::WorkCounts.canonical_key_checks:u32
+field work_count::WorkCounts.classical_signature_checks:u32
+field work_count::WorkCounts.hashed_bytes:usize
+field work_count::WorkCounts.post_quantum_signature_checks:u32
 fn account::AccountId::as_bytes(&self)->&[u8;ACCOUNT_ID_LEN]
 fn account::AccountId::of(identity:&IdentityPublicKey)->Self
 fn creation::PendingSeed::confirm(self,answer:&str)->Result<Seed,ConfirmError>
@@ -688,6 +699,8 @@ fn session::first_message::UnboundFirstMessage<'a>::open(receiver:ReceiverDevice
 fn session::first_message::UnboundFirstMessage<'a>::untrusted_plaintext(&self)->&[u8] in impl<'a>
 fn session::first_message_one_time_prekey_id(ciphertext:&[u8])->Result<Option<u32>,CryptoError>
 fn session::starts_session(ciphertext:&[u8])->Result<bool,CryptoError>
+fn work_count::reset()
+fn work_count::take()->WorkCounts
 fn write_grant::WriteGrant::append_to(&self,payload:&mut SecretPayload)->Result<(),SecretPayloadError>
 fn write_grant::WriteGrant::check_registration(&self,registration:&MailboxRegistration)->Result<(),WriteGrantError>
 fn write_grant::WriteGrant::encoded_len(&self)->usize
@@ -778,6 +791,7 @@ mod seed
 mod session
 mod session::binding
 mod session::first_message
+mod work_count
 mod write_grant
 struct account::AccountId
 struct creation::PendingSeed
@@ -850,6 +864,7 @@ struct session::first_message::BoundFirstMessage
 struct session::first_message::ProvisionalSender
 struct session::first_message::ReceiverDevice
 struct session::first_message::UnboundFirstMessage
+struct work_count::WorkCounts
 struct write_grant::WriteGrant
 trait local_protection::MonotonicClock
 trait session::first_message::HeldSessions

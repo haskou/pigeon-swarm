@@ -28,9 +28,12 @@ impl AccountId {
     /// The account identifier of `identity`.
     #[must_use]
     pub fn of(identity: &IdentityPublicKey) -> Self {
+        let identity_bytes = identity.serialize();
+        #[cfg(feature = "test-support")]
+        crate::work_count::record_hashed_bytes(ACCOUNT_ID_PREFIX.len() + identity_bytes.len());
         let mut hasher = Sha256::new();
         hasher.update(ACCOUNT_ID_PREFIX);
-        hasher.update(identity.serialize());
+        hasher.update(identity_bytes);
         Self(hasher.finalize().into())
     }
 

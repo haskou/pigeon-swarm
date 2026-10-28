@@ -41,7 +41,9 @@
 #           `test-support` in crates/crypto and crates/platform is named in
 #           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
 #           crate defines the feature, so a new test-only item cannot go
-#           unscanned;
+#           unscanned. A gated statement is refused, except a one-line call
+#           `crate::work_count::<hook>(<plain arguments>);` (PS-652), which
+#           counts as the module `work_count`;
 #   build   [cargo build args...]            runs `cargo build --locked
 #           --message-format=json-render-diagnostics <args>` and then `check` on
 #           its log with the packages of PAC_REQUIRED (default
@@ -76,6 +78,9 @@ PAC_MARKERS=(
     at_unix_secs
     FixedClock
     ManualClock
+    # The module of the operation counters (PS-652); every symbol of its hooks
+    # and of its thread-local carries `10work_count` in its path.
+    work_count
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
@@ -512,6 +517,13 @@ pac_gated_items() {
         }
         function emit_item(text,    name) {
             if (text ~ /^(pub(\([a-z]+\))?[ \t]+)?use[ \t]/) return   # a `use` makes no symbol
+            # The one gated statement that is read (PS-652): a one-line call of a
+            # hook of the marked module, `crate::work_count::<name>(<args>);`. The
+            # arguments may hold only names, paths, field and method paths, `&`,
+            # `+`, commas, spaces and empty calls `()` such as `len()`: no
+            # closure, block, macro, string, turbofish or call with arguments. It
+            # compiles to a call into that module, so it counts as `work_count`.
+            if (text ~ /^crate::work_count::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "work_count"; return }
             name = item_name(text)
             if (name == "") fail("cannot read the gated item: " text)
             else print name

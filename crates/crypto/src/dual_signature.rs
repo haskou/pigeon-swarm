@@ -167,6 +167,8 @@ pub fn dual_verify(
     let classical_ok = curve_key::signature_scalar_is_canonical(&signature.classical) && {
         #[cfg(test)]
         verification_count::record_classical_check();
+        #[cfg(feature = "test-support")]
+        crate::work_count::record_classical_signature_check();
         classical_key.verify_signature(&message, &signature.classical)
     };
     if !classical_ok {
@@ -174,6 +176,8 @@ pub fn dual_verify(
     }
     #[cfg(test)]
     verification_count::record_post_quantum_check();
+    #[cfg(feature = "test-support")]
+    crate::work_count::record_post_quantum_signature_check();
     if identity_pq::verify(
         identity_pq,
         &message,

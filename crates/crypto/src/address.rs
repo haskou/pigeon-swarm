@@ -73,9 +73,12 @@ pub(crate) fn device_address(
     device_key: &DeviceAuthPublicKey,
     device: DeviceId,
 ) -> Result<ProtocolAddress, CryptoError> {
+    let device_key_bytes = device_key.serialize();
+    #[cfg(feature = "test-support")]
+    crate::work_count::record_hashed_bytes(DEVICE_ADDRESS_PREFIX.len() + device_key_bytes.len());
     let mut hasher = Sha256::new();
     hasher.update(DEVICE_ADDRESS_PREFIX);
-    hasher.update(device_key.serialize());
+    hasher.update(device_key_bytes);
     let name = format!(
         "{}{NAME_SEPARATOR}{}",
         hex(account.as_bytes()),

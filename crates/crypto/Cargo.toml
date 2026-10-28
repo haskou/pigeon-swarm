@@ -52,6 +52,12 @@ required-features = ["lint-negative-controls"]
 name = "temporary_identity_registration_id"
 required-features = ["test-support"]
 
+# PS-652: the exact operation counts of `work_count`, which exists only with
+# the feature.
+[[test]]
+name = "work_count"
+required-features = ["test-support"]
+
 [dependencies]
 # Argon2id of the password KDF, `zeroize` only (ADR 0002 section 2.1); only the
 # `kdf` module may name its types (`clippy.toml`, PS-021).

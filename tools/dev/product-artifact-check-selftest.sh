@@ -154,7 +154,7 @@ expect_pass "clean object" pac_check_stream "$with_files" "${required[@]}"
 
 # The markers this self-test requires, written out here so that dropping one from
 # PAC_MARKERS fails (a loop over the list alone would shrink with the list).
-for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock; do
+for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock work_count; do
     if ! pac_in_list "$expected" "${PAC_MARKERS[@]}"; then
         fail "PAC_MARKERS lost '$expected'"
     fi
@@ -443,6 +443,59 @@ expect_fail "impl Trait for Type names the type" "'Hidden2'" pac_sync_markers "$
 no_space=$(sync_tree sync-nospace '#[cfg(feature="test-support")]
 fn nospace() {}')
 expect_fail "feature written without spaces" "'nospace'" pac_sync_markers "$no_space"
+
+# PS-652: a gated statement is read only in one shape, a one-line call of a
+# `work_count` hook, and it counts as the marked module `work_count`.
+work_source() { # work_source <gated statement line>: a crypto source with one gated call
+    printf '%s\n' "#[cfg(feature = \"test-support\")]
+pub mod work_count;
+fn verify(key: &[u8]) -> bool {
+    #[cfg(feature = \"test-support\")]
+    $1
+    key.is_empty()
+}"
+}
+work_calls=$(sync_tree sync-work-calls "$(work_source 'crate::work_count::record_classical_signature_check();')
+fn hash(key: &[u8]) {
+    #[cfg(feature = \"test-support\")]
+    crate::work_count::record_hashed_bytes(PREFIX.len() + key.len());
+    #[cfg(feature = \"test-support\")] crate::work_count::record_canonical_key_check();
+}")
+expect_pass "one-line work_count calls" pac_sync_markers "$work_calls"
+sync_without_work_count() { # the same comparison with `work_count` left out of PAC_MARKERS
+    local -a PAC_MARKERS=(generate_with_registration_id)
+    pac_sync_markers "$@"
+}
+calls_only=$(sync_tree sync-work-calls-only "#[cfg(feature = \"test-support\")]
+$gated_fn
+fn verify() {
+    #[cfg(feature = \"test-support\")]
+    crate::work_count::record_canonical_key_check();
+}")
+expect_pass "a work_count call with the marker" pac_sync_markers "$calls_only"
+expect_fail "a work_count call counts as the work_count marker" "'work_count'" sync_without_work_count "$calls_only"
+refused_calls=(
+    "closure argument|crate::work_count::record_hashed_bytes((|| 3)());"
+    "another module|crate::other_module::record_hashed_bytes(3);"
+    "no crate:: prefix|work_count::record_hashed_bytes(3);"
+    "nested module|crate::work_count::inner::record(3);"
+    "let binding|let _ = crate::work_count::take();"
+    "multi-line call|crate::work_count::record_hashed_bytes("
+    "two statements on one line|crate::work_count::record_canonical_key_check(); leak();"
+    "call in the argument|crate::work_count::record_hashed_bytes(helper(3));"
+    "macro|crate::work_count::record!(3);"
+    "turbofish|crate::work_count::record::<u8>(3);"
+    "block|{ crate::work_count::record_canonical_key_check(); }"
+    "string argument|crate::work_count::record_hashed_bytes(\"x\");"
+    "no semicolon|crate::work_count::record_canonical_key_check()"
+    "trailing comment|crate::work_count::record_canonical_key_check(); // counted"
+    "spaced path|crate :: work_count :: record_canonical_key_check();"
+)
+for refused in "${refused_calls[@]}"; do
+    label=${refused%%|*}
+    tree=$(sync_tree "sync-work-${label// /-}" "$(work_source "${refused#*|}")")
+    expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
+done
 
 # Gates that do not need the feature are not items of it; comments are not gates.
 not_gated=$(sync_tree sync-plain "#[cfg(feature = \"test-support\")]

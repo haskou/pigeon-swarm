@@ -211,11 +211,14 @@ impl VerifiedPrekeyBatch {
             .key()
             .verify(&message, &signature)
             .map_err(|_| DirectoryError::InvalidSignature)?;
+        let encoded = batch.encode()?;
+        #[cfg(feature = "test-support")]
+        crate::work_count::record_hashed_bytes(encoded.len());
         Ok(SignedPrekeyBatch {
             device: *device,
             sequence: batch.sequence,
             one_time_prekeys: batch.one_time_prekeys.clone(),
-            body_digest: Sha256::digest(batch.encode()?).into(),
+            body_digest: Sha256::digest(encoded).into(),
         })
     }
 

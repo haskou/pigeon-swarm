@@ -27,6 +27,35 @@ ci-selftest:
     bash tools/dev/sccache-selftest.sh
     bash tools/dev/product-artifact-check-selftest.sh
     bash tools/dev/nextest-groups-selftest.sh
+    bash tools/dev/ci-crate-selftest.sh
+
+# Card tier (PS-624): fmt, clippy, tests and doc of the named packages and all their
+# reverse dependents (`cargo metadata --all-features`, a superset of the nextest
+# `rdeps()` set), then the cheap
+# global stages (guards, reuse, flows); `product` and `wasm` only when a package
+# they cover is in that set. Keeps going after a red stage. The full `just ci` is
+# unchanged and stays the release tier. Example: `./dev just ci-crate pigeon-sdk`.
+# With crypto or platform in the set run `DEV_WASM=1 ./dev just ci-crate ...` (wasm image).
+ci-crate +packages:
+    bash tools/dev/ci-crate.sh {{ packages }}
+
+# Prints the crates and commands `ci-crate` would run, runs nothing.
+ci-crate-plan +packages:
+    bash tools/dev/ci-crate.sh --plan {{ packages }}
+
+# The card tier against a scratch workspace with the real toolchain: a planted failing
+# dependent test and a planted clippy warning in a dependent must be caught, and the
+# nextest `rdeps()` set must be inside the crate set for the scratch workspace (with
+# an optional dependent) and for crypto, sdk and node.
+# Run it through the container: `./dev just ci-crate-live-selftest`.
+ci-crate-live-selftest:
+    bash tools/dev/ci-crate-selftest.sh --live
+
+# Mutation control of the card tier (docker-free): plants one bug at a time in a copy
+# of `tools/dev/ci-crate.sh`; the docker-free self-test must fail for each. Exit 1
+# lists the mutants that survived.
+ci-crate-mutants:
+    bash tools/dev/ci-crate-mutants.sh
 
 # Rustdoc for the whole workspace, warnings are errors (broken or private intra-doc links).
 doc:

@@ -148,6 +148,72 @@ stage alone while iterating:
 | `just public-api <package>` | Host only (needs Docker). Prints the public API of one crate, one item per line, sorted, for a before/after diff of a refactor: `just public-api pigeon-crypto > before.txt`, refactor, `just public-api pigeon-crypto > after.txt`, `diff before.txt after.txt` (empty = same API). Uses `cargo-public-api` 0.52.0 and `nightly-2026-10-01` (rustdoc JSON is nightly-only), both pinned in `tools/refactor/Dockerfile`, a derived image built on first use on top of the `./dev` image (main image untouched; first build takes several minutes). Build output goes to its own volume `pigeon-target-refactor`. Without `just`: `bash tools/refactor/public-api.sh <package>`. `PUBLIC_API_ARGS` overrides the default `--omit blanket-impls,auto-trait-impls` |
 | `just loc [--strict] [--limit N] [dir ...]` | Non-test lines per Rust file under `crates/` and `apps/`, largest first; files over 400 are marked `OVER 400` (`--strict` exits 1 on them). Blank lines and test code (`#[cfg(test)]` items, files they declare, `tests/` and `benches/` directories) are not counted; comments are. A parse problem or an empty scan is an error, never a zero. Tests run in `just flows` (`tools/refactor/test_loc.py`) |
 
+## Card tier: `just ci-crate`
+
+`./dev just ci` is the release tier: every stage over the whole workspace. A card
+that touches one crate does not need all of it. `./dev just ci-crate <package>...`
+(package names as `cargo -p` takes them, for example `pigeon-sdk`) checks the
+packages you name and everything that depends on them:
+
+1. **The set.** `tools/dev/ci-crate.sh` reads `cargo metadata` and takes the named
+   packages plus every workspace member that reaches one of them through a normal,
+   build or dev dependency (a reverse-dependency closure). The metadata is read with
+   `--all-features`, so the set is a superset of the crates nextest's `rdeps()`
+   selects (closure ⊇ rdeps): an optional internal dependency that is switched off,
+   or a `cfg(windows)` or `cfg(wasm32)` edge, still counts here, while nextest may
+   skip those crates. fmt, clippy and doc therefore always cover every crate whose
+   tests run. A name that is not a workspace member, no name, or metadata it cannot
+   parse stops with exit 2; `pigeon-guards` stops with "tools/guards is its own
+   workspace: use just guards".
+2. **Stages**, in this order, all of them run even after a red one and the run ends
+   with one PASS/FAIL line each (the runner of `just ci`, `tools/dev/ci-stages.sh`):
+
+   | Stage | Runs |
+   | --- | --- |
+   | `fmt` | `cargo fmt -p <set> --check` |
+   | `clippy` | `cargo clippy --locked --all-targets -p <set> -- -D warnings`; with `pigeon-platform` in the set also its `wasm32-unknown-unknown` run, as in `just clippy` |
+   | `test` | `nextest-groups-check.py`, then one `cargo nextest run --workspace -E 'rdeps(<package>) \| ...'` with one term per package you named |
+   | `doc` | `RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps -p <set>` |
+   | `guards`, `reuse`, `flows` | the recipes of the same name, whole repository (they are cheap) |
+   | `product` | `just product`, only when `pigeon-crypto`, `pigeon-platform`, `pigeon-node` or `pigeon-cli` is in the set |
+   | `wasm` | `just wasm`, only when `pigeon-crypto` or `pigeon-platform` is in the set |
+
+   There is no `deny` and no `shellcheck` stage: a card that changes a crate's
+   `Cargo.toml` runs `./dev just deny` too (and `./dev just shellcheck` if it touches a
+   shell script, which already puts it on the full tier, item 5). There is no timing
+   stage.
+3. **`wasm` needs the wasm image.** `./dev` picks it only for `just ci` and `just
+   wasm`; for the card tier write `DEV_WASM=1 ./dev just ci-crate pigeon-crypto`.
+   Without the image the stage fails with that hint, it never skips.
+4. **Dry run.** `./dev just ci-crate-plan <package>...` prints the set, the stages
+   and the exact commands, and runs nothing.
+5. **When the card tier is enough (closed list).** Only when every file the card
+   changes is under `crates/<x>/`, `apps/<x>/`, `docs/`, `internal/` or `design/`,
+   plus group entries in `.config/nextest.toml`. A change to a crate's `Cargo.toml`
+   also runs `./dev just deny`. **Anything else runs the full `./dev just ci`**: the
+   root `Cargo.toml`, `Cargo.lock`, `justfile`, `dev`, `clippy.toml`, `rustfmt.toml`,
+   `rust-toolchain.toml`, `deny.toml`, `REUSE.toml`, Dockerfiles, `e2e/`, `tools/`,
+   `.studio/`, the workspace guards, or a change to every crate (handbook, Definition
+   of Done). The list is closed on purpose: a file that is not on it is a shared
+   input that other crates' fmt, clippy, deny or shellcheck read, and the card tier
+   would not see them go red. Use a warm volume (handbook, "Warm volumes"): on a cold
+   volume the first run compiles everything.
+
+Self-tests: `bash tools/dev/ci-crate-selftest.sh` (docker-free; fake metadata with
+dev, build and target-specific edges, planted bugs in the set computation, the golden
+plan of every command line, and `cc_main` run end to end with a fake command runner:
+each command prefix failing in turn must turn its own stage red, exit codes 0, 1
+and 2; part of `just ci-selftest`), `bash tools/dev/ci-crate-mutants.sh` (docker-free;
+mutates a copy of `ci-crate.sh` in 23 ways, for example a masked clippy
+status, `fmt` without `--check`, dropped build or target edges; the self-test must
+fail for every one, and the runner exits 1 listing any survivor; `just
+ci-crate-mutants`) and `./dev just ci-crate-live-selftest` (a scratch workspace
+with the real toolchain: a planted failing dependent test, a planted clippy warning,
+an unformatted file and a broken doc link in a dependent are caught; nextest's
+`rdeps()` set is inside the closure for the scratch workspace, with an optional
+dependent that only `--all-features` finds, and for `pigeon-crypto`, `pigeon-sdk` and
+`pigeon-node` of this repository).
+
 ## Test memory: nextest threads and groups
 
 nextest starts one process per test and, by default, as many at once as the VM

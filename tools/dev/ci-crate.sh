@@ -1,0 +1,409 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Card-tier CI: fmt, clippy, tests, docs and the cheap global stages for the
+# crates a card touches, plus every workspace crate that depends on them.
+#
+# Why: `just ci` checks the whole workspace, which is the right gate before a
+# merge but too slow to run while a card is being written. A card touches a
+# handful of crates; what can break because of them is their reverse-dependency
+# closure, so that closure is what this script checks. Dev and build
+# dependencies count as edges: test-support features travel through them, so a
+# dependent's tests really do compile the crate under the card.
+#
+# The closure is a SUPERSET of the set nextest's `rdeps()` selects (closure ⊇
+# rdeps), on purpose and in the safe direction: the metadata is read with
+# `--all-features`, so an optional internal dependency (feature off) still counts
+# as an edge, and target-specific edges (cfg(windows), cfg(wasm32)) count on every
+# host. nextest only runs tests of the crates it selects; fmt, clippy and doc must
+# cover at least those crates, and a crate in the closure without tests costs
+# nothing extra. The live self-test asserts nextest's set is inside the closure.
+#
+# Use:   bash tools/dev/ci-crate.sh [--plan] <package>...
+#        `--plan` prints the closure, the stage list and every command without
+#        running anything (the self-test drives it this way).
+#        CI_CRATE_METADATA=<file> reuses `cargo metadata` output instead of
+#        running cargo; CI_CRATE_JUST replaces `just`. Both are test overrides
+#        (./dev does not forward them); a real run that sets one prints a loud
+#        line, because its result is not a card-tier result.
+# Run from the repo root. Exit codes: 0 all stages passed, 1 a stage failed,
+# 2 usage error.
+#
+# Self-test, docker-free: `bash tools/dev/ci-crate-selftest.sh`.
+
+cc_here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=tools/dev/ci-stages.sh
+source "$cc_here/ci-stages.sh"
+
+# Dispatches one stage to the card-tier implementation. Redefined AFTER the
+# source on purpose: ci-stages.sh installs its own `just <stage>` dispatcher,
+# and its keep-going runner and PASS/FAIL summary are exactly what we want.
+ci_stage_invoke() {
+    "cc_stage_$1"
+}
+
+# Usage line, for exit-2 diagnostics.
+cc_usage() {
+    echo "usage: bash tools/dev/ci-crate.sh [--plan] <package>..." >&2
+}
+
+# Rejects the guard tool's package names early. tools/guards is a separate
+# workspace, so a typo here would look like an unknown member; say what to run
+# instead of listing every member.
+cc_validate_names() {
+    local pkg
+    for pkg in "$@"; do
+        case $pkg in
+            pigeon-guards | guards)
+                echo "tools/guards is its own workspace: use just guards" >&2
+                exit 2
+                ;;
+        esac
+    done
+}
+
+# Prints one workspace member per line, sorted: the given packages plus every
+# workspace member that depends on one of them, transitively, through any
+# dependency kind. The graph walk is iterative and keeps a visited set because
+# dev-dependency cycles exist (A dev-depends on B, B depends on A).
+cc_closure() {
+    local metadata=${1:-}
+    if [[ $# -gt 0 ]]; then
+        shift
+    fi
+    if [[ -z $metadata || $# -eq 0 ]]; then
+        echo "ci-crate: no package given" >&2
+        cc_usage
+        exit 2
+    fi
+    cc_validate_names "$@"
+    if [[ ! -f $metadata ]]; then
+        echo "ci-crate: metadata file not found: $metadata" >&2
+        exit 2
+    fi
+    python3 -I - "$metadata" "$@" <<'PY'
+import json
+import signal
+import sys
+
+path, wanted = sys.argv[1], sys.argv[2:]
+
+
+def give_up(_signal, _frame):
+    # A graph walk that does not end (a missing visited set on a dev-dependency
+    # cycle) must stop the card tier loudly, not hang it.
+    sys.stderr.write("ci-crate: the closure walk did not finish in 10 s\n")
+    sys.exit(2)
+
+
+signal.signal(signal.SIGALRM, give_up)
+signal.alarm(10)
+
+try:
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+except (OSError, ValueError) as exc:
+    sys.stderr.write("ci-crate: cannot read cargo metadata %s: %s\n" % (path, exc))
+    sys.exit(2)
+
+
+def die(message):
+    sys.stderr.write("ci-crate: %s\n" % message)
+    sys.exit(2)
+
+
+if not isinstance(data, dict):
+    die("%s: cargo metadata is not a JSON object" % path)
+members = data.get("workspace_members")
+if not isinstance(members, list) or not members:
+    die("%s: cargo metadata has no workspace_members" % path)
+resolve = data.get("resolve")
+if not isinstance(resolve, dict) or not isinstance(resolve.get("nodes"), list):
+    # Without resolve there is no dependency graph, and an empty closure that
+    # passes silently would be worse than a loud failure here.
+    die("%s: cargo metadata has no resolve graph (run without --no-deps)" % path)
+
+names = {}
+for package in data.get("packages") or []:
+    package_id = package.get("id")
+    if isinstance(package_id, str) and package.get("name"):
+        names[package_id] = package["name"]
+
+
+def name_of(package_id):
+    if package_id in names:
+        return names[package_id]
+    # Fallback for metadata without a packages array: the id fragment looks
+    # like "...#pigeon-proto@0.0.0".
+    fragment = package_id.rsplit("#", 1)[-1]
+    return fragment.split("@", 1)[0]
+
+
+member_ids = set(members)
+by_name = {}
+for member_id in member_ids:
+    by_name[name_of(member_id)] = member_id
+
+unknown = [name for name in dict.fromkeys(wanted) if name not in by_name]
+if unknown:
+    sys.stderr.write("ci-crate: not a workspace member: %s\n" % " ".join(unknown))
+    sys.stderr.write("ci-crate: workspace members: %s\n" % " ".join(sorted(by_name)))
+    sys.exit(2)
+
+# Reverse graph over workspace members only. deps[].dep_kinds is ignored on
+# purpose: normal, dev and build edges all make a dependent worth checking.
+reverse = {member_id: [] for member_id in member_ids}
+for node in resolve["nodes"]:
+    node_id = node.get("id")
+    if node_id not in member_ids:
+        continue
+    for dep in node.get("deps") or []:
+        dep_id = dep.get("pkg")
+        if dep_id in member_ids:
+            reverse[dep_id].append(node_id)
+
+seeds = [by_name[name] for name in dict.fromkeys(wanted)]
+seen = set(seeds)
+queue = list(seeds)
+while queue:
+    for dependent in reverse.get(queue.pop(), []):
+        if dependent not in seen:
+            seen.add(dependent)
+            queue.append(dependent)
+
+sys.stdout.write("\n".join(sorted(name_of(member_id) for member_id in seen)) + "\n")
+PY
+}
+
+# Prints the path of the cargo metadata JSON to use and records it in
+# CC_METADATA_FILE. The cleanup trap is registered here, in the calling shell:
+# a trap set inside `$(...)` dies with that subshell and leaks the temp file, so
+# callers run this function in the current shell (see cc_main).
+cc_metadata_file() {
+    if [[ -n ${CI_CRATE_METADATA:-} ]]; then
+        if [[ ! -f $CI_CRATE_METADATA ]]; then
+            echo "ci-crate: CI_CRATE_METADATA is not a file: $CI_CRATE_METADATA" >&2
+            exit 2
+        fi
+        CC_METADATA_FILE=$CI_CRATE_METADATA
+    else
+        local file
+        file=$(mktemp)
+        CC_METADATA_FILE=$file
+        cc_metadata_tmp=$file
+        trap 'rm -f "${cc_metadata_tmp:-}"' EXIT
+        cargo metadata --format-version 1 --locked --all-features >"$file"
+    fi
+    printf '%s\n' "$CC_METADATA_FILE"
+}
+
+# True when the closure contains the named package.
+cc_has() {
+    local pkg
+    for pkg in "${CC_CLOSURE[@]}"; do
+        if [[ $pkg == "$1" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# True when the closure contains any of the named packages. The stage gates are
+# "any", not "all": one product crate in the closure needs the product stage.
+cc_has_any() {
+    local pkg
+    for pkg in "$@"; do
+        if cc_has "$pkg"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# The only way stages start commands. In --plan mode it prints the command line
+# instead of running it, which is what the self-test asserts on.
+cc_exec() {
+    if [[ ${CC_PLAN:-0} -eq 1 ]]; then
+        printf '+'
+        printf ' %s' "$@"
+        printf '\n'
+        return 0
+    fi
+    "$@"
+}
+
+# Rebuilds CC_P_ARGS as `-p a -p b ...` for the closure, which cc_closure keeps
+# sorted, so the command line is stable and reviewable.
+cc_collect_packages() {
+    local pkg
+    CC_P_ARGS=()
+    for pkg in "${CC_CLOSURE[@]}"; do
+        CC_P_ARGS+=(-p "$pkg")
+    done
+}
+
+cc_stage_fmt() {
+    cc_collect_packages
+    cc_exec cargo fmt "${CC_P_ARGS[@]}" --check
+}
+
+cc_stage_clippy() {
+    cc_collect_packages
+    # `|| return 1` is not belt-and-braces: ci-stages.sh runs stages inside
+    # `if`, which switches `set -e` off for everything the stage calls, so a
+    # red first command would otherwise be hidden by a green second one.
+    cc_exec cargo clippy --locked --all-targets "${CC_P_ARGS[@]}" -- -D warnings \
+        || return 1
+    # The wasm clippy run is not a dependency of the fmt/clippy closure: it
+    # compiles cfg(not(unix)) code that the host target never sees.
+    if cc_has pigeon-platform; then
+        cc_exec cargo clippy -p pigeon-platform --target wasm32-unknown-unknown \
+            --locked --no-deps -- -D warnings || return 1
+    fi
+}
+
+# The nextest run of the card tier. Split from the stage so the live self-test
+# (a scratch workspace, no repository files) can run exactly this command.
+cc_nextest() {
+    # One rdeps() term per package GIVEN on the command line, not per closure
+    # member: nextest expands rdeps itself, and the closure is what it yields.
+    local expr="" pkg
+    for pkg in "${CC_GIVEN[@]}"; do
+        if [[ -n $expr ]]; then
+            expr+=" | "
+        fi
+        expr+="rdeps($pkg)"
+    done
+    cc_exec cargo nextest run --locked --workspace --no-tests=pass -E "$expr"
+}
+
+cc_stage_test() {
+    cc_exec python3 -I tools/dev/nextest-groups-check.py || return 1
+    cc_nextest
+}
+
+cc_stage_doc() {
+    cc_collect_packages
+    # RUSTDOCFLAGS only for this command: exporting it would also turn warnings
+    # into errors in the other cargo calls, where they already are.
+    cc_exec env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked "${CC_P_ARGS[@]}"
+}
+
+cc_stage_guards() {
+    cc_exec "${CI_CRATE_JUST:-just}" guards
+}
+
+cc_stage_reuse() {
+    cc_exec "${CI_CRATE_JUST:-just}" reuse
+}
+
+cc_stage_flows() {
+    cc_exec "${CI_CRATE_JUST:-just}" flows
+}
+
+cc_stage_product() {
+    cc_exec "${CI_CRATE_JUST:-just}" product
+}
+
+cc_stage_wasm() {
+    # Skipping silently would report a green card that never ran the wasm
+    # tests; the fix is to re-run from the wasm image (docs/dev.md).
+    if [[ ${CC_PLAN:-0} -ne 1 ]] && ! command -v node >/dev/null; then
+        echo "wasm stage needs the wasm image: run DEV_WASM=1 ./dev just ci-crate <packages>" >&2
+        return 1
+    fi
+    cc_exec "${CI_CRATE_JUST:-just}" wasm
+}
+
+# Fixed cheap stages plus the two conditional ones, in dependency order: a
+# compile error should be reported before the slow product/wasm builds.
+cc_select_stages() {
+    CC_STAGES=(fmt clippy test doc guards reuse flows)
+    if cc_has_any pigeon-crypto pigeon-platform pigeon-node pigeon-cli; then
+        CC_STAGES+=(product)
+    fi
+    if cc_has_any pigeon-crypto pigeon-platform; then
+        CC_STAGES+=(wasm)
+    fi
+}
+
+# Real runs only: the two overrides replace the repository's metadata and the
+# `just` executable, so a green result with either set proves nothing about the
+# card. Say so on the console where the reviewer reads the run.
+cc_warn_overrides() {
+    local variable
+    for variable in CI_CRATE_METADATA CI_CRATE_JUST; do
+        if [[ -n ${!variable:-} ]]; then
+            echo "ci-crate: WARNING $variable is set (${!variable}): test override, this run is not a card-tier result" >&2
+        fi
+    done
+}
+
+cc_main() {
+    local plan=0
+    if [[ ${1:-} == --plan ]]; then
+        plan=1
+        shift
+    fi
+    if [[ $# -eq 0 ]]; then
+        echo "ci-crate: no package given" >&2
+        cc_usage
+        return 2
+    fi
+    cc_validate_names "$@"
+
+    # Called in this shell, not in `$(...)`: the cleanup trap must outlive the
+    # call. The path travels through CC_METADATA_FILE instead of stdout.
+    cc_metadata_file >/dev/null
+    local metadata=$CC_METADATA_FILE
+
+    local closure_text
+    # A usage error from cc_closure exits 2 in its subshell; propagate it.
+    closure_text=$(cc_closure "$metadata" "$@") || exit 2
+    CC_CLOSURE=()
+    local line
+    while IFS= read -r line; do
+        if [[ -n $line ]]; then
+            CC_CLOSURE+=("$line")
+        fi
+    done < <(printf '%s\n' "$closure_text")
+
+    # Deduplicate the given packages but keep their order, so the nextest
+    # expression reads the way the user typed it.
+    CC_GIVEN=()
+    local candidate index dup
+    for candidate in "$@"; do
+        dup=0
+        for ((index = 0; index < ${#CC_GIVEN[@]}; index++)); do
+            if [[ ${CC_GIVEN[index]} == "$candidate" ]]; then
+                dup=1
+            fi
+        done
+        if [[ $dup -eq 0 ]]; then
+            CC_GIVEN+=("$candidate")
+        fi
+    done
+
+    CC_PLAN=$plan
+    cc_select_stages
+
+    if [[ $plan -eq 1 ]]; then
+        printf 'crates: %s\n' "${CC_CLOSURE[*]}"
+        printf 'stages: %s\n' "${CC_STAGES[*]}"
+        local stage
+        for stage in "${CC_STAGES[@]}"; do
+            "cc_stage_${stage}"
+        done
+        return 0
+    fi
+
+    cc_warn_overrides
+    printf 'ci-crate: crates: %s\n' "${CC_CLOSURE[*]}"
+    printf 'ci-crate: stages: %s\n' "${CC_STAGES[*]}"
+    ci_run_stages "${CC_STAGES[@]}" || return 1
+}
+
+# Executed directly (not sourced): run the card tier for the given packages.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    set -euo pipefail
+    cc_main "$@"
+fi

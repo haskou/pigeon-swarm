@@ -1029,10 +1029,13 @@ scan_exclusions=(
     'crates/node/src/records/write_statement_tests/module_declarations_tests.rs|names #[path = ".."] in doc comments and strings; reads no file'
     'crates/node/src/records/write_statement_tests/module_resolver_tests.rs|names "..." in doc comments; reads the files that write_statement_tests.rs (own src) hands it, and scratch crates'
     'crates/node/src/records/write_statement_tests/sql_tokenizer_tests.rs|names "..." in doc comments; tokenizes strings, reads no file'
-    'crates/node/tests/surface_guards.rs|walks the crate'\''s own src via CARGO_MANIFEST_DIR'
-    'crates/node/tests/surface_guards/scanner.rs|names path = ".." in doc comments; scans text given to it'
+    'crates/node/tests/integration/linking_a4.rs|include_str of the crate'\''s own tests/vectors file'
+    'crates/node/tests/integration/main.rs|lists the crate'\''s own tests/integration directory via CARGO_MANIFEST_DIR'
+    'crates/node/tests/integration/surface_guards/mod.rs|walks the crate'\''s own src via CARGO_MANIFEST_DIR'
+    'crates/node/tests/integration/surface_guards/scanner.rs|names path = ".." in doc comments; scans text given to it'
     'crates/platform/src/key_files.rs|Path::new("..") as a path the key-file code must refuse; reads no repository file'
     'crates/proto/src/identity_records/fields.rs|writes the text ".." into an error message; reads no file'
+    'crates/sdk/src/linking_code/tests.rs|include_str of the crate'\''s own linking_code.rs source; reads no other crate'
     'crates/store/tests/key_files.rs|".." as a path the key-file code must refuse; works in a scratch directory'
 )
 

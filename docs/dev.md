@@ -301,6 +301,22 @@ language (`package()`, `binary()`, `kind()`, `test(/^module::path::/)`, `&`, `|`
 and parentheses); the check refuses the rest. To see what nextest itself puts in
 a group: `./dev cargo nextest show-config test-groups -p <crate>`.
 
+One integration-test binary per crate (measured on `pigeon-node`). Every
+file of `tests/` is its own binary, and each one links `libp2p`, `libsignal` and
+`SQLite` again. `pigeon-node` had 32 such binaries (881 MiB of executables); its
+tests are now modules of `crates/node/tests/integration/main.rs` (2 binaries,
+64 MiB, together with the compile-fail test, which keeps its own binary because
+its nextest group is per binary). A test keeps its name behind the module of its
+former file (`limits::a_test`; 1030 tests before, the same 1030 after, plus two
+tests that fail when a file is not declared as a module). Build only, warm
+volume, one comment line edited: a `src/` edit 58 s before, 13 s after (one link
+instead of 32); a `tests/` edit 8 s before, 24 s after (the 11 000 lines of the
+tests compile together). The card tier (`just ci-crate pigeon-node`) is
+dominated by running the tests (about 100 s of 150 s) and did not change beyond
+noise (`src/` edit 153 s before, 173 s after; `tests/` edit 174 s before, 108 s
+after; other builders ran on the same VM). Merge the other crates the same way
+only when they have many files and a long link phase.
+
 ## The wasm stage
 
 `just ci` ends with the stage `wasm` (`./dev just wasm` runs it alone). It checks

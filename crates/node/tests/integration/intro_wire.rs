@@ -2,7 +2,7 @@
 //! The intro requests of `/pigeon/mailbox/1` over a real libp2p connection
 //! (PS-515): a stranger and the device are two separate peers on loopback TCP,
 //! the node is wired by the production function, and the records and proofs are
-//! real. The rules with every adapter are `tests/intro_node.rs`; here the
+//! real. The rules with every adapter are `tests/integration/intro_node.rs`; here the
 //! requests travel through the codec, the connection gate and the request
 //! limiter, so the requester the service sees is the source prefix of a real
 //! connection.
@@ -12,7 +12,7 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use common::{
     TestClient,

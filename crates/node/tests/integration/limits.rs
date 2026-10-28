@@ -8,7 +8,7 @@
 // `clippy.toml` do not reach their helper functions (PS-111).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::{
     sync::Arc,
@@ -140,7 +140,7 @@ async fn a_source_prefix_over_its_share_is_refused_while_a_member_keeps_being_se
 async fn a_third_connection_is_refused_when_the_incoming_per_peer_and_per_prefix_limits_are_all_two()
  {
     // On loopback every client shares one source prefix, so this cannot tell
-    // the total apart from the per-prefix share; `tests/connection_gate.rs`
+    // the total apart from the per-prefix share; `tests/integration/connection_gate.rs`
     // shows the total on its own, and the config tests show the flag's value
     // reaches the gate.
     let node = serve(&[

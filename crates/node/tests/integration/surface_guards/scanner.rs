@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reads the source of `crates/node/src` into **units** the rules of
-//! `tests/surface_guards.rs` match over: every function, every impl header and
+//! `tests/integration/surface_guards/mod.rs` match over: every function, every impl header and
 //! associated item, every type, constant, trait, `use` and macro, each as the
 //! flat list of its tokens.
 //!

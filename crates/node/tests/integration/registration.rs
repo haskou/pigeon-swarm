@@ -13,7 +13,7 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::{fmt::Write as _, num::NonZeroU64, path::Path, sync::Arc};
 

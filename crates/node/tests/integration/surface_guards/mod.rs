@@ -36,17 +36,14 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod surface_guards {
-    pub mod fixtures;
-    pub mod rules;
-    pub mod scanner;
-}
+pub mod fixtures;
+pub mod rules;
+pub mod scanner;
 
 use std::{fs, path::Path};
 
-use surface_guards::{
-    fixtures::{self, Fixture},
-    rules,
+use self::{
+    fixtures::Fixture,
     scanner::{Scan, ScanError, SourceFile, scan},
 };
 

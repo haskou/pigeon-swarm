@@ -16,8 +16,8 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod linking_witness;
+use crate::common;
+use crate::linking_witness;
 
 use std::{
     sync::{

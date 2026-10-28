@@ -22,7 +22,7 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 
@@ -37,7 +37,7 @@ use common::{
 use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
 use pigeon_proto::mailbox_v1::{Response, limits::LINKING_BUNDLE_BYTES};
 
-const VECTORS: &str = include_str!("vectors/linking_a4.txt");
+const VECTORS: &str = include_str!("../vectors/linking_a4.txt");
 
 /// One `name=hex` entry of the frozen vector file.
 fn entry(name: &str) -> Vec<u8> {

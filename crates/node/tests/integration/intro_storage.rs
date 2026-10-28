@@ -6,8 +6,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod intro_common;
-mod linking_witness;
+use crate::intro_common;
+use crate::linking_witness;
 
 use std::{fs, time::Duration};
 

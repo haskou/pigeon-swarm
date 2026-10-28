@@ -196,6 +196,23 @@ mkdir -p "$tree/crates/alpha/tests/folder"
 printf '#[test]\nfn x() { pw_key(); }\n' >"$tree/crates/alpha/tests/folder/main.rs"
 expect_fail "a tests/<dir>/main.rs binary" "pigeon-alpha binary folder" "$tree"
 
+# PS-678: pigeon-node's integration tests are modules of one `tests/<dir>/main.rs`
+# binary. A heavy marker in any module file or helper directory that `main.rs`
+# declares puts the whole binary in a group; the same layout without a marker
+# passes (no group wanted).
+tree=$(make_tree plant-main-rs-module-file)
+mkdir -p "$tree/crates/alpha/tests/merged/helper"
+printf 'mod light;\nmod heavy;\nmod helper;\n' >"$tree/crates/alpha/tests/merged/main.rs"
+printf '#[test]\nfn x() {}\n' >"$tree/crates/alpha/tests/merged/light.rs"
+printf '#[test]\nfn y() { let _ = 1; }\n' >"$tree/crates/alpha/tests/merged/heavy.rs"
+printf 'pub fn root() {}\n' >"$tree/crates/alpha/tests/merged/helper/mod.rs"
+expect_pass "a merged main.rs binary of light modules" "$tree"
+printf 'pub fn root() { pw_key(); }\n' >"$tree/crates/alpha/tests/merged/helper/mod.rs"
+expect_fail "a heavy helper directory of a merged main.rs binary" "pigeon-alpha binary merged" "$tree"
+printf 'pub fn root() {}\n' >"$tree/crates/alpha/tests/merged/helper/mod.rs"
+printf '#[test]\nfn y() { strengthen_now(); }\n' >"$tree/crates/alpha/tests/merged/heavy.rs"
+expect_fail "a heavy module file of a merged main.rs binary" "pigeon-alpha binary merged" "$tree"
+
 # PS-658 / SE-PS657 F1: the `kdf_slots` copies of store, cli and sdk expose
 # `take_slot`; a test that takes a slot runs a derivation (256 MiB).
 tree=$(make_tree plant-take-slot)

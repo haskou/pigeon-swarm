@@ -2,7 +2,7 @@
 //! The `pigeon-node` binary serving `/pigeon/mailbox/1` (PS-527): the flags and
 //! the wiring in `main`, the `SQLite` registry on disk, and a restart.
 //!
-//! The rules are unit tests; `tests/mailbox_v1.rs` runs them over the network
+//! The rules are unit tests; `tests/integration/mailbox_v1.rs` runs them over the network
 //! with a hand-moved clock. Here the real clock, the real data directory and
 //! the real process meet: a mailbox registered with one process is read by the
 //! next one, and a registration removed from the file leaves the tombstone that
@@ -13,7 +13,7 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use common::{
     NodeProcess, TestClient,

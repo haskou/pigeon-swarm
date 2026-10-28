@@ -5,7 +5,7 @@
 //! second that the formula gives at the connection limits. It prints numbers;
 //! run it on demand, in release mode, on the machine whose figures you want:
 //!
-//! `./dev cargo test --release -p pigeon-node --test write_cost -- --ignored --nocapture`
+//! `./dev cargo test --release -p pigeon-node --test integration -- write_cost:: --ignored --nocapture`
 //!
 //! The figures that the ADR records come from this test. A second test, not
 //! ignored, runs each measured operation once so the measurement cannot rot.
@@ -15,7 +15,7 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::{
     sync::Arc,

@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod intro_common;
+use crate::intro_common;
 
 use intro_common::{
     BUCKET, GOOD_PROOF, Harness, MIB, default_rates, queue_key, requester, same_peer, settings,

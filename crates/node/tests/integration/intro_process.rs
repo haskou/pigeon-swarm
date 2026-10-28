@@ -2,7 +2,7 @@
 //! The `pigeon-node` binary serving the intro queues (PS-515): the flags and the
 //! wiring in `main`, the intro database on disk, and a restart.
 //!
-//! The rules are `tests/intro_node.rs` and `tests/intro_wire.rs`, with a clock
+//! The rules are `tests/integration/intro_node.rs` and `tests/integration/intro_wire.rs`, with a clock
 //! moved by hand. Here the real clock, the real data directory and the real
 //! process meet: a first message left with one process is read from the file by
 //! the next one.
@@ -12,7 +12,7 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use common::{
     NodeProcess, TestClient,

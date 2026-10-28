@@ -6,14 +6,14 @@
 //! calls (`pigeon_node::mailbox_v1::wiring::build`); records are real, signed
 //! with keys from the operating system; the clock is moved by hand.
 //!
-//! The wire itself (a real libp2p connection) is `tests/intro_wire.rs`.
+//! The wire itself (a real libp2p connection) is `tests/integration/intro_wire.rs`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::{
     sync::{Arc, Mutex},
@@ -859,7 +859,7 @@ fn a_published_bundle_opens_and_the_close_closes_a_queue_through_the_wired_servi
     assert_eq!(node.intro.slice_bytes(QueueKind::Stranger), 0);
 
     // The read of a temporary account is checked from its raw account bytes
-    // (PS-582); the proofs and refusals are `tests/intro_linking.rs`. Here only
+    // (PS-582); the proofs and refusals are `tests/integration/intro_linking.rs`. Here only
     // that a proof nobody signed is still refused.
     let queue = pigeon_crypto::intro_queue_key::intro_queue_key(&temporary_id, 1);
     let nonce = nonce_of(node.handle(

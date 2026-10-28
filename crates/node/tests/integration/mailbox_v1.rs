@@ -15,7 +15,7 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 
@@ -442,7 +442,7 @@ async fn a_reader_still_reads_while_fresh_identities_flood_challenges_over_few_c
     const FLOODERS: usize = 5;
     const ASKS_EACH: usize = 40;
     // The request rate is raised far above the flood so that this test shows
-    // the challenge book on its own; `tests/limits.rs` shows the rate limit.
+    // the challenge book on its own; `tests/integration/limits.rs` shows the rate limit.
     let node = serve_v1(&[
         "--allow-new-mailboxes",
         "--max-mailboxes",

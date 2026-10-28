@@ -54,6 +54,14 @@ What `./dev <cmd...>` does:
   OOM-killed in the small Docker VM; backtraces still show file and line).
   Override per call when you need a debugger with variables:
   `CARGO_PROFILE_DEV_DEBUG=2 ./dev cargo build`.
+- Dependencies are built with `opt-level = 2` in the dev profile
+  (`[profile.dev.package."*"]` in `Cargo.toml`; `argon2` and `blake2`
+  stay at 3); workspace crates stay unoptimized. Trade-off: a cold build of the
+  dependencies is slower, tests that run many signature checks are faster (one
+  check is about six times cheaper), the tests that start a nested `cargo` get
+  no faster, and stepping through a dependency in a debugger shows optimized
+  code (debuginfo of dependencies is off anyway). A crate of the workspace is
+  debugged as before.
 - Slow cargo builds (cold libsignal/libp2p, cargo-deny): run them in the
   background and poll, instead of blocking a terminal or tool call with a
   timeout: `./dev cargo build --locked > /tmp/build.log 2>&1 &`, then

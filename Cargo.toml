@@ -128,6 +128,15 @@ pedantic = { level = "warn", priority = -1 }
 unwrap_used = "deny"
 expect_used = "deny"
 
+# Why: smaller target volume + faster link; workspace crates keep their own debug setting.
+# opt-level 2 (PS-639): the crypto dependencies (libsignal, RustCrypto, OpenMLS)
+# run unoptimized in the dev profile and dominate test time; optimizing them keeps
+# behaviour and only changes speed. The workspace crates stay unoptimized, and the
+# overrides below (`argon2`, `blake2`) are more specific, so they win over this table.
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
 # Argon2 at 256 MiB to 1 GiB takes minutes unoptimized; the KDF tests (ADR 0002
 # section 2.9 vectors, PS-021) run it in the dev profile, so the two crates of
 # the hash are optimized there too. Behaviour is identical; only speed changes.

@@ -38,9 +38,24 @@ use pigeon_proto::mailbox_v1::{
         MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES, MAX_REQUEST_BYTES,
     },
 };
+use std::time::Duration;
 
 /// 300 KiB, above `MAX_REQUEST_BYTES`.
 const THREE_HUNDRED_KIB: usize = 300 * 1024;
+
+/// How long a refused stream may stay unanswered before the test counts it as
+/// failed. The node answers `INVALID` for most refused requests at once, so the
+/// window is not about those. Only the 300 KiB streams look unanswered, because
+/// the client blocks on flow control while still writing and reads the answer
+/// only afterwards; such a stream ends only when the raw client gives up, on
+/// its own request timeout (the libp2p default of 10 s, `common/raw_v1.rs`),
+/// and waiting it out cost 80 s in this file (PS-648 measurement). A request
+/// that the node serves is answered in milliseconds, so two seconds still tell
+/// a refusal from an answer. The trade-off: an answer that arrives later than
+/// the window is not inspected, so a node that served an oversize request
+/// slowly would count as refused. The production node timeout is covered by
+/// the config tests in `crates/node/src/config.rs`.
+const REFUSAL_WINDOW: Duration = Duration::from_secs(2);
 
 /// A running node, a client connected to it and a real invitation.
 struct Wire {
@@ -70,12 +85,23 @@ impl Wire {
         self.client.request(self.node_peer, bytes).await.ok()
     }
 
-    /// The request is refused: `INVALID`, or a failed stream. Never an answer
-    /// that serves it.
+    /// The request is refused: `INVALID`, or a stream that fails or stays
+    /// unanswered for `REFUSAL_WINDOW`. Never an answer that serves it.
     async fn expect_refused(&mut self, bytes: Vec<u8>, what: &str) {
-        match self.try_send(bytes).await {
-            None | Some(Response::Error(ErrorCode::Invalid)) => {}
-            Some(other) => panic!("{what}: {other:?}"),
+        match tokio::time::timeout(REFUSAL_WINDOW, self.try_send(bytes)).await {
+            Err(_) | Ok(None | Some(Response::Error(ErrorCode::Invalid))) => {}
+            Ok(Some(other)) => panic!("{what}: {other:?}"),
+        }
+    }
+
+    /// The request is served: the node answers within `REFUSAL_WINDOW`. A
+    /// control that times out fails the test; it is not a refusal.
+    async fn expect_answered(&mut self, bytes: Vec<u8>, what: &str) -> Response {
+        match tokio::time::timeout(REFUSAL_WINDOW, self.client.request(self.node_peer, bytes)).await
+        {
+            Ok(Ok(response)) => response,
+            Ok(Err(_)) => panic!("{what}: the stream failed instead of being answered"),
+            Err(elapsed) => panic!("{what}: no answer within {REFUSAL_WINDOW:?} ({elapsed})"),
         }
     }
 
@@ -89,8 +115,8 @@ impl Wire {
     async fn assert_the_bundle_itself_is_accepted(&mut self) {
         let bytes = raw_publish(self.invitation.bytes());
         assert_eq!(
-            self.try_send(bytes).await,
-            Some(Response::PublishLinkingBundle)
+            self.expect_answered(bytes, "the bundle itself").await,
+            Response::PublishLinkingBundle
         );
     }
 }
@@ -153,8 +179,8 @@ async fn a_fetch_of_fifty_six_and_fifty_seven_bytes_is_refused_and_serves_nothin
             .await;
     }
     assert!(matches!(
-        wire.try_send(exact).await,
-        Some(Response::FetchLinkingBundle { .. })
+        wire.expect_answered(exact, "the live fetch").await,
+        Response::FetchLinkingBundle { .. }
     ));
 }
 
@@ -174,8 +200,9 @@ async fn a_close_of_one_seventy_six_and_seventy_seven_bytes_is_refused_and_close
             .await;
     }
     assert!(matches!(
-        wire.try_send(raw_fetch(&account_id)).await,
-        Some(Response::FetchLinkingBundle { .. })
+        wire.expect_answered(raw_fetch(&account_id), "the live fetch")
+            .await,
+        Response::FetchLinkingBundle { .. }
     ));
 }
 
@@ -192,6 +219,9 @@ async fn a_fetch_or_close_stream_of_three_hundred_kib_is_refused() {
         wire.expect_refused(stream, "300 KiB").await;
     }
     wire.assert_no_state();
+    // Control: a well-formed request is answered, so the 300 KiB streams were
+    // refused for their form.
+    wire.assert_the_bundle_itself_is_accepted().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -244,8 +274,12 @@ async fn a_refused_publish_stream_leaves_the_connection_able_to_ask_again() {
     stream.resize(THREE_HUNDRED_KIB, 0);
     wire.expect_refused(stream, "300 KiB").await;
     assert_eq!(
-        wire.try_send(raw_fetch(&[0x42; ACCOUNT_ID_BYTES])).await,
-        Some(denied())
+        wire.expect_answered(
+            raw_fetch(&[0x42; ACCOUNT_ID_BYTES]),
+            "the next request on the connection",
+        )
+        .await,
+        denied()
     );
 }
 
@@ -265,13 +299,15 @@ async fn publishes_refused_by_size_spend_no_publish_token() {
     let non_canonical = with_curve_point(wire.invitation.bytes(), IDENTITY_AT, NON_CANONICAL_POINT);
     for token in 1..=5 {
         assert_eq!(
-            wire.try_send(raw_publish(&non_canonical)).await,
-            Some(Response::Error(ErrorCode::Invalid)),
+            wire.expect_answered(raw_publish(&non_canonical), &format!("token {token}"))
+                .await,
+            Response::Error(ErrorCode::Invalid),
             "token {token}"
         );
     }
     assert_eq!(
-        wire.try_send(raw_publish(&non_canonical)).await,
-        Some(Response::Error(ErrorCode::QuotaExceeded))
+        wire.expect_answered(raw_publish(&non_canonical), "the sixth publish")
+            .await,
+        Response::Error(ErrorCode::QuotaExceeded)
     );
 }

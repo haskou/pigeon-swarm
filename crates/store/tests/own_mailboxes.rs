@@ -6,6 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod kdf_slots;
 mod mailbox_common;
 
 use mailbox_common::{

@@ -144,31 +144,22 @@ fn read_password_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, CommandError> {
     Ok(read_first_line(file)?)
 }
 
+// One copy of the slot module serves the unit tests and the integration tests
+// (PS-657); the path is relative to `src/`.
+#[cfg(test)]
+#[path = "../tests/kdf_slots/mod.rs"]
+mod kdf_slots;
+
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs::{File, OpenOptions},
-        path::PathBuf,
-    };
+    use std::path::PathBuf;
 
+    use super::kdf_slots::exclusive_memory_lock;
     use super::*;
     use crate::{input::read_input, scripted::Scripted};
 
     const SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
     const PASSWORD: &str = "unit test password";
-
-    /// Serializes the 256 MiB Argon2 matrices across test processes (the same
-    /// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
-    fn exclusive_memory_lock() -> File {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-            .unwrap();
-        file.lock().unwrap();
-        file
-    }
 
     fn args(directory: &tempfile::TempDir, password_file: Option<PathBuf>) -> ProfileArgs {
         ProfileArgs {

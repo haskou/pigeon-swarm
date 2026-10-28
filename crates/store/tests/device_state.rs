@@ -9,7 +9,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::fs::{File, OpenOptions};
+mod kdf_slots;
+
+use kdf_slots::exclusive_memory_lock;
 use std::path::{Path, PathBuf};
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -61,19 +63,6 @@ impl Clock for FixedClock {
     fn now(&self) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(1_700_000_000)
     }
-}
-
-/// Serializes the 256 MiB Argon2 matrices across test processes (the same
-/// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
-fn exclusive_memory_lock() -> File {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-        .unwrap();
-    file.lock().unwrap();
-    file
 }
 
 /// A real root key, its wrapped database key and the database key itself.

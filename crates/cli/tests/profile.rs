@@ -11,12 +11,16 @@
 // `clippy.toml` do not reach their helper functions (PS-111).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod kdf_slots;
+
 use std::{
-    fs::{self, File, OpenOptions},
+    fs,
     io::Write as _,
     path::Path,
     process::{Command, Output, Stdio},
 };
+
+use kdf_slots::exclusive_memory_lock;
 
 const SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &str = "PS392-PASSWORD-MARKER correct horse";
@@ -24,19 +28,6 @@ const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 const OTHER_SEED: &str = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const MISSING_CARD: &str = "/nonexistent/ps392.card";
-
-/// Serializes the 256 MiB Argon2 matrices across test processes (the same
-/// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
-fn exclusive_memory_lock() -> File {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-        .unwrap();
-    file.lock().unwrap();
-    file
-}
 
 /// Runs `send` on `profile` with `stdin`, and `--password-file` when given.
 fn send(profile: &Path, password_file: Option<&Path>, stdin: &str) -> Output {

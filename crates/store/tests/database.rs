@@ -10,7 +10,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::fs::{File, OpenOptions};
+mod kdf_slots;
+
+use kdf_slots::exclusive_memory_lock;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -53,19 +55,6 @@ impl MonotonicClock for CountingClock {
     fn now(&self) -> Duration {
         Duration::from_millis(self.0.fetch_add(1, Ordering::SeqCst))
     }
-}
-
-/// Serializes the 256 MiB Argon2 matrices across test processes (the same
-/// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
-fn exclusive_memory_lock() -> File {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-        .unwrap();
-    file.lock().unwrap();
-    file
 }
 
 fn with_environment<R>(run: impl FnOnce(&UnlockEnvironment<'_>) -> R) -> R {

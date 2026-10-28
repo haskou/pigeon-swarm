@@ -778,6 +778,132 @@ ignores the clone size, a broken `df` guessed, the copy not restored between
 patches, surviving mutants reported as a pass, the measuring containers not
 registered for the trap) and requires each to be caught.
 
+## Card worktrees
+
+When work on a card runs in its own git worktree, the tree sits next to the
+main one at `<main>-wt/ps-NNN` (for example `../new-pigeon-swarm-wt/ps-627`),
+on branch `card/PS-NNN`, cut from a clean `main`. `./dev` is tracked, so every
+worktree has its own copy, and that copy behaves like this:
+
+- **Mount.** The worktree it belongs to is mounted at `/w`, exactly like the
+  main tree. A source path is `/w/...` in every tree, so the compiler-cache
+  keys (see "Compiler cache") of the same source match across trees.
+- **Own target volume.** Unless `DEV_VOL_TARGET` is set, the default target
+  volume of a card worktree is `pigeon-target-<card>` (`pigeon-target-ps627`
+  for `ps-627`); the main tree keeps `pigeon-target`. Two worktrees never share
+  build artifacts. The registry, git and compiler-cache volumes stay shared.
+- **No cross-tree runs.** `./dev` refuses to run when the current directory is
+  in another tree of the same repository (the main tree, or another card
+  worktree), before any docker call: the `./dev` of the tree you are in is the
+  one to use. A directory outside every tree keeps working as before. Trees are
+  compared by identity, not by how a path is spelled: paths are resolved
+  with `/bin/pwd -P` (the shell's own `pwd -P` keeps the spelling you typed,
+  and on APFS `/users/...` reaches `/Users/...`), and two paths are the same
+  tree when `-ef` says so. It does not matter where a worktree sits (outside
+  `<main>-wt`, behind a symlinked `<main>-wt`) or how its `.git` file spells
+  the gitdir (absolute, or relative as git writes it with
+  `worktree.useRelativePaths=true`). Every tree around the current directory
+  is checked, not only the nearest `.git`: a repository nested in a tree (a
+  clone under `spikes/`, a submodule) does not hide the tree around it. The
+  walk goes from the current directory up to `/`; reaching the tree of this
+  `./dev` ends it with success, reaching another tree of the same repository
+  (main or a card worktree) ends it with a refusal, and a nested repository
+  of another project or an unclassifiable `.git` file is stepped over. A
+  submodule of a card worktree whose gitdir lies under the main tree's
+  `.git/worktrees/` counts as another tree of the family, so running `./dev`
+  from inside such a submodule is refused (the safe side; there are none today).
+  A folder the walk cannot resolve exactly ends it with a refusal, never with
+  "no tree around": a name that ends in a newline (the shell's `$(...)` drops
+  it and would read back another folder), or a folder that cannot be entered.
+  The tree of `./dev` itself must hold that very `./dev`, and a tree whose
+  parent folder cannot be read back cannot be classified; both refuse.
+- **The worktrees folder.** A current directory inside `<main>-wt` (compared
+  by identity, so a symlinked `<main>-wt` counts too) is accepted only inside
+  the tree of this `./dev`. A slot there that cannot be classified (its `.git`
+  was lost, is a symlink or cannot be read) and the `-wt` folder itself are
+  refused for the `./dev` of every other tree, so a card worktree that lost
+  its `.git` in a cleanup cannot run the main tree's `./dev` against the main
+  tree and its volume.
+- **No guessing.** A `.git` that is neither a directory nor a link to a
+  worktree of a main tree (a foreign or unknown gitdir), a `.git` that is a
+  symlink, and a tree inside a `-wt` folder that is not a worktree (its `.git`
+  was deleted, or it holds a real `.git` directory) make `./dev` refuse to run;
+  it never falls back to the main tree's `pigeon-target` volume. A tree
+  without any `.git` outside a `-wt` folder keeps the plain defaults.
+- **Limits.** The target volume name keeps only the letters and digits of the
+  worktree folder, in lower case: `ps-001`, `ps_001` and the same name in upper
+  case (one outside `<main>-wt`) all get `pigeon-target-ps001`. Only `worktree.sh create` makes
+  card worktrees, always as `<main>-wt/ps-NNN`; a hand-made worktree folder is
+  not supported. A folder outside every tree whose `.git` file names the main
+  tree's own `.git` (not `.git/worktrees/<name>`, so hand-made metadata that
+  git never writes) is not a tree of the family: the main tree's `./dev` runs
+  there as from any outside folder, on the main tree at `/w`.
+- **Studio links resolve in the container.** The gitignored studio files of a
+  card worktree (`AGENTS.md`, `.studio`, `planning`, `kw`, `tools/kanban`,
+  `tools/studio`, ...) are absolute symlinks to the main tree, which would
+  dangle inside the container (only the worktree is mounted at `/w`). `./dev`
+  mounts the target of each such link read-only at its host path, so the links
+  resolve and a command in the container cannot write through them (a
+  worktree container cannot edit `planning/tasks.yaml`, `.studio`, ...). A link
+  that points anywhere but at the same path of the main tree, that does not
+  exist, or that is not a plain absolute path (`..`, `:`, relative) is refused,
+  so nothing else is ever mounted. `./dev @where` lists the mounts as
+  `studio_mount=<path>:ro`.
+- `./dev @where` prints the tree kind, the `/w` mount and the target volume.
+- Git does not work inside the container of a worktree: its `.git` file points
+  to a folder outside the mount. Commands that need git (`just clean-clone-ci`,
+  commits) run on the host.
+
+The worktrees are made and removed by the maintainer who integrates the work,
+with `tools/studio/worktree.sh create PS-NNN`, `remove PS-NNN [--volume]
+[--abandon]` and `list` (studio tooling, not part of the product tree).
+`create` refuses a main that is not clean, an existing branch or folder
+(compared case-insensitively, as on APFS), a symlinked `<main>-wt` and a studio
+path that is tracked in `main`; it writes an absolute gitdir into the worktree
+whatever `worktree.useRelativePaths` says and checks that `./dev` can classify
+it. `remove` refuses a worktree with changes, one whose current directory is
+inside it (by identity, so an other-case spelling does not help; a current
+directory it cannot resolve is refused too), one with
+studio outputs that were not integrated (content or file mode), one with
+ignored files that nothing covers, or whose branch is not merged. Git deletes
+ignored files together with a worktree and `git status` does not show them, so
+`remove` lists them (`git status --ignored`) and lets only these go: the linked
+studio paths while each is still the symlink `create` made (its target is the
+same file as the path in main; an editor that saves through a rename turns the
+link into a regular file that holds the edit, and that is refused), everything under the top-level `internal/` and `spikes/` (the
+manifest of the copy covers it), and build output and system files named
+`target`, `node_modules`, `__pycache__` or `.DS_Store`. Those four names match
+at any depth (`.gitignore` ignores `target/` at any depth too), so a file
+under `docs/security/target/` is lost with the worktree and never shows in
+`git status`: keep deliverables out of folders with those names. Anything else
+that is ignored (for example `e2e/artifacts/`, `.kw-work/`,
+`docs/security/spikes/`) has to be integrated or moved first; `--abandon`
+throws it away on purpose. Paths are compared whole, newlines in a name
+included. `remove` assumes that no agent is active on the card while it runs:
+a file written between the scan and `git worktree remove` is not seen, so end
+the card's agents first.
+The gitignored studio files are linked from the main tree (`AGENTS.md`,
+`.studio`, `planning`, `kw`, `tools/kanban`, `tools/studio`, ...) or copied
+(`internal`, `spikes`). An interrupted `create` is cleaned with `remove PS-NNN
+--abandon`.
+
+Tests: `bash tools/dev/dev-worktree-selftest.sh` (the `./dev` behaviour, with a
+stub docker; the adversarial path forms A (other-case spelling), B (symlinked
+`<main>-wt`), C (worktree outside `<main>-wt`), R (relative gitdir), U
+(unclassifiable `.git`), N (repositories nested in a tree: a clone, a
+submodule-style `.git` file), K (a tree in `<main>-wt` without a gitdir
+file, or with a `.git` symlink or directory), Z (a folder the walk, the root
+of `./dev` or a parent cannot read back: a name that ends in a newline, a
+folder that cannot be entered) and X (a slot in `<main>-wt` that cannot be
+classified, and the `-wt` folder itself) are permanent fixtures, each with
+a planted-bug control, and the studio mounts are asserted on the `docker run`
+line; `DEV_SELFTEST_SH=/bin/dash` runs the same checks with `./dev` under dash)
+and
+`bash tools/studio/worktree-selftest.sh` (the scripts in throwaway git
+repositories, a mutation control per refusal, and an explicit shellcheck of
+`tools/studio`, which `just shellcheck` does not scan). Neither selftest is in
+`just ci-selftest` yet (a follow-up card wires them in; the `justfile` is held by another card).
+
 ## Self-test (cache check)
 
 `tools/dev/selftest/` is a throwaway crate (one dependency). Time it twice:

@@ -15,13 +15,33 @@ while [ -h "$src" ]; do
   case "$src" in /*) ;; *) src="$d/$src" ;; esac
 done
 ROOT=$(cd "$(dirname "$src")" && pwd -P)
+# $(...) drops trailing newlines, so a tree whose name ends in one reads back as
+# another folder (review R3 of PS-627, F1 and its class). The root must hold this
+# very script, or ./dev refuses before it sources anything from that folder.
+[ "$ROOT/dev" -ef "$0" ] || { echo "dev: cannot resolve the repository root (does a folder name end in a newline?); refusing to run" >&2; exit 1; }
 CTX="$ROOT/tools/dev"
+
+# --- card worktrees (PS-627): own volume, no cross-tree runs -----------------
+# A card worktree is mounted at /w like the main tree (so sccache keys match),
+# gets its own default target volume, mounts its linked studio paths read-only
+# at their host path, and ./dev refuses a current directory in another tree of
+# the same repository. Trees are compared by identity (every enclosing tree up
+# to /, `-ef`, a PWD-independent resolver), never by path spelling. Path logic
+# only, no docker, no git.
+# shellcheck source=tools/dev/dev-worktree.sh
+. "$CTX/dev-worktree.sh"
+ROOT=$(dev_tree_canon "$ROOT") || { echo "dev: cannot resolve the repository root" >&2; exit 1; }
+CTX="$ROOT/tools/dev"
+CWD=$(dev_tree_canon .) || { echo "dev: cannot resolve the current directory" >&2; exit 1; }
+dev_tree_refuse_foreign_cwd "$ROOT" "$CWD" || exit 1
+STUDIO_TARGETS=$(dev_tree_studio_link_targets "$ROOT") || exit 1
 
 # --- names (override with env for tests) ------------------------------------
 IMAGE_REPO="${DEV_IMAGE_REPO:-pigeon-dev}"
 VOL_REGISTRY="${DEV_VOL_REGISTRY:-pigeon-cargo-registry}"
 VOL_GIT="${DEV_VOL_GIT:-pigeon-cargo-git}"
-VOL_TARGET="${DEV_VOL_TARGET:-pigeon-target}"
+DEFAULT_VOL_TARGET=$(dev_tree_default_volume "$ROOT") || exit 1   # a card worktree: pigeon-target-<card>
+VOL_TARGET="${DEV_VOL_TARGET:-$DEFAULT_VOL_TARGET}"
 VOL_SCCACHE="${DEV_VOL_SCCACHE:-pigeon-sccache}"   # shared compiler cache; no @clean option touches it
 PLATFORM="${DEV_PLATFORM:-}"   # e.g. linux/amd64 to force amd64 under emulation
 
@@ -58,6 +78,7 @@ case "$1" in
 usage: ./dev <command...>      run a command in the toolchain container (/w = repo)
        ./dev @build            (re)build the image $IMAGE
        ./dev @image            print the image tag for the current Dockerfile
+       ./dev @where            print the tree (main or card worktree), its /w mount and target volume
        ./dev @clean [--volumes | --all]
                                remove the target volume ($VOL_TARGET);
                                --volumes also removes the cargo registry/git volumes
@@ -74,10 +95,22 @@ env:   CARGO_BUILD_JOBS=4         parallel rustc jobs (default 4; Docker VM RAM 
        SCCACHE_CACHE_SIZE=6G      cap of the compiler cache (see docs/dev.md, "Compiler cache")
        DEV_SCRATCH=<host dir>     mount that dir read-only at /scratch (outside the repo)
        DEV_DOCKER_ARGS="..."      extra 'docker run' args (e.g. -p 8080:8080)
+       In a card worktree the default target volume is pigeon-target-<card> (for example
+       pigeon-target-ps627) and ./dev refuses a current directory in another tree (docs/dev.md).
        DEV_VOL_TARGET / DEV_VOL_REGISTRY / DEV_VOL_GIT / DEV_VOL_SCCACHE   volume names (see docs/dev.md)
 USAGE
     exit 0 ;;
   @image) echo "$IMAGE"; exit 0 ;;
+  @where)
+    if dev_tree_main_of "$ROOT" >/dev/null; then echo "tree=card-worktree"; else echo "tree=main"; fi
+    echo "mount=$ROOT:/w"
+    echo "target_volume=$VOL_TARGET"
+    while IFS= read -r studio_target; do
+      [ -n "$studio_target" ] && echo "studio_mount=$studio_target:ro"
+    done <<STUDIO
+$STUDIO_TARGETS
+STUDIO
+    exit 0 ;;
   @build) build_image; exit 0 ;;
   @clean)
     shift
@@ -145,7 +178,6 @@ case "$wasm_rc" in
 esac
 
 # --- workdir: caller's subdirectory if inside the repo ----------------------
-CWD=$(pwd -P)
 case "$CWD" in
   "$ROOT")   WORKDIR=/w ;;
   "$ROOT"/*) WORKDIR="/w${CWD#"$ROOT"}" ;;
@@ -166,6 +198,18 @@ done
 PLAT_FLAGS=""
 [ -n "$PLATFORM" ] && PLAT_FLAGS="--platform $PLATFORM"
 
+# A card worktree's linked studio paths are absolute links into the main tree; they
+# dangle in the container unless the targets are there. Mount each one read-only at
+# its host path. The mounts go in front of the image through the positional
+# parameters, so a path with a space stays one argument (no word splitting).
+set -- "$IMAGE" "$@"
+while IFS= read -r studio_target; do
+  [ -n "$studio_target" ] || continue
+  set -- -v "$studio_target:$studio_target:ro" "$@"
+done <<STUDIO
+$STUDIO_TARGETS
+STUDIO
+
 # shellcheck disable=SC2086
 exec docker run --rm --security-opt no-new-privileges $TTY_FLAGS $PLAT_FLAGS $ENV_FLAGS $SCCACHE_FLAGS \
   -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
@@ -180,4 +224,4 @@ exec docker run --rm --security-opt no-new-privileges $TTY_FLAGS $PLAT_FLAGS $EN
   ${SCRATCH_MOUNT:+-v "$SCRATCH_MOUNT"} \
   -w "$WORKDIR" \
   ${DEV_DOCKER_ARGS:-} \
-  "$IMAGE" "$@"
+  "$@"

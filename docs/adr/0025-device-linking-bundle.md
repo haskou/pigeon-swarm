@@ -616,8 +616,8 @@ N1 to N6, which is the "linking checks" carrier of ADR 0021 §2.5, not a corresp
 | Store rules 1 to 5 | yes, under the record name `grant.v1.<sender device address>.<network id>`; the canonical order (2.8.2) makes a duplicate (sender, network) impossible | a new device holds no grant yet, so rule 1 (store) applies to each |
 | Grants whose sender is the existing device itself | yes, as above; the sender's `IdentityDoc` is the account's own, so the deferred check is already met | |
 
-Nothing is written to the store before activation (N8 and the confirmation of step 3): until then the grants stay in
-the `Zeroizing` plaintext, and a refusal at step 3 wipes them with the rest.
+Nothing is written to the store before activation (N8, the confirmation of step 3 and the verified listing of 2.8.5):
+until then the grants stay in the `Zeroizing` plaintext, and a refusal at step 3 wipes them with the rest.
 
 #### 2.8.4 Step 3: the reply on the provisioning session, and step 4
 
@@ -686,7 +686,9 @@ temporary session and every temporary value.
   the publication succeeded** it stores the grants of A8 under the ADR 0021 §2.5 store rules with the sender address (own
   `AccountId`, `SHA-256("pigeon.device-address.v1" || permanent key)`), so a failed publication never leaves grants for a
   key that no `DeviceList` lists; a failed publication ends the linking and drops them. Then it sends the overflow grants
-  of 2.8.2 by `Put` into the new device's mailbox, and wipes the pending state.
+  of 2.8.2 by `Put` into the new device's mailbox, and wipes the pending state. No `DeviceList` publish request starts
+  after the LV10 deadline and none is retried after it. If a publish request was sent and no answer arrived by that
+  deadline, the existing device fetches the `DeviceList` to learn the result before it drops the A8 grants.
 
 **Why a correspondent cannot get its key listed.** A1 needs a pending linking and its exact temporary identity; A2
 needs the keys of a session that only the existing device and the temporary identity's holder share; A4 allows one
@@ -712,6 +714,34 @@ control that skips the check and is then accepted):
 `a_reply_grant_for_a_network_outside_the_identity_doc_is_refused`,
 `the_new_device_replies_only_after_r3_confirms_the_initiator`,
 `device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_before_the_new_bundle`.
+
+#### 2.8.5 The new device after the reply (F-R2b)
+
+After it sent the reply of kind `0x01`, the new device waits for a verified `DeviceList` of the account, with a version
+above the one the provisioning carried (N2) and the one the CB1 rule R3 fetched (ADR 0011 §2.6, 2.8.1), that lists its
+permanent device authentication key as an active holder. The device id under that key becomes the device id of the new
+device. The wait has a hard deadline: **12 minutes after the instant the new device accepted the provisioning (N6)**
+(value LV12), measured on a monotonic clock that counts the time the device is suspended. No event moves the deadline.
+The 12 minutes are the 10 minutes in which the existing device may still apply the reply (LV10, counted from the earlier
+send of the provisioning) plus 2 minutes for a publication in flight at that deadline to reach the nodes the new device
+asks. A reply that would be sent later than 10 minutes after the acceptance is not sent: the existing device has already
+ended the linking, so the new device wipes as below at once. While it waits, the new device fetches the `DeviceList`
+every 10 seconds on a class N connection (ADR 0021 §2.13), from a different node of the network at each fetch when more
+than one is reachable, and verifies each answer fully (signature under the account identity of the seed, canonical form,
+the join rules of ADR 0014 §2.4). One network that serves such a list is enough; the device carries it to its other
+networks itself (spec §4.7 step 1). The wait ends early, with the wipe, when a verified list with a higher version lists
+the key as revoked, or when the user cancels. A higher list that does not name the key does not end the wait (a
+concurrent change by another device is merged into a later version). Success is activation: only then does the device
+write its profile, the seed, its keys and the carried grants to its store, and publish its bundle (ADR 0014 §2.4,
+linking order). Until activation nothing is on disk.
+
+**The wipe** at the deadline, at a revocation or at a cancel removes everything received and made since N1: the seed,
+the carried grants, the profile and its root key, the permanent device key, and the keys of the mailboxes it registered.
+The device then says that linking did not finish on the other device and offers to start again. A new invitation, with
+new values (2.1), starts only when the user asks, never by itself, so no publish token is spent and no code is shown
+with nobody at the screen. The mailboxes it registered stay at their class U nodes, unlinkable and unused (residual
+R10). A restart of the app during the wait ends it, as in 2.1. If the existing device then applies the reply,
+`DeviceList` v+1 lists a key that no device holds; the user removes it from the device list (residual R11).
 
 ### 2.9 Replay
 
@@ -812,9 +842,8 @@ records the rows in ADR 0011 and ADR 0012 outside the tested table (section 8). 
   certificate and a client endpoint admits any `PeerId`, so the gap is reachability, not a credential: ADR 0026
   decides client-endpoint addresses of the account's private-network nodes in a trailer of the provisioning
   payload (2.8.2), a check E7a before the gate and a step N9. It changes nothing PS-594 builds.
-- **F-R2b (follow-up, PS-024).** A rule for the new device when `DeviceList` v+1 never lists its key (the existing
-  device timed out or was cancelled after the reply): how long it waits, then whether it wipes everything or restarts
-  the linking.
+- **F-R2b (decided, LV12; 2.8.5).** The new device waits for a `DeviceList` that lists its permanent key until 12
+  minutes after it accepted the provisioning, then wipes everything and the user starts a new linking.
 - **Documents** (section 8): applied here where the card had the path; exact text given for the others.
 
 ### 2.14 Which network, and which address (decided: option (a), LV11)
@@ -908,6 +937,8 @@ reach the node of the code".
 | R7 | **The node of the code learns that account X adds a device**, when, and the addresses of both devices: the provisioning's clear envelope header and `PreKeySignalMessage` name the account (2.11); so does a relaying wrong node (T8) | Not protected in v1 (spec §4.8, until sealed sender, Phase 2); under 2.14 option (a) this node is a public node; the spec §4.8 row of section 8 states it |
 | R8 | The global cap counts invitations but does not earmark the reserve: four prefixes holding the reserve make an admitted invitation fail at `PutIntro` after the user typed the password (2.10, T20) | The user starts again at another node; follow-up: earmark 256 KiB per live invitation (2.13) |
 | R9 | libsignal's prekey and session records and its copies of decrypted plaintext are not wiped (ADR 0001 §3, [A1], [A15]) for the temporary identity and the temporary session | Memory only, short-lived; process hardening (spec §3.4 invariant 4) |
+| R10 | Orphan class U mailbox registrations after a wipe (no expiry for contact mailboxes; garbage collection is ADR 0021 O3) | Unlinkable and unused (2.8.5); ADR 0021 O3 |
+| R11 | A key listed without a holder after a new-device restart or crash in the wait | The user revokes it from the device list (2.8.5) |
 
 ## 5. Alternatives rejected
 
@@ -1002,6 +1033,7 @@ review SL-R3 agreed) and need no separate decision.
 | LV9 | Clock window for `created_at_ms` | **`W` = 300 s** | Reuse of the user's replay window (ADR 0021 Q2, spec §4.5); no new number | derived |
 | LV10 | Pending-linking timeout on the existing device | **10 minutes** after the provisioning is sent | The safety-number comparison of step 3 is a human step on two screens; the state is memory only and a restart ends it anyway; shorter makes a careful user start again, longer keeps an unused temporary session alive | **confirmed by the user 2026-10-25** |
 | LV11 | Network and address of the code (2.14) | **(a)** public network only, with the address-hint rule; caveats R7 and F-R2a (2.14) | (b) needs a private-gate admission design that does not exist; (a) changes nothing else | **confirmed by the user 2026-10-25** |
+| LV12 | Wait of the new device for `DeviceList` v+1 | **12 minutes** after accepting the provisioning, hard cap, suspend-counting monotonic clock; fetch every 10 s | LV10 plus 2 minutes for a publication in flight; a shorter wait wipes a device that the existing device then still lists; a longer one adds nothing, since the device holds after a success what it holds while waiting | **Decided 2026-10-28 (user).** The 2 minute margin and the 10 s fetch interval are proposed values: the spec has no client request timeout |
 
 Not open (already decided): the 2-minute invitation (spec §3.2), 2 live bundles per prefix per node (ADR 0021 Q10), the
 linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifetime (spec §4.5).
@@ -1082,3 +1114,4 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-10-25 | PS-592 (rework after security-lead review SL-R3, round 1) | F1: the provisioning goes to a verified linking target and ADR 0011 §2.6 is amended (2.8.1, section 8); LV8 named as an exception to Q2. F2: the step-3 reply designed in full (2.8.4, T19, LV10). F3: what the node learns corrected (2.11, R7, T8, T17) with a spec §4.8 row. F4: network and address choice with options, user decides (2.14, LV11). F5: the reserve-earmark residual (2.10, R8). F6: zeroize test bound to field types and the libsignal residual (2.1, R9). F7: amendments applied or given as text (section 8), "single use" (2.9), the witness field list (2.6.2). F8: N6 over every blob read and the grant accept checks (2.8.3). Info: unpad floor, publish before showing, restart, Kyber posture |
 | 2026-10-27 | PS-616 (user decision 2026-10-26, ND1; producer rulings 2026-10-26, ND4 and ND5) | 2.14 "Refusals under (a)": a private network gate does not stop a client-endpoint linking request before the handler (the client endpoint admits any `PeerId`, ADR 0026 §1.2, ADR 0018 O8); the private-mode handler answers `DENIED` with no state, no nonce and no token. 2.6.1 steps 6, 10 and 11 and 2.6.6 are implemented as written (publish rate settings `--linking-publish-per-hour` 1 to 60 and `--linking-publish-burst` 1 to 20, at most the hourly rate; stored-`IdentityDoc` refusal; global cap `floor(linking_reserve_bytes / 262 144)`). ND4: step 10 is a publish-time check only: an `IdentityDoc` stored while a bundle is live does not drop the binding, which keeps answering for the temporary queue key until its expiry (at most 180 s); the custodian wins only for accounts stored at publish time (A26). ND5: the tracked publish buckets are bounded by the total of the request limiter (`--max-incoming-connections`, no new knob); at the bound the oldest bucket is dropped, so a source that rotates through that many prefixes gets a fresh burst per prefix (residual of PS-128) |
 | 2026-10-28 | PS-680 | Status set to Accepted, citing the security-lead SL-R3 round-2 approval of PS-592 (2026-10-25) and the user decisions of 2026-10-25 (section 7). 2.6.5: one sentence records the best-effort `CloseLinking` of the new device at the end of the read grace (180 s; `DENIED` counts as done, a failure is ignored; still no close at the 120 s mark), from the PS-681 review. No other decision changed. The provisioning of 2.8.1 is implemented in `crates/crypto/src/session/linking` |
+| 2026-10-28 | PS-701 (user decision 2026-10-28, security-lead text SL-FR2B) | F-R2b decided: new 2.8.5 "The new device after the reply" (the new device waits for a verified `DeviceList` that lists its permanent key until **12 minutes** after it accepted the provisioning, on a suspend-counting monotonic clock, fetching every 10 s; then it wipes everything and the user starts a new linking), value LV12 in section 7, residuals R10 (orphan class U registrations) and R11 (a listed key without a holder) in section 4, and the 2.13 F-R2b bullet is now "decided". The 2 minute margin over LV10 and the 10 s fetch interval are proposed values (proposed margin, revisit with the client request timeout; the spec has no client request-timeout value). The suspend-counting clock depends on PS-233 (suspend-counting `MonotonicClock`). Spec §3.2 step 4 gets the matching sentence. No other value changed. Alignment only, no new rule: the last paragraph of 2.8.3 names the verified listing of 2.8.5 among the conditions for writing to the store, and "R3" in 2.8.5 is named as the CB1 rule R3. Text added from SL-FR2B F2 (security-lead approved): 2.8.4 A9 starts no `DeviceList` publish and retries none after the LV10 deadline, and fetches the `DeviceList` before it drops the A8 grants when a sent publish request has no answer by that deadline |

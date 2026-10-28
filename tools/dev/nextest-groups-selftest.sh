@@ -99,7 +99,7 @@ package(pigeon-alpha) & (
 test-group = "argon2-heavy"
 
 [[profile.default.overrides]]
-filter = 'package(pigeon-alpha) & binary(constant_work)'
+filter = 'package(pigeon-alpha) & binary(slow_probe)'
 threads-required = "num-cpus"
 retries = 2
 EOF
@@ -144,7 +144,7 @@ EOF
 printf '#[test]\nfn the_vector() { create_password_only(); }\n' >"$work/good/crates/alpha/src/vectors.rs"
 printf '#[test]\nfn heavy() { unlock_password_only(); }\n' >"$work/good/crates/alpha/tests/argon_it.rs"
 printf '#[test]\nfn ui() { let _ = trybuild::TestCases::new(); }\n' >"$work/good/crates/alpha/tests/nested_it.rs"
-printf '#[test]\nfn constant() {}\n' >"$work/good/crates/alpha/tests/constant_work.rs"
+printf '#[test]\nfn constant() {}\n' >"$work/good/crates/alpha/tests/slow_probe.rs"
 # A light binary with a light helper, and a corpus of shapes that only look heavy.
 cat >"$work/good/crates/alpha/tests/plain.rs" <<'EOF'
 mod support;

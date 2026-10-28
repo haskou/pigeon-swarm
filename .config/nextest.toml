@@ -68,24 +68,3 @@ filter = """
   ))
 """
 test-group = "argon2-heavy"
-
-
-# The constant-work tests compare wall-clock times of different code paths with
-# a tight bound (ADR 0021 section 2.14: no case differs from another by more
-# than a tenth of one signature check, a few tens of microseconds). That bound
-# is a security property, so it is not widened (BUG-016).
-#
-# Two settings keep the measurement honest without hiding a real gap:
-# - `threads-required = "num-cpus"`: each of these tests takes every test slot,
-#   so nextest runs no other test while one of them runs. A workspace-wide run
-#   would otherwise share the CPU with them and push single cases apart by
-#   scheduler noise (BUG-016: 26 us over a 23 us bound).
-# - `retries = 2`: a gap that comes from the code is there in every attempt, so
-#   all three attempts fail and the test fails. Scheduler noise that survives
-#   the first setting is not repeatable, so a later attempt passes. nextest
-#   reports such a test as FLAKY, so it stays visible.
-# Retries apply to every test of the `constant_work` binary of `pigeon-node`.
-[[profile.default.overrides]]
-filter = 'package(pigeon-node) & binary(constant_work)'
-threads-required = "num-cpus"
-retries = 2

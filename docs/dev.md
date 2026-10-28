@@ -230,9 +230,7 @@ the target directory lock. `.config/nextest.toml` therefore sets:
 | test group `nested-cargo` | `max-threads = 1` | `clippy_disallowed` and `secret_types_ui` of `pigeon-crypto`, `linking_gate_ui` of `pigeon-node`, and the `pigeon-sdk` binaries that start a node (`node_wire`, with `messenger` and `mailbox_vault`, which share its helper module) |
 
 A test is in one group only (the first override that matches wins). A test that
-is both goes to `nested-cargo`, so the override of that group comes first. The
-`constant_work` override (`threads-required = "num-cpus"`) is unchanged: with
-`test-threads = 4` nextest caps it at 4, so each of those tests still runs alone.
+is both goes to `nested-cargo`, so the override of that group comes first.
 No test is skipped, no retry is added and no time bound is widened.
 
 Add a new heavy test to a group in the same change. `just test` runs

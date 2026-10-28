@@ -32,7 +32,7 @@ close_proof=2342d2cbf9da829810b2c8ff52608c0c3451430b6260fb35f79626a471c1663c46f4
 # throwaway in-crate test with the identity's own signer; no private key is kept).
 # `linking_bundle_oracle.py` shows that each forged signature is valid for its X
 # and invalid for the derived account, and that the prekey signatures hold. Read
-# by `tests/linking_bundle_vectors.rs` and by `crates/node/tests/linking_a4.rs`.
+# by `tests/linking_bundle_vectors.rs` and by `crates/node/tests/integration/linking_a4.rs`.
 a4_identity_public_key=05405021982ee11ac98ca9e0f6b2c828a8836481d02a70392f738b01e29fe29706
 a4_derived_account_id=ef53a255bdaa7fc0a1ebe622f5d7100b935c5c438b14197e0722fce44a7aacb4
 a4_victim_account_id=a0343cf19f1838335aa15e6f1830ff97c30c56bdfa0f86024c1c05508b497c0c

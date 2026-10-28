@@ -20,7 +20,7 @@ links: `libp2p` 0.57.1 and its sub-crates, `multistream-select`, `yamux`,
 `libsqlite3-sys`. For each call, ask whether its arguments can be payload bytes,
 key material, proofs or tokens, directly or through a `Debug` or `Display` impl.
 Then confirm the worst findings by running the node at `RUST_LOG=trace`
-(`crates/node/tests/log_hygiene.rs`).
+(`crates/node/tests/integration/log_hygiene.rs`).
 
 Sources: the registry checkouts of the crates above under
 `/usr/local/cargo/registry/src/` inside `./dev`.
@@ -93,7 +93,7 @@ keeps its yamux assertion adapted to that cap.
   are untouched; an unparsable filter falls back to `info`. A test checks that
   the emitting helper covers exactly `CAPPED_TARGETS`, so a new entry cannot go
   untested.
-- `crates/node/tests/log_hygiene.rs` (process): runs the real `pigeon-node`
+- `crates/node/tests/integration/log_hygiene.rs` (process): runs the real `pigeon-node`
   binary at `RUST_LOG=trace`, registers a mailbox, writes a planted blob marker
   and reads it back with a signed `Get`, once over TCP (`noise` + `yamux`) and
   once over QUIC (`quinn`). It then searches the node's whole output

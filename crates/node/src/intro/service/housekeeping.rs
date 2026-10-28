@@ -55,7 +55,7 @@ impl IntroService {
     /// the queue of a real account and choose the key that reads it; with this
     /// signature that call does not compile. Nothing on the wire reaches this
     /// function: the publish handler of the linking service is its only caller
-    /// (`tests/surface_guards.rs` pins that).
+    /// (`tests/integration/surface_guards/` pins that).
     ///
     /// A `ReadIntro` of the queue is then verified against the device key from
     /// the raw account bytes of the request (PS-582).
@@ -76,7 +76,7 @@ impl IntroService {
     /// Crate-private on purpose (PS-615): a close is reachable only from the
     /// `CloseLinking` handler after the proof check and from the linking
     /// expiry, never from a caller outside the linking service
-    /// (`tests/surface_guards.rs` pins both call sites).
+    /// (`tests/integration/surface_guards/` pins both call sites).
     ///
     /// # Errors
     /// [`IntroStoreError`] when the delete fails.

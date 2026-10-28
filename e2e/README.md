@@ -191,7 +191,7 @@ them. In **stub** mode there is no node to ask: `run.sh` exports
 health status is the expected one.
 
 The unit and process tests of the command itself are in `crates/node`
-(`tests/health.rs`, module tests of `health`, `status*`). To inspect a
+(`tests/integration/health.rs`, module tests of `health`, `status*`). To inspect a
 running node: `docker inspect -f '{{json .State.Health}}' pigeon-e2e-node1-1`
 (with `E2E_KEEP=1`).
 

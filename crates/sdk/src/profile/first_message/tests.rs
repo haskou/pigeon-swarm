@@ -90,8 +90,51 @@ fn set_before_swap(hook: impl FnMut() + 'static) -> BeforeSwapHook {
     BeforeSwapHook
 }
 
-fn set_before_contact_store(hook: impl FnMut() + 'static) {
+/// Clears the `before_contact_store` hook when dropped, so a test that sets one
+/// leaves none behind even when it panics (the same guard as
+/// [`BeforeSwapHook`], PS-792).
+#[must_use = "the hook is cleared as soon as the guard is dropped"]
+struct BeforeContactStoreHook;
+
+impl Drop for BeforeContactStoreHook {
+    fn drop(&mut self) {
+        BEFORE_CONTACT_STORE.set(None);
+    }
+}
+
+/// Sets the `before_contact_store` hook of this test until the returned guard is
+/// dropped.
+fn set_before_contact_store(hook: impl FnMut() + 'static) -> BeforeContactStoreHook {
     BEFORE_CONTACT_STORE.set(Some(Box::new(hook)));
+    BeforeContactStoreHook
+}
+
+fn contact_store_hook_is_set() -> bool {
+    BEFORE_CONTACT_STORE.with_borrow(Option::is_some)
+}
+
+#[test]
+fn the_contact_store_hook_is_cleared_when_its_scope_panics() {
+    let outcome = std::panic::catch_unwind(|| {
+        let _hook = set_before_contact_store(|| {});
+        assert!(contact_store_hook_is_set(), "the guard holds a hook");
+        // Unwinds without a message: the scope ends by a panic.
+        std::panic::resume_unwind(Box::new("a panic inside the guarded scope"));
+    });
+    assert!(outcome.is_err(), "the scope panicked");
+    assert!(
+        !contact_store_hook_is_set(),
+        "the guard cleared the hook while unwinding"
+    );
+}
+
+#[test]
+fn the_contact_store_hook_is_cleared_when_its_scope_ends() {
+    {
+        let _hook = set_before_contact_store(|| {});
+        assert!(contact_store_hook_is_set());
+    }
+    assert!(!contact_store_hook_is_set());
 }
 
 const PASSWORD: &str = "first message test password";
@@ -970,7 +1013,7 @@ fn another_handle_writing_the_contact_in_between_makes_the_open_decide_again() {
         alice.device.list_bytes.clone(),
     );
     let mut fired = false;
-    set_before_contact_store(move || {
+    let _hook = set_before_contact_store(move || {
         if !fired {
             fired = true;
             other.accept_contact(&alice_id, &doc, &list).unwrap();

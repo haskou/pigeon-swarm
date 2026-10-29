@@ -29,7 +29,7 @@ fn a_revocation_stored_by_another_handle_after_an_unchanged_read_stops_the_messa
     let other = bob.restarted();
     let (alice_id, doc) = (alice.account_id(), alice.device.doc_bytes.clone());
     let mut fired = false;
-    set_before_contact_store(move || {
+    let _hook = set_before_contact_store(move || {
         if !fired {
             fired = true;
             other

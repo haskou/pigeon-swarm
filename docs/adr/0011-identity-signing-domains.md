@@ -970,8 +970,10 @@ stale first message of PS-441 is refused instead of attributed.
     bypass of `bind` exists or may be added.
   - **Existing device (initiator).** I1 to I4 apply with the verified linking target in place of the `RemoteDevice`.
     The state is send-ready (`0x02`: started here from a verified bundle). The device sends exactly one message on it,
-    the provisioning, and accepts exactly one `SignalMessage` from it, the step-3 reply (ADR 0025 §2.8.4); it never
-    accepts a `PreKeySignalMessage` for that address. The record is held **in memory only**, in the pending-linking
+    the provisioning, and accepts exactly one `SignalMessage` from it, the step-3 reply (ADR 0025 §2.8.4); while the
+    linking is pending, it never accepts a `PreKeySignalMessage` for that address on the pending-linking temporary
+    record or in the normal inbox. After the pending state ended, that address is an ordinary unknown sender under the
+    rules of this section (ADR 0025 §2.8.4 A1). The record is held **in memory only**, in the pending-linking
     state of ADR 0025 §2.8.4, never in the session store and never exported, and it is deleted when the linking ends
     (reply applied, refusal, cancel, timeout or restart).
   - **New device (responder).** Decrypt-then-bind (steps 2 to 6, V1 to V5) with the temporary identity, the temporary

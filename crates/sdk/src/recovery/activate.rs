@@ -65,12 +65,22 @@ impl RecoveryCandidate {
     /// connection, `STALE` that never ends, `CONFLICT`, a taken device id, any
     /// refusal of the list), nothing was published: the profile this call made
     /// is **removed** and the same path can be used again. Once the list may be
-    /// stored (a request that failed on the wire, a list the node does not
-    /// serve back, then the bundle and the prekeys) the profile **stays**,
-    /// because the list already holds its device id and removing it would leave
-    /// an id that no device uses. A new recovery on that path then fails with
-    /// `ProfileError::AlreadyExists` until a resume exists (PS-693). The
-    /// variants of [`RecoveryError`] say which case each one is.
+    /// stored (a request that failed on the wire, a refusal that is not a
+    /// protocol rejection, a list the node does not serve back, then the bundle
+    /// and the prekeys) the profile **stays**, because the list already holds
+    /// its device id and removing it would leave an id that no device uses. A
+    /// new recovery on that path then fails with `ProfileError::AlreadyExists`;
+    /// [`resume`](Self::resume) goes on from the kept profile. The variants of
+    /// [`RecoveryError`] say which case each one is.
+    ///
+    /// # One caller per path
+    /// The profile is created exclusively: a path that holds a profile is
+    /// refused with `ProfileError::AlreadyExists` without opening it, and the
+    /// key file is created with `pigeon_platform::key_files::create_new_atomically`,
+    /// of which exactly one concurrent call succeeds (each call writes a
+    /// temporary file of its own). Of two calls that race on one path only one
+    /// makes a profile; the other fails with `AlreadyExists` before it holds a
+    /// handle, so it can never remove the profile of the winner.
     ///
     /// # Errors
     /// [`RecoveryError::Profile`] when the profile cannot be made;
@@ -88,12 +98,8 @@ impl RecoveryCandidate {
     ) -> Result<Recovered, RecoveryError> {
         Profile::check_new(database_path, password)?;
         let device_id = self.device_id()?;
-        let profile = Profile::open_or_create_with_seed_as_device(
-            database_path,
-            password,
-            &self.seed,
-            device_id,
-        )?;
+        let profile =
+            Profile::create_with_seed_as_device(database_path, password, &self.seed, device_id)?;
         match self
             .register(connector, &profile, one_time_prekeys, clock)
             .await
@@ -182,7 +188,7 @@ struct Registered {
 /// Publishes the bundle and the one-time prekeys of the device. The node takes
 /// the bundle only after a list that names the device is stored (ADR 0014
 /// section 2.4), so this goes after the list.
-async fn publish_device_keys<N: DirectoryNode>(
+pub(super) async fn publish_device_keys<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     account: &Account,
     device_key: &DeviceAuthKey,

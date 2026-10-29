@@ -59,10 +59,11 @@ pub(super) struct ListingContext<'recovery> {
 /// `STALE` it reads the list the node serves, joins it to what it knew, and
 /// signs again above the version of that verified list.
 ///
-/// The error says whether the node may hold the list ([`Failure`]): a refusal
-/// of the node (`STALE`, `CONFLICT`, any directory error code) means it does
-/// not; a request that failed on the wire may have been stored, and so may a
-/// list the node took but does not serve back.
+/// The error says whether the node may hold the list ([`Failure`]): a protocol
+/// rejection of the node (`STALE`, `CONFLICT`, `INVALID` and the other codes
+/// of [`is_protocol_rejection`]) means it does not; a request that failed on
+/// the wire, a refusal that is not a protocol rejection (`INTERNAL`) and a
+/// list the node took but does not serve back may have been stored.
 ///
 /// # Errors
 /// [`RecoveryError::DeviceIdTaken`] when the list the node serves holds an
@@ -106,13 +107,39 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
                 code: ErrorCode::Conflict,
                 ..
             }) => return Err(Failure::NotStored(RecoveryError::DeviceListConflict)),
-            Err(error @ TransportError::DirectoryRefused { .. }) => {
+            Err(error @ TransportError::DirectoryRefused { code, .. })
+                if is_protocol_rejection(code) =>
+            {
                 return Err(Failure::NotStored(error.into()));
             }
+            // A wire failure, and a refusal that is not a protocol rejection
+            // (`Internal`, an unknown code): the node may have stored the list
+            // before it failed, and a ghost entry whose key is lost must not
+            // be left behind (PS-693 criterion 4a).
             Err(error) => return Err(Failure::MaybeStored(error.into())),
         }
     }
     Err(Failure::NotStored(RecoveryError::VersionFloorNotReached))
+}
+
+/// Whether a directory refusal says the node checked the request and stored
+/// nothing. `Internal` and `Unspecified` (which also stands for a code an older
+/// reader does not know) say only that the node failed, possibly after storing
+/// the list. The match is exhaustive on purpose: a new code must be classified
+/// here before it compiles.
+const fn is_protocol_rejection(code: ErrorCode) -> bool {
+    match code {
+        ErrorCode::Invalid
+        | ErrorCode::Stale
+        | ErrorCode::Conflict
+        | ErrorCode::UnknownAccount
+        | ErrorCode::DeviceNotActive
+        | ErrorCode::NotFound
+        | ErrorCode::QuotaExceeded
+        | ErrorCode::RegistrationClosed
+        | ErrorCode::NetworkNotListed => true,
+        ErrorCode::Unspecified | ErrorCode::Internal => false,
+    }
 }
 
 /// Signs the list for the state known so far.
@@ -180,8 +207,10 @@ fn joined(listed: &DeviceSet, served: &VerifiedDeviceList) -> Result<DeviceSet, 
 /// publishes a newer `DeviceList` between this device's publication and this
 /// read makes the node serve other bytes, and the recovery reports
 /// `SdkError::NotServedBack` although the node did take the list. The profile
-/// stays (the list names its device id) and a resume (PS-693) is what repairs
-/// it; the window is one round trip.
+/// stays (the list names its device id) and
+/// [`RecoveryCandidate::resume`](super::RecoveryCandidate::resume) repairs it
+/// when the list the node serves still names the device; the window is one
+/// round trip.
 async fn read_back<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     account_id: &AccountId,

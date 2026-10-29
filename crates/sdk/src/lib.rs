@@ -47,8 +47,9 @@
 //!   expiry (ADR 0025, flow F06 part 1);
 //! - [`recovery`]: recover the identity on a new device with the seed: fetch and
 //!   verify the `IdentityDoc` and `DeviceList`, refuse a seed no node knows,
-//!   list the device under the lowest free id and publish its bundle (flow F08,
-//!   card PS-026);
+//!   list the device under the lowest free id and publish its bundle, or go on
+//!   from the kept profile when the recovery stopped after the node took the
+//!   list (flow F08, cards PS-026 and PS-693);
 //! - [`peer`]: fetch the records and the bundle of a peer device and verify
 //!   them, the first step of a session with it.
 //!

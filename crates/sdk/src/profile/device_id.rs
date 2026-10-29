@@ -21,7 +21,7 @@ use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_crypto::{device::DeviceId, seed::Seed};
 use pigeon_store::{database::Database, error::StoreError, key_files::PlatformFiles};
 
-use super::{Environment, Profile, ProfileError};
+use super::{Environment, OpenMode, Profile, ProfileError};
 use crate::error::SdkError;
 
 /// The name of the record in the database.
@@ -52,16 +52,26 @@ impl Profile {
             database_path,
             password,
             &seed,
-            Some(device_id),
+            (Some(device_id), OpenMode::OpenOrCreate),
             &PlatformFiles,
             &Environment::for_open(),
         )
     }
 
-    /// As [`Profile::open_or_create_as_device`], for a seed that is already
-    /// parsed: recovery from the seed holds it as a `Seed` from the first
-    /// moment (`crate::recovery`).
-    pub(crate) fn open_or_create_with_seed_as_device(
+    /// Creates the profile of a recovering device at `database_path` with
+    /// `device_id`, for a seed that is already parsed (recovery from the seed
+    /// holds it as a `Seed` from the first moment, `crate::recovery`).
+    ///
+    /// A path that holds a profile is refused with [`ProfileError::AlreadyExists`]
+    /// and the profile there is not opened, so of two callers that race on one
+    /// path only one ends up holding the profile it made (the key file is
+    /// created exclusively), and the other never gets a handle it could
+    /// remove.
+    ///
+    /// # Errors
+    /// As [`Profile::open_or_create`] for a new profile, and
+    /// [`ProfileError::AlreadyExists`].
+    pub(crate) fn create_with_seed_as_device(
         database_path: &Path,
         password: &[u8],
         seed: &Seed,
@@ -71,7 +81,29 @@ impl Profile {
             database_path,
             password,
             seed,
-            Some(device_id),
+            (Some(device_id), OpenMode::CreateNew),
+            &PlatformFiles,
+            &Environment::for_open(),
+        )
+    }
+
+    /// Opens the profile of an interrupted recovery at `database_path`, which
+    /// must be there: it keeps the device id it was made with, and nothing is
+    /// created when the path holds none ([`StoreError::NoProfile`]).
+    ///
+    /// # Errors
+    /// As [`Profile::open_or_create`] for an existing profile, and
+    /// [`ProfileError::Store`] with `NoProfile` when there is none.
+    pub(crate) fn open_existing_with_seed(
+        database_path: &Path,
+        password: &[u8],
+        seed: &Seed,
+    ) -> Result<Self, ProfileError> {
+        Self::open_in_as(
+            database_path,
+            password,
+            seed,
+            (None, OpenMode::OpenExisting),
             &PlatformFiles,
             &Environment::for_open(),
         )

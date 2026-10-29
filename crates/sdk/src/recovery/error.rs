@@ -72,6 +72,17 @@ pub enum RecoveryError {
     /// The profile could not be made or used. Nothing was published.
     #[error(transparent)]
     Profile(#[from] ProfileError),
+    /// A resume found that the `DeviceList` the node serves does not list the
+    /// key of the profile as the only non-revoked holder of its device id: the
+    /// recovery that made the profile never got its list taken (it stopped
+    /// before the first request, or the node holds none of its lists), or
+    /// another list since revoked the key, gave the id to a larger key, or
+    /// lists a smaller key beside it under the same id (ADR 0025 2.8.4
+    /// point 2, cases 1 and 3). The
+    /// resume signs and publishes nothing; finishing or giving up such a
+    /// profile is the gated operation of ADR 0025 (card PS-733).
+    #[error("the node's device list does not list this device under its id; nothing was sent")]
+    ListingNotConfirmed,
     /// The node connection failed or a record could not be built or kept; the
     /// node did not serve back a list it took (`SdkError::NotServedBack`).
     ///
@@ -83,7 +94,8 @@ pub enum RecoveryError {
     /// serve back, then the bundle and the prekeys) **the profile stays**: the
     /// list already names its device id, and removing it would leave an id
     /// that no device holds. A new recovery on that path fails with
-    /// `ProfileError::AlreadyExists` until a resume exists (PS-693).
+    /// `ProfileError::AlreadyExists`; the next start uses
+    /// [`RecoveryCandidate::resume`](super::RecoveryCandidate::resume).
     #[error(transparent)]
     Sdk(#[from] SdkError),
 }

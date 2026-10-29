@@ -24,6 +24,18 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// How many names of temporary files [`create_new_atomically`] tries before it
+/// gives up: each failed try found a file of that name already there (a
+/// concurrent caller, or a leftover of a crash).
+const MAX_TEMPORARY_ATTEMPTS: u32 = 1024;
+
+/// The next number that names a temporary file of [`create_new_atomically`] in
+/// this process. Uniqueness does not rest on it: the exclusive create of the
+/// temporary file does, so a name that another process or an earlier crash
+/// already used is skipped.
+static NEXT_TEMPORARY_NUMBER: AtomicU64 = AtomicU64::new(0);
 
 /// Why a key file could not be read.
 #[derive(Debug)]
@@ -78,22 +90,29 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// `path` (an exclusive, atomic create) and then removed. For a file that must
 /// never be overwritten by mistake, such as the key file of a new profile.
 ///
+/// **Concurrent callers (PS-693).** Every call writes its own temporary file,
+/// `<file>.tmp-<n>`, created exclusively, and removes only that file. Of
+/// several callers on one path exactly one link succeeds and the file then
+/// holds that caller's bytes; every other caller gets
+/// [`io::ErrorKind::AlreadyExists`] and never a missing-file error, because
+/// no caller touches the temporary file of another.
+///
 /// Needs hard links: FAT and exFAT volumes are **not supported** for the
 /// profile directory (the link fails, so creation fails cleanly and nothing
 /// is overwritten). The result of the link is what counts: once it
-/// succeeded, a temporary file that cannot be removed is left behind (the
-/// next write removes it) and is not an error.
+/// succeeded, a temporary file that cannot be removed is left behind and is
+/// not an error. A crash between the write and the link leaves one such
+/// file; nothing reads it and no later call removes it.
 ///
 /// # Errors
 ///
 /// [`io::ErrorKind::AlreadyExists`], or any I/O failure of the write or the
 /// link; `path` is then absent or unchanged.
 pub fn create_new_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temporary = write_temporary(path, bytes)?;
+    let temporary = write_unique_temporary(path, bytes)?;
     match fs::hard_link(&temporary, path) {
         Ok(()) => {
-            // Best effort: the committed file is `path`; a leftover `.tmp`
-            // is removed by the next write of this file.
+            // Best effort: the committed file is `path`.
             let _ = fs::remove_file(&temporary);
             sync_directory(path)
         }
@@ -104,6 +123,43 @@ pub fn create_new_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
             Err(error)
         }
     }
+}
+
+/// Writes `bytes` to a temporary file next to `path` whose name no other
+/// caller can hold: `<file>.tmp-<n>` is created exclusively, and a name that
+/// exists is skipped, never removed or reused. The file is synced; one that
+/// could not be written is removed again.
+fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let base = temporary_path(path)?;
+    for _ in 0..MAX_TEMPORARY_ATTEMPTS {
+        let number = NEXT_TEMPORARY_NUMBER.fetch_add(1, Ordering::Relaxed);
+        let mut name = base.clone().into_os_string();
+        name.push(format!("-{number}"));
+        let temporary = PathBuf::from(name);
+        match create_new_private(&temporary) {
+            Ok(file) => {
+                // The handle is closed inside `write_and_sync` before any
+                // removal, so the removal also works where an open file
+                // cannot be deleted.
+                if let Err(error) = write_and_sync(file, bytes) {
+                    let _ = fs::remove_file(&temporary);
+                    return Err(error);
+                }
+                return Ok(temporary);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other(
+        "no free name for a temporary key file after many tries",
+    ))
+}
+
+/// Writes `bytes` to `file` and syncs it; the file is closed on return.
+fn write_and_sync(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// Steps 1 and 2: `<file>.tmp`, exclusive, owner-only, written and synced.

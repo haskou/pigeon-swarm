@@ -1,0 +1,580 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Going on with an interrupted recovery, and the profile of a recovery that
+//! stopped, on the real wire (card PS-693): the `sdk` against the real
+//! `pigeon-node` binary. The profiles, the records, the signatures and the
+//! node's checks are the real ones; the faults of `FaultConnector` only stop a
+//! request or its answer, as a network does.
+
+use pigeon_store::error::StoreError;
+
+use super::*;
+
+/// The state of a recovery whose `DeviceList` the node took and whose answer
+/// never arrived: the profile is on disk, the list is at the node, no bundle
+/// and no prekeys were sent.
+async fn recovery_whose_list_answer_was_lost(
+    address: &str,
+    first: &FirstDevice,
+    directory: &tempfile::TempDir,
+) {
+    let error = activate_via(
+        &FaultConnector::new(Fault::LoseListAnswer),
+        address,
+        &first.seed,
+        &recovered_path(directory),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(matches!(
+        error,
+        RecoveryError::Sdk(SdkError::Transport(TransportError::TimedOut))
+    ));
+}
+
+/// Resumes the recovery of `seed` over `connector`.
+async fn resume_via<C: DirectoryConnector>(
+    connector: &C,
+    address: &str,
+    seed: &str,
+    path: &Path,
+) -> Result<pigeon_sdk::Recovered, RecoveryError> {
+    let candidate = begin_recovery(&Libp2pConnector, address, seed).await?;
+    candidate
+        .resume(connector, path, PASSWORD.as_bytes(), PREKEYS, &SystemClock)
+        .await
+}
+
+/// The ids of the active devices of the list the node serves.
+async fn served_ids(address: &str, seed: &str) -> Vec<u8> {
+    served_list(address, seed)
+        .await
+        .devices()
+        .active()
+        .into_iter()
+        .map(|(device, _)| device.get())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_recovery_that_stopped_after_its_list_was_taken_resumes_without_a_second_id_and_without_republishing_the_list()
+ {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    recovery_whose_list_answer_was_lost(&address, &first, &directory).await;
+    assert_eq!(served_ids(&address, &first.seed).await, vec![1, 2]);
+    // A new recovery would take the next free id, a second one for the device.
+    let again = begin_recovery(&Libp2pConnector, &address, &first.seed)
+        .await
+        .unwrap();
+    assert_eq!(again.device_id().unwrap(), id(3));
+    drop(again);
+    let connector = FaultConnector::new(Fault::Forward);
+
+    let recovered = resume_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 0);
+    assert_eq!(recovered.device_list_version, 2);
+    assert_eq!(recovered.published.one_time_prekeys_stored, 5);
+    assert_eq!(recovered.published.one_time_prekeys_rejected, 0);
+    let list = served_list(&address, &first.seed).await;
+    assert_eq!(list.version(), 2);
+    assert_eq!(served_ids(&address, &first.seed).await, vec![1, 2]);
+    // The device is a peer under id 2: its bundle verifies under the key the
+    // list holds for it.
+    let account_id = account_of(&first.seed).account_id().unwrap();
+    let mut directory_client = directory_of(&address).await;
+    let resolved = resolve_peer(
+        &mut directory_client,
+        &account_id,
+        id(2),
+        &PeerPins::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.device().device_id(), id(2));
+    // The identity it hands back is the device of the profile that was kept.
+    let own = recovered.identity.published_records().unwrap().unwrap();
+    assert_eq!(own.device_list().version(), 2);
+    drop(recovered);
+    let reopened = Profile::open_or_create_as_device(
+        &recovered_path(&directory),
+        PASSWORD.as_bytes(),
+        first.seed.as_bytes(),
+        id(2),
+    )
+    .unwrap();
+    assert_eq!(reopened.device_id(), id(2));
+}
+
+#[tokio::test]
+async fn a_list_the_node_took_but_did_not_serve_back_resumes_on_the_kept_profile() {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    let error = activate_via(
+        &FaultConnector::new(Fault::ServeOtherListBack),
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(matches!(error, RecoveryError::Sdk(SdkError::NotServedBack)));
+    let connector = FaultConnector::new(Fault::Forward);
+
+    let recovered = resume_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 0);
+    assert_eq!(recovered.published.one_time_prekeys_stored, 5);
+    assert_eq!(served_ids(&address, &first.seed).await, vec![1, 2]);
+}
+
+#[tokio::test]
+async fn a_resume_after_a_resume_that_finished_is_refused_before_any_request() {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    recovery_whose_list_answer_was_lost(&address, &first, &directory).await;
+    resume_via(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .unwrap();
+    let connector = FaultConnector::new(Fault::Forward);
+
+    let error = resume_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(
+        error,
+        RecoveryError::Sdk(SdkError::Store(StoreError::PrivatePrekeysAlreadyHeld))
+    ));
+    assert_eq!(connector.requests_sent(), 0);
+}
+
+/// Known limit (follow-up of PS-693): once the bundle step started, the
+/// profile holds private prekeys for a bundle whose public bytes were not
+/// kept, so the step cannot be repeated with the same bytes. The resume says so
+/// before it sends anything and keeps the profile.
+#[tokio::test]
+async fn a_resume_after_the_bundle_step_started_is_refused_before_any_request_and_keeps_the_profile()
+ {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    let error = activate_via(
+        &FaultConnector::new(Fault::RefuseBundle),
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(matches!(error, RecoveryError::Sdk(_)));
+    let connector = FaultConnector::new(Fault::Forward);
+
+    let error = resume_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(
+        error,
+        RecoveryError::Sdk(SdkError::Store(StoreError::PrivatePrekeysAlreadyHeld))
+    ));
+    assert_eq!(connector.requests_sent(), 0);
+    assert!(recovered_path(&directory).exists());
+}
+
+#[tokio::test]
+async fn a_recovery_that_failed_before_any_request_leaves_the_path_free_and_a_resume_finds_nothing()
+{
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    activate_via(
+        &FaultConnector::new(Fault::RefuseConnection),
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_no_profile_at(&directory);
+
+    let error = resume_via(
+        &FaultConnector::new(Fault::Forward),
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(
+        error,
+        RecoveryError::Profile(ProfileError::Store(StoreError::NoProfile))
+    ));
+    // The resume made nothing, and the recovery starts clean on the path.
+    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+}
+
+#[tokio::test]
+async fn a_profile_that_never_sent_its_list_is_not_resumed_and_the_id_is_not_burned() {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    // A stop between the creation of the profile and its first request.
+    drop(
+        Profile::open_or_create_as_device(
+            &recovered_path(&directory),
+            PASSWORD.as_bytes(),
+            first.seed.as_bytes(),
+            id(2),
+        )
+        .unwrap(),
+    );
+    let connector = FaultConnector::new(Fault::Forward);
+
+    let error = resume_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(error, RecoveryError::ListingNotConfirmed));
+    assert_eq!(connector.requests_sent(), 0);
+    assert_eq!(served_list(&address, &first.seed).await.version(), 1);
+    assert!(recovered_path(&directory).exists());
+    // Nothing of the node changed, so a recovery on another path takes id 2.
+    let other = directory.path().join("other.db");
+    let retried = activate(&address, &first.seed, &other).await.unwrap();
+    assert_eq!(retried.device_list_version, 2);
+    assert_eq!(served_ids(&address, &first.seed).await, vec![1, 2]);
+}
+
+#[tokio::test]
+async fn a_list_that_holds_another_key_under_the_id_of_the_profile_is_not_confirmed() {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    drop(
+        Profile::open_or_create_as_device(
+            &recovered_path(&directory),
+            PASSWORD.as_bytes(),
+            first.seed.as_bytes(),
+            id(2),
+        )
+        .unwrap(),
+    );
+    // A sibling took id 2 meanwhile.
+    let first_key = first
+        .identity
+        .published_records()
+        .unwrap()
+        .unwrap()
+        .device_list()
+        .devices()
+        .active_key(id(1))
+        .unwrap();
+    let mut sibling_list = DeviceSet::new();
+    sibling_list.add(id(1), first_key).unwrap();
+    sibling_list.add(id(2), sibling_key()).unwrap();
+    publish_list(&address, &first.seed, 2, &sibling_list).await;
+    let connector = FaultConnector::new(Fault::Forward);
+
+    let error = resume_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(error, RecoveryError::ListingNotConfirmed));
+    assert_eq!(connector.requests_sent(), 0);
+}
+
+#[tokio::test]
+async fn a_resume_with_a_wrong_password_is_refused_before_any_request() {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    recovery_whose_list_answer_was_lost(&address, &first, &directory).await;
+    let connector = FaultConnector::new(Fault::Forward);
+    let candidate = begin_recovery(&Libp2pConnector, &address, &first.seed)
+        .await
+        .unwrap();
+
+    let error = candidate
+        .resume(
+            &connector,
+            &recovered_path(&directory),
+            b"not the password",
+            PREKEYS,
+            &SystemClock,
+        )
+        .await
+        .err()
+        .unwrap();
+
+    assert!(matches!(
+        error,
+        RecoveryError::Profile(ProfileError::Protection(_))
+    ));
+    assert_eq!(connector.requests_sent(), 0);
+}
+
+#[tokio::test]
+async fn an_internal_refusal_after_the_node_stored_the_list_keeps_the_profile_and_resumes() {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+
+    let error = activate_via(
+        &FaultConnector::new(Fault::InternalAfterStoring),
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    // The key is listed at the node: removing the profile would have left it
+    // without a holder (PS-693 criterion 4a).
+    assert!(matches!(
+        error,
+        RecoveryError::Sdk(SdkError::Transport(TransportError::DirectoryRefused {
+            code: ErrorCode::Internal,
+            ..
+        }))
+    ));
+    assert!(recovered_path(&directory).exists());
+    assert_eq!(served_ids(&address, &first.seed).await, vec![1, 2]);
+    let recovered = resume_via(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .unwrap();
+    assert_eq!(recovered.published.one_time_prekeys_stored, 5);
+}
+
+#[tokio::test]
+async fn an_internal_refusal_keeps_the_profile_even_when_the_node_stored_nothing() {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+
+    let error = activate_via(
+        &FaultConnector::new(Fault::InternalWithoutStoring),
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    // The device cannot tell this refusal from the one above, so it keeps the
+    // profile; finishing or giving it up is the gated operation of PS-733.
+    assert!(matches!(
+        error,
+        RecoveryError::Sdk(SdkError::Transport(TransportError::DirectoryRefused {
+            code: ErrorCode::Internal,
+            ..
+        }))
+    ));
+    assert!(recovered_path(&directory).exists());
+    assert_eq!(served_list(&address, &first.seed).await.version(), 1);
+}
+
+/// A smoke test of the whole flow under a real race. Which branch refuses the
+/// loser depends on the timing of the two Argon2id runs, so this test is not
+/// the evidence for any single rule: the refusal of an existing profile is
+/// `creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole`
+/// (`profile/tests/device_id.rs`), the lost race for the key file is
+/// `a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and_makes_no_database`,
+/// and the exclusive create itself is `tests/key_file_create_race.rs` of
+/// `pigeon-platform`.
+#[test]
+fn two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing() {
+    let (_node, address) = node();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let first = runtime.block_on(first_device(&address));
+    let directory = tempfile::tempdir().unwrap();
+    let path = recovered_path(&directory);
+    let barrier = std::sync::Barrier::new(2);
+
+    let outcomes: Vec<Result<pigeon_sdk::Recovered, RecoveryError>> = std::thread::scope(|scope| {
+        let callers: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    let runtime = tokio::runtime::Runtime::new().unwrap();
+                    let candidate = runtime
+                        .block_on(begin_recovery(&Libp2pConnector, &address, &first.seed))
+                        .unwrap();
+                    barrier.wait();
+                    runtime.block_on(candidate.activate(
+                        &Libp2pConnector,
+                        &path,
+                        PASSWORD.as_bytes(),
+                        PREKEYS,
+                        &SystemClock,
+                    ))
+                })
+            })
+            .collect();
+        callers.into_iter().map(|c| c.join().unwrap()).collect()
+    });
+
+    // Of the two, one holds the profile it made; the other was refused before
+    // it held any handle, so it could not remove the winner's files.
+    let winners = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
+    let refused = outcomes
+        .iter()
+        .filter(|outcome| {
+            matches!(
+                outcome,
+                Err(RecoveryError::Profile(ProfileError::AlreadyExists))
+            )
+        })
+        .count();
+    assert_eq!((winners, refused), (1, 1));
+    assert!(path.exists());
+    let reopened =
+        Profile::open_or_create_as_device(&path, PASSWORD.as_bytes(), first.seed.as_bytes(), id(2))
+            .unwrap();
+    assert_eq!(reopened.device_id(), id(2));
+    assert_eq!(
+        runtime.block_on(served_ids(&address, &first.seed)),
+        vec![1, 2]
+    );
+}
+
+/// The state after a lost list answer, and the key and id it listed: the
+/// served list, the key of the profile (id 2) and the first device's key.
+async fn lost_answer_state(
+    address: &str,
+    first: &FirstDevice,
+    directory: &tempfile::TempDir,
+) -> (VerifiedDeviceList, DeviceAuthPublicKey, DeviceAuthPublicKey) {
+    recovery_whose_list_answer_was_lost(address, first, directory).await;
+    let served = served_list(address, &first.seed).await;
+    let own_key = served.devices().active_key(id(2)).unwrap();
+    let first_key = served.devices().active_key(id(1)).unwrap();
+    (served, own_key, first_key)
+}
+
+/// Publishes v3 that joins the served list with a list that gives `sibling`
+/// the id of the profile, and resumes: nothing may be sent.
+async fn assert_sibling_under_the_same_id_is_not_confirmed(sibling_is_smaller: bool) {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    let (served, own_key, first_key) = lost_answer_state(&address, &first, &directory).await;
+    let sibling = loop {
+        let key = sibling_key();
+        if (key.serialize() < own_key.serialize()) == sibling_is_smaller {
+            break key;
+        }
+    };
+    let mut other = DeviceSet::new();
+    other.add(id(1), first_key).unwrap();
+    other.add(id(2), sibling).unwrap();
+    let both = served.devices().merge(&other).unwrap();
+    // The larger key is the active holder; the smaller one is on standby.
+    assert_eq!(both.active_key(id(2)) == Some(own_key), sibling_is_smaller);
+    publish_list(&address, &first.seed, 3, &both).await;
+    let connector = FaultConnector::new(Fault::Forward);
+
+    let outcome = resume_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await;
+
+    assert!(matches!(outcome, Err(RecoveryError::ListingNotConfirmed)));
+    assert_eq!(connector.requests_sent(), 0);
+    assert!(recovered_path(&directory).exists());
+}
+
+#[tokio::test]
+async fn a_smaller_key_on_standby_under_the_id_of_the_profile_is_not_confirmed() {
+    assert_sibling_under_the_same_id_is_not_confirmed(true).await;
+}
+
+#[tokio::test]
+async fn a_larger_key_that_holds_the_id_of_the_profile_is_not_confirmed() {
+    assert_sibling_under_the_same_id_is_not_confirmed(false).await;
+}
+
+#[tokio::test]
+async fn a_list_that_revokes_the_key_of_the_profile_is_not_confirmed() {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    let (served, own_key, _) = lost_answer_state(&address, &first, &directory).await;
+    let mut revoking = served.devices().clone();
+    revoking.revoke(&own_key).unwrap();
+    publish_list(&address, &first.seed, 3, &revoking).await;
+    let connector = FaultConnector::new(Fault::Forward);
+
+    let outcome = resume_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await;
+
+    assert!(matches!(outcome, Err(RecoveryError::ListingNotConfirmed)));
+    assert_eq!(connector.requests_sent(), 0);
+    assert!(recovered_path(&directory).exists());
+}

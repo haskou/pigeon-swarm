@@ -193,6 +193,8 @@ async fn activate_via<C: DirectoryConnector>(
 /// activation; everything else it forwards to the real node.
 #[derive(Clone)]
 enum Fault {
+    /// Nothing fails: the connection only counts what is sent through it.
+    Forward,
     /// The connection cannot be opened.
     RefuseConnection,
     /// The `DeviceList` is refused as a conflict.
@@ -213,14 +215,21 @@ enum Fault {
     ServeOtherListBack,
     /// The node takes the `DeviceList` and refuses the bundle.
     RefuseBundle,
+    /// The node refuses the `DeviceList` as `INTERNAL` without storing it.
+    InternalWithoutStoring,
+    /// The node takes the `DeviceList` and then answers `INTERNAL`: a failure
+    /// after the store, which the device cannot tell from the one before it.
+    InternalAfterStoring,
 }
 
 /// Opens connections that carry out `fault`; `stale_answers` counts the `STALE`
-/// answers it gave and `list_publishes` the `DeviceList` publications it saw.
+/// answers it gave, `list_publishes` the `DeviceList` publications it saw and
+/// `requests` every request that went through.
 struct FaultConnector {
     fault: Fault,
     stale_answers: Arc<AtomicUsize>,
     list_publishes: Arc<AtomicUsize>,
+    requests: Arc<AtomicUsize>,
 }
 
 impl FaultConnector {
@@ -229,7 +238,12 @@ impl FaultConnector {
             fault,
             stale_answers: Arc::new(AtomicUsize::new(0)),
             list_publishes: Arc::new(AtomicUsize::new(0)),
+            requests: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    fn requests_sent(&self) -> usize {
+        self.requests.load(Ordering::SeqCst)
     }
 }
 
@@ -249,6 +263,7 @@ impl DirectoryConnector for FaultConnector {
             fault: self.fault.clone(),
             stale_answers: Arc::clone(&self.stale_answers),
             list_publishes: Arc::clone(&self.list_publishes),
+            requests: Arc::clone(&self.requests),
             served_after_stale,
             next_list_fetch: None,
             list_taken: false,
@@ -261,6 +276,7 @@ struct FaultNode {
     fault: Fault,
     stale_answers: Arc<AtomicUsize>,
     list_publishes: Arc<AtomicUsize>,
+    requests: Arc<AtomicUsize>,
     /// For `Fault::StaleServing`: the lists still to serve, one per `STALE`.
     served_after_stale: VecDeque<(u64, Vec<u8>)>,
     /// What the next fetch of the `DeviceList` gets instead of the real node's
@@ -288,6 +304,7 @@ impl DirectoryNode for FaultNode {
         &mut self,
         request: DirectoryRequest,
     ) -> Result<DirectoryResponse, TransportError> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
         let publishes_list = matches!(
             request,
             DirectoryRequest::PublishRecord {
@@ -324,6 +341,9 @@ impl DirectoryNode for FaultNode {
                 let served = DirectoryResponse::FetchRecord { record };
                 return Ok(self.stale(version, Some(served)));
             }
+            (Fault::InternalWithoutStoring, _) if publishes_list => {
+                return Ok(DirectoryResponse::error(ErrorCode::Internal));
+            }
             (Fault::RefuseBundle, DirectoryRequest::PublishBundle(_)) => {
                 return Ok(DirectoryResponse::error(ErrorCode::Internal));
             }
@@ -343,6 +363,9 @@ impl DirectoryNode for FaultNode {
             self.list_taken = true;
             if matches!(self.fault, Fault::LoseListAnswer) {
                 return Err(TransportError::TimedOut);
+            }
+            if matches!(self.fault, Fault::InternalAfterStoring) {
+                return Ok(DirectoryResponse::error(ErrorCode::Internal));
             }
         }
         Ok(response)
@@ -994,3 +1017,6 @@ async fn a_bundle_the_node_refuses_after_the_list_keeps_the_profile() {
     ));
     assert_profile_is_kept_and_listed(&address, &first.seed, &directory).await;
 }
+
+#[path = "recovery/resume.rs"]
+mod resume;

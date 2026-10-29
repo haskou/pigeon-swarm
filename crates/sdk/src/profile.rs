@@ -108,6 +108,20 @@ pub enum ProfileError {
     Store(#[from] StoreError),
 }
 
+/// What an open of a profile may do when a profile is, or is not, already at
+/// the path (`Profile::open_in_as`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpenMode {
+    /// Open the profile that is there, or create one when there is none.
+    OpenOrCreate,
+    /// Create a profile and refuse a path that holds one: the caller decided
+    /// from its own state that nothing is there, and must never end up holding
+    /// a profile that another caller of the same path made (PS-693).
+    CreateNew,
+    /// Open the profile that is there and never create one.
+    OpenExisting,
+}
+
 /// A device's profile, open: what the device keeps between runs.
 ///
 /// Holds a secret (the device authentication key), so it has no `Debug`,
@@ -181,27 +195,35 @@ impl Profile {
             database_path,
             password,
             seed,
-            None,
+            (None, OpenMode::OpenOrCreate),
             file_system,
             environment,
         )
     }
 
     /// As [`Profile::open_in`], asking for the device id `requested` (`None`
-    /// keeps the id an existing profile has and gives a new one the first id).
+    /// keeps the id an existing profile has and gives a new one the first id)
+    /// and applying `mode` to a path that holds a profile or does not.
+    ///
+    /// `request` is the pair (device id, mode) so the signature stays short.
     pub(crate) fn open_in_as(
         database_path: &Path,
         password: &[u8],
         seed: &Seed,
-        requested: Option<DeviceId>,
+        request: (Option<DeviceId>, OpenMode),
         file_system: &dyn FileSystem,
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
+        let (requested, mode) = request;
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
         let files = KeyFiles::new(database_path, file_system)?;
         let (root_key, database) = match files.read_for_unlock() {
+            Ok(_) if mode == OpenMode::CreateNew => return Err(ProfileError::AlreadyExists),
             Ok((key_file, _locator)) => {
                 unlock(&files, &key_file, typed, database_path, environment)?
+            }
+            Err(StoreError::NoProfile) if mode == OpenMode::OpenExisting => {
+                return Err(StoreError::NoProfile.into());
             }
             Err(StoreError::NoProfile) => {
                 create(&files, typed, seed, requested, database_path, environment)?
@@ -370,7 +392,12 @@ fn create(
         root_key: wrapped_root_key,
         database_key: wrapped_database_key,
     };
-    files.create(&key_file, None)?;
+    // The key file is created exclusively: of two callers that both saw no
+    // profile, the one that loses gets `AlreadyExists` and writes nothing.
+    files.create(&key_file, None).map_err(|error| match error {
+        StoreError::AlreadyExists => ProfileError::AlreadyExists,
+        other => ProfileError::from(other),
+    })?;
     let database = device_id::create_database(database_path, &database_key, requested)?;
     Ok((root_key, database))
 }

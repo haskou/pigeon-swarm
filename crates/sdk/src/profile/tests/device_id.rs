@@ -196,3 +196,124 @@ fn a_staging_file_left_by_a_crashed_creation_is_replaced() {
 
     assert_eq!(&*database.get(RECORD_NAME).unwrap().unwrap(), &[3]);
 }
+
+fn seed() -> Seed {
+    Seed::from_provisioning(SEED).unwrap()
+}
+
+#[test]
+fn creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole() {
+    let directory = tempfile::tempdir().unwrap();
+    let made = open_as(&path(&directory), id(2)).unwrap();
+    drop(made);
+
+    let refused = {
+        let _lock = exclusive_memory_lock();
+        Profile::create_with_seed_as_device(&path(&directory), PASSWORD, &seed(), id(2))
+            .err()
+            .unwrap()
+    };
+
+    assert!(matches!(refused, ProfileError::AlreadyExists));
+    assert_eq!(
+        open_as(&path(&directory), id(2)).unwrap().device_id(),
+        id(2)
+    );
+}
+
+#[test]
+fn creating_a_profile_where_none_exists_makes_one_with_the_given_id() {
+    let directory = tempfile::tempdir().unwrap();
+
+    let made = {
+        let _lock = exclusive_memory_lock();
+        Profile::create_with_seed_as_device(&path(&directory), PASSWORD, &seed(), id(3)).unwrap()
+    };
+
+    assert_eq!(made.device_id(), id(3));
+}
+
+#[test]
+fn opening_the_existing_profile_keeps_its_id_and_creates_nothing_new() {
+    let directory = tempfile::tempdir().unwrap();
+    drop(open_as(&path(&directory), id(2)).unwrap());
+
+    let reopened = {
+        let _lock = exclusive_memory_lock();
+        Profile::open_existing_with_seed(&path(&directory), PASSWORD, &seed()).unwrap()
+    };
+
+    assert_eq!(reopened.device_id(), id(2));
+}
+
+#[test]
+fn opening_an_existing_profile_where_there_is_none_creates_no_file() {
+    let directory = tempfile::tempdir().unwrap();
+
+    let refused = {
+        let _lock = exclusive_memory_lock();
+        Profile::open_existing_with_seed(&path(&directory), PASSWORD, &seed())
+            .err()
+            .unwrap()
+    };
+
+    assert!(matches!(
+        refused,
+        ProfileError::Store(StoreError::NoProfile)
+    ));
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+/// A file system on which the key file of another caller appears between the
+/// check for a profile and the create: the read finds none and the exclusive
+/// create finds one.
+struct LosesTheCreateRace;
+
+impl FileSystem for LosesTheCreateRace {
+    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
+        PlatformFiles.read_bounded(path, max_len)
+    }
+
+    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        PlatformFiles.write_atomically(path, bytes)
+    }
+
+    fn create_new_atomically(&self, _: &Path, _: &[u8]) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::AlreadyExists.into())
+    }
+
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        PlatformFiles.remove(path)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> std::io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> std::io::Result<()> {
+        PlatformFiles.restrict_to_owner(path)
+    }
+}
+
+#[test]
+fn a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and_makes_no_database()
+{
+    let directory = tempfile::tempdir().unwrap();
+
+    let refused = {
+        let _lock = exclusive_memory_lock();
+        Profile::open_in_as(
+            &path(&directory),
+            PASSWORD,
+            &seed(),
+            (Some(id(2)), OpenMode::CreateNew),
+            &LosesTheCreateRace,
+            &Environment::for_open(),
+        )
+        .err()
+        .unwrap()
+    };
+
+    assert!(matches!(refused, ProfileError::AlreadyExists));
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+}

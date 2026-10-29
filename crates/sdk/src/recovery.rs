@@ -23,9 +23,17 @@
 //!    list the node serves, joining it, and signing again above the floor the
 //!    node reported (ADR 0014 section 2.9).
 //!
+//! 3. [`RecoveryCandidate::resume`] goes on with a recovery that stopped after
+//!    the node took `DeviceList` v+1 (a lost answer, a list not served back, a
+//!    stop before the bundle): the kept profile is opened, the bundle and the
+//!    one-time prekeys are published, and nothing is signed, so the device
+//!    keeps its id and the list is not published twice (card PS-693). A kept
+//!    profile whose list the node does not hold is the gated finishing and
+//!    giving up of ADR 0025 (card PS-733), not this call.
+//!
 //! The account state and the history are recovered from the swarms by a later
 //! card (PS-684). Module graph: `error`, `fetch` ← `candidate` ← `listing` ←
-//! `discard` ← `activate`.
+//! `discard` ← `activate` ← `resume`.
 //!
 //! [`AccountId`]: pigeon_crypto::account::AccountId
 
@@ -35,6 +43,7 @@ mod discard;
 mod error;
 mod fetch;
 mod listing;
+mod resume;
 
 #[cfg(test)]
 mod tests;

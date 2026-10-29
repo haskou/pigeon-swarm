@@ -767,6 +767,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-security-random-crypto", "security-random"),
     fails_with("bad-draw-sites", "draw-site"),
     fails_with("bad-rng-impls", "rng-impl"),
+    fails_with("bad-unhedged-device-key", "unhedged-device-key"),
     passes("pass-macro-rng"),
     fails_with("bad-macro-rng", "macro-rng"),
     passes("pass-generated-code"),

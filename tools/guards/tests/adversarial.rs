@@ -48,6 +48,7 @@ const FIXTURES: &[&str] = &[
     "rng-impl-escapes",
     "macro-rng-escapes",
     "generated-code-escapes",
+    "device-key-escapes",
 ];
 
 fn adversarial_root() -> PathBuf {
@@ -514,6 +515,79 @@ fn a_hand_written_generator_cannot_hide_in_a_header_a_macro_a_rename_or_a_widene
         "{:?}",
         report.violations
     );
+}
+
+#[test]
+fn every_spelling_that_could_hide_the_unhedged_device_key_is_reported() {
+    // PS-724. renames.rs: four renames of the type (4 to 7; `as _` on 8 is
+    // clean) and the call after a glob import (10). aliases.rs: free and
+    // associated `type` aliases (4 to 7); the calls through them (8) are not
+    // reported again. qualified.rs: `<DeviceAuthKey>::` (5), `<… as Maker>::`
+    // (6, for the `as` and for the path), `Self::generate` and
+    // `<Self>::generate` in an `impl` of the type (8, 9), a turbofish after
+    // the type (11, for the turbofish and for the path), a generic path
+    // around the type (12), a bare `::generate` (13), `Self` in an `impl` of
+    // a generic around the type (15, the accepted false positive) and of a
+    // generic alias of it (18), projections through an angle group around
+    // the type or `Self` of it before `generate`, `zeroed` and
+    // `fill_in_place` (19 to 22); `Self` of another type (14), a trait path
+    // of another type (16), the alias itself (17), a projection and a
+    // turbofish of other types (23, 24) and an absolute path (25) are clean.
+    // macros.rs: the type as a macro argument (4), as a path (5), as a
+    // string (6), nested (7), in a `macro_rules!` body (8), the fragments
+    // `<$t>::` (9) and `$t::` (10), in attributes (11, 13), `Self` of the
+    // type in a macro call (15), `Self` in a `macro_rules!` body (18);
+    // `$crate::random::generate` (16) and a negated group (17) are clean.
+    // bindings.rs: the type as the value of an associated-type binding read
+    // as `T::Out::`, `<T as Tr>::Out::`, `<T::Out>::` and in a `where`
+    // clause (7 to 10), a generic default (11), a supertrait binding (12),
+    // the `Fn` sugar output (13) and `impl Tr<Out = …>` (14); an `Item`
+    // binding of another type, the type as an `Fn` argument and as a return
+    // type are clean (15); a generic associated type bound with arguments,
+    // `Lend<Out<u8> = …>` (16).
+    // surfaces.rs: associated functions outside the table (5 to 7), the key
+    // block functions outside the key wrap (8, twice), the unhedged
+    // constructor as a value (9); `generate_hedged` is clean (10). limits.rs
+    // is the documented limit, pinned as a pass: procedural macros (a
+    // function-like macro that assembles both names from pieces, a derive
+    // and an attribute macro that receive the item they annotate) and the
+    // `Fn` sugar of a trait renamed by `use … as`.
+    let report = run("device-key-escapes");
+    let mut found: Vec<String> = report
+        .violations
+        .iter()
+        .filter(|violation| violation.rule == Rule::UnhedgedDeviceKey)
+        .map(|violation| {
+            assert_eq!(violation.crate_name, "pigeon-sdk");
+            violation
+                .detail
+                .splitn(3, ':')
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(":")
+        })
+        .collect();
+    found.sort();
+    let mut expected: Vec<String> = [
+        ("aliases", &[4, 5, 6, 7][..]),
+        ("bindings", &[7, 8, 9, 10, 11, 12, 13, 14, 16]),
+        ("macros", &[4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 18]),
+        (
+            "qualified",
+            &[5, 6, 6, 8, 9, 11, 11, 12, 13, 15, 18, 19, 20, 21, 22],
+        ),
+        ("renames", &[4, 5, 6, 7, 10]),
+        ("surfaces", &[5, 6, 7, 8, 8, 9]),
+    ]
+    .iter()
+    .flat_map(|(file, lines)| {
+        lines
+            .iter()
+            .map(move |line| format!("src/{file}.rs:{line}"))
+    })
+    .collect();
+    expected.sort();
+    assert_eq!(found, expected, "{:?}", report.violations);
 }
 
 #[test]

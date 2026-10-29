@@ -2,8 +2,9 @@
 //! Source scope: which Rust files a member compiles, and the scans run on
 //! each ([`Rule::SourceScope`], plus [`Rule::PlatformCfg`] through
 //! [`crate::cfgscan`] and [`Rule::SecurityRandom`] through
-//! [`crate::randscan`], [`Rule::DrawSite`] through [`crate::drawsite`] and
-//! [`Rule::RngImpl`] through [`crate::rngimpl`]).
+//! [`crate::randscan`], [`Rule::DrawSite`] through [`crate::drawsite`],
+//! [`Rule::RngImpl`] through [`crate::rngimpl`] and
+//! [`Rule::UnhedgedDeviceKey`] through [`crate::devicekey`]).
 //!
 //! A file is test-only when it is the root of a `test` target, lies under
 //! the crate's `tests/` directory, or is reached only through a reference
@@ -36,6 +37,7 @@
 
 use crate::buildcode::{self, OutDirInclude};
 use crate::cfgscan;
+use crate::devicekey;
 use crate::drawsite;
 use crate::error::{Error, FileAction};
 use crate::lintcheck;
@@ -299,6 +301,7 @@ impl CrateScan<'_> {
         if !file.test_only {
             self.draw_sites(&shown, &src);
             self.rng_impls(&shown, &src);
+            self.device_keys(&shown, &src);
         }
         let found = srcscan::scan(&src);
         for name_use in found.builtin_name_uses {
@@ -331,6 +334,17 @@ impl CrateScan<'_> {
         for finding in rngimpl::findings(src, allowed) {
             self.report.push(
                 Rule::RngImpl,
+                self.member.name,
+                format!("{shown}:{}: {}", finding.line, finding.detail),
+            );
+        }
+    }
+
+    /// The device-key scan of one non-test file (PS-724).
+    fn device_keys(&mut self, shown: &str, src: &str) {
+        for finding in devicekey::findings(src, self.member.name, &portable(shown)) {
+            self.report.push(
+                Rule::UnhedgedDeviceKey,
                 self.member.name,
                 format!("{shown}:{}: {}", finding.line, finding.detail),
             );

@@ -11,10 +11,11 @@
   on 2026-10-25 (section 7). The amendment of card PS-708 (2.8.6, the overflow batches) is proposed and waits for the
   security-lead review on that card; it adds no primitive, no session path and no node request (the batches use the
   intro queue of ADR 0021 §2.7 as it is), and it adds a parsed payload that carries private write keys
-  (custom-construction checklist, section 6 item 15).
+  (custom-construction checklist, section 6 item 15). The amendment of card PS-714 (the A9 failure rule, R12, R13,
+  LV15) is proposed and waits for the security-lead review on that card; it adds no primitive and no request.
 - **Amends ADR 0011 §2.6** (the CB1 bypass bullet: the provisioning is no longer an exemption; it goes to a verified
   linking target, 2.8.1) and, by sentence, ADR 0021 §2.4, §2.7 and §2.13 (and §2.5 and §2.11, card PS-708), ADR 0013
-  row 16 and ADR 0014 O3 (section 8).
+  row 16, ADR 0014 O3, and ADR 0014 §2.4 and §2.9 (card PS-714) (section 8).
 - Date: 2026-10-25
 - Author: CE-PS592 (crypto-engineer) · Reviewer: security-lead (card PS-592)
 - Spec: `docs/architecture/v1-design.md` §3.1 (`AccountId`, also for the temporary identity of the linking QR), §3.2
@@ -705,7 +706,72 @@ temporary session and every temporary value.
   and hands the grants that did not fit the provisioning (2.8.2) to the overflow delivery of 2.8.6, which runs after
   step 4, outside the pending state and under its own deadline (LV13). No `DeviceList` publish request starts
   after the LV10 deadline and none is retried after it. If a publish request was sent and no answer arrived by that
-  deadline, the existing device fetches the `DeviceList` to learn the result before it drops the A8 grants.
+  deadline, the existing device fetches the `DeviceList` to learn the result before it drops the A8 grants. What the
+  next own `DeviceList` does after a failed publication is the failure rule below. A `STALE` answer raises the version
+  only to that of the verified list the node serves (ADR 0014 §2.9), and A9 signs at most LV15 lists in all.
+
+**A9 when the publication fails (amendment PS-714; rule D2(i) of review SL-PS697).** Every `DeviceList` v+1 that A9
+sent may have reached a node, whatever came back: no answer, a transport error, the timeout, a refusal (`STALE`,
+`CONFLICT` or any other code) or a fetch that does not list the key. The list is signed by the account and kept in the
+profile before it leaves, so anyone who holds its bytes can publish it later (a refusing node that lies included),
+and every contact or node that joins it holds the offered key K as active from then on: a join never drops an
+addition (ADR 0011 §2.6 point 3), only a tombstone removes K. So when A9 ends without returning K as listed after at
+least one of its publish requests left the device, the next `DeviceList` this device signs, whatever it is for:
+
+1. is signed above `max(kept, held, fetched)`: the versions of the last list A9 kept in the profile and sent, of the
+   list this device holds, and of the verified list it fetches before it signs, over the join of those lists;
+2. revokes K, under the device id the kept list gave it (ADR 0011 §2.6 points 1 to 3: K is never valid again, under
+   any id; a revoked key stays revoked in every merge, so the tombstone also covers an earlier `STALE` round that
+   listed K under another id; and the id is free again for another key).
+
+It neither discards the kept list (another list at the kept version would be a fork that every holder of the first
+reports, ADR 0014 §2.9) nor publishes the kept bytes again unchanged (they list K, whose grants A9 dropped). The
+tombstone rides on the next list that an action of the user signs behind its own gate (a new linking behind E8, a
+revocation, spec §3.2): the rule adds no signature without a gate.
+
+*Scope.* The rule is decided by one fact, whether at least one A9 publish request left the device (a flag set when the
+first request is handed to the transport), never by the error variant A9 ends with. Inside: an unknown outcome (no
+answer, a transport error, the timeout, a fetch afterwards that fails or does not list K); a refusal (`CONFLICT` or any
+other code); a `STALE` whose fetch, verification or merge then fails, or that the served list does not confirm
+(`StaleNotConfirmed`); a signing or profile error in round 2 or 3 after a `STALE`; `DeadlineOver` after a `STALE`;
+`VersionFloorNotReached`. Outside: no request sent (`DeadlineOver` before the first request, a signing or profile error
+in round 1); success; `StepFourError::GrantsNotStored` (the key is listed and the device is linked, R14). After
+`STALE` rounds every list sent names K, and the kept list is the last of them.
+
+*The record of K.* The offered keys are a set in the profile, so the rule survives a restart of the existing device
+(the pending state does not). K is added in the same compare-and-swap that keeps the list (`keep_published_records`),
+before the first request leaves, and removed in the same transaction that stores the A8 grants, so "listed and
+grants stored" and "K recorded" never hold together. On `GrantsNotStored` the entry is removed on its own, since the
+device is linked. A crash between the answer "applied" and that transaction, or a removal that fails, leaves K recorded,
+and the next own list revokes a device that was linked: fail closed, the user links it again (R12). An entry is
+removed once a kept list of this device revokes K. A crash between the keep and the first request also leaves K
+recorded; its later tombstone names a key that no list listed, which is harmless (ADR 0011 §2.6 point 6: an unknown key
+is added as revoked and changes no holder). Each key is read back from the profile through the canonical check
+of a device key (ADR 0001 §2.9); an entry that fails it is local corruption and stops the signing of the next list
+(as an own record that does not verify).
+
+Residuals R12 and R13 (section 4). Implemented by card PS-710 (the code today signs the next list above `max(held, fetched)` only), with the tests: the
+linking fails at publish, the user links again, the second linking succeeds with a version above the kept one and K
+stays revoked; a lost answer where the node stored the list ends the same way.
+
+**Notes on A9 (amendment PS-714, from review SL-PS697).**
+
+- **Publish success is not read back (F4).** An answer "applied" ends A9 with K listed: the grants are stored and the
+  overflow delivery starts (2.8.6, D0) without a fetch that shows the node serves the list. The recovery reads its list
+  back (`read_back` in `crates/sdk/src/recovery/listing.rs`). A node that answers "applied" and keeps nothing (it lies,
+  or loses its database after the answer) makes the existing device hold grants and an overflow for a key that no node
+  lists: the new device wipes at LV12 (2.8.5), D1 finds no bundle until LV13 (R14), and the next own list carries K as
+  active from the kept bytes, a key without a holder (R11). Review SL-PS697 rated it information only. It is
+  accepted because the new device's own verified wait (2.8.5) is the end-to-end check, and a read-back would show only
+  that one node served the bytes once. A read-back as in the recovery is a possible follow-up.
+- **The request timeout does not count suspend (F5).** The remaining time is read from the suspend-counting monotonic
+  clock (LV10, PS-233) before every publish request, so no request starts after LV10. The request is then bounded by a
+  `tokio` timeout of that remaining time, and the `tokio` timer runs on the runtime's own monotonic clock, which need
+  not count the time the device is suspended. A request in flight across a suspend can therefore end after LV10; its
+  answer is taken as it comes ("applied" lists K and stores the grants; no answer leads to the fetch above). Bytes
+  that reach the node after the new device wiped at LV12 leave K without a holder (R11); an overflow delivery that
+  starts after LV13 delivers nothing (R14). Accepted in review SL-PS697: the property that counts, no request starting
+  after LV10, holds.
 
 **Why a correspondent cannot get its key listed.** A1 needs a pending linking and its exact temporary identity; A2
 needs the keys of a session that only the existing device and the temporary identity's holder share; A4 allows one
@@ -1213,11 +1279,11 @@ reach the node of the code".
 | R9 | libsignal's prekey and session records and its copies of decrypted plaintext are not wiped (ADR 0001 §3, [A1], [A15]) for the temporary identity and the temporary session | Memory only, short-lived; process hardening (spec §3.4 invariant 4) |
 | R10 | Orphan class U mailbox registrations after a wipe (no expiry for contact mailboxes; garbage collection is ADR 0021 O3) | Unlinkable and unused (2.8.5); ADR 0021 O3 |
 | R11 | A key listed without a holder after a new-device restart or crash in the wait | The user revokes it from the device list (2.8.5) |
+| R12 | After an A9 publication that ended without K listed, the list v+1 that lists the offered key K may still be held and served by a node: an answer lost after the node stored it, a fetch from a node that does not have it yet, a node that lies about its answer, or bytes that a refusing node keeps and passes on (every sent list is validly signed). Then (a) **K is listed while the existing device dropped the reply's grants**: a new device that sees the list before LV12 activates (2.8.5) with no grant for its mailboxes on the existing device and no overflow (D0 never starts); (b) **K is without a holder after LV12** when the new device did not see the list in time and wiped. K stays listed at every node that took v+1 until a list that revokes it is published | The A9 failure rule (2.8.4): the next own list is signed above `max(kept, held, fetched)` and revokes K, so every contact and node that joined v+1 learns the tombstone; a new device that activated under K is revoked by it and the user links again, and one still waiting wipes at once (2.8.5). Until that list, which comes with the user's next change of the device list, case (b) is the case of R11, and a lingering K can shadow, as standby, another device key under the same id (ADR 0011 §2.6 point 4), for instance one that another device of the account lists without knowing K. K is in the profile's record of offered keys from the keep before the first request until the A8 grants are stored, so a restart does not lose it; a crash between the answer "applied" and the storing of the grants leaves K recorded, and the next own list revokes a device that was linked (fail closed: the user links it again) |
+| R13 | **Any transport error at the A9 publication ends the linking, fail closed**: a request that fails on the wire, an answer that does not come, or the timeout at LV10 is never followed by a second publish request, even with time left before LV10 and even when the request never reached a node; any refusal other than a `STALE` confirmed by a verified served list ends it too. One transient network fault costs the user a new linking | The result is read from one fetch of the `DeviceList` (A9): K listed there means the linking succeeded; anything else, a failed fetch included, drops the reply's grants and the user starts a new linking behind a new gate (E8), whose list revokes K (A9 failure rule, R12) |
 | R14 | Overflow grants that do not reach the new device: the deadline LV13 passes; the existing device restarts; A9 lists the key without storing the reply's grants; the custodian leaves before the new device reads (an intro queue is not replicated); the bundle came without a one-time prekey from a node that is no custodian and, until the swarm cards (ADR 0014 O1), no candidate of D5 is one (D1); the intro limiter (at most 7 tickets within LV13) or a queue kept full, by strangers or by a confirm that comes late, stops the batches; or the account has more grants than about 7 batches hold (2.8.6, option C4, T21, T22) | Never silent: the existing device reports the numbers, and the new device counts against `total_grant_count` and says so. Each missing grant heals through the intro path of ADR 0021 §2.7 and the grant-only answer of ADR 0021 §2.5, at the cost of one intro write per correspondent device under the intro limiter |
 | R15 | The custodian of the new device's intro queue sees the existing device's source prefix write blobs into that queue right after `DeviceList` v+1. The queue is named by the account by design (ADR 0021 §2.7), so no mailbox is tied to the account and no correspondent's blob shows the account's contacts; what is learned is the number of blobs and the bucket of the last one (Q2, LV14), a coarse count of the grants beyond the provisioning, for an account that has that many. When the custodian is also a node where the existing device reads its own mailbox, that node sees an account-named request and the class U reads from one address, the gateway residual of spec §4.8 that every intro write to a fixed custodian has (ADR 0021 §2.13, Q3) | Not protected in v1; stated in the spec §4.8 table (section 8) |
 | R16 | Grants that the existing device receives after the snapshot at E9 (a correspondent accepted, or a grant rotated, before that correspondent sees `DeviceList` v+1) reach the new device only if D3 finds them as a higher version of an overflow entry | ADR 0021 §2.6 ("In flight") and §2.7 (the intro fallback) give the new device the grant at its first write; own-device sync (Phase 2) closes it |
-
-R12 and R13 are reserved for the amendment of the A9 publication failure (card PS-714).
 
 ## 5. Alternatives rejected
 
@@ -1322,9 +1388,9 @@ review SL-R3 agreed) and need no separate decision.
 | LV10 | Pending-linking timeout on the existing device | **10 minutes** after the provisioning is sent | The safety-number comparison of step 3 is a human step on two screens; the state is memory only and a restart ends it anyway; shorter makes a careful user start again, longer keeps an unused temporary session alive | **confirmed by the user 2026-10-25** |
 | LV11 | Network and address of the code (2.14) | **(a)** public network only, with the address-hint rule; caveats R7 and F-R2a (2.14) | (b) needs a private-gate admission design that does not exist; (a) changes nothing else | **confirmed by the user 2026-10-25** |
 | LV12 | Wait of the new device for `DeviceList` v+1 | **12 minutes** after accepting the provisioning, hard cap, suspend-counting monotonic clock; fetch every 10 s | LV10 plus 2 minutes for a publication in flight; a shorter wait wipes a device that the existing device then still lists; a longer one adds nothing, since the device holds after a success what it holds while waiting | **Decided 2026-10-28 (user).** The 2 minute margin and the 10 s fetch interval are proposed values: the spec has no client request timeout |
-
 | LV13 | Overflow delivery deadline on the existing device (2.8.6) | **17 minutes** after the provisioning is sent (E9), on the suspend-counting monotonic clock; bundle fetch every 10 s | Derived. E9 comes after the bundle was published, and the new device accepts a provisioning (N6) at the latest at the end of the read grace, 180 s after that publication (120 s invitation plus LV1), so N6 comes at most 3 minutes after E9. The new device activates and publishes its bundle at the latest 12 minutes after N6 (LV12). The 2-minute publication margin of LV12 lets that bundle reach the nodes the existing device asks. 3 + 12 + 2 = 17. The same bound, counted from activation, is the new device's display bound | Derived from LV1 and LV12. The 2-minute margin and the 10 s interval are the proposed values of LV12, revisited with it when the client request timeout exists; the pacing of two fetch intervals between batches (D6) is a proposal tied to that interval |
 | LV14 | Padding of a batch message (2.8.6) | **The rule of PS-477 Q2**: the smallest bucket that holds the frame, never below 16 KiB | Every batch but the last fills the largest bucket anyway. Always padding to 256 KiB would hide the last batch's size but would be a second named exception to Q2 (a user decision, as LV8) and needs its own unpad path; not proposed (R15) | Derived from the user's rule PS-477 Q2 |
+| LV15 | `DeviceList` versions signed per own publication: `MAX_PUBLISH_ATTEMPTS` (A9, `crates/sdk/src/linking/existing/step_four/listing.rs`) and `MAX_LISTING_ATTEMPTS` (the recovery, `crates/sdk/src/recovery/listing.rs`) | **3**, one value shared by both: the first list and at most two more after a `STALE` that a verified served list confirms (ADR 0014 §2.9); then the step ends (`StepFourError::VersionFloorNotReached`, `RecoveryError::VersionFloorNotReached`) | Each confirmed `STALE` means another device of the account published in between; three in a row is an account that changes faster than a person links or recovers. Each round costs one signature, one kept record, one publish request and one fetch with verification, so the bound also caps the work a node can cause with `STALE` answers. In A9 the LV10 deadline bounds the rounds as well (no request starts after it). One value, because the two loops publish the same record against the same node rule | **Decided (producer 2026-10-29, within the spec)**; no spec section sets it, and it is not derived. Revisit with the client request timeout. The code holds two constants with this value; one shared constant is a code follow-up |
 
 Not open (already decided): the 2-minute invitation (spec §3.2), 2 live bundles per prefix per node (ADR 0021 Q10), the
 linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifetime (spec §4.5).
@@ -1358,6 +1424,9 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
   new device's intro queue, never by `Put` into a mailbox of the new device; an amendment row. Transport words only:
   the session and the accept rule of §2.5 and the intro requests of §2.7 are unchanged. §2.7 "After the first
   message": a message from a device of the recipient's own account is never a message request (the grant batch).
+- **ADR 0014 §2.4 and §2.9** (card PS-714): §2.4 "Linking order" gets the A9 failure rule in one paragraph (the next
+  own list above `max(kept, held, fetched)`, revoking the offered key); §2.9 says that `STALE` raises a floor only up
+  to the version of a verified list the node serves; an amendment row.
 
 **Not applied here, with the exact text for a documentation card:**
 
@@ -1416,3 +1485,4 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-10-28 | PS-680 | Status set to Accepted, citing the security-lead SL-R3 round-2 approval of PS-592 (2026-10-25) and the user decisions of 2026-10-25 (section 7). 2.6.5: one sentence records the best-effort `CloseLinking` of the new device at the end of the read grace (180 s; `DENIED` counts as done, a failure is ignored; still no close at the 120 s mark), from the PS-681 review. No other decision changed. The provisioning of 2.8.1 is implemented in `crates/crypto/src/session/linking` |
 | 2026-10-28 | PS-701 (user decision 2026-10-28, security-lead text SL-FR2B) | F-R2b decided: new 2.8.5 "The new device after the reply" (the new device waits for a verified `DeviceList` that lists its permanent key until **12 minutes** after it accepted the provisioning, on a suspend-counting monotonic clock, fetching every 10 s; then it wipes everything and the user starts a new linking), value LV12 in section 7, residuals R10 (orphan class U registrations) and R11 (a listed key without a holder) in section 4, and the 2.13 F-R2b bullet is now "decided". The 2 minute margin over LV10 and the 10 s fetch interval are proposed values (proposed margin, revisit with the client request timeout; the spec has no client request-timeout value). The suspend-counting clock depends on PS-233 (suspend-counting `MonotonicClock`). Spec §3.2 step 4 gets the matching sentence. No other value changed. Alignment only, no new rule: the last paragraph of 2.8.3 names the verified listing of 2.8.5 among the conditions for writing to the store, and "R3" in 2.8.5 is named as the CB1 rule R3. Text added from SL-FR2B F2 (security-lead approved): 2.8.4 A9 starts no `DeviceList` publish and retries none after the LV10 deadline, and fetches the `DeviceList` before it drops the A8 grants when a sent publish request has no answer by that deadline |
 | 2026-10-29 | PS-708 (proposed; security-lead review on that card, round 2 after SL-PS708 round 1) | The grants that did not fit the provisioning: new 2.8.6. (a) The batch is the payload of a first-message frame, version 1, `batch_version (1) \|\| grant_count (2) \|\| entries` in the entry encoding and strict order of 2.8.2, padded by the rule of PS-477 Q2 (LV14). (b) It is sealed on the first ordinary own-device session, which the existing device starts from the new device's bundle once that bundle verifies under `DeviceList` v+1 (option B3; B1 more messages on the temporary session, B2 a second one-shot session and B4 a request from the new device rejected with their costs). (c) The batches go into the new device's intro queue at the custodian that served its bundle, with `ReserveIntro` and `PutIntro` as they are (option C4); no mailbox of the new device is written, so none is tied to the account. C3 (`Put` into the new device's mailbox through a gateway) rejected in round 2: the clear sender header would tie that mailbox to the account and show the account's contact graph to its nodes for the mailbox's life; C5 (an overflow-only mailbox), C1 (an address in the reply) and C2 (a mailbox-location record) rejected with their costs. (d) Delivery D0 to D8: start after A9 returns the linked device, wait for the bundle, watch the `DeviceList` at every interval (D1a), seal every batch once, one ticket per blob, paced by two fetch intervals, the retry table; end at success, LV13 (17 minutes after E9, derived), a revoked key, cancel or restart; the custodian's "stored" is the only acknowledgement. The new device reads its intro queues every fetch interval while it expects grants, accepts a batch only from an active own device after decrypt-then-bind, confirms it after the store transaction, counts only the initiator's batches against `total_grant_count` in the record `linking.overflow.v1` (41 bytes, checked addition), uses the intro fallback of ADR 0021 §2.7 for a missing grant and accepts a late batch. 2.8.2: the provisioning always carries the existing device's own grants (the reply needs one), the rest is the longest prefix of the other grants, and only grants of networks the `IdentityDoc` lists are carried (requirements on the SDK, `plan_grants`, card PS-723). A9: the overflow goes to 2.8.6 instead of a `Put` inside the pending state. New rows T21 to T24, R14 to R16 (R12 and R13 reserved for card PS-714), LV13, LV14, section 6 item 15, a 2.11 row, three 2.13 bullets (SDK follow-up, PS-723, PS-313 tag). Spec §3.2 step 4 and §4.8 amended. ADR 0021 §2.5 item 1 and §2.11: transport words changed to the intro queue, with an amendment row (section 8). No other value changed |
+| 2026-10-29 | PS-714 (proposed; security-lead review on that card; rule D2(i) and findings F4 to F7 of review SL-PS697, the STALE fix of PS-697 and PS-715) | 2.8.4 A9: the failure rule. After an A9 publication that sent at least one request and ended without the offered key K listed, the next own `DeviceList` is signed above `max(kept, held, fetched)` over their join and revokes K; the kept list is neither discarded nor published again unchanged; K is recorded in the profile so the rule survives a restart; no signature without the user's gate; implemented by PS-710. Review SL-PS714 fixes: the scope is decided by whether a request left the device, never by the error variant, with the cases listed inside and outside; the record of K (a set written in the compare-and-swap of the keep, removed in the transaction that stores the A8 grants, on its own at `GrantsNotStored`, and once a kept list revokes K; canonical check on load; a crash after "applied" fails closed); R12 also names the standby shadow. A9 also says that `STALE` raises the version only to that of a verified served list (ADR 0014 §2.9). Notes F4 (publish success not read back; information only) and F5 (the `tokio` timeout does not count suspend; no request starts after LV10). Section 4: R12 (K listed while the grants were dropped; K without a holder after LV12) and R13 (any transport error at the publication ends the linking, fail closed). Section 7: LV15 = 3 signed versions per own publication, one value for `MAX_PUBLISH_ATTEMPTS` and the recovery's `MAX_LISTING_ATTEMPTS` (decided by the producer on 2026-10-29 within the spec, not derived; revisit with the client request timeout); the blank line that split LV13 and LV14 from the table is removed. ADR 0014 §2.4 and §2.9 amended (section 8). No other value changed |

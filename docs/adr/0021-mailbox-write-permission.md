@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0021 — A mailbox key separate from the device key, and a cryptographic write permission
 
-- Status: **Proposed** (2026-10-24; amended in place through 2026-10-25, section 11). Two user decisions of
+- Status: **Proposed** (2026-10-24; amended in place through 2026-10-29, section 11). Two user decisions of
   2026-10-24 bind it (section 1.1); the user also decided questions Q1 to Q3 and Q6 to Q11 and the producer Q4 and Q5
   (section 7: all eleven are decided, none is open). Everything else is a decision of the technical director
   on PS-486 for the security lead to confirm or change. The whole access-control
@@ -247,8 +247,8 @@ rules below (stripped from the payload, stored in SQLCipher, never logged):
 1. **The linking provisioning** (spec §3.2 step 2, which already carries the seed) carries every grant the existing
    device holds, its own and the received ones, each with its sender device address, network and registration
    version. About 700 grants fit beside the seed in one 256 KiB intro blob; an account with more sends the rest, after
-   linking step 4, as ordinary own-device messages by `Put` into the new device's mailbox, whose grant the new device's
-   linking answer (step 3) carries.
+   linking step 4, as ordinary own-device messages through the new device's intro queue (2.7), never into a mailbox of
+   the new device, so that no node can tie that mailbox to the account (ADR 0025 §2.8.6).
 2. **Own-device sync** (Phase 2): a grant received later by one device is copied to the account's other active
    devices. Until then, every device of a grantee account receives a rotated grant directly, since grant-only
    messages go to every active device of the account (above).
@@ -519,7 +519,8 @@ recipient, so the reply can go straight to the sender's contact mailbox. Until t
 message from the stranger needs a new ticket. A blocked or unaccepted sender stays on the intro path, bounded by the
 limiter; the client drops what it does not want (by the clear sender header in v1, after decryption once sealed sender
 exists). The node cannot enforce a block on the intro path without learning the sender, which sealed sender will hide;
-this residual is stated in section 4.
+this residual is stated in section 4. A message from a device of the recipient's own account is never a message
+request: in v1 it is an own-device grant batch, which the device accepts or drops by the rules of ADR 0025 §2.8.6.
 
 **A contact that lost its grant.** A correspondent's device with no valid grant (never received one, or `DENIED`
 after a rotation and no new grant by its next read) sends through the intro queue with a ticket, padded as above. The
@@ -705,7 +706,8 @@ the node network key. ADR 0012 §2.2 gets rows for the new domains, the two hash
   2026-10-24, Q10); temporary queues draw on the linking reserve only, and their blobs count in the writing prefix's
   share (2.7). The provisioning carries the
   existing device's grant and every received grant of the account, and an account with more than fit in one blob
-  sends the rest to the new device's mailbox after linking step 4 (2.5, "Received grants are account-wide"); the new
+  sends the rest through the new device's intro queue after linking step 4 (2.5, "Received grants are account-wide";
+  ADR 0025 §2.8.6); the new
   device then sends its own grant to each correspondent device by `Put` (2.5).
 - **Node intro card (`ReserveIntro`, `PutIntro`, `ReadIntro`, intro confirm).** Implements the intro storage of 2.7:
   the budget with its validation floor, the per-queue byte cap, the per-source-prefix share of 1/64 of the budget
@@ -1033,3 +1035,4 @@ hand-back.
 | 2026-10-25 | PS-592 (ADR 0025, CE-PS592) | Sentences only, pointing to ADR 0025 (Proposed): 2.4 the fourth challenge purpose "linking close" (issued by `Challenge`, redeemed only by `CloseLinking`); 2.7 linking step 1 names ADR 0025 for O3 and the grace, step 2 pads the provisioning to exactly the 256 KiB bucket (ADR 0025 LV8, confirmed by the user on 2026-10-25); 2.13 lists the linking requests as class N. No other rule of this ADR changes |
 | 2026-10-25 | PS-580 (SL-PS580) | 2.7: new paragraph "Many first messages from one requester": what the intro limiter delivers to a requester that falls back to the intro queue for many devices at once, as the seal-only first message of ADR 0022 §2.4 item 3 does. Formula and table for 20, 100 and 500 contact devices: tickets at most `B + floor(R x T / 3 600)` = 120 in the first hour (burst 20, one per 36 s), and the prefix share of Q11 (64 blobs of 16 KiB at a 1 GiB quota) as a second, separate limit; 500 devices take 4 h 48 min through tickets alone. No limit, check order or answer changes: Q7 and Q11 stay as the user decided them, and the sender-side order, retry and notice are in ADR 0022 §2.4 item 3 |
 | 2026-10-28 | PS-656 (user decision 2026-10-28, producer, SL-PS653R1 conditions) | 2.5, 2.14: the constant-work property is proved by equal operation counts (`pigeon_crypto::work_count`, `test-support` feature), not by wall-clock bounds. Replaces the 10% of one signature check bound for `ReadIntro` and the registry lookup, and the 50% lower bound for `Register` and `Put`. Conditions of the `ReadIntro` equality in 2.14, items (a) to (d): a join of 4 entries, a warm identity-key cache, uncounted work (row reads, the `StandInListRecord` copy and `peek`, the cost of each operation), and the linking-queue map hit adds no residual. The measured figures stay as records. No wire, rule or answer changes. The timing stage and the `constant_work` nextest override of PS-625 are dropped |
+| 2026-10-29 | PS-708 (ADR 0025 §2.8.6, TD-PS708) | Sentences only, no rule, value or wire change: 2.5 "Received grants are account-wide", item 1, and 2.11 "PS-024 (linking) and ADR 0014 O3": the grants that do not fit the provisioning go, after linking step 4, as ordinary own-device messages through the new device's intro queue (2.7), never by `Put` into a mailbox of the new device, so that no node can tie that mailbox to the account (ADR 0025 §2.8.6, option C4). The session and the accept rule of 2.5 are unchanged; the intro requests of 2.7 are used as they are. 2.7 "After the first message": a message from an own device (the grant batch) is never a message request (ADR 0025 §2.8.6) |

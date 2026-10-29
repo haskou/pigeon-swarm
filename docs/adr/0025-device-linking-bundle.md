@@ -8,9 +8,13 @@
   over it, a new node-side gate that opens a temporary intro queue, a new close proof, the layout of the provisioning
   payload, and the step-3 reply that carries the key the existing device lists). It needs the independent
   security-lead review of card PS-592 before code (approved, round 2). The user decided LV1, LV2, LV8, LV10 and LV11
-  on 2026-10-25 (section 7).
+  on 2026-10-25 (section 7). The amendment of card PS-708 (2.8.6, the overflow batches) is proposed and waits for the
+  security-lead review on that card; it adds no primitive, no session path and no node request (the batches use the
+  intro queue of ADR 0021 §2.7 as it is), and it adds a parsed payload that carries private write keys
+  (custom-construction checklist, section 6 item 15).
 - **Amends ADR 0011 §2.6** (the CB1 bypass bullet: the provisioning is no longer an exemption; it goes to a verified
-  linking target, 2.8.1) and, by sentence, ADR 0021 §2.4, §2.7 and §2.13, ADR 0013 row 16 and ADR 0014 O3 (section 8).
+  linking target, 2.8.1) and, by sentence, ADR 0021 §2.4, §2.7 and §2.13 (and §2.5 and §2.11, card PS-708), ADR 0013
+  row 16 and ADR 0014 O3 (section 8).
 - Date: 2026-10-25
 - Author: CE-PS592 (crypto-engineer) · Reviewer: security-lead (card PS-592)
 - Spec: `docs/architecture/v1-design.md` §3.1 (`AccountId`, also for the temporary identity of the linking QR), §3.2
@@ -559,8 +563,20 @@ Each entry:
 - **Room**: 258 048 − 5 (padding header) − 73 (frame) − the two records − 87. With an `IdentityDoc` of about 2.1 KB and
   a `DeviceList` of a few devices, about 255 000 bytes remain: about 650 entries at the longest network id (393 bytes)
   and about 1 500 at a 32-byte network id (170 bytes), in line with ADR 0021 §2.5 ("about 700"). The entries that do not
-  fit follow after linking step 4 by `Put` (ADR 0021 §2.5); `total_grant_count > grant_count` tells the new device to
-  expect them.
+  fit follow after linking step 4, as own-device messages into the new device's intro queue, in the overflow batches
+  of 2.8.6; `total_grant_count > grant_count` tells the new device to expect them.
+- **Which entries the message takes (amendment, 2.8.6).** The existing device's own grants (the entries whose sender is
+  itself, at most one per network) are always in the message, because the new device needs one of them to send the
+  step-3 reply (2.8.4). The remaining room takes the longest prefix of the other grants in the canonical order, and
+  the message's entries are written in the canonical order above, so the layout and its reader do not change. The own
+  grants always fit: an `IdentityDoc` lists at most 64 networks (ADR 0011 §2.6, "Caps"), so they take at most
+  64 x 393 = 25 152 bytes, and with both records at their caps (the frame without its payload is then about 65.7 KiB,
+  ADR 0011 §2.6, "Size") about 190 000 bytes of room remain.
+- **Only the networks of the `IdentityDoc` (amendment, 2.8.6).** The plan, and so the provisioning, its
+  `total_grant_count` and the overflow, carries only grants whose network the `IdentityDoc` in the frame lists. The
+  new device refuses a grant for any other network (2.8.3, the receiving-account check of N2), and the store has no
+  delete in v1 (ADR 0021 §2.5), so the existing device can still hold grants for a network the account has left; they
+  stay out. The bound of 64 own grants above holds only with this rule. Requirement on the SDK (card PS-723, 2.13).
 - There is no history key (derived from the seed), no device id for the new device (the existing device chooses it
   when it signs `DeviceList` v+1, step 4) and no address of the existing device (it is in the CB1 binding and the
   records of the frame).
@@ -685,8 +701,9 @@ temporary session and every temporary value.
   the same pending state, and a new linking needs a new gate) and publishes it first (ADR 0014 §2.4 order). **Only after
   the publication succeeded** it stores the grants of A8 under the ADR 0021 §2.5 store rules with the sender address (own
   `AccountId`, `SHA-256("pigeon.device-address.v1" || permanent key)`), so a failed publication never leaves grants for a
-  key that no `DeviceList` lists; a failed publication ends the linking and drops them. Then it sends the overflow grants
-  of 2.8.2 by `Put` into the new device's mailbox, and wipes the pending state. No `DeviceList` publish request starts
+  key that no `DeviceList` lists; a failed publication ends the linking and drops them. Then it wipes the pending state
+  and hands the grants that did not fit the provisioning (2.8.2) to the overflow delivery of 2.8.6, which runs after
+  step 4, outside the pending state and under its own deadline (LV13). No `DeviceList` publish request starts
   after the LV10 deadline and none is retried after it. If a publish request was sent and no answer arrived by that
   deadline, the existing device fetches the `DeviceList` to learn the result before it drops the A8 grants.
 
@@ -743,6 +760,246 @@ with nobody at the screen. The mailboxes it registered stay at their class U nod
 R10). A restart of the app during the wait ends it, as in 2.1. If the existing device then applies the reply,
 `DeviceList` v+1 lists a key that no device holds; the user removes it from the device list (residual R11).
 
+#### 2.8.6 The grants that did not fit: the overflow batches (amendment)
+
+**What is given.** At E9 the existing device splits every grant the account holds into the entries the provisioning
+carries (2.8.2, "Which entries the message takes") and the **overflow**: the rest, in the canonical entry order of 2.8.2
+(`sender_account_id || sender_device_key_hash || network_id`, strictly ascending). The overflow is a snapshot taken at
+E9. It waits in the pending-linking state (2.8.4) and, after an A9 that published `DeviceList` v+1 and stored the
+reply's grants, leaves it as the ordered list of carried grants that `LinkedDevice::take_overflow()` returns
+(`crates/sdk/src/linking/existing/step_four.rs`): each item is a sender device address and a write-grant record (ADR
+0021 §2.5), held in a secret type that has no `Debug`, `Clone` or `Display` and wipes the private write key on drop.
+This section decides how that list reaches the new device. It changes nothing in the provisioning layout, the reply,
+A1 to A8 or the publication of `DeviceList` v+1. What A9 does when that publication fails is not part of this section.
+
+**Four questions this section answers.** (a) The body of a batch, its version and its padding bucket; (b) which session
+seals it, given that the temporary session is one-shot (2.8.1, A4) and that the new device's bundle exists only after
+`DeviceList` v+1 (ADR 0014 §2.4, linking order); (c) how the existing device learns where to write (the card asks for
+the node address of the new device's mailbox), given that the reply carries a grant and no node address; (d) the order
+of the steps, the acknowledgement and what happens when a write fails, on both devices.
+
+##### Options for the session (question b)
+
+| Option | How | Security cost | Verdict |
+|---|---|---|---|
+| B1. More messages on the temporary session | The existing device sends the overflow as further messages on the temporary session: into the temporary queue before the reply, or into the new device's mailbox after it | Breaks the one-message rule of the reviewed construction (2.8.1: one message each way; A4 deletes the record at the first reply) and keeps the temporary session's keys alive on both devices for longer. The temporary queue holds at most 4 blobs of 256 KiB with a 1 GiB quota (ADR 0021 §2.7, per-queue cap) and lives only until the end of the grace (180 s); its blobs draw on the shared linking reserve, which R8 already shows can be full. It cannot carry a large overflow | Rejected |
+| B2. A second one-shot linking session | The reply also carries a fresh prekey of the new device, and the existing device starts a second session to it before `DeviceList` v+1 lists the new key | A second way to build a session target without a `DeviceList`, which the ADR 0011 §2.6 amendment allows exactly once (the verified linking target, 2.8.1); a new construction with its own review; the reply layout and A3 change | Rejected |
+| B3. The first ordinary own-device session, from the new device's published bundle | After step 4 the new device publishes its bundle (2.8.5, activation); the existing device fetches it, verifies it under `DeviceList` v+1, starts an ordinary session (ADR 0011 §2.6, I1 to I4, provenance `0x02`) and sends the overflow as the payload of session-starting messages | Nothing new: the session, CB1, the first-message frame and decrypt-then-bind are the existing ones. The send rule of ADR 0021 §2.5 holds (a state started here from a verified bundle of a device the account's verified `DeviceList` lists), and so does the accept rule (an own device, on a bound session). The costs are operational: the existing device keeps the overflow in memory until the bundle appears (minutes, bounded by LV13), and the bundle fetch spends one one-time prekey of the new device | **Chosen** |
+| B4. The new device asks | After activation the new device starts an ordinary session to the existing device and sends a request; the existing device answers on that bound session | The same primitives as B3, plus a request payload, plus a `DeviceList` fetch (CB1 rule R3) before the existing device may send a grant on a session the peer started (ADR 0021 §2.5: a bound session at `0x01` sends no grant), plus routing of an own-device request on the existing device. No security gain over B3 | Rejected |
+
+B3 is the session ADR 0021 §2.5 already names: an account with more grants than one provisioning holds sends the rest
+"as ordinary own-device messages". The transport is option C4 below (the new device's intro queue, not its mailbox),
+which changed the transport words of ADR 0021 §2.5 and §2.11 (they said "by `Put` into the new device's mailbox");
+section 8 lists that change.
+
+##### Options for the address (question c)
+
+| Option | How | Security cost | Verdict |
+|---|---|---|---|
+| C1. A node address in the reply | The step-3 reply carries, per network, the node where the new device registered its mailbox | Changes the reviewed reply layout and its strict parse (A3). The address goes stale when the new device moves or the node leaves, while the grant stays valid, so it helps one write only. It answers the question for one writer: every correspondent that later writes to the new device, and the new device writing the reply itself, face the same question | Rejected |
+| C2. A record that names the nodes of a device's mailboxes | A public or replicated record maps a device to the nodes of its mailboxes | Undoes ADR 0021: a mailbox appears in no record, so that no node can link a mailbox to a device or an account | Rejected |
+| C3. `Put` into the new device's mailbox through the network's gateway | The existing device writes with the reply's grant through a node of that network, which locates the mailbox (spec §4.4: any node acts as a gateway), as every grantee writes | **Ties the mailbox to the account for its whole life.** In v1 the envelope header names the sender in clear (sealed sender is Phase 2), so every node that stores mailbox M reads from stored data that account X wrote session-starting blobs into M right after X's `DeviceList` v+1, and from then on every correspondent's blob into M (its sender header in clear) gives those nodes the contact graph of X, for as long as M exists. That breaks, for every newly linked device of an account with an overflow, the user decision of 2026-10-24 that a node cannot link a mailbox to an account (ADR 0021 §1.1); keeping it would be a user decision. It also loses the overflow, until the swarm cards (PS-124, ADR 0014 O1), when the new device registered its mailboxes only at nodes the existing device does not know | Rejected |
+| C4. The new device's intro queue at the node that serves its bundle | The existing device writes each batch with `ReserveIntro` and `PutIntro` (ADR 0021 §2.7) into the intro queue of (own `AccountId`, new device id) at a custodian of the new device's one-time prekey pool, which it learns in D1 when that node serves the bundle; the new device reads it with `ReadIntro` and confirms it | **No new link.** The queue is named by the account by design (ADR 0021 §1.3, §2.7) and no correspondent's blob ever passes through it for this, so no mailbox is tied to the account and no contact graph is shown. The custodian learns that the existing device's source prefix wrote some blobs into the queue of X's new device right after `DeviceList` v+1, so a coarse count of the grants beyond the provisioning (R15), and nothing else. No new wire, no new request and no node rule changes: the node cannot tell a batch from a first message (the blob is opaque, ADR 0021 §2.7). It removes C3's interim loss when the bundle comes with a one-time prekey, since only a custodian serves one (ADR 0014 §2.6 rule 1) and the address then comes with the bundle; a bundle served without one, by a node that holds a replica of the bundle and no pool, names no custodian, and until the swarm cards (ADR 0014 O1) no candidate of D5 may be one (R14). The costs are operational, all within ADR 0021 §2.7 as it stands: **(1) tickets**, one per blob, under the intro limiter, where the bucket per requester per target device binds (10 per hour with a burst of 5, Q1): 5 blobs at once, then one per 6 minutes, so at most 7 within LV13, and a ticket that `PutIntro` refuses is spent; **(2) bytes**, the per-queue cap and the per-prefix share, each `max(budget / 64, 256 KiB)`: one blob of 256 KiB at a time at the validation floor (4 with a 1 GiB quota), freed only when the new device confirms it, so the writer paces (D6) and the new device reads every fetch interval while it expects grants; the share also counts the existing device's other unconfirmed intro blobs at that node; **(3) not replicated**: a blob lives only at that node, and is lost if the node leaves before the new device reads it (R14); **(4) a shared queue**: a stranger who fills the new device's queue delays the batches until LV13 (R14), and while a batch waits unread at the floor, a stranger's first message to that device is refused as full. Capacity: about 650 to 1 500 grants per batch (Room, below) and up to 7 tickets, so about 4 500 to 10 000 grants beyond the provisioning within LV13 when the new device confirms in time; an account with more, or a late confirm, leaves the rest to the intro fallback (R14) | **Chosen** |
+| C5. A mailbox of the new device registered only for the overflow, never granted to correspondents | The new device registers one extra mailbox, the reply carries a grant for it, and the existing device `Put`s the batches there | The reply layout and its strict parse change (A3), and the existing device stores the reply's grants as account-wide received grants under store rule 2 of ADR 0021 §2.5 (one grant per sender and network), so a second grant of the new device in one network needs a new record kind or an exception to that rule. The address problem of C3 stays (the overflow is lost until the swarm cards when no known node holds the registration). The extra mailbox is still tied to the account by its nodes (no correspondent writes there, so no contact graph), and v1 has no deregistration, so it stays as an orphan (as R10). More change and more loss than C4 for the same privacy | Rejected |
+
+C4 is chosen because it keeps the user decision of 2026-10-24 whole (no mailbox is ever tied to an account) without a
+user decision of its own, and because every cost it has is an availability cost that ADR 0021 §2.7 already bounds and
+that the intro fallback heals (R14). C3 and C5 fail on privacy and on the interim loss; C1 and C2 on the reviewed reply
+and on ADR 0021.
+
+##### The batch (question a)
+
+Each batch is the payload of the first-message frame (ADR 0011 §2.6: version 1, the CB1 binding, the sender's
+`IdentityDoc` and `DeviceList`, then the payload) of one session-starting message. Version 1, every integer
+big-endian:
+
+| Offset | Bytes | Field | Rule |
+|---|---|---|---|
+| 0 | 1 | `batch_version` | `0x01`; any other value is refused |
+| 1 | 2 | `grant_count` | entries in this message, at least 1 |
+| 3 | ... | `grant_count` entries | the entry encoding of 2.8.2: `sender_account_id (32) \|\| sender_device_key_hash (32) \|\| write-grant record`, the record read with `WriteGrant::parse_prefix` |
+
+- **One encoding.** The payload is exactly `3 + sum of entry lengths` bytes (no trailing byte; the zero run belongs to
+  the padding layer); the entries are strictly ascending in the order of 2.8.2, which also forbids two entries for one
+  (sender, network) in one message. An empty batch is never sent and is refused.
+- **Consecutive ranges.** The writer fills the first batch with the longest prefix of the overflow that fits, the next
+  batch with the longest prefix of the rest, and so on. The reader checks the order inside a message only: across
+  messages, a repeated (sender, network) meets the store rules of ADR 0021 §2.5 (rule 4 ignores the same grant, rule 2
+  refuses another mailbox id), so no state across messages is needed for safety.
+- **No counter fields.** A batch carries no total, index or batch count. The total is already in the provisioning
+  (`total_grant_count`), and the new device counts entries against it (below); a field that the reader does not need
+  is a second encoding waiting to happen (1.3).
+- **Room.** `258 048 − 5` (padding header) `− 73` (frame) `−` the two records `− 3`: 84 bytes more than the room of
+  the provisioning (its header is 87 bytes), so about 650 to 1 500 entries per batch with the records of 2.8.2.
+- **Padding (LV14).** The rule of PS-477 Q2, as for every first message other than the provisioning: the smallest
+  padding bucket that holds the frame, never below 16 KiB (ADR 0011 §2.6), which also meets the minimum size of an intro
+  blob (ADR 0021 §2.7, `PutIntro` and "Padding of intro blobs"). Every batch but the last fills the largest
+  plaintext anyway, so only the last one can be smaller; the reader uses the normal session-start unpad. Padding every
+  batch to the 256 KiB bucket would also hide the size of the last batch, but it would be a second named exception to
+  Q2 (a user decision, as LV8 was) and would need its own unpad path; it is not proposed (R15 states what the sizes
+  tell).
+- **Secret exit (ADR 0001 [A1], ADR 0021 §2.5).** Each padded plaintext is built in one `SecretPayload`, the grants
+  written with `WriteGrant::append_to`, and leaves it only by the session's encrypting exit. The `pad` and frame
+  functions that return a `Vec<u8>` are not used for a batch, as for the provisioning (2.8.1).
+- **Kind.** In v1 a payload that a device receives from a device of its own account is a grant batch and nothing else
+  (a copy of each message to the user's other devices is Phase 2, spec §8). The versioned payload envelope of spec §8,
+  seam 1 (card PS-313) must reserve a type tag for the grant batch; from then on the batch travels as the body under
+  that tag, with this layout unchanged.
+
+##### The existing device: order of the delivery (question d)
+
+- **D0. Start.** The delivery starts when A9 returns the linked device, that is after `DeviceList` v+1 is known to be
+  published and the reply's grants are stored; an empty overflow starts nothing. It takes the overflow
+  (`LinkedDevice::take_overflow()`), the new device's id and permanent key, and the deadline LV13, and holds them in
+  memory only, never on disk or in a log. One delivery exists per linked device; a delivery does not block a new
+  linking. If A9 ends with the key listed and the reply's grants not stored (`StepFourError::GrantsNotStored`), A9
+  returns no linked device, so the overflow is dropped with the pending state and counts as not delivered (R14).
+- **D1. Wait for the bundle.** Every 10 seconds (the fetch interval of LV12, a proposal) the existing device asks a
+  directory node of one of the account's networks, on a class N connection (ADR 0021 §2.13), a different node at each
+  fetch when more than one is reachable, for the bundle of (own `AccountId`, new device id). A bundle is used only when
+  it verifies under the key that the account's `DeviceList` (the held list joined with the fetched one, as in step
+  four) lists as the active holder of that id (ADR 0014 §2.6). An answer without a bundle continues the wait. The node
+  that served the verified bundle, and the network it belongs to, become the first candidate of D5: a bundle served
+  with a one-time prekey comes from a custodian of the new device's pool (ADR 0014 §2.6 rule 1), which is where its
+  intro queue is (ADR 0021 §2.7). A bundle served without a one-time prekey may come from a node that holds a replica
+  of the bundle and no pool (one-time prekeys are never replicated, rule 1): that node is then no custodian, and until
+  the swarm cards (ADR 0014 O1) no other candidate of D5 may be one either, so the batches can be lost (R14).
+- **D1a. Watch the list (D1 to D7).** At every fetch interval from D1 until the delivery ends, the existing device
+  also fetches the account's `DeviceList` on a class N connection, verifies it fully and joins it with the held list
+  (as in step four). A joined list in which the new key is no longer the active holder of its id ends the delivery at
+  D8 before the next request. The custodian also refuses a `PutIntro` once the device's active key is no longer the one
+  that made it a custodian (ADR 0021 §2.7, step 2), so a revoked device receives nothing more at that node either way.
+- **D2. Session.** From the verified bundle, an ordinary session start: I1 to I4 of ADR 0011 §2.6, provenance `0x02`, a
+  record in the session store like any other. No new session path. Both ends hold the same account identity key; this
+  is the first own-account session in the code, hence its own test (below).
+- **D3. Fresh versions.** For each entry, the existing device reads the grant its store holds for that (sender,
+  network) and uses it when its registration version is higher than the snapshot's (a rotation that reached this device
+  after E9). The store has no delete in v1 (ADR 0021 §2.5), so every entry is still held.
+- **D4. Seal everything first.** The batches are made as above and sealed in order on the session (I3: on a copy,
+  committed after the check), all of them before the first write. Each plaintext is wiped once sealed, and the overflow
+  list is wiped after the last batch is sealed, so private write keys are in memory in clear only until then. The
+  delivery keeps the sealed blobs (ciphertext) for the writes.
+- **D5. Where.** The intro queue of (own `AccountId`, new device id) at the candidate node, on a class N connection:
+  first the node that served the verified bundle (D1), then the other directory nodes of that network that the
+  existing device asked in D1 or step four, then those of the account's other networks in the byte order of
+  `network_id`. `ReserveIntro` gives the same answer for "no ticket" whatever the reason (ADR 0021 §2.7, step 1), so a
+  refusal moves to the next candidate; when every candidate refused, the round starts again after one fetch interval.
+  No write into a mailbox of the new device and no write grant is used: a ticket is the only permission (ADR 0021
+  §2.7).
+- **D6. Order and pacing.** One blob at a time, in batch order: `ReserveIntro`, then `PutIntro` of that blob on the
+  same connection within the ticket's life. The next blob only after the node stored the previous one, and only after
+  two fetch intervals (20 seconds, a proposal with LV12), in which the new device, which reads every fetch interval
+  while it expects grants, has read and confirmed it; at the validation floor of ADR 0021 §2.7 the queue and the
+  prefix share hold one blob of 256 KiB, so a write sooner would be refused as full and spend its ticket. All the
+  blobs go to the node that stored the first one while it stores them; a later candidate only after a refusal.
+- **D7. Answers and retries.** Every retry sends the same sealed bytes under a new ticket. A blob is never sealed
+  twice, so the new device never receives one batch as two different messages, and a copy stored twice, or at two
+  nodes, decrypts only once (libsignal refuses a message key it has already used).
+
+  | Answer | What the existing device does |
+  |---|---|
+  | `ReserveIntro` issues a ticket | `PutIntro` of the blob on the same connection |
+  | `ReserveIntro` refused (one answer for the limiter, a node that is not a custodian, and a key that is no longer active) | the next candidate of D5 with the same blob |
+  | `PutIntro` stored | the next batch, after the pacing of D6 |
+  | `PutIntro` refused as full (the queue, the source prefix's share or the intro budget) | the same node, the same blob, a new ticket, after two fetch intervals (the bytes free when the new device confirms) |
+  | Any other refusal of `PutIntro` (for instance a ticket that expired) | a new ticket at the same node at once, once; then the next candidate of D5 with the same blob |
+  | A transport error or no answer | the next candidate; the same node again after one fetch interval |
+
+- **D8. End.** The delivery ends, and wipes everything it holds, at the first of: the last blob stored (success); the
+  deadline LV13; a joined `DeviceList` in which the new key is no longer the active holder of its id (D1a: revoked, or
+  the id given to another key); the local user's cancel; a restart of the app (memory only). No request starts after
+  the deadline; a request already in flight may finish. Success tells the local user that linking finished. Any other
+  end with batches left tells the local user, with the number of grants delivered and not delivered, that the new
+  device did not receive every contact's write permission and will ask those contacts the first time it writes to
+  them. The SDK reports the same outcome as an event. Nothing about a delivery is ever silent on the existing device,
+  except after a restart, where the new device's count (below) carries the information.
+
+**Acknowledgement.** The custodian's "stored" answer to a `PutIntro` is the only acknowledgement the existing device
+acts on; v1 has no end-to-end acknowledgement from the new device for a batch. The device that suffers from a loss is
+the new device, and it detects the loss itself by counting against the total the provisioning announced. An end-to-end
+acknowledgement would need a new own-device payload and a send on the bound session after R3, and after its deadline
+the existing device could not act on it anyway. The encrypted acknowledgements of spec §4.4 are the general mechanism
+once they exist.
+
+##### The new device
+
+- **Reading.** While the record `linking.overflow.v1` (below) exists and less than LV13 has passed since activation,
+  the new device reads its intro queue at every node to which it published a prekey batch (its custodians, ADR 0021
+  §2.7) every fetch interval (LV12, a proposal), with `ReadIntro` on a class N connection (ADR 0021 §2.13); after that,
+  at its normal intro reads. It confirms a blob (PS-162) only after the store transaction for that blob committed, or
+  after it dropped the blob, so a crash in between leaves the blob to be read again. A blob read again whose message
+  key libsignal has already used is dropped and confirmed; its grants were stored with it, or, if the crash came
+  between the session commit and the store transaction, they are missing and heal as below.
+- **Acceptance.** A batch arrives as a session-starting message in the intro queue from a device of the account's own
+  `AccountId`; it is never shown as a message request. The new device opens it with decrypt-then-bind (ADR 0011
+  §2.6): the frame's `IdentityDoc` verifies and is the account's own; the frame's `DeviceList` verifies and, joined
+  with the list the new device holds (v+1 or later), lists the sender's device key as the active holder of the
+  sender's device id; CB1 verifies with this device as responder. Then the payload parses strictly as above. A message
+  that fails any check is dropped, logged without content, and does not count. Anyone can write into an intro queue
+  with a ticket (ADR 0021 §2.7), so these checks, not the queue, are what admits a batch (T22). The new device sends
+  nothing on that session for the batch, so it needs no CB1 rule R3 fetch for it.
+- **Accept checks of ADR 0021 §2.5.** As for the provisioning (2.8.3, the accept-check table), except that the carrier
+  is the second one ADR 0021 §2.5 names: a bound session with a device that the account's verified `DeviceList` lists
+  as active. The record is strict and canonical; the network must be one of the account's own `IdentityDoc`; the check
+  against the original sender's `IdentityDoc` is deferred to the first write with that grant, as in 2.8.3; the store
+  rules 1 to 5 apply under the record name `grant.v1.<sender device address>.<network id>`. The grants of one batch and
+  the count update below are written in one store transaction.
+- **Counting.** At activation (2.8.5), when the provisioning's `total_grant_count` is larger than its `grant_count`,
+  the new device writes, in the activation transaction, the store record `linking.overflow.v1` (no secret): `format (1)
+  = 1 || initiator (32) || expected (4, BE) || received (4, BE)`, exactly 41 bytes, where `initiator` is the sender
+  device key hash (2.8.2) of the device that sent the provisioning, `expected = total_grant_count − grant_count` and
+  `received = 0`. Only a batch whose sender device key hash equals `initiator` counts; an accepted batch from another
+  active own device still has its grants stored and changes no count. A counted batch sets `received` to `received +
+  grant_count`, computed as a checked addition in `u64` (it cannot wrap); when the sum reaches or passes `expected`,
+  the record is removed in that same transaction (the set is complete), otherwise the sum, which is then below
+  `expected` and so fits 4 bytes, is written back. The record is read strictly: any other length or format byte is
+  refused whole and shown as "incomplete", never read as complete. A batch that arrives when no record exists
+  (complete, or dismissed) still has its grants stored under the rules above and changes no count. libsignal opens each
+  sealed message once and the writer seals each batch once (D4, D7), so a batch is never counted twice; only a holder
+  of the initiator's key could send a counted batch that inflates the count, and that device already holds the seed
+  and the account (T18).
+- **A missing or late batch.** The new device works normally while the record exists. For a correspondent it holds no
+  grant from, it writes through the intro path that ADR 0021 §2.7 already gives a device without a valid grant ("A
+  contact that lost its grant": a ticket under the intro limiter, padded to at least 16 KiB), and that correspondent's
+  device answers with a grant-only message (ADR 0021 §2.5), because the new device is an active device of an accepted
+  correspondent. So a missing grant costs one intro write and one grant-only answer per correspondent device, and heals
+  itself. A late batch is accepted whenever it arrives.
+- **What the user sees.** While the record exists and less than LV13 has passed since activation, the device shows,
+  and the SDK reports, that write permissions are still arriving from the other device, with `received` of
+  `expected`. LV13 after activation is an upper bound of the existing device's deadline, since activation comes after
+  E9. After that time, and at any start of the app while the record exists (the monotonic clock does not survive a
+  restart), it says that some contacts' write permissions did not arrive and that Pigeon asks each of those contacts
+  the first time the user writes to them. The user may dismiss the notice, which removes the record; nothing else
+  depends on it.
+
+**Tests the implementing card must ship** (real libsignal, no fake crypto; every refusal with a planted-bug control
+that skips the check and is then accepted):
+`the_provisioning_always_carries_the_existing_device_own_grants`,
+`the_overflow_is_the_rest_in_the_canonical_order`,
+`no_batch_is_sent_before_the_new_device_bundle_verifies_under_the_device_list`,
+`an_ordinary_session_between_two_devices_of_one_account_starts_binds_and_opens`,
+`a_batch_is_sealed_on_an_ordinary_session_started_from_the_new_device_bundle`,
+`the_batches_cover_the_overflow_in_order_without_a_repeat`,
+`a_batch_carries_the_store_version_when_it_is_higher_than_the_snapshot`,
+`the_batches_go_to_the_intro_queue_of_the_node_that_served_the_bundle`,
+`no_batch_is_written_into_a_mailbox_of_the_new_device`,
+`a_refused_ticket_moves_to_the_next_candidate_node`,
+`the_next_batch_waits_two_fetch_intervals_after_the_previous_one_was_stored`,
+`a_full_intro_queue_is_retried_with_the_same_sealed_bytes_and_a_new_ticket`,
+`no_request_starts_after_the_overflow_deadline`,
+`the_device_list_is_fetched_at_every_interval_and_a_revocation_ends_the_delivery`,
+`a_batch_from_a_stranger_or_a_correspondent_session_is_dropped`,
+`a_batch_from_a_device_that_is_not_active_in_the_own_device_list_is_dropped`,
+`a_batch_with_an_unknown_version_no_entry_a_wrong_order_or_a_trailing_byte_is_refused`,
+`a_batch_is_never_shown_as_a_message_request`,
+`a_batch_is_confirmed_only_after_its_grants_are_stored`,
+`the_overflow_record_counts_batches_and_is_removed_when_complete`,
+`only_batches_from_the_initiator_device_are_counted`,
+`the_received_count_is_a_checked_addition`,
+`a_late_batch_is_stored_after_the_record_is_gone`,
+`a_malformed_overflow_record_reads_as_incomplete`,
+`a_restart_of_the_existing_device_ends_the_delivery`.
+
 ### 2.9 Replay
 
 | What is replayed | Where | Outcome |
@@ -794,6 +1051,7 @@ Sealed sender is Phase 2; v1 does not hide this.
 |---|---|---|
 | Node of the code | that a device publishes an invitation (its IP, prefix, time); the temporary keys and `AccountId`; from the provisioning's envelope and `PreKeySignalMessage`, **the real `AccountId` of the linking account and the existing device's id**, with the existing device's IP; the new device's IP from the publication and the reads. Together: **"account X is adding a device, now at IP Y"**, and the two devices' addresses linked | the seed, the grants, the grant count (with LV8), the nonce, the safety number, the permanent device key (inside the reply) |
 | The node that stores the existing device's mailbox (step-3 reply) | that the temporary identity wrote to that mailbox (header), when, and from which address | the reply's content |
+| The custodian of the new device's intro queue (overflow batches, 2.8.6, option C4) | that the existing device's source prefix wrote blobs into the intro queue of X's new device soon after X's `DeviceList` v+1 appeared (the queue is named by the account by design, ADR 0021 §2.7); from the number of blobs and the bucket of the last one, a coarse count of the grants beyond the provisioning (R15) | the grants, their senders, the seed, any mailbox of the new device |
 | A wrong node named by an edited code that relays the provisioning (T8) | the same as the node of the code | the same |
 | Another node (no part in it) | nothing | — |
 | Network observer | encrypted traffic to the node and its timing | everything in it |
@@ -844,6 +1102,18 @@ records the rows in ADR 0011 and ADR 0012 outside the tested table (section 8). 
   payload (2.8.2), a check E7a before the gate and a step N9. It changes nothing PS-594 builds.
 - **F-R2b (decided, LV12; 2.8.5).** The new device waits for a `DeviceList` that lists its permanent key until 12
   minutes after it accepted the provisioning, then wipes everything and the user starts a new linking.
+- **SDK follow-up (the overflow delivery, 2.8.6; amendment of card PS-708).** `plan_grants`
+  (`crates/sdk/src/linking/grants.rs`) keeps the existing device's own grants in the provisioning: today it takes the
+  longest prefix of the canonical order, so for an account with many grants whose senders sort before the existing
+  device, its own grant falls into the overflow and the new device cannot send the reply
+  (`LinkingError::NoGrantForTheInitiator`). Then D0 to D8 on the existing device (with the intro writes of D5 to D7),
+  the batch writer and its strict reader, the new device's intro reads, acceptance and confirm, the record
+  `linking.overflow.v1` and the user-facing outcome, and the tests of 2.8.6.
+- **Card PS-723 (the plan's networks, 2.8.2).** `plan_grants` keeps only the grants whose network the `IdentityDoc` of
+  the frame lists, for the own grants and the others, and `total_grant_count` counts only those. Test:
+  `the_plan_carries_only_grants_for_networks_of_the_identity_doc`.
+- **PS-313 (versioned payload envelope, spec §8 seam 1).** Reserve a type tag for the own-device grant batch; the body
+  under it is the batch layout of 2.8.6, unchanged.
 - **Documents** (section 8): applied here where the card had the path; exact text given for the others.
 
 ### 2.14 Which network, and which address (decided: option (a), LV11)
@@ -923,6 +1193,10 @@ reach the node of the code".
 | T18 | Existing device or any seed holder | — | out of scope: it holds the account (ADR 0014 §2.4, ADR 0011 §2.6) | — |
 | T19 | A correspondent that holds a write grant to the existing device's mailbox | Stores a fake step-3 reply naming the temporary identity, to get its own key listed in `DeviceList` v+1 | A1 to A6: only while linking is pending, only a `SignalMessage` that decrypts on the temporary state, once, after both confirmations | refused; the key that enters `DeviceList` v+1 comes only from the temporary identity's holder |
 | T20 | Anyone | Fills the linking reserve with its own queues while invitations are still admitted | per-prefix share; the user retries at another node | the provisioning fails at `PutIntro` after the password (R8) |
+| T21 | The custodian of the new device's intro queue, or a node on the path to it | Drops, refuses or never serves the batches | D5 to D7: other candidate nodes and networks until LV13; the count of `linking.overflow.v1` on the new device | the new device lacks those grants, says so, and reaches those correspondents through the intro path; nothing secret leaks (R14) |
+| T22 | Anyone who knows the account and the new device id (a ticket is enough to write into an intro queue), or a correspondent | Stores a fake batch to plant a grant, for instance one for another mailbox id under a (sender, network), so that store rule 2 later refuses the true grant; or fills the queue to delay the true batches | 2.8.6 acceptance: decrypt-then-bind, the sender an active device of the account's own `DeviceList`, CB1; the intro limiter and caps of ADR 0021 §2.7 | a fake batch is dropped, since only a seed holder can send an accepted batch (T18); a full queue delays the batches until LV13 (R14) |
+| T23 | A node that stores the new device's mailbox | Ties that mailbox to the account from batches written into it, and from then on reads the account's contact graph from the clear sender headers of every correspondent's blob into it | option C4: no batch is ever written into a mailbox of the new device (D5), so no node sees the account write into one | prevented; the custodian of the intro queue learns only the coarse count (R15) |
+| T24 | A node that serves a stale `DeviceList` or the bundle of a key that is no longer active | Makes the existing device send the overflow to a device the account no longer lists | D1: the bundle verifies only under the active holder of the held list joined with the fetched one; D1a fetches the list at every interval and D8 ends the delivery when the key is no longer active; the custodian refuses `PutIntro` for a key that is no longer active (ADR 0021 §2.7); the node deletes the bundle of a key that is no longer active (ADR 0014 §2.6) | refused |
 
 ## 4. Residual risks
 
@@ -939,6 +1213,11 @@ reach the node of the code".
 | R9 | libsignal's prekey and session records and its copies of decrypted plaintext are not wiped (ADR 0001 §3, [A1], [A15]) for the temporary identity and the temporary session | Memory only, short-lived; process hardening (spec §3.4 invariant 4) |
 | R10 | Orphan class U mailbox registrations after a wipe (no expiry for contact mailboxes; garbage collection is ADR 0021 O3) | Unlinkable and unused (2.8.5); ADR 0021 O3 |
 | R11 | A key listed without a holder after a new-device restart or crash in the wait | The user revokes it from the device list (2.8.5) |
+| R14 | Overflow grants that do not reach the new device: the deadline LV13 passes; the existing device restarts; A9 lists the key without storing the reply's grants; the custodian leaves before the new device reads (an intro queue is not replicated); the bundle came without a one-time prekey from a node that is no custodian and, until the swarm cards (ADR 0014 O1), no candidate of D5 is one (D1); the intro limiter (at most 7 tickets within LV13) or a queue kept full, by strangers or by a confirm that comes late, stops the batches; or the account has more grants than about 7 batches hold (2.8.6, option C4, T21, T22) | Never silent: the existing device reports the numbers, and the new device counts against `total_grant_count` and says so. Each missing grant heals through the intro path of ADR 0021 §2.7 and the grant-only answer of ADR 0021 §2.5, at the cost of one intro write per correspondent device under the intro limiter |
+| R15 | The custodian of the new device's intro queue sees the existing device's source prefix write blobs into that queue right after `DeviceList` v+1. The queue is named by the account by design (ADR 0021 §2.7), so no mailbox is tied to the account and no correspondent's blob shows the account's contacts; what is learned is the number of blobs and the bucket of the last one (Q2, LV14), a coarse count of the grants beyond the provisioning, for an account that has that many. When the custodian is also a node where the existing device reads its own mailbox, that node sees an account-named request and the class U reads from one address, the gateway residual of spec §4.8 that every intro write to a fixed custodian has (ADR 0021 §2.13, Q3) | Not protected in v1; stated in the spec §4.8 table (section 8) |
+| R16 | Grants that the existing device receives after the snapshot at E9 (a correspondent accepted, or a grant rotated, before that correspondent sees `DeviceList` v+1) reach the new device only if D3 finds them as a higher version of an overflow entry | ADR 0021 §2.6 ("In flight") and §2.7 (the intro fallback) give the new device the grant at its first write; own-device sync (Phase 2) closes it |
+
+R12 and R13 are reserved for the amendment of the A9 publication failure (card PS-714).
 
 ## 5. Alternatives rejected
 
@@ -1013,6 +1292,15 @@ reach the node of the code".
 13. **Tests PS-024 must ship:** the list of 2.8.4, plus N6 over a queue with two accounts read in two rounds, and the
     provisioning unpad refusing every size but 258 048.
 14. No hand-rolled primitive: `XEdDSA`, SHA-256 and the libsignal session only.
+15. **Overflow batches (2.8.6).** No new primitive and no new session path: an ordinary session start from a bundle
+    verified under `DeviceList` v+1 (I1 to I4), CB1 and the first-message frame, written into the new device's intro
+    queue with the requests of ADR 0021 §2.7 as they are (option C4: no mailbox of the new device is ever written, so
+    none is tied to the account). The batch layout has one encoding
+    (version, exact length, strict order, no counter fields). The new device accepts a batch only from an active device
+    of its own account's verified `DeviceList`, after decrypt-then-bind. Private write keys are in clear only inside
+    `SecretPayload`, until each batch is sealed (D4). The provisioning always carries the existing device's own grants,
+    and only grants of the networks its `IdentityDoc` lists. Only batches from the initiator count (`linking.overflow.v1`,
+    a checked addition), and a list fetched at every interval stops the delivery to a revoked key (D1a).
 
 ## 7. Values and decisions
 
@@ -1034,6 +1322,9 @@ review SL-R3 agreed) and need no separate decision.
 | LV10 | Pending-linking timeout on the existing device | **10 minutes** after the provisioning is sent | The safety-number comparison of step 3 is a human step on two screens; the state is memory only and a restart ends it anyway; shorter makes a careful user start again, longer keeps an unused temporary session alive | **confirmed by the user 2026-10-25** |
 | LV11 | Network and address of the code (2.14) | **(a)** public network only, with the address-hint rule; caveats R7 and F-R2a (2.14) | (b) needs a private-gate admission design that does not exist; (a) changes nothing else | **confirmed by the user 2026-10-25** |
 | LV12 | Wait of the new device for `DeviceList` v+1 | **12 minutes** after accepting the provisioning, hard cap, suspend-counting monotonic clock; fetch every 10 s | LV10 plus 2 minutes for a publication in flight; a shorter wait wipes a device that the existing device then still lists; a longer one adds nothing, since the device holds after a success what it holds while waiting | **Decided 2026-10-28 (user).** The 2 minute margin and the 10 s fetch interval are proposed values: the spec has no client request timeout |
+
+| LV13 | Overflow delivery deadline on the existing device (2.8.6) | **17 minutes** after the provisioning is sent (E9), on the suspend-counting monotonic clock; bundle fetch every 10 s | Derived. E9 comes after the bundle was published, and the new device accepts a provisioning (N6) at the latest at the end of the read grace, 180 s after that publication (120 s invitation plus LV1), so N6 comes at most 3 minutes after E9. The new device activates and publishes its bundle at the latest 12 minutes after N6 (LV12). The 2-minute publication margin of LV12 lets that bundle reach the nodes the existing device asks. 3 + 12 + 2 = 17. The same bound, counted from activation, is the new device's display bound | Derived from LV1 and LV12. The 2-minute margin and the 10 s interval are the proposed values of LV12, revisited with it when the client request timeout exists; the pacing of two fetch intervals between batches (D6) is a proposal tied to that interval |
+| LV14 | Padding of a batch message (2.8.6) | **The rule of PS-477 Q2**: the smallest bucket that holds the frame, never below 16 KiB | Every batch but the last fills the largest bucket anyway. Always padding to 256 KiB would hide the last batch's size but would be a second named exception to Q2 (a user decision, as LV8) and needs its own unpad path; not proposed (R15) | Derived from the user's rule PS-477 Q2 |
 
 Not open (already decided): the 2-minute invitation (spec §3.2), 2 live bundles per prefix per node (ADR 0021 Q10), the
 linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifetime (spec §4.5).
@@ -1058,6 +1349,15 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 - **ADR 0014 O3**: closed by this ADR; an amendment row.
 - **Threat model** (`docs/security/threat-model.md`): §2.10 "M-code-shape" says what "works once" means; a new §2.11 with
   the linking rows of this ADR; §3 names this construction.
+
+- **Spec §3.2 step 4 and §4.8** (card PS-708, the overflow batches of 2.8.6): step 4 says how the grants that did not
+  fit the provisioning reach the new device (through its intro queue, option C4), and the §4.8 table has a row for the
+  custodian of a newly linked device's intro queue (R15).
+- **ADR 0021 §2.5 and §2.11** (card PS-708, option C4 of 2.8.6): §2.5 "Received grants are account-wide", item 1, and
+  the §2.11 bullet "PS-024 (linking) and ADR 0014 O3" now send the grants that do not fit the provisioning through the
+  new device's intro queue, never by `Put` into a mailbox of the new device; an amendment row. Transport words only:
+  the session and the accept rule of §2.5 and the intro requests of §2.7 are unchanged. §2.7 "After the first
+  message": a message from a device of the recipient's own account is never a message request (the grant batch).
 
 **Not applied here, with the exact text for a documentation card:**
 
@@ -1115,3 +1415,4 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-10-27 | PS-616 (user decision 2026-10-26, ND1; producer rulings 2026-10-26, ND4 and ND5) | 2.14 "Refusals under (a)": a private network gate does not stop a client-endpoint linking request before the handler (the client endpoint admits any `PeerId`, ADR 0026 §1.2, ADR 0018 O8); the private-mode handler answers `DENIED` with no state, no nonce and no token. 2.6.1 steps 6, 10 and 11 and 2.6.6 are implemented as written (publish rate settings `--linking-publish-per-hour` 1 to 60 and `--linking-publish-burst` 1 to 20, at most the hourly rate; stored-`IdentityDoc` refusal; global cap `floor(linking_reserve_bytes / 262 144)`). ND4: step 10 is a publish-time check only: an `IdentityDoc` stored while a bundle is live does not drop the binding, which keeps answering for the temporary queue key until its expiry (at most 180 s); the custodian wins only for accounts stored at publish time (A26). ND5: the tracked publish buckets are bounded by the total of the request limiter (`--max-incoming-connections`, no new knob); at the bound the oldest bucket is dropped, so a source that rotates through that many prefixes gets a fresh burst per prefix (residual of PS-128) |
 | 2026-10-28 | PS-680 | Status set to Accepted, citing the security-lead SL-R3 round-2 approval of PS-592 (2026-10-25) and the user decisions of 2026-10-25 (section 7). 2.6.5: one sentence records the best-effort `CloseLinking` of the new device at the end of the read grace (180 s; `DENIED` counts as done, a failure is ignored; still no close at the 120 s mark), from the PS-681 review. No other decision changed. The provisioning of 2.8.1 is implemented in `crates/crypto/src/session/linking` |
 | 2026-10-28 | PS-701 (user decision 2026-10-28, security-lead text SL-FR2B) | F-R2b decided: new 2.8.5 "The new device after the reply" (the new device waits for a verified `DeviceList` that lists its permanent key until **12 minutes** after it accepted the provisioning, on a suspend-counting monotonic clock, fetching every 10 s; then it wipes everything and the user starts a new linking), value LV12 in section 7, residuals R10 (orphan class U registrations) and R11 (a listed key without a holder) in section 4, and the 2.13 F-R2b bullet is now "decided". The 2 minute margin over LV10 and the 10 s fetch interval are proposed values (proposed margin, revisit with the client request timeout; the spec has no client request-timeout value). The suspend-counting clock depends on PS-233 (suspend-counting `MonotonicClock`). Spec §3.2 step 4 gets the matching sentence. No other value changed. Alignment only, no new rule: the last paragraph of 2.8.3 names the verified listing of 2.8.5 among the conditions for writing to the store, and "R3" in 2.8.5 is named as the CB1 rule R3. Text added from SL-FR2B F2 (security-lead approved): 2.8.4 A9 starts no `DeviceList` publish and retries none after the LV10 deadline, and fetches the `DeviceList` before it drops the A8 grants when a sent publish request has no answer by that deadline |
+| 2026-10-29 | PS-708 (proposed; security-lead review on that card, round 2 after SL-PS708 round 1) | The grants that did not fit the provisioning: new 2.8.6. (a) The batch is the payload of a first-message frame, version 1, `batch_version (1) \|\| grant_count (2) \|\| entries` in the entry encoding and strict order of 2.8.2, padded by the rule of PS-477 Q2 (LV14). (b) It is sealed on the first ordinary own-device session, which the existing device starts from the new device's bundle once that bundle verifies under `DeviceList` v+1 (option B3; B1 more messages on the temporary session, B2 a second one-shot session and B4 a request from the new device rejected with their costs). (c) The batches go into the new device's intro queue at the custodian that served its bundle, with `ReserveIntro` and `PutIntro` as they are (option C4); no mailbox of the new device is written, so none is tied to the account. C3 (`Put` into the new device's mailbox through a gateway) rejected in round 2: the clear sender header would tie that mailbox to the account and show the account's contact graph to its nodes for the mailbox's life; C5 (an overflow-only mailbox), C1 (an address in the reply) and C2 (a mailbox-location record) rejected with their costs. (d) Delivery D0 to D8: start after A9 returns the linked device, wait for the bundle, watch the `DeviceList` at every interval (D1a), seal every batch once, one ticket per blob, paced by two fetch intervals, the retry table; end at success, LV13 (17 minutes after E9, derived), a revoked key, cancel or restart; the custodian's "stored" is the only acknowledgement. The new device reads its intro queues every fetch interval while it expects grants, accepts a batch only from an active own device after decrypt-then-bind, confirms it after the store transaction, counts only the initiator's batches against `total_grant_count` in the record `linking.overflow.v1` (41 bytes, checked addition), uses the intro fallback of ADR 0021 §2.7 for a missing grant and accepts a late batch. 2.8.2: the provisioning always carries the existing device's own grants (the reply needs one), the rest is the longest prefix of the other grants, and only grants of networks the `IdentityDoc` lists are carried (requirements on the SDK, `plan_grants`, card PS-723). A9: the overflow goes to 2.8.6 instead of a `Put` inside the pending state. New rows T21 to T24, R14 to R16 (R12 and R13 reserved for card PS-714), LV13, LV14, section 6 item 15, a 2.11 row, three 2.13 bullets (SDK follow-up, PS-723, PS-313 tag). Spec §3.2 step 4 and §4.8 amended. ADR 0021 §2.5 item 1 and §2.11: transport words changed to the intro queue, with an amendment row (section 8). No other value changed |

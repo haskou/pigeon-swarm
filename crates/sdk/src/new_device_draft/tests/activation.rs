@@ -241,8 +241,8 @@ fn activation_keeps_the_registration_of_a_mailbox() {
     );
 }
 
-/// The record name is private to the profile module; this reopen is what
-/// proves the copy in `activate` is the one `Profile` reads.
+/// Activation writes the record under `profile::device_id::RECORD_NAME` (one
+/// constant, no copy); this reopen is what proves `Profile` reads it back.
 #[test]
 fn the_device_id_is_stored_where_the_profile_reads_it() {
     let directory = tempfile::tempdir().unwrap();

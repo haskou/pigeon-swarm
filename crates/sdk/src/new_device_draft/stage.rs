@@ -19,11 +19,7 @@ use pigeon_store::{
 };
 
 use super::secrets::{SealedMailbox, Secrets};
-
-/// The record of the device id in the profile database. The same name as the
-/// private record of `profile::device_id`; the test
-/// `the_device_id_is_stored_where_the_profile_reads_it` pins it.
-const DEVICE_ID_RECORD: &str = "device.id.v1";
+use crate::profile::device_id::RECORD_NAME;
 
 /// Suffix of the staging database, the one `profile::device_id` uses.
 const STAGING_SUFFIX: &str = ".creating";
@@ -65,7 +61,7 @@ fn stage_database(
     let database_key = secrets.database_key.as_ref().ok_or(StoreError::NoProfile)?;
     let device_key = secrets.device_key.as_ref().ok_or(StoreError::NoProfile)?;
     let database = Database::create(staging, database_key)?;
-    database.put(DEVICE_ID_RECORD, &[device_id.get()])?;
+    database.put(RECORD_NAME, &[device_id.get()])?;
     account_binding::bind_or_check(&database, &secrets.account_id)?;
     DeviceState::store_new(&database, root_key, device_key, secrets.registration_id)?;
     for (network, sealed) in &secrets.mailboxes {

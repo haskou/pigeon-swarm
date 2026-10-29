@@ -403,8 +403,8 @@ fn create(
 }
 
 mod claims;
-mod device_id;
-mod environment;
+pub(crate) mod device_id;
+pub(crate) mod environment;
 mod first_message;
 mod held_prekeys;
 mod linked_grants;

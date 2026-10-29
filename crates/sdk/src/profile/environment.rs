@@ -27,8 +27,9 @@ pub(crate) struct Environment {
 
 impl Environment {
     /// The real memory reading and clock of this process. Unit tests of this
-    /// crate use [`Environment::for_open`] instead.
-    #[cfg(not(test))]
+    /// crate that open a profile use [`Environment::for_open`] instead; the
+    /// new device's draft takes this one through [`DraftEnvironment::system`],
+    /// and its tests pass their own ports.
     pub(crate) fn system() -> Self {
         Self::with_ports(
             Box::new(pigeon_platform::memory::SystemMemoryProbe),
@@ -67,7 +68,7 @@ impl Environment {
         }
     }
 
-    pub(super) fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
+    pub(crate) fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
         operation(&UnlockEnvironment {
             password_rule: PasswordRule::Mandatory,
             memory: self.memory.as_ref(),
@@ -75,5 +76,33 @@ impl Environment {
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &self.gate,
         })
+    }
+}
+
+/// The platform side of the key derivation of a new device's draft
+/// (`new_device_draft`, ADR 0025 section 2.8.5): the one `Environment` of the
+/// profile, offered under a public name so the unlock chain of a draft and the
+/// one of a profile cannot drift apart (review SL-PS711 F9). It times Argon2id
+/// on the suspend-counting clock and refuses a wrap of another password mode,
+/// exactly as the profile does.
+pub struct DraftEnvironment(Environment);
+
+impl DraftEnvironment {
+    /// The real memory reading and the suspend-counting clock of this process.
+    #[must_use]
+    pub fn system() -> Self {
+        Self(Environment::system())
+    }
+
+    /// An environment over the given ports, with a raise attempt not yet taken
+    /// (a test passes a memory reading that never allows a raise).
+    #[must_use]
+    pub fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
+        Self(Environment::with_ports(memory, clock))
+    }
+
+    /// The shared environment the draft runs its key derivation in.
+    pub(crate) const fn environment(&self) -> &Environment {
+        &self.0
     }
 }

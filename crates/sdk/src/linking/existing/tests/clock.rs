@@ -15,25 +15,20 @@ use super::scene::Scene;
 use crate::linking::PENDING_LINKING_TIMEOUT;
 
 /// The product files that may name `SuspendCountingClock`: the profile's unlock
-/// environment, the production linking device and the key derivation of the
-/// new device's draft (PS-711, which times Argon2id like the profile does).
-const MAY_START_THE_PLATFORM_CLOCK: [&str; 3] = [
-    "profile/environment.rs",
-    "linking/existing.rs",
-    "new_device_draft/drafter.rs",
-];
+/// environment (which the new device's draft shares, PS-742) and the production
+/// linking device.
+const MAY_START_THE_PLATFORM_CLOCK: [&str; 2] = ["profile/environment.rs", "linking/existing.rs"];
 
 /// The product files that may name the `MonotonicClock` trait at all, each as a
 /// consumer of a clock it is given (a closed, reviewed list; review SL-PS697,
 /// LOW). A file that is not here and names the trait fails, so a new
 /// implementation cannot hide behind a rename or a line break; a file added
 /// here is reviewed for `impl MonotonicClock`, which the scan also refuses.
-const MAY_NAME_THE_MONOTONIC_CLOCK: [&str; 5] = [
+const MAY_NAME_THE_MONOTONIC_CLOCK: [&str; 4] = [
     "profile/environment.rs",
     "linking/existing.rs",
     "linking/existing/step_four/listing.rs",
     "linking/new_device.rs",
-    "new_device_draft/drafter.rs",
 ];
 
 /// A file name that is test code.
@@ -454,7 +449,7 @@ fn a_plain_import_is_only_names_separators_and_braces() {
 
 #[test]
 fn the_scan_flags_the_other_shapes_it_names() {
-    let planted: [(&str, &str, Vec<&str>); 8] = [
+    let planted: [(&str, &str, Vec<&str>); 10] = [
         (
             "linking/x.rs",
             "struct W(std::time::Instant);",
@@ -494,6 +489,18 @@ fn the_scan_flags_the_other_shapes_it_names() {
             "linking/existing.rs",
             "let c = SuspendCountingClock::start();",
             vec![],
+        ),
+        // PS-742: the draft's drafter shares the profile's environment and is
+        // off both lists; naming either again fails.
+        (
+            "new_device_draft/drafter.rs",
+            "let c = SuspendCountingClock::start();",
+            vec!["names SuspendCountingClock outside the allowlist"],
+        ),
+        (
+            "new_device_draft/drafter.rs",
+            "fn given(clock: &dyn MonotonicClock) {}",
+            vec![OUTSIDE],
         ),
     ];
     for (file, source, expected) in planted {

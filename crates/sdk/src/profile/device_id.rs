@@ -24,8 +24,9 @@ use pigeon_store::{database::Database, error::StoreError, key_files::PlatformFil
 use super::{Environment, OpenMode, Profile, ProfileError};
 use crate::error::SdkError;
 
-/// The name of the record in the database.
-pub(super) const RECORD_NAME: &str = "device.id.v1";
+/// The name of the record in the database. The new device's draft writes the
+/// same record when it activates (`new_device_draft`).
+pub(crate) const RECORD_NAME: &str = "device.id.v1";
 
 /// Suffix of the database file while its record is written (see
 /// [`create_database`]).

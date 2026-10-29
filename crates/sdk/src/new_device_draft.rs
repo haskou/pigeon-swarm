@@ -34,8 +34,9 @@ mod vault;
 
 pub use self::{
     activate::ActivationError,
-    drafter::{DraftEnvironment, MemoryDraft, MemoryDrafter},
+    drafter::{MemoryDraft, MemoryDrafter},
 };
+pub use crate::profile::environment::DraftEnvironment;
 
 #[cfg(test)]
 mod tests;

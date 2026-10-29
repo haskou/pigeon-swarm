@@ -10,18 +10,10 @@ use std::{
 use pigeon_crypto::{
     account::AccountId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    kdf::UnlockBudget,
-    local_protection::{
-        MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate,
-        create_password_only_with_seed, database_key::create_database_key,
-    },
+    local_protection::{create_password_only_with_seed, database_key::create_database_key},
     password::Password,
     registration_id::RegistrationId,
     seed::Seed,
-};
-use pigeon_platform::{
-    memory::{MemoryProbe, SystemMemoryProbe},
-    monotonic::SuspendCountingClock,
 };
 use zeroize::Zeroizing;
 
@@ -30,49 +22,8 @@ use super::vault::MemoryVault;
 use crate::{
     linking::{DeviceDraft, DeviceDrafter, DraftError},
     mailbox_vault::SharedVault,
+    profile::environment::DraftEnvironment,
 };
-
-/// The platform side of the key derivation of a draft: the memory reading, the
-/// monotonic clock and the one raise attempt (ADR 0002 section 2.5). The
-/// password rule is [`PasswordRule::Mandatory`]: this client only writes
-/// password-only profiles.
-pub struct DraftEnvironment {
-    memory: Box<dyn MemoryProbe>,
-    clock: Box<dyn MonotonicClock>,
-    gate: UpgradeGate,
-}
-
-impl DraftEnvironment {
-    /// The real memory reading and the suspend-counting clock of this process.
-    #[must_use]
-    pub fn system() -> Self {
-        Self::with_ports(
-            Box::new(SystemMemoryProbe),
-            Box::new(SuspendCountingClock::start()),
-        )
-    }
-
-    /// An environment over the given ports, with a raise attempt not yet taken
-    /// (a test passes a memory reading that never allows a raise).
-    #[must_use]
-    pub fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
-        Self {
-            memory,
-            clock,
-            gate: UpgradeGate::new(),
-        }
-    }
-
-    fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
-        operation(&UnlockEnvironment {
-            password_rule: PasswordRule::Mandatory,
-            memory: self.memory.as_ref(),
-            clock: self.clock.as_ref(),
-            budget: UnlockBudget::DEFAULT,
-            upgrade_gate: &self.gate,
-        })
-    }
-}
 
 /// Makes the [`MemoryDraft`] of a new device, and activates it.
 ///
@@ -165,6 +116,7 @@ impl MemoryDrafter {
         // Argon2id at the spec floor: about a second and 256 MiB (ADR 0002).
         let (root_key, wrapped_root_key) = self
             .environment
+            .environment()
             .with(|environment| create_password_only_with_seed(&password, seed, environment))
             .map_err(|_| DraftError)?;
         let (database_key, wrapped_database_key) =

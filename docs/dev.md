@@ -396,9 +396,11 @@ everyone's image, so these recipes run in a derived image,
 ## What is in the image
 
 Base `rust:1.99.1-bookworm` pinned by digest (see the header of
-`tools/dev/Dockerfile`), plus: clippy, rustfmt, llvm-tools, target
-`wasm32-unknown-unknown`, protoc (Debian 3.21.12), clang, cmake, lld, golang,
-pkg-config (for libsignal's native builds), and:
+`tools/dev/Dockerfile`), plus: clippy, rustfmt, llvm-tools, the standard
+library of the targets `wasm32-unknown-unknown`, `x86_64-pc-windows-msvc` and
+`aarch64-apple-darwin` (besides the native Linux one; see "Per-target checks"),
+protoc (Debian 3.21.12), clang, cmake, lld, golang, pkg-config (for libsignal's
+native builds), and:
 
 | Tool | Version |
 | --- | --- |
@@ -415,6 +417,23 @@ The toolchain in the image is the only one installed, and
 version, cargo fails fast with "toolchain ... is not installed" instead of
 silently downloading it on every run. Fix it by bumping the image (below) and
 keeping `rust-toolchain.toml` equal to the Dockerfile version.
+
+## Per-target checks
+
+The image carries `rust-std` for `x86_64-pc-windows-msvc` and
+`aarch64-apple-darwin` at the pinned toolchain, so a platform-specific
+(`cfg(windows)`, `cfg(target_os = "macos")`) edge of `pigeon-platform` is
+type-checked and linted without network access:
+
+```sh
+./dev cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --locked --no-deps -- -D warnings
+./dev cargo clippy -p pigeon-platform --target aarch64-apple-darwin --locked --no-deps -- -D warnings
+```
+
+Only the standard library is installed: these runs compile and lint, they do
+not link or run a binary (`cargo build`, `cargo test` and C dependencies that
+need a foreign C compiler are out of scope). Another target needs a line in
+`tools/dev/Dockerfile` (a new image tag); never `rustup target add` in a run.
 
 ## Compiler cache (sccache)
 

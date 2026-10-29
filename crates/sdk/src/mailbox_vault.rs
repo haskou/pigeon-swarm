@@ -73,7 +73,10 @@ pub trait MailboxVault {
     ///
     /// # Errors
     /// [`StoreError::OwnMailboxMalformed`] for a record that is not exactly
-    /// what the store writes or names another mailbox, [`StoreError::Sqlite`].
+    /// what the store writes or names another mailbox, [`StoreError::Sqlite`],
+    /// [`StoreError::OwnMailboxNotStored`] for a mailbox made with
+    /// `OwnMailbox::in_memory` (pass the one `load` returned, never one that
+    /// was held in memory).
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
@@ -84,7 +87,9 @@ pub trait MailboxVault {
     /// registration version of `mailbox`.
     ///
     /// # Errors
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::Sqlite`], [`StoreError::OwnMailboxNotStored`] for a mailbox
+    /// made with `OwnMailbox::in_memory` (pass the one `load` returned, never
+    /// one that was held in memory).
     fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError>;
 }
 

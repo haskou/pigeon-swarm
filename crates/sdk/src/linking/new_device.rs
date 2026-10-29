@@ -370,6 +370,39 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     fn elapsed_since(&self, start: Duration) -> Duration {
         self.monotonic.now().saturating_sub(start)
     }
+
+    /// What the steps of a reply need, cloned out of the linking.
+    fn reply_context(&self) -> ReplyContext {
+        ReplyContext {
+            clock: Arc::clone(&self.clock),
+            monotonic: Arc::clone(&self.monotonic),
+            cancel: self.cancel.clone(),
+        }
+    }
+}
+
+/// What the steps of a reply need from the linking: the clocks and the cancel
+/// flag, cloned out of it.
+///
+/// The steps hold this, not `&NewDeviceLinking`, across their awaits. With the
+/// real connector the linking holds a connection that is `Send` but not
+/// `Sync`, and a shared borrow of the linking would make the future of
+/// [`NewDeviceLinking::send_reply`] not `Send`, so a client could not run it
+/// in `tokio::spawn` (PS-711; the integration test
+/// `the_linked_device_is_activated_into_a_profile_with_the_keys_it_registered`
+/// spawns it with the real connector).
+struct ReplyContext {
+    clock: Arc<dyn Clock>,
+    monotonic: Arc<dyn MonotonicClock>,
+    cancel: CancelHandle,
+}
+
+impl ReplyContext {
+    /// The time since `start` on the monotonic clock; a clock that reads
+    /// before `start` counts as no time passed.
+    fn elapsed_since(&self, start: Duration) -> Duration {
+        self.monotonic.now().saturating_sub(start)
+    }
 }
 
 /// Ends an invitation after a provisioning was accepted (N7) and ignores a

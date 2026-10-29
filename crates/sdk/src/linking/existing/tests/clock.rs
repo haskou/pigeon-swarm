@@ -15,19 +15,25 @@ use super::scene::Scene;
 use crate::linking::PENDING_LINKING_TIMEOUT;
 
 /// The product files that may name `SuspendCountingClock`: the profile's unlock
-/// environment and the production linking device.
-const MAY_START_THE_PLATFORM_CLOCK: [&str; 2] = ["profile/environment.rs", "linking/existing.rs"];
+/// environment, the production linking device and the key derivation of the
+/// new device's draft (PS-711, which times Argon2id like the profile does).
+const MAY_START_THE_PLATFORM_CLOCK: [&str; 3] = [
+    "profile/environment.rs",
+    "linking/existing.rs",
+    "new_device_draft/drafter.rs",
+];
 
 /// The product files that may name the `MonotonicClock` trait at all, each as a
 /// consumer of a clock it is given (a closed, reviewed list; review SL-PS697,
 /// LOW). A file that is not here and names the trait fails, so a new
 /// implementation cannot hide behind a rename or a line break; a file added
 /// here is reviewed for `impl MonotonicClock`, which the scan also refuses.
-const MAY_NAME_THE_MONOTONIC_CLOCK: [&str; 4] = [
+const MAY_NAME_THE_MONOTONIC_CLOCK: [&str; 5] = [
     "profile/environment.rs",
     "linking/existing.rs",
     "linking/existing/step_four/listing.rs",
     "linking/new_device.rs",
+    "new_device_draft/drafter.rs",
 ];
 
 /// A file name that is test code.

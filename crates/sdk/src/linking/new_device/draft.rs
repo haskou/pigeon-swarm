@@ -16,7 +16,13 @@ use crate::mailbox_vault::SharedVault;
 
 /// The keys and the profile of a new device that is not active yet. It is a
 /// secret holder: no `Debug`, `Clone`, `Display` or `Serialize`.
-pub trait DeviceDraft: Send {
+///
+/// It is `Sync` as well as `Send`: the steps of a reply borrow it across
+/// awaits (to register the mailboxes of the draft at the node), and a future
+/// that holds a shared borrow is `Send` (so `tokio::spawn` accepts it) only
+/// when the borrowed type is `Sync` (card PS-711; the test
+/// `send_reply_and_wait_step_futures_are_send`).
+pub trait DeviceDraft: Send + Sync {
     /// The permanent device authentication key the reply offers (never the
     /// temporary one).
     fn device_key(&self) -> &DeviceAuthPublicKey;

@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Activation: the draft is written to the store and becomes a [`Profile`]
+//! (ADR 0025 section 2.8.5, "Success is activation"; ADR 0014 section 2.4,
+//! linking order). Until this runs nothing of the draft is on disk.
+//!
+//! # The one entry
+//!
+//! [`MemoryDrafter::activate`] takes the [`Linked`] that
+//! `NewDeviceLinking::wait` returned, and nothing else about the account: the
+//! seed and the device id come from it, never from the caller. So a draft
+//! cannot be activated after `ReplyOutcome::Sent` and before the verified
+//! listing (there is no `Linked` yet), nor under a device id the caller chose.
+//! Before anything is read or written it also refuses, with nothing changed
+//! and the draft intact, unless the live draft is the one `Linked` holds
+//! ([`ActivationError::NotTheLinkedDraft`]) and the verified `DeviceList` lists
+//! that draft's device key as active at that id ([`ActivationError::NotListed`]).
+//! It is the single entry that PS-699 (N8) hooks into.
+//!
+//! # Order, and what a failure leaves
+//!
+//! 1. A path that holds anything (a database file, a directory, a link, and
+//!    any entry whose state cannot be read) is refused, with
+//!    [`ActivationError::AlreadyExists`] when it is there and
+//!    [`ActivationError::Step`] when the stat failed; nothing is read, written
+//!    or removed. An entry that cannot be inspected is never taken for a path
+//!    that is free, because step 1 then removes the key file next to it.
+//!    Otherwise the leftovers of an earlier activation that did not finish are
+//!    removed: a key file without a database, and a staging database. Before
+//!    step 5 no profile exists, so none of those can be a profile.
+//! 2. The database is built **under a staging name** (`<database>.creating`):
+//!    the device id, the account binding, the device state (`store_new`, the
+//!    same device key the reply offered), then for each mailbox `create`,
+//!    `load` and, for each node that accepted the version, `mark_registered`
+//!    with the **loaded** value (an in-memory mailbox is refused by the
+//!    store, `OwnMailboxNotStored`). `store_new` and `create` have no
+//!    transaction form, so the staging database is the unit of atomicity: a
+//!    failure in any of these steps leaves a staging file and nothing else.
+//! 3. The key file is created exclusively. A failure leaves the staging file;
+//!    losing the race to another creator is [`ActivationError::AlreadyExists`]
+//!    and leaves that creator's key file alone.
+//! 4. One rename moves the staging database to the database path. A failure
+//!    leaves the key file and the staging file.
+//! 5. The draft is erased (every key is on disk now), the password the drafter
+//!    held is dropped, and the profile is opened like on any start, never
+//!    created: a database that is gone between the rename and the open is an
+//!    error, not a fresh profile as the first device.
+//!
+//! On a failure of steps 2 to 4 the files this call made are removed, the
+//! draft is intact, and the same call can be made again. If a removal fails
+//! too the error is [`ActivationError::Leftover`]: the next activation at the
+//! path removes the same leftovers in step 1.
+//!
+//! # Residual
+//!
+//! When both removals fail, and after a crash between steps 3 and 4, the key
+//! file and the staging database stay on disk. Together they are the whole
+//! profile (the root key, the device key `K`, the mailbox keys and the account
+//! binding) under the password, until the next activation at that path removes
+//! them. A wipe of the draft in memory cannot remove them: after such a
+//! failure a wipe leaves a profile at rest that no listing admitted. The
+//! attacker needs the files and the password; the files are owner-only and the
+//! password is Argon2id-protected (ADR 0002). It is a residual for ADR 0025
+//! section 2.8.5, not a fixed property.
+
+use std::{fs, io, path::Path};
+
+use pigeon_crypto::{
+    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey, seed::Seed,
+};
+use pigeon_store::{
+    error::StoreError,
+    key_files::{FileSystem, KeyFiles, PlatformFiles},
+};
+
+use super::{
+    drafter::MemoryDrafter,
+    secrets::{Secrets, locked},
+    stage::{build, clear_incomplete, remove_staging},
+};
+use crate::{
+    linking::Linked,
+    profile::{Profile, ProfileError},
+};
+
+/// Why a draft was not activated. No variant carries a key, the password or
+/// the seed.
+#[derive(Debug, thiserror::Error)]
+pub enum ActivationError {
+    /// The draft was erased (or never made): there is nothing to activate.
+    #[error("the draft holds nothing to activate")]
+    Erased,
+    /// The live draft of the drafter is not the draft the linking holds (a
+    /// draft of another drafter, or a draft that a newer one replaced).
+    /// Nothing was written and the draft is intact.
+    #[error("the live draft is not the draft of the linking")]
+    NotTheLinkedDraft,
+    /// The verified `DeviceList` does not list the draft's device key as
+    /// active at the device id of the linking. Nothing was written and the
+    /// draft is intact.
+    #[error("the verified listing does not list the key of the draft at this device id")]
+    NotListed,
+    /// The seed is not the one of the account the draft was made for.
+    #[error("the seed is not the account of the draft")]
+    SeedMismatch,
+    /// Something is already at this path (or another creator took it first).
+    /// Nothing of it was changed.
+    #[error("a profile already exists at this path")]
+    AlreadyExists,
+    /// A step failed. The files this call made are removed and the draft is
+    /// intact.
+    #[error("the profile could not be written")]
+    Step(#[source] StoreError),
+    /// A step failed and the files it made could not all be removed. The
+    /// draft is intact; the next activation at this path removes the
+    /// leftovers first.
+    #[error("the profile could not be written and a leftover could not be removed")]
+    Leftover(#[source] StoreError),
+    /// The profile is written and the draft is erased, but opening it failed
+    /// (or it holds another device id than the listing gave). Open it with
+    /// `Profile::open_or_create_as_device`.
+    #[error("the profile is written but could not be opened")]
+    NotOpened(#[source] ProfileError),
+}
+
+/// What the verified linking states about the activation. Built from a
+/// [`Linked`] only (outside the tests of this module).
+pub(crate) struct LinkedFacts<'a> {
+    pub(crate) seed: &'a Seed,
+    pub(crate) device_id: DeviceId,
+    /// The device key of the draft the linking holds.
+    pub(crate) offered_key: DeviceAuthPublicKey,
+    /// The key the verified listing has active at `device_id`, if any.
+    pub(crate) listed_key: Option<DeviceAuthPublicKey>,
+}
+
+impl<'a> LinkedFacts<'a> {
+    fn of(linked: &'a Linked) -> Self {
+        let device_id = linked.device_id();
+        Self {
+            seed: linked.provisioning().seed(),
+            device_id,
+            offered_key: *linked.draft().device_key(),
+            listed_key: linked
+                .device_list()
+                .active_device(device_id)
+                .map(|device| *device.key()),
+        }
+    }
+}
+
+/// The two things activation asks of the platform, so a test can make either
+/// fail: the file system and the stat of the database path.
+pub(crate) struct Ports<'a> {
+    pub(crate) files: &'a dyn FileSystem,
+    /// Reads the metadata of an entry without following a link.
+    pub(crate) stat: &'a dyn Fn(&Path) -> io::Result<fs::Metadata>,
+}
+
+fn platform_stat(path: &Path) -> io::Result<fs::Metadata> {
+    fs::symlink_metadata(path)
+}
+
+impl MemoryDrafter {
+    /// Writes the live draft to the store at `database_path` and opens the
+    /// profile (see the module documentation for the single entry, the order
+    /// and what a failure leaves). The seed and the device id are those of
+    /// `linked`, the result of `NewDeviceLinking::wait`.
+    ///
+    /// Argon2id runs once more for about a second, to open the profile like on
+    /// any start, so call it on a blocking thread.
+    ///
+    /// # Errors
+    ///
+    /// [`ActivationError`]; with `NotTheLinkedDraft`, `NotListed`, `Erased`,
+    /// `SeedMismatch` and `AlreadyExists` nothing was written.
+    pub fn activate(
+        &self,
+        linked: &Linked,
+        database_path: &Path,
+    ) -> Result<Profile, ActivationError> {
+        self.activate_in(
+            &LinkedFacts::of(linked),
+            database_path,
+            &Ports {
+                files: &PlatformFiles,
+                stat: &platform_stat,
+            },
+        )
+    }
+
+    /// As [`MemoryDrafter::activate`] over the given facts and ports, so a test
+    /// can state a listing and make a file operation fail.
+    pub(crate) fn activate_in(
+        &self,
+        facts: &LinkedFacts<'_>,
+        database_path: &Path,
+        ports: &Ports<'_>,
+    ) -> Result<Profile, ActivationError> {
+        let shared = self.live_items().ok_or(ActivationError::Erased)?;
+        let password = {
+            let mut secrets = locked(&shared);
+            let password = secrets.password.clone().ok_or(ActivationError::Erased)?;
+            check_listing(&secrets, facts)?;
+            check_seed(&secrets, facts.seed)?;
+            write_profile(&secrets, database_path, facts.device_id, ports)?;
+            // Every key is on disk: the memory copies go.
+            secrets.erase();
+            password
+        };
+        self.slots().release(&shared);
+        open_activated(database_path, &password, facts)
+    }
+}
+
+/// Step 5, the open: never creates, and checks the id the profile holds.
+pub(super) fn open_activated(
+    database_path: &Path,
+    password: &str,
+    facts: &LinkedFacts<'_>,
+) -> Result<Profile, ActivationError> {
+    let profile = Profile::open_existing_with_seed(database_path, password.as_bytes(), facts.seed)
+        .map_err(ActivationError::NotOpened)?;
+    if profile.device_id() == facts.device_id {
+        Ok(profile)
+    } else {
+        Err(ActivationError::NotOpened(ProfileError::DeviceIdMismatch))
+    }
+}
+
+/// The live draft is the linked draft, and the verified listing lists its key
+/// as active at the device id.
+fn check_listing(secrets: &Secrets, facts: &LinkedFacts<'_>) -> Result<(), ActivationError> {
+    let live_key = secrets
+        .device_key
+        .as_ref()
+        .ok_or(ActivationError::Erased)?
+        .public_key()
+        .map_err(|_| ActivationError::NotTheLinkedDraft)?;
+    if live_key != facts.offered_key {
+        return Err(ActivationError::NotTheLinkedDraft);
+    }
+    if facts.listed_key == Some(live_key) {
+        Ok(())
+    } else {
+        Err(ActivationError::NotListed)
+    }
+}
+
+fn check_seed(secrets: &Secrets, seed: &Seed) -> Result<(), ActivationError> {
+    let identity = seed.identity().map_err(|_| ActivationError::SeedMismatch)?;
+    let public = identity
+        .public_key()
+        .map_err(|_| ActivationError::SeedMismatch)?;
+    if AccountId::of(&public) == secrets.account_id {
+        Ok(())
+    } else {
+        Err(ActivationError::SeedMismatch)
+    }
+}
+
+/// The first half of step 1: only a path that is certainly free goes on.
+fn refuse_anything_at(
+    database_path: &Path,
+    stat: &dyn Fn(&Path) -> io::Result<fs::Metadata>,
+) -> Result<(), ActivationError> {
+    match stat(database_path) {
+        Ok(_) => Err(ActivationError::AlreadyExists),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(ActivationError::Step(StoreError::from(error))),
+    }
+}
+
+/// Steps 1 to 4 of the module documentation.
+fn write_profile(
+    secrets: &Secrets,
+    database_path: &Path,
+    device_id: DeviceId,
+    ports: &Ports<'_>,
+) -> Result<(), ActivationError> {
+    let files = ports.files;
+    refuse_anything_at(database_path, ports.stat)?;
+    let key_files = KeyFiles::new(database_path, files).map_err(ActivationError::Step)?;
+    clear_incomplete(database_path, &key_files, files).map_err(ActivationError::Leftover)?;
+    match build(secrets, database_path, device_id, &key_files) {
+        Ok(()) => Ok(()),
+        // Another creator's key file is theirs; only the staging file is ours.
+        Err(StoreError::AlreadyExists) => {
+            remove_staging(database_path, files).map_err(ActivationError::Leftover)?;
+            Err(ActivationError::AlreadyExists)
+        }
+        Err(error) => match clear_incomplete(database_path, &key_files, files) {
+            Ok(()) => Err(ActivationError::Step(error)),
+            Err(leftover) => {
+                tracing::warn!(%leftover, "a file of an activation that failed could not be removed");
+                Err(ActivationError::Leftover(error))
+            }
+        },
+    }
+}

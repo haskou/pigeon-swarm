@@ -75,6 +75,7 @@ pub mod linking;
 pub mod linking_code;
 pub mod mailbox_vault;
 pub mod messenger;
+pub mod new_device_draft;
 pub mod node_roles;
 pub mod peer;
 pub mod port;

@@ -39,14 +39,18 @@ use crate::{
 /// the node's answer and that record, the next start sends the version again,
 /// is refused, and rotates once.
 ///
+/// `vault` is generic so that a caller with a `Sync` vault (the shared vault of a
+/// new device's draft) gets a `Send` future, which `&dyn MailboxVault` would not
+/// give (PS-711); a `&dyn MailboxVault` still works (`?Sized`).
+///
 /// # Errors
 /// [`SdkError::RegistrationRefused`] when the node refuses the record also
 /// after one rotation; [`SdkError::Transport`] for any other failure, including
 /// the distinct codes `REGISTRATION_CLOSED` and `QUOTA_EXCEEDED`.
-pub(crate) async fn ensure_registered<N: OwnMailboxNode>(
+pub(crate) async fn ensure_registered<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
     node: &mut N,
     node_address: &str,
-    vault: &dyn MailboxVault,
+    vault: &V,
     clock: &dyn Clock,
     mailbox: OwnMailbox,
 ) -> Result<OwnMailbox, SdkError> {
@@ -61,9 +65,9 @@ pub(crate) async fn ensure_registered<N: OwnMailboxNode>(
 
 /// Sends the record of the current version; after a refusal, rotates once and
 /// sends the next version.
-async fn register<N: OwnMailboxNode>(
+async fn register<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
     node: &mut N,
-    vault: &dyn MailboxVault,
+    vault: &V,
     clock: &dyn Clock,
     mailbox: OwnMailbox,
 ) -> Result<OwnMailbox, SdkError> {

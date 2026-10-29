@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Unit tests of the in-memory draft, with real keys: the root key from the
+//! real Argon2id chain, real mailbox keys, a real `SQLCipher` database at
+//! activation. No doubles for crypto.
+
+mod activation;
+mod binding;
+mod erase;
+mod holders;
+mod vault;
+
+use pigeon_crypto::seed::Seed;
+use pigeon_platform::{
+    memory::{MemInfo, MemoryProbe},
+    monotonic::SuspendCountingClock,
+};
+use pigeon_proto::identity_records::NetworkId;
+
+use super::{DraftEnvironment, MemoryDrafter, secrets::Shared};
+use crate::{
+    kdf_slots::exclusive_memory_lock,
+    linking::{DeviceDraft, DeviceDrafter},
+};
+
+/// The seed of the account the tests link.
+pub(super) const SEED_TEXT: &[u8; 64] =
+    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+
+/// Memory that is unknown: no advisory check and never a raise (the same
+/// reading `profile::test_environment` gives the profile tests).
+struct UnknownMemory;
+
+impl MemoryProbe for UnknownMemory {
+    fn read(&self) -> Option<MemInfo> {
+        None
+    }
+}
+
+pub(super) fn seed() -> Seed {
+    Seed::from_provisioning(SEED_TEXT).expect("a canonical seed")
+}
+
+pub(super) fn network(name: &[u8]) -> NetworkId {
+    NetworkId::new(name.to_vec()).expect("a network id")
+}
+
+pub(super) fn drafter() -> MemoryDrafter {
+    MemoryDrafter::new(
+        "a password for the new device",
+        DraftEnvironment::with_ports(
+            Box::new(UnknownMemory),
+            Box::new(SuspendCountingClock::start()),
+        ),
+    )
+    .expect("a password that can be set")
+}
+
+/// A draft with its drafter and the shared items, for tests that look inside.
+pub(super) struct Drafted {
+    pub(super) drafter: MemoryDrafter,
+    pub(super) draft: Box<dyn DeviceDraft>,
+    pub(super) items: Shared,
+}
+
+pub(super) fn drafted() -> Drafted {
+    let drafter = drafter();
+    // Argon2id at the spec floor: at most two derivations at once.
+    let draft = {
+        let _slot = exclusive_memory_lock();
+        drafter.draft(&seed()).expect("a draft")
+    };
+    let items = drafter.live_items().expect("a live draft");
+    Drafted {
+        drafter,
+        draft,
+        items,
+    }
+}

@@ -92,6 +92,7 @@ filter = """
     | test(/^linking::existing::tests::clock::/)
     | test(/^linking::existing::tests::scene::/)
     | test(/^profile::stored_contacts::tests::/)
+    | test(/^new_device_draft::tests::/)
   ))
 | (package(pigeon-store) & (
     binary(batch_sequence) | binary(contacts) | binary(database) | binary(device_state)

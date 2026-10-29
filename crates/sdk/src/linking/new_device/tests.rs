@@ -13,6 +13,7 @@
 mod judge;
 mod rotation;
 mod scripted;
+mod send;
 
 use std::{sync::Arc, time::Duration};
 

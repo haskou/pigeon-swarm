@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Steps 2 to 4 of the activation order (module documentation of `activate`),
+//! and the removal of what an activation that did not finish leaves: the
+//! staging database, the key file, the rename, and the names they use.
+
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
+
+use pigeon_crypto::device::DeviceId;
+use pigeon_store::{
+    account_binding,
+    database::Database,
+    device_state::DeviceState,
+    error::StoreError,
+    key_files::{FileSystem, KeyFile, KeyFiles},
+    own_mailboxes::{self, OwnMailbox},
+};
+
+use super::secrets::{SealedMailbox, Secrets};
+
+/// The record of the device id in the profile database. The same name as the
+/// private record of `profile::device_id`; the test
+/// `the_device_id_is_stored_where_the_profile_reads_it` pins it.
+const DEVICE_ID_RECORD: &str = "device.id.v1";
+
+/// Suffix of the staging database, the one `profile::device_id` uses.
+const STAGING_SUFFIX: &str = ".creating";
+
+/// `SQLite` leaves this next to a database while a transaction is open.
+const JOURNAL_SUFFIX: &str = "-journal";
+
+/// Steps 2 to 4: the staging database, the key file, the rename.
+pub(super) fn build(
+    secrets: &Secrets,
+    database_path: &Path,
+    device_id: DeviceId,
+    key_files: &KeyFiles<'_>,
+) -> Result<(), StoreError> {
+    let staging = staging_path(database_path);
+    stage_database(secrets, &staging, device_id)?;
+    let key_file = KeyFile {
+        root_key: secrets
+            .wrapped_root_key
+            .clone()
+            .ok_or(StoreError::NoProfile)?,
+        database_key: secrets
+            .wrapped_database_key
+            .clone()
+            .ok_or(StoreError::NoProfile)?,
+    };
+    key_files.create(&key_file, None)?;
+    std::fs::rename(&staging, database_path)?;
+    Ok(())
+}
+
+/// Step 2: everything the profile database holds, in the staging database.
+fn stage_database(
+    secrets: &Secrets,
+    staging: &Path,
+    device_id: DeviceId,
+) -> Result<(), StoreError> {
+    let root_key = secrets.root_key()?;
+    let database_key = secrets.database_key.as_ref().ok_or(StoreError::NoProfile)?;
+    let device_key = secrets.device_key.as_ref().ok_or(StoreError::NoProfile)?;
+    let database = Database::create(staging, database_key)?;
+    database.put(DEVICE_ID_RECORD, &[device_id.get()])?;
+    account_binding::bind_or_check(&database, &secrets.account_id)?;
+    DeviceState::store_new(&database, root_key, device_key, secrets.registration_id)?;
+    for (network, sealed) in &secrets.mailboxes {
+        let loaded = store_mailbox(&database, secrets, network, sealed)?;
+        record_registrations(&database, secrets, &loaded)?;
+    }
+    Ok(())
+}
+
+/// Stores the mailbox of `network` and returns it as the store holds it.
+fn store_mailbox(
+    database: &Database,
+    secrets: &Secrets,
+    network: &pigeon_proto::identity_records::NetworkId,
+    sealed: &SealedMailbox,
+) -> Result<OwnMailbox, StoreError> {
+    let root_key = secrets.root_key()?;
+    let held = sealed.open(root_key, network)?;
+    own_mailboxes::create(
+        database,
+        root_key,
+        network,
+        held.mailbox_key(),
+        held.write_key(),
+        held.registration_version(),
+    )?;
+    own_mailboxes::load(database, root_key, network)?.ok_or(StoreError::OwnMailboxMalformed)
+}
+
+/// Records the nodes that accepted the version `loaded` is at. The record is
+/// made with the loaded value: the store refuses an in-memory one.
+fn record_registrations(
+    database: &Database,
+    secrets: &Secrets,
+    loaded: &OwnMailbox,
+) -> Result<(), StoreError> {
+    for ((network, node), record) in &secrets.registrations {
+        let names_loaded = network == loaded.network()
+            && record.mailbox_id == loaded.mailbox_id()
+            && record.version == loaded.registration_version();
+        if names_loaded {
+            own_mailboxes::mark_registered(database, loaded, node)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn staging_path(database_path: &Path) -> PathBuf {
+    with_suffix(database_path, STAGING_SUFFIX)
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name: OsString = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+/// Removes the staging database and its journal.
+pub(super) fn remove_staging(
+    database_path: &Path,
+    files: &dyn FileSystem,
+) -> Result<(), StoreError> {
+    let staging = staging_path(database_path);
+    let journal = with_suffix(&staging, JOURNAL_SUFFIX);
+    let mut first_failure = None;
+    for path in [staging, journal] {
+        if let Err(error) = files.remove(&path) {
+            first_failure.get_or_insert(StoreError::from(error));
+        }
+    }
+    first_failure.map_or(Ok(()), Err)
+}
+
+/// Removes what an activation that did not finish leaves: the staging
+/// database and a key file with no database. Tries everything and returns the
+/// first failure.
+pub(super) fn clear_incomplete(
+    database_path: &Path,
+    key_files: &KeyFiles<'_>,
+    files: &dyn FileSystem,
+) -> Result<(), StoreError> {
+    let staging = remove_staging(database_path, files);
+    let key_file = files
+        .remove(&key_files.key_file_path())
+        .map_err(StoreError::from);
+    staging.and(key_file)
+}

@@ -20,6 +20,8 @@
     reason = "the linking futures hold a libp2p connection and the sessions; each test awaits them once, on the test's own stack"
 )]
 
+#[path = "linking_new_device/memory_draft.rs"]
+mod memory_draft;
 mod support;
 
 use std::{

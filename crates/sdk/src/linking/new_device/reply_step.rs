@@ -38,8 +38,8 @@ use pigeon_proto::mailbox::MailboxId;
 
 use super::{
     DeviceDraft, DeviceDrafter, Held, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses,
-    REPLY_DEADLINE, Stage, WipeReason, listing::fetch_verified, rotation::NodeRotation,
-    wait::Waiting,
+    REPLY_DEADLINE, ReplyContext, Stage, WipeReason, listing::fetch_verified,
+    rotation::NodeRotation, wait::Waiting,
 };
 use crate::{
     error::SdkError,
@@ -112,7 +112,11 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             self.stage = stage;
             return Err(LinkingError::NewDeviceOutOfOrder);
         };
-        match self.reply_steps(&mut held, connector, drafter, nodes).await {
+        let context = self.reply_context();
+        match context
+            .reply_steps(&mut held, connector, drafter, nodes)
+            .await
+        {
             Ok(Step::Sent {
                 list,
                 list_bytes,
@@ -137,7 +141,9 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             }
         }
     }
+}
 
+impl ReplyContext {
     async fn reply_steps<K>(
         &self,
         held: &mut Held,

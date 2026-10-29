@@ -17,6 +17,12 @@
 //! records of the older one are removed in the same transaction as the move
 //! ([`discard_stale_registrations_in`]); the new version is recorded only after
 //! a node accepted it ([`mark_registered`]).
+//!
+//! Every function here takes a mailbox that [`super::load`] returned. A value
+//! built by [`OwnMailbox::in_memory`] was never stored, so no registration is
+//! recorded, read or listed for it ([`StoreError::OwnMailboxNotStored`]):
+//! activation must not leave a registered record behind for a mailbox the
+//! database does not hold (PS-734).
 
 use pigeon_proto::mailbox::MailboxId;
 
@@ -47,14 +53,16 @@ fn registered_name(network_hex: &str, node_address: &str) -> String {
 ///
 /// # Errors
 ///
-/// [`StoreError::OwnMailboxMalformed`] when the record is not exactly what
-/// [`mark_registered`] writes (format byte, exact length) or names another
+/// [`StoreError::OwnMailboxNotStored`] for a mailbox built in memory (nothing
+/// is read); [`StoreError::OwnMailboxMalformed`] when the record is not exactly
+/// what [`mark_registered`] writes (format byte, exact length) or names another
 /// mailbox; [`StoreError::Sqlite`].
 pub fn registered_version(
     database: &Database,
     mailbox: &OwnMailbox,
     node_address: &str,
 ) -> Result<Option<u64>, StoreError> {
+    require_stored(mailbox)?;
     let name = registered_name(&network_hex(mailbox.network()), node_address);
     let Some(stored) = database.get(&name)? else {
         return Ok(None);
@@ -78,17 +86,33 @@ pub fn registered_version(
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::OwnMailboxNotStored`] for a mailbox built in memory (nothing
+/// is written); [`StoreError::Sqlite`].
 pub fn mark_registered(
     database: &Database,
     mailbox: &OwnMailbox,
     node_address: &str,
 ) -> Result<(), StoreError> {
+    require_stored(mailbox)?;
     let name = registered_name(&network_hex(mailbox.network()), node_address);
     database.put(
         &name,
         &encode(&mailbox.mailbox_id(), mailbox.registration_version()),
     )
+}
+
+/// Refuses a mailbox that holds no stored bytes: one built by
+/// [`OwnMailbox::in_memory`]. A loaded mailbox always holds the bytes of its
+/// record, which are never empty (the record has a fixed length).
+///
+/// # Errors
+///
+/// [`StoreError::OwnMailboxNotStored`] for a mailbox built in memory.
+pub(super) fn require_stored(mailbox: &OwnMailbox) -> Result<(), StoreError> {
+    if mailbox.stored.is_empty() {
+        return Err(StoreError::OwnMailboxNotStored);
+    }
+    Ok(())
 }
 
 /// The value of a registered record.
@@ -133,12 +157,14 @@ impl StaleRegistrations {
 ///
 /// # Errors
 ///
-/// [`StoreError::OwnMailboxMalformed`] for a record name whose node part is not
-/// canonical lower-case hex of UTF-8 text; [`StoreError::Sqlite`].
+/// [`StoreError::OwnMailboxNotStored`] for a mailbox built in memory (nothing
+/// is read); [`StoreError::OwnMailboxMalformed`] for a record name whose node
+/// part is not canonical lower-case hex of UTF-8 text; [`StoreError::Sqlite`].
 pub fn stale_registrations(
     database: &Database,
     mailbox: &OwnMailbox,
 ) -> Result<StaleRegistrations, StoreError> {
+    require_stored(mailbox)?;
     let prefix = format!("{REGISTERED_PREFIX}{}.", network_hex(mailbox.network()));
     let names = database.names_with_prefix(&prefix)?;
     for name in &names {

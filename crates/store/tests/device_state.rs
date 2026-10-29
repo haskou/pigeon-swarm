@@ -532,7 +532,7 @@ fn store_new_with_another_key_is_refused_and_the_stored_state_stays() {
         registration_id(7),
     ));
 
-    assert_eq!(refused, StoreError::AlreadyExists);
+    assert_eq!(refused, StoreError::DeviceStateMismatch);
     assert_eq!(stored_record(&database), record, "record not rewritten");
     let stored = DeviceState::load(&database, &root_key).unwrap().unwrap();
     assert_eq!(
@@ -557,7 +557,7 @@ fn store_new_with_another_registration_id_is_refused_and_the_stored_state_stays(
         registration_id(8),
     ));
 
-    assert_eq!(refused, StoreError::AlreadyExists);
+    assert_eq!(refused, StoreError::DeviceStateMismatch);
     assert_eq!(stored_record(&database), record, "record not rewritten");
 }
 
@@ -576,6 +576,6 @@ fn store_new_over_a_state_made_by_load_or_create_is_refused_and_keeps_it() {
         created.registration_id(),
     ));
 
-    assert_eq!(refused, StoreError::AlreadyExists);
+    assert_eq!(refused, StoreError::DeviceStateMismatch);
     assert_eq!(stored_record(&database), record, "record not rewritten");
 }

@@ -113,9 +113,9 @@ impl DeviceState {
     ///
     /// # Errors
     ///
-    /// [`StoreError::AlreadyExists`] when the device already has a state with
-    /// another key or another registration id (nothing is written), and the
-    /// errors of [`DeviceState::load_or_create`].
+    /// [`StoreError::DeviceStateMismatch`] when the device already has a state
+    /// with another key or another registration id (nothing is written), and
+    /// the errors of [`DeviceState::load_or_create`].
     pub fn store_new(
         database: &Database,
         root_key: &RootKey,
@@ -126,7 +126,7 @@ impl DeviceState {
         let stored = Self::insert_and_load(database, root_key, auth_key, registration_id)?;
         if stored.registration_id != registration_id || stored.auth_key.public_key()? != offered_key
         {
-            return Err(StoreError::AlreadyExists);
+            return Err(StoreError::DeviceStateMismatch);
         }
         Ok(stored)
     }

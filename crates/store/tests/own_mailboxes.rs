@@ -1423,7 +1423,7 @@ fn advance_in_refuses_an_in_memory_mailbox_and_writes_nothing_over_a_stored_one(
         advance_in(transaction, &root_key, &in_memory, &write_key(&root_key))
     }));
 
-    assert_eq!(refused, StoreError::OwnMailboxMalformed);
+    assert_eq!(refused, StoreError::OwnMailboxNotStored);
     assert_eq!(mailbox_records(&database), before, "nothing was written");
     assert_eq!(
         load(&database, &root_key, &public)
@@ -1455,6 +1455,65 @@ fn advance_refuses_an_in_memory_mailbox_and_leaves_an_empty_database_empty() {
         &write_key(&root_key),
     ));
 
-    assert_eq!(refused, StoreError::OwnMailboxMalformed);
+    // `advance` reads the registered records of the network first, and that read
+    // refuses a mailbox that was never stored (PS-734).
+    assert_eq!(refused, StoreError::OwnMailboxNotStored);
     assert!(mailbox_records(&database).is_empty(), "nothing was written");
+}
+
+// --- No registration for a mailbox that was never stored (PS-734) ---
+
+/// A mailbox held in memory in the network of the fixture's stored mailbox.
+fn in_memory_in_public() -> own_mailboxes::OwnMailbox {
+    let (mailbox_key, write_key_in_memory) = unhedged_keys();
+    own_mailboxes::OwnMailbox::in_memory(network(b"public"), mailbox_key, write_key_in_memory, 1)
+        .unwrap()
+}
+
+#[test]
+fn mark_registered_refuses_an_in_memory_mailbox_and_writes_no_registered_record() {
+    let fixture = fixture();
+    let before = mailbox_records(&fixture.database);
+
+    let refused = mark_registered(&fixture.database, &in_memory_in_public(), NODE).unwrap_err();
+
+    assert_eq!(refused, StoreError::OwnMailboxNotStored);
+    assert_eq!(
+        mailbox_records(&fixture.database),
+        before,
+        "nothing was written"
+    );
+    assert_eq!(
+        registered_version(&fixture.database, &fixture.mailbox, NODE).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn registered_version_refuses_an_in_memory_mailbox_even_where_a_record_exists() {
+    let fixture = fixture();
+    mark_registered(&fixture.database, &fixture.mailbox, NODE).unwrap();
+
+    let refused = registered_version(&fixture.database, &in_memory_in_public(), NODE).unwrap_err();
+
+    assert_eq!(refused, StoreError::OwnMailboxNotStored);
+}
+
+#[test]
+fn registered_version_refuses_an_in_memory_mailbox_where_no_record_exists() {
+    let fixture = fixture();
+
+    let refused = registered_version(&fixture.database, &in_memory_in_public(), NODE).unwrap_err();
+
+    assert_eq!(refused, StoreError::OwnMailboxNotStored);
+}
+
+#[test]
+fn stale_registrations_refuses_an_in_memory_mailbox_of_a_network_with_records() {
+    let fixture = fixture();
+    mark_registered(&fixture.database, &fixture.mailbox, NODE).unwrap();
+
+    let refused = stale_registrations(&fixture.database, &in_memory_in_public()).unwrap_err();
+
+    assert_eq!(refused, StoreError::OwnMailboxNotStored);
 }

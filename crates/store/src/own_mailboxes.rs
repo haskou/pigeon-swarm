@@ -137,11 +137,15 @@ impl OwnMailbox {
     /// exactly the fields a stored one would have.
     ///
     /// The value has no stored bytes. [`advance_in`] therefore refuses it with
-    /// [`StoreError::OwnMailboxMalformed`] before its compare-and-swap or its
-    /// insert runs: it writes nothing, even over a stored mailbox of the same
-    /// network. To advance a mailbox, store it with [`create`] and use what
+    /// [`StoreError::OwnMailboxNotStored`] before it seals the new write key
+    /// or runs its compare-and-swap or its insert: it writes nothing, even
+    /// over a stored mailbox of the same network; [`advance`] refuses it
+    /// earlier, with the same error from its read of the registered records.
+    /// To advance a mailbox, store it with [`create`] and use what
     /// [`load`] returns. The value is meant for a caller without a database:
-    /// [`mark_registered`] writes for any value it is given, in memory or not.
+    /// [`mark_registered`], [`registered_version`] and [`stale_registrations`]
+    /// refuse it with [`StoreError::OwnMailboxNotStored`] and touch nothing,
+    /// so no registration is recorded for a mailbox that was never stored.
     ///
     /// # Errors
     ///

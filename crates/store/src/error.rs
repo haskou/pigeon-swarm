@@ -47,6 +47,12 @@ pub enum StoreError {
     /// caller may retry.
     #[error("the device state record disappeared while it was created")]
     DeviceStateVanished,
+    /// The device already has a state with another device authentication key
+    /// or another registration id than the one offered to be stored (PS-719,
+    /// PS-734). A stored state is never replaced: the device keeps its
+    /// identity and nothing was written. Neither key nor id is in the error.
+    #[error("the device already has another device state")]
+    DeviceStateMismatch,
     /// The profile is bound to another account than the seed derives (PS-411).
     /// Neither id is in the error.
     #[error("the profile belongs to another account")]
@@ -144,6 +150,12 @@ pub enum StoreError {
     /// it again and decide again.
     #[error("the stored own mailbox changed since it was read")]
     OwnMailboxChanged,
+    /// The own mailbox was built in memory ([`crate::own_mailboxes::OwnMailbox::in_memory`])
+    /// and was never stored, so there is no stored mailbox to advance or to
+    /// record a node registration for (PS-734). A caller error, not a damaged
+    /// record. Nothing was sealed, read or written.
+    #[error("the own mailbox is not stored")]
+    OwnMailboxNotStored,
     /// The write key offered for the next registration version is the one the
     /// mailbox already has. A rotation exists to retire a key (ADR 0021
     /// section 2.6), so the same key is never a new version.

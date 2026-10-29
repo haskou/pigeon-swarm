@@ -9,7 +9,7 @@ use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_proto::mailbox::MailboxId;
 
 use super::records::{MailboxRecord, mailbox_name, write_key_name};
-use super::registered::{discard_stale_registrations_in, stale_registrations};
+use super::registered::{discard_stale_registrations_in, require_stored, stale_registrations};
 use super::{OwnMailbox, require_written, write_key_record};
 use crate::database::{Database, Transaction};
 use crate::error::StoreError;
@@ -46,8 +46,10 @@ impl Advance {
 ///
 /// # Errors
 ///
-/// See [`advance_in`]; [`StoreError::OwnMailboxMalformed`] for a registered
-/// record name that is not canonical (see [`stale_registrations`]).
+/// See [`advance_in`]; [`StoreError::OwnMailboxNotStored`] for a mailbox built
+/// in memory, refused by [`stale_registrations`] before the transaction opens
+/// (PS-734); [`StoreError::OwnMailboxMalformed`] for a registered record name
+/// that is not canonical (see [`stale_registrations`]).
 pub fn advance(
     database: &Database,
     root_key: &RootKey,
@@ -72,6 +74,9 @@ pub fn advance(
 ///
 /// # Errors
 ///
+/// - [`StoreError::OwnMailboxNotStored`]: `mailbox` was built in memory and
+///   holds no stored bytes (checked first, before the new write key is sealed:
+///   a caller error, not a damaged record, PS-734).
 /// - [`StoreError::OwnMailboxWriteKeyNotNew`]: `new_write_key` has the public
 ///   half of the current one.
 /// - [`StoreError::OwnMailboxVersionExhausted`]: the version cannot go up.
@@ -89,6 +94,7 @@ pub fn advance_in(
     mailbox: &OwnMailbox,
     new_write_key: &MailboxWriteKey,
 ) -> Result<Advance, StoreError> {
+    require_stored(mailbox)?;
     let mailbox_id = mailbox.mailbox_id();
     let previous_version = mailbox.registration_version;
     let version = previous_version

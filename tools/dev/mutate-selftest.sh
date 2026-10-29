@@ -291,6 +291,8 @@ assert_helper() {
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
   [ "$sequence" = "df du copy patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
   expect_log "patch-1:ro" && expect_log "mutate-reset.sh:/mutate/reset.sh:ro" || return 1
+  # Neither the copy nor the restore may write to the repo mount; no snapshot volume without the option.
+  expect_no_log ":/orig -v" && expect_no_log "pigeon-t-snap" || return 1
 
   label=a-surviving-mutant-fails-the-run
   st=$(new_state survivor); state=$st
@@ -305,6 +307,44 @@ assert_helper() {
   expect_code 70 && expect_clean && expect_err "did not apply" || return 1
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
   [ "$sequence" = "df du copy patch run reset patch " ] || fail "container order was '$sequence'" || return 1
+
+  label=snapshot-freezes-the-tree-the-restore-copies-from
+  # PS-713: with --snapshot the live repo is read once (into pigeon-t-snap); the
+  # restore between mutants reads the snapshot, never the repo.
+  st=$(new_state snapshot); state=$st
+  run_helper "$script" "$st" FAKE_RUN_EXITS="1 101" -- --prefix t --volume pigeon-target-src --snapshot --patch "$work/mutant.py" --patch "$work/mutant.diff" -- cargo test || return 1
+  expect_code 0 && expect_clean && expect_err "all 2 mutants killed" || return 1
+  expect_log "pigeon-t-snap:/snap" && expect_log "pigeon-t-snap:/orig:ro" && expect_no_log ":/orig -v" || return 1
+  [ "$(grep -c -- 'pigeon-t-snap:/orig:ro' "$st/log")" = 1 ] || fail "the restore does not read the snapshot exactly once" || return 1
+  sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
+  [ "$sequence" = "df du copy patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
+
+  label=baseline-runs-the-unmutated-copy-first
+  st=$(new_state baseline); state=$st
+  run_helper "$script" "$st" FAKE_RUN_EXITS="0 1 101" -- --prefix t --volume pigeon-target-src --baseline --patch "$work/mutant.py" --patch "$work/mutant.diff" -- cargo test || return 1
+  expect_code 0 && expect_clean && expect_err "baseline" && expect_err "all 2 mutants killed" || return 1
+  expect_log "pigeon-t-snap:/orig:ro" || fail "--baseline did not imply --snapshot" || return 1
+  sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
+  # The baseline run writes into the copy: it is restored (from the snapshot) before mutant 1 as well.
+  [ "$sequence" = "df du copy run reset patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
+  [ "$(grep -c -- 'pigeon-t-snap:/orig:ro' "$st/log")" = 2 ] || fail "the restore does not read the snapshot once per mutant" || return 1
+
+  label=a-red-baseline-stops-before-any-patch
+  st=$(new_state baselinered); state=$st
+  run_helper "$script" "$st" FAKE_RUN_EXITS="101" -- --prefix t --volume pigeon-target-src --baseline --patch "$work/mutant.py" -- cargo test || return 1
+  expect_code 74 && expect_clean && expect_err "unmutated copy fails" && expect_err "exit 101" && expect_no_log "--name pigeon-t-patch" || return 1
+
+  label=baseline-needs-a-patch
+  st=$(new_state baselinenopatch); state=$st
+  run_helper "$script" "$st" -- --prefix t --volume pigeon-target-src --baseline -- cargo test || return 1
+  expect_code 2 && expect_err "--baseline needs at least one --patch" || return 1
+  [ ! -s "$st/log" ] || fail "docker was called for a usage error" || return 1
+
+  label=refuses-existing-snapshot-volume
+  st=$(new_state snaptaken); state=$st
+  : >"$st/volumes/pigeon-t-snap"
+  run_helper "$script" "$st" -- --prefix t --volume pigeon-target-src --snapshot --patch "$work/mutant.py" -- cargo test || return 1
+  expect_code 71 && expect_err "already exists" && [ -e "$st/volumes/pigeon-t-snap" ] || fail "a snapshot volume that was not ours was removed" || return 1
 
   label=editing-the-helper-during-a-run-is-safe
   # The original script and its siblings are rewritten while the command runs;
@@ -643,4 +683,17 @@ plant copy-not-restored-between-patches '    restore_workspace
 plant surviving-mutants-pass 'exit "$EX_SURVIVOR"' 'exit 0'
 # shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
 plant measuring-containers-not-registered 'started_containers+=("$container_prefix-df" "$container_prefix-du")' ':'
-echo "mutate selftest: PASS (eighteen planted bugs in mutate.sh, four in mutate-reset.sh and nine in mutate-compare.sh caught)"
+# PS-713: the options that keep another agent's edit out of a verdict.
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant restore-reads-the-live-repo-with-snapshot 'pristine_volume_args=(-v "$snap_volume":/orig:ro)' 'pristine_volume_args=(-v "$root":/orig:ro)'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant red-baseline-ignored 'die "$EX_BASELINE" "the unmutated copy fails the command (exit $command_status): no mutant was applied, a kill would prove nothing"' 'true'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant baseline-skipped 'if [ "$baseline" = 1 ]; then
+  say "baseline: running' 'if [ "$baseline" = 7 ]; then
+  say "baseline: running'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant baseline-does-not-imply-snapshot '--baseline) baseline=1; snapshot=1; shift ;;' '--baseline) baseline=1; shift ;;'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant baseline-run-not-restored-before-mutant-one 'if [ ${#mutant_names[@]} -gt 0 ] || [ "$baseline" = 1 ]; then' 'if [ ${#mutant_names[@]} -gt 0 ]; then'
+echo "mutate selftest: PASS (twenty-three planted bugs in mutate.sh, four in mutate-reset.sh and nine in mutate-compare.sh caught)"

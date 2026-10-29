@@ -85,10 +85,12 @@ argon2-heavy = { max-threads = 2 }
 
 [profile.default]
 test-threads = 4
+slow-timeout = { period = "30s", terminate-after = 4 }
 
 [[profile.default.overrides]]
 filter = "package(pigeon-alpha) & binary(nested_it)"
 test-group = "nested-cargo"
+slow-timeout = { period = "60s", terminate-after = 12 }
 
 [[profile.default.overrides]]
 filter = """
@@ -97,11 +99,6 @@ package(pigeon-alpha) & (
 )
 """
 test-group = "argon2-heavy"
-
-[[profile.default.overrides]]
-filter = 'package(pigeon-alpha) & binary(slow_probe)'
-threads-required = "num-cpus"
-retries = 2
 EOF
 printf '[package]\nname = "pigeon-alpha"\nversion = "0.0.0"\n' >"$work/good/crates/alpha/Cargo.toml"
 cat >"$work/good/crates/alpha/src/lib.rs" <<'EOF'
@@ -388,6 +385,91 @@ tree=$(make_tree group-with-retries)
 replace_in "$tree/.config/nextest.toml" 'test-group = "nested-cargo"' 'test-group = "nested-cargo"
 retries = 5'
 expect_fail "a retry added to a group override" "keep it to filter and test-group" "$tree"
+
+# PS-713: a hung test must end. Each plant removes or loosens one piece of the timeout.
+tree=$(make_tree no-slow-timeout)
+replace_in "$tree/.config/nextest.toml" 'slow-timeout = { period = "30s", terminate-after = 4 }' ''
+expect_fail "the default slow-timeout removed" "[profile.default] slow-timeout must be" "$tree"
+
+tree=$(make_tree slow-timeout-without-termination)
+replace_in "$tree/.config/nextest.toml" 'slow-timeout = { period = "30s", terminate-after = 4 }' 'slow-timeout = { period = "30s" }'
+expect_fail "a slow-timeout that never terminates" "[profile.default] slow-timeout must be" "$tree"
+
+tree=$(make_tree slow-timeout-too-long)
+replace_in "$tree/.config/nextest.toml" 'slow-timeout = { period = "30s", terminate-after = 4 }' 'slow-timeout = { period = "30s", terminate-after = 400 }'
+expect_fail "a slow-timeout of hours" "[profile.default] slow-timeout must be" "$tree"
+
+tree=$(make_tree nested-without-slow-timeout)
+replace_in "$tree/.config/nextest.toml" 'slow-timeout = { period = "60s", terminate-after = 12 }' ''
+expect_fail "the nested-cargo override without its slow-timeout" "override of group \`nested-cargo\` must set slow-timeout" "$tree"
+
+tree=$(make_tree nested-slow-timeout-loosened)
+replace_in "$tree/.config/nextest.toml" 'slow-timeout = { period = "60s", terminate-after = 12 }' 'slow-timeout = { period = "60s", terminate-after = 1000 }'
+expect_fail "the nested-cargo slow-timeout loosened" "override of group \`nested-cargo\` must set slow-timeout" "$tree"
+
+tree=$(make_tree argon-with-slow-timeout)
+replace_in "$tree/.config/nextest.toml" 'test-group = "argon2-heavy"' 'test-group = "argon2-heavy"
+slow-timeout = { period = "10m", terminate-after = 100 }'
+expect_fail "a long slow-timeout on the argon2-heavy override" "keep it to filter and test-group" "$tree"
+
+# PS-713 review round 2: time bounds and retries are a closed allowlist. Each escape
+# below passed the first checker; each is a permanent fixture so no change reopens it.
+plant_override() { # plant_override <tree> <toml appended to nextest.toml>
+    printf '%s\n' "$2" >>"$1/.config/nextest.toml"
+}
+tree=$(make_tree groupless-slow-timeout)
+plant_override "$tree" '
+[[profile.default.overrides]]
+filter = "all()"
+slow-timeout = { period = "30s" }'
+expect_fail "a groupless override that sets slow-timeout without terminate-after" "has no test-group" "$tree"
+
+tree=$(make_tree groupless-retries)
+plant_override "$tree" '
+[[profile.default.overrides]]
+filter = "package(pigeon-alpha) & binary(slow_probe)"
+retries = 2'
+expect_fail "a groupless override that adds retries" "has no test-group" "$tree"
+
+tree=$(make_tree groupless-harmless-key)
+plant_override "$tree" '
+[[profile.default.overrides]]
+filter = "package(pigeon-alpha) & binary(slow_probe)"
+threads-required = "num-cpus"'
+expect_fail "a groupless override with an unrelated key (closed list)" "has no test-group" "$tree"
+
+tree=$(make_tree other-profile-slow-timeout)
+plant_override "$tree" '
+[profile.mutation]
+slow-timeout = { period = "1h" }'
+expect_fail "another profile that widens slow-timeout" "[profile.mutation] sets \`slow-timeout\`" "$tree"
+
+tree=$(make_tree other-profile-retries)
+plant_override "$tree" '
+[profile.mutation]
+retries = 3'
+expect_fail "another profile that adds retries" "[profile.mutation] sets \`retries\`" "$tree"
+
+tree=$(make_tree other-profile-override-timeout)
+plant_override "$tree" '
+[[profile.mutation.overrides]]
+filter = "all()"
+slow-timeout = { period = "1h" }'
+expect_fail "an override of another profile that sets slow-timeout" "[profile.mutation] has an override that sets \`slow-timeout\`" "$tree"
+
+tree=$(make_tree default-profile-retries)
+replace_in "$tree/.config/nextest.toml" 'test-threads = 4' 'test-threads = 4
+retries = 3'
+expect_fail "the default profile that adds retries" "[profile.default] sets \`retries\`" "$tree"
+
+tree=$(make_tree other-profile-harmless)
+plant_override "$tree" '
+[profile.ci]
+fail-fast = false
+[[profile.ci.overrides]]
+filter = "all()"
+test-group = "argon2-heavy"'
+expect_pass "another profile with keys that are no time bound or retry" "$tree"
 
 # --- the filter grammar fails loudly on anything it does not model -----------------
 for unsupported in 'test(~vectors)' 'not binary(argon_it)' 'test(/^(a|b)::/)' 'rdeps(pigeon-alpha)' 'binary(argon_it) &'; do

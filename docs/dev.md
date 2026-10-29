@@ -273,12 +273,23 @@ the target directory lock. `.config/nextest.toml` therefore sets:
 | Setting | Value | Applies to |
 | --- | --- | --- |
 | `test-threads` | 4 | every test of the default profile |
+| `slow-timeout` (default profile) | `period = "30s"`, `terminate-after = 4` (120 s) | every test: nextest kills a test that runs 120 s and reports it as TIMEOUT (a failed run, `nextest` exit 100), so a mutant that loops for ever ends the run |
+| `slow-timeout` (override of `nested-cargo`) | `period = "60s"`, `terminate-after = 12` (720 s) | the nested-cargo tests: 2.2 times the slowest cold test measured (`linking_gate_ui` 323 s on an empty target volume; warm 114 s under load) |
 | test group `argon2-heavy` | `max-threads = 2` | the tests that run the real Argon2id: the `pigeon-store` binaries, the `pigeon-crypto` binaries and unit-test modules with real root keys, the `pigeon-sdk` and `pigeon-cli` profile tests |
 | test group `nested-cargo` | `max-threads = 1` | `clippy_disallowed` and `secret_types_ui` of `pigeon-crypto`, `linking_gate_ui` of `pigeon-node`, and the `pigeon-sdk` binaries that start a node (`node_wire`, with `messenger` and `mailbox_vault`, which share its helper module) |
 
 A test is in one group only (the first override that matches wins). A test that
 is both goes to `nested-cargo`, so the override of that group comes first.
-No test is skipped, no retry is added and no time bound is widened.
+No test is skipped and no retry is added. The only time bounds are the two
+`slow-timeout` rows above, with the measurements in the comment of
+`.config/nextest.toml`; they end a hung test, they never widen a run. Nothing
+else may set a time bound or a retry: the checker refuses an override without a
+group, any other key in a group override (`retries`, a `slow-timeout` on
+`argon2-heavy`), a changed value, and a `slow-timeout`, `retries`,
+`global-timeout`, `leak-timeout` or `flaky-result` in another profile. A test
+that needs more time is a change to the checker and its self-test with a new
+measurement. nextest exit codes: 100 is a failed test run (a TIMEOUT included),
+101 a build failure.
 
 A `trybuild` test with many compile-fail files is cheap only if the compile-fail
 files have a `TestCases` of their own. trybuild checks all the compile-fail files of a
@@ -307,7 +318,9 @@ or `pw_key`, or that starts a compiler: `trybuild`, `env!("CARGO")` or
 `"cargo"`, `"rustc"`, `"cargo-clippy"` or `"clippy-driver"` (`Command::new("cargo")`,
 a `"cargo".into()` fallback, a `const`), and fails when it is in no group, or in the wrong one. It also
 refuses a filter that names a package, binary or module that does not exist, a
-`default-filter` (a hidden skip), and a changed thread cap or group size.
+`default-filter` (a hidden skip), a changed thread cap or group size, and a
+`slow-timeout` or retry that is not one of the two above (closed list, see the
+table).
 `python3 tools/dev/nextest-groups-check.py --list` prints what it found.
 The filters of the group overrides use a small subset of the nextest filterset
 language (`package()`, `binary()`, `kind()`, `test(/^module::path::/)`, `&`, `|`
@@ -691,7 +704,8 @@ tools/dev/mutate.sh --prefix ps123 --volume pigeon-target-ps123 \
    with `N`, so the red proof is `exit` non-zero plus the failing test name in
    the output.
 7. On exit, including a failed patch, a failed command, Ctrl-C and `kill`, a
-   trap removes its containers and both volumes. If something cannot be
+   trap removes its containers and its volumes (both, or the three with
+   `--snapshot`). If something cannot be
    removed it says which and exits 72 (remove that name by hand).
 
 ### Editing the helper during a run
@@ -706,6 +720,27 @@ when the copy cannot be started. The copy deletes that directory, so it first
 checks that this very run made it (a directory of ours, not a link, owned by the
 caller, with an `owner` file holding the process id, which `exec` keeps); a stale
 or foreign `MUTATE_SELF_DIR` exits 2 and is never removed.
+
+### Another agent's edit in the copy: `--snapshot` and `--baseline`
+
+The workspace copy is taken from the shared tree, where another agent may be
+half way through an edit that does not compile. A mutant "killed" by that
+compile error proves nothing. Two options narrow the gap:
+
+- `--snapshot` copies the workspace once into a third throwaway volume,
+  `pigeon-<prefix>-snap`, makes the working copy from it and restores from it
+  between mutants (never from the live repo), so every mutant sees the same
+  tree. It does not make the tree good: an edit that is half done at the moment
+  of that one copy is frozen into the snapshot and reaches every mutant.
+- `--baseline` implies `--snapshot` and needs at least one `--patch`. It first
+  runs the command on the unmutated copy and stops with exit 74 when that run
+  fails, before any patch is applied. With a green baseline on a frozen tree, a
+  later failure comes from the patch. The copy is restored from the snapshot
+  before every patch, the first one included, so files the baseline run wrote
+  do not reach mutant 1. Only `--baseline` catches the half-done edit above.
+
+The snapshot volume is created and removed like the other two (a taken name
+exits 71 and is never removed).
 
 ### Several mutants, one clone
 
@@ -727,7 +762,8 @@ files for older than the artifacts built from the mutant. The restore is
 that the original tree does not have (a renamed or moved file keeps its old
 modification time, so no time test is used), then copies the tree again. It
 copies the live repo, so another agent's edit in the shared tree between two
-patches changes the base of the next patch. The patches are not
+patches changes the base of the next patch (with `--snapshot` it copies the
+snapshot instead). The patches are not
 combined; to test two changes together, put them in one patch. A patch that
 does not apply stops the whole run with 70.
 
@@ -738,6 +774,7 @@ the command fail (every mutant is killed).
 | --- | --- |
 | every command exited non-zero (all mutants killed) | 0 |
 | at least one command exited 0 (a mutant survived) | 73 |
+| `--baseline`: the unmutated copy failed the command (no patch applied) | 74 |
 
 The helper prints one line per patch (`name`, `exit=N`, `killed` or
 `SURVIVED`) and the count of survivors. A single patch keeps the rule above:
@@ -745,7 +782,8 @@ the exit code is the command's own.
 
 Exit codes besides the above: 2 usage, 70 patch, 71 setup (the source volume
 is missing, a name is taken, not enough free Docker disk, the copy failed), 72
-cleanup left something, 73 a mutant survived (two or more patches).
+cleanup left something, 73 a mutant survived (two or more patches), 74 the
+baseline run failed (`--baseline`, below).
 `--dry-run` prints the docker commands and runs nothing (no disk check
 either). `MUTATE_IMAGE` and `MUTATE_DOCKER` replace the image tag and the
 docker binary (the self-test uses them). The helper never uses the compiler cache (see
@@ -774,7 +812,7 @@ change give exit 1 with "the patch changed no file"; a live repo that moves
 before the snapshot or between the snapshot and the report does not make a no-op
 look like a change, nor hide a rename-only patch), a foreign `MUTATE_SELF_DIR`
 (refused and kept), a failing `exec` in the first stage (the copy directory is
-removed), then runs the same assertions on eighteen planted-bug copies of the
+removed), then runs the same assertions on twenty-three planted-bug copies of the
 helper (the patch container without the comparison script, a helper that runs
 the original instead of its private copy, a foreign copy directory trusted, a
 failed `exec` that leaks the directory, among them), nine
@@ -789,7 +827,13 @@ patch ignored, the repo mounted read-write, the cloned volume mounted
 read-write, disk check skipped, a disk check that never refuses, one that
 ignores the clone size, a broken `df` guessed, the copy not restored between
 patches, surviving mutants reported as a pass, the measuring containers not
-registered for the trap) and requires each to be caught.
+registered for the trap, and for `--snapshot` and `--baseline`: a restore that
+reads the live repo, a red baseline ignored, the baseline skipped, `--baseline`
+without the snapshot, the copy not restored after the baseline run) and requires
+each to be caught. The cases also cover `--snapshot` (one read of the live repo,
+restores from the snapshot), `--baseline` (order: copy, baseline run, restore,
+patch), a red baseline (exit 74, no patch container), `--baseline` without a
+patch (exit 2) and a taken snapshot volume name (exit 71).
 
 ## Card worktrees
 

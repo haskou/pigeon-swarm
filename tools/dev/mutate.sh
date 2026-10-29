@@ -28,11 +28,26 @@
 # The shared tree is only ever mounted read-only and the named volume is only
 # ever read, so a mutant cannot leak into either.
 #
+# False kills (PS-713): the copy is taken from the shared tree, where another
+# agent may be half way through an edit, so a mutant "killed" by a compile error
+# of that edit proves nothing. Two options close that gap:
+#   --snapshot  the workspace is copied once into a third volume,
+#               pigeon-<prefix>-snap, the working copy is made from it, and
+#               the restore between mutants reads it instead of the live repo,
+#               so every mutant is applied to the same tree. An edit that is
+#               half done at the moment of that one copy is frozen into the
+#               snapshot and reaches every mutant: only --baseline catches it;
+#   --baseline  implies --snapshot; runs the command once on the unmutated copy
+#               before the first patch and refuses (exit 74) when it fails, so a
+#               later failure can only come from the patch. The copy is restored
+#               from the snapshot before every patch, the first one included,
+#               so files the baseline run wrote do not reach mutant 1.
+#
 # Exit codes: with at most one patch, the command's own code; with several
 # patches 0 when every mutant made the command fail and 73 when one survived;
 # 2 usage; 70 a patch did not apply or changed nothing; 71 setup failed
 # (missing or taken volume, copy failed, not enough free Docker disk); 72
-# cleanup left a resource behind (named on stderr).
+# cleanup left a resource behind (named on stderr); 74 the baseline run failed.
 #
 # The script runs from a private copy of itself and of its siblings (see
 # "Self-copy" below), so editing the files in tools/dev during a run is safe.
@@ -46,6 +61,7 @@ readonly EX_PATCH=70
 readonly EX_SETUP=71
 readonly EX_LEFTOVER=72
 readonly EX_SURVIVOR=73
+readonly EX_BASELINE=74
 
 # Self-copy (PS-424): bash reads a script while it runs, so an edit of this file
 # (or of a sibling it sources or mounts) by another agent in the shared tree, in
@@ -100,12 +116,19 @@ die() { local code=$1; shift; say "$*"; exit "$code"; }
 usage() {
   cat >&2 <<'USAGE'
 usage: tools/dev/mutate.sh --prefix <id> [--volume <target volume>] [--patch <file>]...
-                           [--dry-run] -- <command...>
+                           [--snapshot] [--baseline] [--dry-run] -- <command...>
   --prefix   card prefix, [a-z0-9-], names the throwaway resources pigeon-<id>-*
   --volume   target volume to clone (default: $DEV_VOL_TARGET or pigeon-target)
   --patch    one mutant: *.py runs with python3 in the copy, anything else is a
              unified diff applied with patch -p1. Repeatable: the command runs
              once per patch, the copy is restored in between, one clone serves all
+  --snapshot freeze the workspace in volume pigeon-<id>-snap and restore from it
+             between mutants: every mutant sees the same tree. An edit half done
+             at the moment of the one copy is frozen in too; --baseline proves
+             that tree is green
+  --baseline implies --snapshot; first run the command on the unmutated copy and
+             stop with exit 74 when it fails (a kill would prove nothing); needs
+             a --patch
   --dry-run  print the docker commands, run nothing
   <command>  runs in the copy at /w with CARGO_TARGET_DIR=/target
 Env: DEV_MIN_FREE_GB (default 10, 0 = no disk check) is the free Docker disk that
@@ -117,6 +140,8 @@ USAGE
 prefix=""
 source_volume=${DEV_VOL_TARGET:-pigeon-target}
 dry_run=0
+snapshot=0
+baseline=0
 patches=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -126,6 +151,8 @@ while [ $# -gt 0 ]; do
               source_volume=$2; shift 2 ;;
     --patch)  [ $# -ge 2 ] || { usage; die "$EX_USAGE" "--patch needs a value"; }
               patches+=("$2"); shift 2 ;;
+    --snapshot) snapshot=1; shift ;;
+    --baseline) baseline=1; snapshot=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     -h | --help) usage; exit 0 ;;
     --) shift; break ;;
@@ -134,6 +161,9 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$prefix" ] || { usage; die "$EX_USAGE" "--prefix is required"; }
 [ $# -gt 0 ] || { usage; die "$EX_USAGE" "no command given after --"; }
+if [ "$baseline" = 1 ] && [ ${#patches[@]} -eq 0 ]; then
+  usage; die "$EX_USAGE" "--baseline needs at least one --patch"
+fi
 case "$prefix" in
   [a-z0-9]*) ;;
   *) die "$EX_USAGE" "--prefix '$prefix' must start with a lowercase letter or digit" ;;
@@ -154,6 +184,7 @@ done
 
 src_volume="pigeon-$prefix-src"
 clone_volume="pigeon-$prefix-target"
+snap_volume="pigeon-$prefix-snap"
 container_prefix="pigeon-$prefix"
 image=${MUTATE_IMAGE:-$("$root/dev" @image)}
 [ -n "$image" ] || die "$EX_SETUP" "could not determine the dev image"
@@ -322,12 +353,14 @@ if [ "$dry_run" != 1 ] && ! volume_exists "$source_volume"; then
 fi
 require_absent "$src_volume"
 require_absent "$clone_volume"
+if [ "$snapshot" = 1 ]; then require_absent "$snap_volume"; fi
 for suffix in df du copy reset patch run; do
   require_container_absent "$container_prefix-$suffix"
 done
 check_free_disk
 create_volume "$src_volume"
 create_volume "$clone_volume"
+if [ "$snapshot" = 1 ]; then create_volume "$snap_volume"; fi
 
 # The copy runs as root (it writes into fresh root-owned volumes) and hands the
 # result to the invoking user, which is who ./dev runs as. The marker file it
@@ -337,17 +370,27 @@ create_volume "$clone_volume"
 # stays free of strays that `just reuse` or the guards would flag).
 say "copying the workspace into $src_volume and cloning $source_volume into $clone_volume"
 started_containers+=("$container_prefix-copy")
-# shellcheck disable=SC2016 # script text for the container shell, $1 and $2 must stay literal
+# With --snapshot the live repo is read once, into the snapshot volume, and the
+# working copy is made from that volume (PS-713): one read of the moving tree.
+# shellcheck disable=SC2016 # script text for the container shell, $1 to $3 must stay literal
 copy_script='set -eu
-cp -a /orig/. /dst/
+from=/orig
+if [ "$3" = 1 ]; then cp -a /orig/. /snap/; from=/snap; fi
+cp -a "$from"/. /dst/
 cp -a /a/. /b/
 touch /b/.mutate-copied
 if [ "$1" != 0 ]; then chown -R "$1:$2" /dst /b; fi'
+snapshot_mount=()
+pristine_volume_args=(-v "$root":/orig:ro)
+if [ "$snapshot" = 1 ]; then
+  snapshot_mount=(-v "$snap_volume":/snap)
+  pristine_volume_args=(-v "$snap_volume":/orig:ro)
+fi
 if ! docker_cmd run --rm --name "$container_prefix-copy" \
   --security-opt no-new-privileges \
   -v "$root":/orig:ro -v "$src_volume":/dst \
-  -v "$source_volume":/a:ro -v "$clone_volume":/b \
-  --entrypoint sh "$image" -c "$copy_script" sh "$uid" "$gid"; then
+  -v "$source_volume":/a:ro -v "$clone_volume":/b ${snapshot_mount[@]+"${snapshot_mount[@]}"} \
+  --entrypoint sh "$image" -c "$copy_script" sh "$uid" "$gid" "$snapshot"; then
   die "$EX_SETUP" "copying the workspace or cloning the volume failed"
 fi
 
@@ -358,12 +401,13 @@ fi
 # and gives every restored file a new modification time, because cp -a alone
 # brings back the old one and cargo would then keep the previous mutant's code.
 # It copies the live repo again, so an edit another agent makes in the shared
-# tree between two patches changes the base of the next patch.
+# tree between two patches changes the base of the next patch, unless --snapshot
+# made it copy the snapshot volume instead.
 restore_workspace() {
   say "restoring the copy in $src_volume (the clone stays)"
   if ! docker_cmd run --rm --name "$container_prefix-reset" \
     --security-opt no-new-privileges \
-    -v "$root":/orig:ro -v "$src_volume":/dst -v "$clone_volume":/b \
+    "${pristine_volume_args[@]}" -v "$src_volume":/dst -v "$clone_volume":/b \
     -v "$here/mutate-reset.sh":/mutate/reset.sh:ro \
     --entrypoint sh "$image" /mutate/reset.sh /orig /dst /b/.mutate-copied "$uid" "$gid"; then
     die "$EX_SETUP" "restoring the copy between patches failed"
@@ -435,10 +479,22 @@ if [ ${#patch_files[@]} -eq 0 ]; then
 fi
 
 started_containers+=("$container_prefix-patch" "$container_prefix-reset")
+# --baseline: the unmutated copy must pass the command (PS-713). If it does not
+# (another agent's half-done edit, a flaky test, a broken base), every mutant
+# would look killed for a reason that has nothing to do with the mutant.
+if [ "$baseline" = 1 ]; then
+  say "baseline: running the command on the unmutated copy"
+  run_command "baseline" "$@"
+  if [ "$command_status" != 0 ]; then
+    die "$EX_BASELINE" "the unmutated copy fails the command (exit $command_status): no mutant was applied, a kill would prove nothing"
+  fi
+fi
 mutant_names=()
 mutant_codes=()
 for patch in "${patch_files[@]}"; do
-  if [ ${#mutant_names[@]} -gt 0 ]; then
+  # Before every patch after the first, and before the first when the baseline
+  # run has written into the copy.
+  if [ ${#mutant_names[@]} -gt 0 ] || [ "$baseline" = 1 ]; then
     restore_workspace
   fi
   apply_patch "$patch"

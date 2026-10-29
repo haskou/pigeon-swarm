@@ -11,10 +11,22 @@ the threads and puts the heavy tests into test groups with a small
 others, so this check finds the heavy tests by their source and fails when one
 is outside its group.
 
-What it checks (exit 1 with one line per finding, 0 when clean):
+What it checks (exit 1 with one line per finding, 0 when clean). Time bounds
+and retries are a closed allowlist: nothing but the keys named here may set one.
   - `[profile.default] test-threads` is 4, the groups `argon2-heavy` (max-threads
     2) and `nested-cargo` (max-threads 1) exist, nothing else is in
     `[test-groups]`, and no profile has a `default-filter` (a hidden skip);
+  - `[profile.default] slow-timeout` is `{ period = "30s", terminate-after = 4 }`
+    and the `nested-cargo` override carries `{ period = "60s", terminate-after =
+    12 }` (PS-713): a test that hangs, as a mutant that loops forever does, is
+    terminated and reported as a failure instead of blocking the run; the
+    values are in the comment of `.config/nextest.toml`; `[profile.default]`
+    holds only `test-threads`, `slow-timeout` and `overrides`; every default
+    override is a group override (an override without `test-group`, or with a
+    key beyond `filter`, `test-group` and, for `nested-cargo`, `slow-timeout`,
+    is refused, so none can widen a time bound or add a retry); no other profile
+    sets `slow-timeout`, `retries`, `global-timeout`, `leak-timeout` or
+    `flaky-result`, and its overrides hold only `filter` and `test-group`;
   - every `test-group` override filter uses only the supported grammar (below),
     and every package, binary and module it names exists (a filter that names
     something unreachable forbids nothing);
@@ -71,6 +83,23 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REQUIRED_TEST_THREADS = 4
+# PS-713: the longest honest test of a workspace run took 114 s (a nested-cargo
+# trybuild test under load) and 16 s outside that group; `.config/nextest.toml`
+# explains the choice. A missing terminate-after means a hung test never ends.
+REQUIRED_SLOW_TIMEOUT = {"period": "30s", "terminate-after": 4}
+REQUIRED_NESTED_SLOW_TIMEOUT = {"period": "60s", "terminate-after": 12}
+# Closed allowlists (guards-and-source-rules.md: allow forms, never deny shapes).
+# A profile inherits the default profile, and an override applies to every test
+# its filter matches, so a key that sets or widens a time bound or a retry is
+# refused wherever it is not named here, whatever its filter or profile.
+DEFAULT_PROFILE_KEYS = ("test-threads", "slow-timeout", "overrides")
+GROUP_OVERRIDE_KEYS = {
+    "nested-cargo": ("filter", "test-group", "slow-timeout"),
+    "argon2-heavy": ("filter", "test-group"),
+}
+# What another profile may set in an override; it may set no timeout or retry.
+OTHER_OVERRIDE_KEYS = ("filter", "test-group")
+TIME_AND_RETRY_KEYS = ("slow-timeout", "retries", "global-timeout", "leak-timeout", "flaky-result")
 # Group name -> required max-threads. The order is the order of the overrides:
 # the first matching override wins, so a test that is both nested-cargo and
 # argon2-heavy must land in the stricter nested-cargo group.
@@ -591,9 +620,22 @@ def config_findings(config: dict) -> list[str]:
             f"[profile.default] test-threads must be {REQUIRED_TEST_THREADS}, "
             f"is {default.get('test-threads')!r}"
         )
+    if default.get("slow-timeout") != REQUIRED_SLOW_TIMEOUT:
+        findings.append(
+            f"[profile.default] slow-timeout must be {REQUIRED_SLOW_TIMEOUT}, "
+            f"is {default.get('slow-timeout')!r}"
+        )
+    for key in default:
+        if key not in DEFAULT_PROFILE_KEYS:
+            findings.append(
+                f"[profile.default] sets `{key}`; only {', '.join(DEFAULT_PROFILE_KEYS)} are allowed "
+                "(a new key is added to DEFAULT_PROFILE_KEYS in the same change)"
+            )
     for name, profile in profiles.items():
         if "default-filter" in profile:
             findings.append(f"[profile.{name}] default-filter hides tests; remove it")
+        if name != "default":
+            findings += other_profile_findings(name, profile)
     groups = config.get("test-groups", {})
     for name, limit in REQUIRED_GROUPS.items():
         if name not in groups:
@@ -608,21 +650,52 @@ def config_findings(config: dict) -> list[str]:
     return findings
 
 
+def other_profile_findings(name: str, profile: dict) -> list[str]:
+    """A profile inherits the default one: it may not set a time bound or a retry."""
+    findings = [
+        f"[profile.{name}] sets `{key}`; a profile other than default may not change time bounds or retries"
+        for key in TIME_AND_RETRY_KEYS if key in profile
+    ]
+    overrides = profile.get("overrides", [])
+    if not isinstance(overrides, list):
+        return findings + [f"[profile.{name}] overrides is not a list of tables"]
+    for override in overrides:
+        findings += [
+            f"[profile.{name}] has an override that sets `{key}`; only {' and '.join(OTHER_OVERRIDE_KEYS)} are allowed"
+            for key in override if key not in OTHER_OVERRIDE_KEYS
+        ]
+    return findings
+
+
 def group_filters(config: dict) -> list[tuple[str, Filter]]:
     """The (group, filter) of every default-profile override that sets a group, in order."""
     overrides = config.get("profile", {}).get("default", {}).get("overrides", [])
+    if not isinstance(overrides, list):
+        raise CheckError("[profile.default] overrides is not a list of tables")
     result = []
     for override in overrides:
+        # Closed allowlist: the only overrides are the group overrides; one
+        # without a group (`filter = "all()"` with a slow-timeout or retries)
+        # would reach every test the filter matches.
         group = override.get("test-group")
         if group is None:
-            continue
-        if group not in REQUIRED_GROUPS:
+            raise CheckError(
+                f"an override of [profile.default] has no test-group (keys: {', '.join(override) or 'none'}); "
+                f"only the overrides of the groups {sorted(REQUIRED_GROUPS)} are allowed"
+            )
+        if not isinstance(group, str) or group not in REQUIRED_GROUPS:
             raise CheckError(f"an override uses the unknown test group `{group}`")
         if "filter" not in override:
             raise CheckError(f"the override of group `{group}` has no filter")
+        allowed = GROUP_OVERRIDE_KEYS[group]
         for key in override:
-            if key not in ("filter", "test-group"):
-                raise CheckError(f"the override of group `{group}` sets `{key}`; keep it to filter and test-group")
+            if key not in allowed:
+                raise CheckError(f"the override of group `{group}` sets `{key}`; keep it to {' and '.join(allowed)}")
+        if group == "nested-cargo" and override.get("slow-timeout") != REQUIRED_NESTED_SLOW_TIMEOUT:
+            raise CheckError(
+                f"the override of group `nested-cargo` must set slow-timeout = {REQUIRED_NESTED_SLOW_TIMEOUT}, "
+                f"has {override.get('slow-timeout')!r}"
+            )
         result.append((group, Filter(override["filter"])))
     return result
 

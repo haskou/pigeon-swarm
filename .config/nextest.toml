@@ -29,12 +29,39 @@
 # `tools/dev/nextest-groups-check.py` (run by `just test`) finds the heavy tests
 # by their source and fails when one is outside its group; the filters name each
 # binary or unit-test module, so a new heavy test is added here (docs/dev.md).
+# Hung tests (PS-713). A test that never returns (a mutant that turns a loop into
+# an endless one, a deadlock) would block the run for ever, and a mutation control
+# would never end. `slow-timeout` with `terminate-after` makes nextest kill the
+# test after `period x terminate-after` and report it as a failure (TIMEOUT, exit
+# 100); nothing is retried. Values come from two measurements (nextest 0.9.149,
+# 2026-10-29). Warm: one workspace run of 3840 tests, 4 threads, warm target
+# volume: the slowest test outside the nested-cargo group took 16 s
+# (`pigeon-node` `linking_caps`), the slowest argon2-heavy test 7.4 s, and the
+# slowest nested-cargo test (a trybuild compile, `pigeon-node` `linking_gate_ui`)
+# 114 s under the load of the run. Cold: a new empty target volume, no compiler
+# cache, the nested-cargo tests run once (PS-713 review): `secret_types_ui` 168 s,
+# `linking_gate_ui` 323 s (trybuild builds the whole dependency graph into
+# `<target>/tests/trybuild`) and the first `pigeon-sdk` `node_wire` test 137 s
+# (`cargo build -p pigeon-node` with non-unified features), with other containers
+# building on the same host.
+# - default: 30 s x 4 = 120 s, 7.5 times the slowest ordinary test;
+# - `nested-cargo`: 60 s x 12 = 720 s, 2.2 times the slowest cold test (323 s) and
+#   6 times the slowest warm one, so a cold or post-lockfile target volume does not
+#   fail an honest test and a hung one still ends within 12 minutes.
+# `tools/dev/nextest-groups-check.py` pins both values and is a closed allowlist
+# for time bounds and retries: the only keys that set one are the default
+# `slow-timeout` and the `slow-timeout` of the `nested-cargo` override; an
+# override without a group, a longer `slow-timeout` or a `retries` anywhere else,
+# and any such key in another profile, fail the check. A test that really needs
+# more time is a change to the checker (its values, its allowlist and its
+# self-test) with the measurement and the reason written here.
 [test-groups]
 nested-cargo = { max-threads = 1 }
 argon2-heavy = { max-threads = 2 }
 
 [profile.default]
 test-threads = 4
+slow-timeout = { period = "30s", terminate-after = 4 }
 
 [[profile.default.overrides]]
 filter = """
@@ -43,6 +70,7 @@ filter = """
 | (package(pigeon-sdk) & (binary(messenger) | binary(mailbox_vault) | binary(node_wire) | binary(linking_invitation) | binary(linking_provisioning) | binary(linking_new_device) | binary(linking_existing_device) | binary(recovery)))
 """
 test-group = "nested-cargo"
+slow-timeout = { period = "60s", terminate-after = 12 }
 
 [[profile.default.overrides]]
 filter = """

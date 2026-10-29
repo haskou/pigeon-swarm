@@ -11,6 +11,7 @@
 )]
 
 mod judge;
+mod refusal;
 mod rotation;
 mod scripted;
 mod send;
@@ -291,15 +292,6 @@ async fn a_wall_clock_set_forward_does_not_move_the_wait() {
     scene.clock.advance(Duration::from_hours(5));
     assert_eq!(scene.linking.expire_if_due().await, None);
     assert_eq!(scene.linking.state(), LinkingState::Accepted);
-}
-
-#[tokio::test]
-async fn a_numbers_differ_answer_wipes_and_sends_nothing() {
-    let mut scene = Scene::accepted().await;
-    scene.linking.numbers_differ().await;
-    assert_eq!(scene.linking.state(), LinkingState::Over);
-    assert!(!scene.linking.holds_secrets());
-    assert_eq!(scene.node.closed(), 1);
 }
 
 #[tokio::test]

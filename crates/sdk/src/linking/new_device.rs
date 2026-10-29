@@ -22,7 +22,9 @@
 //!   confirm_safety_number`] records the local user's confirmation. Only then
 //!   does [`NewDeviceLinking::send_reply`] do anything: it fetches the
 //!   `DeviceList` (R3), makes the keys of the new device, registers its
-//!   mailboxes and sends the one reply.
+//!   mailboxes and sends the one reply. If the user says the numbers differ,
+//!   [`NewDeviceLinking::numbers_differ`] sends the reply of kind "refused"
+//!   once and wipes (`refusal.rs`).
 //! - **Waiting**: [`NewDeviceLinking::wait`] fetches the `DeviceList` every
 //!   [`LISTING_FETCH_INTERVAL`] from another node each time, until the list
 //!   lists this device as active ([`WaitEnd::Linked`]) or the wait is wiped.
@@ -45,6 +47,7 @@
 
 mod draft;
 mod listing;
+mod refusal;
 mod reply_step;
 mod rotation;
 mod wait;
@@ -56,6 +59,7 @@ use pigeon_crypto::{clock::Clock, identity::IdentityPublicKey, local_protection:
 
 pub use self::{
     draft::{DeviceDraft, DeviceDrafter, DraftError, NodeAddresses},
+    refusal::{NotSent, RefusalOutcome},
     reply_step::ReplyOutcome,
     wait::{CancelHandle, Linked, WaitEnd, WaitStep},
     wipe::WipeReason,
@@ -325,13 +329,6 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             }
             _ => Err(LinkingError::NewDeviceOutOfOrder),
         }
-    }
-
-    /// The local user says the numbers differ: the linking is wiped and no
-    /// reply is sent. (The reply of kind "refused", which tells the existing
-    /// device at once, is a follow-up of this card.)
-    pub async fn numbers_differ(&mut self) {
-        self.wipe(WipeReason::NumbersDiffer).await;
     }
 
     /// The user gave up: everything received and made is wiped, the invitation

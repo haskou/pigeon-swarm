@@ -201,10 +201,15 @@ impl AcceptedProvisioning {
         self.bound.is_some()
     }
 
-    /// Encrypts `reply` as the one reply of the linking (ADR 0025 section
-    /// 2.8.4) after R3: `initiator_devices` is the account's `DeviceList` as
-    /// the new device just fetched and verified it, and the initiator must
-    /// still be the active holder of its device id in it.
+    /// Encrypts `reply` as the one reply of the linking (ADR 0025 sections
+    /// 2.8.1 and 2.8.4). The initiator must be the active holder of its device
+    /// id in `initiator_devices`.
+    ///
+    /// For the confirmed reply (kind `0x01`, which carries the device key and
+    /// the grants) this is R3: `initiator_devices` is the account's
+    /// `DeviceList` as the new device just fetched and verified it. The refused
+    /// reply (kind `0x02`) carries no key and no grant and runs no R3: it is
+    /// sealed on the `DeviceList` the provisioning carried.
     ///
     /// # Errors
     ///

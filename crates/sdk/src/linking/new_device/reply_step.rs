@@ -22,7 +22,13 @@
 //!    mailboxes are registered at its own node;
 //! 5. the reply is sealed on the temporary session, which then ends, and put in
 //!    the mailbox of the existing device with the grant the provisioning
-//!    carried for it. The cut-off is checked once more just before the put.
+//!    carried for it. The cut-off and the cancel are checked a last time inside
+//!    [`ReplyContext::put_reply`], after the connection to the node is open and
+//!    right before the `Put` (a dial may take up to the transport's operation
+//!    timeout, 30 s, `transport.rs`), and the timestamp of the `Put` is read
+//!    there.
+
+use std::time::Duration;
 
 use pigeon_core::envelope::Envelope;
 use pigeon_crypto::{
@@ -64,6 +70,15 @@ pub enum ReplyOutcome {
     Sent,
     /// The reply was not sent and everything was wiped, for this reason.
     Wiped(WipeReason),
+}
+
+/// What [`ReplyContext::put_reply`] did.
+pub(super) enum PutOutcome {
+    /// The `Put` was accepted by the node.
+    Put,
+    /// The cancel, the hard cap or the reply cut-off came first (checked after
+    /// the dial); nothing was put.
+    CutOff(WipeReason),
 }
 
 /// What the steps of the reply decided.
@@ -154,15 +169,8 @@ impl ReplyContext {
     where
         K: NodeConnector + DirectoryConnector,
     {
-        if self.cancel.is_cancelled() {
-            return Ok(Step::Wipe(WipeReason::Cancelled));
-        }
-        let elapsed = self.elapsed_since(held.accepted_at);
-        if elapsed >= NEW_DEVICE_WAIT {
-            return Ok(Step::Wipe(WipeReason::Deadline));
-        }
-        if reply_is_late(elapsed) {
-            return Ok(Step::Wipe(WipeReason::ReplyTooLate));
+        if let Some(reason) = self.cut_off(held.accepted_at) {
+            return Ok(Step::Wipe(reason));
         }
         if !held.confirmed {
             return Err(LinkingError::NotConfirmed);
@@ -215,18 +223,23 @@ impl ReplyContext {
             let ciphertext = held.provisioning.seal_reply(&list, &payload)?;
             reply_envelope(held, ciphertext)?
         };
-        if reply_is_late(self.elapsed_since(held.accepted_at)) {
-            return Ok(Step::Wipe(WipeReason::ReplyTooLate));
-        }
-        if self.cancel.is_cancelled() {
-            return Ok(Step::Wipe(WipeReason::Cancelled));
-        }
-        if let Err(error) = self
-            .put_reply(connector, &held.provisioning, &blob, nodes)
+        // The authoritative cut-off check is inside `put_reply`, after the dial.
+        match self
+            .put_reply(
+                connector,
+                &held.provisioning,
+                held.accepted_at,
+                &blob,
+                nodes,
+            )
             .await
         {
-            held.unsent = Some(blob);
-            return Err(error);
+            Ok(PutOutcome::Put) => {}
+            Ok(PutOutcome::CutOff(reason)) => return Ok(Step::Wipe(reason)),
+            Err(error) => {
+                held.unsent = Some(blob);
+                return Err(error);
+            }
         }
         held.provisioning.end_session();
         Ok(Step::Sent {
@@ -236,15 +249,39 @@ impl ReplyContext {
         })
     }
 
+    /// Which cut-off passed, if any: a cancel, the hard cap
+    /// ([`NEW_DEVICE_WAIT`]) or the reply cut-off ([`REPLY_DEADLINE`]), checked
+    /// in that order against the time since `accepted_at`.
+    pub(super) fn cut_off(&self, accepted_at: Duration) -> Option<WipeReason> {
+        if self.cancel.is_cancelled() {
+            return Some(WipeReason::Cancelled);
+        }
+        let elapsed = self.elapsed_since(accepted_at);
+        if elapsed >= NEW_DEVICE_WAIT {
+            return Some(WipeReason::Deadline);
+        }
+        reply_is_late(elapsed).then_some(WipeReason::ReplyTooLate)
+    }
+
     /// Puts `blob` in the mailbox of the existing device that sent the
     /// provisioning, with the grant it carried for that device.
-    async fn put_reply<K: NodeConnector>(
+    ///
+    /// The cut-off is checked after the connection is open and before the
+    /// timestamp is read, so the `Put` cannot start later than
+    /// [`REPLY_DEADLINE`] after `accepted_at` even when the dial takes the
+    /// transport's whole operation timeout (30 s, `transport.rs`). No await lies
+    /// between that check and the call that starts the `Put`. The `Put` then
+    /// runs up to the same timeout, so one that starts in time may be answered
+    /// up to 30 s after the cut-off; the cut-off is a rule about when it
+    /// starts. A cut-off here is an outcome, not an error: the caller wipes.
+    pub(super) async fn put_reply<K: NodeConnector>(
         &self,
         connector: &K,
         provisioning: &AcceptedProvisioning,
+        accepted_at: Duration,
         blob: &[u8],
         nodes: &NodeAddresses,
-    ) -> Result<(), LinkingError> {
+    ) -> Result<PutOutcome, LinkingError> {
         let sender =
             GrantSender::of_device(provisioning.account_id(), provisioning.initiator().key());
         let carried = provisioning
@@ -252,8 +289,11 @@ impl ReplyContext {
             .iter()
             .find(|carried| carried.sender() == &sender)
             .ok_or(LinkingError::NoGrantForTheInitiator)?;
-        let timestamp_ms = now_ms(self.clock.as_ref())?;
         let mut node = connector.connect_outbound(&nodes.reply_node).await?;
+        if let Some(reason) = self.cut_off(accepted_at) {
+            return Ok(PutOutcome::CutOff(reason));
+        }
+        let timestamp_ms = now_ms(self.clock.as_ref())?;
         let mailbox: &MailboxId = carried.grant().mailbox_id();
         node.put(
             mailbox,
@@ -262,13 +302,13 @@ impl ReplyContext {
             timestamp_ms,
         )
         .await?;
-        Ok(())
+        Ok(PutOutcome::Put)
     }
 }
 
 /// The blob of the reply: the clear header names the temporary identity key and
 /// device 1 (ADR 0025 section 2.8.4, A1).
-fn reply_envelope(held: &Held, ciphertext: Vec<u8>) -> Result<Vec<u8>, LinkingError> {
+pub(super) fn reply_envelope(held: &Held, ciphertext: Vec<u8>) -> Result<Vec<u8>, LinkingError> {
     // Device 1 is always a valid id; the error arm is unreachable but typed.
     let sender_device =
         DeviceId::new(LINKING_DEVICE_ID).map_err(|_| LinkingError::NewDeviceOutOfOrder)?;

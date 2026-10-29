@@ -22,6 +22,8 @@
 
 #[path = "linking_new_device/memory_draft.rs"]
 mod memory_draft;
+#[path = "linking_new_device/refused.rs"]
+mod refused;
 mod support;
 
 use std::{
@@ -405,6 +407,7 @@ struct Recording {
     directory: Arc<Mutex<Vec<String>>>,
     on_directory: Box<dyn Fn() + Send + Sync>,
     on_own: Box<dyn Fn() + Send + Sync>,
+    on_outbound: Box<dyn Fn() + Send + Sync>,
     own_connections: Arc<AtomicUsize>,
 }
 
@@ -422,6 +425,7 @@ impl Recording {
             directory: Arc::clone(&directory),
             on_directory: Box::new(on_directory),
             on_own: Box::new(|| {}),
+            on_outbound: Box::new(|| {}),
             own_connections: Arc::new(AtomicUsize::new(0)),
         };
         (recording, directory)
@@ -430,6 +434,13 @@ impl Recording {
     /// Runs `hook` at each connection to the device's own node.
     fn on_own(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_own = Box::new(hook);
+        self
+    }
+
+    /// Runs `hook` when a dial to the reply node has succeeded, before the
+    /// connection is handed back: plays a dial that took long.
+    fn on_outbound(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.on_outbound = Box::new(hook);
         self
     }
 
@@ -450,7 +461,9 @@ impl NodeConnector for Recording {
     }
 
     async fn connect_outbound(&self, address: &str) -> Result<Self::Outbound, TransportError> {
-        self.inner.connect_outbound(address).await
+        let node = self.inner.connect_outbound(address).await;
+        (self.on_outbound)();
+        node
     }
 }
 

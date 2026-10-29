@@ -80,8 +80,8 @@ pub use grants::{GrantError, GrantPlan, plan_grants};
 pub use invitation::{Invitation, Phase, PollOutcome};
 pub use new_device::{
     CancelHandle, DeviceDraft, DeviceDrafter, DraftError, LISTING_FETCH_INTERVAL, Linked,
-    LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, REPLY_DEADLINE, ReplyOutcome,
-    WaitEnd, WaitStep, Watch, WipeReason,
+    LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, NotSent, REPLY_DEADLINE,
+    RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch, WipeReason,
 };
 pub use offer::{CodeOrigin, ConfirmedOffer, LinkingOffer, check_bundle_age};
 pub use payload::{CarriedGrant, GrantSender, PayloadError, ProvisioningPayload, parse_payload};

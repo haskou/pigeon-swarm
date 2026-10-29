@@ -1,7 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// A renamed import (review SL-PS114 L2).
-use crate::seed::Seed as S;
-
-fn other() -> Result<S, CryptoError> {
-    S::generate(&mut OsRng.unwrap_err())
-}

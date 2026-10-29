@@ -1,7 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// A raw identifier as the alias (review SL-PS114 r2).
-use crate::seed::Seed as r#S;
-
-fn other() -> Result<S, CryptoError> {
-    S::generate(&mut OsRng.unwrap_err())
-}

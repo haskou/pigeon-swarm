@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// Empty generic arguments between the type and the function (review SL-PS114 r2).
-fn other() -> Result<Seed, CryptoError> {
-    Seed::<>::generate(&mut OsRng.unwrap_err())
-}

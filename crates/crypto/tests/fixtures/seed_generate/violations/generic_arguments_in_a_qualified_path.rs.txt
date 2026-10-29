@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// Generic arguments on the type inside a qualified path.
-fn other() -> Result<Seed, CryptoError> {
-    <Seed<>>::generate(&mut OsRng.unwrap_err())
-}

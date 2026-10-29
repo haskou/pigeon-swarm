@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// The qualified-path form `<Seed>::generate` (review SL-PS114 L2).
-fn other() -> Result<Seed, CryptoError> {
-    <Seed>::generate(&mut OsRng.unwrap_err())
-}

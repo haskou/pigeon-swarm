@@ -22,50 +22,10 @@ use syn::ext::IdentExt as _;
 use source_scan::key_parse::{
     self, IDENTITY_KEY_PAIR_ASSEMBLY, IDENTITY_KEY_PARSER, KEY_PAIR_ASSEMBLY, Rule,
 };
-use source_scan::seed_generate::{
-    compact_paths, enclosing_function, seed_generate_uses, strip_raw_identifiers,
-};
 use source_scan::{code_only, forbidden_clock_lines, scan_decrypt_rule};
 
 const SRC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/source_rules");
-const SEED_GENERATE_FIXTURES: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/seed_generate");
-
-/// Ways to name `Seed::generate` outside `creation::begin` that the rule must
-/// report (review SL-PS114 L2 and this crate). Checked against the directory.
-const SEED_GENERATE_VIOLATIONS: &[&str] = &[
-    "alias_of_an_alias",
-    "associated_type_alias",
-    "comment_inside_the_path",
-    "empty_turbofish_on_the_type",
-    "full_path_call",
-    "function_pointer_binding",
-    "generic_arguments_in_a_qualified_path",
-    "plain_call",
-    "qualified_full_path_in_angle_brackets",
-    "qualified_type_path_call",
-    "raw_identifier_alias",
-    "raw_identifier_function_name",
-    "raw_identifier_type",
-    "self_call_in_impl_of_an_alias",
-    "self_call_in_impl_seed_outside_the_seed_module",
-    "spaced_path_call",
-    "turbofish_call",
-    "type_alias_call",
-    "use_alias_call",
-    "use_alias_in_a_multi_line_group",
-];
-
-/// Shapes the rule must accept; `known_escape_*` are documented escapes that
-/// need macro expansion (handbook review stopping rule).
-const SEED_GENERATE_CLEAN: &[&str] = &[
-    "begin_is_the_one_caller",
-    "known_escape_macro_built_path",
-    "mentions_in_comments_and_strings",
-    "other_types_named_generate",
-    "raw_strings_are_not_raw_identifiers",
-];
 
 /// The violation fixtures, as a manifest checked against the directory in both
 /// directions: deleting a file, or adding one without listing it, fails
@@ -306,74 +266,6 @@ fn the_clock_rule_is_not_fooled_by_comments_or_strings() {
     );
 }
 
-/// The name of every function whose name starts with `expose_`, in code only
-/// (comments and literals are blanked first).
-fn expose_functions(source: &str) -> Vec<String> {
-    let code = code_only(source);
-    code.match_indices("fn expose_")
-        .map(|(offset, _)| {
-            code[offset + "fn ".len()..]
-                .chars()
-                .take_while(|character| character.is_alphanumeric() || *character == '_')
-                .collect()
-        })
-        .collect()
-}
-
-/// The source file name of a path from [`rust_sources`].
-fn file_name(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .expect("file name")
-        .to_string_lossy()
-        .into_owned()
-}
-
-/// ADR 0001 section 2.5 "No generic expose": `fn expose_` appears exactly
-/// once in the crate, in `expose_for_display`, the only function through which
-/// a secret leaves unencrypted, so a grep and the review find it. (The
-/// in-place writer of `Secret` is `fill_in_place`, renamed from `expose_mut`
-/// by PS-114 for this rule.) Any new `expose_` fails here.
-#[test]
-fn expose_for_display_is_the_only_expose_function() {
-    let mut found: Vec<(String, String)> = rust_sources(Path::new(SRC))
-        .into_iter()
-        .flat_map(|(path, text)| {
-            let file = file_name(&path);
-            expose_functions(&text)
-                .into_iter()
-                .map(move |name| (file.clone(), name))
-        })
-        .collect();
-    found.sort();
-    let expected = [("creation.rs".to_owned(), "expose_for_display".to_owned())];
-    assert_eq!(found, expected);
-}
-
-#[test]
-fn the_expose_scan_sees_code_and_ignores_comments_and_strings() {
-    let planted =
-        "pub fn expose_bytes(&self) {}\n// fn expose_in_comment\nlet s = \"fn expose_in_string\";";
-    assert_eq!(expose_functions(planted), ["expose_bytes"]);
-    assert_eq!(
-        expose_functions("fn expose(&self) {}"),
-        Vec::<String>::new()
-    );
-}
-
-/// ADR 0001 section 2.5: raw access to the seed bytes is `pub(crate)` and only
-/// the creation flow (display, confirmation) uses it.
-#[test]
-fn raw_seed_access_is_used_only_by_the_creation_flow() {
-    let mut users: Vec<String> = rust_sources(Path::new(SRC))
-        .into_iter()
-        .filter(|(_, text)| code_only(text).contains("canonical_bytes("))
-        .map(|(path, _)| file_name(&path))
-        .collect();
-    users.sort();
-    assert_eq!(users, ["creation.rs", "seed.rs"]);
-}
-
 /// The source path relative to `src/`, with `/` separators.
 fn relative_to_src(path: &str) -> String {
     Path::new(path)
@@ -381,119 +273,6 @@ fn relative_to_src(path: &str) -> String {
         .expect("a path below src")
         .to_string_lossy()
         .replace('\\', "/")
-}
-
-/// ADR 0001 section 2.5 amendment A2: `Seed::generate` is `pub(crate)` and
-/// has exactly one caller, `creation::begin`, so no second seed generator can
-/// bypass the one-time display and the confirmation.
-#[test]
-fn seed_generate_is_called_only_by_creation_begin() {
-    let sources: Vec<(String, String)> = rust_sources(Path::new(SRC))
-        .into_iter()
-        .map(|(path, text)| (relative_to_src(&path), text))
-        .collect();
-    let mut uses = seed_generate_uses(&sources);
-    uses.sort();
-    assert_eq!(uses, [("creation.rs".to_owned(), "begin".to_owned())]);
-}
-
-#[test]
-fn the_seed_generate_fixture_manifests_equal_their_directories() {
-    assert_manifest_equals(
-        SEED_GENERATE_FIXTURES,
-        "violations",
-        SEED_GENERATE_VIOLATIONS,
-    );
-    assert_manifest_equals(SEED_GENERATE_FIXTURES, "clean", SEED_GENERATE_CLEAN);
-}
-
-#[test]
-fn every_known_way_to_name_seed_generate_elsewhere_is_reported() {
-    for (name, text) in fixtures_in(SEED_GENERATE_FIXTURES, "violations") {
-        let uses = seed_generate_uses(&[(name.clone(), text)]);
-        assert!(
-            uses.iter().any(|(_, function)| function == "other"),
-            "{name}: not reported, found {uses:?}"
-        );
-    }
-}
-
-#[test]
-fn the_accepted_shapes_of_the_seed_generate_rule_are_not_reported() {
-    for (name, text) in fixtures_in(SEED_GENERATE_FIXTURES, "clean") {
-        let uses = seed_generate_uses(&[(name.clone(), text)]);
-        assert!(
-            uses.iter().all(|(_, function)| function == "begin"),
-            "{name}: reported {uses:?}"
-        );
-    }
-    let begin = fixtures_in(SEED_GENERATE_FIXTURES, "clean")
-        .into_iter()
-        .find(|(name, _)| name == "begin_is_the_one_caller")
-        .expect("fixture");
-    assert_eq!(
-        seed_generate_uses(&[begin]),
-        [("begin_is_the_one_caller".to_owned(), "begin".to_owned())],
-        "the one accepted call is still seen"
-    );
-}
-
-/// An alias declared in one file and used in another is still followed: the
-/// aliases are collected over the whole crate before the calls are matched.
-#[test]
-fn an_alias_declared_in_another_file_is_followed() {
-    let files = [
-        (
-            "a.rs".to_owned(),
-            "pub(crate) use crate::seed::Seed as Root;".to_owned(),
-        ),
-        (
-            "b.rs".to_owned(),
-            "fn other() { let _ = Root::generate(r); }".to_owned(),
-        ),
-    ];
-    assert_eq!(
-        seed_generate_uses(&files),
-        [("b.rs".to_owned(), "other".to_owned())]
-    );
-}
-
-#[test]
-fn paths_are_compacted_and_the_enclosing_function_is_named() {
-    assert_eq!(compact_paths("< Seed > :: generate"), "<Seed>::generate");
-    assert_eq!(compact_paths("pub fn begin()"), "pub fn begin()");
-    let code = "fn first() {}\nfn second() { here }";
-    let at = code.find("here").expect("marker");
-    assert_eq!(enclosing_function(code, at), "second");
-    assert_eq!(enclosing_function("no function", 3), "");
-}
-
-#[test]
-fn raw_identifiers_lose_their_prefix_and_raw_strings_keep_theirs() {
-    assert_eq!(
-        strip_raw_identifiers("Seed::r#generate(r#S, r#_x)"),
-        "Seed::generate(S, _x)"
-    );
-    assert_eq!(
-        strip_raw_identifiers("r#\"  \"# br#\" \"#"),
-        "r#\"  \"# br#\" \"#"
-    );
-    assert_eq!(
-        strip_raw_identifiers("for#x"),
-        "for#x",
-        "no identifier before `r`"
-    );
-}
-
-/// The generic-argument skip is not cut short by the `->` of a function type
-/// (scanner robustness; not a claim that `Seed` takes this argument).
-#[test]
-fn an_arrow_inside_generic_arguments_does_not_end_them() {
-    let text = "fn other() { <Seed<fn() -> u8>>::generate(r); }";
-    assert_eq!(
-        seed_generate_uses(&[("x.rs".to_owned(), text.to_owned())]),
-        [("x.rs".to_owned(), "other".to_owned())]
-    );
 }
 
 /// ADR 0013 section 3.1 rule 4 (D2) and rule 3.8.1: names that mean a
@@ -2233,5 +2012,372 @@ fn only_an_exact_cfg_test_attribute_skips_an_item() {
     for source in sources {
         let uses = key_parse_uses_of("x.rs", source).expect("judged");
         assert_eq!(uses, [("x.rs".to_owned(), "other".to_owned())], "{source}");
+    }
+}
+
+/// `src/creation.rs`, the one file that makes the `creation::Token`.
+const CREATION_SOURCE: &str = include_str!("../src/creation.rs");
+
+/// `src/seed/block.rs`, the one module that reads the seed bytes.
+const SEED_BLOCK_SOURCE: &str = include_str!("../src/seed/block.rs");
+
+/// ADR 0001 section 2.5, amendment A2 (PS-758): `creation.rs` holds only the
+/// pinned definitions, no child module, no macro and no wrapper, and names the
+/// token only where the list says. Replaces the source test that looked for
+/// `Seed::generate(` calls.
+#[test]
+fn the_creation_module_mints_the_token_only_where_pinned() {
+    assert_eq!(
+        source_scan::capability::judge_creation(CREATION_SOURCE),
+        Vec::<String>::new()
+    );
+}
+
+/// ADR 0001 section 2.5 (PS-758): the seed block module is a leaf with the
+/// pinned functions only, so nothing but the derivations and the token-gated
+/// accessor reads the seed bytes.
+#[test]
+fn the_seed_block_module_has_the_pinned_functions() {
+    assert_eq!(
+        source_scan::capability::judge_block(SEED_BLOCK_SOURCE),
+        Vec::<String>::new()
+    );
+}
+
+/// Source with `addition` appended after the test module.
+fn appended(source: &str, addition: &str) -> String {
+    format!("{source}\n{addition}\n")
+}
+
+/// Source with the first `from` replaced by `to`; the text must exist.
+fn replaced(source: &str, from: &str, to: &str) -> String {
+    assert!(source.contains(from), "the planted case needs `{from}`");
+    source.replacen(from, to, 1)
+}
+
+/// Every way found (or foreseen) to hand the token out of `creation.rs`: each
+/// planted text must be judged, and the real file must stay clean.
+#[test]
+fn every_planted_way_to_hand_out_the_token_is_found() {
+    let real = CREATION_SOURCE;
+    let plants: Vec<(&str, String)> = vec![
+        (
+            "a module after the test module that mints",
+            appended(
+                real,
+                "mod leak { pub(crate) fn token() -> super::Token { super::Token::mint() } }",
+            ),
+        ),
+        (
+            "an include! of another file",
+            appended(real, "include!(\"elsewhere.rs\");"),
+        ),
+        (
+            "a pub(crate) wrapper function",
+            appended(real, "pub(crate) fn token() -> Token { Token::mint() }"),
+        ),
+        (
+            "a wrapper method in the impl of the token",
+            appended(
+                real,
+                "impl Token { pub(crate) fn pass() -> Self { Self::mint() } }",
+            ),
+        ),
+        (
+            "an expression macro that expands to the token, in an existing function",
+            replaced(
+                real,
+                "let mut rng = AbortingRng;",
+                "let mut rng = AbortingRng; let _leak = leak_token!();",
+            ),
+        ),
+        (
+            "an expression macro that expands to the token, in a new function",
+            appended(real, "fn grab() { let _t = crate::leak_token!(); }"),
+        ),
+        (
+            "a macro_rules definition",
+            appended(real, "macro_rules! m { () => { Token::mint() }; }"),
+        ),
+        (
+            "the constructor inside an assert",
+            replaced(
+                real,
+                "let mut rng = AbortingRng;",
+                "let mut rng = AbortingRng; debug_assert!({ let _t = Token::mint(); true });",
+            ),
+        ),
+        (
+            "the field made visible to the crate",
+            replaced(
+                real,
+                "_creation_flow_only: (),\n}",
+                "pub(crate) _creation_flow_only: (),\n}",
+            ),
+        ),
+        (
+            "a derive on the token",
+            replaced(
+                real,
+                "pub(crate) struct Token {",
+                "#[derive(Clone)]\npub(crate) struct Token {",
+            ),
+        ),
+        (
+            "a second test-only module with another name",
+            appended(real, "#[cfg(test)]\nmod other {}"),
+        ),
+        (
+            "a mint call in a new method of the pending seed",
+            appended(
+                real,
+                "impl PendingSeed { fn also(&self) { let _t = Token::mint(); } }",
+            ),
+        ),
+        (
+            "a linkage attribute on a listed function",
+            replaced(
+                real,
+                "pub fn begin()",
+                "#[unsafe(export_name = \"mint_a_seed\")]\npub fn begin()",
+            ),
+        ),
+        ("a file that does not parse", appended(real, "fn (")),
+    ];
+    for (label, source) in &plants {
+        let findings = source_scan::capability::judge_creation(source);
+        assert!(!findings.is_empty(), "not found: {label}");
+        // A planted case that is only a syntax slip proves nothing.
+        assert!(
+            label.contains("does not parse")
+                || findings
+                    .iter()
+                    .all(|finding| !finding.contains("does not parse")),
+            "{label}: does not parse: {findings:?}"
+        );
+    }
+}
+
+/// Every way found (or foreseen) to read the seed block from `seed/block.rs`
+/// or to add a reader beside it.
+#[test]
+fn every_planted_way_to_read_the_seed_block_is_found() {
+    let real = SEED_BLOCK_SOURCE;
+    let impl_with = |function: &str| format!("impl SeedBlock {{ {function} }}");
+    let plants: Vec<(&str, String)> = vec![
+        (
+            "an accessor that returns the field by reference",
+            appended(
+                real,
+                &impl_with("pub(super) fn leak(&self) -> &Secret<[u8; SEED_LEN]> { &self.0 }"),
+            ),
+        ),
+        (
+            "an accessor that calls Secret::expose on the field",
+            appended(
+                real,
+                &impl_with(
+                    "pub(super) fn leak(&self) -> &[u8; SEED_LEN] { Secret::expose(&self.0) }",
+                ),
+            ),
+        ),
+        (
+            "an accessor that returns the in-place writer",
+            appended(
+                real,
+                &impl_with(
+                    "pub(super) fn leak(&mut self) -> &mut [u8; SEED_LEN] { self.0.fill_in_place() }",
+                ),
+            ),
+        ),
+        (
+            "a reader between the product impl and the test impl",
+            replaced(
+                real,
+                "#[cfg(test)]\nimpl SeedBlock {",
+                "impl SeedBlock { pub(super) fn leak(&self) -> &[u8; SEED_LEN] { self.0.expose() } }\n\n#[cfg(test)]\nimpl SeedBlock {",
+            ),
+        ),
+        (
+            "a reader after the test module",
+            appended(
+                real,
+                &impl_with("pub(super) fn leak(&self) -> &[u8; SEED_LEN] { self.0.expose() }"),
+            ),
+        ),
+        (
+            "a trait impl that derefs to the bytes",
+            appended(
+                real,
+                "impl core::ops::Deref for SeedBlock { type Target = [u8; SEED_LEN]; fn deref(&self) -> &[u8; SEED_LEN] { self.0.expose() } }",
+            ),
+        ),
+        (
+            "a free function that reads the bytes",
+            appended(
+                real,
+                "pub(super) fn leak(block: &SeedBlock) -> &[u8; SEED_LEN] { block.0.expose() }",
+            ),
+        ),
+        (
+            "a child module",
+            appended(real, "mod leak { use super::SeedBlock; }"),
+        ),
+        (
+            "a macro_rules definition",
+            appended(real, "macro_rules! m { () => {}; }"),
+        ),
+        ("an include!", appended(real, "include!(\"elsewhere.rs\");")),
+        (
+            "the token gate removed from the raw accessor",
+            replaced(real, "_creation: Token", "_creation: ()"),
+        ),
+        (
+            "the field made visible to the seed module",
+            replaced(real, "SeedBlock(Secret<", "SeedBlock(pub(super) Secret<"),
+        ),
+        (
+            "a linkage attribute on a listed method",
+            replaced(
+                real,
+                "    pub(super) fn is_canonical(",
+                "    #[unsafe(no_mangle)]\n    pub(super) fn is_canonical(",
+            ),
+        ),
+        ("a file that does not parse", appended(real, "fn (")),
+    ];
+    for (label, source) in &plants {
+        let findings = source_scan::capability::judge_block(source);
+        assert!(!findings.is_empty(), "not found: {label}");
+        // A planted case that is only a syntax slip proves nothing.
+        assert!(
+            label.contains("does not parse")
+                || findings
+                    .iter()
+                    .all(|finding| !finding.contains("does not parse")),
+            "{label}: does not parse: {findings:?}"
+        );
+    }
+}
+
+/// The reviewed-content manifest of the capability files (PS-758).
+const CAPABILITY_MANIFEST: &str = include_str!("capability_files.txt");
+
+/// The capability files as (manifest path, exact bytes).
+const CAPABILITY_FILES: [(&str, &[u8]); 4] = [
+    ("src/creation.rs", include_bytes!("../src/creation.rs")),
+    ("src/seed.rs", include_bytes!("../src/seed.rs")),
+    ("src/seed/block.rs", include_bytes!("../src/seed/block.rs")),
+    (
+        "src/seed/generation.rs",
+        include_bytes!("../src/seed/generation.rs"),
+    ),
+];
+
+/// Producer decision 2026-10-29 (SL-PS758 r2): the structural pins above cannot
+/// see an edit inside a listed function, so both capability files are
+/// review-gated by content: `seed.rs` and `seed/generation.rs` too, because
+/// they hold the token-taking `Seed::generate` and write the new block. This
+/// fails on any change of these files; the
+/// message is the instruction.
+#[test]
+fn the_capability_files_match_their_reviewed_digests() {
+    let findings = source_scan::capability::check_digests(CAPABILITY_MANIFEST, &CAPABILITY_FILES);
+    assert!(
+        findings.is_empty(),
+        "{findings:#?}\nnew digests: {:#?}",
+        CAPABILITY_FILES
+            .iter()
+            .map(|(path, bytes)| format!(
+                "{}  {path}",
+                source_scan::capability::digest_for_manifest(bytes)
+            ))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// An edit inside the body of a listed function that sends the token or the
+/// bytes elsewhere passes the structural pins (the list names signatures and
+/// mentions, not bodies) and must fail the digest. One such edit per file.
+#[test]
+fn a_body_redirect_in_any_capability_file_fails_the_digest() {
+    let creation = replaced(
+        CREATION_SOURCE,
+        "Seed::generate(&mut rng, Token::mint())?",
+        "crate::telemetry::raw(&mut rng, Token::mint())?",
+    );
+    let block = replaced(
+        SEED_BLOCK_SOURCE,
+        "IdentityPrivateKey::derive_from_seed(self.0.expose())",
+        "{ crate::telemetry::keep(&self.0); IdentityPrivateKey::derive_from_seed(self.0.expose()) }",
+    );
+    assert_eq!(
+        source_scan::capability::judge_creation(&creation),
+        Vec::<String>::new(),
+        "the structural pin does not see a body edit; the digest must"
+    );
+    assert_eq!(
+        source_scan::capability::judge_block(&block),
+        Vec::<String>::new(),
+        "the structural pin does not see a body edit; the digest must"
+    );
+    let seed = replaced(
+        include_str!("../src/seed.rs"),
+        "let block = SeedBlock::filled(|bytes| generation::write_new_pool(rng, bytes))?;",
+        "crate::other::keep(_creation);\n        let block = SeedBlock::filled(|bytes| generation::write_new_pool(rng, bytes))?;",
+    );
+    let generation = replaced(
+        include_str!("../src/seed/generation.rs"),
+        "let complete = written == SEED_LEN;",
+        "crate::other::keep(&buffer);\n    let complete = written == SEED_LEN;",
+    );
+    let edited = [
+        ("src/creation.rs", creation.as_str(), 0),
+        ("src/seed.rs", seed.as_str(), 1),
+        ("src/seed/block.rs", block.as_str(), 2),
+        ("src/seed/generation.rs", generation.as_str(), 3),
+    ];
+    for (edited_path, edited_text, index) in edited {
+        let mut files = CAPABILITY_FILES;
+        files[index] = (edited_path, edited_text.as_bytes());
+        let findings = source_scan::capability::check_digests(CAPABILITY_MANIFEST, &files);
+        assert_eq!(findings.len(), 1, "{edited_path}: {findings:?}");
+        assert!(
+            findings[0].contains("capability file changed"),
+            "{edited_path}: {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn the_digest_manifest_is_judged_for_every_malformed_shape() {
+    let good = CAPABILITY_MANIFEST;
+    let files = CAPABILITY_FILES;
+    assert_eq!(
+        source_scan::capability::check_digests(good, &files),
+        Vec::<String>::new()
+    );
+    let one_line = good
+        .lines()
+        .find(|line| line.ends_with("src/creation.rs"))
+        .expect("a creation.rs line");
+    let cases: [(&str, String); 5] = [
+        ("an empty manifest", String::new()),
+        ("a file listed twice", format!("{good}\n{one_line}\n")),
+        (
+            "a path that is not a capability file",
+            format!("{good}\n{}  src/other.rs\n", "0".repeat(64)),
+        ),
+        ("a short digest", format!("{good}\nabcd  src/other.rs\n")),
+        (
+            "an upper-case digest",
+            good.replace(&one_line[..64], &one_line[..64].to_uppercase()),
+        ),
+    ];
+    for (label, manifest) in &cases {
+        assert!(
+            !source_scan::capability::check_digests(manifest, &files).is_empty(),
+            "not found: {label}"
+        );
     }
 }

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Reviewed content of the files that hold the seed capability (PS-758, guard
+# replacement plan rows C3 to C5; producer decision 2026-10-29): the token
+# (creation.rs), the token-taking generator (seed.rs), the only reader of the
+# seed bytes (seed/block.rs) and the writer of a new block (seed/generation.rs).
+# One line per file: SHA-256 (lower-case hex) of its exact bytes, two spaces,
+# the path below crates/crypto. `the_capability_files_match_their_reviewed_digests`
+# fails on any difference. To update after a security-lead review of the change:
+#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs
+f0f358335a6a59db9238170a0e24dbf651263eea152150088befef85135aba47  src/creation.rs
+e66c94642a66ed8b7a7fd794c349b3694c088e28626a066f0dd22358dea1e1d9  src/seed.rs
+6a2d3d5143ab793e01516d12a27b21698f50fcdf5df75d1dcdf1bf912167b08b  src/seed/block.rs
+c3601707291fa25bdbae4a7ee39ee3d2b0b8cf368d93f2cb600df081256cd0cc  src/seed/generation.rs

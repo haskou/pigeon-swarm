@@ -412,9 +412,11 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
 
 - `Seed` is the only type through which seed bytes enter or leave. Public constructors:
   `Seed::parse_typed(&str)` (2.2) and `Seed::from_provisioning(&[u8])` (strict); a new seed is made
-  only by the creation flow below. **[A2]** `Seed::generate(rng)` is **`pub(crate)`** (never `pub`)
-  and has exactly one caller, `creation::begin`; a source test in `crates/crypto` asserts that
-  `generate(` is called from no other function. There is **no** public
+  only by the creation flow below. **[A2]** `Seed::generate(rng, creation::Token)` is **`pub(crate)`** (never `pub`)
+  and takes the creation flow's capability token by value, so its one caller is `creation::begin`:
+  `Token` has a private field and no derive (not `Clone`, `Copy` or `Default`) and is made in
+  `creation.rs` only, which has no child module outside `cfg(test)` (PS-758; it replaces the source
+  test that looked for `generate(` calls). There is **no** public
   function that accepts the seed or an IKM as `&[u8]`/`[u8; N]`, and none that returns derived raw
   bytes. The HKDF helper is crate-private and takes `&[u8; 64]` plus a label constant.
 - **[A2] Exactly which items are `pub` for the seed** (this list is also the seed part of the
@@ -430,7 +432,7 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
   | **[A8]** `creation::GROUP_COUNT` (16), `creation::GROUP_LEN` (4) | `pub` | the display grouping the confirmation asks from (spec §1 "Seed confirmation") |
   | **[A8]** `error::AlreadyDisplayed`, `error::ConfirmError` | `pub` | errors of the two calls above; no field, no character |
   | `Seed::parse_typed`, `Seed::from_provisioning`, `Seed::identity`, `Seed::history_key`, the encrypting persist/provision functions | `pub` | as above |
-  | `Seed::generate`, raw buffer access (**[A8]** `Seed::canonical_bytes`, used only by `creation` **[A11]** and by `Seed::hedge_root_key_into` in `seed.rs`, the seed-hedged root key of ADR 0013 row 3, and the in-place writer `Secret::fill_in_place`), the HKDF helper, the `PendingSeed` constructor | `pub(crate)` / `pub(in crate::creation)` | never `pub` |
+  | `Seed::generate`, raw buffer access (**[A8]** `Seed::canonical_bytes(creation::Token)`, which only `creation` can call (PS-758), **[A11]** and `Seed::hedge_root_key_into`, which reads the block inside `seed/block.rs`, the seed-hedged root key of ADR 0013 row 3, and the in-place writer `Secret::fill_in_place`), the HKDF helper, the `PendingSeed` constructor | `pub(crate)` / `pub(in crate::creation)` | never `pub` |
 
   A client that **receives** a `PendingSeed` (from the SDK, which got it from `begin`) may call
   `expose_for_display` on it, once, and may call `confirm`; it **cannot construct** one and cannot
@@ -469,10 +471,13 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
     outside the creation module (A2 tests (b) and (c) below); the creation flow reaches the client only
     through `PendingSeed`.
   - **No generic expose.** There is no `expose` for clipboard, logs, export, QR or any other use; a
-    request for one is a new ADR addendum. A test (source grep in `crates/crypto`) asserts that
-    `fn expose_` appears exactly once in the crate (**[A8]** the crate-private in-place writer of the
-    secret block, formerly `Secret::expose_mut`, is renamed `Secret::fill_in_place` so that this holds as written), so that a grep and the review find the only place
-    where the secret leaves unencrypted.
+    request for one is a new ADR addendum. Since PS-758 the compiler holds it, not a grep: the
+    `PendingSeed` fields are private (`pending_seed_fields_are_private`, E0616), `expose_for_display` is
+    the one public exit and `public_items.txt` pins every public item (`tests/public_inventory.rs`), and
+    the raw bytes of the seed are readable only inside `seed/block.rs` (a leaf module whose functions
+    are a closed list, `the_seed_block_module_has_the_pinned_functions`) and, through
+    `Seed::canonical_bytes(creation::Token)`, by the creation flow. (**[A8]** the crate-private in-place
+    writer of the secret block, formerly `Secret::expose_mut`, is `Secret::fill_in_place`.)
   - It runs at most once per `PendingSeed`: a second call returns `Err(AlreadyDisplayed)` without
     calling the closure (the display is one-time by construction, not only by UI convention).
   - **[A2] Confirmation (spec §3.5, "the user is asked to confirm part of it").** `PendingSeed::confirm(self, answer)`
@@ -1253,7 +1258,7 @@ changes. The new public items are a review point for security-lead with the card
 | Spec-fix request 3 of A2 (still open after PS-089): spec §3.5 gave no number or choice of confirmed seed positions | **Closed.** User decision 2026-10-23: the user retypes one of the 16 display groups of 4 characters, chosen at random by `crates/crypto` with the OS CSPRNG; the answer is normalized with the 2.2 rules and compared with `subtle::ConstantTimeEq`; a failure restarts with a new seed. Recorded in spec §1 ("Seed confirmation") and §3.5 | 2.5 confirmation; spec §1, §3.5 |
 | The client must know which group to ask for, and the A2 table listed no such item | `PendingSeed::confirmation_group(&self) -> usize`, `creation::GROUP_COUNT` = 16 and `creation::GROUP_LEN` = 4 are `pub` (not secret); `AlreadyDisplayed` and `ConfirmError` (`NotDisplayed`, `Mismatch`) are the error types | 2.5 table |
 | `creation::begin(rng)` would let a caller pass any generator, and a public rng type | `begin()` takes no rng and uses `OsRng.unwrap_err()` inside (as ADR 2.6 names); it returns `Result` so an upstream format change fails loudly (`Internal`) instead of making a non-canonical seed | 2.5 table |
-| "`fn expose_` appears exactly once" was false as written: the crate-private `Secret::expose_mut` (PS-017) also matched | Renamed `Secret::fill_in_place`; the source test `expose_for_display_is_the_only_expose_function` pins exactly one `fn expose_` (in `creation.rs`); `seed_generate_is_called_only_by_creation_begin` and `raw_seed_access_is_used_only_by_the_creation_flow` pin the other two rules | 2.5 |
+| "`fn expose_` appears exactly once" was false as written: the crate-private `Secret::expose_mut` (PS-017) also matched | Renamed `Secret::fill_in_place`; since PS-758 the three source tests that pinned `fn expose_`, the callers of `Seed::generate` and the users of the raw access are replaced by the compiler: the `PendingSeed` fields are private, `expose_for_display` is the one public exit and `public_items.txt` pins every public item, and `Seed::generate` and the raw access take `creation::Token` | 2.5 |
 | Test `generate_into_zeroizing_buffer_without_heap_string` (2.6) cannot use a counting global allocator: that needs `unsafe`, which the workspace forbids | The test checks that the pool's text lands in the caller's zeroizing heap block through the `fmt::Write` sink (same address, 64 alphabet bytes); the generation function names no heap type | 2.6 (unchanged text); `crates/crypto/src/seed/generation.rs` |
 
 ### 2026-10-23 — A9 (card PS-021, CE-PS021; producer decision D2 on PS-021)
@@ -1457,3 +1462,11 @@ Flagged for security-lead review (a custom construction, reviewer SL-AUDL5 decid
 | Known answers | The rows `root-key` and `device-auth-key` of `crates/crypto/tests/vectors/hedge_kat.txt` are recomputed with the context (start time 1792800000123 ms, counter 5) by `hedge_kat_openssl.sh` (OpenSSL 4.1.0) and checked with Python `hmac` | ADR 0013 rule 3.8.2 |
 | Counter of rows 26 and 27 | The mailbox-key and write-key counter was one shared counter; it is now one counter per domain (PS-746), so a key of one domain no longer consumes a value of another. Domain strings and the 16-byte context layout are unchanged | ADR 0013 rows 26 and 27; `crates/crypto/src/random/process_context.rs` |
 | Residual risk | A virtual machine resumed twice repeats the context too (ADR 0013 R4); unchanged | ADR 0013 section 6 |
+
+### PS-758: the seed creation capability (guard replacement plan rows C3, C4, C5)
+
+| Before | After | Held by |
+|---|---|---|
+| Source test: `generate(` is called from no function but `creation::begin` | `Seed::generate(rng, creation::Token)` | `Token` has a private field and no derive; `creation.rs` makes it and has no non-test child module (a private field is visible to child modules); probes `!Clone`, `!Copy`, `!Default`; the test `the_creation_module_mints_the_token_only_where_pinned` parses the whole of `creation.rs` with `syn` against a closed list of definitions and mentions, refusing every other `mod`, item macro, `include!` and macro call, so a wrapper, a trailing module or a macro that hands one out fails (planted cases in `every_planted_way_to_hand_out_the_token_is_found`); compile-fail cases `seed_generate_is_not_public` (E0624), `creation_token_is_not_nameable` and `creation_token_cannot_be_built_outside_the_crate` (E0603) |
+| Source test: raw seed access is used only by `creation.rs` and `seed.rs` | The block lives in `seed/block.rs`, a leaf module (its field is invisible to `seed::typed` and `seed::generation`, which can only write a new block through `SeedBlock::filled`); `Seed::canonical_bytes(creation::Token)` | `the_seed_block_module_has_the_pinned_functions` (closed list of functions and of the places that read or write the block) and `every_planted_way_to_read_the_seed_block_is_found`; `seed_canonical_bytes_is_not_public` (E0624) |
+| Source test: `fn expose_` appears once, in `creation.rs` | `PendingSeed` fields and constructor are private; `expose_for_display` is the one public exit | `public_items.txt` lists every public item (`tests/public_inventory.rs`); `pending_seed_fields_are_private` (E0616) and `pending_seed_struct_literal` (E0451) |

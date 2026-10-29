@@ -6,11 +6,11 @@
 use std::sync::Arc;
 
 use libsignal_protocol::{
-    InMemKyberPreKeyStore, InMemPreKeyStore, InMemSessionStore, InMemSignedPreKeyStore,
-    KyberPreKeyStore, PreKeyStore, ProtocolAddress, SignedPreKeyStore, process_prekey_bundle,
+    InMemKyberPreKeyStore, InMemPreKeyStore, InMemSignedPreKeyStore, KyberPreKeyStore, PreKeyStore,
+    ProtocolAddress, SignedPreKeyStore, process_prekey_bundle,
 };
 
-use super::{Addressing, Session, map_protocol_error, protocol_address};
+use super::{GuardedSessions, Session, map_protocol_error, protocol_address};
 use crate::account::AccountId;
 use crate::clock::Clock;
 use crate::device::DeviceId;
@@ -109,13 +109,12 @@ impl Session {
             remote,
             clock,
             identity: LocalIdentityStore::new(own.duplicate(), registration_id),
-            sessions: InMemSessionStore::new(),
+            // Fail closed: only the account-only constructors opt out.
+            sessions: GuardedSessions::device_bound(),
             pre_keys: InMemPreKeyStore::new(),
             signed_pre_keys: InMemSignedPreKeyStore::new(),
             kyber_pre_keys: InMemKyberPreKeyStore::new(),
             initiation: None,
-            // Fail closed: only the account-only constructors opt out.
-            addressing: Addressing::DeviceBound,
         }
     }
 }

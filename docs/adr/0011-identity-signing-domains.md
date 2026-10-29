@@ -992,6 +992,19 @@ stale first message of PS-441 is refused instead of attributed.
   `Session::initiate_with_registration_id`) have no device key and no provenance byte, so they are never exported;
   until the removal slice, the in-memory provenance rule of PS-438 keeps an account-only inbound session from sending.
   Outbound: a binding is made only for a state this device started (I1) and checked against the sealed output (I3).
+  **The exemption is private to its two constructors (PS-758).** The addressing form (device-bound, or account-only) is a
+  private field of `GuardedSessions`, the session's libsignal store, in `crates/crypto/src/session/addressing.rs`. That file
+  also holds the only function that sets the account-only form (`opted_out_of_the_guard`) and the two constructors that call it,
+  `accept_account_only` and `initiate_account_only`, to which `Session::accept` and `Session::initiate_with_registration_id`
+  forward. The form is a variant of a private enum; `GuardedSessions` has no `Clone` or `Copy`. No other module of the crate can
+  build, read or change the form. Because the form sits inside the store, code of the session module that holds two sessions
+  can move a whole store with its form (`std::mem::swap` of the `sessions` fields), never the form alone. The form belongs to
+  the store, not to a record: `store_session` can copy a record into another store, which keeps its own form (behaviour test
+  `swapping_the_session_stores_moves_the_exemption_with_its_store`). A dependent
+  crate cannot name the type (compile-fail case `session_addressing_is_not_nameable`). A third opt-out is an edit of
+  `addressing.rs`, and the guard behaviour tests (`session/guard_tests.rs`) judge the result: a device-bound session refuses an
+  unbound start and an unbound `PreKeySignalMessage`. This replaces the source test that counted `account_only` in the session
+  sources.
 - **Revocation and expiry timing.** No expiry: the key a binding names is judged by the held list at every bind and
   every send; point 8 and R3 bound the window.
 - **Bootstrap and stale-state recovery.** A responder that has never seen the account binds from the attached records
@@ -1764,3 +1777,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-25 | PS-592 (ADR 0025, crypto-engineer CE-PS592; rework after security-lead review SL-R3) | 2.2: the linking bundle's identity-key domain `pigeon.linking-bundle.v1` recorded as a designed row below the tested table (PS-594 moves it into the table with its line in `IDENTITY_KEY_SIGNING_DOMAINS`); the device-auth domain `pigeon.linking-close.v1` named. **2.6 rule change:** the CB1 bypass bullet no longer exempts the linking provisioning; it is a session-starting message with frame and CB1, sent to a verified linking target built only from a `VerifiedLinkingBundle`, held in memory only on both sides, `0x02` on the existing device (one send, one accepted `SignalMessage` reply), `0x01` then R3 on the new device (one send, the step-3 reply); its padding to exactly 256 KiB is a named exception to the Q2 rule, confirmed by the user on 2026-10-25 (ADR 0025 LV8). The decrypt-then-bind bypass sentence follows |
 | 2026-10-25 | PS-594 (crypto-engineer CE-PS594; crypto and wire slice of ADR 0025) | 2.2: the `LinkingBundle` row `pigeon.linking-bundle.v1` moved from the designed paragraph into the marked table, in the same change as its line in `IDENTITY_KEY_SIGNING_DOMAINS` and the constant `LINKING_BUNDLE_DOMAIN`; `pigeon.linking-close.v1` is registered (device-auth list). No rule changes |
 | 2026-10-29 | PS-745 (technical-director) | Status line updated 2026-10-29 (PS-745): the 2.7 status "Proposed ... awaiting review" is replaced: 2.7 is Accepted as a design because card PS-542 is Done (technical-director review and QA verification, 2026-10-24); the external review of the governance log (spec §4.6) is still pending and ADR 0024 (Proposed) amends 2.7. The header status line says the same. No rule of this ADR changes |
+| 2026-10-29 | PS-758 (crypto-engineer CE-PS758; guard replacement plan row C16) | 2.6 I1 and V5: the account-only exemption is held by visibility instead of a source test; see "The exemption is private to its two constructors" in the V5 bullet. No rule changes |

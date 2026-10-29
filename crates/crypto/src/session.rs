@@ -21,14 +21,15 @@
 //! `bind`. The two account-only constructors ([`Session::accept`] and
 //! [`Session::initiate_with_registration_id`]) are exempt, because they have no
 //! device key to sign or verify a binding with. They are the only way around the
-//! guard (a test pins that), and they go away with the removal slice of PS-438.
+//! guard (the opt-out is private to `addressing.rs`, and the tests of
+//! `guard_tests.rs` pin the behaviour), and they go away with the removal slice of PS-438.
 //! The linking provisioning is bound too, through [`linking`] (ADR 0025 §2.8.1).
 
 use std::sync::Arc;
 
 use libsignal_protocol::{
-    CiphertextMessage, InMemKyberPreKeyStore, InMemPreKeyStore, InMemSessionStore,
-    InMemSignedPreKeyStore, ProtocolAddress, message_encrypt,
+    CiphertextMessage, InMemKyberPreKeyStore, InMemPreKeyStore, InMemSignedPreKeyStore,
+    ProtocolAddress, message_encrypt,
 };
 use pigeon_proto::directory::OneTimePrekey;
 use zeroize::Zeroizing;
@@ -47,7 +48,7 @@ use crate::prekeys::{PrivatePrekeys, PublicBundle};
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
 use crate::registration_id::RegistrationId;
-use addressing::Addressing;
+use addressing::GuardedSessions;
 use binding::Initiation;
 use decrypt::decrypt_wrapped;
 
@@ -100,15 +101,13 @@ pub struct Session {
     remote: ProtocolAddress,
     clock: Arc<dyn Clock>,
     identity: LocalIdentityStore,
-    sessions: InMemSessionStore,
+    sessions: GuardedSessions,
     pre_keys: InMemPreKeyStore,
     signed_pre_keys: InMemSignedPreKeyStore,
     kyber_pre_keys: InMemKyberPreKeyStore,
     /// Set only by [`Session::initiate_to_device_with_registration_id`]: whom
     /// this device started the session with (CB1 rule I1).
     initiation: Option<Initiation>,
-    /// Whether the plain `encrypt` and `decrypt` enforce CB1 (see [`Addressing`]).
-    addressing: Addressing,
 }
 
 impl Session {
@@ -143,8 +142,7 @@ impl Session {
         remote_device: DeviceId,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
-        let remote = protocol_address(remote_account, remote_device)?;
-        Ok(Self::accept_at(own, prekeys, remote, clock)?.account_only())
+        Self::accept_account_only(own, prekeys, remote_account, remote_device, clock)
     }
 
     /// Prepares the responder side for a first message from the device
@@ -204,17 +202,14 @@ impl Session {
         remote: &PublicBundle,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
-        let remote_address = protocol_address(remote_account, remote.device_id())?;
-        let session = Self::initiate_at(
+        Self::initiate_account_only(
             own,
             own_device_id,
             registration_id,
             remote_account,
-            remote_address,
             remote,
             clock,
-        )?;
-        Ok(session.account_only())
+        )
     }
 
     /// Starts a session with the device `remote` names (PQXDH, initiator

@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// `<crate::seed::Seed>::generate`.
-fn other() -> Result<Seed, CryptoError> {
-    <crate::seed::Seed>::generate(&mut OsRng.unwrap_err())
-}

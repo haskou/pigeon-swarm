@@ -1,10 +1,29 @@
 error[E0624]: associated function `generate` is private
  --> tests/ui/fail/seed_generate_is_not_public.rs:7:19
   |
-7 |     let _ = Seed::generate(rng);
-  |                   ^^^^^^^^ private associated function
+7 |       let _ = Seed::generate(rng);
+  |                     ^^^^^^^^ private associated function
   |
  ::: src/seed.rs
   |
-  |     pub(crate) fn generate<R: CryptoRng + ?Sized>(rng: &mut R) -> Result<Self, CryptoError> {
-  |     --------------------------------------------------------------------------------------- private associated function defined here
+  | /     pub(crate) fn generate<R: CryptoRng + ?Sized>(
+  | |         rng: &mut R,
+  | |         _creation: Token,
+  | |     ) -> Result<Self, CryptoError> {
+  | |__________________________________- private associated function defined here
+
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+ --> tests/ui/fail/seed_generate_is_not_public.rs:7:13
+  |
+7 |     let _ = Seed::generate(rng);
+  |             ^^^^^^^^^^^^^^----- argument #2 of type `creation::Token` is missing
+  |
+note: associated function defined here
+ --> src/seed.rs
+  |
+  |     pub(crate) fn generate<R: CryptoRng + ?Sized>(
+  |                   ^^^^^^^^
+help: provide the argument
+  |
+7 |     let _ = Seed::generate(rng, /* Token */);
+  |                               +++++++++++++

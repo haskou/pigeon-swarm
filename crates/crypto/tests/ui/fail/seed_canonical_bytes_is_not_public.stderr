@@ -1,0 +1,10 @@
+error[E0624]: method `canonical_bytes` is private
+ --> tests/ui/fail/seed_canonical_bytes_is_not_public.rs:8:10
+  |
+8 |     seed.canonical_bytes().len()
+  |          ^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/seed.rs
+  |
+  |     pub(crate) fn canonical_bytes(&self, creation: Token) -> &[u8; SEED_LEN] {
+  |     ------------------------------------------------------------------------ private method defined here

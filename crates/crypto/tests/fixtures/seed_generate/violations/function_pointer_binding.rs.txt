@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// Naming the function as a value is a use too.
-fn other() {
-    let make = Seed::generate::<UnwrapErr<OsRng>>;
-    let _ = make;
-}

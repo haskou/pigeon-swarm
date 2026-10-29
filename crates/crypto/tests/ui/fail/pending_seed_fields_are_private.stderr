@@ -1,0 +1,5 @@
+error[E0616]: field `seed` of struct `PendingSeed` is private
+ --> tests/ui/fail/pending_seed_fields_are_private.rs:7:21
+  |
+7 |     let _ = pending.seed;
+  |                     ^^^^ private field

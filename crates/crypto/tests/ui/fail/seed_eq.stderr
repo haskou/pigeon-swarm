@@ -9,5 +9,5 @@ error[E0369]: binary operation `==` cannot be applied to type `&Seed`
 note: `Seed` does not implement `PartialEq`
  --> src/seed.rs
   |
-  | pub struct Seed(Secret<[u8; SEED_LEN]>);
+  | pub struct Seed(SeedBlock);
   | ^^^^^^^^^^^^^^^ `Seed` is defined in another crate

@@ -15,6 +15,12 @@
 //! constructor, field, `Default`, `From` or `Clone`, so a client can only
 //! display or confirm a value it received from [`begin`]. `crates/core` and
 //! `crates/sdk` only forward the client's closure and move the value.
+//!
+//! This file is the only place that makes a `Token`, the capability that
+//! `Seed::generate` and the raw seed access of `Seed` require (ADR 0001 section
+//! 2.5, amendment A2). Its field is private and this module has no child module
+//! outside `cfg(test)` (a private field is visible to child modules), so no
+//! other file can make one, and none of the functions here hands one out.
 
 use rand09::Rng as _;
 use subtle::ConstantTimeEq as _;
@@ -33,6 +39,33 @@ pub const GROUP_COUNT: usize = 16;
 /// Characters per display group (spec §1 "Seed confirmation").
 pub const GROUP_LEN: usize = 4;
 
+/// The capability to make a new seed and to read the raw seed bytes: the
+/// creation flow's proof that a call is its own (ADR 0001 section 2.5,
+/// amendment A2).
+///
+/// `Seed::generate` and the raw access of `Seed` take a `Token` by value, so a
+/// call that does not hold one does not compile. The field is private to this
+/// module and the type has no derive, no `Default` and no constructor: it is
+/// not `Clone`, `Copy` or `Default`, and [`Token::mint`], private, is called
+/// only by [`begin`] and by the methods of [`PendingSeed`] (the test
+/// `the_creation_module_mints_the_token_only_where_pinned` parses this file and
+/// pins every definition and every mention of the token, and
+/// `the_capability_files_match_their_reviewed_digests` fails on any edit of this
+/// file until security-lead has reviewed it and the digest is updated).
+pub(crate) struct Token {
+    _creation_flow_only: (),
+}
+
+impl Token {
+    /// The one place that makes a token. Private: it is not reachable from any
+    /// other module and it is not wrapped.
+    const fn mint() -> Self {
+        Self {
+            _creation_flow_only: (),
+        }
+    }
+}
+
 // The groups cover the seed exactly, and the group draw is over a power of two
 // (review SL-PS114, INFO): a change of either constant fails the build.
 const _: () = assert!(GROUP_COUNT * GROUP_LEN == SEED_LEN);
@@ -44,8 +77,9 @@ const _: () = assert!(GROUP_COUNT.is_power_of_two());
 ///
 /// The randomness is not injectable on purpose (it is the crate's one
 /// aborting draw path, ADR 0013 section 3.6): a caller cannot hand in a
-/// weak or seeded generator. This is the only caller of `Seed::generate`
-/// (section 2.5 amendment A2, source test `seed_generate_is_called_only_by_creation_begin`).
+/// weak or seeded generator. This is the only caller of `Seed::generate`:
+/// the generator takes the `Token` that only this module makes (section 2.5
+/// amendment A2).
 ///
 /// # Errors
 ///
@@ -54,7 +88,7 @@ pub fn begin() -> Result<PendingSeed, CryptoError> {
     // ADR 0013 rows 1 and 2: the OS generator through the aborting draw path
     // (no secret exists yet to hedge with, section 3.4).
     let mut rng = AbortingRng;
-    let seed = Seed::generate(&mut rng)?;
+    let seed = Seed::generate(&mut rng, Token::mint())?;
     let group = rng.random_range(0..GROUP_COUNT);
     Ok(PendingSeed::new(seed, group))
 }
@@ -114,7 +148,8 @@ impl PendingSeed {
         // Every constructor of `Seed` admits only `[0-9a-z]`, so the buffer is
         // ASCII and this never fails; if it ever did, the display is refused as
         // used up (fail closed) rather than shown in some other form.
-        let Ok(text) = core::str::from_utf8(self.seed.canonical_bytes()) else {
+        let bytes = self.seed.canonical_bytes(Token::mint());
+        let Ok(text) = core::str::from_utf8(bytes) else {
             return Err(AlreadyDisplayed);
         };
         Ok(show(text))
@@ -153,7 +188,8 @@ impl PendingSeed {
             return Err(ConfirmError::Mismatch);
         }
         let start = self.group * GROUP_LEN;
-        let Some(asked) = self.seed.canonical_bytes().get(start..start + GROUP_LEN) else {
+        let bytes = self.seed.canonical_bytes(Token::mint());
+        let Some(asked) = bytes.get(start..start + GROUP_LEN) else {
             return Err(ConfirmError::Mismatch);
         };
         if bool::from(asked.ct_eq(typed.expose())) {
@@ -208,6 +244,28 @@ mod tests {
         assert_zeroize_on_drop::<PendingSeed>();
     }
 
+    /// Fails to build when `$type` implements `$trait`: the blanket impl and
+    /// the one for `$trait` both apply to such a type, so the call is
+    /// ambiguous (the technique of `static_assertions::assert_not_impl_any`).
+    macro_rules! assert_not_impl {
+        ($type:ty, $trait:path) => {
+            const _: fn() = || {
+                trait AmbiguousIfImplemented<Marker> {
+                    fn probe() {}
+                }
+                impl<T: ?Sized> AmbiguousIfImplemented<()> for T {}
+                impl<T: ?Sized + $trait> AmbiguousIfImplemented<u8> for T {}
+                let _ = <$type as AmbiguousIfImplemented<_>>::probe;
+            };
+        };
+    }
+
+    // The capability must not be copied or conjured: with any of these
+    // traits a `Token` could be made or duplicated outside this file.
+    assert_not_impl!(Token, Clone);
+    assert_not_impl!(Token, Copy);
+    assert_not_impl!(Token, Default);
+
     #[test]
     fn the_first_display_shows_the_64_canonical_characters() {
         let mut seed = pending(0);
@@ -232,7 +290,7 @@ mod tests {
     #[test]
     fn the_display_borrows_the_buffer_instead_of_copying_it() {
         let mut seed = pending(0);
-        let buffer = core::ptr::from_ref(seed.seed.canonical_bytes()).cast::<u8>();
+        let buffer = core::ptr::from_ref(seed.seed.canonical_bytes(Token::mint())).cast::<u8>();
         let shown_at = seed.expose_for_display(str::as_ptr).expect("first display");
         assert_eq!(shown_at, buffer, "the &str points into the zeroizing block");
     }
@@ -263,9 +321,12 @@ mod tests {
     #[test]
     fn the_confirmed_seed_keeps_the_same_heap_block() {
         let pending = displayed(3);
-        let block = core::ptr::from_ref(pending.seed.canonical_bytes());
+        let block = core::ptr::from_ref(pending.seed.canonical_bytes(Token::mint()));
         let seed = pending.confirm(group_text(3)).expect("right group");
-        assert_eq!(core::ptr::from_ref(seed.canonical_bytes()), block);
+        assert_eq!(
+            core::ptr::from_ref(seed.canonical_bytes(Token::mint())),
+            block
+        );
     }
 
     #[test]
@@ -345,7 +406,7 @@ mod tests {
         // A second run is a new seed: 64 random characters never repeat.
         let mut second = begin().expect("begin");
         let second_text_differs = second
-            .expose_for_display(|text| text.as_bytes() != confirmed.canonical_bytes())
+            .expose_for_display(|text| text.as_bytes() != confirmed.canonical_bytes(Token::mint()))
             .expect("first display");
         assert!(second_text_differs);
     }

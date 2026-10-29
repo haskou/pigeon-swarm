@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// Seed::generate in a comment is not a use: Seed::generate(&mut rng)
-/* <Seed>::generate and Self::generate in a block comment */
-fn other() -> &'static str {
-    "Seed::generate(&mut rng)"
-}

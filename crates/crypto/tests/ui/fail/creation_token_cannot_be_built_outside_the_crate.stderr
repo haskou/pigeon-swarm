@@ -1,0 +1,11 @@
+error[E0603]: struct `Token` is private
+ --> tests/ui/fail/creation_token_cannot_be_built_outside_the_crate.rs:5:38
+  |
+5 |     let _ = pigeon_crypto::creation::Token {
+  |                                      ^^^^^ private struct
+  |
+note: the struct `Token` is defined here
+ --> src/creation.rs
+  |
+  | pub(crate) struct Token {
+  | ^^^^^^^^^^^^^^^^^^^^^^^

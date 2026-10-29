@@ -1,7 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// A type alias instead of a use rename.
-type Generated = crate::seed::Seed;
-
-fn other() -> Result<Generated, CryptoError> {
-    Generated::generate(&mut OsRng.unwrap_err())
-}

@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// A turbofish between the name and the call.
-fn other() -> Result<Seed, CryptoError> {
-    Seed::generate::<UnwrapErr<OsRng>>(&mut OsRng.unwrap_err())
-}

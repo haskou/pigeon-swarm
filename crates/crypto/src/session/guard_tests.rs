@@ -213,162 +213,45 @@ fn the_account_only_constructors_are_the_only_way_around_the_guard() {
     }
 }
 
-/// Where a source file names the account-only exemption.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct ExemptionUses {
-    /// Occurrences of the `AccountOnly` variant, in any path.
-    variant: usize,
-    /// Occurrences of the `account_only` identifier as a whole word, called or not.
-    word: usize,
-    /// Occurrences of the method call `.account_only()`.
-    calls: usize,
-}
-
-fn is_identifier_char(character: char) -> bool {
-    character.is_alphanumeric() || character == '_'
-}
-
-/// Counts the uses of the exemption in `source`. A longer identifier such as
-/// `with_account_only_addresses` is not a use; a bare `account_only`, passed as a
-/// function or called, is.
-fn exemption_uses(source: &str) -> ExemptionUses {
-    const WORD: &str = "account_only";
-    let word = source
-        .match_indices(WORD)
-        .filter(|(start, _)| {
-            let before = source[..*start].chars().next_back();
-            let after = source[start + WORD.len()..].chars().next();
-            !before.is_some_and(is_identifier_char) && !after.is_some_and(is_identifier_char)
-        })
-        .count();
-    ExemptionUses {
-        variant: source.matches("AccountOnly").count(),
-        word,
-        calls: source.matches(".account_only()").count(),
-    }
-}
-
-/// How many method calls of the exemption the file may hold: `session.rs` holds
-/// the two named constructors, every other file holds none.
-const SESSION_FILE_ALLOWED_CALLS: usize = 2;
-
-/// Why `source`, the file `name`, opts out of the guard where it must not, or
-/// `None` when it is clean. `addressing.rs` defines the exemption and is not
-/// scanned here.
-fn exemption_leak(name: &str, source: &str) -> Option<String> {
-    let allowed_calls = if name == "session.rs" {
-        SESSION_FILE_ALLOWED_CALLS
-    } else {
-        0
-    };
-    let uses = exemption_uses(source);
-    let expected = ExemptionUses {
-        variant: 0,
-        word: allowed_calls,
-        calls: allowed_calls,
-    };
-    (uses != expected).then(|| format!("{name}: {uses:?}, allowed {expected:?}"))
-}
-
-/// Every `.rs` file under `directory`, recursively.
-fn rust_files_under(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
-    let mut entries: Vec<_> = std::fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
-            rust_files_under(&path, found);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            found.push(path);
-        }
-    }
-}
-
-/// The session module's sources: `session.rs` and everything under `session/`,
-/// so a file added later is scanned without editing this test. This file holds
-/// the fixtures below and `addressing.rs` defines the exemption: neither is scanned.
-fn scanned_session_sources() -> Vec<(String, String)> {
-    let source_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut paths = vec![source_root.join("session.rs")];
-    rust_files_under(&source_root.join("session"), &mut paths);
-    paths
-        .into_iter()
-        .filter(|path| !path.ends_with("addressing.rs") && !path.ends_with("guard_tests.rs"))
-        .map(|path| {
-            let name = path
-                .strip_prefix(&source_root)
-                .unwrap()
-                .display()
-                .to_string()
-                .replace('\\', "/");
-            (name, std::fs::read_to_string(&path).unwrap())
-        })
-        .collect()
-}
-
-/// The exemption is written in two places only: the two constructors in
-/// `session.rs`, plus its definition in `addressing.rs`. A new call of
-/// `account_only()`, a new `Addressing::AccountOnly`, or either in a new file
-/// fails here, so the exemption cannot spread without a reviewer seeing this
-/// test change.
+/// ADR 0011 section 2.6, V5 (PS-758): the addressing form is a private field of
+/// the session store, so code that holds two sessions can only move a store with
+/// its form. Swapping the stores of a device-bound and an account-only session
+/// leaves each store with its own form: nothing seals unbound.
 #[test]
-fn nothing_but_the_two_account_only_constructors_opts_out_of_the_guard() {
-    let sources = scanned_session_sources();
-    let names: Vec<&str> = sources.iter().map(|(name, _)| name.as_str()).collect();
-    for expected in ["session.rs", "session/handshake.rs", "session/binding.rs"] {
-        assert!(
-            names.contains(&expected),
-            "{expected} not scanned: {names:?}"
-        );
-    }
-    let leaks: Vec<String> = sources
-        .iter()
-        .filter_map(|(name, source)| exemption_leak(name, source))
-        .collect();
-    assert!(leaks.is_empty(), "{leaks:?}");
-
-    let addressing = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/session/addressing.rs"),
+fn swapping_the_session_stores_moves_the_exemption_with_its_store() {
+    let (alice, bob) = alice_and_bob();
+    let published = bob.publish();
+    let bob_account = AccountId::of(&bob.identity.public_key().unwrap());
+    let (bundle, _private) = generate_prekeys_with_registration_id(
+        &bob.identity,
+        bob.device_id,
+        RegistrationId::generate(),
+        clock().as_ref(),
     )
     .unwrap();
-    assert_eq!(addressing.matches("Addressing::AccountOnly").count(), 1);
-}
+    let mut account_only = Session::initiate_with_registration_id(
+        &alice.identity,
+        alice.device_id,
+        RegistrationId::generate(),
+        &bob_account,
+        &bundle,
+        clock(),
+    )
+    .unwrap();
+    let mut device_bound = alice.initiate(&bob, &published, clock());
 
-const TWO_CONSTRUCTORS: &str = "a(){ x.account_only() } b(){ y.account_only() }";
+    // Only the stores swap: each session now looks up its own address in a
+    // store that holds the other's record, so neither seals anything.
+    std::mem::swap(&mut account_only.sessions, &mut device_bound.sessions);
+    assert!(account_only.encrypt(b"x").is_err());
+    assert!(device_bound.encrypt(b"x").is_err());
 
-#[test]
-fn the_exemption_scanner_accepts_the_two_constructors_in_session_rs() {
-    assert_eq!(exemption_leak("session.rs", TWO_CONSTRUCTORS), None);
-}
-
-#[test]
-fn the_exemption_scanner_flags_a_literal_variant_in_session_rs() {
-    let escape = format!("{TWO_CONSTRUCTORS} c(){{ Addressing::AccountOnly }}");
-    assert!(exemption_leak("session.rs", &escape).is_some());
-}
-
-#[test]
-fn the_exemption_scanner_flags_a_third_call_in_session_rs() {
-    let escape = format!("{TWO_CONSTRUCTORS} c(){{ z.account_only() }}");
-    assert!(exemption_leak("session.rs", &escape).is_some());
-}
-
-#[test]
-fn the_exemption_scanner_flags_the_method_passed_as_a_function() {
-    let escape = format!("{TWO_CONSTRUCTORS} c(){{ f(Builder::account_only) }}");
-    assert!(exemption_leak("session.rs", &escape).is_some());
-}
-
-#[test]
-fn the_exemption_scanner_flags_a_call_in_a_file_added_under_session() {
-    assert!(exemption_leak("session/new_file.rs", "fn f(){ x.account_only() }").is_some());
-    assert!(exemption_leak("session/new_file.rs", "use A::AccountOnly;").is_some());
-}
-
-#[test]
-fn the_exemption_scanner_ignores_longer_identifiers() {
-    let source = "fn with_account_only_addresses_the_holder() {}";
-    assert_eq!(exemption_leak("session/tests.rs", source), None);
+    // The stores and the remote addresses swap: the sessions trade places, and
+    // the device-bound state still refuses its unbound start.
+    std::mem::swap(&mut account_only.remote, &mut device_bound.remote);
+    assert_eq!(
+        account_only.encrypt(b"x").err(),
+        Some(CryptoError::BindingRequired)
+    );
+    assert!(device_bound.encrypt(b"x").is_ok());
 }

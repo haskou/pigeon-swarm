@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The recovery seed (spec §3.1, ADR 0001 sections 2.1, 2.2 and 2.5).
 
+mod block;
 mod generation;
 pub(crate) mod typed;
 
+use crate::creation::Token;
 use crate::error::{CryptoError, SeedError};
 use crate::history::error::HistoryError;
 use crate::history::keys::HistoryKey;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_pq::IdentityPqKey;
-use crate::random::process_context::{ProcessContext, hedged_with_context};
-use crate::secret::Secret;
+use crate::random::process_context::ProcessContext;
 use crate::session::linking::error::ProvisioningError;
 use crate::session::linking::plaintext::ProvisioningPlaintext;
+use block::SeedBlock;
 use rand09::CryptoRng;
 use zeroize::ZeroizeOnDrop;
 
@@ -31,7 +33,7 @@ pub(crate) const SEED_LEN: usize = 64;
 /// ([`Seed::provision_into`]). A new seed comes only from the creation flow
 /// ([`crate::creation::begin`]); the history key belongs to a later card
 /// (ADR 0001 section 2.5).
-pub struct Seed(Secret<[u8; SEED_LEN]>);
+pub struct Seed(SeedBlock);
 
 impl ZeroizeOnDrop for Seed {}
 
@@ -54,9 +56,11 @@ impl Seed {
         if let Some(index) = payload.iter().position(|byte| !is_seed_byte(*byte)) {
             return Err(SeedError::InvalidCharacter { index });
         }
-        let mut seed = Self(Secret::zeroed());
-        seed.0.fill_in_place().copy_from_slice(payload);
-        Ok(seed)
+        let block = SeedBlock::filled(|bytes| {
+            bytes.copy_from_slice(payload);
+            Ok::<(), SeedError>(())
+        })?;
+        Ok(Self(block))
     }
 
     /// Reads a seed that a human typed or pasted (recovery, ADR 0001 section 2.2).
@@ -77,30 +81,32 @@ impl Seed {
     /// [`SeedError::TooShort`] if fewer than 64 were kept at the end. The
     /// error never contains a character of the input.
     pub fn parse_typed(input: &str) -> Result<Self, SeedError> {
-        let mut seed = Self(Secret::zeroed());
-        typed::normalize_typed(input, seed.0.fill_in_place())?;
-        Ok(seed)
+        let block = SeedBlock::filled(|bytes| typed::normalize_typed(input, bytes))?;
+        Ok(Self(block))
     }
 
     /// Makes a new random seed (ADR 0001 section 2.6, "wrap for generation"):
     /// libsignal's `AccountEntropyPool::generate` with the caller's CSPRNG,
     /// written straight into the zeroizing block (see [`generation`]).
     ///
-    /// `pub(crate)`, never `pub`, with exactly one caller,
-    /// [`crate::creation::begin`] (section 2.5 amendment A2; pinned by the source test
-    /// `seed_generate_is_called_only_by_creation_begin`).
+    /// `pub(crate)`, never `pub`, and it takes the creation flow's [`Token`]
+    /// by value: only `creation.rs` makes one, so [`crate::creation::begin`] is
+    /// the one caller (section 2.5 amendment A2; the compiler holds it, with
+    /// the `seed_generate_is_not_public` compile-fail case).
     ///
     /// # Errors
     ///
     /// [`CryptoError::Internal`] if libsignal's output is not 64 characters of
     /// `[0-9a-z]` (an upstream format change, the fallback trigger of section 2.6).
-    pub(crate) fn generate<R: CryptoRng + ?Sized>(rng: &mut R) -> Result<Self, CryptoError> {
-        let mut seed = Self(Secret::zeroed());
-        generation::write_new_pool(rng, seed.0.fill_in_place())?;
-        if !seed.0.expose().iter().all(|byte| is_seed_byte(*byte)) {
+    pub(crate) fn generate<R: CryptoRng + ?Sized>(
+        rng: &mut R,
+        _creation: Token,
+    ) -> Result<Self, CryptoError> {
+        let block = SeedBlock::filled(|bytes| generation::write_new_pool(rng, bytes))?;
+        if !block.is_canonical() {
             return Err(CryptoError::Internal);
         }
-        Ok(seed)
+        Ok(Self(block))
     }
 
     /// Derives the account identity private key (ADR 0001 section 2.3).
@@ -112,7 +118,7 @@ impl Seed {
     ///
     /// [`CryptoError::Internal`] if HKDF fails, which it does not for 32 bytes.
     pub fn identity(&self) -> Result<IdentityPrivateKey, CryptoError> {
-        IdentityPrivateKey::derive_from_seed(self.0.expose())
+        self.0.identity()
     }
 
     /// The ML-DSA-65 identity signing key of the account (ADR 0012 section
@@ -124,30 +130,32 @@ impl Seed {
     ///
     /// [`CryptoError::Internal`] if HKDF fails, which it does not for 32 bytes.
     pub fn identity_pq(&self) -> Result<IdentityPqKey, CryptoError> {
-        IdentityPqKey::derive_from_seed(self.0.expose())
+        self.0.identity_pq()
     }
 
     /// The history root key of `key_version` (ADR 0019 section 2.3):
     /// `HKDF-SHA256(salt = none, IKM = the seed, info = the root label of the
     /// version)`, so every device and a recovery derive the same key. Crate-private:
     /// the key is only the PRK of the per-object key derivation and never leaves
-    /// the history module. Here, next to [`Seed::identity`], so the raw seed
-    /// bytes still have their two owners only (`creation.rs`, `seed.rs`).
+    /// the history module. Derived inside `seed/block.rs`, the one module that
+    /// reads the seed bytes.
     ///
     /// # Errors
     ///
     /// The key-version error of [`HistoryError`] for a version that has no root
     /// label.
     pub(crate) fn history_key(&self, key_version: u8) -> Result<HistoryKey, HistoryError> {
-        HistoryKey::derive_from_seed(self.0.expose(), key_version)
+        self.0.history_key(key_version)
     }
 
     /// Crate-private raw access to the 64 canonical bytes, for the creation
     /// flow only: the one-time display and the confirmation (ADR 0001 section
-    /// 2.5, "raw buffer access" is `pub(crate)`, never `pub`). The test
-    /// `raw_seed_access_is_used_only_by_the_creation_flow` keeps it there.
-    pub(crate) fn canonical_bytes(&self) -> &[u8; SEED_LEN] {
-        self.0.expose()
+    /// 2.5, "raw buffer access" is `pub(crate)`, never `pub`). It takes the
+    /// creation flow's [`Token`], which only `creation.rs` makes, so no other
+    /// module can call it. The derivations read the block inside
+    /// `seed/block.rs` and need no token.
+    pub(crate) fn canonical_bytes(&self, creation: Token) -> &[u8; SEED_LEN] {
+        self.0.canonical_bytes(creation)
     }
 
     /// Writes the root key hedged with this seed into `root_key` (ADR 0013
@@ -156,16 +164,9 @@ impl Seed {
     /// `context` comes from `ProcessState::next_context` with the root-key
     /// domain: the same seed on two profiles of one account, or twice in one
     /// process, must not give the same root key when the generator repeats
-    /// `R` (audit finding AUD-CRY L5, card PS-746). Here, next to
-    /// [`Seed::canonical_bytes`], so the raw seed bytes still have their two
-    /// owners only (`creation.rs`, `seed.rs`).
+    /// `R` (audit finding AUD-CRY L5, card PS-746).
     pub(crate) fn hedge_root_key_into(&self, context: ProcessContext, root_key: &mut [u8; 32]) {
-        hedged_with_context(
-            crate::random::ROOT_KEY_DOMAIN,
-            self.canonical_bytes(),
-            context,
-            root_key,
-        );
+        self.0.hedge_root_key_into(context, root_key);
     }
 
     /// The provisioning exit of the seed (ADR 0001 section 2.5 \[A1\]; ADR
@@ -183,14 +184,7 @@ impl Seed {
         &self,
         plaintext: &mut ProvisioningPlaintext,
     ) -> Result<(), ProvisioningError> {
-        plaintext.append_secret(self.0.expose())
-    }
-}
-
-#[cfg(test)]
-impl Seed {
-    pub(crate) fn zeroed() -> Self {
-        Self(Secret::zeroed())
+        self.0.provision_into(plaintext)
     }
 }
 
@@ -208,24 +202,23 @@ mod tests {
 
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
-    /// The `ZeroizeOnDrop` marker above is hand-written, so this test binds
-    /// the field type: if the field stops being a `Secret<[u8; 64]>` (and so
-    /// stops being wiped by `Secret`'s zeroizing block) this does not compile.
+    /// The `ZeroizeOnDrop` marker on `Seed` is hand-written, so this test binds
+    /// the field type: if the field stops being the wiping `SeedBlock` this does
+    /// not compile (the block's own test binds its `Secret`).
     #[test]
     fn seed_is_zeroize_on_drop_heap_storage() {
-        const _: fn(Seed) -> Secret<[u8; SEED_LEN]> = |seed| seed.0;
-        assert_zeroize_on_drop::<Secret<[u8; SEED_LEN]>>();
+        const _: fn(Seed) -> SeedBlock = |seed| seed.0;
+        assert_zeroize_on_drop::<SeedBlock>();
         assert_zeroize_on_drop::<Seed>();
         assert_eq!(SEED_LEN, 64);
         // One pointer wide: the 64 bytes live on the heap.
         assert_eq!(size_of::<Seed>(), size_of::<usize>());
-        assert_eq!(Seed::zeroed().0.expose().len(), SEED_LEN);
     }
 
     #[test]
     fn provisioning_accepts_exactly_64_canonical_bytes() {
         let seed = Seed::from_provisioning(VECTOR_ONE).expect("canonical seed");
-        assert_eq!(seed.0.expose(), VECTOR_ONE);
+        assert_eq!(seed.0.bytes_for_tests(), VECTOR_ONE);
     }
 
     #[test]
@@ -266,14 +259,14 @@ mod tests {
     fn typed_input_is_lowercased_and_separators_are_dropped() {
         let typed = "ABCD efgh-ijkl\u{00A0}mnop\tqrst\u{2014}uvwx\nyz01\r2345 6789 abcd efgh ijkl mnop qrst uvwx yz01";
         let seed = Seed::parse_typed(typed).expect("grouped seed");
-        assert_eq!(seed.0.expose(), VECTOR_ONE);
+        assert_eq!(seed.0.bytes_for_tests(), VECTOR_ONE);
     }
 
     #[test]
     fn typed_canonical_input_is_unchanged() {
         let canonical = std::str::from_utf8(VECTOR_ONE).expect("ascii");
         let seed = Seed::parse_typed(canonical).expect("canonical seed");
-        assert_eq!(seed.0.expose(), VECTOR_ONE);
+        assert_eq!(seed.0.bytes_for_tests(), VECTOR_ONE);
     }
 
     #[test]
@@ -365,7 +358,7 @@ mod tests {
         let expected: [u8; 32] = derive_with(
             &r,
             crate::random::ROOT_KEY_DOMAIN,
-            seed.canonical_bytes(),
+            seed.0.bytes_for_tests(),
             &[],
             &[&context.to_bytes()],
         );

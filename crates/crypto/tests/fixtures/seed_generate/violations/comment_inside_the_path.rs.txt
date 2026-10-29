@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// A comment between the type and `::` (blanked to spaces, then compacted).
-fn other() -> Result<Seed, CryptoError> {
-    Seed/* x */::generate(&mut OsRng.unwrap_err())
-}

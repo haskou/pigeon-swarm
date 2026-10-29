@@ -1,0 +1,19 @@
+error[E0432]: unresolved import `pigeon_crypto::session::addressing::Addressing`
+ --> tests/ui/fail/session_addressing_is_not_nameable.rs:5:5
+  |
+5 | use pigeon_crypto::session::addressing::Addressing;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^----------
+  |                                         |
+  |                                         no `Addressing` in `session::addressing`
+
+error[E0603]: module `addressing` is private
+ --> tests/ui/fail/session_addressing_is_not_nameable.rs:5:29
+  |
+5 | use pigeon_crypto::session::addressing::Addressing;
+  |                             ^^^^^^^^^^ private module
+  |
+note: the module `addressing` is defined here
+ --> src/session.rs
+  |
+  | mod addressing;
+  | ^^^^^^^^^^^^^^

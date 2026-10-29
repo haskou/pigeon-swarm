@@ -280,6 +280,19 @@ A test is in one group only (the first override that matches wins). A test that
 is both goes to `nested-cargo`, so the override of that group comes first.
 No test is skipped, no retry is added and no time bound is widened.
 
+A `trybuild` test with many compile-fail files is cheap only if the compile-fail
+files have a `TestCases` of their own. trybuild checks all the compile-fail files of a
+run with one `cargo check --keep-going` when that run has no `pass` file; a run
+that mixes both kinds starts one nested `cargo` per file (191 calls, 27 s warm,
+for `secret_types_ui`; with two `TestCases`, one per kind, 4 s warm and the same
+200 files compiled and compared). Every file is still compiled and its `.stderr`
+compared. For a handful of files (`linking_gate_ui`, 5) do not split: the
+compile-fail run is a `check` of the whole dependency graph, which a cold target
+volume pays once (about 12 s more for `pigeon-node`) and saves less than that.
+The nested builds cannot share the artifacts of the outer build: trybuild fixes
+`CARGO_TARGET_DIR` to `<target>/tests/trybuild` (one directory for all crates)
+and its own rustflags.
+
 Add a new heavy test to a group in the same change. `just test` runs
 `python3 tools/dev/nextest-groups-check.py` first. It finds the heavy tests by
 their source: a test binary (`tests/*.rs`, `tests/*/main.rs`, with the helper

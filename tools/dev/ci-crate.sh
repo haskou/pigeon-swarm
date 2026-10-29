@@ -58,7 +58,14 @@
 # Run from the repo root. Exit codes: 0 all stages passed, 1 a stage failed,
 # 2 usage error.
 #
-# Self-test, docker-free: `bash tools/dev/ci-crate-selftest.sh`.
+# Self-test, docker-free: `bash tools/dev/ci-crate-selftest.sh`. A real run (not
+# `--plan`) executes it FIRST and stops with exit 1 when it fails (PS-790): the
+# self-test reads the marker files of the repository (the completeness guard and
+# the scan anchors), so a card that deletes or adds one without its row in this
+# script fails its own card tier instead of leaving the drift for a later card.
+# It costs about 20 s; the run prints the measured seconds. The self-test sets
+# CI_CRATE_SELFTEST_RUNNING for the children it starts, which skips this step
+# (otherwise its end-to-end runs would start the self-test again, without end).
 
 cc_here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=tools/dev/ci-stages.sh
@@ -400,16 +407,38 @@ cc_select_stages() {
     fi
 }
 
-# Real runs only: the two overrides replace the repository's metadata and the
-# `just` executable, so a green result with either set proves nothing about the
-# card. Say so on the console where the reviewer reads the run.
+# Real runs only: the overrides replace the repository's metadata and the
+# `just` executable, or (CI_CRATE_SELFTEST_RUNNING) skip the self-test, so a
+# green result with any of them set proves nothing about the card. Say so on the
+# console where the reviewer reads the run.
 cc_warn_overrides() {
     local variable
-    for variable in CI_CRATE_METADATA CI_CRATE_JUST; do
+    for variable in CI_CRATE_METADATA CI_CRATE_JUST CI_CRATE_SELFTEST_RUNNING; do
         if [[ -n ${!variable:-} ]]; then
             echo "ci-crate: WARNING $variable is set (${!variable}): test override, this run is not a card-tier result" >&2
         fi
     done
+}
+
+# Runs the docker-free self-test of this script before any stage (PS-790) and
+# fails the card tier when it fails. Its output is held back and printed only on
+# failure: it is long and the PASS line carries the cost in seconds. Skipped when
+# the self-test itself started this run (see the header).
+cc_run_selftest() {
+    if [[ -n ${CI_CRATE_SELFTEST_RUNNING:-} ]]; then
+        return 0
+    fi
+    local log started=$SECONDS
+    log=$(mktemp)
+    echo "ci-crate: selftest: bash tools/dev/ci-crate-selftest.sh (docker-free, runs first)"
+    if ! bash "$cc_here/ci-crate-selftest.sh" >"$log" 2>&1; then
+        cat "$log"
+        rm -f "$log"
+        echo "ci-crate: selftest FAILED after $((SECONDS - started)) s: fix the marker rows or the script before the card tier goes on" >&2
+        return 1
+    fi
+    rm -f "$log"
+    echo "ci-crate: selftest passed in $((SECONDS - started)) s"
 }
 
 cc_main() {
@@ -473,6 +502,7 @@ cc_main() {
     cc_warn_overrides
     printf 'ci-crate: crates: %s\n' "${CC_CLOSURE[*]}"
     printf 'ci-crate: stages: %s\n' "${CC_STAGES[*]}"
+    cc_run_selftest || return 1
     ci_run_stages "${CC_STAGES[@]}" || return 1
 }
 

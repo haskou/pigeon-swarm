@@ -173,7 +173,17 @@ packages you name and everything that depends on them:
    tests run. A name that is not a workspace member, no name, or metadata it cannot
    parse stops with exit 2; `pigeon-guards` stops with "tools/guards is its own
    workspace: use just guards".
-2. **Stages**, in this order, all of them run even after a red one and the run ends
+2. **Self-test first.** A real run starts with `bash tools/dev/ci-crate-selftest.sh`
+   (docker-free, about 15 s, printed as `ci-crate: selftest passed in N s`) and stops
+   with exit 1 and the self-test's own output when it fails; no stage runs after a red
+   self-test. The self-test reads the repository (the scan completeness guard and the
+   anchors of `cc_scan`), so a card that deletes a marker file, or adds one without its
+   row in `tools/dev/ci-crate.sh` or the self-test, fails its own card tier instead of
+   leaving the drift red on `main` for a later card. `ci-crate-plan` does not run it.
+   The self-test's own end-to-end runs set `CI_CRATE_SELFTEST_RUNNING` to skip this step
+   (no endless recursion); a real run that sets it prints a loud warning, like the other
+   test overrides, and `./dev` does not forward it.
+3. **Stages**, in this order, all of them run even after a red one and the run ends
    with one PASS/FAIL line each (the runner of `just ci`, `tools/dev/ci-stages.sh`):
 
    | Stage | Runs |
@@ -188,7 +198,7 @@ packages you name and everything that depends on them:
 
    There is no `deny` and no `shellcheck` stage: a card that changes a crate's
    `Cargo.toml` runs `./dev just deny` too (and `./dev just shellcheck` if it touches a
-   shell script, which already puts it on the full tier, item 5). There is no timing
+   shell script, which already puts it on the full tier, item 6). There is no timing
    stage.
    **Tests that depend on files outside their crate always run.** The `test` stage
    adds them to every run, whatever the packages, because `rdeps()` alone skips them
@@ -216,12 +226,12 @@ packages you name and everything that depends on them:
    file that names where it lives is a marker file, whatever the shape of the walk;
    a new file of that kind needs a reasoned row). Every marker is planted in a
    scratch copy by the self-test.
-3. **`wasm` needs the wasm image.** `./dev` picks it only for `just ci` and `just
+4. **`wasm` needs the wasm image.** `./dev` picks it only for `just ci` and `just
    wasm`; for the card tier write `DEV_WASM=1 ./dev just ci-crate pigeon-crypto`.
    Without the image the stage fails with that hint, it never skips.
-4. **Dry run.** `./dev just ci-crate-plan <package>...` prints the set, the stages
+5. **Dry run.** `./dev just ci-crate-plan <package>...` prints the set, the stages
    and the exact commands, and runs nothing.
-5. **When the card tier is enough (closed list).** Only when every file the card
+6. **When the card tier is enough (closed list).** Only when every file the card
    changes is under `crates/<x>/`, `apps/<x>/`, `docs/`, `internal/` or `design/`,
    plus group entries in `.config/nextest.toml`. A change to a crate's `Cargo.toml`
    also runs `./dev just deny`. **Anything else runs the full `./dev just ci`**: the

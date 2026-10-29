@@ -36,6 +36,8 @@ ci-selftest:
 # they cover is in that set. Keeps going after a red stage. The full `just ci` is
 # unchanged and stays the release tier. Example: `./dev just ci-crate pigeon-sdk`.
 # With crypto or platform in the set run `DEV_WASM=1 ./dev just ci-crate ...` (wasm image).
+# It first runs the docker-free `ci-crate` self-test (about 15 s, PS-790) and stops when it
+# fails: marker-file drift fails on the card that causes it. `ci-crate-plan` does not.
 ci-crate +packages:
     bash tools/dev/ci-crate.sh {{ packages }}
 

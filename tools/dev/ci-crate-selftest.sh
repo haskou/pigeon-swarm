@@ -11,6 +11,10 @@
 # assertions to REJECT every bug, so a vacuous assertion cannot pass.
 set -euo pipefail
 
+# Card-tier runs (cc_main) start this self-test first (PS-790). The runs this file
+# starts itself must not start it again: the variable makes cc_run_selftest skip.
+export CI_CRATE_SELFTEST_RUNNING=1
+
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=tools/dev/ci-crate.sh
 source "$here/ci-crate.sh"
@@ -1419,6 +1423,69 @@ out=$(env -u CI_CRATE_METADATA CC_SCRIPT="$here/ci-crate.sh" EXEC_LOG="$work/mai
 grep -qF 'ci-crate: crates: pigeon-image' <<<"$out" || fail "real metadata run: no crates line: $out"
 if grep -qF 'WARNING CI_CRATE_METADATA' <<<"$out"; then
     fail "real metadata run: the metadata override is not set but the warning was printed"
+fi
+
+# The self-test step of a real run (PS-790): it runs before any stage, a red
+# self-test stops the run with exit 1 before a single stage starts, and the runs
+# this file starts itself skip it. A stub stands in for the self-test in a copy of
+# the scripts (the real one would start itself again); the stub records its call
+# in the same log as the fake cc_exec, so the order is visible.
+echo "== self-test step: first, fatal, skipped inside the self-test =="
+step_dir=$work/selftest-step
+mkdir -p "$step_dir"
+cp "$here/ci-crate.sh" "$here/ci-stages.sh" "$step_dir/"
+cat >"$step_dir/ci-crate-selftest.sh" <<'EOF'
+printf 'selftest-stub\n' >>"$EXEC_LOG"
+exit "${STUB_EXIT:-0}"
+EOF
+step_code=0
+step_out=""
+# step_run <stub exit> <env assignment or empty> <package>... sets step_code and step_out.
+step_run() {
+    local stub_exit=$1 guard=$2
+    shift 2
+    step_code=0
+    : >"$work/main-exec.log"
+    step_out=$(env -u CI_CRATE_SELFTEST_RUNNING ${guard:+"$guard"} STUB_EXIT="$stub_exit" \
+        CC_SCRIPT="$step_dir/ci-crate.sh" EXEC_LOG="$work/main-exec.log" FAIL_PREFIX="" \
+        CI_CRATE_METADATA="$fixture" CI_CRATE_JUST=just PATH="$work/fake-bin:$PATH" \
+        bash "$work/driver.sh" "$@" 2>&1) || step_code=$?
+}
+
+step_run 0 "" pigeon-platform
+[[ $step_code -eq 0 ]] || fail "selftest step green: exit $step_code, want 0: $step_out"
+[[ $(head -n 1 "$work/main-exec.log") == selftest-stub ]] \
+    || fail "selftest step green: the self-test did not run first: $(head -n 2 "$work/main-exec.log")"
+[[ $(grep -c '^selftest-stub$' "$work/main-exec.log") -eq 1 ]] \
+    || fail "selftest step green: the self-test must run exactly once"
+grep -q '^ci-crate: selftest passed in [0-9]* s$' <<<"$step_out" \
+    || fail "selftest step green: the cost line is missing: $step_out"
+[[ $(sed -n '2p' "$work/main-exec.log") == 'cargo fmt '* ]] \
+    || fail "selftest step green: the stages did not start after it: $(head -n 3 "$work/main-exec.log")"
+
+step_run 1 "" pigeon-platform
+[[ $step_code -eq 1 ]] || fail "selftest step red: exit $step_code, want 1: $step_out"
+[[ $(<"$work/main-exec.log") == selftest-stub ]] \
+    || fail "selftest step red: a stage ran after a red self-test: $(<"$work/main-exec.log")"
+grep -qF 'selftest FAILED' <<<"$step_out" || fail "selftest step red: no failure line: $step_out"
+
+step_run 1 "CI_CRATE_SELFTEST_RUNNING=1" pigeon-platform
+[[ $step_code -eq 0 ]] || fail "selftest step skipped: exit $step_code, want 0: $step_out"
+if grep -q '^selftest-stub$' "$work/main-exec.log"; then
+    fail "selftest step skipped: the self-test ran inside the self-test"
+fi
+grep -qF 'WARNING CI_CRATE_SELFTEST_RUNNING is set' <<<"$step_out" \
+    || fail "selftest step skipped: no override warning: $step_out"
+
+# Plan mode runs nothing, the self-test included.
+: >"$work/main-exec.log"
+plan_step_code=0
+env -u CI_CRATE_SELFTEST_RUNNING STUB_EXIT=1 CC_SCRIPT="$step_dir/ci-crate.sh" EXEC_LOG="$work/main-exec.log" \
+    FAIL_PREFIX="" CI_CRATE_METADATA="$fixture" CI_CRATE_JUST=echo \
+    bash "$work/driver.sh" --plan pigeon-platform >/dev/null 2>&1 || plan_step_code=$?
+[[ $plan_step_code -eq 0 ]] || fail "selftest step plan: exit $plan_step_code, want 0"
+if grep -q '^selftest-stub$' "$work/main-exec.log"; then
+    fail "selftest step plan: plan mode started the self-test"
 fi
 
 if [[ $failures -ne 0 ]]; then

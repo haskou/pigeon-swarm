@@ -49,11 +49,17 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Runs the hook of this test, if it set one.
+/// Runs the hook of this test, if it set one. The hook is taken out while it
+/// runs, so a hook that makes another handle open a blob (which reaches this
+/// function again) finds none instead of a borrowed cell.
 pub(super) fn run_before_swap_hook() {
-    BEFORE_SWAP.with_borrow_mut(|hook| {
-        if let Some(hook) = hook {
-            hook();
+    let Some(mut hook) = BEFORE_SWAP.take() else {
+        return;
+    };
+    hook();
+    BEFORE_SWAP.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            *slot = Some(hook);
         }
     });
 }
@@ -67,8 +73,21 @@ pub(super) fn run_before_contact_store_hook() {
     });
 }
 
-fn set_before_swap(hook: impl FnMut() + 'static) {
+/// Clears the `before_swap` hook when dropped, so a test that sets one leaves
+/// none behind even when it panics.
+#[must_use = "the hook is cleared as soon as the guard is dropped"]
+struct BeforeSwapHook;
+
+impl Drop for BeforeSwapHook {
+    fn drop(&mut self) {
+        BEFORE_SWAP.set(None);
+    }
+}
+
+/// Sets the `before_swap` hook of this test until the returned guard is dropped.
+fn set_before_swap(hook: impl FnMut() + 'static) -> BeforeSwapHook {
     BEFORE_SWAP.set(Some(Box::new(hook)));
+    BeforeSwapHook
 }
 
 fn set_before_contact_store(hook: impl FnMut() + 'static) {
@@ -639,7 +658,7 @@ fn a_lost_swap_retries_from_the_record_that_won_and_loses_no_key() {
     let other = bob.restarted();
     let mut fired = false;
     let mut inbox = bob.profile.inbox(clock());
-    set_before_swap(move || {
+    let _hook = set_before_swap(move || {
         if !fired {
             fired = true;
             other_handle_removes_the_last_id(&other);
@@ -663,7 +682,7 @@ fn a_swap_that_keeps_losing_hands_out_no_plaintext_and_keeps_the_prekey() {
     let first = bob.first_message_from(&alice, 0, b"first");
     let other = bob.restarted();
     let mut inbox = bob.profile.inbox(clock());
-    set_before_swap(move || other_handle_removes_the_last_id(&other));
+    let _hook = set_before_swap(move || other_handle_removes_the_last_id(&other));
 
     let result = inbox.open(&bob.device.account, &first);
 
@@ -674,6 +693,35 @@ fn a_swap_that_keeps_losing_hands_out_no_plaintext_and_keeps_the_prekey() {
     // The transaction rolled back with the lost prekey swap: the contact the
     // records made was not stored either (nothing of the open is left).
     assert!(bob.contact_of(&alice).is_none());
+}
+
+#[test]
+fn a_swap_lost_to_a_handle_that_spent_the_same_id_for_the_same_blob_hands_out_no_plaintext() {
+    let bob = receiver(4);
+    let alice = sender("alice");
+    let first = bob.first_message_from(&alice, 0, b"first");
+    let winner = bob.restarted();
+    let winner_account = winner.account(&bob.seed).unwrap();
+    let winning_blob = first.clone();
+    let mut fired = false;
+    let mut inbox = bob.profile.inbox(clock());
+    // The winner opens the very blob the loser is opening, between the loser's
+    // read of the held record and its swap: it spends the same id.
+    let _hook = set_before_swap(move || {
+        if !fired {
+            fired = true;
+            let opened = winner.inbox(clock()).open(&winner_account, &winning_blob);
+            assert_eq!(opened.unwrap().as_slice(), b"first");
+        }
+    });
+
+    let result = inbox.open(&bob.device.account, &first);
+
+    // The retry starts from the record the winner wrote, in which the id is
+    // gone, so the blob does not open: an error of the core, not a plaintext.
+    assert!(matches!(result, Err(ReceiveError::Core(_))));
+    assert!(!bob.held_ids().contains(&bob.published_ids()[0]));
+    assert_eq!(bob.held_ids().len(), 3);
 }
 
 // PS-482: the contact, the records and the binding.
@@ -720,7 +768,7 @@ fn the_contact_and_the_spent_prekey_are_stored_together_before_the_plaintext_is_
     let seen = std::rc::Rc::clone(&seen_at_the_swap);
     // At the moment of the swap neither record is stored yet: both are written
     // by the one transaction that follows, and the plaintext has not left.
-    set_before_swap(move || {
+    let _hook = set_before_swap(move || {
         *seen.borrow_mut() = Some((
             observer.contact(&alice_id).unwrap().is_some(),
             observer.held_one_time_prekey_ids().unwrap().len(),

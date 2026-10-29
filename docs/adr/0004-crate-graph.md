@@ -290,13 +290,30 @@ per path: `kind`, `package`, `reason`, `source`), and each member's `clippy.toml
 those whose package (and version prefix) is in the member's resolved closure in `Cargo.lock`, above a marker line;
 entries only that crate may carry go below the marker. `Rule::ClippyBans` fails on a missing, changed, extra or
 reordered shared entry, on `allow-invalid`, on a missing root key or marker, on a member without its own file, on a
-`.clippy.toml`, on `CLIPPY_CONF_DIR` in a build file, on a list entry that is a type alias (kind `type-alias`), starts
+`.clippy.toml`, on `CLIPPY_CONF_DIR` in a build file (see below), on a list entry that is a type alias (kind `type-alias`), starts
 with a Cargo rename key or names an unlocked package, and on a locked version of a pinned package that is not in
 `REVIEWED_PINS` (`tools/guards/src/lockfile/pins.rs`; ADR 0012 section 2.8 condition 10). What the text cannot show,
 that clippy resolves a path, is `tools/guards/tests/clippy_bans.rs`: clippy runs on
 `tools/guards/fixtures/clippy-bans/` (one planted use per entry, a build script and the never-spelled targets), each
 entry is reported exactly once, and on the repository, where every "does not refer to a reachable ..." warning must
 be a `[[unreachable]]` row of the list because `-D warnings` exits 0 on it.
+
+`CLIPPY_CONF_DIR` is a closed list of exact lines, not a search for exports (PS-789). Clippy reads it from the environment,
+so a value from a shell, a setup script or a build file would lint a run against another `clippy.toml` and drop the
+ban list. Per file, one line that names it is allowed, compared after trimming spaces, tabs and carriage returns:
+`unexport CLIPPY_CONF_DIR` in the `justfile` and `unset CLIPPY_CONF_DIR` in `tools/dev/ci-crate.sh`, and both lines
+are required. Any other line that names the variable fails, a comment and the same line in the other file included.
+The rule reads the `justfile`, `dev`, both `Dockerfile`s, `.env`, `.envrc`, `Makefile`, every file of `.cargo/` and
+`.config/`, and every non-Rust file under `tools/` except the directories `fixtures`, `target` and `node_modules`.
+`tools/dev/clippy-conf-dir-selftest.sh`, which has to spell the variable to prove the two lines take effect, is the one
+other file allowed to: it is accepted only while the SHA-256 of its bytes is the reviewed digest in
+`tools/guards/src/clippybans/member/conf_dir.rs`, so an edit, or a copy at another path, fails until the digest is
+changed in a reviewed change. The behaviour (every clippy stage and recipe runs without the variable) is shown by
+`tools/dev/ci-crate-selftest.sh` with a fake `cargo`; a new script that starts clippy must be added there. The nested
+`cargo clippy` runs of Rust tests remove the variable from the child environment
+(`crates/crypto/tests/clippy_disallowed.rs`, `tools/guards/tests/clippy_bans.rs`, `tools/guards/tests/workspace_lints.rs`,
+each with a test over `Command::get_envs`). A name built by concatenation or indirection is not found by the text;
+the self-test is the only proof for the entries it knows.
 
 Adding a crate is, in order:
 

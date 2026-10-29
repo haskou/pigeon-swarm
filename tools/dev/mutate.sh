@@ -8,10 +8,12 @@
 #
 # What it does, in order (every container is the image ./dev builds; nothing is
 # pulled, nothing is installed on the host):
+#   0. takes one of two host-wide run slots (PS-789; see "Run slots" below);
 #   1. creates two throwaway volumes, pigeon-<prefix>-src and pigeon-<prefix>-target;
 #   2. copies the whole workspace (read-only mount of the repo, so node_modules,
-#      apps/, spikes/, e2e/, site/ and .git come along) into the first, and clones
-#      the named target volume (mounted read-only) into the second;
+#      apps/, spikes/, e2e/, site/ and .git come along) into the first, checks
+#      that every diff --patch applies to that copy without fuzz (below), and
+#      clones the named target volume (mounted read-only) into the second;
 #   3. applies one --patch to the copy (a .py file is run with python3 in the
 #      copy; any other file is a unified diff applied with patch -p1) and refuses
 #      a patch after which the copy equals its snapshot from just before the patch
@@ -24,7 +26,10 @@
 #   6. removes the containers and the two volumes on exit, also on failure,
 #      patch error, or Ctrl-C (trap).
 # Before step 1 it measures the source volume and the free Docker disk and
-# refuses when the clone would leave less than DEV_MIN_FREE_GB free.
+# refuses when the clone would leave less than DEV_MIN_FREE_GB free. Two runs
+# may clone at the same time only one after the other: the clone lock is held
+# from that measurement to the end of the clone, so the second run measures the
+# disk the first one already filled.
 # The shared tree is only ever mounted read-only and the named volume is only
 # ever read, so a mutant cannot leak into either.
 #
@@ -46,14 +51,37 @@
 # Exit codes: with at most one patch, the command's own code; with several
 # patches 0 when every mutant made the command fail and 73 when one survived;
 # 2 usage; 70 a patch did not apply or changed nothing; 71 setup failed
-# (missing or taken volume, copy failed, not enough free Docker disk); 72
-# cleanup left a resource behind (named on stderr); 74 the baseline run failed.
+# (missing or taken volume, copy failed, not enough free Docker disk, a diff
+# patch that does not pass the pre-check); 72 cleanup left a resource behind
+# (named on stderr); 74 the baseline run failed; 75 every run slot is taken
+# (--no-wait).
+#
+# Patch pre-check (PS-789): on 2026-10-29 a run failed after its baseline because
+# two patches predated the last edit of the tree; the patch on the host had
+# applied them with fuzz, the one in the container (patch -p1 --fuzz=0) does not.
+# Right after the workspace copy, before the clone, the baseline and any command,
+# every diff --patch is dry-run in the container with patch -p1 -F0 against the
+# copy it will be applied to. Every failing patch is named, nothing runs, and the
+# exit code is 71. A *.py patch has no dry run: it is checked when it runs.
+#
+# Run slots (PS-789): at most two runs exist at the same time on the host (each
+# clones a target volume of up to 16 GB). A run takes a slot, a symlink named
+# mutate-run-1 or mutate-run-2 in MUTATE_LOCK_DIR (default
+# /tmp/pigeon-mutate-locks; fixed, not under TMPDIR, so every agent and worktree
+# sees the same one) whose text is the owner's pid and process start time. The
+# symlink is created atomically and exclusively; it is removed on every exit,
+# also on a signal; a slot whose owner no longer runs (killed with -9, pid
+# recycled by another process) is reclaimed. A third run waits for a slot,
+# polling every MUTATE_LOCK_POLL_SECS (default 5), or with --no-wait exits 75
+# and names the holders. --dry-run takes no slot.
 #
 # The script runs from a private copy of itself and of its siblings (see
 # "Self-copy" below), so editing the files in tools/dev during a run is safe.
 #
 # Test hooks (used by tools/dev/mutate-selftest.sh): MUTATE_DOCKER replaces the
-# docker binary, MUTATE_IMAGE the dev image tag, --dry-run prints the plan.
+# docker binary, MUTATE_IMAGE the dev image tag, MUTATE_LOCK_DIR and
+# MUTATE_LOCK_POLL_SECS the slot directory and its polling interval, --dry-run
+# prints the plan.
 set -euo pipefail
 
 readonly EX_USAGE=2
@@ -62,6 +90,8 @@ readonly EX_SETUP=71
 readonly EX_LEFTOVER=72
 readonly EX_SURVIVOR=73
 readonly EX_BASELINE=74
+readonly EX_BUSY=75
+readonly MAX_RUNS=2
 
 # Self-copy (PS-424): bash reads a script while it runs, so an edit of this file
 # (or of a sibling it sources or mounts) by another agent in the shared tree, in
@@ -116,7 +146,7 @@ die() { local code=$1; shift; say "$*"; exit "$code"; }
 usage() {
   cat >&2 <<'USAGE'
 usage: tools/dev/mutate.sh --prefix <id> [--volume <target volume>] [--patch <file>]...
-                           [--snapshot] [--baseline] [--dry-run] -- <command...>
+                           [--snapshot] [--baseline] [--no-wait] [--dry-run] -- <command...>
   --prefix   card prefix, [a-z0-9-], names the throwaway resources pigeon-<id>-*
   --volume   target volume to clone (default: $DEV_VOL_TARGET or pigeon-target)
   --patch    one mutant: *.py runs with python3 in the copy, anything else is a
@@ -129,10 +159,13 @@ usage: tools/dev/mutate.sh --prefix <id> [--volume <target volume>] [--patch <fi
   --baseline implies --snapshot; first run the command on the unmutated copy and
              stop with exit 74 when it fails (a kill would prove nothing); needs
              a --patch
-  --dry-run  print the docker commands, run nothing
+  --no-wait  when two other runs hold the two host-wide run slots, exit 75 and
+             name them instead of waiting for one to finish
+  --dry-run  print the docker commands, run nothing (takes no run slot)
   <command>  runs in the copy at /w with CARGO_TARGET_DIR=/target
 Env: DEV_MIN_FREE_GB (default 10, 0 = no disk check) is the free Docker disk that
-     must remain after the clone.
+     must remain after the clone. MUTATE_LOCK_DIR (default /tmp/pigeon-mutate-locks)
+     holds the run slots.
 USAGE
 }
 
@@ -142,6 +175,7 @@ source_volume=${DEV_VOL_TARGET:-pigeon-target}
 dry_run=0
 snapshot=0
 baseline=0
+no_wait=0
 patches=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -153,6 +187,7 @@ while [ $# -gt 0 ]; do
               patches+=("$2"); shift 2 ;;
     --snapshot) snapshot=1; shift ;;
     --baseline) baseline=1; snapshot=1; shift ;;
+    --no-wait) no_wait=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     -h | --help) usage; exit 0 ;;
     --) shift; break ;;
@@ -224,6 +259,107 @@ container_exists() {
   [ -n "$listed" ]
 }
 
+# --- run slots (PS-789) ---------------------------------------------------------
+lock_root=${MUTATE_LOCK_DIR:-/tmp/pigeon-mutate-locks}
+lock_poll=${MUTATE_LOCK_POLL_SECS:-5}
+lock_token=""
+lock_slot=""   # set by lock_try: the slot it took
+run_slot=""    # the run slot this process holds
+clone_slot=""  # the clone lock this process holds
+
+# lock_owner_alive <token>: the process that wrote the token is still running. A
+# recycled pid has another start time, so it does not keep a dead run's slot.
+lock_owner_alive() {
+  local pid=${1%%:*} started=${1#*:} now
+  now=$(ps -o lstart= -p "$pid") || return 1
+  [ "$now" = "$started" ]
+}
+
+# lock_reclaim <slot> <dead owner's token>: removes a slot whose owner is gone.
+# The rename is atomic, so two runs that reclaim the same slot cannot both own
+# the result; the token is read again from the renamed link, and if it is not the
+# dead one (a live run took the slot between the check and the rename) the link
+# is put back.
+lock_reclaim() {
+  local slot=$1 dead=$2 aside="$1.stale.$$" error taken
+  error=$(mv "$slot" "$aside" 2>&1) || {
+    [ ! -L "$slot" ] || die "$EX_SETUP" "could not reclaim the stale lock $slot: $error"
+    return 0
+  }
+  taken=$(readlink "$aside") || die "$EX_SETUP" "could not read the renamed lock $aside"
+  if [ "$taken" = "$dead" ]; then
+    rm -f "$aside"
+    return 0
+  fi
+  ln -s -n "$taken" "$slot" || die "$EX_SETUP" "lock $slot changed owner while it was reclaimed; run again"
+  rm -f "$aside"
+}
+
+# lock_try <kind> <max>: takes the first free slot <kind>-1 .. <kind>-<max>
+# (sets lock_slot, returns 0) or returns 1 when live runs hold all of them. It
+# runs in the parent shell, never in $(...), so the caller sees lock_slot.
+lock_try() {
+  local kind=$1 max=$2 index=1 slot owner error
+  while [ "$index" -le "$max" ]; do
+    slot="$lock_root/mutate-$kind-$index"
+    index=$((index + 1))
+    if error=$(ln -s -n "$lock_token" "$slot" 2>&1); then
+      lock_slot=$slot
+      return 0
+    fi
+    # ln fails when the slot exists (normal) or for a real reason (permissions).
+    [ -L "$slot" ] || die "$EX_SETUP" "could not take the lock $slot: $error"
+    owner=$(readlink "$slot") || continue
+    if ! lock_owner_alive "$owner"; then
+      lock_reclaim "$slot" "$owner"
+      index=$((index - 1)) # try the same slot again
+    fi
+  done
+  return 1
+}
+
+# lock_holders <kind> <max>: "pid N, pid M" for the live holders.
+lock_holders() {
+  local kind=$1 max=$2 index=1 owner list=""
+  while [ "$index" -le "$max" ]; do
+    owner=$(readlink "$lock_root/mutate-$kind-$index") || owner=""
+    index=$((index + 1))
+    [ -z "$owner" ] || list="${list:+$list, }pid ${owner%%:*}"
+  done
+  echo "$list"
+}
+
+# lock_acquire <kind> <max> <what the wait is for>: sets lock_slot. Waits (or with
+# --no-wait exits 75) until a slot is free. The wait is a background sleep that
+# is waited for, so a TERM or Ctrl-C reaches the trap at once.
+lock_acquire() {
+  local kind=$1 max=$2 what=$3 announced=0
+  mkdir -p "$lock_root" || die "$EX_SETUP" "could not create the lock directory $lock_root"
+  if [ -z "$lock_token" ]; then
+    lock_token="$$:$(ps -o lstart= -p "$$")" || die "$EX_SETUP" "could not read the start time of process $$"
+  fi
+  while ! lock_try "$kind" "$max"; do
+    if [ "$no_wait" = 1 ]; then
+      say "$what: all $max slots are held by $(lock_holders "$kind" "$max") (locks in $lock_root); not waiting (--no-wait)."
+      exit "$EX_BUSY"
+    fi
+    if [ "$announced" = 0 ]; then
+      say "$what: all $max slots are held by $(lock_holders "$kind" "$max"); waiting for one to finish (--no-wait refuses instead)."
+      announced=1
+    fi
+    sleep "$lock_poll" &
+    wait $!
+  done
+}
+
+# lock_release <slot>: removes the slot if this run still owns it.
+lock_release() {
+  local owner=""
+  [ -n "$1" ] || return 0
+  owner=$(readlink "$1") || owner=""
+  if [ "$owner" = "$lock_token" ]; then rm -f "$1"; fi
+}
+
 # --- cleanup ------------------------------------------------------------------
 created_volumes=()
 started_containers=()
@@ -248,12 +384,16 @@ cleanup() {
   if [ "$dry_run" = 1 ]; then
     exit "$status"
   fi
+  # Containers and volumes go first; only then the slots, so the next run does
+  # not start while this one's disk is still in use.
   for name in ${started_containers[@]+"${started_containers[@]}"}; do
     remove_container "$name" || { say "could not remove container $name"; leftovers=1; }
   done
   for name in ${created_volumes[@]+"${created_volumes[@]}"}; do
     remove_volume "$name" || { say "could not remove volume $name; remove it by hand"; leftovers=1; }
   done
+  lock_release "$clone_slot"
+  lock_release "$run_slot"
   if [ "$leftovers" = 1 ]; then
     exit "$EX_LEFTOVER"
   fi
@@ -354,21 +494,30 @@ fi
 require_absent "$src_volume"
 require_absent "$clone_volume"
 if [ "$snapshot" = 1 ]; then require_absent "$snap_volume"; fi
-for suffix in df du copy reset patch run; do
+for suffix in df du copy check clone reset patch run; do
   require_container_absent "$container_prefix-$suffix"
 done
+# Run slot first (at most MAX_RUNS runs at once), then the clone lock: the disk
+# check and the clone are one step for the other runs, so the check of the next
+# run sees the space this clone takes.
+if [ "$dry_run" != 1 ]; then
+  lock_acquire run "$MAX_RUNS" "waiting for a run slot"
+  run_slot=$lock_slot
+  lock_acquire clone 1 "waiting for another run to finish its clone"
+  clone_slot=$lock_slot
+fi
 check_free_disk
 create_volume "$src_volume"
 create_volume "$clone_volume"
 if [ "$snapshot" = 1 ]; then create_volume "$snap_volume"; fi
 
-# The copy runs as root (it writes into fresh root-owned volumes) and hands the
-# result to the invoking user, which is who ./dev runs as. The marker file it
-# leaves in the clone records when the copy was made: a file newer than it was
-# changed by a patch or by the command, which is how restore_workspace finds
-# what to undo (it sits in the clone, not in the workspace, so the mutated tree
-# stays free of strays that `just reuse` or the guards would flag).
-say "copying the workspace into $src_volume and cloning $source_volume into $clone_volume"
+# The copies run as root (they write into fresh root-owned volumes) and hand the
+# result to the invoking user, which is who ./dev runs as. The marker file the
+# clone step leaves in the clone records when the copy was made: a file newer
+# than it was changed by a patch or by the command, which is how restore_workspace
+# finds what to undo (it sits in the clone, not in the workspace, so the mutated
+# tree stays free of strays that `just reuse` or the guards would flag).
+say "copying the workspace into $src_volume"
 started_containers+=("$container_prefix-copy")
 # With --snapshot the live repo is read once, into the snapshot volume, and the
 # working copy is made from that volume (PS-713): one read of the moving tree.
@@ -377,9 +526,7 @@ copy_script='set -eu
 from=/orig
 if [ "$3" = 1 ]; then cp -a /orig/. /snap/; from=/snap; fi
 cp -a "$from"/. /dst/
-cp -a /a/. /b/
-touch /b/.mutate-copied
-if [ "$1" != 0 ]; then chown -R "$1:$2" /dst /b; fi'
+if [ "$1" != 0 ]; then chown -R "$1:$2" /dst; fi'
 snapshot_mount=()
 pristine_volume_args=(-v "$root":/orig:ro)
 if [ "$snapshot" = 1 ]; then
@@ -388,11 +535,64 @@ if [ "$snapshot" = 1 ]; then
 fi
 if ! docker_cmd run --rm --name "$container_prefix-copy" \
   --security-opt no-new-privileges \
-  -v "$root":/orig:ro -v "$src_volume":/dst \
-  -v "$source_volume":/a:ro -v "$clone_volume":/b ${snapshot_mount[@]+"${snapshot_mount[@]}"} \
+  -v "$root":/orig:ro -v "$src_volume":/dst ${snapshot_mount[@]+"${snapshot_mount[@]}"} \
   --entrypoint sh "$image" -c "$copy_script" sh "$uid" "$gid" "$snapshot"; then
-  die "$EX_SETUP" "copying the workspace or cloning the volume failed"
+  die "$EX_SETUP" "copying the workspace failed"
 fi
+
+# check_patches: every diff patch is dry-run, with the flags of apply_patch plus
+# -F0, against the copy it will be applied to (in --snapshot mode that is the very
+# tree every mutant gets). The container's patch is the one that counts: the
+# host's applies a stale hunk with fuzz where this one refuses. All failures are
+# listed before the run stops, so one round fixes them all; nothing has been
+# cloned or run yet. The script gets (name, mounted file) pairs; the name is data.
+# shellcheck disable=SC2016 # script text for the container shell, the $ must stay literal
+check_script='set -u
+status=0
+while [ $# -ge 2 ]; do
+  name=$1; file=$2; shift 2
+  if ! patch -p1 --dry-run -F0 --forward --batch -r - -i "$file"; then
+    echo "mutate: patch does not apply with -p1 -F0 (fuzz, stale hunk or already applied): $name" >&2
+    status=1
+  fi
+done
+exit "$status"'
+check_patches() {
+  local patch index=0 args=() mounts=()
+  for patch in ${patch_files[@]+"${patch_files[@]}"}; do
+    case "$patch" in *.py) continue ;; esac
+    index=$((index + 1))
+    mounts+=(-v "$patch:/mutate/check-$index:ro")
+    args+=("$(basename "$patch")" "/mutate/check-$index")
+  done
+  [ "$index" -gt 0 ] || return 0
+  say "checking that $index patch(es) apply to the copy without fuzz"
+  started_containers+=("$container_prefix-check")
+  if ! docker_cmd run --rm --name "$container_prefix-check" \
+    --security-opt no-new-privileges \
+    -v "$src_volume":/w:ro -w /w "${mounts[@]}" \
+    "$image" sh -c "$check_script" sh "${args[@]}"; then
+    die "$EX_SETUP" "at least one patch does not apply without fuzz (listed above); nothing was cloned or run. Rebuild the patch against the current tree"
+  fi
+}
+check_patches
+
+say "cloning $source_volume into $clone_volume"
+started_containers+=("$container_prefix-clone")
+# shellcheck disable=SC2016 # script text for the container shell, $1 and $2 must stay literal
+clone_script='set -eu
+cp -a /a/. /b/
+touch /b/.mutate-copied
+if [ "$1" != 0 ]; then chown -R "$1:$2" /b; fi'
+if ! docker_cmd run --rm --name "$container_prefix-clone" \
+  --security-opt no-new-privileges \
+  -v "$source_volume":/a:ro -v "$clone_volume":/b \
+  --entrypoint sh "$image" -c "$clone_script" sh "$uid" "$gid"; then
+  die "$EX_SETUP" "cloning the volume failed"
+fi
+# The disk now shows the clone: the next run may measure.
+lock_release "$clone_slot"
+clone_slot=""
 
 # restore_workspace: puts the copy back as it was after the first copy, between
 # two mutants, without touching the clone. The work is done by

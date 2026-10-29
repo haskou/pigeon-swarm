@@ -1,27 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The per-member half of [`super::check`] (PS-748): the root `clippy.toml`,
-//! each member's own file compared with the list, and the build-file scan for
-//! `CLIPPY_CONF_DIR`.
+//! each member's own file compared with the list. The scan for
+//! `CLIPPY_CONF_DIR` (a closed allowlist of exact lines and one digest-pinned file)
+//! is [`conf_dir`].
 
 use super::config::{self, ARRAY_KEYS, Array, CRATE_MARKER, Config};
 use super::list::{Ban, BanList, FormatError, Lint};
 use super::{LIST_PATH, WORKSPACE_LABEL, closure_of, reaches, read_text};
 use crate::closure::Graph;
-use crate::error::{Error, FileAction};
+use crate::error::Error;
 use crate::metadata::Member;
 use crate::report::{Report, Rule};
 use std::path::Path;
 
-/// Build files that could set `CLIPPY_CONF_DIR`.
-const CONF_DIR_FILES: &[&str] = &[
-    "justfile",
-    "dev",
-    "Dockerfile",
-    "tools/dev/Dockerfile",
-    ".cargo/config.toml",
-    ".cargo/config",
-    ".config/nextest.toml",
-];
+mod conf_dir;
+
+pub(super) use conf_dir::conf_dir_scan;
 
 /// The `clippy.toml` at the workspace root holds the two root keys and no
 /// list: a crate without its own file would fall back to it.
@@ -240,58 +234,4 @@ fn shared_problems(key: &str, array: &Array, expected: &[&Ban]) -> Vec<String> {
         ));
     }
     problems
-}
-
-/// Directories of `tools/` the scan does not enter: the guard fixtures name
-/// anything on purpose, and build output is not a build file.
-const SKIPPED_DIRECTORIES: &[&str] = &["fixtures", "target", "node_modules"];
-
-/// A build file that sets `CLIPPY_CONF_DIR` redirects clippy to another file.
-///
-/// Scanned: the named build files (nextest configuration included, since a
-/// setup script or `[profile.*.env]` entry there reaches every test run), and
-/// every file under `tools/` except Rust sources, which cannot set the
-/// variable for a clippy run other than through the test helper that removes it
-/// (`tools/guards/tests/clippy_bans.rs`).
-pub(super) fn conf_dir_scan(workspace_root: &Path, report: &mut Report) -> Result<(), Error> {
-    let mut files: Vec<std::path::PathBuf> = CONF_DIR_FILES
-        .iter()
-        .map(|name| workspace_root.join(name))
-        .collect();
-    collect_build_files(&workspace_root.join("tools"), &mut files)?;
-    files.sort();
-    files.dedup();
-    for path in files.into_iter().filter(|path| path.is_file()) {
-        if read_text(&path)?.contains("CLIPPY_CONF_DIR") {
-            let shown = path.strip_prefix(workspace_root).unwrap_or(&path).display();
-            report.push(
-                Rule::ClippyBans,
-                WORKSPACE_LABEL,
-                format!("{shown}: names CLIPPY_CONF_DIR, which points clippy at a file other than the member's clippy.toml"),
-            );
-        }
-    }
-    Ok(())
-}
-
-/// Every file under `directory` that is not a Rust source, symlinks not followed.
-fn collect_build_files(directory: &Path, files: &mut Vec<std::path::PathBuf>) -> Result<(), Error> {
-    if !directory.is_dir() {
-        return Ok(());
-    }
-    let listing = |source| Error::io(FileAction::List, directory, source);
-    for entry in std::fs::read_dir(directory).map_err(listing)? {
-        let entry = entry.map_err(listing)?;
-        let path = entry.path();
-        let kind = entry.file_type().map_err(listing)?;
-        if kind.is_dir() {
-            let name = entry.file_name();
-            if !SKIPPED_DIRECTORIES.iter().any(|skipped| name == *skipped) {
-                collect_build_files(&path, files)?;
-            }
-        } else if kind.is_file() && path.extension().is_none_or(|extension| extension != "rs") {
-            files.push(path);
-        }
-    }
-    Ok(())
 }

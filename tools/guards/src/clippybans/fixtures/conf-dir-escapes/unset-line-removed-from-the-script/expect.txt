@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fail tools/dev/ci-crate.sh: lacks the line

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{
-    CRATE_MARKER, Config, check_against, entries_reaching, member_problems, parse_config,
-    parse_list, render_array, version_matches,
+    CRATE_MARKER, Config, check_against, conf_dir_scan, entries_reaching, member_problems,
+    parse_config, parse_list, render_array, version_matches,
 };
 use crate::lockfile::{PinRow, PinSource};
 use crate::metadata::Member;
 use crate::report::{Report, Rule};
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const LIST: &str = r#"
 [[ban]]
@@ -236,9 +236,13 @@ impl Repository {
     }
 
     fn write(&self, relative: &str, text: &str) {
+        self.write_bytes(relative, text.as_bytes());
+    }
+
+    fn write_bytes(&self, relative: &str, bytes: &[u8]) {
         let path = self.0.join(relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        std::fs::write(path, bytes).unwrap();
     }
 }
 
@@ -273,12 +277,20 @@ fn run(repository: &Repository) -> Vec<String> {
 
 const ROOT: &str = "allow-unwrap-in-tests = true\nallow-expect-in-tests = true\n";
 
+/// The `justfile` and the script of a clean repository: each holds its one allowed line.
+const JUSTFILE: &str = "# build recipes\nunexport CLIPPY_CONF_DIR\n";
+const CI_CRATE_SCRIPT: &str = "#!/usr/bin/env bash\nunset CLIPPY_CONF_DIR\n";
+const CI_CRATE_PATH: &str = "tools/dev/ci-crate.sh";
+const SELFTEST_PATH: &str = "tools/dev/clippy-conf-dir-selftest.sh";
+
 fn ready(name: &str, list: &str) -> Repository {
     let repository = Repository::new(name);
     repository.write("tools/guards/Cargo.toml", "[package]\n");
     repository.write("tools/guards/clippy-bans.toml", list);
     repository.write("Cargo.lock", LOCK);
     repository.write("clippy.toml", ROOT);
+    repository.write("justfile", JUSTFILE);
+    repository.write(CI_CRATE_PATH, CI_CRATE_SCRIPT);
     repository
 }
 
@@ -351,24 +363,6 @@ fn a_root_file_with_a_list_or_without_keys_is_named() {
     );
 }
 
-#[test]
-fn clippy_conf_dir_in_a_build_file_is_named() {
-    let repository = ready("confdir", ARGON2_LIST);
-    repository.write(
-        "crates/member/clippy.toml",
-        &member_file(&[("argon2::Params", "r")]),
-    );
-    repository.write(
-        "justfile",
-        "clippy:\n    CLIPPY_CONF_DIR=/tmp/x cargo clippy\n",
-    );
-    assert!(
-        run(&repository)
-            .iter()
-            .any(|p| p.contains("CLIPPY_CONF_DIR"))
-    );
-}
-
 /// A repository whose member file is right, so only the planted build file can fail.
 fn clean_repository(name: &str) -> Repository {
     let repository = ready(name, ARGON2_LIST);
@@ -379,25 +373,178 @@ fn clean_repository(name: &str) -> Repository {
     repository
 }
 
-fn names_conf_dir(repository: &Repository) -> bool {
+/// The problems of the whole run that concern the variable.
+fn conf_dir_problems(repository: &Repository) -> Vec<String> {
     run(repository)
-        .iter()
-        .any(|problem| problem.contains("CLIPPY_CONF_DIR"))
+        .into_iter()
+        .filter(|problem| problem.contains("CLIPPY_CONF_DIR"))
+        .collect()
+}
+
+fn names_conf_dir(repository: &Repository) -> bool {
+    !conf_dir_problems(repository).is_empty()
+}
+
+/// The reviewed bytes of the self-test, read from this repository.
+fn reviewed_selftest() -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dev/clippy-conf-dir-selftest.sh");
+    std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
 #[test]
-fn clippy_conf_dir_in_the_nextest_configuration_is_named() {
-    let repository = clean_repository("confdir-nextest");
-    assert!(!names_conf_dir(&repository));
-    repository.write(
-        ".config/nextest.toml",
-        "[profile.default.env]\nCLIPPY_CONF_DIR = \"/tmp/other\"\n",
+fn a_clean_repository_names_nothing_about_the_variable() {
+    assert_eq!(
+        conf_dir_problems(&clean_repository("confdir-clean")),
+        Vec::<String>::new()
     );
+}
+
+#[test]
+fn an_export_after_the_unexport_line_is_named() {
+    let repository = clean_repository("confdir-export-after");
+    repository.write(
+        "justfile",
+        &format!("{JUSTFILE}\nexport CLIPPY_CONF_DIR := \"/x\"\n"),
+    );
+    let found = conf_dir_problems(&repository);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("justfile:4:"), "{found:?}");
+}
+
+#[test]
+fn text_after_the_allowed_line_is_named() {
+    let repository = clean_repository("confdir-trailing");
+    repository.write(
+        "justfile",
+        "# build recipes\nunexport CLIPPY_CONF_DIR # keep\n",
+    );
+    assert!(names_conf_dir(&repository));
+    repository.write("justfile", JUSTFILE);
+    repository.write(CI_CRATE_PATH, "unset CLIPPY_CONF_DIR || true\n");
     assert!(names_conf_dir(&repository));
 }
 
 #[test]
-fn clippy_conf_dir_in_a_nested_file_under_tools_is_named() {
+fn a_comment_that_names_the_variable_is_named() {
+    let repository = clean_repository("confdir-comment");
+    repository.write(
+        "justfile",
+        "# CLIPPY_CONF_DIR is removed below\nunexport CLIPPY_CONF_DIR\n",
+    );
+    let found = conf_dir_problems(&repository);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("justfile:1:"), "{found:?}");
+}
+
+#[test]
+fn the_allowed_line_of_one_file_is_named_in_the_other() {
+    let repository = clean_repository("confdir-swapped");
+    repository.write("justfile", "unset CLIPPY_CONF_DIR\n");
+    repository.write(CI_CRATE_PATH, "unexport CLIPPY_CONF_DIR\n");
+    let found = conf_dir_problems(&repository);
+    assert!(
+        found.iter().any(|p| p.starts_with("justfile:1:")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|p| p.starts_with("tools/dev/ci-crate.sh:1:")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn the_allowed_line_in_any_other_file_is_named() {
+    let repository = clean_repository("confdir-other-file");
+    repository.write("tools/dev/other.sh", "unset CLIPPY_CONF_DIR\n");
+    let found = conf_dir_problems(&repository);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("tools/dev/other.sh:1:"), "{found:?}");
+}
+
+#[test]
+fn a_justfile_without_the_unexport_line_is_named() {
+    let repository = clean_repository("confdir-no-unexport");
+    repository.write("justfile", "# build recipes\n");
+    let found = conf_dir_problems(&repository);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("justfile: lacks the line `unexport CLIPPY_CONF_DIR`"));
+}
+
+#[test]
+fn a_ci_crate_script_without_the_unset_line_is_named() {
+    let repository = clean_repository("confdir-no-unset");
+    repository.write(CI_CRATE_PATH, "#!/usr/bin/env bash\n");
+    let found = conf_dir_problems(&repository);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("tools/dev/ci-crate.sh: lacks the line `unset CLIPPY_CONF_DIR`"));
+}
+
+#[test]
+fn a_missing_justfile_or_script_is_named_not_skipped() {
+    let repository = clean_repository("confdir-missing-files");
+    std::fs::remove_file(repository.0.join("justfile")).unwrap();
+    std::fs::remove_file(repository.0.join(CI_CRATE_PATH)).unwrap();
+    assert_eq!(conf_dir_problems(&repository).len(), 2);
+}
+
+#[test]
+fn the_reviewed_selftest_bytes_at_the_pinned_path_are_accepted() {
+    let repository = clean_repository("confdir-selftest-ok");
+    repository.write_bytes(SELFTEST_PATH, &reviewed_selftest());
+    assert_eq!(conf_dir_problems(&repository), Vec::<String>::new());
+}
+
+#[test]
+fn one_changed_byte_in_the_selftest_is_named() {
+    let repository = clean_repository("confdir-selftest-edit");
+    let mut bytes = reviewed_selftest();
+    bytes.push(b'\n');
+    repository.write_bytes(SELFTEST_PATH, &bytes);
+    let found = conf_dir_problems(&repository);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with(SELFTEST_PATH), "{found:?}");
+    assert!(found[0].contains("reviewed one is"), "{found:?}");
+}
+
+#[test]
+fn the_reviewed_selftest_bytes_at_another_path_are_named() {
+    let repository = clean_repository("confdir-selftest-copy");
+    repository.write_bytes("tools/dev/copy-of-the-selftest.sh", &reviewed_selftest());
+    assert!(names_conf_dir(&repository));
+}
+
+#[test]
+fn a_file_in_the_cargo_or_config_directory_that_names_the_variable_is_named() {
+    for (name, relative) in [
+        ("cargo", ".cargo/extra.toml"),
+        ("config", ".config/other.toml"),
+        ("nextest", ".config/nextest.toml"),
+        ("cargo-config", ".cargo/config.toml"),
+    ] {
+        let repository = clean_repository(&format!("confdir-dir-{name}"));
+        assert!(!names_conf_dir(&repository));
+        repository.write(relative, "[env]\nCLIPPY_CONF_DIR = \"/tmp/other\"\n");
+        let found = conf_dir_problems(&repository);
+        assert_eq!(found.len(), 1, "{relative}: {found:?}");
+        assert!(found[0].starts_with(&format!("{relative}:2:")), "{found:?}");
+    }
+}
+
+#[test]
+fn the_environment_files_and_the_makefile_that_name_the_variable_are_named() {
+    for relative in [".env", ".envrc", "Makefile", "dev", "Dockerfile"] {
+        let repository = clean_repository("confdir-root-files");
+        repository.write(relative, "CLIPPY_CONF_DIR=/tmp/other\n");
+        let found = conf_dir_problems(&repository);
+        assert_eq!(found.len(), 1, "{relative}: {found:?}");
+        assert!(found[0].starts_with(&format!("{relative}:1:")), "{found:?}");
+    }
+}
+
+#[test]
+fn a_nested_file_under_tools_that_names_the_variable_is_named() {
     let repository = clean_repository("confdir-nested");
     repository.write(
         "tools/ci/steps/lint.sh",
@@ -406,12 +553,133 @@ fn clippy_conf_dir_in_a_nested_file_under_tools_is_named() {
     assert!(names_conf_dir(&repository));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_symlink_under_tools_to_a_file_that_names_the_variable_is_named() {
+    let repository = clean_repository("confdir-symlink");
+    repository.write("elsewhere/lint.sh", "CLIPPY_CONF_DIR=/tmp/other\n");
+    std::fs::create_dir_all(repository.0.join("tools/ci")).unwrap();
+    std::os::unix::fs::symlink(
+        repository.0.join("elsewhere/lint.sh"),
+        repository.0.join("tools/ci/lint.sh"),
+    )
+    .unwrap();
+    assert!(names_conf_dir(&repository));
+}
+
+#[test]
+fn carriage_returns_and_tabs_around_the_allowed_lines_are_accepted() {
+    let repository = clean_repository("confdir-crlf");
+    repository.write(
+        "justfile",
+        "# build recipes\r\n\tunexport CLIPPY_CONF_DIR\t\r\n",
+    );
+    repository.write(
+        CI_CRATE_PATH,
+        "#!/usr/bin/env bash\r\n\t\tunset CLIPPY_CONF_DIR \r\n",
+    );
+    assert_eq!(conf_dir_problems(&repository), Vec::<String>::new());
+}
+
+#[test]
+fn a_no_break_space_after_the_allowed_line_is_named() {
+    let repository = clean_repository("confdir-nbsp");
+    repository.write(CI_CRATE_PATH, "unset CLIPPY_CONF_DIR\u{a0}\n");
+    assert!(names_conf_dir(&repository));
+}
+
 #[test]
 fn rust_sources_and_fixture_directories_under_tools_are_not_scanned() {
     let repository = clean_repository("confdir-skipped");
     repository.write("tools/guards/src/note.rs", "// CLIPPY_CONF_DIR\n");
     repository.write("tools/guards/fixtures/case/run.sh", "CLIPPY_CONF_DIR=x\n");
+    repository.write("tools/guards/target/run.sh", "CLIPPY_CONF_DIR=x\n");
+    repository.write("tools/guards/node_modules/run.sh", "CLIPPY_CONF_DIR=x\n");
     assert!(!names_conf_dir(&repository));
+}
+
+#[test]
+fn a_directory_whose_name_only_resembles_a_skipped_one_is_scanned() {
+    let repository = clean_repository("confdir-lookalike");
+    repository.write("tools/guards/fixture/run.sh", "CLIPPY_CONF_DIR=x\n");
+    assert!(names_conf_dir(&repository));
+}
+
+#[test]
+fn a_rust_source_in_the_cargo_directory_that_names_the_variable_is_named() {
+    let repository = clean_repository("confdir-cargo-rs");
+    repository.write(".cargo/helper.rs", "// CLIPPY_CONF_DIR\n");
+    assert!(names_conf_dir(&repository));
+}
+
+#[test]
+fn the_variable_scan_passes_on_this_repository() {
+    let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
+    assert!(root.join("justfile").is_file(), "{}", root.display());
+    let mut report = Report::default();
+    conf_dir_scan(&root, &mut report).unwrap();
+    assert_eq!(report.violations, []);
+}
+
+/// Copies the files of `source` named `<name>.fixture` into `target` as `<name>`. The
+/// suffix keeps the scripts, `justfile`s and environment files of the cases from being
+/// read as real ones by the tools that scan the repository (`just shellcheck`, `just`).
+fn overlay(source: &Path, target: &Path, relative: &Path) {
+    for entry in std::fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type().unwrap().is_dir() {
+            overlay(&path, target, &relative.join(&name));
+        } else if let Some(real_name) = name.strip_suffix(".fixture") {
+            let destination = target.join(relative).join(real_name);
+            std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            std::fs::copy(&path, destination).unwrap();
+        } else {
+            assert_eq!(name, "expect.txt", "{}", path.display());
+        }
+    }
+}
+
+#[test]
+fn every_escape_fixture_is_decided_as_its_expect_file_says() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/clippybans/fixtures/conf-dir-escapes");
+    let mut cases: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    cases.sort();
+    assert!(cases.len() >= 15, "{} cases", cases.len());
+    let mut passing = 0;
+    let mut failing = 0;
+    for case in cases {
+        let name = case.file_name().unwrap().to_string_lossy().into_owned();
+        let expect_file = std::fs::read_to_string(case.join("expect.txt")).unwrap();
+        // The first line is the licence header.
+        let expect: String = expect_file
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .collect();
+        let repository = clean_repository(&format!("confdir-case-{name}"));
+        overlay(&case, &repository.0, Path::new(""));
+        let found = conf_dir_problems(&repository);
+        if let Some(needle) = expect.trim().strip_prefix("fail ") {
+            failing += 1;
+            assert!(
+                found.iter().any(|problem| problem.starts_with(needle)),
+                "{name}: wanted a problem starting with {needle:?}, got {found:?}"
+            );
+        } else {
+            passing += 1;
+            assert_eq!(expect.trim(), "pass", "{name}");
+            assert_eq!(found, Vec::<String>::new(), "{name}");
+        }
+    }
+    assert!(
+        passing >= 2 && failing >= 10,
+        "{passing} pass, {failing} fail"
+    );
 }
 
 #[test]

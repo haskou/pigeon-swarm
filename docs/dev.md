@@ -771,6 +771,26 @@ compile error proves nothing. Two options narrow the gap:
 The snapshot volume is created and removed like the other two (a taken name
 exits 71 and is never removed).
 
+### Patch pre-check and run slots
+
+Right after the workspace copy, before the clone, the baseline and any command,
+every diff `--patch` is dry-run in the container with `patch -p1 --dry-run -F0
+--forward --batch` against the copy it will be applied to. A patch that predates
+the last edit of the tree fails there, not after a baseline of several minutes.
+Every failing patch is named, nothing else runs, and the exit code is 71. A `*.py`
+patch has no dry run: it is checked when it runs.
+
+At most two runs exist at the same time on the host, because each clones a target
+volume of up to 16 GB. A run takes a slot, a symlink `mutate-run-1` or
+`mutate-run-2` in `MUTATE_LOCK_DIR` (default `/tmp/pigeon-mutate-locks`, the same
+for every agent and worktree) that holds the owner's pid and process start time. The
+slot is released on every exit, a signal included; a slot whose owner no longer runs
+(killed with `-9`, pid recycled) is reclaimed. A third run waits for a slot, polling
+every `MUTATE_LOCK_POLL_SECS` (default 5); with `--no-wait` it exits 75 and names the
+holders. `--dry-run` takes no slot. The disk check and the clone are one step under a
+clone lock (a symlink `mutate-clone-1` in the same directory), so the second run
+measures the free disk after the first clone.
+
 ### Several mutants, one clone
 
 Repeat `--patch` to test several mutants of one card against one clone (the
@@ -810,9 +830,10 @@ The helper prints one line per patch (`name`, `exit=N`, `killed` or
 the exit code is the command's own.
 
 Exit codes besides the above: 2 usage, 70 patch, 71 setup (the source volume
-is missing, a name is taken, not enough free Docker disk, the copy failed), 72
-cleanup left something, 73 a mutant survived (two or more patches), 74 the
-baseline run failed (`--baseline`, below).
+is missing, a name is taken, not enough free Docker disk, the copy failed, a diff
+patch that fails the pre-check), 72 cleanup left something, 73 a mutant survived
+(two or more patches), 74 the baseline run failed (`--baseline`, below), 75 both
+run slots are taken (`--no-wait`).
 `--dry-run` prints the docker commands and runs nothing (no disk check
 either). `MUTATE_IMAGE` and `MUTATE_DOCKER` replace the image tag and the
 docker binary (the self-test uses them). The helper never uses the compiler cache (see

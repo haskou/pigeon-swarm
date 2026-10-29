@@ -16,6 +16,27 @@ fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// Every `cargo` this file starts. `CLIPPY_CONF_DIR` is removed: set by a nextest
+/// setup script or the caller's shell it would point clippy at another configuration
+/// file, and the probe would be judged by that file instead of the copy of the root
+/// `clippy.toml` it carries (PS-789, ADR 0004 section 8).
+fn cargo_command() -> Command {
+    let mut command = Command::new(env!("CARGO"));
+    command.env_remove("CLIPPY_CONF_DIR");
+    command
+}
+
+#[test]
+fn every_cargo_command_of_the_probe_drops_clippy_conf_dir() {
+    let dropped = cargo_command()
+        .get_envs()
+        .any(|(name, value)| name == "CLIPPY_CONF_DIR" && value.is_none());
+    assert!(
+        dropped,
+        "CLIPPY_CONF_DIR must be removed from the child environment"
+    );
+}
+
 /// The `[workspace.lints.*]` tables of the root manifest, verbatim, with the
 /// three lints this test is about checked to be present first.
 fn workspace_lint_tables() -> String {
@@ -78,7 +99,7 @@ fn the_workspace_lints_fire_outside_tests_and_not_inside() {
     .expect("copy root clippy.toml");
     fs::write(probe.join("src/lib.rs"), PROBE).expect("write probe source");
 
-    let output = Command::new(env!("CARGO"))
+    let output = cargo_command()
         .args(["clippy", "--all-targets", "--offline", "--manifest-path"])
         .arg(probe.join("Cargo.toml"))
         // Pedantic noise (`must_use_candidate`, ...) is not what is tested.

@@ -15,8 +15,9 @@
 //!   key it does not know, a missing array or crate marker, an entry that
 //!   restates a shared path below the marker;
 //! - a member without its own `clippy.toml`, a `.clippy.toml`, a root file
-//!   that holds more than the two root keys, a `CLIPPY_CONF_DIR` set in a build
-//!   file (it would point clippy at another file);
+//!   that holds more than the two root keys, a `CLIPPY_CONF_DIR` named anywhere
+//!   the closed text scan of `member/conf_dir.rs` looks (it would point clippy at
+//!   another file);
 //! - a list entry that is a type alias (kind `type-alias`), whose first segment
 //!   is a Cargo rename key, or whose package is not in `Cargo.lock`;
 //! - a locked version of a pinned package that differs from the reviewed pin

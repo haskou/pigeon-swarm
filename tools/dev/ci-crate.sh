@@ -283,7 +283,18 @@ cc_stage_fmt() {
     cc_exec cargo fmt "${CC_P_ARGS[@]}" --check
 }
 
+# Clippy reads the clippy configuration directory from the environment, so a
+# value exported by a shell or a setup script would swap the ban list every
+# member's clippy.toml carries for another file (PS-791). The subshell drops the
+# variable for both clippy runs and leaves the caller's environment alone.
 cc_stage_clippy() {
+    (
+        unset CLIPPY_CONF_DIR
+        cc_run_clippy
+    )
+}
+
+cc_run_clippy() {
     cc_collect_packages
     # `|| return 1` is not belt-and-braces: ci-stages.sh runs stages inside
     # `if`, which switches `set -e` off for everything the stage calls, so a

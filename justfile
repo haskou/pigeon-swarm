@@ -8,6 +8,15 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
+# Clippy reads its configuration directory from the environment: a value exported by a
+# shell or a setup script would make every clippy stage lint against another
+# clippy.toml and drop the ban list every member carries (PS-791, ADR 0004 section 8).
+# The next line makes no recipe, and no command a recipe starts, see it. The guard
+# allows exactly this line and no other text that names the variable (PS-789);
+# tools/dev/ci-crate-selftest.sh runs the clippy recipes with a fake cargo that
+# records the variable and fails on a value.
+unexport CLIPPY_CONF_DIR
+
 # Stages `just ci` runs, in spec §7.4 order. Adding a stage is one word here.
 ci_stages := "fmt clippy deny reuse guards flows doc test product wasm shellcheck"
 

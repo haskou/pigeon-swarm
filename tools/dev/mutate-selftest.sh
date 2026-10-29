@@ -24,7 +24,12 @@ trap 'rm -rf "$work"' EXIT
 # FAKE_DF_AVAIL_KIB and FAKE_DU_KIB (what the fake df and du report, default 100
 # GiB free and 1 GiB used) or FAKE_DF_TEXT and FAKE_DU_TEXT (the whole output);
 # FAKE_DF_EXIT and FAKE_DU_EXIT (the measuring container fails) and
-# FAKE_LEAK_SUFFIX=df|du (that container is left behind, as when interrupted).
+# FAKE_LEAK_SUFFIX=df|du (that container is left behind, as when interrupted);
+# FAKE_CHECK_EXIT (the patch pre-check container's code) or FAKE_CHECK_TREE (a host
+# directory: the pre-check script then runs for real, with the host's patch, in
+# that directory, the mounted patch files mapped to their host paths);
+# FAKE_HOLD_RUN and FAKE_HOLD_CLONE (a file name: the run or clone container
+# stays "running" until that file exists, which is how runs overlap).
 cat >"$work/fake-docker" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -43,7 +48,11 @@ case "$1 ${2:-}" in
     for last; do :; done
     : >"$state/volumes/$last"; echo "$last"; exit 0 ;;
   "volume rm")
-    if [ -n "$(ls "$state/containers")" ]; then echo "volume $3 in use" >&2; exit 1; fi
+    # A volume is in use while a container that mounts it exists (other runs' containers do not count).
+    for f in "$state"/containers/*; do
+      [ -e "$f" ] || continue
+      if grep -qF -- "-v $3:" "$f"; then echo "volume $3 in use" >&2; exit 1; fi
+    done
     [ -e "$state/volumes/$3" ] || { echo "no such volume $3" >&2; exit 1; }
     rm "$state/volumes/$3"; echo "$3"; exit 0 ;;
 esac
@@ -65,10 +74,13 @@ case "$1" in
         [ -e "$state/volumes/$vol" ] || { echo "fake: volume $vol was never created" >&2; exit 125; } ;; esac
       prev=$arg
     done
-    : >"$state/containers/$name"
+    printf '%s\n' "$*" >"$state/containers/$name"
     # FAKE_RUN_HOOK: a command run while the run container "executes" (edits the helper).
     case "$name" in *-run) if [ -n "${FAKE_RUN_HOOK:-}" ]; then eval "$FAKE_RUN_HOOK"; fi ;; esac
     code=0
+    hold=""
+    case "$name" in *-run) hold=${FAKE_HOLD_RUN:-} ;; *-clone) hold=${FAKE_HOLD_CLONE:-} ;; esac
+    if [ -n "$hold" ]; then until [ -e "$hold" ]; do sleep 0.1; done; fi
     # nth_exit <list> <default> <counter>: the next entry of a space-separated list.
     nth_exit() {
       local count=0 entry
@@ -83,6 +95,31 @@ case "$1" in
     case "$name" in
       *-patch) code=$(nth_exit "${FAKE_PATCH_EXITS:-}" "${FAKE_PATCH_EXIT:-0}" patch-count) ;;
       *-run) code=$(nth_exit "${FAKE_RUN_EXITS:-}" "${FAKE_RUN_EXIT:-0}" run-count) ;;
+      *-check)
+        code=${FAKE_CHECK_EXIT:-0}
+        if [ -n "${FAKE_CHECK_TREE:-}" ]; then
+          from_paths=() to_paths=() script="" rest=() prev="" seen_script=0
+          for arg in "$@"; do
+            case "$prev $arg" in
+              "-v "*:/mutate/check-*:ro)
+                from_paths+=("/mutate/${arg#*:/mutate/}"); to_paths+=("${arg%%:/mutate/*}") ;;
+            esac
+            if [ "$seen_script" = 1 ]; then script=$arg; seen_script=2
+            elif [ "$seen_script" = 2 ]; then seen_script=3  # the "sh" that names $0
+            elif [ "$seen_script" = 3 ]; then rest+=("$arg")
+            elif [ "$arg" = "-c" ]; then seen_script=1; fi
+            prev=$arg
+          done
+          mapped=()
+          for arg in ${rest[@]+"${rest[@]}"}; do
+            for i in "${!from_paths[@]}"; do
+              if [ "$arg" = "${from_paths[$i]%:ro}" ]; then arg=${to_paths[$i]}; fi
+            done
+            mapped+=("$arg")
+          done
+          code=0
+          (cd "$FAKE_CHECK_TREE" && sh -c "$script" sh ${mapped[@]+"${mapped[@]}"}) || code=$?
+        fi ;;
       *-df)
         code=${FAKE_DF_EXIT:-0}
         if [ -n "${FAKE_DF_TEXT+x}" ]; then printf '%s\n' "$FAKE_DF_TEXT"; else
@@ -97,7 +134,7 @@ case "$1" in
     leak=0
     [ "${FAKE_RUN_LEAK:-0}" = 1 ] && [ "${name##*-}" = run ] && leak=1
     [ "${FAKE_LEAK_SUFFIX:-}" = "${name##*-}" ] && leak=1
-    if [ "$leak" = 0 ]; then rm "$state/containers/$name"; fi
+    if [ "$leak" = 0 ]; then rm -f "$state/containers/$name"; fi
     exit "$code" ;;
 esac
 echo "fake docker: unsupported call: $*" >&2
@@ -107,11 +144,32 @@ chmod +x "$work/fake-docker"
 
 echo '# mutant' >"$work/mutant.py"
 echo 'diff' >"$work/mutant.diff"
+# A tree and three patches for the pre-check, which runs for real (the host's patch) through
+# FAKE_CHECK_TREE: good applies; fuzzy applies only with fuzz (its last context line is wrong);
+# stale removes a line the tree does not have.
+mkdir "$work/checktree"
+printf 'a\nb\nc\nd\ne\nf\ng\nh\n' >"$work/checktree/f.txt"
+cat >"$work/good.diff" <<'DIFF'
+--- a/f.txt
++++ b/f.txt
+@@ -2,7 +2,7 @@
+ b
+ c
+ d
+-e
++E
+ f
+ g
+ h
+DIFF
+sed 's/^ h$/ ZZ/' "$work/good.diff" >"$work/fuzzy.diff"
+sed 's/^-e$/-X/' "$work/good.diff" >"$work/stale.diff"
 # mutate.sh sources disk-guard.sh from its own directory; planted copies live in $work.
 cp "$here/disk-guard.sh" "$work/disk-guard.sh"
 cp "$here/mutate-reset.sh" "$work/mutate-reset.sh"
 cp "$here/mutate-compare.sh" "$work/mutate-compare.sh"
 mkdir "$work/tmp" # TMPDIR of the helper runs: the self-copy directory must not outlive a run
+mkdir "$work/locks" # MUTATE_LOCK_DIR of the helper runs: no run slot may outlive a run
 
 readonly GIB=1048576 # KiB per GiB
 
@@ -133,6 +191,7 @@ run_helper() {
   shift
   code=0
   env FAKE_STATE="$st" MUTATE_DOCKER="$work/fake-docker" MUTATE_IMAGE=pigeon-dev:test TMPDIR="$work/tmp" \
+    MUTATE_LOCK_DIR="$work/locks" MUTATE_LOCK_POLL_SECS=0.2 \
     ${envs[@]+"${envs[@]}"} bash "$script" "$@" >"$work/out" 2>"$work/err" || code=$?
   err_text=$(cat "$work/err")
 }
@@ -149,6 +208,7 @@ expect_clean() { # no volume of the helper and no container is left
   done
   [ -z "$left" ] || fail "volumes left behind: $left"
   [ -z "$(ls "$work/tmp")" ] || fail "self-copy directory left behind: $(ls "$work/tmp")"
+  [ -z "$(ls "$work/locks")" ] || fail "run slot left behind: $(ls "$work/locks")"
   [ -z "$(ls "$state/containers")" ] || fail "containers left behind: $(ls "$state/containers")"
 }
 expect_err() { grep -qF -- "$1" <<<"$err_text" || fail "stderr lacks '$1'"; }
@@ -203,7 +263,7 @@ assert_helper() {
   expect_no_log "--name pigeon-t-run" || return 1
 
   label=refuses-existing-container
-  for taken in copy patch run; do
+  for taken in copy check clone patch run; do
     st=$(new_state "takenc-$taken"); state=$st
     : >"$st/containers/pigeon-t-$taken"
     run_helper "$script" "$st" -- --prefix t --volume pigeon-target-src --patch "$work/mutant.py" -- cargo test || return 1
@@ -289,7 +349,7 @@ assert_helper() {
   # One clone, the copy restored between the two mutants, never before the first.
   local sequence
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
-  [ "$sequence" = "df du copy patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
+  [ "$sequence" = "df du copy check clone patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
   expect_log "patch-1:ro" && expect_log "mutate-reset.sh:/mutate/reset.sh:ro" || return 1
   # Neither the copy nor the restore may write to the repo mount; no snapshot volume without the option.
   expect_no_log ":/orig -v" && expect_no_log "pigeon-t-snap" || return 1
@@ -306,7 +366,7 @@ assert_helper() {
   run_helper "$script" "$st" FAKE_PATCH_EXITS="0 1" -- --prefix t --volume pigeon-target-src --patch "$work/mutant.py" --patch "$work/mutant.diff" -- cargo test || return 1
   expect_code 70 && expect_clean && expect_err "did not apply" || return 1
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
-  [ "$sequence" = "df du copy patch run reset patch " ] || fail "container order was '$sequence'" || return 1
+  [ "$sequence" = "df du copy check clone patch run reset patch " ] || fail "container order was '$sequence'" || return 1
 
   label=snapshot-freezes-the-tree-the-restore-copies-from
   # PS-713: with --snapshot the live repo is read once (into pigeon-t-snap); the
@@ -317,7 +377,7 @@ assert_helper() {
   expect_log "pigeon-t-snap:/snap" && expect_log "pigeon-t-snap:/orig:ro" && expect_no_log ":/orig -v" || return 1
   [ "$(grep -c -- 'pigeon-t-snap:/orig:ro' "$st/log")" = 1 ] || fail "the restore does not read the snapshot exactly once" || return 1
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
-  [ "$sequence" = "df du copy patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
+  [ "$sequence" = "df du copy check clone patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
 
   label=baseline-runs-the-unmutated-copy-first
   st=$(new_state baseline); state=$st
@@ -326,7 +386,7 @@ assert_helper() {
   expect_log "pigeon-t-snap:/orig:ro" || fail "--baseline did not imply --snapshot" || return 1
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
   # The baseline run writes into the copy: it is restored (from the snapshot) before mutant 1 as well.
-  [ "$sequence" = "df du copy run reset patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
+  [ "$sequence" = "df du copy check clone run reset patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
   [ "$(grep -c -- 'pigeon-t-snap:/orig:ro' "$st/log")" = 2 ] || fail "the restore does not read the snapshot once per mutant" || return 1
 
   label=a-red-baseline-stops-before-any-patch
@@ -402,6 +462,154 @@ assert_helper() {
   run_helper "$script" "$st" -- --prefix t --dry-run --patch "$work/mutant.py" -- cargo test || return 1
   expect_code 0 && expect_err "+ docker run" && expect_err "CARGO_TARGET_DIR=/target" || return 1
   [ ! -s "$st/log" ] || fail "dry-run called docker" || return 1
+
+  label=the-precheck-accepts-a-patch-that-applies-and-writes-nothing
+  st=$(new_state precheck-good); state=$st
+  run_helper "$script" "$st" FAKE_CHECK_TREE="$work/checktree" -- --prefix t --volume pigeon-target-src --patch "$work/good.diff" -- cargo test || return 1
+  expect_code 0 && expect_clean && expect_err "checking that 1 patch(es) apply to the copy without fuzz" || return 1
+  expect_log "pigeon-t-src:/w:ro" || fail "the pre-check may write the copy" || return 1
+  [ "$(ls -A "$work/checktree")" = f.txt ] && [ "$(sed -n 5p "$work/checktree/f.txt")" = e ] || fail "the dry run changed the tree or left a file" || return 1
+  sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
+  [ "$sequence" = "df du copy check clone patch run " ] || fail "container order was '$sequence'" || return 1
+
+  label=a-python-patch-has-no-dry-run
+  st=$(new_state precheck-py); state=$st
+  run_helper "$script" "$st" FAKE_CHECK_EXIT=1 -- --prefix t --volume pigeon-target-src --patch "$work/mutant.py" -- cargo test || return 1
+  expect_code 0 && expect_clean && expect_no_log "--name pigeon-t-check" || return 1
+
+  label=a-fuzzy-patch-is-refused-before-the-clone
+  st=$(new_state precheck-fuzzy); state=$st
+  run_helper "$script" "$st" FAKE_CHECK_TREE="$work/checktree" -- --prefix t --volume pigeon-target-src --patch "$work/fuzzy.diff" -- cargo test || return 1
+  expect_code 71 && expect_clean && expect_err "fuzzy.diff" && expect_err "does not apply without fuzz" || return 1
+  expect_no_log "--name pigeon-t-clone" && expect_no_log "--name pigeon-t-patch" && expect_no_log "--name pigeon-t-run" || return 1
+
+  label=a-stale-patch-is-refused-before-the-clone
+  st=$(new_state precheck-stale); state=$st
+  run_helper "$script" "$st" FAKE_CHECK_TREE="$work/checktree" -- --prefix t --volume pigeon-target-src --patch "$work/stale.diff" -- cargo test || return 1
+  expect_code 71 && expect_clean && expect_err "stale.diff" || return 1
+  expect_no_log "--name pigeon-t-clone" && expect_no_log "--name pigeon-t-run" || return 1
+
+  label=every-failing-patch-is-listed-and-the-baseline-never-runs
+  st=$(new_state precheck-all); state=$st
+  run_helper "$script" "$st" FAKE_CHECK_TREE="$work/checktree" -- --prefix t --volume pigeon-target-src --baseline \
+    --patch "$work/fuzzy.diff" --patch "$work/good.diff" --patch "$work/stale.diff" -- cargo test || return 1
+  expect_code 71 && expect_clean && expect_err "fuzz, stale hunk or already applied): fuzzy.diff" && expect_err "already applied): stale.diff" || return 1
+  if grep -qF "already applied): good.diff" <<<"$err_text"; then fail "a patch that applies was listed as failing" || return 1; fi
+  expect_no_log "--name pigeon-t-run" || return 1
+
+  assert_locking "$script" || return 1
+}
+
+
+# --- run slots and clone lock (PS-789) -----------------------------------------------
+# Background runs for the locking cases: output in $work/bg-<tag>.out and .err, pid in bg_pid.
+start_bg() { # start_bg <tag> <script> <state> [env assignments...] -- <helper args...>
+  local tag=$1 script=$2 st=$3; shift 3
+  local envs=()
+  while [ "$1" != "--" ]; do envs+=("$1"); shift; done
+  shift
+  env FAKE_STATE="$st" MUTATE_DOCKER="$work/fake-docker" MUTATE_IMAGE=pigeon-dev:test TMPDIR="$work/tmp" \
+    MUTATE_LOCK_DIR="$work/locks" MUTATE_LOCK_POLL_SECS=0.2 \
+    ${envs[@]+"${envs[@]}"} bash "$script" "$@" >"$work/bg-$tag.out" 2>"$work/bg-$tag.err" &
+  bg_pid=$!
+}
+wait_for_file() { # up to 20 s
+  local tries=0
+  until [ -e "$1" ]; do tries=$((tries + 1)); [ "$tries" -lt 200 ] || return 1; sleep 0.1; done
+}
+wait_for_text() { # wait_for_text <file> <text>: up to 20 s
+  local tries=0
+  until grep -qF -- "$2" "$1"; do tries=$((tries + 1)); [ "$tries" -lt 200 ] || return 1; sleep 0.1; done
+}
+wait_code() { code=0; wait "$1" || code=$?; }
+
+assert_locking() {
+  local script=$1 status=0
+  rm -f "$work/hold-run" "$work/hold-clone"
+  locking_cases "$script" || status=$?
+  # Whatever happened, let every held fake container finish.
+  : >"$work/hold-run"; : >"$work/hold-clone"
+  wait
+  return "$status"
+}
+
+locking_cases() {
+  local script=$1 pid_a pid_b pid_c me stale_pid
+  me="$$:$(ps -o lstart= -p "$$")"
+
+  label=a-third-run-is-refused-while-two-hold-the-slots
+  st=$(new_state slots); state=$st
+  start_bg a "$script" "$st" FAKE_HOLD_RUN="$work/hold-run" -- --prefix a --volume pigeon-target-src -- cargo test; pid_a=$bg_pid
+  start_bg b "$script" "$st" FAKE_HOLD_RUN="$work/hold-run" -- --prefix b --volume pigeon-target-src -- cargo test; pid_b=$bg_pid
+  wait_for_file "$st/containers/pigeon-a-run" && wait_for_file "$st/containers/pigeon-b-run" || fail "the first two runs did not both reach their command" || return 1
+  run_helper "$script" "$st" -- --prefix c --volume pigeon-target-src --no-wait -- cargo test || return 1
+  expect_code 75 && expect_err "all 2 slots are held by" && expect_err "pid $pid_a" && expect_err "pid $pid_b" || return 1
+  expect_no_log "--name pigeon-c-" || return 1
+
+  label=a-third-run-waits-and-starts-when-a-slot-frees
+  start_bg c "$script" "$st" -- --prefix c --volume pigeon-target-src -- cargo test; pid_c=$bg_pid
+  wait_for_text "$work/bg-c.err" "waiting for one to finish" || fail "the third run did not say it waits" || return 1
+  sleep 1
+  expect_no_log "--name pigeon-c-" || return 1
+  kill -0 "$pid_c" || fail "the waiting run is gone" || return 1
+  : >"$work/hold-run"
+  wait_code "$pid_a"; expect_code 0 || return 1
+  wait_code "$pid_b"; expect_code 0 || return 1
+  wait_code "$pid_c"; expect_code 0 || return 1
+  expect_log "--name pigeon-c-run" && expect_clean || return 1
+
+  label=the-second-run-measures-the-disk-after-the-first-clone
+  st=$(new_state clonelock); state=$st
+  start_bg a "$script" "$st" FAKE_HOLD_CLONE="$work/hold-clone" -- --prefix a --volume pigeon-target-src -- cargo test; pid_a=$bg_pid
+  wait_for_file "$st/containers/pigeon-a-clone" || fail "the first run did not reach its clone" || return 1
+  start_bg b "$script" "$st" -- --prefix b --volume pigeon-target-src -- cargo test; pid_b=$bg_pid
+  wait_for_text "$work/bg-b.err" "waiting for another run to finish its clone" || fail "the second run did not wait for the clone lock" || return 1
+  sleep 1
+  expect_no_log "--name pigeon-b-df" || return 1
+  : >"$work/hold-clone"
+  wait_code "$pid_a"; expect_code 0 || return 1
+  wait_code "$pid_b"; expect_code 0 || return 1
+  expect_log "--name pigeon-b-df" && expect_clean || return 1
+
+  label=a-terminated-run-frees-its-slots
+  st=$(new_state killed); state=$st
+  rm -f "$work/hold-run"
+  start_bg a "$script" "$st" FAKE_HOLD_RUN="$work/hold-run" -- --prefix a --volume pigeon-target-src -- cargo test; pid_a=$bg_pid
+  wait_for_file "$st/containers/pigeon-a-run" || fail "the run did not reach its command" || return 1
+  kill -TERM "$pid_a"
+  wait_code "$pid_a"; expect_code 143 && expect_clean || return 1
+  : >"$work/hold-run"
+
+  label=a-dead-owner-does-not-keep-its-slots
+  st=$(new_state deadowner); state=$st
+  true & stale_pid=$!
+  wait "$stale_pid"
+  ln -s "$stale_pid:Thu Jan  1 00:00:00 1970" "$work/locks/mutate-run-1"
+  ln -s "$stale_pid:Thu Jan  1 00:00:00 1970" "$work/locks/mutate-run-2"
+  ln -s "$stale_pid:Thu Jan  1 00:00:00 1970" "$work/locks/mutate-clone-1"
+  run_helper "$script" "$st" -- --prefix t --volume pigeon-target-src --no-wait -- cargo test || return 1
+  expect_code 0 && expect_clean || return 1
+
+  label=a-recycled-pid-does-not-keep-its-slot
+  st=$(new_state recycled); state=$st
+  ln -s "$me" "$work/locks/mutate-run-1"
+  ln -s "$$:Thu Jan  1 00:00:00 1970" "$work/locks/mutate-run-2"
+  run_helper "$script" "$st" -- --prefix t --volume pigeon-target-src --no-wait -- cargo test || return 1
+  expect_code 0 || return 1
+  [ "$(readlink "$work/locks/mutate-run-1")" = "$me" ] || fail "a live owner lost its slot" || return 1
+  rm "$work/locks/mutate-run-1"
+  expect_clean || return 1
+
+  label=two-live-owners-refuse-a-run-but-not-a-dry-run
+  st=$(new_state liveowners); state=$st
+  ln -s "$me" "$work/locks/mutate-run-1"
+  ln -s "$me" "$work/locks/mutate-run-2"
+  run_helper "$script" "$st" -- --prefix t --volume pigeon-target-src --no-wait -- cargo test || return 1
+  expect_code 75 && expect_err "pid $$, pid $$" && expect_no_log "--name pigeon-t-" || return 1
+  run_helper "$script" "$st" -- --prefix t --volume pigeon-target-src --no-wait --dry-run -- cargo test || return 1
+  expect_code 0 && expect_err "+ docker run" || return 1
+  rm "$work/locks/mutate-run-1" "$work/locks/mutate-run-2"
+  expect_clean || return 1
 }
 
 # --- the helper must pass; every planted-bug copy must not -------------------------
@@ -696,4 +904,38 @@ plant baseline-skipped 'if [ "$baseline" = 1 ]; then
 plant baseline-does-not-imply-snapshot '--baseline) baseline=1; snapshot=1; shift ;;' '--baseline) baseline=1; shift ;;'
 # shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
 plant baseline-run-not-restored-before-mutant-one 'if [ ${#mutant_names[@]} -gt 0 ] || [ "$baseline" = 1 ]; then' 'if [ ${#mutant_names[@]} -gt 0 ]; then'
-echo "mutate selftest: PASS (twenty-three planted bugs in mutate.sh, four in mutate-reset.sh and nine in mutate-compare.sh caught)"
+# PS-789: the patch pre-check and the run slots.
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant precheck-skipped 'check_patches
+
+say "cloning' 'say "cloning'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant precheck-allows-fuzz 'patch -p1 --dry-run -F0 --forward' 'patch -p1 --dry-run --forward'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant precheck-stops-at-the-first-failure '    status=1
+  fi
+done' '    exit 1
+  fi
+done'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant precheck-failure-ignored 'die "$EX_SETUP" "at least one patch does not apply without fuzz (listed above); nothing was cloned or run. Rebuild the patch against the current tree"' 'true'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant precheck-may-write-the-copy '-v "$src_volume":/w:ro -w /w "${mounts[@]}"' '-v "$src_volume":/w -w /w "${mounts[@]}"'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant run-slot-not-released '  lock_release "$run_slot"' '  :'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant three-runs-allowed 'readonly MAX_RUNS=2' 'readonly MAX_RUNS=3'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant busy-run-exits-zero 'exit "$EX_BUSY"' 'exit 0'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant dead-owner-keeps-the-slot '    if ! lock_owner_alive "$owner"; then' '    if false; then'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant recycled-pid-keeps-the-slot '  [ "$now" = "$started" ]' '  [ -n "$now" ]'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant clone-lock-skipped '  lock_acquire clone 1 "waiting for another run to finish its clone"' '  lock_slot=""'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant clone-lock-never-released 'lock_release "$clone_slot"
+clone_slot=""' 'clone_slot=""'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant slot-released-without-checking-the-owner '  if [ "$owner" = "$lock_token" ]; then rm -f "$1"; fi' '  rm -f "$1"'
+echo "mutate selftest: PASS (thirty-six planted bugs in mutate.sh, four in mutate-reset.sh and nine in mutate-compare.sh caught)"

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# build recipes
+unexport CLIPPY_CONF_DIR
+
+export CLIPPY_CONF_DIR := "/x"

@@ -22,6 +22,12 @@ source "$here/ci-crate.sh"
 # to the root like the script itself. The mutation script runs a copy of this
 # file from a scratch directory and names the real root in the environment.
 cd "${CI_CRATE_SELFTEST_ROOT:-$here/../..}"
+# The checks that name the clippy configuration directory variable live in one small
+# file whose digest the guard pins (PS-789); nothing else in tools/ may spell it.
+# (Not followed by shellcheck: its stage helpers source ci-crate.sh in subshells, which
+# would make shellcheck report the scan arrays of this file as lost changes.)
+# shellcheck source=/dev/null
+source tools/dev/clippy-conf-dir-selftest.sh
 
 # ---------------------------------------------------------------------------
 # Live mode: `bash tools/dev/ci-crate-selftest.sh --live`, through ./dev
@@ -385,6 +391,8 @@ pub fn noisy() -> u32 {
 RS
     live_stage "planted clippy warning in a dependent" fail cc_stage_clippy
     live_write_good
+
+    clippy_conf_dir_live_checks
 
     # Planted formatting bug in a dependent.
     printf '\n\npub   fn   ugly ( )   ->u32{ 1 }\n' >>"$live_ws/b/src/lib.rs"
@@ -1487,6 +1495,8 @@ env -u CI_CRATE_SELFTEST_RUNNING STUB_EXIT=1 CC_SCRIPT="$step_dir/ci-crate.sh" E
 if grep -q '^selftest-stub$' "$work/main-exec.log"; then
     fail "selftest step plan: plan mode started the self-test"
 fi
+
+clippy_conf_dir_fake_checks
 
 if [[ $failures -ne 0 ]]; then
     echo "ci-crate selftest: $failures FAILED" >&2

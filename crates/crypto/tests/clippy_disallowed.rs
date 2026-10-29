@@ -156,6 +156,28 @@ fn crate_directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// Every `cargo` this file starts. `CLIPPY_CONF_DIR` is removed: set by a nextest
+/// setup script, `NEXTEST_ENV` or the caller's shell it would point clippy at
+/// another configuration file, and the controls below would judge that file
+/// instead of the crate's own `clippy.toml` (PS-789, ADR 0004 section 8; the build
+/// file scan of `Rule::ClippyBans` is the second line).
+fn cargo_command() -> Command {
+    let mut command = Command::new(env!("CARGO"));
+    command.env_remove("CLIPPY_CONF_DIR");
+    command
+}
+
+#[test]
+fn every_cargo_command_of_this_file_drops_clippy_conf_dir() {
+    let dropped = cargo_command()
+        .get_envs()
+        .any(|(name, value)| name == "CLIPPY_CONF_DIR" && value.is_none());
+    assert!(
+        dropped,
+        "CLIPPY_CONF_DIR must be removed from the child environment"
+    );
+}
+
 /// Runs `cargo clippy` for this package with `extra` arguments and the lints
 /// denied, returning (success, stderr).
 fn clippy(extra: &[&str], denied: &[&str], allowed: &[&str]) -> (bool, String) {
@@ -166,7 +188,7 @@ fn clippy(extra: &[&str], denied: &[&str], allowed: &[&str]) -> (bool, String) {
     for lint in allowed {
         lint_flags.extend(["-A".to_owned(), format!("clippy::{lint}")]);
     }
-    let output = Command::new(env!("CARGO"))
+    let output = cargo_command()
         .args(["clippy", "--locked", "--manifest-path"])
         .arg(crate_directory().join("Cargo.toml"))
         .args(extra)
@@ -304,7 +326,7 @@ impl ProbeCrate {
 
     /// `cargo clippy --offline` of the probe; returns (success, stderr).
     fn clippy(&self) -> (bool, String) {
-        let output = Command::new(env!("CARGO"))
+        let output = cargo_command()
             .args(["clippy", "--offline", "--manifest-path"])
             .arg(self.0.join("Cargo.toml"))
             .args([

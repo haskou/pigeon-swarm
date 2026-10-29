@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Clippy configuration of `pigeon-image` (PS-748, ADR 0004 "Adding a crate").
+#
+# Clippy reads the nearest `clippy.toml` only, so every member has its own file.
+# Above the crate marker in each array sit the entries of the shared ban list
+# `tools/guards/clippy-bans.toml` whose package is in this crate's resolved
+# closure, in list order; `Rule::ClippyBans` (`just guards`) fails on a missing,
+# changed or extra entry, on `allow-invalid`, on a missing root key and on a
+# missing marker. Change the list, then every file; write only entries that
+# this crate alone carries below the marker. The two root keys repeat the root
+# `clippy.toml` (PS-111): test code may unwrap and expect.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-methods = [
+  # ---- crate-specific entries: edit only below this line (PS-748) ----
+]
+disallowed-types = [
+  # ---- crate-specific entries: edit only below this line (PS-748) ----
+]

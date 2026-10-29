@@ -280,6 +280,10 @@ fn skip_multiline_array<'a>(
     Err(error(line, "array is never closed".into()))
 }
 
+mod pins;
+
+pub use pins::{PinRow, PinSource, REVIEWED_PINS, pin_violations};
+
 #[cfg(test)]
 mod tests {
     use super::{LockedPackage, packages};

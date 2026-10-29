@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Every path the `bans` member of workspace/ plants exactly once (PS-748). This
+# file is the test's second opinion on the ban list: tests/clippy_bans.rs fails
+# if the list, this file and the clippy hits are not the same set, so an entry
+# without a planted use, a planted use without an entry and an entry deleted
+# from the list all fail. One path per line, in list order.
+libsignal_protocol::KyberPreKeyRecord::generate
+argon2::Argon2::hash_password_into
+argon2::Argon2::fill_memory
+password_hash::PasswordHasher::hash_password
+password_hash::PasswordHasher::hash_password_customized
+password_hash::PasswordVerifier::verify_password
+ml_dsa::SigningKey::from_seed
+ml_dsa::SigningKey::as_seed
+ml_dsa::SigningKey::to_seed
+ml_dsa::ExpandedSigningKey::from_seed
+ml_dsa::ExpandedSigningKey::sign_internal
+ml_dsa::ExpandedSigningKey::sign_deterministic
+ml_dsa::ExpandedSigningKey::sign_mu_deterministic
+ml_dsa::ExpandedSigningKey::sign_mu_randomized
+ml_dsa::ExpandedSigningKey::from_expanded
+ml_dsa::ExpandedSigningKey::to_expanded
+ml_dsa::VerifyingKey::verify_internal
+ml_dsa::VerifyingKey::verify_mu
+ml_dsa::VerifyingKey::compute_mu
+signature::Signer::sign
+signature::Signer::try_sign
+signature::MultipartSigner::multipart_sign
+signature::MultipartSigner::try_multipart_sign
+signature::DigestSigner::sign_digest
+signature::DigestSigner::try_sign_digest
+signature::RandomizedSigner::sign_with_rng
+signature::RandomizedSigner::try_sign_with_rng
+signature::RandomizedMultipartSigner::multipart_sign_with_rng
+signature::RandomizedMultipartSigner::try_multipart_sign_with_rng
+signature::RandomizedDigestSigner::sign_digest_with_rng
+signature::RandomizedDigestSigner::try_sign_digest_with_rng
+signature::RandomizedSignerMut::sign_with_rng
+signature::RandomizedSignerMut::try_sign_with_rng
+signature::AsyncSigner::sign_async
+signature::AsyncRandomizedSigner::sign_with_rng_async
+signature::AsyncRandomizedSigner::try_sign_with_rng_async
+signature::Verifier::verify
+signature::MultipartVerifier::multipart_verify
+signature::DigestVerifier::verify_digest
+signature::AsyncVerifier::verify_async
+signature::AsyncMultipartVerifier::multipart_verify_async
+crypto_common::KeyExport::to_bytes
+crypto_common::Generate::try_generate_from_rng
+crypto_common::Generate::generate_from_rng
+crypto_common::Generate::generate
+crypto_common::Generate::try_generate
+crypto_common::KeyInit::generate_key
+argon2::Argon2
+argon2::Params
+argon2::ParamsBuilder

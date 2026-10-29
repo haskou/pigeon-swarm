@@ -1,0 +1,459 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The shared clippy ban list (PS-748, ADR 0004 "Adding a crate"). One `[[ban]]`
+# table per path; `tools/guards/src/clippybans.rs` (`Rule::ClippyBans`) renders
+# the entries every member's `clippy.toml` must hold above the marker line, and
+# `tools/guards/tests/clippy_bans.rs` proves each entry fires exactly once in
+# `tools/guards/fixtures/clippy-bans/`.
+#
+# Keys of a `[[ban]]` table (all required unless marked):
+#   path     the clippy path. Its first segment is the real package name (never a
+#            Cargo rename key such as `rand09`, which clippy ignores silently),
+#            and it names the defining item, never a type alias (`hkdf::Hkdf`
+#            does not resolve, `hkdf::GenericHkdf` does).
+#   kind     `function` (free function or tuple-struct constructor), `method`
+#            (inherent associated item), `trait-method` (an entry on a trait
+#            bans it for every implementor), `type` or `trait` (disallowed-types).
+#   package  the Cargo package the path lives in, or `std`, `core`, `alloc`.
+#   version  (optional) a dotted prefix of the package versions the path exists
+#            in; the entry reaches a member only if its resolved closure has such
+#            a version. Without it every version counts.
+#   reason   what clippy prints; no double quote and no backslash.
+#   source   the ADR, review or spike that fixes the entry.
+#   pinned   (optional, `true`) the entry belongs to a set read method by method
+#            from one package version; the package must have a row in the
+#            reviewed pin table (`tools/guards/src/lockfile/pins.rs`), so a bump fails
+#            until the set is read again (ADR 0012 section 2.8 condition 10).
+#
+# A member gets the entries whose package is in its resolved closure. Entries
+# that only one crate may carry (for example `std::time::SystemTime::now`, which
+# `pigeon-node` calls on purpose) live below the marker in that crate's own
+# `clippy.toml`. Generated blocks (PS-771) will add a `[[generated]]` table with
+# a source line; the reader refuses every table it does not know.
+#
+# `[[unreachable]]` rows name a (member, unit, path) for which clippy may warn
+# "does not refer to a reachable ..." because the unit loads only a version of
+# the package that lacks the item; every other such warning fails the test.
+
+[[ban]]
+path = "libsignal_protocol::KyberPreKeyRecord::generate"
+kind = "method"
+package = "libsignal-protocol"
+reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; use KyberPreKeyRecord::new with a Clock timestamp (spike S1)"
+source = "spike S1, PS-014"
+
+[[ban]]
+path = "argon2::Argon2::hash_password_into"
+kind = "method"
+package = "argon2"
+reason = "one-shot: infallible unwiped allocation; use kdf::pw_key (ADR 0002)"
+source = "ADR 0002 section 2.4, PS-098"
+pinned = true
+
+[[ban]]
+path = "argon2::Argon2::fill_memory"
+kind = "method"
+package = "argon2"
+reason = "forbidden in product code: the matrix is allocated and wiped by kdf::pw_key through hash_password_into_with_memory (ADR 0002 section 2.4)"
+source = "ADR 0002 section 2.4, PS-098"
+pinned = true
+
+[[ban]]
+path = "password_hash::PasswordHasher::hash_password"
+kind = "trait-method"
+package = "password-hash"
+reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)"
+source = "ADR 0002 section 2.4, PS-098"
+pinned = true
+
+[[ban]]
+path = "password_hash::PasswordHasher::hash_password_customized"
+kind = "trait-method"
+package = "password-hash"
+reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)"
+source = "ADR 0002 section 2.4, PS-098"
+pinned = true
+
+[[ban]]
+path = "password_hash::PasswordVerifier::verify_password"
+kind = "trait-method"
+package = "password-hash"
+reason = "blanket impl over PasswordHasher: re-derives with an unwiped matrix and parses an untrusted PHC string; use kdf::pw_key (ADR 0002)"
+source = "ADR 0002 section 2.4, PS-098"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::SigningKey::from_seed"
+kind = "method"
+package = "ml-dsa"
+reason = "seed constructor the randomness rules refuse by name; build the key with KeyInit::new inside identity_pq (ADR 0012 section 2.8 condition 3)"
+source = "ADR 0012 section 2.8 condition 3, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::SigningKey::as_seed"
+kind = "method"
+package = "ml-dsa"
+reason = "exposes the seed ξ; IdentityPqKey keeps it sealed (condition 3)"
+source = "ADR 0012 section 2.8 condition 3, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::SigningKey::to_seed"
+kind = "method"
+package = "ml-dsa"
+reason = "copies the seed ξ out; IdentityPqKey keeps it sealed (condition 3)"
+source = "ADR 0012 section 2.8 condition 3, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::ExpandedSigningKey::from_seed"
+kind = "method"
+package = "ml-dsa"
+reason = "seed constructor outside the wrapper; use identity_pq (condition 3)"
+source = "ADR 0012 section 2.8 condition 3, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::ExpandedSigningKey::sign_internal"
+kind = "method"
+package = "ml-dsa"
+reason = "FIPS 204 internal interface: no context, caller rnd; use sign_randomized with the domain (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::ExpandedSigningKey::sign_deterministic"
+kind = "method"
+package = "ml-dsa"
+reason = "deterministic signing; use sign_randomized with the ADR 0013 one-shot block (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::ExpandedSigningKey::sign_mu_deterministic"
+kind = "method"
+package = "ml-dsa"
+reason = "deterministic signing over a caller μ (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::ExpandedSigningKey::sign_mu_randomized"
+kind = "method"
+package = "ml-dsa"
+reason = "signing over a caller-chosen μ, outside the context rule (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::ExpandedSigningKey::from_expanded"
+kind = "method"
+package = "ml-dsa"
+reason = "deprecated expanded-key import; keys come from ξ only (condition 3)"
+source = "ADR 0012 section 2.8 condition 3, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::ExpandedSigningKey::to_expanded"
+kind = "method"
+package = "ml-dsa"
+reason = "deprecated expanded-key export of secret material (condition 3)"
+source = "ADR 0012 section 2.8 condition 3, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::VerifyingKey::verify_internal"
+kind = "method"
+package = "ml-dsa"
+reason = "FIPS 204 internal interface without the context; use verify_with_context (condition 5)"
+source = "ADR 0012 section 2.8 condition 5, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::VerifyingKey::verify_mu"
+kind = "method"
+package = "ml-dsa"
+reason = "verification over a caller μ; use verify_with_context (condition 5)"
+source = "ADR 0012 section 2.8 condition 5, PS-265"
+pinned = true
+
+[[ban]]
+path = "ml_dsa::VerifyingKey::compute_mu"
+kind = "method"
+package = "ml-dsa"
+reason = "μ outside verify_with_context (condition 5)"
+source = "ADR 0012 section 2.8 condition 5, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::Signer::sign"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "empty context, deterministic; use identity_pq (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::Signer::try_sign"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "empty context, deterministic; use identity_pq (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::MultipartSigner::multipart_sign"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "empty context, deterministic (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::MultipartSigner::try_multipart_sign"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "empty context, deterministic (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::DigestSigner::sign_digest"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "caller-built μ, empty context (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::DigestSigner::try_sign_digest"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "caller-built μ, empty context (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::RandomizedSigner::sign_with_rng"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "empty context and a caller RNG outside ADR 0013 section 3.6 (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::RandomizedSigner::try_sign_with_rng"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "empty context and a caller RNG outside ADR 0013 section 3.6 (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::RandomizedMultipartSigner::multipart_sign_with_rng"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "empty context and a caller RNG (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::RandomizedMultipartSigner::try_multipart_sign_with_rng"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "empty context and a caller RNG (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::RandomizedDigestSigner::sign_digest_with_rng"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "caller-built μ and a caller RNG (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::RandomizedDigestSigner::try_sign_digest_with_rng"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "caller-built μ and a caller RNG (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::RandomizedSignerMut::sign_with_rng"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "blanket over RandomizedSigner: empty context, caller RNG (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::RandomizedSignerMut::try_sign_with_rng"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "blanket over RandomizedSigner: empty context, caller RNG (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::AsyncSigner::sign_async"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "blanket over Signer: empty context, deterministic (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::AsyncRandomizedSigner::sign_with_rng_async"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "blanket: empty context, caller RNG (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::AsyncRandomizedSigner::try_sign_with_rng_async"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "blanket: empty context, caller RNG (condition 4)"
+source = "ADR 0012 section 2.8 condition 4, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::Verifier::verify"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "empty context; use verify_with_context (condition 5)"
+source = "ADR 0012 section 2.8 condition 5, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::MultipartVerifier::multipart_verify"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "empty context; use verify_with_context (condition 5)"
+source = "ADR 0012 section 2.8 condition 5, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::DigestVerifier::verify_digest"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "caller-built μ; use verify_with_context (condition 5)"
+source = "ADR 0012 section 2.8 condition 5, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::AsyncVerifier::verify_async"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "blanket over Verifier: empty context (condition 5)"
+source = "ADR 0012 section 2.8 condition 5, PS-265"
+pinned = true
+
+[[ban]]
+path = "signature::AsyncMultipartVerifier::multipart_verify_async"
+kind = "trait-method"
+package = "signature"
+version = "3"
+reason = "blanket: empty context (condition 5)"
+source = "ADR 0012 section 2.8 condition 5, PS-265"
+pinned = true
+
+[[ban]]
+path = "crypto_common::KeyExport::to_bytes"
+kind = "trait-method"
+package = "crypto-common"
+version = "0.2"
+reason = "returns the seed ξ by copy (condition 3)"
+source = "ADR 0012 section 2.8 condition 3, PS-265"
+pinned = true
+
+[[ban]]
+path = "crypto_common::Generate::try_generate_from_rng"
+kind = "trait-method"
+package = "crypto-common"
+version = "0.2"
+reason = "key from a caller RNG, not from the seed (condition 6)"
+source = "ADR 0012 section 2.8 condition 6, PS-265"
+pinned = true
+
+[[ban]]
+path = "crypto_common::Generate::generate_from_rng"
+kind = "trait-method"
+package = "crypto-common"
+version = "0.2"
+reason = "key from a caller RNG, not from the seed (condition 6)"
+source = "ADR 0012 section 2.8 condition 6, PS-265"
+pinned = true
+
+[[ban]]
+path = "crypto_common::Generate::generate"
+kind = "trait-method"
+package = "crypto-common"
+version = "0.2"
+reason = "OS draw through UnwrapErr(SysRng), panics on failure, outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)"
+source = "ADR 0012 section 2.8 condition 6, PS-265"
+pinned = true
+
+[[ban]]
+path = "crypto_common::Generate::try_generate"
+kind = "trait-method"
+package = "crypto-common"
+version = "0.2"
+reason = "OS draw through SysRng outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)"
+source = "ADR 0012 section 2.8 condition 6, PS-265"
+pinned = true
+
+[[ban]]
+path = "crypto_common::KeyInit::generate_key"
+kind = "trait-method"
+package = "crypto-common"
+version = "0.2"
+reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed (review SL-R-PS265 F3)"
+source = "ADR 0012 section 2.8 condition 6, PS-265 (review SL-R-PS265 F3)"
+pinned = true
+
+[[ban]]
+path = "argon2::Argon2"
+kind = "type"
+package = "argon2"
+reason = "construct Argon2 only inside kdf::pw_key from the validated header; Argon2::default() is 19 MiB, t=2, p=1 (ADR 0002)"
+source = "ADR 0002 section 2.4, PS-098"
+
+[[ban]]
+path = "argon2::Params"
+kind = "type"
+package = "argon2"
+reason = "construct Params only inside kdf::pw_key from the validated header; Params::default() is 19 MiB, t=2, p=1 (ADR 0002)"
+source = "ADR 0002 section 2.4, PS-098"
+
+[[ban]]
+path = "argon2::ParamsBuilder"
+kind = "type"
+package = "argon2"
+reason = "its build() falls back to library defaults; use kdf::pw_key (ADR 0002)"
+source = "ADR 0002 section 2.4, PS-098"

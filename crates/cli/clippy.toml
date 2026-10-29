@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Clippy configuration of `pigeon-cli` (PS-748, ADR 0004 "Adding a crate").
+#
+# Clippy reads the nearest `clippy.toml` only, so every member has its own file.
+# Above the crate marker in each array sit the entries of the shared ban list
+# `tools/guards/clippy-bans.toml` whose package is in this crate's resolved
+# closure, in list order; `Rule::ClippyBans` (`just guards`) fails on a missing,
+# changed or extra entry, on `allow-invalid`, on a missing root key and on a
+# missing marker. Change the list, then every file; write only entries that
+# this crate alone carries below the marker. The two root keys repeat the root
+# `clippy.toml` (PS-111): test code may unwrap and expect.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-methods = [
+  { path = "libsignal_protocol::KyberPreKeyRecord::generate", reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; use KyberPreKeyRecord::new with a Clock timestamp (spike S1)" },
+  { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use kdf::pw_key (ADR 0002)" },
+  { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by kdf::pw_key through hash_password_into_with_memory (ADR 0002 section 2.4)" },
+  { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
+  { path = "password_hash::PasswordHasher::hash_password_customized", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
+  { path = "password_hash::PasswordVerifier::verify_password", reason = "blanket impl over PasswordHasher: re-derives with an unwiped matrix and parses an untrusted PHC string; use kdf::pw_key (ADR 0002)" },
+  { path = "ml_dsa::SigningKey::from_seed", reason = "seed constructor the randomness rules refuse by name; build the key with KeyInit::new inside identity_pq (ADR 0012 section 2.8 condition 3)" },
+  { path = "ml_dsa::SigningKey::as_seed", reason = "exposes the seed ξ; IdentityPqKey keeps it sealed (condition 3)" },
+  { path = "ml_dsa::SigningKey::to_seed", reason = "copies the seed ξ out; IdentityPqKey keeps it sealed (condition 3)" },
+  { path = "ml_dsa::ExpandedSigningKey::from_seed", reason = "seed constructor outside the wrapper; use identity_pq (condition 3)" },
+  { path = "ml_dsa::ExpandedSigningKey::sign_internal", reason = "FIPS 204 internal interface: no context, caller rnd; use sign_randomized with the domain (condition 4)" },
+  { path = "ml_dsa::ExpandedSigningKey::sign_deterministic", reason = "deterministic signing; use sign_randomized with the ADR 0013 one-shot block (condition 4)" },
+  { path = "ml_dsa::ExpandedSigningKey::sign_mu_deterministic", reason = "deterministic signing over a caller μ (condition 4)" },
+  { path = "ml_dsa::ExpandedSigningKey::sign_mu_randomized", reason = "signing over a caller-chosen μ, outside the context rule (condition 4)" },
+  { path = "ml_dsa::ExpandedSigningKey::from_expanded", reason = "deprecated expanded-key import; keys come from ξ only (condition 3)" },
+  { path = "ml_dsa::ExpandedSigningKey::to_expanded", reason = "deprecated expanded-key export of secret material (condition 3)" },
+  { path = "ml_dsa::VerifyingKey::verify_internal", reason = "FIPS 204 internal interface without the context; use verify_with_context (condition 5)" },
+  { path = "ml_dsa::VerifyingKey::verify_mu", reason = "verification over a caller μ; use verify_with_context (condition 5)" },
+  { path = "ml_dsa::VerifyingKey::compute_mu", reason = "μ outside verify_with_context (condition 5)" },
+  { path = "signature::Signer::sign", reason = "empty context, deterministic; use identity_pq (condition 4)" },
+  { path = "signature::Signer::try_sign", reason = "empty context, deterministic; use identity_pq (condition 4)" },
+  { path = "signature::MultipartSigner::multipart_sign", reason = "empty context, deterministic (condition 4)" },
+  { path = "signature::MultipartSigner::try_multipart_sign", reason = "empty context, deterministic (condition 4)" },
+  { path = "signature::DigestSigner::sign_digest", reason = "caller-built μ, empty context (condition 4)" },
+  { path = "signature::DigestSigner::try_sign_digest", reason = "caller-built μ, empty context (condition 4)" },
+  { path = "signature::RandomizedSigner::sign_with_rng", reason = "empty context and a caller RNG outside ADR 0013 section 3.6 (condition 4)" },
+  { path = "signature::RandomizedSigner::try_sign_with_rng", reason = "empty context and a caller RNG outside ADR 0013 section 3.6 (condition 4)" },
+  { path = "signature::RandomizedMultipartSigner::multipart_sign_with_rng", reason = "empty context and a caller RNG (condition 4)" },
+  { path = "signature::RandomizedMultipartSigner::try_multipart_sign_with_rng", reason = "empty context and a caller RNG (condition 4)" },
+  { path = "signature::RandomizedDigestSigner::sign_digest_with_rng", reason = "caller-built μ and a caller RNG (condition 4)" },
+  { path = "signature::RandomizedDigestSigner::try_sign_digest_with_rng", reason = "caller-built μ and a caller RNG (condition 4)" },
+  { path = "signature::RandomizedSignerMut::sign_with_rng", reason = "blanket over RandomizedSigner: empty context, caller RNG (condition 4)" },
+  { path = "signature::RandomizedSignerMut::try_sign_with_rng", reason = "blanket over RandomizedSigner: empty context, caller RNG (condition 4)" },
+  { path = "signature::AsyncSigner::sign_async", reason = "blanket over Signer: empty context, deterministic (condition 4)" },
+  { path = "signature::AsyncRandomizedSigner::sign_with_rng_async", reason = "blanket: empty context, caller RNG (condition 4)" },
+  { path = "signature::AsyncRandomizedSigner::try_sign_with_rng_async", reason = "blanket: empty context, caller RNG (condition 4)" },
+  { path = "signature::Verifier::verify", reason = "empty context; use verify_with_context (condition 5)" },
+  { path = "signature::MultipartVerifier::multipart_verify", reason = "empty context; use verify_with_context (condition 5)" },
+  { path = "signature::DigestVerifier::verify_digest", reason = "caller-built μ; use verify_with_context (condition 5)" },
+  { path = "signature::AsyncVerifier::verify_async", reason = "blanket over Verifier: empty context (condition 5)" },
+  { path = "signature::AsyncMultipartVerifier::multipart_verify_async", reason = "blanket: empty context (condition 5)" },
+  { path = "crypto_common::KeyExport::to_bytes", reason = "returns the seed ξ by copy (condition 3)" },
+  { path = "crypto_common::Generate::try_generate_from_rng", reason = "key from a caller RNG, not from the seed (condition 6)" },
+  { path = "crypto_common::Generate::generate_from_rng", reason = "key from a caller RNG, not from the seed (condition 6)" },
+  { path = "crypto_common::Generate::generate", reason = "OS draw through UnwrapErr(SysRng), panics on failure, outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
+  { path = "crypto_common::Generate::try_generate", reason = "OS draw through SysRng outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
+  { path = "crypto_common::KeyInit::generate_key", reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed (review SL-R-PS265 F3)" },
+  # ---- crate-specific entries: edit only below this line (PS-748) ----
+]
+disallowed-types = [
+  { path = "argon2::Argon2", reason = "construct Argon2 only inside kdf::pw_key from the validated header; Argon2::default() is 19 MiB, t=2, p=1 (ADR 0002)" },
+  { path = "argon2::Params", reason = "construct Params only inside kdf::pw_key from the validated header; Params::default() is 19 MiB, t=2, p=1 (ADR 0002)" },
+  { path = "argon2::ParamsBuilder", reason = "its build() falls back to library defaults; use kdf::pw_key (ADR 0002)" },
+  # ---- crate-specific entries: edit only below this line (PS-748) ----
+]

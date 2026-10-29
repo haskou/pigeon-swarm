@@ -9,6 +9,8 @@
   created the crate (section 3 rows, guard, fixtures)
   · amended 2026-10-29 by card PS-745 — Status line updated 2026-10-29 (PS-745): the condition "Accepted once
   card PS-106 is Done" is met by PS-106 Done
+  · amended 2026-10-29 by card PS-748 (section 8: the shared clippy ban list reaches every member, the
+  adding-a-crate list)
 - Author: TD-PS106 (technical-director) · Reviewer: code-reviewer
 - Spec: `docs/architecture/v1-design.md` §2.1 (crates), §2.2 (dependency rules),
   §3.4.4 (memory hardening)
@@ -17,7 +19,9 @@
 - Enforced by: `tools/guards/src/rules.rs` (`ALLOWED_EDGES`), checked by `just guards` in `just ci`.
   `tools/guards/tests/adr_graph.rs` fails when the table in section 3 and `ALLOWED_EDGES` differ.
   Section 6 is enforced by `tools/guards/src/transitive.rs` and `tools/guards/crypto-exceptions.txt`;
-  section 7 by `Rule::CodecDependency` (`tools/guards/src/deps.rs`, `rules::CODEC_PATTERNS`).
+  section 7 by `Rule::CodecDependency` (`tools/guards/src/deps.rs`, `rules::CODEC_PATTERNS`);
+  section 8 by `Rule::ClippyBans` (`tools/guards/src/clippybans.rs`, the list `tools/guards/clippy-bans.toml` and
+  the pin table in `tools/guards/src/lockfile/pins.rs`).
 
 ## 1. Context
 
@@ -277,3 +281,34 @@ on `aws-lc-rs` 1.18.2); `crates/store/Cargo.toml` (feature on `rusqlite` 0.40.2)
    package that is not in the lock fails `just deny` (`-D unmatched-skip`). The card that adds `png` to
    `crates/image/Cargo.toml` (ADR 0017 F2) adds the skip, with its parent named, in the same pass. Spec §2.1 and
    §2.2 carry the `image` crate (this card applied the lines of ADR 0017 section 4).
+
+## 8. Adding a crate, and the clippy ban list every member carries (card PS-748)
+
+Clippy reads the nearest `clippy.toml` only, so a crate that has no file of its own falls back to the root file
+and is not subject to any ban. The ban list is therefore one file, `tools/guards/clippy-bans.toml` (one `[[ban]]`
+per path: `kind`, `package`, `reason`, `source`), and each member's `clippy.toml` repeats the entries that reach it:
+those whose package (and version prefix) is in the member's resolved closure in `Cargo.lock`, above a marker line;
+entries only that crate may carry go below the marker. `Rule::ClippyBans` fails on a missing, changed, extra or
+reordered shared entry, on `allow-invalid`, on a missing root key or marker, on a member without its own file, on a
+`.clippy.toml`, on `CLIPPY_CONF_DIR` in a build file, on a list entry that is a type alias (kind `type-alias`), starts
+with a Cargo rename key or names an unlocked package, and on a locked version of a pinned package that is not in
+`REVIEWED_PINS` (`tools/guards/src/lockfile/pins.rs`; ADR 0012 section 2.8 condition 10). What the text cannot show,
+that clippy resolves a path, is `tools/guards/tests/clippy_bans.rs`: clippy runs on
+`tools/guards/fixtures/clippy-bans/` (one planted use per entry, a build script and the never-spelled targets), each
+entry is reported exactly once, and on the repository, where every "does not refer to a reachable ..." warning must
+be a `[[unreachable]]` row of the list because `-D warnings` exits 0 on it.
+
+Adding a crate is, in order:
+
+1. The member in the root `Cargo.toml` (`[workspace]` and `[workspace.dependencies]`) and its `Cargo.lock` lines.
+2. The rows in section 3 and `ALLOWED_EDGES` in `tools/guards/src/rules.rs`, with the crate-count and fixture tests
+   (`tools/guards/tests/fixtures.rs`, `tests/edges.rs`).
+3. The crate's `clippy.toml`: the two root keys, the shared entries that reach it and the marker, as the guard
+   expects (the failure message names what is missing). Entries the list does not carry go below the marker, each with
+   its negative control.
+4. A new entry for the list: a `[[ban]]` table, a planted use in `tools/guards/fixtures/clippy-bans/workspace/bans`,
+   its path in `fixtures/clippy-bans/planted.txt`, and the regenerated `clippy.toml` of every member that reaches it.
+5. A new package behind an all-methods or generated entry set: a row in `REVIEWED_PINS`.
+
+The coverage rule (every `cfg` predicate and feature is linted by a clippy run, PS-781) and the standalone check of
+each member (PS-782) will add their steps to this list in their own cards.

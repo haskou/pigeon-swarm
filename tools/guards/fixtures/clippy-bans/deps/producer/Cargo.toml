@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Outside the fixture workspace on purpose: clippy lints workspace members only,
+# so the types this crate spells are never reported, and the members that use its
+# values never spell them. Its own `[workspace]` keeps cargo from looking for the
+# one of `tools/guards` when the folder is used in place.
+[package]
+name = "producer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+argon2 = { version = "=0.5.3", default-features = false, features = ["alloc", "simple", "zeroize"] }
+
+[workspace]

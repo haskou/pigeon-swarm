@@ -94,6 +94,14 @@ pub enum Rule {
     /// A non-test Rust file over the line limit of the handbook ("Readability
     /// and maintainability"); see [`crate::filesize`].
     FileSize,
+    /// A member's `clippy.toml` differs from the shared ban list
+    /// `tools/guards/clippy-bans.toml` (a missing, changed or extra shared
+    /// entry, `allow-invalid`, a missing root key or crate marker), the list
+    /// holds a type alias, a Cargo rename key or a package that is not locked,
+    /// or a pinned package is locked at a version the reviewed pin table does
+    /// not list (PS-748, ADR 0012 section 2.8 condition 10); see
+    /// [`crate::clippybans`].
+    ClippyBans,
 }
 
 impl fmt::Display for Rule {
@@ -121,6 +129,7 @@ impl fmt::Display for Rule {
             Rule::Membership => "membership",
             Rule::LintSuppression => "lint-suppression",
             Rule::FileSize => "file-size",
+            Rule::ClippyBans => "clippy-bans",
         })
     }
 }
@@ -180,6 +189,10 @@ pub struct Report {
     /// Files whose non-test lines were counted by the file-size rule (0 when
     /// the rule did not run).
     pub files_sized: usize,
+    /// `clippy.toml` files compared with the ban list (the root file and one
+    /// per member; 0 when the workspace holds no guard tool, so the rule did
+    /// not run).
+    pub clippy_configs_checked: usize,
     /// Distinct packages inside a member closure that reach `rand_core`, whose
     /// kind the macro-rng rule looked at (0 means it needed no cargo).
     pub macro_candidates_checked: usize,

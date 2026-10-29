@@ -1,44 +1,34 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Clippy configuration of `pigeon-crypto` (PS-014, PS-098).
+# Clippy configuration of `pigeon-crypto` (PS-748, ADR 0004 "Adding a crate").
 #
-# It sits in the crate, not at the workspace root, because it applies to this
-# crate only: `pigeon-node` reads the system clock on purpose (status.rs), and
-# the paths below must resolve in every crate that sees the file. Clippy reads
-# the nearest file only, so the two `allow-*-in-tests` keys at the end repeat
-# the root file.
+# Clippy reads the nearest `clippy.toml` only, so every member has its own file.
+# Above the crate marker in each array sit the entries of the shared ban list
+# `tools/guards/clippy-bans.toml` whose package is in this crate's resolved
+# closure, in list order; `Rule::ClippyBans` (`just guards`) fails on a missing,
+# changed or extra entry, on `allow-invalid`, on a missing root key and on a
+# missing marker. Change the list, then every file; write only entries that
+# this crate alone carries below the marker. The two root keys repeat the root
+# `clippy.toml` (PS-111): test code may unwrap and expect.
 #
+# The crate-specific entry bans `std::time::SystemTime::now`: this crate takes
+# the time from an injected `Clock` (`clock.rs`), and `pigeon-node` reads the
+# system clock on purpose (`status.rs`), so the entry cannot be shared yet.
 # Every entry has a negative control in `examples/` (feature
-# `lint-negative-controls`), run by `tests/clippy_disallowed.rs`: it fails if an
-# entry stops firing and if an entry has no control. No entry carries
-# `allow-invalid`: `argon2` is a normal dependency since PS-021, so every path
-# resolves, and a misspelled or unreachable path makes clippy warn, which the
-# same test turns into a failure. `tests/clippy_disallowed.rs` also fails if an
-# `argon2`/`password_hash` entry gets `allow-invalid` back while `argon2` is a
-# normal dependency (PS-098 security review).
+# `lint-negative-controls`), run by `tests/clippy_disallowed.rs`; the argon2
+# entries are forbidden everywhere in product code, the `kdf` module included
+# for the methods (it calls `hash_password_into_with_memory` with its own wiped
+# buffer, ADR 0002 section 2.4), and the `kdf` module carries the only
+# `#[allow(clippy::disallowed_types)]` (`tools/guards`, rule `lint-suppression`).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
 
-# `std::time::SystemTime::now` panics on `wasm32-unknown-unknown`, and
-# libsignal's `KyberPreKeyRecord::generate` calls it internally. This crate
-# takes the time from an injected `Clock` (`clock.rs`) and builds Kyber prekeys
-# with `KyberPreKeyRecord::new` (spike S1, PS-014).
-#
-# The five `argon2` and `password_hash` methods are the entry points that
-# allocate the memory matrix themselves, unwiped, or handle it outside the
-# wiped buffer. They are forbidden everywhere in product code, the `kdf` module
-# included: it calls `hash_password_into_with_memory` with its own zeroized
-# buffer (ADR 0002 section 2.4, tested content of `spikes/s2-argon/clippy.toml`).
 disallowed-methods = [
-  { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; take the time from an injected `Clock` (spike S1)" },
   { path = "libsignal_protocol::KyberPreKeyRecord::generate", reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; use KyberPreKeyRecord::new with a Clock timestamp (spike S1)" },
   { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use kdf::pw_key (ADR 0002)" },
   { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by kdf::pw_key through hash_password_into_with_memory (ADR 0002 section 2.4)" },
   { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
   { path = "password_hash::PasswordHasher::hash_password_customized", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
   { path = "password_hash::PasswordVerifier::verify_password", reason = "blanket impl over PasswordHasher: re-derives with an unwiped matrix and parses an untrusted PHC string; use kdf::pw_key (ADR 0002)" },
-  # ADR 0012 section 2.8, decision D-SIG condition 6 (PS-265): every ml-dsa,
-  # signature and crypto-common entry point that skips the context, picks its
-  # own randomness or exposes the seed. Trait methods are named by the path of
-  # the defining crate; inherent ones by the ml_dsa root re-export. Negative
-  # control: examples/forbidden_ml_dsa_calls.rs.
   { path = "ml_dsa::SigningKey::from_seed", reason = "seed constructor the randomness rules refuse by name; build the key with KeyInit::new inside identity_pq (ADR 0012 section 2.8 condition 3)" },
   { path = "ml_dsa::SigningKey::as_seed", reason = "exposes the seed ξ; IdentityPqKey keeps it sealed (condition 3)" },
   { path = "ml_dsa::SigningKey::to_seed", reason = "copies the seed ξ out; IdentityPqKey keeps it sealed (condition 3)" },
@@ -77,28 +67,15 @@ disallowed-methods = [
   { path = "crypto_common::KeyExport::to_bytes", reason = "returns the seed ξ by copy (condition 3)" },
   { path = "crypto_common::Generate::try_generate_from_rng", reason = "key from a caller RNG, not from the seed (condition 6)" },
   { path = "crypto_common::Generate::generate_from_rng", reason = "key from a caller RNG, not from the seed (condition 6)" },
-  # Reachable already: libsignal-protocol -> aes-gcm-siv (default) -> aead
-  # "getrandom" turns on crypto-common's `getrandom` feature in this graph, so
-  # these exist today (review SL-R-PS242, ADR 0012 section 2.8 amendment).
   { path = "crypto_common::Generate::generate", reason = "OS draw through UnwrapErr(SysRng), panics on failure, outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
   { path = "crypto_common::Generate::try_generate", reason = "OS draw through SysRng outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
   { path = "crypto_common::KeyInit::generate_key", reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed (review SL-R-PS265 F3)" },
+  # ---- crate-specific entries: edit only below this line (PS-748) ----
+  { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; take the time from an injected `Clock` (spike S1, PS-014)" },
 ]
-
-# `Argon2::default()` and `Params::default()` are trait-impl methods that clippy
-# cannot name by path ("does not refer to a reachable function", proven by the
-# spike), so the types are forbidden outside the `kdf` module, which carries the
-# only `#[allow(clippy::disallowed_types)]`; no module may suppress the methods
-# (the architecture guard enforces both, `tools/guards`, rule `lint-suppression`). This also covers
-# `ParamsBuilder::new().build()` and any other way to get a hasher with silent
-# parameters.
 disallowed-types = [
   { path = "argon2::Argon2", reason = "construct Argon2 only inside kdf::pw_key from the validated header; Argon2::default() is 19 MiB, t=2, p=1 (ADR 0002)" },
   { path = "argon2::Params", reason = "construct Params only inside kdf::pw_key from the validated header; Params::default() is 19 MiB, t=2, p=1 (ADR 0002)" },
   { path = "argon2::ParamsBuilder", reason = "its build() falls back to library defaults; use kdf::pw_key (ADR 0002)" },
+  # ---- crate-specific entries: edit only below this line (PS-748) ----
 ]
-
-# Test code may unwrap and expect (PS-111); this file shadows the root
-# `clippy.toml`, so the two keys are repeated here.
-allow-unwrap-in-tests = true
-allow-expect-in-tests = true

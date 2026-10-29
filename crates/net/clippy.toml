@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Clippy configuration of `pigeon-net` (PS-748, ADR 0004 "Adding a crate").
+#
+# Clippy reads the nearest `clippy.toml` only, so every member has its own file.
+# Above the crate marker in each array sit the entries of the shared ban list
+# `tools/guards/clippy-bans.toml` whose package is in this crate's resolved
+# closure, in list order; `Rule::ClippyBans` (`just guards`) fails on a missing,
+# changed or extra entry, on `allow-invalid`, on a missing root key and on a
+# missing marker. Change the list, then every file; write only entries that
+# this crate alone carries below the marker. The two root keys repeat the root
+# `clippy.toml` (PS-111): test code may unwrap and expect.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-methods = [
+  { path = "signature::Signer::sign", reason = "empty context, deterministic; use identity_pq (condition 4)" },
+  { path = "signature::Signer::try_sign", reason = "empty context, deterministic; use identity_pq (condition 4)" },
+  { path = "signature::MultipartSigner::multipart_sign", reason = "empty context, deterministic (condition 4)" },
+  { path = "signature::MultipartSigner::try_multipart_sign", reason = "empty context, deterministic (condition 4)" },
+  { path = "signature::DigestSigner::sign_digest", reason = "caller-built μ, empty context (condition 4)" },
+  { path = "signature::DigestSigner::try_sign_digest", reason = "caller-built μ, empty context (condition 4)" },
+  { path = "signature::RandomizedSigner::sign_with_rng", reason = "empty context and a caller RNG outside ADR 0013 section 3.6 (condition 4)" },
+  { path = "signature::RandomizedSigner::try_sign_with_rng", reason = "empty context and a caller RNG outside ADR 0013 section 3.6 (condition 4)" },
+  { path = "signature::RandomizedMultipartSigner::multipart_sign_with_rng", reason = "empty context and a caller RNG (condition 4)" },
+  { path = "signature::RandomizedMultipartSigner::try_multipart_sign_with_rng", reason = "empty context and a caller RNG (condition 4)" },
+  { path = "signature::RandomizedDigestSigner::sign_digest_with_rng", reason = "caller-built μ and a caller RNG (condition 4)" },
+  { path = "signature::RandomizedDigestSigner::try_sign_digest_with_rng", reason = "caller-built μ and a caller RNG (condition 4)" },
+  { path = "signature::RandomizedSignerMut::sign_with_rng", reason = "blanket over RandomizedSigner: empty context, caller RNG (condition 4)" },
+  { path = "signature::RandomizedSignerMut::try_sign_with_rng", reason = "blanket over RandomizedSigner: empty context, caller RNG (condition 4)" },
+  { path = "signature::AsyncSigner::sign_async", reason = "blanket over Signer: empty context, deterministic (condition 4)" },
+  { path = "signature::AsyncRandomizedSigner::sign_with_rng_async", reason = "blanket: empty context, caller RNG (condition 4)" },
+  { path = "signature::AsyncRandomizedSigner::try_sign_with_rng_async", reason = "blanket: empty context, caller RNG (condition 4)" },
+  { path = "signature::Verifier::verify", reason = "empty context; use verify_with_context (condition 5)" },
+  { path = "signature::MultipartVerifier::multipart_verify", reason = "empty context; use verify_with_context (condition 5)" },
+  { path = "signature::DigestVerifier::verify_digest", reason = "caller-built μ; use verify_with_context (condition 5)" },
+  { path = "signature::AsyncVerifier::verify_async", reason = "blanket over Verifier: empty context (condition 5)" },
+  { path = "signature::AsyncMultipartVerifier::multipart_verify_async", reason = "blanket: empty context (condition 5)" },
+  { path = "crypto_common::KeyExport::to_bytes", reason = "returns the seed ξ by copy (condition 3)" },
+  { path = "crypto_common::Generate::try_generate_from_rng", reason = "key from a caller RNG, not from the seed (condition 6)" },
+  { path = "crypto_common::Generate::generate_from_rng", reason = "key from a caller RNG, not from the seed (condition 6)" },
+  { path = "crypto_common::Generate::generate", reason = "OS draw through UnwrapErr(SysRng), panics on failure, outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
+  { path = "crypto_common::Generate::try_generate", reason = "OS draw through SysRng outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
+  { path = "crypto_common::KeyInit::generate_key", reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed (review SL-R-PS265 F3)" },
+  # ---- crate-specific entries: edit only below this line (PS-748) ----
+]
+disallowed-types = [
+  # ---- crate-specific entries: edit only below this line (PS-748) ----
+]

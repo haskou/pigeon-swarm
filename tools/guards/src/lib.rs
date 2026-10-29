@@ -100,6 +100,14 @@
 //!   old and hyphenated lint names count; the negative-control feature of
 //!   `pigeon-crypto` may not be enabled outside its own test (PS-098; see
 //!   [`lintscan`], [`lintconfig`] and [`lintflags`]);
+//! - [`Rule::ClippyBans`]: a member's `clippy.toml` that differs from the shared
+//!   ban list `tools/guards/clippy-bans.toml` (missing, changed or extra
+//!   shared entry, `allow-invalid`, missing root key or crate marker), a list
+//!   entry that is a type alias, starts with a Cargo rename key or names an
+//!   unlocked package, or a pinned package locked at a version the reviewed
+//!   pin table does not list; runs where the workspace holds the guard tool
+//!   (PS-748, ADR 0004 "Adding a crate", ADR 0012 section 2.8 condition 10;
+//!   see [`clippybans`]);
 //! - [`Rule::FileSize`]: a non-test Rust file over 400 lines, counted by
 //!   `tools/refactor/loc.py` itself so the two tools cannot disagree (see
 //!   [`filesize`]; PS-111);
@@ -121,6 +129,7 @@
 
 pub mod buildcode;
 pub mod cfgscan;
+pub mod clippybans;
 pub mod devicekey;
 pub mod drawsite;
 pub mod error;
@@ -201,6 +210,7 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
     )?;
     report.lint_files_checked =
         lintcheck::check_configuration(workspace_root, &members, &mut report)?;
+    report.clippy_configs_checked = clippybans::check(workspace_root, &members, &mut report)?;
     report.finish();
     Ok(report)
 }

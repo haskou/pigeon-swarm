@@ -1,15 +1,27 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Clippy configuration of `pigeon-platform` (PS-115, ADR 0004 section 4).
+# Clippy configuration of `pigeon-platform` (PS-748, ADR 0004 "Adding a crate").
+#
+# Clippy reads the nearest `clippy.toml` only, so every member has its own file.
+# Above the crate marker in each array sit the entries of the shared ban list
+# `tools/guards/clippy-bans.toml` whose package is in this crate's resolved
+# closure, in list order; `Rule::ClippyBans` (`just guards`) fails on a missing,
+# changed or extra entry, on `allow-invalid`, on a missing root key and on a
+# missing marker. Change the list, then every file; write only entries that
+# this crate alone carries below the marker. The two root keys repeat the root
+# `clippy.toml` (PS-111): test code may unwrap and expect.
 #
 # `clock::SystemClock` is the only code in the workspace that may read the
-# system clock, through one function marked
-# `#[expect(clippy::disallowed_methods)]`. The `expect` is the negative control:
-# if this entry stopped firing (file moved, path misspelled), the expectation
-# would be unfulfilled and `clippy -D warnings` would fail.
-disallowed-methods = [
-  { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; read the time through `clock::SystemClock` (ADR 0004 section 4)" },
-]
-# Test code may unwrap and expect (PS-111); this file shadows the root
-# `clippy.toml`, so the two keys are repeated here.
+# system clock, through one function marked `#[expect(clippy::disallowed_methods)]`.
+# The `expect` is the negative control: if the crate-specific entry stopped firing
+# (file moved, path misspelled), the expectation would be unfulfilled and
+# `clippy -D warnings` would fail (ADR 0004 section 4).
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+
+disallowed-methods = [
+  # ---- crate-specific entries: edit only below this line (PS-748) ----
+  { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; read the time through `clock::SystemClock` (ADR 0004 section 4)" },
+]
+disallowed-types = [
+  # ---- crate-specific entries: edit only below this line (PS-748) ----
+]

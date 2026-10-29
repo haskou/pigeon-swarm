@@ -698,8 +698,13 @@ rejected alternative (7, item 10).
       - ADR 0001 §2.3 [A4]: the registry row for the HKDF label `pigeon.identity-pq.v1`;
       - ADR 0001 §2.8 (pin): a pin-bump checklist line for `ml-dsa` and `shake`. On every bump: re-read the zeroizing
         `Drop` bodies and their `cfg` (condition 3), whether `ShakeReader` gained a `ZeroizeOnDrop` impl, the
-        `#[doc(hidden)]` status of `expanded_key()` (condition 4), the names on the `clippy.toml` list (condition 6), and
-        the advisories; then rerun the ACVP and OpenSSL vectors;
+        `#[doc(hidden)]` status of `expanded_key()` (condition 4), the names on the shared clippy ban list
+        `tools/guards/clippy-bans.toml` (condition 6; the `ml_dsa`, `signature` and `crypto_common` entries and the five
+        `argon2` and `password_hash` method entries of ADR 0002 section 2.4 are marked `pinned`), and the advisories; then rerun the ACVP and OpenSSL vectors. The exact-version pin table
+        `REVIEWED_PINS` in `tools/guards/src/lockfile/pins.rs` has a row for `ml-dsa`, `signature`, `crypto-common`, `argon2` and `password-hash` (and,
+        ahead of their entry sets, for `digest`, `sha2`, `hkdf`, `hmac`, `rand`, `rand_core`, `getrandom`, `tokio`,
+        `web-sys` and `libsignal-protocol`): `Rule::ClippyBans` (`just guards`) fails on any other locked version, so a
+        bump cannot land until the reader has read the new methods against the entries and changed the row (PS-748);
       - ADR 0013 §3.3: the new row of condition 7;
       - `crates/crypto`: `Cargo.toml`, `clippy.toml`, `src/`, `tests/` (with the `trybuild` cases and their `.stderr`
         and `.stderr.license` files), `examples/` if used, `public_items.txt`, a fuzz target for verification (malformed

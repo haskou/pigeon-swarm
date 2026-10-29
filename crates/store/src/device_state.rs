@@ -24,6 +24,11 @@
 //! read back, so two processes or handles that both find the device without a
 //! state still end with one identity: the first insert wins and the other
 //! caller returns that stored state, not the one it drew (PS-389).
+//!
+//! [`DeviceState::store_new`] writes the same record for a key made elsewhere
+//! (the permanent device key a new device offered in its linking reply,
+//! PS-719), through the same sealing and insert path, and refuses to return a
+//! stored state that is not the one it was given.
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::local_protection::RootKey;
@@ -92,6 +97,40 @@ impl DeviceState {
         }))
     }
 
+    /// Stores the state of a device whose key was made before the profile
+    /// existed: the permanent device authentication key that the linking reply
+    /// of a new device offered (ADR 0025 section 2.8.5, PS-711), with its
+    /// `registration_id`. Returns the state read back from the database.
+    ///
+    /// The record has the layout of the one [`DeviceState::load_or_create`]
+    /// writes and is written the same way: sealed by `DeviceAuthKey::wrap`,
+    /// whose nonce is hedged with the client hedge key of `root_key` (ADR 0013
+    /// row 23), and inserted with [`Database::put_if_absent`]. A stored state
+    /// is never replaced: when the device already has the same key and id, the
+    /// call returns it (a retried activation); when it has another, the call
+    /// fails and the stored state stays, because the device must use exactly
+    /// the key the reply offered.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::AlreadyExists`] when the device already has a state with
+    /// another key or another registration id (nothing is written), and the
+    /// errors of [`DeviceState::load_or_create`].
+    pub fn store_new(
+        database: &Database,
+        root_key: &RootKey,
+        auth_key: &DeviceAuthKey,
+        registration_id: RegistrationId,
+    ) -> Result<Self, StoreError> {
+        let offered_key = auth_key.public_key()?;
+        let stored = Self::insert_and_load(database, root_key, auth_key, registration_id)?;
+        if stored.registration_id != registration_id || stored.auth_key.public_key()? != offered_key
+        {
+            return Err(StoreError::AlreadyExists);
+        }
+        Ok(stored)
+    }
+
     /// Draws a state and inserts it only if the record is still missing, then
     /// returns what is stored: the drawn state when this call won the insert,
     /// the winner's state otherwise (the drawn key is dropped and zeroized).
@@ -100,6 +139,18 @@ impl DeviceState {
         // The profile is unlocked here, so the key is hedged with its `HK`
         // (ADR 0013 row 9).
         let auth_key = DeviceAuthKey::generate_hedged(root_key)?;
+        Self::insert_and_load(database, root_key, &auth_key, registration_id)
+    }
+
+    /// Seals `auth_key` under `root_key` (the nonce hedged, ADR 0013 row 23),
+    /// inserts the record only if it is still missing, and returns what is
+    /// stored, which is another state when the record already existed.
+    fn insert_and_load(
+        database: &Database,
+        root_key: &RootKey,
+        auth_key: &DeviceAuthKey,
+        registration_id: RegistrationId,
+    ) -> Result<Self, StoreError> {
         let wrapped = auth_key.wrap(root_key, registration_id)?;
         let mut record = Vec::with_capacity(WrappedDeviceAuthKey::LEN + REGISTRATION_ID_LEN);
         record.extend_from_slice(&wrapped.to_bytes());

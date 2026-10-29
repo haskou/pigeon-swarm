@@ -109,11 +109,12 @@ use crate::database::{Database, Transaction};
 use crate::error::StoreError;
 use crate::mailbox_names::open_error;
 
-/// One mailbox of this device, read from the store with its keys opened.
+/// One mailbox of this device, read from the store with its keys opened
+/// ([`load`]), or held in memory only ([`OwnMailbox::in_memory`]).
 ///
 /// A secret type: the keys zeroize on drop, and there is no `Debug`, `Clone` or
-/// `Serialize`. It also holds the exact stored bytes of the mailbox record, which
-/// [`advance_in`] compares against.
+/// `Serialize`. A loaded value also holds the exact stored bytes of the mailbox
+/// record, which [`advance_in`] compares against; an in-memory value holds none.
 pub struct OwnMailbox {
     network: NetworkId,
     mailbox_public: MailboxPublicKey,
@@ -124,6 +125,47 @@ pub struct OwnMailbox {
 }
 
 impl OwnMailbox {
+    /// A mailbox that lives only in memory, for a new device that is not
+    /// active yet (ADR 0025 section 2.8.5, "Wipe"; PS-711): the keys are held
+    /// here, nothing is written, and no [`Database`] is needed.
+    ///
+    /// The keys are moved in, so they zeroize when the value is dropped. The
+    /// inputs get the checks [`load`] applies to a stored record: `network` is
+    /// a [`NetworkId`], valid by construction, and each public half is
+    /// derived from its key and read back through its canonical-form parser
+    /// (33 bytes, type byte, canonical encoding), so a value built here has
+    /// exactly the fields a stored one would have.
+    ///
+    /// The value has no stored bytes. [`advance_in`] therefore refuses it with
+    /// [`StoreError::OwnMailboxMalformed`] before its compare-and-swap or its
+    /// insert runs: it writes nothing, even over a stored mailbox of the same
+    /// network. To advance a mailbox, store it with [`create`] and use what
+    /// [`load`] returns. The value is meant for a caller without a database:
+    /// [`mark_registered`] writes for any value it is given, in memory or not.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Crypto`] when a key does not give a public half, and
+    /// [`StoreError::OwnMailboxMalformed`] when a public half is not in
+    /// canonical form; neither happens for a key made by `pigeon-crypto`.
+    pub fn in_memory(
+        network: NetworkId,
+        mailbox_key: MailboxKey,
+        write_key: MailboxWriteKey,
+        registration_version: u64,
+    ) -> Result<Self, StoreError> {
+        let mailbox_public = canonical_mailbox_public(&mailbox_key)?;
+        canonical_write_public(&write_key)?;
+        Ok(Self {
+            network,
+            mailbox_public,
+            registration_version,
+            mailbox_key,
+            write_key,
+            stored: Zeroizing::new(Vec::new()),
+        })
+    }
+
     /// The network the mailbox is registered in.
     #[must_use]
     pub const fn network(&self) -> &NetworkId {
@@ -313,7 +355,70 @@ fn write_key_record(
     })
 }
 
+/// `MK_public` of `mailbox_key`, read back through the parser [`load`] uses,
+/// so it is in canonical form.
+fn canonical_mailbox_public(mailbox_key: &MailboxKey) -> Result<MailboxPublicKey, StoreError> {
+    let derived = mailbox_key.public_key()?;
+    MailboxPublicKey::from_serialized(&derived.serialize())
+        .map_err(|_| StoreError::OwnMailboxMalformed)
+}
+
+/// `WK_public` of `write_key`, read back through the parser [`load`] uses, so
+/// it is in canonical form.
+fn canonical_write_public(
+    write_key: &MailboxWriteKey,
+) -> Result<MailboxWritePublicKey, StoreError> {
+    let derived = write_key.public_key()?;
+    MailboxWritePublicKey::from_serialized(&derived.serialize())
+        .map_err(|_| StoreError::OwnMailboxMalformed)
+}
+
 /// `Ok` when a compare-and-swap or an insert took effect, `refusal` otherwise.
 const fn require_written(written: bool, refusal: StoreError) -> Result<(), StoreError> {
     if written { Ok(()) } else { Err(refusal) }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use pigeon_crypto::clock::Clock;
+    use zeroize::ZeroizeOnDrop;
+
+    use super::*;
+
+    struct FixedClock;
+
+    impl Clock for FixedClock {
+        fn now(&self) -> SystemTime {
+            UNIX_EPOCH + Duration::from_secs(1_700_000_000)
+        }
+    }
+
+    /// Compiles only for a type that zeroizes on drop.
+    const fn zeroizes_on_drop<T: ZeroizeOnDrop>(_: &T) {}
+
+    /// A mailbox from real keys of the operating system generator (no profile
+    /// is unlocked on a new device that is not active yet).
+    fn in_memory_mailbox() -> OwnMailbox {
+        let mailbox_key = MailboxKey::generate(None, &FixedClock).expect("mailbox key");
+        let write_key = MailboxWriteKey::generate(None, &FixedClock).expect("write key");
+        let network = NetworkId::new(b"public".to_vec()).expect("network");
+        OwnMailbox::in_memory(network, mailbox_key, write_key, 1).expect("in memory")
+    }
+
+    /// The compare-and-swap of `advance_in` matches on these bytes; empty
+    /// matches no stored mailbox record (PS-719).
+    #[test]
+    fn an_in_memory_mailbox_holds_no_stored_bytes() {
+        assert!(in_memory_mailbox().stored.is_empty());
+    }
+
+    #[test]
+    fn every_secret_field_of_an_in_memory_mailbox_zeroizes_on_drop() {
+        let mailbox = in_memory_mailbox();
+        zeroizes_on_drop(&mailbox.mailbox_key);
+        zeroizes_on_drop(&mailbox.write_key);
+        zeroizes_on_drop(&mailbox.stored);
+    }
 }

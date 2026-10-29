@@ -341,7 +341,12 @@ its bytes can publish it, and a join never drops an addition (ADR 0011 §2.6 poi
 `DeviceList` is therefore signed above the highest of three versions, the list it kept before sending, the list it
 holds and the verified list it fetches, and revokes the key that list offered. It never signs another list at the kept
 version (a fork, 2.9) and never publishes the kept bytes again unchanged. The rule, where it applies, and its residuals
-are in ADR 0025 §2.8.4 (A9, "A9 when the publication fails") and §4 (R12, R13).
+are in ADR 0025 §2.8.4 (A9, "A9 when the publication fails") and §4 (R12, R13). The recovery from the seed lists
+its own new key and follows the same principle, adapted because its new profile is that key's only holder (amendment
+PS-727): once one of its `DeviceList` requests left the device it keeps the profile, which holds the key and the kept
+list, until a verified served list lists the key or revokes it; it revokes the key itself only when another key
+carries the same device id or when the user gives the recovery up; and every list it signs afterwards is above the kept version (ADR 0025 §2.8.4, "The recovery
+from the seed after a publication that may have reached a node", and §4 R17).
 
 ### 2.5 Order of checks
 
@@ -688,7 +693,9 @@ the floor row is all that is left: a bundle version or a batch sequence at or be
   already knew (an honest `STALE` means the node holds at least the version just sent, so it serves a list above that
   floor): the linking step (ADR 0025 A9) or the recovery step ends, in the code with `StepFourError::StaleNotConfirmed`
   and `RecoveryError::StaleNotConfirmed` (a fetch that fails ends it with its own error; in the linking a node that serves no list ends it with `StepFourError::Sdk`). `current` never raises a
-  floor by itself. The number of such rounds is ADR 0025 LV15.
+  floor by itself. The number of such rounds is ADR 0025 LV15. A recovery step that ends after its first request
+  keeps its new profile and the kept list, so the next list is still signed above the kept version (amendment
+  PS-727, 2.4 "After a linking publication that may have reached a node").
 - **Format ratchet (AG6).** With each floor the node keeps the record's signing-domain version. Today only `.v1`
   exists; when a `.v2` of a record is accepted for an account, `.v1` of that kind is refused afterwards. The rule and
   its tests belong to PQ-3 (PS-261); this ADR only requires that the stored floor row has room for it.
@@ -1000,3 +1007,4 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 | 2026-10-24 | PS-486 | **The mailbox key is no longer the device key; the intro queue sits next to the pool (decision, technical-director, on the user decisions of 2026-10-24; ADR 0021, Proposed).** 2.11 "Not learned": a mailbox has its own random key and write key in no record, so a node that holds the registration cannot tell the device or the account; what still links (IP and timing, one connection) and the two-connection rule of ADR 0021 §2.13 are stated; the PS-485 wording is superseded. 2.10: a new row for the intro queue of a device (first messages of strangers, admitted by a single-use ticket of this node under a rate limit, never replicated, purged with the bundle and the pool when the key stops being active). No wire, stored or signed byte of this protocol changes: the intro requests ride on `/pigeon/mailbox/1` (ADR 0021 §2.12). Open point O1 (how a request reaches the custodian) now covers the intro queue too |
 | 2026-10-25 | PS-592 (ADR 0025, CE-PS592) | O3 closed by ADR 0025 (Proposed): the temporary bundle travels on `/pigeon/mailbox/1`, not on this protocol. No rule of this ADR changes |
 | 2026-10-29 | PS-714 (proposed; security-lead review on that card; reviews SL-PS697 and SL-PS715) | **The `STALE` floor and the linking publication failure (decision, technical-director, on the findings of the security lead).** 2.9: a device learns the floor from `STALE` only up to the version of a verified list the node serves; `current` is not signed and never raises a floor by itself; the step ends when the node serves no verified list, reports above it, or serves one no newer than the known floor (the code of PS-697, `crates/sdk/src/linking/existing/step_four/listing.rs`, and PS-715, `crates/sdk/src/recovery/listing.rs`). 2.4 "Linking order": a new paragraph gives the rule of ADR 0025 A9 for a linking publication that may have reached a node (the next own list above the kept, held and fetched versions, revoking the offered key; implemented by PS-710). No wire, stored or signed byte and no node behaviour changes |
+| 2026-10-29 | PS-727 (proposed; security-lead review on that card) | **The recovery after a publication that may have reached a node (decision, technical-director).** 2.4 "After a linking publication that may have reached a node" and the 2.9 `STALE` bullet: the recovery keeps its new profile (its own key and the kept list) once one of its `DeviceList` requests left the device, until a verified served list lists that key or revokes it, and signs every later list above the kept version; the rule and residual R17 are in ADR 0025 §2.8.4 and §4. Implemented by cards PS-710 and PS-693. No wire, stored or signed byte of this protocol and no node behaviour changes |

@@ -12,10 +12,13 @@
   security-lead review on that card; it adds no primitive, no session path and no node request (the batches use the
   intro queue of ADR 0021 §2.7 as it is), and it adds a parsed payload that carries private write keys
   (custom-construction checklist, section 6 item 15). The amendment of card PS-714 (the A9 failure rule, R12, R13,
-  LV15) is proposed and waits for the security-lead review on that card; it adds no primitive and no request.
+  LV15) was approved by the security-lead review SL-PS714 on 2026-10-29 and accepted with that card; it adds no
+  primitive and no request. The amendment of card PS-727 (the recovery after a publication that may have reached a
+  node, R17, and the decision on the R12 window) is proposed and waits for the security-lead review on that card; it
+  adds no primitive and no request.
 - **Amends ADR 0011 §2.6** (the CB1 bypass bullet: the provisioning is no longer an exemption; it goes to a verified
   linking target, 2.8.1) and, by sentence, ADR 0021 §2.4, §2.7 and §2.13 (and §2.5 and §2.11, card PS-708), ADR 0013
-  row 16, ADR 0014 O3, and ADR 0014 §2.4 and §2.9 (card PS-714) (section 8).
+  row 16, ADR 0014 O3, and ADR 0014 §2.4 and §2.9 (cards PS-714 and PS-727) (section 8).
 - Date: 2026-10-25
 - Author: CE-PS592 (crypto-engineer) · Reviewer: security-lead (card PS-592)
 - Spec: `docs/architecture/v1-design.md` §3.1 (`AccountId`, also for the temporary identity of the linking QR), §3.2
@@ -729,6 +732,17 @@ reports, ADR 0014 §2.9) nor publishes the kept bytes again unchanged (they list
 tombstone rides on the next list that an action of the user signs behind its own gate (a new linking behind E8, a
 revocation, spec §3.2): the rule adds no signature without a gate.
 
+*The window until that list (decision of card PS-727, on the opinion of review SL-PS714).* Until the user's next
+change of the device list, K stays listed wherever a node took v+1 (R12). A publication of its own that revokes K as
+soon as A9 fails is **not** part of v1. It would need a signature without a gate outside the pending state (spec §3.2
+asks for the password or user presence before any `DeviceList` is signed) or a new prompt of its own; it would follow
+a publication that has just failed, so it needs a persistent retry job, which is a new denial-of-service surface; and
+it burns a kept version. What it would buy is availability only: K's holder is the device whose check code the user
+confirmed, which holds the seed anyway (T18), or nobody after the wipe at LV12, so a lingering K exposes no message and gives no authority. Instead,
+the user interface offers the gated action: after an A9 failure the client offers "remove the unfinished device", the
+device list marks K as a linking that did not finish, and the confirmation of the gated action that carries the
+tombstone names the extra revocation (card PS-729).
+
 *Scope.* The rule is decided by one fact, whether at least one A9 publish request left the device (a flag set when the
 first request is handed to the transport), never by the error variant A9 ends with. Inside: an unknown outcome (no
 answer, a transport error, the timeout, a fetch afterwards that fails or does not list K); a refusal (`CONFLICT` or any
@@ -753,6 +767,110 @@ of a device key (ADR 0001 §2.9); an entry that fails it is local corruption and
 Residuals R12 and R13 (section 4). Implemented by card PS-710 (the code today signs the next list above `max(held, fetched)` only), with the tests: the
 linking fails at publish, the user links again, the second linking succeeds with a version above the kept one and K
 stays revoked; a lost answer where the node stored the list ends the same way.
+
+**The recovery from the seed after a publication that may have reached a node (amendment PS-727).** The recovery
+(spec §3.5, flow F08, `crates/sdk/src/recovery/`) makes a new profile, signs `DeviceList` v+1 that lists that
+profile's own permanent key K′ under the lowest free id, keeps the list in the profile and publishes it with the
+`STALE` rounds of LV15. Each list it sent may have reached a node for the reasons of A9: a refusing node can keep
+validly signed bytes and pass them on. Unlike K in A9, K′ has exactly one holder, the new profile. The code today
+removes that profile after a refusal (`Failure::NotStored` in `recovery/listing.rs`, then `discard_new_profile` in
+`recovery/discard.rs`): after `CONFLICT`, any other refusal code and `VersionFloorNotReached`, and after every error
+that follows a `STALE` (a fetch, verification or merge that fails, `StaleNotConfirmed`, a signing or profile error in
+a later round, `DeviceIdTaken` included). That drops the kept list and K′ together, so the failure rule cannot apply:
+no later list of the account knows K′ or the kept version. Wherever such a list was taken, K′ is then listed without
+a holder; the next recovery, which no longer knows the kept version, can sign a list at that same version, an
+equal-version fork whose additions a contact that holds the lost list does not take (ADR 0011 §2.6 point 6); and when
+another device took K′'s id in between (the `DeviceIdTaken` case), K′ may be the larger key and hold that id at those
+holders, which makes the real device a standby key that revokes itself and links again (point 4). Decision: **the
+rule is made to hold by keeping the recovery profile until a verified list settles K′**.
+
+1. *Scope.* As in A9, one fact decides, never the error variant: whether at least one `DeviceList` publish request of
+   the recovery left the device (a flag set when the first request is handed to the transport). Before it (the
+   profile cannot be made, no room for the publication, the connection fails, the first list cannot be signed or
+   kept) nothing left the device and the profile is removed, as today. From it on, **every** failure keeps the
+   profile: the split into `NotStored` and `MaybeStored` by error variant in `publish_listing` is replaced by that
+   flag. The kept list and K′ are then in the profile by construction (`keep_published_records` stores each list,
+   which is already the join of the fetched list and the new entry, before the request that carries it, and K′ is
+   the profile's own device key), so the recovery needs no separate record of offered keys. In the same
+   compare-and-swap as the first keep, the profile records that its listing is **unconfirmed**: the mark lives in the
+   own-records store record that `keep_published_records` replaces, so it is written and read with the list, and it is
+   decoded strictly (one byte value for each state, anything else is local corruption, as an own record that does
+   not verify). The mark survives a restart and is cleared only when a verified list that a node serves lists K′ as
+   the active holder of its id (the read-back of `read_back`, or the fetch of point 2). While it is set, the profile
+   does not open as a `DeviceIdentity`: no send, receive, linking or revocation; only the finishing operation of
+   point 2 and the giving up of point 3 take it.
+2. *The next start.* A profile whose listing is unconfirmed is not yet a usable identity. The client offers to finish
+   the recovery, and the SDK operation that does it takes the result of a password check or a presence confirmation
+   (the spec §3.2 rule for every signature of a `DeviceList`, enforced in the operation, not only in the client), so
+   no list is signed without a gate. It fetches and verifies the list a node serves; a fetch that serves no list, or
+   a list that does not verify, is a failure of the operation. It joins the served list to the kept list and then
+   decides, in this order:
+   1. The verified **served** list revokes K′: the recovery is over. The profile is removed (a revoked key is never
+      valid again, ADR 0011 §2.6 point 1) and the user recovers again.
+   2. K′ is revoked only by the device's own kept list (a revoking list of case 3 or of point 3 whose publication did
+      not settle: a refusal, three `STALE` answers, a lost answer): the device signs the join, which keeps the
+      tombstone, above `max(kept, fetched)` and publishes it with the rounds of LV15. Only once a verified served list
+      shows K′ revoked is the profile removed. Removing it on the kept tombstone alone would lose both K′ and the
+      kept version while a node may still serve an earlier kept list that lists K′.
+   3. Another key that is not revoked also carries K′'s id in the join: the device signs the join with K′ revoked,
+      above `max(kept, fetched)`, and publishes it with the rounds of LV15. Once a verified served list shows K′
+      revoked, the profile is removed and the user recovers again (on the same path, with a fresh key and the lowest
+      free id). From the next start on, a recovering device never shadows a device that holds the id. Between the
+      failure of `activate` and that start, K′ may hold the id over the real device at the holders of a kept list
+      that lists it (ADR 0011 §2.6 point 4): availability only, as in R12, and the next start ends it.
+   4. The served list lists K′ as the active holder of its id: the listing is confirmed, the mark is cleared, and the
+      recovery goes on with the bundle and the one-time prekeys (the resume of card PS-693).
+   5. Otherwise (K′ is the only key of its id in the join, not revoked, and the served list does not list it): the
+      device signs the join above `max(kept, fetched)` and publishes it with the rounds of LV15, which lists K′ again.
+      K′ has its holder, so listing it again is correct. A list at the kept version is never signed again (a fork,
+      ADR 0014 §2.9), and the kept bytes are not published again unchanged (a node that refused them as `STALE` has a
+      floor at or above their version).
+
+   *The `STALE` rounds.* Each round of cases 2, 3 and 5 joins the verified list the node serves after `STALE` (ADR
+   0014 §2.9) and applies cases 1 to 5 again to the new join before it signs: a round never lists K′ beside another
+   key that is not revoked under its id, and once the join revokes K′ every later round revokes it. The lists of
+   these cases are the join itself, signed again; nothing is added. `recovery_device_list` (`pigeon_core::recovery`)
+   adds the device's entry with `DeviceSet::add`, which refuses a key that is already listed, so these lists need a
+   signer of a given join that adds nothing.
+
+   Every failure of this operation keeps the profile and the mark, and the next start runs it again; nothing retries
+   in the background. **Confirmation does not lower the kept version**: case 4 may confirm on a served list below the
+   kept one, and the own records stay at the kept version (their compare-and-swap refuses a lower one), so every list
+   this device signs later, for any action and not only after a failure, is signed above the kept version as well as
+   above the held and fetched ones.
+3. *Giving up.* The SDK removes an unconfirmed profile in no other way than through a revoking list as in case 3: the
+   gated operation signs the join above `max(kept, fetched)` with K′ revoked, publishes it with the rounds of LV15,
+   and removes the profile only after a verified served list shows K′ revoked. A failure keeps the profile, and the
+   next start is then case 2. Keeping a profile costs nothing in security (it is a SQLCipher profile like any
+   recovered one); a key listed without a holder is what the rule avoids.
+4. *A contact that took a lost list.* K′ keeps its holder until a list revokes it. Every list that point 2 or 3 signs
+   is above the kept version, so a contact that holds the kept list, or an earlier one, joins it (ADR 0011 §2.6
+   point 4) and gets either K′ again, which the profile holds, or K′'s tombstone.
+
+*Consequences for the implementing cards (producer decisions of 2026-10-29).* Card PS-710 implements this together
+with the resume of card PS-693, and depends on it: one sdk-engineer lands PS-693 first and PS-710 after it, in
+sequence (until the resume exists, a kept profile makes a new recovery on its path fail with
+`ProfileError::AlreadyExists`, as `activate` already documents for a lost answer). The reviewer of PS-693 is the
+security lead, since the resume signs and publishes the bundle and enforces the mark. PS-693 criterion 3 reads "a
+recovery that ended before the list was accepted is finished or given up on the kept profile" instead of "retried at
+the same path", and its criterion 4(a) (an ambiguous refusal is `MaybeStored`) is subsumed by the flag of point 1.
+What PS-710 implements for the recovery: the flag that replaces the variant split in `publish_listing` and
+`activate`; the unconfirmed mark in the own-records store record, written in the compare-and-swap of the first keep,
+decoded strictly and cleared by `read_back` (a change of the store layout, so the security lead reviews it); the
+refusal to open a profile with the mark as a `DeviceIdentity`; the gated finishing operation with the five cases of
+point 2 and its `STALE` rounds, with a signer of a given join; the gated giving up of point 3; the kept version in the
+floor of every later own list; `discard_new_profile` only before the first request or after a verified served list
+revokes K′; the documentation of `activate` and of `RecoveryError` (`DeviceIdTaken`, `DeviceListConflict`,
+`VersionFloorNotReached`, `StaleNotConfirmed` and `Sdk` no longer say that the profile was removed once a request
+left). Tests: a recovery refused with `CONFLICT` after the first request, and one whose fetch after a `STALE` fails,
+keep the profile with the mark; one that fails before the first request removes it; opening a profile with the mark
+as a `DeviceIdentity` is refused; the next start confirms a list the node took and goes on; a next start whose id
+another key took publishes a list above the kept version that revokes K′ and only then removes the profile; a giving
+up whose publication fails keeps the profile until a verified served list revokes K′ (case 2 on the next start); a
+`STALE` round whose served list adds another key under K′'s id signs a list that revokes K′; a next start whose node
+serves no list keeps the profile; the finishing operation and the giving up sign nothing without the gate; and a
+mutation control that removes the profile on a refusal again. Residual R17 (section 4) covers a profile that is lost
+outside the app before its listing was confirmed.
 
 **Notes on A9 (amendment PS-714, from review SL-PS697).**
 
@@ -1279,11 +1397,12 @@ reach the node of the code".
 | R9 | libsignal's prekey and session records and its copies of decrypted plaintext are not wiped (ADR 0001 §3, [A1], [A15]) for the temporary identity and the temporary session | Memory only, short-lived; process hardening (spec §3.4 invariant 4) |
 | R10 | Orphan class U mailbox registrations after a wipe (no expiry for contact mailboxes; garbage collection is ADR 0021 O3) | Unlinkable and unused (2.8.5); ADR 0021 O3 |
 | R11 | A key listed without a holder after a new-device restart or crash in the wait | The user revokes it from the device list (2.8.5) |
-| R12 | After an A9 publication that ended without K listed, the list v+1 that lists the offered key K may still be held and served by a node: an answer lost after the node stored it, a fetch from a node that does not have it yet, a node that lies about its answer, or bytes that a refusing node keeps and passes on (every sent list is validly signed). Then (a) **K is listed while the existing device dropped the reply's grants**: a new device that sees the list before LV12 activates (2.8.5) with no grant for its mailboxes on the existing device and no overflow (D0 never starts); (b) **K is without a holder after LV12** when the new device did not see the list in time and wiped. K stays listed at every node that took v+1 until a list that revokes it is published | The A9 failure rule (2.8.4): the next own list is signed above `max(kept, held, fetched)` and revokes K, so every contact and node that joined v+1 learns the tombstone; a new device that activated under K is revoked by it and the user links again, and one still waiting wipes at once (2.8.5). Until that list, which comes with the user's next change of the device list, case (b) is the case of R11, and a lingering K can shadow, as standby, another device key under the same id (ADR 0011 §2.6 point 4), for instance one that another device of the account lists without knowing K. K is in the profile's record of offered keys from the keep before the first request until the A8 grants are stored, so a restart does not lose it; a crash between the answer "applied" and the storing of the grants leaves K recorded, and the next own list revokes a device that was linked (fail closed: the user links it again) |
+| R12 | After an A9 publication that ended without K listed, the list v+1 that lists the offered key K may still be held and served by a node: an answer lost after the node stored it, a fetch from a node that does not have it yet, a node that lies about its answer, or bytes that a refusing node keeps and passes on (every sent list is validly signed). Then (a) **K is listed while the existing device dropped the reply's grants**: a new device that sees the list before LV12 activates (2.8.5) with no grant for its mailboxes on the existing device and no overflow (D0 never starts); (b) **K is without a holder after LV12** when the new device did not see the list in time and wiped. K stays listed at every node that took v+1 until a list that revokes it is published | The A9 failure rule (2.8.4): the next own list is signed above `max(kept, held, fetched)` and revokes K, so every contact and node that joined v+1 learns the tombstone; a new device that activated under K is revoked by it and the user links again, and one still waiting wipes at once (2.8.5). Until that list, which comes with the user's next change of the device list, case (b) is the case of R11, and a lingering K can shadow, as standby, another device key under the same id (ADR 0011 §2.6 point 4), for instance one that another device of the account lists without knowing K. K is in the profile's record of offered keys from the keep before the first request until the A8 grants are stored, so a restart does not lose it; a crash between the answer "applied" and the storing of the grants leaves K recorded, and the next own list revokes a device that was linked (fail closed: the user links it again). A publication of its own that revokes K as soon as A9 fails is not part of v1 (A9, "The window until that list", decision of card PS-727: it would need a signature without a gate or a new prompt, a persistent retry job and a kept version, for availability only); instead the client offers the gated action "remove the unfinished device" and marks K in the device list as a linking that did not finish (card PS-729) |
 | R13 | **Any transport error at the A9 publication ends the linking, fail closed**: a request that fails on the wire, an answer that does not come, or the timeout at LV10 is never followed by a second publish request, even with time left before LV10 and even when the request never reached a node; any refusal other than a `STALE` confirmed by a verified served list ends it too. One transient network fault costs the user a new linking | The result is read from one fetch of the `DeviceList` (A9): K listed there means the linking succeeded; anything else, a failed fetch included, drops the reply's grants and the user starts a new linking behind a new gate (E8), whose list revokes K (A9 failure rule, R12) |
 | R14 | Overflow grants that do not reach the new device: the deadline LV13 passes; the existing device restarts; A9 lists the key without storing the reply's grants; the custodian leaves before the new device reads (an intro queue is not replicated); the bundle came without a one-time prekey from a node that is no custodian and, until the swarm cards (ADR 0014 O1), no candidate of D5 is one (D1); the intro limiter (at most 7 tickets within LV13) or a queue kept full, by strangers or by a confirm that comes late, stops the batches; or the account has more grants than about 7 batches hold (2.8.6, option C4, T21, T22) | Never silent: the existing device reports the numbers, and the new device counts against `total_grant_count` and says so. Each missing grant heals through the intro path of ADR 0021 §2.7 and the grant-only answer of ADR 0021 §2.5, at the cost of one intro write per correspondent device under the intro limiter |
 | R15 | The custodian of the new device's intro queue sees the existing device's source prefix write blobs into that queue right after `DeviceList` v+1. The queue is named by the account by design (ADR 0021 §2.7), so no mailbox is tied to the account and no correspondent's blob shows the account's contacts; what is learned is the number of blobs and the bucket of the last one (Q2, LV14), a coarse count of the grants beyond the provisioning, for an account that has that many. When the custodian is also a node where the existing device reads its own mailbox, that node sees an account-named request and the class U reads from one address, the gateway residual of spec §4.8 that every intro write to a fixed custodian has (ADR 0021 §2.13, Q3) | Not protected in v1; stated in the spec §4.8 table (section 8) |
 | R16 | Grants that the existing device receives after the snapshot at E9 (a correspondent accepted, or a grant rotated, before that correspondent sees `DeviceList` v+1) reach the new device only if D3 finds them as a higher version of an overflow entry | ADR 0021 §2.6 ("In flight") and §2.7 (the intro fallback) give the new device the grant at its first write; own-device sync (Phase 2) closes it |
+| R17 | A recovery profile that is lost before its listing was confirmed (A9, recovery amendment PS-727): the app data is deleted or the device is lost outside the app, or the user recovers again elsewhere and never finishes the first profile. The kept `DeviceList` that lists its key K′ may be held and served by a node (the reasons of R12), and K′ then has no holder. A later own list at the kept version, from another device of the account, is an equal-version fork: a contact that holds the lost list takes only its tombstones until a higher version reaches it (ADR 0011 §2.6 point 6). Where another device holds K′'s id, K′ can make it a standby key at those holders (point 4) | Availability only: K′'s private key was only in the lost profile, which also holds the seed under SQLCipher, so K′ gives no authority the seed does not (T18). Wherever a node serves K′, the device list shows it and the user revokes it behind the gate of spec §3.2, as in R11; a new recovery that fetches a list naming K′ takes another id (the lowest free id); every later own list that is signed after a fetch that serves the lost list is above the lost version. While the profile exists, the next start finishes the listing or revokes K′ (A9, recovery amendment, point 2); between a failed `activate` and that start, K′ may hold the id over the real device at the holders of a kept list (point 4), availability only, as in R12 |
 
 ## 5. Alternatives rejected
 
@@ -1427,6 +1546,9 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 - **ADR 0014 §2.4 and §2.9** (card PS-714): §2.4 "Linking order" gets the A9 failure rule in one paragraph (the next
   own list above `max(kept, held, fetched)`, revoking the offered key); §2.9 says that `STALE` raises a floor only up
   to the version of a verified list the node serves; an amendment row.
+- **ADR 0014 §2.4 and §2.9** (card PS-727): §2.4 "Linking order" and the §2.9 bullet on `STALE` point to the
+  recovery amendment of A9 (the recovery profile stays once a request left, until a verified list settles its key);
+  an amendment row.
 
 **Not applied here, with the exact text for a documentation card:**
 
@@ -1486,3 +1608,4 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-10-28 | PS-701 (user decision 2026-10-28, security-lead text SL-FR2B) | F-R2b decided: new 2.8.5 "The new device after the reply" (the new device waits for a verified `DeviceList` that lists its permanent key until **12 minutes** after it accepted the provisioning, on a suspend-counting monotonic clock, fetching every 10 s; then it wipes everything and the user starts a new linking), value LV12 in section 7, residuals R10 (orphan class U registrations) and R11 (a listed key without a holder) in section 4, and the 2.13 F-R2b bullet is now "decided". The 2 minute margin over LV10 and the 10 s fetch interval are proposed values (proposed margin, revisit with the client request timeout; the spec has no client request-timeout value). The suspend-counting clock depends on PS-233 (suspend-counting `MonotonicClock`). Spec §3.2 step 4 gets the matching sentence. No other value changed. Alignment only, no new rule: the last paragraph of 2.8.3 names the verified listing of 2.8.5 among the conditions for writing to the store, and "R3" in 2.8.5 is named as the CB1 rule R3. Text added from SL-FR2B F2 (security-lead approved): 2.8.4 A9 starts no `DeviceList` publish and retries none after the LV10 deadline, and fetches the `DeviceList` before it drops the A8 grants when a sent publish request has no answer by that deadline |
 | 2026-10-29 | PS-708 (proposed; security-lead review on that card, round 2 after SL-PS708 round 1) | The grants that did not fit the provisioning: new 2.8.6. (a) The batch is the payload of a first-message frame, version 1, `batch_version (1) \|\| grant_count (2) \|\| entries` in the entry encoding and strict order of 2.8.2, padded by the rule of PS-477 Q2 (LV14). (b) It is sealed on the first ordinary own-device session, which the existing device starts from the new device's bundle once that bundle verifies under `DeviceList` v+1 (option B3; B1 more messages on the temporary session, B2 a second one-shot session and B4 a request from the new device rejected with their costs). (c) The batches go into the new device's intro queue at the custodian that served its bundle, with `ReserveIntro` and `PutIntro` as they are (option C4); no mailbox of the new device is written, so none is tied to the account. C3 (`Put` into the new device's mailbox through a gateway) rejected in round 2: the clear sender header would tie that mailbox to the account and show the account's contact graph to its nodes for the mailbox's life; C5 (an overflow-only mailbox), C1 (an address in the reply) and C2 (a mailbox-location record) rejected with their costs. (d) Delivery D0 to D8: start after A9 returns the linked device, wait for the bundle, watch the `DeviceList` at every interval (D1a), seal every batch once, one ticket per blob, paced by two fetch intervals, the retry table; end at success, LV13 (17 minutes after E9, derived), a revoked key, cancel or restart; the custodian's "stored" is the only acknowledgement. The new device reads its intro queues every fetch interval while it expects grants, accepts a batch only from an active own device after decrypt-then-bind, confirms it after the store transaction, counts only the initiator's batches against `total_grant_count` in the record `linking.overflow.v1` (41 bytes, checked addition), uses the intro fallback of ADR 0021 §2.7 for a missing grant and accepts a late batch. 2.8.2: the provisioning always carries the existing device's own grants (the reply needs one), the rest is the longest prefix of the other grants, and only grants of networks the `IdentityDoc` lists are carried (requirements on the SDK, `plan_grants`, card PS-723). A9: the overflow goes to 2.8.6 instead of a `Put` inside the pending state. New rows T21 to T24, R14 to R16 (R12 and R13 reserved for card PS-714), LV13, LV14, section 6 item 15, a 2.11 row, three 2.13 bullets (SDK follow-up, PS-723, PS-313 tag). Spec §3.2 step 4 and §4.8 amended. ADR 0021 §2.5 item 1 and §2.11: transport words changed to the intro queue, with an amendment row (section 8). No other value changed |
 | 2026-10-29 | PS-714 (proposed; security-lead review on that card; rule D2(i) and findings F4 to F7 of review SL-PS697, the STALE fix of PS-697 and PS-715) | 2.8.4 A9: the failure rule. After an A9 publication that sent at least one request and ended without the offered key K listed, the next own `DeviceList` is signed above `max(kept, held, fetched)` over their join and revokes K; the kept list is neither discarded nor published again unchanged; K is recorded in the profile so the rule survives a restart; no signature without the user's gate; implemented by PS-710. Review SL-PS714 fixes: the scope is decided by whether a request left the device, never by the error variant, with the cases listed inside and outside; the record of K (a set written in the compare-and-swap of the keep, removed in the transaction that stores the A8 grants, on its own at `GrantsNotStored`, and once a kept list revokes K; canonical check on load; a crash after "applied" fails closed); R12 also names the standby shadow. A9 also says that `STALE` raises the version only to that of a verified served list (ADR 0014 §2.9). Notes F4 (publish success not read back; information only) and F5 (the `tokio` timeout does not count suspend; no request starts after LV10). Section 4: R12 (K listed while the grants were dropped; K without a holder after LV12) and R13 (any transport error at the publication ends the linking, fail closed). Section 7: LV15 = 3 signed versions per own publication, one value for `MAX_PUBLISH_ATTEMPTS` and the recovery's `MAX_LISTING_ATTEMPTS` (decided by the producer on 2026-10-29 within the spec, not derived; revisit with the client request timeout); the blank line that split LV13 and LV14 from the table is removed. ADR 0014 §2.4 and §2.9 amended (section 8). No other value changed |
+| 2026-10-29 | PS-727 (proposed; security-lead review on that card; gap found by TD-PS714, R12 opinion of review SL-PS714) | 2.8.4 A9: new paragraph "The recovery from the seed after a publication that may have reached a node". The recovery no longer removes its new profile after a refusal once a `DeviceList` request left the device (a flag, never the error variant); the profile keeps the kept list and its own key K′ and marks its listing unconfirmed in the compare-and-swap of the first keep; on the next start a gated operation fetches the served list and confirms the listing, lists K′ again above `max(kept, fetched)`, or revokes K′ above that version when only the kept list revokes K′ or another key carries its id (each `STALE` round decides again on the new join), and removes the profile only after a verified served list shows K′ revoked; giving up goes through the same revoking list. New residual R17 (a profile lost outside the app before its listing was confirmed). New paragraph "The window until that list" and the R12 row: a publication of its own that revokes K as soon as A9 fails is not part of v1 (decision on the opinion of SL-PS714); the gated "remove the unfinished device" action of card PS-729 instead. Header: the PS-714 amendment approved (SL-PS714, 2026-10-29). Section 8 and ADR 0014 §2.4, §2.9 and §8: pointers. Rework after review SL-PS727 round 1: removal only on a verified served revocation, the `STALE` rounds, the mark in the own-records record with a strict decode, no `DeviceIdentity` while the mark is set, the kept version in the floor of every later own list, the window before the next start in case 3 and R17. Implemented by card PS-710 after card PS-693 (producer decision 2026-10-29). No wire or signed byte, no primitive and no node behaviour changes; the profile gains the unconfirmed mark |

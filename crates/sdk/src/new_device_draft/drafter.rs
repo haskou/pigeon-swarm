@@ -115,11 +115,15 @@ impl MemoryDrafter {
         let typed = self.slots.typed_password().ok_or(DraftError)?;
         let password = Password::for_set(&typed).map_err(|_| DraftError)?;
         // Argon2id at the spec floor: about a second and 256 MiB (ADR 0002).
-        let (root_key, wrapped_root_key) = self
-            .environment
-            .environment()
-            .with(|environment| {
-                create_password_only_with_seed(&password, seed, &SystemClock, environment)
+        let environment = self.environment.environment();
+        let (root_key, wrapped_root_key) = environment
+            .with(|unlock_environment| {
+                create_password_only_with_seed(
+                    &password,
+                    seed,
+                    environment.wall_clock(),
+                    unlock_environment,
+                )
             })
             .map_err(|_| DraftError)?;
         let (database_key, wrapped_database_key) =
@@ -127,6 +131,9 @@ impl MemoryDrafter {
         // Hedged: the profile is unlocked here, so `HK` is in hand, and the
         // process context keeps a second draft's key distinct from the first
         // one's under the same seed (ADR 0013 row 9, AUD-CRY L5).
+        // The system clock, not the environment's: the environment's clock is
+        // the one the root key hedge reads, and a test that makes it fail must
+        // see the root key's refusal, not this key's (card PS-284).
         let device_key =
             DeviceAuthKey::generate_hedged(&root_key, &SystemClock).map_err(|_| DraftError)?;
         let identity = seed.identity().map_err(|_| DraftError)?;

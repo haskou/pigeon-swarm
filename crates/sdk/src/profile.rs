@@ -48,7 +48,6 @@ use pigeon_crypto::{
     password::Password,
     seed::Seed,
 };
-use pigeon_platform::clock::SystemClock;
 use pigeon_store::{
     account_binding,
     database::Database,
@@ -342,7 +341,12 @@ fn create(
     }
     let password = Password::for_set(typed)?;
     let (root_key, wrapped_root_key) = environment.with(|unlock_environment| {
-        create_password_only_with_seed(&password, seed, &SystemClock, unlock_environment)
+        create_password_only_with_seed(
+            &password,
+            seed,
+            environment.wall_clock(),
+            unlock_environment,
+        )
     })?;
     let (database_key, wrapped_database_key) = create_database_key(&root_key)?;
     let key_file = KeyFile {

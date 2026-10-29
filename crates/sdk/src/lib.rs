@@ -67,6 +67,8 @@ pub mod contacts;
 pub mod directory;
 pub mod directory_node;
 pub mod error;
+#[cfg(test)]
+mod hedge_probe;
 pub mod identity;
 #[cfg(test)]
 mod kdf_slots;

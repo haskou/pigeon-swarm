@@ -7,6 +7,7 @@ mod activation;
 mod binding;
 mod erase;
 mod holders;
+mod root_key_hedge;
 mod vault;
 
 use pigeon_crypto::seed::Seed;

@@ -25,6 +25,7 @@ use pigeon_platform::{
 use tracing::{Event, Level, Metadata, field::Field, field::Visit, span};
 
 mod device_id;
+mod root_key_hedge;
 
 use super::test_environment::UnknownMemory;
 use super::*;

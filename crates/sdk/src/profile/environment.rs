@@ -11,7 +11,11 @@ use pigeon_crypto::{
     kdf::UnlockBudget,
     local_protection::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate},
 };
-use pigeon_platform::{memory::MemoryProbe, monotonic::SuspendCountingClock};
+use pigeon_platform::{
+    clock::{Clock, SystemClock},
+    memory::MemoryProbe,
+    monotonic::SuspendCountingClock,
+};
 
 /// The platform side of the unlock chain: memory reading, a monotonic clock
 /// and the one raise attempt of this process (ADR 0002 section 2.5).
@@ -22,6 +26,9 @@ use pigeon_platform::{memory::MemoryProbe, monotonic::SuspendCountingClock};
 pub(crate) struct Environment {
     memory: Box<dyn MemoryProbe>,
     clock: Box<dyn MonotonicClock>,
+    /// The wall clock the seed hedge of a new root key reads its process start
+    /// time from (ADR 0013 section 3.2, rows 3 and 26).
+    wall_clock: Box<dyn Clock>,
     gate: UpgradeGate,
 }
 
@@ -64,8 +71,22 @@ impl Environment {
         Self {
             memory,
             clock,
+            wall_clock: Box::new(SystemClock),
             gate: UpgradeGate::new(),
         }
+    }
+
+    /// This environment with `wall_clock` as the clock of the root key hedge
+    /// (a test passes a clock that shows whether the hedge was asked for).
+    #[cfg(test)]
+    pub(crate) fn with_wall_clock(mut self, wall_clock: Box<dyn Clock>) -> Self {
+        self.wall_clock = wall_clock;
+        self
+    }
+
+    /// The wall clock of the root key hedge.
+    pub(crate) fn wall_clock(&self) -> &dyn Clock {
+        self.wall_clock.as_ref()
     }
 
     pub(crate) fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
@@ -99,6 +120,13 @@ impl DraftEnvironment {
     #[must_use]
     pub fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
         Self(Environment::with_ports(memory, clock))
+    }
+
+    /// This environment with `wall_clock` as the clock of the root key hedge
+    /// (a test passes a clock that shows whether the hedge was asked for).
+    #[cfg(test)]
+    pub(crate) fn with_wall_clock(self, wall_clock: Box<dyn Clock>) -> Self {
+        Self(self.0.with_wall_clock(wall_clock))
     }
 
     /// The shared environment the draft runs its key derivation in.

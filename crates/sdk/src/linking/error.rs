@@ -109,4 +109,33 @@ pub enum LinkingError {
     /// does not list (A8).
     #[error("the linking reply carries a grant for a network the account is not in")]
     ReplyGrantForUnknownNetwork,
+    /// The new device was asked to send its reply before the local user
+    /// confirmed the safety number (card PS-696, criterion 1): nothing was
+    /// sent and the invitation stays open.
+    #[error("confirm the safety number before the reply is sent")]
+    NotConfirmed,
+    /// A step of the new device's linking was called in the wrong state (no
+    /// provisioning accepted yet, or the linking is over).
+    #[error("the linking is not in the state this step needs")]
+    NewDeviceOutOfOrder,
+    /// The pre-activation keys of the new device (device key, root key, mailbox
+    /// keys) could not be made or read. Nothing was sent.
+    #[error("the keys of the new device could not be prepared")]
+    NewDeviceKeys,
+    /// A node refused the registration of the new device's own mailbox, also
+    /// after one rotation.
+    #[error("the node refused the mailbox registration of the new device")]
+    MailboxRegistrationRefused,
+    /// No node returned a `DeviceList` of the account that verifies and is not
+    /// older than the one the provisioning carried (R3 needs a fresh list).
+    #[error("no node returned a usable device list of the account")]
+    DeviceListUnavailable,
+    /// The reply could not be written (its grants break the layout, or it does
+    /// not fit the largest padded size).
+    #[error("the linking reply could not be written: {0}")]
+    ReplyNotWritable(ReplyError),
+    /// The provisioning carries no grant for the mailbox of the existing device
+    /// that sent it, so the reply has nowhere to go.
+    #[error("the provisioning carries no grant for the sending device")]
+    NoGrantForTheInitiator,
 }

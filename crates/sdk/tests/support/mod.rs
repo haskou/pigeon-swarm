@@ -111,6 +111,12 @@ impl TestProfile {
         }
     }
 
+    /// Where the database of this profile is (it is gone when the profile is
+    /// dropped).
+    pub fn database_path(&self) -> PathBuf {
+        Self::path_in(&self.directory)
+    }
+
     fn path_in(directory: &tempfile::TempDir) -> PathBuf {
         directory.path().join("profile.db")
     }

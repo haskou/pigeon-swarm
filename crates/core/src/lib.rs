@@ -30,6 +30,7 @@ pub mod envelope;
 pub mod error;
 pub mod frame;
 pub mod inbox;
+pub mod linked_list;
 pub mod outbound;
 pub mod padding;
 pub mod recovery;

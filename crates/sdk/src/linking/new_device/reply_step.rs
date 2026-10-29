@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The reply of the new device (ADR 0025 section 2.8.4, "The reply", after the
+//! checks R3 of ADR 0011 section 2.6 and the order N7 of section 2.8.3).
+//!
+//! [`NewDeviceLinking::send_reply`] is the one place where the new device
+//! leaves the memory-only phase toward the network with something of its own,
+//! so its order is the rule:
+//!
+//! 0. a cancel by the user wipes everything before anything else, and again
+//!    before the put;
+//! 1. the hard cap and the reply cut-off are checked first: a reply that would
+//!    go later than [`REPLY_DEADLINE`] after the acceptance is not sent, and
+//!    the linking is wiped;
+//! 2. without the local confirmation of the safety number nothing happens: no
+//!    key, no request ([`LinkingError::NotConfirmed`]); the invitation was
+//!    already withdrawn at the acceptance (N7, in `poll`);
+//! 3. R3: the `DeviceList` is fetched, from a node and verified, and the
+//!    sending device must still be its active holder, or the linking is wiped.
+//!    It comes before anything is made or registered, so a refusal leaves no
+//!    mailbox at the node (R10);
+//! 4. the keys of the device are made from the seed ([`DeviceDrafter`]) and its
+//!    mailboxes are registered at its own node;
+//! 5. the reply is sealed on the temporary session, which then ends, and put in
+//!    the mailbox of the existing device with the grant the provisioning
+//!    carried for it. The cut-off is checked once more just before the put.
+
+use pigeon_core::envelope::Envelope;
+use pigeon_crypto::{
+    clock::Clock,
+    device::DeviceId,
+    identity_records::{
+        device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
+        linking_bundle::verified::LINKING_DEVICE_ID,
+    },
+    write_grant::WriteGrant,
+};
+use pigeon_proto::mailbox::MailboxId;
+
+use super::{
+    DeviceDraft, DeviceDrafter, Held, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses,
+    REPLY_DEADLINE, Stage, WipeReason, listing::fetch_verified, rotation::NodeRotation,
+    wait::Waiting,
+};
+use crate::{
+    error::SdkError,
+    linking::{
+        LinkingError,
+        payload::GrantSender,
+        publish::now_ms,
+        receive::AcceptedProvisioning,
+        reply::{ReplyBody, write_reply},
+    },
+    mailbox_vault::MailboxVault,
+    peer::HeldDeviceList,
+    port::{DirectoryConnector, LinkingConnector, NodeConnector, OutboundNode},
+    registration::ensure_registered,
+};
+
+/// What `send_reply` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyOutcome {
+    /// The reply is in the existing device's mailbox; the device waits for its
+    /// listing ([`NewDeviceLinking::wait`]).
+    Sent,
+    /// The reply was not sent and everything was wiped, for this reason.
+    Wiped(WipeReason),
+}
+
+/// What the steps of the reply decided.
+enum Step {
+    Sent {
+        list: VerifiedDeviceList,
+        list_bytes: Vec<u8>,
+        rotation: NodeRotation,
+    },
+    Wipe(WipeReason),
+}
+
+/// Whether a reply sent after `elapsed` since the acceptance is too late: more
+/// than [`REPLY_DEADLINE`]. Exactly the deadline is still in time.
+pub(super) const fn reply_is_late(elapsed: std::time::Duration) -> bool {
+    elapsed.as_nanos() > REPLY_DEADLINE.as_nanos()
+}
+
+impl<C: LinkingConnector> NewDeviceLinking<C> {
+    /// Sends the one reply. See the module documentation for the order.
+    ///
+    /// A failure that can be retried (a node that does not answer, no usable
+    /// `DeviceList` yet) leaves the linking accepted, with the sealed reply kept
+    /// once it exists, so calling again sends the same message.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::NewDeviceOutOfOrder`] when no provisioning is accepted
+    /// or the reply was sent; [`LinkingError::NotConfirmed`] before the local
+    /// confirmation; [`LinkingError::NewDeviceKeys`],
+    /// [`LinkingError::MailboxRegistrationRefused`],
+    /// [`LinkingError::DeviceListUnavailable`],
+    /// [`LinkingError::NoGrantForTheInitiator`], [`LinkingError::Transport`]
+    /// and the reply errors for the step that failed.
+    pub async fn send_reply<K>(
+        &mut self,
+        connector: &K,
+        drafter: &dyn DeviceDrafter,
+        nodes: &NodeAddresses,
+    ) -> Result<ReplyOutcome, LinkingError>
+    where
+        K: NodeConnector + DirectoryConnector,
+    {
+        let stage = std::mem::replace(&mut self.stage, Stage::Over);
+        let Stage::Accepted(mut held) = stage else {
+            self.stage = stage;
+            return Err(LinkingError::NewDeviceOutOfOrder);
+        };
+        match self.reply_steps(&mut held, connector, drafter, nodes).await {
+            Ok(Step::Sent {
+                list,
+                list_bytes,
+                rotation,
+            }) => {
+                let Some(draft) = held.draft.take() else {
+                    self.stage = Stage::Accepted(held);
+                    return Err(LinkingError::NewDeviceKeys);
+                };
+                let waiting = Waiting::new(*held, draft, list, list_bytes, rotation);
+                self.stage = Stage::Waiting(Box::new(waiting));
+                Ok(ReplyOutcome::Sent)
+            }
+            Ok(Step::Wipe(reason)) => {
+                self.stage = Stage::Accepted(held);
+                self.wipe(reason).await;
+                Ok(ReplyOutcome::Wiped(reason))
+            }
+            Err(error) => {
+                self.stage = Stage::Accepted(held);
+                Err(error)
+            }
+        }
+    }
+
+    async fn reply_steps<K>(
+        &self,
+        held: &mut Held,
+        connector: &K,
+        drafter: &dyn DeviceDrafter,
+        nodes: &NodeAddresses,
+    ) -> Result<Step, LinkingError>
+    where
+        K: NodeConnector + DirectoryConnector,
+    {
+        if self.cancel.is_cancelled() {
+            return Ok(Step::Wipe(WipeReason::Cancelled));
+        }
+        let elapsed = self.elapsed_since(held.accepted_at);
+        if elapsed >= NEW_DEVICE_WAIT {
+            return Ok(Step::Wipe(WipeReason::Deadline));
+        }
+        if reply_is_late(elapsed) {
+            return Ok(Step::Wipe(WipeReason::ReplyTooLate));
+        }
+        if !held.confirmed {
+            return Err(LinkingError::NotConfirmed);
+        }
+        // R3 first: a refusal here leaves nothing made and no mailbox
+        // registered at the node (ADR 0025 section 2.8.5, R10).
+        let mut rotation = NodeRotation::new(&nodes.directory_nodes);
+        let (list, list_bytes) = fetch_verified(
+            connector,
+            &mut rotation,
+            held.provisioning.identity_doc().keys(),
+            *held.provisioning.account_id().as_bytes(),
+            HeldDeviceList::new(
+                held.provisioning.device_list(),
+                held.provisioning.device_list_bytes(),
+            ),
+        )
+        .await?;
+        let initiator = *held.provisioning.initiator();
+        if list.active_device(initiator.device_id()) != Some(initiator) {
+            return Ok(Step::Wipe(WipeReason::InitiatorNotActive));
+        }
+        if self.cancel.is_cancelled() {
+            return Ok(Step::Wipe(WipeReason::Cancelled));
+        }
+        if held.draft.is_none() {
+            let draft = drafter
+                .draft(held.provisioning.seed())
+                .map_err(|_| LinkingError::NewDeviceKeys)?;
+            held.draft = Some(draft);
+        }
+        let draft = held.draft.as_deref().ok_or(LinkingError::NewDeviceKeys)?;
+        let grants = register_mailboxes(
+            connector,
+            draft,
+            held.provisioning.identity_doc(),
+            &nodes.own_node,
+            self.clock.as_ref(),
+        )
+        .await?;
+
+        let blob = if let Some(blob) = held.unsent.take() {
+            blob
+        } else {
+            let body = ReplyBody::Confirmed {
+                device_key: draft.device_key(),
+                grants: &grants,
+            };
+            let payload = write_reply(&body).map_err(LinkingError::ReplyNotWritable)?;
+            let ciphertext = held.provisioning.seal_reply(&list, &payload)?;
+            reply_envelope(held, ciphertext)?
+        };
+        if reply_is_late(self.elapsed_since(held.accepted_at)) {
+            return Ok(Step::Wipe(WipeReason::ReplyTooLate));
+        }
+        if self.cancel.is_cancelled() {
+            return Ok(Step::Wipe(WipeReason::Cancelled));
+        }
+        if let Err(error) = self
+            .put_reply(connector, &held.provisioning, &blob, nodes)
+            .await
+        {
+            held.unsent = Some(blob);
+            return Err(error);
+        }
+        held.provisioning.end_session();
+        Ok(Step::Sent {
+            list,
+            list_bytes,
+            rotation,
+        })
+    }
+
+    /// Puts `blob` in the mailbox of the existing device that sent the
+    /// provisioning, with the grant it carried for that device.
+    async fn put_reply<K: NodeConnector>(
+        &self,
+        connector: &K,
+        provisioning: &AcceptedProvisioning,
+        blob: &[u8],
+        nodes: &NodeAddresses,
+    ) -> Result<(), LinkingError> {
+        let sender =
+            GrantSender::of_device(provisioning.account_id(), provisioning.initiator().key());
+        let carried = provisioning
+            .grants()
+            .iter()
+            .find(|carried| carried.sender() == &sender)
+            .ok_or(LinkingError::NoGrantForTheInitiator)?;
+        let timestamp_ms = now_ms(self.clock.as_ref())?;
+        let mut node = connector.connect_outbound(&nodes.reply_node).await?;
+        let mailbox: &MailboxId = carried.grant().mailbox_id();
+        node.put(
+            mailbox,
+            blob.to_vec(),
+            carried.grant().write_key(),
+            timestamp_ms,
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+/// The blob of the reply: the clear header names the temporary identity key and
+/// device 1 (ADR 0025 section 2.8.4, A1).
+fn reply_envelope(held: &Held, ciphertext: Vec<u8>) -> Result<Vec<u8>, LinkingError> {
+    // Device 1 is always a valid id; the error arm is unreachable but typed.
+    let sender_device =
+        DeviceId::new(LINKING_DEVICE_ID).map_err(|_| LinkingError::NewDeviceOutOfOrder)?;
+    Ok(Envelope {
+        sender_identity: held.temporary_identity_key,
+        sender_device,
+        ciphertext,
+    }
+    .encode())
+}
+
+/// Creates (or loads) the mailbox of every network of the account in the
+/// draft's vault, registers each at `own_node`, and returns one write grant per
+/// network, ascending by network id (the order of the `IdentityDoc`).
+async fn register_mailboxes<K: NodeConnector>(
+    connector: &K,
+    draft: &dyn DeviceDraft,
+    identity_doc: &VerifiedIdentityDoc,
+    own_node: &str,
+    clock: &dyn Clock,
+) -> Result<Vec<WriteGrant>, LinkingError> {
+    let mut node = connector.connect_own(own_node).await?;
+    let vault = draft.mailboxes();
+    let mut grants = Vec::with_capacity(identity_doc.network_ids().len());
+    for network in identity_doc.network_ids() {
+        let existing = vault
+            .load(network)
+            .map_err(|_| LinkingError::NewDeviceKeys)?;
+        let mailbox = match existing {
+            Some(mailbox) => mailbox,
+            None => vault
+                .create(network, clock)
+                .map_err(|_| LinkingError::NewDeviceKeys)?,
+        };
+        let registered = ensure_registered(&mut node, own_node, vault, clock, mailbox)
+            .await
+            .map_err(registration_error)?;
+        grants.push(WriteGrant::new(
+            network.clone(),
+            registered.mailbox_id(),
+            registered.write_key(),
+            registered.registration_version(),
+        ));
+    }
+    Ok(grants)
+}
+
+fn registration_error(error: SdkError) -> LinkingError {
+    match error {
+        SdkError::Transport(transport) => LinkingError::Transport(transport),
+        SdkError::RegistrationRefused => LinkingError::MailboxRegistrationRefused,
+        _ => LinkingError::NewDeviceKeys,
+    }
+}

@@ -89,18 +89,12 @@ impl ExistingDevice {
     /// cannot tell a probe from a hit.
     pub fn handle_reply_blob(&mut self, blob: &[u8]) -> Result<ReplyEvent, LinkingError> {
         self.end_pending_at_timeout();
+        let Some(envelope) = self.envelope_naming_the_pending_identity(blob) else {
+            return Ok(ReplyEvent::Dropped);
+        };
         let Some(pending) = self.pending.as_mut() else {
             return Ok(ReplyEvent::Dropped);
         };
-        let Ok(envelope) = Envelope::decode(blob) else {
-            return Ok(ReplyEvent::Dropped);
-        };
-        let names_the_pending_identity = &envelope.sender_identity
-            == pending.temporary_identity_key()
-            && envelope.sender_device.get() == LINKING_DEVICE_ID;
-        if !names_the_pending_identity {
-            return Ok(ReplyEvent::Dropped);
-        }
         let Ok(plaintext) = pending.session_mut().open_reply(&envelope.ciphertext) else {
             return Ok(ReplyEvent::Dropped);
         };
@@ -118,6 +112,27 @@ impl ExistingDevice {
                 Err(LinkingError::ReplyUnreadable(error))
             }
         }
+    }
+
+    /// Whether `blob` is one the linking handler must take (A1): its clear
+    /// envelope header names the pending temporary identity key and device 1.
+    /// `false` when no linking is pending, so nothing else reaches the handler
+    /// and the pending state is the only way in. A blob for which this is
+    /// `true` is the linking handler's even when it then fails A2: it must not
+    /// fall through to the normal inbox, which could otherwise start a session
+    /// with the temporary identity.
+    pub(super) fn names_the_pending_identity(&mut self, blob: &[u8]) -> bool {
+        self.end_pending_at_timeout();
+        self.envelope_naming_the_pending_identity(blob).is_some()
+    }
+
+    fn envelope_naming_the_pending_identity(&self, blob: &[u8]) -> Option<Envelope> {
+        let pending = self.pending.as_ref()?;
+        let envelope = Envelope::decode(blob).ok()?;
+        let names_the_pending_identity = &envelope.sender_identity
+            == pending.temporary_identity_key()
+            && envelope.sender_device.get() == LINKING_DEVICE_ID;
+        names_the_pending_identity.then_some(envelope)
     }
 
     /// A6 to A8: the held reply, once the local user confirmed the safety

@@ -5,14 +5,43 @@
 //! must flag a planted use of each pattern.
 
 /// The sources of the module, each with its file name.
-const SOURCES: [(&str, &str); 15] = [
+const SOURCES: [(&str, &str); 26] = [
     ("../linking.rs", include_str!("../linking.rs")),
     ("connect.rs", include_str!("connect.rs")),
     ("error.rs", include_str!("error.rs")),
     ("existing/accept.rs", include_str!("existing/accept.rs")),
     ("existing.rs", include_str!("existing.rs")),
+    ("existing/route.rs", include_str!("existing/route.rs")),
+    (
+        "existing/step_four.rs",
+        include_str!("existing/step_four.rs"),
+    ),
+    (
+        "existing/step_four/error.rs",
+        include_str!("existing/step_four/error.rs"),
+    ),
+    (
+        "existing/step_four/listing.rs",
+        include_str!("existing/step_four/listing.rs"),
+    ),
     ("grants.rs", include_str!("grants.rs")),
     ("invitation.rs", include_str!("invitation.rs")),
+    ("new_device.rs", include_str!("new_device.rs")),
+    ("new_device/draft.rs", include_str!("new_device/draft.rs")),
+    (
+        "new_device/listing.rs",
+        include_str!("new_device/listing.rs"),
+    ),
+    (
+        "new_device/reply_step.rs",
+        include_str!("new_device/reply_step.rs"),
+    ),
+    (
+        "new_device/rotation.rs",
+        include_str!("new_device/rotation.rs"),
+    ),
+    ("new_device/wait.rs", include_str!("new_device/wait.rs")),
+    ("new_device/wipe.rs", include_str!("new_device/wipe.rs")),
     ("offer.rs", include_str!("offer.rs")),
     ("payload.rs", include_str!("payload.rs")),
     ("pending.rs", include_str!("pending.rs")),
@@ -61,6 +90,10 @@ fn production_files(root: &std::path::Path, dir: &std::path::Path, found: &mut V
     for entry in entries {
         let path = entry.expect("a folder entry").path();
         if path.is_dir() {
+            // Folders of test code (`new_device/tests/`) are not scanned.
+            if path.file_name().is_some_and(|name| name == "tests") {
+                continue;
+            }
             production_files(root, &path, found);
             continue;
         }
@@ -149,6 +182,72 @@ fn the_invitation_derives_nothing_so_its_keys_cannot_be_copied_or_printed() {
         "Serialize for Invitation",
     ] {
         assert!(!source.contains(forbidden), "{forbidden}");
+    }
+}
+
+/// The holders of the new device's seed, grants, session and keys derive
+/// nothing and implement no `Clone`, `Debug`, `Display` or `Serialize`, so none
+/// can be copied, printed or stored (ADR 0025 section 2.8.5; card PS-696).
+#[test]
+fn the_new_device_secret_holders_derive_and_implement_nothing_that_copies_or_prints() {
+    let holders = [
+        (
+            "new_device.rs",
+            include_str!("new_device.rs"),
+            "pub struct NewDeviceLinking<",
+        ),
+        (
+            "new_device.rs",
+            include_str!("new_device.rs"),
+            "struct Held",
+        ),
+        (
+            "new_device.rs",
+            include_str!("new_device.rs"),
+            "enum Stage<",
+        ),
+        (
+            "new_device/wait.rs",
+            include_str!("new_device/wait.rs"),
+            "pub struct Linked",
+        ),
+        (
+            "new_device/wait.rs",
+            include_str!("new_device/wait.rs"),
+            "pub(super) struct Waiting",
+        ),
+        (
+            "new_device/wait.rs",
+            include_str!("new_device/wait.rs"),
+            "pub enum WaitEnd",
+        ),
+    ];
+    for (file, source, declaration) in holders {
+        let lines: Vec<&str> = source.lines().collect();
+        let at = lines
+            .iter()
+            .position(|line| line.starts_with(declaration))
+            .unwrap_or_else(|| panic!("{file}: {declaration}"));
+        let above = lines[..at]
+            .iter()
+            .rev()
+            .take_while(|line| line.starts_with("///") || line.starts_with("#["));
+        assert!(
+            above.clone().all(|line| !line.contains("derive")),
+            "{file}: {declaration}"
+        );
+        let name = declaration
+            .rsplit(' ')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('<');
+        for forbidden in ["Clone", "Debug", "Display", "Serialize"] {
+            let implementation = format!("{forbidden} for {name}");
+            assert!(
+                !source.contains(&implementation),
+                "{file}: {implementation}"
+            );
+        }
     }
 }
 

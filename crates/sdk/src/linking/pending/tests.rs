@@ -34,3 +34,37 @@ fn the_secret_fields_of_the_pending_linking_are_wiped_holders() {
     const _: fn(PendingLinking) -> Vec<CarriedGrant> = |pending| pending.overflow;
     assert_zeroize_on_drop::<pigeon_crypto::write_grant::WriteGrant>();
 }
+
+#[test]
+fn the_deadline_is_over_exactly_ten_minutes_after_the_send() {
+    let deadline = Deadline {
+        sent_at: Duration::from_secs(100),
+    };
+    let sent = Duration::from_secs(100);
+    assert_eq!(deadline.remaining_at(sent), Some(PENDING_LINKING_TIMEOUT));
+    assert_eq!(
+        deadline.remaining_at(
+            (sent + PENDING_LINKING_TIMEOUT)
+                .checked_sub(Duration::from_nanos(1))
+                .expect("after the send")
+        ),
+        Some(Duration::from_nanos(1))
+    );
+    assert_eq!(deadline.remaining_at(sent + PENDING_LINKING_TIMEOUT), None);
+    assert_eq!(
+        deadline.remaining_at(sent + PENDING_LINKING_TIMEOUT + Duration::from_hours(24)),
+        None,
+        "a clock that jumped far past the deadline (a suspend) is over"
+    );
+}
+
+#[test]
+fn a_reading_before_the_send_is_not_yet_over() {
+    let deadline = Deadline {
+        sent_at: Duration::from_secs(100),
+    };
+    assert_eq!(
+        deadline.remaining_at(Duration::from_secs(1)),
+        Some(PENDING_LINKING_TIMEOUT)
+    );
+}

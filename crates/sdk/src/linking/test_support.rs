@@ -149,7 +149,8 @@ impl Existing {
         (self.signed_list(version, &merged), standby)
     }
 
-    fn signed_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
+    /// A `DeviceList` of this account, signed by its keys, at `version`.
+    pub(super) fn signed_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
         let identity = self.account.identity().expect("identity");
         let identity_pq = self.account.identity_pq().expect("identity pq");
         RecordSigner::new(&identity, &identity_pq)
@@ -260,6 +261,8 @@ pub(super) struct ScriptedConnector {
     pub(super) puts: Arc<Mutex<Vec<Vec<u8>>>>,
     /// How many tickets were reserved.
     pub(super) reserves: Arc<Mutex<usize>>,
+    /// How many `CloseLinking` requests the node received.
+    closes: Arc<Mutex<usize>>,
     /// When set, every `Put` of a blob fails with this error after the ticket
     /// was reserved (the blob is not stored).
     pub(super) put_error: Option<TransportError>,
@@ -272,6 +275,7 @@ pub(super) struct ScriptedNode {
     published: Arc<Mutex<Option<LinkingBundleBytes>>>,
     puts: Arc<Mutex<Vec<Vec<u8>>>>,
     reserves: Arc<Mutex<usize>>,
+    closes: Arc<Mutex<usize>>,
     put_error: Option<TransportError>,
 }
 
@@ -284,8 +288,28 @@ impl ScriptedConnector {
             published: Arc::new(Mutex::new(None)),
             puts: Arc::new(Mutex::new(Vec::new())),
             reserves: Arc::new(Mutex::new(0)),
+            closes: Arc::new(Mutex::new(0)),
             put_error: None,
         }
+    }
+
+    /// Another connector to the same scripted node, so the existing device and
+    /// the new device each hold one while they share the node's state.
+    pub(super) fn sibling(&self) -> Self {
+        Self {
+            proven_peer: self.proven_peer.clone(),
+            served: self.served.clone(),
+            published: Arc::clone(&self.published),
+            puts: Arc::clone(&self.puts),
+            reserves: Arc::clone(&self.reserves),
+            closes: Arc::clone(&self.closes),
+            put_error: self.put_error.clone(),
+        }
+    }
+
+    /// How many `CloseLinking` requests the node received.
+    pub(super) fn closed(&self) -> usize {
+        *self.closes.lock().expect("closes")
     }
 
     pub(super) fn put_blobs(&self) -> Vec<Vec<u8>> {
@@ -307,6 +331,7 @@ impl LinkingConnector for ScriptedConnector {
             published: Arc::clone(&self.published),
             puts: Arc::clone(&self.puts),
             reserves: Arc::clone(&self.reserves),
+            closes: Arc::clone(&self.closes),
             put_error: self.put_error.clone(),
         })
     }
@@ -336,6 +361,7 @@ impl LinkingNode for ScriptedNode {
     }
 
     async fn close_linking(&mut self, _identity: &TemporaryIdentity) -> Result<(), TransportError> {
+        *self.closes.lock().expect("closes") += 1;
         Ok(())
     }
 

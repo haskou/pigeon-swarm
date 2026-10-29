@@ -407,15 +407,17 @@ fn the_secret_fields_of_an_accepted_provisioning_are_wiped_holders() {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
     const _: fn(AcceptedProvisioning) -> Seed = |accepted| accepted.seed;
     const _: fn(AcceptedProvisioning) -> Vec<CarriedGrant> = |accepted| accepted.grants;
-    const _: fn(AcceptedProvisioning) -> BoundProvisioning = |accepted| accepted.bound;
+    const _: fn(AcceptedProvisioning) -> Option<BoundProvisioning> = |accepted| accepted.bound;
     const _: fn(AcceptedProvisioning) = |accepted| {
         let AcceptedProvisioning {
             bound: _,
-            layout: _,
+            initiator: _,
             account_id: _,
             seed: _,
             grants: _,
             total_grants: _,
+            identity_doc_bytes: _,
+            device_list_bytes: _,
             identity_doc: _,
             device_list: _,
         } = accepted;

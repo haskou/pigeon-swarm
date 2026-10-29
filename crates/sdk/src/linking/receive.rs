@@ -49,6 +49,7 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
         linking_bundle::temporary::TemporaryIdentity,
     },
+    secret_payload::SecretPayload,
     seed::Seed,
     session::linking::{
         error::ProvisioningError,
@@ -120,12 +121,17 @@ impl From<CryptoError> for DerivationFailed {
 /// seed and the private write keys), wiped on drop; no `Clone`, `Debug` or
 /// `Display`.
 pub struct AcceptedProvisioning {
-    bound: BoundProvisioning,
-    layout: FrameLayout,
+    /// The temporary session; `None` once the one reply was sealed or the
+    /// linking ended (ADR 0025 section 2.8.3: the session is wiped after the
+    /// reply).
+    bound: Option<BoundProvisioning>,
+    initiator: RemoteDevice,
     account_id: AccountId,
     seed: Seed,
     grants: Vec<CarriedGrant>,
     total_grants: u32,
+    identity_doc_bytes: Vec<u8>,
+    device_list_bytes: Vec<u8>,
     identity_doc: VerifiedIdentityDoc,
     device_list: VerifiedDeviceList,
 }
@@ -148,7 +154,7 @@ impl AcceptedProvisioning {
     /// The existing device that sent it, as the verified list names it.
     #[must_use]
     pub const fn initiator(&self) -> &RemoteDevice {
-        self.bound.initiator()
+        &self.initiator
     }
 
     /// The grants this message carries, in the payload's order.
@@ -167,13 +173,13 @@ impl AcceptedProvisioning {
     /// The `IdentityDoc` as the sender signed it.
     #[must_use]
     pub fn identity_doc_bytes(&self) -> &[u8] {
-        self.layout.identity_doc(self.bound.frame())
+        &self.identity_doc_bytes
     }
 
     /// The `DeviceList` as the sender signed it.
     #[must_use]
     pub fn device_list_bytes(&self) -> &[u8] {
-        self.layout.device_list(self.bound.frame())
+        &self.device_list_bytes
     }
 
     /// The verified `IdentityDoc`.
@@ -186,6 +192,40 @@ impl AcceptedProvisioning {
     #[must_use]
     pub const fn device_list(&self) -> &VerifiedDeviceList {
         &self.device_list
+    }
+
+    /// Whether the temporary session is still held, so the one reply can be
+    /// sealed.
+    #[must_use]
+    pub const fn session_is_held(&self) -> bool {
+        self.bound.is_some()
+    }
+
+    /// Encrypts `reply` as the one reply of the linking (ADR 0025 section
+    /// 2.8.4) after R3: `initiator_devices` is the account's `DeviceList` as
+    /// the new device just fetched and verified it, and the initiator must
+    /// still be the active holder of its device id in it.
+    ///
+    /// # Errors
+    ///
+    /// [`ProvisioningError::AlreadySealed`] when the session was already used or
+    /// ended; those of `BoundProvisioning::seal_reply` otherwise (R3 failed:
+    /// [`ProvisioningError::InitiatorNotActive`]).
+    pub(super) fn seal_reply(
+        &mut self,
+        initiator_devices: &VerifiedDeviceList,
+        reply: &SecretPayload,
+    ) -> Result<Vec<u8>, ProvisioningError> {
+        self.bound
+            .as_mut()
+            .ok_or(ProvisioningError::AlreadySealed)?
+            .seal_reply(initiator_devices, reply)
+    }
+
+    /// Wipes the temporary session and the plaintext it holds. The seed and
+    /// the grants stay until the value drops.
+    pub(super) fn end_session(&mut self) {
+        self.bound = None;
     }
 }
 
@@ -228,9 +268,13 @@ pub fn judge_blob(
     let binding = frame::binding(unbound.untrusted_frame()).map_err(ProvisioningError::from)?;
     let bound = unbound.bind(&initiator, &binding)?;
     let read = read_payload(identity, &bound, &layout, &account_id, &identity_doc)?;
+    let identity_doc_bytes = layout.identity_doc(bound.frame()).to_vec();
+    let device_list_bytes = layout.device_list(bound.frame()).to_vec();
     Ok(AcceptedProvisioning {
-        bound,
-        layout,
+        initiator: *bound.initiator(),
+        bound: Some(bound),
+        identity_doc_bytes,
+        device_list_bytes,
         account_id,
         seed: read.seed,
         grants: read.grants,

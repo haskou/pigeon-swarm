@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The inbox hook of rule A1 (ADR 0025 section 2.8.4): which blobs of the
+//! own-device mailbox the linking handler takes, and the guarantee that a blob
+//! it takes never reaches the normal inbox.
+//!
+//! The mailbox of this device holds blobs from correspondents and, while a
+//! linking is pending, the one reply of the new device. A blob whose clear
+//! header names the pending temporary identity and device 1 belongs to the
+//! linking handler and to nobody else. If the handler then drops it (it does
+//! not decrypt on the pending session, it is a `PreKeySignalMessage`, it is a
+//! second message), it is **dropped**, not handed on: the normal handler would
+//! otherwise open a `PreKeySignalMessage` for that address and start a session
+//! with the temporary identity (review SL-PS024, I2 and I4).
+
+use super::{ExistingDevice, accept::ReplyEvent};
+use crate::linking::LinkingError;
+
+impl ExistingDevice {
+    /// Routes one blob read from this device's own mailbox.
+    ///
+    /// - `Ok(Some(event))`: the blob names the pending temporary identity, so
+    ///   the linking handler took it ([`ExistingDevice::handle_reply_blob`])
+    ///   and it must not be given to the normal inbox, whatever `event` is,
+    ///   `Dropped` included.
+    /// - `Ok(None)`: the blob is not for the linking handler (no linking is
+    ///   pending, or the header names another sender): give it to the normal
+    ///   inbox.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::ReplyUnreadable`], as for
+    /// [`ExistingDevice::handle_reply_blob`]; the blob was the handler's and the
+    /// linking is over, so it is not handed on either.
+    pub fn route_inbox_blob(&mut self, blob: &[u8]) -> Result<Option<ReplyEvent>, LinkingError> {
+        if !self.names_the_pending_identity(blob) {
+            return Ok(None);
+        }
+        self.handle_reply_blob(blob).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests;

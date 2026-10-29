@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Step four on the existing device (rule A9 of ADR 0025 section 2.8.4; flow
+//! F06): list the new device in `DeviceList` v+1, publish it first (ADR 0014
+//! section 2.4, "Linking order"), store the grants of the reply only after the
+//! publication, and end the pending linking.
+//!
+//! [`ExistingDevice::apply_reply`] is the one entry. It reads the account's
+//! `DeviceList` fresh from the node and gives that list, not a cached one, to
+//! [`ExistingDevice::accept_reply`] (A7 against what is published now, review
+//! SL-PS024 I4). The publication, its deadline and the unknown outcome are in
+//! [`listing`]. The overflow grants that did not fit the provisioning are
+//! returned in [`LinkedDevice`]; their `Put` into the new device's mailbox is
+//! not here (see [`LinkedDevice::take_overflow`]).
+
+mod error;
+mod listing;
+
+use pigeon_core::account::Account;
+use pigeon_crypto::{
+    device::DeviceId,
+    device_auth::DeviceAuthPublicKey,
+    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
+    write_grant::WriteGrant,
+};
+
+pub use error::StepFourError;
+use listing::{Known, Listed, PublishContext, fetch_list, publish_listing};
+
+use super::ExistingDevice;
+use crate::{
+    directory::DirectoryClient,
+    error::SdkError,
+    linking::{CarriedGrant, GrantSender},
+    port::DirectoryNode,
+    profile::Profile,
+};
+
+/// What step four reads and writes, borrowed from the caller.
+pub struct StepFour<'step, N: DirectoryNode> {
+    /// The directory of the node this device publishes its records at.
+    pub directory: &'step mut DirectoryClient<N>,
+    /// The profile that keeps the signed records and the received grants.
+    pub profile: &'step Profile,
+    /// The account of this device; its keys sign `DeviceList` v+1.
+    pub account: &'step Account,
+    /// The account's verified `IdentityDoc` (its networks and keys).
+    pub identity_doc: &'step VerifiedIdentityDoc,
+    /// The same `IdentityDoc` as published, for the profile's record check.
+    pub identity_doc_bytes: &'step [u8],
+    /// The `DeviceList` this device holds, joined to the one fetched so a node
+    /// that serves an older list cannot hide a revocation.
+    pub held_device_list: &'step VerifiedDeviceList,
+}
+
+/// A device that step four listed. It holds the grants that still wait for
+/// their `Put`, which are private write keys: no `Debug`, `Clone` or `Display`.
+pub struct LinkedDevice {
+    device_id: DeviceId,
+    device_key: DeviceAuthPublicKey,
+    list_version: u64,
+    overflow: Vec<CarriedGrant>,
+}
+
+impl LinkedDevice {
+    /// The device id the new key is listed under.
+    #[must_use]
+    pub const fn device_id(&self) -> DeviceId {
+        self.device_id
+    }
+
+    /// The permanent device key that was listed.
+    #[must_use]
+    pub const fn device_key(&self) -> &DeviceAuthPublicKey {
+        &self.device_key
+    }
+
+    /// The version of the `DeviceList` that lists the key.
+    #[must_use]
+    pub const fn list_version(&self) -> u64 {
+        self.list_version
+    }
+
+    /// The grants that did not fit the provisioning, in the payload's order,
+    /// for the `Put` into the new device's mailbox after step four (ADR 0021
+    /// section 2.5, "Received grants are account-wide"). Taking them leaves
+    /// none behind.
+    pub fn take_overflow(&mut self) -> Vec<CarriedGrant> {
+        std::mem::take(&mut self.overflow)
+    }
+}
+
+impl ExistingDevice {
+    /// A9: with a held reply and the local user's confirmation, lists the new
+    /// device and stores its grants.
+    ///
+    /// In order: read the account's `DeviceList` from the node and verify it;
+    /// check the reply against it ([`ExistingDevice::accept_reply`], A7 and A8);
+    /// sign `DeviceList` v+1 under the lowest free device id and publish it
+    /// (module `listing`); only when the node took it (or a fetch shows it lists the
+    /// key) store the grants under the sender address of the new device; wipe
+    /// the pending state.
+    ///
+    /// Returns `Ok(None)` while there is no pending linking, no held reply or no
+    /// local confirmation (nothing is consumed).
+    ///
+    /// # Errors
+    /// [`StepFourError::Fetch`] before anything is consumed (the pending linking
+    /// stays); every other error ends the linking and drops the grants of the
+    /// reply, see [`StepFourError`]. [`StepFourError::GrantsNotStored`] is the
+    /// one case where the key is listed.
+    pub async fn apply_reply<N: DirectoryNode>(
+        &mut self,
+        step: StepFour<'_, N>,
+    ) -> Result<Option<LinkedDevice>, StepFourError> {
+        self.end_pending_at_timeout();
+        let Some(pending) = self.pending.as_ref() else {
+            return Ok(None);
+        };
+        if !pending.safety_number_confirmed() || !pending.holds_reply() {
+            return Ok(None);
+        }
+        let deadline = pending.deadline();
+        let account_id = step.account.account_id().map_err(SdkError::from)?;
+        let keys = step.identity_doc.keys();
+        let fresh = fetch_list(step.directory, &account_id, keys)
+            .await
+            .map_err(StepFourError::Fetch)?;
+        let Some(accepted) = self.accept_reply(&fresh, step.identity_doc)? else {
+            return Ok(None);
+        };
+        let (device_key, grants) = accepted.into_parts();
+        let context = PublishContext {
+            account: step.account,
+            account_id: &account_id,
+            keys,
+            profile: step.profile,
+            identity_doc_bytes: step.identity_doc_bytes,
+            clock: self.monotonic.as_ref(),
+            deadline,
+        };
+        let outcome = list_and_store(
+            step.directory,
+            &context,
+            &fresh,
+            step.held_device_list,
+            &device_key,
+            &grants,
+        )
+        .await;
+        let overflow = self.finish_pending();
+        outcome.map(|listed| {
+            Some(LinkedDevice {
+                device_id: listed.device_id,
+                device_key,
+                list_version: listed.version,
+                overflow,
+            })
+        })
+    }
+
+    /// Ends the pending linking after step four and gives back the overflow it
+    /// held. The pending state is gone on every path out of step four.
+    fn finish_pending(&mut self) -> Vec<CarriedGrant> {
+        self.pending
+            .take()
+            .map(|mut pending| pending.take_overflow_grants())
+            .unwrap_or_default()
+    }
+}
+
+/// Publishes the list and then, only then, stores the grants of the reply
+/// under the sender address of the new device (A9).
+async fn list_and_store<N: DirectoryNode>(
+    directory: &mut DirectoryClient<N>,
+    context: &PublishContext<'_>,
+    fetched: &VerifiedDeviceList,
+    held: &VerifiedDeviceList,
+    device_key: &DeviceAuthPublicKey,
+    grants: &[WriteGrant],
+) -> Result<Listed, StepFourError> {
+    let known = Known::of(fetched, held)?;
+    let listed = publish_listing(directory, context, device_key, known).await?;
+    let sender = GrantSender::of_device(context.account_id, device_key);
+    context
+        .profile
+        .store_linked_device_grants(&sender, grants)
+        .map_err(StepFourError::GrantsNotStored)?;
+    Ok(listed)
+}
+
+#[cfg(test)]
+mod tests;

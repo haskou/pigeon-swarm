@@ -26,10 +26,20 @@
 //!   (`Account::seed`, never copied) and the grants from
 //!   `Profile::received_grants` (PS-690).
 //!
-//! What this module does not do, because the next cards own it: checks N1 to N8
-//! on the blobs the invitation returns, the reply and its acceptance A1 to A9
-//! on the pending linking, and the overflow `Put` after step 4 (card PS-024),
-//! and the password or presence gate of E8 (card PS-401).
+//! - Step four on the **existing device** (card PS-697, ADR 0025 section 2.8.4,
+//!   rules A1 and A9): [`ExistingDevice::route_inbox_blob`] and
+//!   `ProfileInbox::open_or_link` give the linking handler every blob that
+//!   names the pending temporary identity, a dropped one included, so it never
+//!   reaches the normal inbox. [`ExistingDevice::apply_reply`] fetches the
+//!   `DeviceList`, checks the reply against it, signs `DeviceList` v+1 under
+//!   the lowest free device id, publishes it inside the LV10 window and only
+//!   then stores the reply's grants under the new device's sender address. The
+//!   overflow grants come back in [`LinkedDevice::take_overflow`]; their `Put`
+//!   into the new device's mailbox is not built (the message that carries them
+//!   is decided by the ADR amendment PS-708 and built by PS-709).
+//!
+//! What this module does not do, because other cards own it: the password or
+//! presence gate of E8 (card PS-401) and the overflow `Put` (PS-709).
 //!
 //! Module graph: `error` and `connect` ← `publish` ← `invitation`; `payload`,
 //! `grants`, `sent_accounts` ← `provisioning`, `pending`, `offer` ←
@@ -41,6 +51,7 @@ mod error;
 mod existing;
 mod grants;
 mod invitation;
+mod new_device;
 mod offer;
 pub mod payload;
 mod pending;
@@ -59,9 +70,17 @@ use std::time::Duration;
 
 pub use connect::connect_to_node;
 pub use error::LinkingError;
-pub use existing::{AcceptedReply, ExistingDevice, ProvisioningReceipt, ReplyEvent};
+pub use existing::{
+    AcceptedReply, ExistingDevice, LinkedDevice, ProvisioningReceipt, ReplyEvent, StepFour,
+    StepFourError,
+};
 pub use grants::{GrantError, GrantPlan, plan_grants};
 pub use invitation::{Invitation, Phase, PollOutcome};
+pub use new_device::{
+    CancelHandle, DeviceDraft, DeviceDrafter, DraftError, LISTING_FETCH_INTERVAL, Linked,
+    LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, REPLY_DEADLINE, ReplyOutcome,
+    WaitEnd, WaitStep, Watch, WipeReason,
+};
 pub use offer::{CodeOrigin, ConfirmedOffer, LinkingOffer, check_bundle_age};
 pub use payload::{CarriedGrant, GrantSender, PayloadError, ProvisioningPayload, parse_payload};
 pub use pending::{PENDING_LINKING_TIMEOUT, PendingLinking};

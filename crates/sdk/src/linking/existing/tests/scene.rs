@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A real existing device mid-linking for the tests of the inbox hook and of
+//! step four: a real seed and signed records, a real profile (`SQLCipher`,
+//! Argon2id at its production cost), a real provisioning sent to a real new
+//! device, and the one reply sealed on the real libsignal session. Only the
+//! wire is scripted ([`ListNode`]).
+
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use pigeon_crypto::{
+    clock::Clock,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
+    local_protection::MonotonicClock,
+    secret_payload::SecretPayload,
+    session::linking::responder::BoundProvisioning,
+    write_grant::WriteGrant,
+};
+use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_platform::clock::ManualClock;
+
+use crate::{
+    directory::DirectoryClient,
+    error::TransportError,
+    kdf_slots::{KdfSlot, exclusive_memory_lock},
+    linking::{
+        CarriedGrant, CodeOrigin,
+        existing::{
+            ExistingDevice, LinkedDevice, ProvisioningReceipt, ReplyEvent, StepFour, StepFourError,
+        },
+        reply::{ReplyBody, write_reply},
+        test_support::{
+            Existing, ManualMonotonic, NewDevice, ScriptedConnector, code_text, manual_clock,
+            millis_now, node_address, reply_blob,
+        },
+    },
+    port::DirectoryNode,
+    profile::Profile,
+};
+
+const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
+const PASSWORD: &str = "linking step four test password";
+
+/// What the scripted directory does with the next `DeviceList` publish request.
+#[derive(Clone, Copy)]
+pub(crate) enum Publish {
+    /// Stores the list and answers.
+    Accept,
+    /// Refuses with `STALE` and the given floor; stores nothing.
+    Stale(u64),
+    /// Refuses with `CONFLICT`; stores nothing.
+    Conflict,
+    /// The answer is lost: the request fails on the wire, with the list stored
+    /// or not.
+    Lost { stored: bool },
+    /// The request never answers, with the list stored or not.
+    Hang { stored: bool },
+}
+
+/// One request the scripted directory received.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Request {
+    /// A `FetchRecord` of the `DeviceList`.
+    Fetch,
+    /// A `PublishRecord` of this `DeviceList`.
+    Publish(Vec<u8>),
+}
+
+struct ListState {
+    list: Option<Vec<u8>>,
+    script: VecDeque<Publish>,
+    requests: Vec<Request>,
+    fetches: usize,
+    fetches_allowed: usize,
+    advance_on_stale: Option<(Arc<ManualMonotonic>, Duration)>,
+    served_on_stale: VecDeque<Vec<u8>>,
+}
+
+/// A directory connection that holds one `DeviceList`, answers the publish
+/// requests from a script and remembers every request in order.
+#[derive(Clone)]
+pub(crate) struct ListNode(Arc<Mutex<ListState>>);
+
+impl ListNode {
+    fn serving(list: Vec<u8>) -> Self {
+        Self(Arc::new(Mutex::new(ListState {
+            list: Some(list),
+            script: VecDeque::new(),
+            requests: Vec::new(),
+            fetches: 0,
+            fetches_allowed: usize::MAX,
+            advance_on_stale: None,
+            served_on_stale: VecDeque::new(),
+        })))
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, ListState> {
+        self.0.lock().expect("directory state")
+    }
+
+    /// The next publish requests are answered in this order; once the script is
+    /// empty a publish is accepted.
+    pub(crate) fn script(&self, answers: &[Publish]) {
+        self.state().script = answers.iter().copied().collect();
+    }
+
+    /// Every request received so far.
+    pub(crate) fn requests(&self) -> Vec<Request> {
+        self.state().requests.clone()
+    }
+
+    /// The lists published so far, in order.
+    pub(crate) fn published(&self) -> Vec<Vec<u8>> {
+        self.state()
+            .requests
+            .iter()
+            .filter_map(|request| match request {
+                Request::Publish(list) => Some(list.clone()),
+                Request::Fetch => None,
+            })
+            .collect()
+    }
+
+    /// Replaces the list the node serves (a sibling device published meanwhile).
+    pub(crate) fn serve(&self, list: Vec<u8>) {
+        self.state().list = Some(list);
+    }
+
+    /// Lets `allowed` fetches through; every later one fails on the wire.
+    pub(crate) fn fail_fetches_after(&self, allowed: usize) {
+        self.state().fetches_allowed = allowed;
+    }
+
+    /// A sibling device publishes meanwhile: each `STALE` answer also makes the
+    /// node serve the next of these lists, in order, as a real node that holds
+    /// the version it reports does.
+    pub(crate) fn serve_when_stale(&self, lists: Vec<Vec<u8>>) {
+        self.state().served_on_stale = lists.into();
+    }
+
+    /// Moves `clock` forward by `by` each time a publish is refused as `STALE`
+    /// (time passes while the node thinks).
+    pub(crate) fn advance_when_stale(&self, clock: &Arc<ManualMonotonic>, by: Duration) {
+        self.state().advance_on_stale = Some((Arc::clone(clock), by));
+    }
+}
+
+impl DirectoryNode for ListNode {
+    fn node_peer_id(&self) -> Vec<u8> {
+        b"scripted list node".to_vec()
+    }
+
+    async fn request(
+        &mut self,
+        request: DirectoryRequest,
+    ) -> Result<DirectoryResponse, TransportError> {
+        let hangs = {
+            let mut state = self.state();
+            match request {
+                DirectoryRequest::FetchRecord {
+                    kind: RecordKind::DeviceList,
+                    ..
+                } => {
+                    state.requests.push(Request::Fetch);
+                    state.fetches += 1;
+                    if state.fetches > state.fetches_allowed {
+                        return Err(TransportError::TimedOut);
+                    }
+                    return Ok(state.list.clone().map_or_else(
+                        || DirectoryResponse::error(ErrorCode::NotFound),
+                        |record| DirectoryResponse::FetchRecord { record },
+                    ));
+                }
+                DirectoryRequest::PublishRecord {
+                    kind: RecordKind::DeviceList,
+                    record,
+                } => {
+                    state.requests.push(Request::Publish(record.clone()));
+                    let answer = state.script.pop_front().unwrap_or(Publish::Accept);
+                    match answer {
+                        Publish::Accept => {
+                            state.list = Some(record);
+                            return Ok(DirectoryResponse::PublishRecord { version: 0 });
+                        }
+                        Publish::Stale(floor) => {
+                            if let Some((clock, by)) = &state.advance_on_stale {
+                                clock.advance(*by);
+                            }
+                            if let Some(list) = state.served_on_stale.pop_front() {
+                                state.list = Some(list);
+                            }
+                            return Ok(DirectoryResponse::stale(floor));
+                        }
+                        Publish::Conflict => {
+                            return Ok(DirectoryResponse::error(ErrorCode::Conflict));
+                        }
+                        Publish::Lost { stored } => {
+                            if stored {
+                                state.list = Some(record);
+                            }
+                            return Err(TransportError::TimedOut);
+                        }
+                        Publish::Hang { stored } => {
+                            if stored {
+                                state.list = Some(record);
+                            }
+                            true
+                        }
+                    }
+                }
+                _ => return Ok(DirectoryResponse::error(ErrorCode::Invalid)),
+            }
+        };
+        if hangs {
+            std::future::pending::<()>().await;
+        }
+        Err(TransportError::TimedOut)
+    }
+}
+
+/// An existing device that sent a provisioning to a new device that opened it,
+/// on a real profile, with a scripted directory.
+pub(crate) struct Scene {
+    pub(crate) clock: Arc<ManualClock>,
+    pub(crate) monotonic: Arc<ManualMonotonic>,
+    pub(crate) existing: Existing,
+    pub(crate) new: NewDevice,
+    pub(crate) device: ExistingDevice,
+    pub(crate) bound: BoundProvisioning,
+    /// What `send` reported.
+    pub(crate) receipt: ProvisioningReceipt,
+    pub(crate) profile: Profile,
+    pub(crate) directory: DirectoryClient<ListNode>,
+    pub(crate) node: ListNode,
+    _directory: tempfile::TempDir,
+    _lock: KdfSlot,
+}
+
+impl Scene {
+    /// A device that sent `grants` and holds the signed records of the first
+    /// version of its account, in its profile and at the node.
+    pub(crate) async fn linking(grants: Vec<CarriedGrant>) -> Self {
+        let lock = exclusive_memory_lock();
+        let clock = manual_clock();
+        let monotonic = ManualMonotonic::new();
+        let existing = Existing::new(clock.as_ref());
+        let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
+        let (address, peer) = node_address();
+        let code = code_text(&address, &new.bundle, NONCE);
+        let connector = ScriptedConnector::serving(&peer, &new.bundle);
+        let mut device = ExistingDevice::new(
+            Arc::clone(&clock) as Arc<dyn Clock>,
+            Arc::clone(&monotonic) as Arc<dyn MonotonicClock>,
+        );
+        let offer = device
+            .offer(&connector, &code, CodeOrigin::Pasted)
+            .await
+            .expect("offer");
+        let shown = offer.check_code().to_display_text();
+        let confirmed = offer.confirm_typed(&shown).expect("confirmed");
+        let receipt = device
+            .send(confirmed, &existing.own(), grants)
+            .await
+            .expect("sent");
+        let blobs = connector.put_blobs();
+        let [blob] = blobs.as_slice() else {
+            panic!("one provisioning must be put");
+        };
+        let bound = new.receive(&existing, blob, Arc::clone(&clock) as Arc<dyn Clock>);
+        let directory_dir = tempfile::tempdir().expect("directory");
+        let profile = Profile::open_or_create(
+            &directory_dir.path().join("profile.db"),
+            PASSWORD.as_bytes(),
+            crate::linking::test_support::SEED,
+        )
+        .expect("profile");
+        profile
+            .keep_published_records(
+                &existing.account.account_id().expect("account id"),
+                &existing.identity_doc,
+                &existing.device_list,
+            )
+            .expect("first records kept");
+        let node = ListNode::serving(existing.device_list.clone());
+        Self {
+            clock,
+            monotonic,
+            existing,
+            new,
+            device,
+            bound,
+            receipt,
+            profile,
+            directory: DirectoryClient::new(node.clone()),
+            node,
+            _directory: directory_dir,
+            _lock: lock,
+        }
+    }
+
+    /// The blob of the one reply, sealed on the session of the provisioning.
+    pub(crate) fn blob_of(&mut self, body: &ReplyBody<'_>) -> Vec<u8> {
+        let payload = write_reply(body).expect("written");
+        self.blob_of_payload(&payload)
+    }
+
+    /// As [`Scene::blob_of`] for a payload the test wrote.
+    pub(crate) fn blob_of_payload(&mut self, payload: &SecretPayload) -> Vec<u8> {
+        let ciphertext = self
+            .bound
+            .seal_reply(&self.existing.verified_list, payload)
+            .expect("sealed");
+        reply_blob(&self.new, ciphertext)
+    }
+
+    /// The blob of a reply of kind "confirmed".
+    pub(crate) fn confirmed_blob(
+        &mut self,
+        key: &DeviceAuthPublicKey,
+        grants: &[WriteGrant],
+    ) -> Vec<u8> {
+        self.blob_of(&ReplyBody::Confirmed {
+            device_key: key,
+            grants,
+        })
+    }
+
+    /// Holds a valid reply and confirms the safety number.
+    pub(crate) fn held_and_confirmed(&mut self, key: &DeviceAuthPublicKey, grants: &[WriteGrant]) {
+        let blob = self.confirmed_blob(key, grants);
+        assert_eq!(self.device.handle_reply_blob(&blob), Ok(ReplyEvent::Held));
+        self.device
+            .pending()
+            .expect("pending")
+            .confirm_safety_number();
+    }
+
+    /// Step four against the scripted directory.
+    pub(crate) async fn apply(&mut self) -> Result<Option<LinkedDevice>, StepFourError> {
+        self.device
+            .apply_reply(StepFour {
+                directory: &mut self.directory,
+                profile: &self.profile,
+                account: &self.existing.account,
+                identity_doc: &self.existing.doc,
+                identity_doc_bytes: &self.existing.identity_doc,
+                held_device_list: &self.existing.verified_list,
+            })
+            .await
+    }
+}
+
+/// A fresh permanent device key, as the new device draws one.
+pub(crate) fn permanent_key() -> DeviceAuthPublicKey {
+    DeviceAuthKey::generate()
+        .expect("device key")
+        .public_key()
+        .expect("public key")
+}

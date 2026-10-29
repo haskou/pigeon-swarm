@@ -40,7 +40,7 @@ test-threads = 4
 filter = """
 (package(pigeon-crypto) & (binary(clippy_disallowed) | binary(secret_types_ui)))
 | (package(pigeon-node) & binary(linking_gate_ui))
-| (package(pigeon-sdk) & (binary(messenger) | binary(mailbox_vault) | binary(node_wire) | binary(linking_invitation) | binary(linking_provisioning) | binary(recovery)))
+| (package(pigeon-sdk) & (binary(messenger) | binary(mailbox_vault) | binary(node_wire) | binary(linking_invitation) | binary(linking_provisioning) | binary(linking_new_device) | binary(linking_existing_device) | binary(recovery)))
 """
 test-group = "nested-cargo"
 
@@ -58,6 +58,11 @@ filter = """
     test(/^identity::tests::/) | test(/^kdf_slots::/) | test(/^profile::tests::/)
     | test(/^profile::first_message::tests::/) | test(/^profile::own_records::tests::/)
     | test(/^profile::received_grants::tests::/)
+    | test(/^profile::linked_grants::tests::/)
+    | test(/^linking::existing::step_four::tests::/)
+    | test(/^linking::existing::route::tests::/)
+    | test(/^linking::existing::tests::clock::/)
+    | test(/^linking::existing::tests::scene::/)
     | test(/^profile::stored_contacts::tests::/)
   ))
 | (package(pigeon-store) & (

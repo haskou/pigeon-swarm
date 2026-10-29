@@ -61,6 +61,7 @@ use pigeon_store::{
 };
 
 pub use self::first_message::{ProfileInbox, ReceiveError};
+pub use self::linking_route::{InboxError, InboxOutcome};
 use self::{claims::PrekeyIdClaims, environment::Environment, held_prekeys::mark_held_ids_used};
 
 /// Why a profile could not be opened or created. No variant carries the
@@ -378,6 +379,8 @@ mod device_id;
 mod environment;
 mod first_message;
 mod held_prekeys;
+mod linked_grants;
+mod linking_route;
 pub mod own_records;
 mod received_grants;
 mod stored_contacts;

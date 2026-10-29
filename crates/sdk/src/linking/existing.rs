@@ -21,6 +21,7 @@
 use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
+use pigeon_platform::monotonic::SuspendCountingClock;
 
 use super::{
     LinkingError,
@@ -66,6 +67,17 @@ impl ExistingDevice {
             sent: SentAccounts::default(),
             pending: None,
         }
+    }
+
+    /// The production device: the wait for the reply is timed on
+    /// [`SuspendCountingClock`], which counts the time the device is suspended,
+    /// so a laptop that sleeps through the 10 minutes ends the wait (ADR 0025
+    /// section 2.8.4, value LV10; review SL-PS233 F2). The `Instant` of `std`
+    /// does not count a suspend on Linux, Android, macOS and iOS and is never
+    /// used for this deadline.
+    #[must_use]
+    pub fn with_platform_clock(clock: Arc<dyn Clock>) -> Self {
+        Self::new(clock, Arc::new(SuspendCountingClock::start()))
     }
 
     /// The linking in progress, if any and not timed out. A linking whose
@@ -191,8 +203,11 @@ impl ExistingDevice {
 }
 
 mod accept;
+mod route;
+mod step_four;
 
 pub use accept::{AcceptedReply, ReplyEvent};
+pub use step_four::{LinkedDevice, StepFour, StepFourError};
 
 #[cfg(test)]
 mod tests;

@@ -25,6 +25,9 @@ use crate::linking::{
     },
 };
 
+mod clock;
+pub(super) mod scene;
+
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
 
 struct Scene {

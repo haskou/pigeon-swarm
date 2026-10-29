@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Why step four of a linking (rule A9, ADR 0025 section 2.8.4) failed. No
+//! variant carries a key, a grant or a record.
+
+use crate::{
+    error::{SdkError, TransportError},
+    linking::LinkingError,
+    profile::ProfileError,
+};
+
+/// Everything the existing device's step four can fail with. Every variant
+/// except [`StepFourError::Fetch`] means the linking is over, the pending state
+/// is wiped and the reply's grants are dropped; the local user starts a new
+/// linking.
+#[derive(Debug, thiserror::Error)]
+pub enum StepFourError {
+    /// The reply broke A7 or A8 against the `DeviceList` just fetched.
+    #[error(transparent)]
+    Reply(#[from] LinkingError),
+    /// The account's current `DeviceList` could not be fetched or did not
+    /// verify. Nothing was consumed: the pending linking stays and the call may
+    /// be made again until the timeout.
+    #[error("the current device list could not be fetched")]
+    Fetch(#[source] SdkError),
+    /// The timeout of the pending linking (value LV10) was over before a
+    /// `DeviceList` publish request could start, so none was sent (A9).
+    #[error("the pending linking timed out before the device list was published")]
+    DeadlineOver,
+    /// The node answered `CONFLICT` to the `DeviceList` (ADR 0014 section 2.9):
+    /// it holds other bytes at that version.
+    #[error("the node holds another device list at that version")]
+    DeviceListConflict,
+    /// The node refused the `DeviceList` with another answer than `STALE`.
+    #[error("the node refused the device list")]
+    Refused(#[source] TransportError),
+    /// The node kept answering `STALE`: another device publishes faster than a
+    /// person links. Own limit, `MAX_PUBLISH_ATTEMPTS` (3) in the listing module.
+    #[error("the version floor of the node was not reached")]
+    VersionFloorNotReached,
+    /// The node refused the `DeviceList` as `STALE`, but the list it serves
+    /// does not confirm it: the reported version is above the verified served
+    /// list, or the served list is no newer than the floor already known. The
+    /// reported version is not signed, so nothing was signed or kept above the
+    /// served list (rule A9; review SL-PS697).
+    #[error("the node refused the device list as stale without a newer list to show")]
+    StaleNotConfirmed,
+    /// A publish request was sent and its answer did not come (a lost answer or
+    /// the LV10 deadline). The list fetched afterwards does not list the key, or
+    /// could not be fetched, so the grants were dropped (A9).
+    #[error("the result of the device list publication is unknown")]
+    OutcomeUnknown,
+    /// Signing the `DeviceList` failed (no free device id, a full list, a key
+    /// that is listed already) or a record of the account was refused.
+    #[error(transparent)]
+    Sdk(#[from] SdkError),
+    /// The `DeviceList` is published and lists the key, but the grants of the
+    /// reply could not be stored. The device is linked; it cannot write to the
+    /// mailboxes of the new device until they are given again.
+    #[error("the device is listed but its grants could not be stored")]
+    GrantsNotStored(#[source] ProfileError),
+}

@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Step four of device linking on the existing device, against the real
+//! `pigeon-node` binary over TCP on the loopback address (card PS-697; ADR 0025
+//! section 2.8.4, rules A1 and A9). The seed, the records, the profile
+//! (Argon2id at its production cost), the temporary identity, the libsignal
+//! sessions and the node's checks are the real ones. The new device is played
+//! by the test with the `pigeon-crypto` functions its own card wraps.
+//!
+//! The overflow `Put` of A9 is not covered here: its message format is decided
+//! by the ADR amendment PS-708 and built by PS-709.
+
+// Integration tests are separate crates, so the `allow-*-in-tests` keys of
+// `clippy.toml` do not reach their helper functions (PS-111).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod support;
+
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
+
+use pigeon_core::{account::Account, envelope::Envelope, frame};
+use pigeon_crypto::{
+    account::AccountId,
+    clock::Clock,
+    device::DeviceId,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    identity_records::{
+        device_list::{DeviceStatus, VerifiedDeviceList},
+        identity_doc::VerifiedIdentityDoc,
+        linking_bundle::{
+            temporary::{TemporaryIdentity, sign_linking_bundle},
+            verified::LINKING_DEVICE_ID,
+        },
+    },
+    local_protection::MonotonicClock,
+    mailbox_write_key::MailboxWriteKey,
+    registration_id::RegistrationId,
+    session::linking::responder::{BoundProvisioning, UnboundProvisioning},
+    write_grant::WriteGrant,
+};
+use pigeon_net::directory::RecordKind;
+use pigeon_platform::clock::{ManualClock, SystemClock};
+use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_sdk::{
+    Confirmation, InboxOutcome, Libp2pConnector, LinkingCode, Profile, PublishRequest,
+    SEED_GROUP_LEN, begin_identity,
+    directory::DirectoryClient,
+    linking::{
+        CodeOrigin, ExistingDevice, GrantSender, OwnDevice, ReplyBody, ReplyEvent, StepFour,
+        write_reply,
+    },
+    linking_code::CheckCode,
+    port::{DirectoryConnector, LinkingConnector, LinkingNode},
+};
+use support::node_process::NodeProcess;
+
+const NETWORK: &[u8] = b"public";
+/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
+const NETWORK_HEX: &str = "7075626c6963";
+const PASSWORD: &str = "linking existing device test password";
+
+fn id(value: u8) -> DeviceId {
+    DeviceId::new(value).unwrap()
+}
+
+/// A node that takes the records of a new identity and serves linking.
+fn node() -> (NodeProcess, String) {
+    let node = NodeProcess::spawn_with(&[
+        "--allow-new-mailboxes",
+        "--max-mailboxes",
+        "16",
+        "--allow-new-identities",
+        "--max-identities",
+        "10",
+        "--served-network",
+        NETWORK_HEX,
+    ]);
+    let address = node.address();
+    (node, address)
+}
+
+/// The existing device: the first device of an account, created and published
+/// the way F01 does, then reopened from its profile file. The profile holds the
+/// exact records it published (PS-478), which is what step four starts from.
+struct Existing {
+    account: Account,
+    account_id: AccountId,
+    identity_doc: Vec<u8>,
+    device_list: Vec<u8>,
+    verified_list: VerifiedDeviceList,
+    doc: VerifiedIdentityDoc,
+    profile: Profile,
+    _directory: tempfile::TempDir,
+}
+
+impl Existing {
+    async fn published_at(address: &str) -> Self {
+        let mut pending = begin_identity().unwrap();
+        let group = pending.confirmation_group();
+        let (answer, seed) = pending
+            .expose_for_display(|text| {
+                (
+                    text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned(),
+                    text.to_owned(),
+                )
+            })
+            .unwrap();
+        let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
+            panic!("the asked group was refused");
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("existing.db");
+        let identity = confirmed.open_profile(&path, PASSWORD.as_bytes()).unwrap();
+        identity
+            .publish(
+                &Libp2pConnector,
+                &PublishRequest {
+                    node_address: address.to_owned(),
+                    networks: vec![NETWORK.to_vec()],
+                    one_time_prekeys: 5,
+                },
+                &SystemClock,
+            )
+            .await
+            .unwrap();
+        drop(identity);
+        let profile = Profile::open_or_create(&path, PASSWORD.as_bytes(), seed.as_bytes()).unwrap();
+        let account =
+            Account::from_seed_bytes(seed.as_bytes(), RegistrationId::generate()).unwrap();
+        let account_id = account.account_id().unwrap();
+        let records = profile.published_records(&account_id).unwrap().unwrap();
+        Self {
+            account,
+            account_id,
+            identity_doc: records.identity_doc_bytes().to_vec(),
+            device_list: records.device_list_bytes().to_vec(),
+            verified_list: records.device_list().clone(),
+            doc: records.identity_doc().clone(),
+            profile,
+            _directory: directory,
+        }
+    }
+
+    fn device_key(&self) -> &DeviceAuthKey {
+        self.profile.device().auth_key()
+    }
+
+    fn own(&self) -> OwnDevice<'_> {
+        OwnDevice {
+            account: &self.account,
+            device_key: self.device_key(),
+            identity_doc: &self.identity_doc,
+            device_list: &self.device_list,
+            verified_device_list: &self.verified_list,
+        }
+    }
+}
+
+async fn directory_of(
+    address: &str,
+) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
+    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+/// The new device: its temporary identity, published at `address`.
+struct NewDevice {
+    identity: TemporaryIdentity,
+    code: String,
+}
+
+async fn new_device_publishing(address: &str) -> NewDevice {
+    let identity = TemporaryIdentity::generate(&SystemClock).unwrap();
+    let bundle = sign_linking_bundle(&identity, now_ms()).unwrap();
+    let mut node = Libp2pConnector.connect_linking(address).await.unwrap();
+    node.publish_linking_bundle(&bundle).await.unwrap();
+    let code = identity.with_nonce(|nonce| {
+        LinkingCode::new(
+            address,
+            &identity.account_id(),
+            bundle.fingerprint(),
+            *nonce,
+        )
+        .unwrap()
+        .to_text()
+    });
+    NewDevice { identity, code }
+}
+
+/// A monotonic clock the test moves by hand.
+struct ManualMonotonic(Mutex<Duration>);
+
+impl MonotonicClock for ManualMonotonic {
+    fn now(&self) -> Duration {
+        *self.0.lock().unwrap()
+    }
+}
+
+fn write_grant(network: &[u8]) -> WriteGrant {
+    let key = MailboxWriteKey::generate(None, &SystemClock).unwrap();
+    WriteGrant::new(
+        NetworkId::new(network.to_vec()).unwrap(),
+        MailboxId::new([network[0]; 32]),
+        &key,
+        1,
+    )
+}
+
+/// The existing device sends the provisioning and the new device opens it.
+async fn provisioned(
+    address: &str,
+    existing: &Existing,
+    linking: &mut ExistingDevice,
+    new: &NewDevice,
+) -> BoundProvisioning {
+    let offer = linking
+        .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
+        .await
+        .unwrap();
+    let shown = CheckCode::of(&new.identity.account_id()).to_display_text();
+    let confirmed = offer.confirm_typed(&shown).unwrap();
+    linking
+        .send(confirmed, &existing.own(), Vec::new())
+        .await
+        .unwrap();
+    let mut node = Libp2pConnector.connect_linking(address).await.unwrap();
+    let blobs = node.read_linking_intro(&new.identity).await.unwrap();
+    let [blob] = blobs.as_slice() else {
+        panic!("one blob expected, got {}", blobs.len());
+    };
+    let envelope = Envelope::decode(blob).unwrap();
+    let unbound = UnboundProvisioning::open(
+        &new.identity,
+        &existing.account_id,
+        existing.account.device_id(),
+        &envelope.ciphertext,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
+    let binding = frame::binding(unbound.untrusted_frame()).unwrap();
+    let initiator = existing
+        .verified_list
+        .active_device(existing.account.device_id())
+        .unwrap();
+    unbound.bind(&initiator, &binding).unwrap()
+}
+
+/// The blob of a reply of kind "confirmed" that the new device would put in the
+/// mailbox of the existing device.
+fn reply_blob(
+    existing: &Existing,
+    new: &NewDevice,
+    bound: &mut BoundProvisioning,
+    key: &DeviceAuthPublicKey,
+    grants: &[WriteGrant],
+) -> Vec<u8> {
+    let payload = write_reply(&ReplyBody::Confirmed {
+        device_key: key,
+        grants,
+    })
+    .unwrap();
+    let ciphertext = bound.seal_reply(&existing.verified_list, &payload).unwrap();
+    Envelope {
+        sender_identity: *new.identity.identity_public_key(),
+        sender_device: id(LINKING_DEVICE_ID),
+        ciphertext,
+    }
+    .encode()
+}
+
+fn linking_device(clock: &Arc<ManualClock>) -> ExistingDevice {
+    ExistingDevice::new(
+        Arc::clone(clock) as Arc<dyn Clock>,
+        Arc::new(ManualMonotonic(Mutex::new(Duration::ZERO))) as Arc<dyn MonotonicClock>,
+    )
+}
+
+#[tokio::test]
+async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_before_the_new_bundle() {
+    let (_node, address) = node();
+    let existing = Existing::published_at(&address).await;
+    let new = new_device_publishing(&address).await;
+    let clock = Arc::new(ManualClock::at(SystemTime::now()));
+    let mut linking = linking_device(&clock);
+    let mut bound = provisioned(&address, &existing, &mut linking, &new).await;
+
+    // A1: the reply arrives in the own mailbox; the hook routes it to the
+    // linking handler and not to the normal inbox.
+    let permanent_key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let granted = write_grant(NETWORK);
+    let blob = reply_blob(
+        &existing,
+        &new,
+        &mut bound,
+        &permanent_key,
+        std::slice::from_ref(&granted),
+    );
+    let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
+    let outcome = inbox
+        .open_or_link(&mut linking, &existing.account, &blob)
+        .unwrap();
+    assert!(matches!(outcome, InboxOutcome::Linking(ReplyEvent::Held)));
+    linking.pending().unwrap().confirm_safety_number();
+
+    // A9: the list is signed and published first; the grants are stored after.
+    assert!(existing.profile.received_grants().unwrap().is_empty());
+    let mut directory = directory_of(&address).await;
+    let linked = linking
+        .apply_reply(StepFour {
+            directory: &mut directory,
+            profile: &existing.profile,
+            account: &existing.account,
+            identity_doc: &existing.doc,
+            identity_doc_bytes: &existing.identity_doc,
+            held_device_list: &existing.verified_list,
+        })
+        .await
+        .unwrap()
+        .expect("linked");
+    assert_eq!(linked.device_id(), id(2));
+    assert_eq!(linked.list_version(), 2);
+
+    let served = directory
+        .fetch_record(RecordKind::DeviceList, *existing.account_id.as_bytes())
+        .await
+        .unwrap();
+    let list = VerifiedDeviceList::verify(&served, existing.doc.keys(), None).unwrap();
+    assert_eq!(list.version(), 2);
+    assert_eq!(
+        list.devices().active().len(),
+        2,
+        "the own key and the reply key and no other"
+    );
+    assert_eq!(
+        list.devices().status(&permanent_key),
+        Some(DeviceStatus::Active(id(2)))
+    );
+    assert_eq!(
+        list.devices()
+            .status(&existing.device_key().public_key().unwrap()),
+        Some(DeviceStatus::Active(id(1)))
+    );
+
+    // The new device has not published its bundle yet: the list came first.
+    let bundle = directory
+        .fetch_bundle(*existing.account_id.as_bytes(), 2)
+        .await;
+    assert!(
+        bundle.is_err(),
+        "the bundle of device 2 is published after the list"
+    );
+
+    let held = existing.profile.received_grants().unwrap();
+    let [stored] = held.as_slice() else {
+        panic!("the one grant of the reply is stored after the publication");
+    };
+    assert_eq!(
+        stored.sender(),
+        &GrantSender::of_device(&existing.account_id, &permanent_key)
+    );
+    assert_eq!(stored.grant().network_id(), granted.network_id());
+    assert!(linking.pending().is_none(), "the pending state is wiped");
+}
+
+#[tokio::test]
+async fn a_blob_that_names_the_pending_identity_and_is_dropped_never_reaches_the_inbox() {
+    let (_node, address) = node();
+    let existing = Existing::published_at(&address).await;
+    let new = new_device_publishing(&address).await;
+    let clock = Arc::new(ManualClock::at(SystemTime::now()));
+    let mut linking = linking_device(&clock);
+    let mut bound = provisioned(&address, &existing, &mut linking, &new).await;
+    let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let mut blob = reply_blob(&existing, &new, &mut bound, &key, &[]);
+    let last = blob.len() - 1;
+    blob[last] ^= 0x01;
+    let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
+    let outcome = inbox
+        .open_or_link(&mut linking, &existing.account, &blob)
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        InboxOutcome::Linking(ReplyEvent::Dropped)
+    ));
+    assert!(linking.pending().is_some(), "the wait goes on");
+}

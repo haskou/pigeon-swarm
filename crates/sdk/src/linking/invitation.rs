@@ -28,7 +28,7 @@ use std::{
 };
 
 use pigeon_crypto::{clock::Clock, identity_records::linking_bundle::temporary::TemporaryIdentity};
-use pigeon_proto::mailbox_v1::ErrorCode;
+use pigeon_proto::mailbox_v1::{ErrorCode, limits::MAX_GET_BLOBS};
 
 use super::{
     DELIVERY_GRACE, INVITATION_LIFETIME, LinkingError, connect_to_node,
@@ -71,6 +71,40 @@ pub enum PollOutcome {
     Restarted,
     /// The grace is over; the invitation is wiped.
     Expired,
+}
+
+/// What one read found and whether the node's answer was full.
+pub(super) struct PolledRound {
+    pub(super) outcome: PollOutcome,
+    /// The answer held `MAX_GET_BLOBS` blobs, so more may follow (N6).
+    pub(super) full: bool,
+}
+
+impl PolledRound {
+    const fn of(outcome: PollOutcome) -> Self {
+        Self {
+            outcome,
+            full: false,
+        }
+    }
+
+    fn of_read(read: ReadRound) -> Self {
+        let outcome = if read.fresh.is_empty() {
+            PollOutcome::Empty
+        } else {
+            PollOutcome::Blobs(read.fresh)
+        };
+        Self {
+            outcome,
+            full: read.total >= MAX_GET_BLOBS,
+        }
+    }
+}
+
+/// The blobs of one read not handed out before, and how many the node returned.
+struct ReadRound {
+    fresh: Vec<Vec<u8>>,
+    total: usize,
 }
 
 /// The values of one published invitation.
@@ -171,21 +205,39 @@ impl<C: LinkingConnector> Invitation<C> {
     /// with anything but `DENIED`; the error of a restart that finds no node,
     /// after which the invitation is over.
     pub async fn poll(&mut self) -> Result<PollOutcome, LinkingError> {
+        self.poll_round().await.map(|round| round.outcome)
+    }
+
+    /// As [`Invitation::poll`], and says whether the answer was full (the node
+    /// returned `MAX_GET_BLOBS` blobs), which the rule N6 needs.
+    pub(super) async fn poll_round(&mut self) -> Result<PolledRound, LinkingError> {
         let now = self.clock.now();
         let live = self.live.as_mut().ok_or(LinkingError::Ended)?;
         if phase_at(live.published_at, now) == Phase::Ended {
             self.expire().await;
-            return Ok(PollOutcome::Expired);
+            return Ok(PolledRound::of(PollOutcome::Expired));
         }
         match read_round(&self.connector, live).await {
-            Ok(blobs) if blobs.is_empty() => Ok(PollOutcome::Empty),
-            Ok(blobs) => Ok(PollOutcome::Blobs(blobs)),
+            Ok(read) => Ok(PolledRound::of_read(read)),
             Err(LinkingError::Transport(TransportError::Rejected(ErrorCode::Denied))) => {
                 self.restart().await?;
-                Ok(PollOutcome::Restarted)
+                Ok(PolledRound::of(PollOutcome::Restarted))
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// The secret temporary identity, for the checks N1 to N6 and the reply
+    /// envelope.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::Ended`] when the invitation is over.
+    pub(super) fn identity(&self) -> Result<&TemporaryIdentity, LinkingError> {
+        self.live
+            .as_ref()
+            .map(|live| &live.identity)
+            .ok_or(LinkingError::Ended)
     }
 
     /// Polls every `interval` until something other than "nothing new" comes.
@@ -267,7 +319,7 @@ fn phase_at(published_at: SystemTime, now: SystemTime) -> Phase {
 async fn read_round<C: LinkingConnector>(
     connector: &C,
     live: &mut Live<C::Node>,
-) -> Result<Vec<Vec<u8>>, LinkingError> {
+) -> Result<ReadRound, LinkingError> {
     let mut node = match live.node.take() {
         Some(node) => node,
         None => connect_to_node(connector, live.code.node_address()).await?,
@@ -282,7 +334,7 @@ async fn read_round<C: LinkingConnector>(
     let total = blobs.len();
     let fresh = blobs.into_iter().skip(live.seen).collect();
     live.seen = total;
-    Ok(fresh)
+    Ok(ReadRound { fresh, total })
 }
 
 /// Withdraws `live` at its node with `CloseLinking`. `DENIED` means the node
@@ -300,3 +352,6 @@ async fn close_live<C: LinkingConnector>(
         Err(error) => Err(error.into()),
     }
 }
+
+#[cfg(test)]
+mod tests;

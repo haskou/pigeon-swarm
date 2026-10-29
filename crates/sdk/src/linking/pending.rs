@@ -31,6 +31,27 @@ use super::{payload::CarriedGrant, reply::ConfirmedReply};
 /// user on 2026-10-25).
 pub const PENDING_LINKING_TIMEOUT: Duration = Duration::from_mins(10);
 
+/// The LV10 deadline of one pending linking: [`PENDING_LINKING_TIMEOUT`] after
+/// the send, on the monotonic clock. It is the one place that decides whether
+/// the time is over, for the pending state and for step 4 (A9), where no
+/// `DeviceList` publish request may start at or after it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Deadline {
+    sent_at: Duration,
+}
+
+impl Deadline {
+    /// How long is left at the monotonic reading `now`, or `None` when the
+    /// timeout is over (exactly [`PENDING_LINKING_TIMEOUT`] after the send
+    /// counts as over). A reading below the send time is not yet over.
+    pub(super) fn remaining_at(self, now: Duration) -> Option<Duration> {
+        let waited = now.saturating_sub(self.sent_at);
+        PENDING_LINKING_TIMEOUT
+            .checked_sub(waited)
+            .filter(|remaining| !remaining.is_zero())
+    }
+}
+
 /// The one linking in progress on an existing device. No `Clone`, `Debug` or
 /// `Display`; dropping it drops (and so wipes) the session and the grants.
 pub struct PendingLinking {
@@ -83,8 +104,15 @@ impl PendingLinking {
     /// not yet over.
     #[must_use]
     pub fn is_expired_at(&self, now: Duration) -> bool {
-        now.checked_sub(self.sent_at)
-            .is_some_and(|waited| waited >= PENDING_LINKING_TIMEOUT)
+        self.deadline().remaining_at(now).is_none()
+    }
+
+    /// The deadline of this linking, to carry through step 4 (A9) while the
+    /// pending state itself is held by the caller.
+    pub(super) const fn deadline(&self) -> Deadline {
+        Deadline {
+            sent_at: self.sent_at,
+        }
     }
 
     /// The temporary `AccountId` of the new device.

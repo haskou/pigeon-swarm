@@ -9,6 +9,7 @@ use crate::history::error::HistoryError;
 use crate::history::keys::HistoryKey;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_pq::IdentityPqKey;
+use crate::random::process_context::{ProcessContext, hedged_with_context};
 use crate::secret::Secret;
 use crate::session::linking::error::ProvisioningError;
 use crate::session::linking::plaintext::ProvisioningPlaintext;
@@ -150,15 +151,19 @@ impl Seed {
     }
 
     /// Writes the root key hedged with this seed into `root_key` (ADR 0013
-    /// section 3.2, row 3: `S` = the 64 canonical bytes, no `X`, empty
-    /// context). Here, next to [`Seed::canonical_bytes`], so the raw seed
-    /// bytes still have their two owners only (`creation.rs`, `seed.rs`).
-    pub(crate) fn hedge_root_key_into(&self, root_key: &mut [u8; 32]) {
-        crate::random::hedged(
+    /// section 3.2, row 3: `S` = the 64 canonical bytes, no `X`, `context` =
+    /// the process start time ‖ the root-key counter, as rows 26 and 27).
+    /// `context` comes from `ProcessState::next_context` with the root-key
+    /// domain: the same seed on two profiles of one account, or twice in one
+    /// process, must not give the same root key when the generator repeats
+    /// `R` (audit finding AUD-CRY L5, card PS-746). Here, next to
+    /// [`Seed::canonical_bytes`], so the raw seed bytes still have their two
+    /// owners only (`creation.rs`, `seed.rs`).
+    pub(crate) fn hedge_root_key_into(&self, context: ProcessContext, root_key: &mut [u8; 32]) {
+        hedged_with_context(
             crate::random::ROOT_KEY_DOMAIN,
             self.canonical_bytes(),
-            &[],
-            &[],
+            context,
             root_key,
         );
     }
@@ -342,25 +347,27 @@ mod tests {
     }
 
     /// ADR 0013 row 3, wiring: with a planted `R`, the root key made from a
-    /// seed is exactly the hedged derivation over the seed's canonical bytes,
-    /// and the derivation itself matches the OpenSSL row `root-key` of
+    /// seed is exactly the hedged derivation over the seed's canonical bytes
+    /// and the process context (start time ‖ counter, each `u64` BE), and the
+    /// derivation itself matches the OpenSSL row `root-key` of
     /// `tests/vectors/hedge_kat.txt`.
     #[test]
-    fn the_root_key_is_hedged_with_the_seed() {
+    fn the_root_key_is_hedged_with_the_seed_and_the_process_context() {
         use crate::random::tests::{counting, derive_with, kat, with_planted_r};
         let seed = Seed::from_provisioning(
             b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr",
         )
         .expect("canonical");
         let r = counting::<32>(0xa0);
+        let context = ProcessContext::from_parts(1_792_800_000_123, 5);
         let mut root_key = [0_u8; 32];
-        with_planted_r(r, || seed.hedge_root_key_into(&mut root_key));
+        with_planted_r(r, || seed.hedge_root_key_into(context, &mut root_key));
         let expected: [u8; 32] = derive_with(
             &r,
             crate::random::ROOT_KEY_DOMAIN,
             seed.canonical_bytes(),
             &[],
-            &[],
+            &[&context.to_bytes()],
         );
         assert_eq!(root_key, expected);
         assert_eq!(root_key, kat::<32>("root-key"));

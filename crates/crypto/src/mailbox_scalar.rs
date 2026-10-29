@@ -8,85 +8,21 @@
 //! signing domains (a mailbox key never signs for the write key and the other
 //! way round), and neither exposes the bytes.
 
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use libsignal_protocol::PrivateKey;
 use pigeon_platform::clock::Clock;
 use zeroize::ZeroizeOnDrop;
 
-use crate::clock::epoch_millis;
 use crate::curve_key::{self, PublicKeyBytes, SIGNATURE_LEN};
 use crate::error::CryptoError;
 use crate::local_protection::RootKey;
 use crate::local_protection::hedge_key::HedgeKey;
+use crate::random::process_context::{PROCESS, ProcessState};
 use crate::random::{self, AbortingRng};
 use crate::secret::Secret;
 use crate::secret_payload::{SecretPayload, SecretPayloadError};
 
 /// Length of the private scalar: libsignal clamps 32 bytes when it reads them.
 pub(crate) const SCALAR_LEN: usize = 32;
-
-/// What the process remembers between hedged mailbox keys: when it first made
-/// one and how many it made (ADR 0013 section 3.2, "values made many times").
-/// One static for the product; the tests make their own.
-pub(crate) struct ProcessState {
-    start_millis: OnceLock<u64>,
-    counter: AtomicU64,
-}
-
-/// The state of this process.
-static PROCESS: ProcessState = ProcessState::new();
-
-impl ProcessState {
-    /// A state with no start time read yet and the counter at 0.
-    pub(crate) const fn new() -> Self {
-        Self {
-            start_millis: OnceLock::new(),
-            counter: AtomicU64::new(0),
-        }
-    }
-
-    /// The context for the next key: the start time of the process (read from
-    /// `clock` once, on the first call) and the next value of the counter.
-    ///
-    /// # Errors
-    ///
-    /// [`CryptoError::ClockBeforeEpoch`] or [`CryptoError::Internal`] when the
-    /// first reading of the clock fails.
-    pub(crate) fn next_context(&self, clock: &dyn Clock) -> Result<ProcessContext, CryptoError> {
-        let start_millis = if let Some(start) = self.start_millis.get() {
-            *start
-        } else {
-            let now = epoch_millis(clock)?;
-            *self.start_millis.get_or_init(|| now)
-        };
-        Ok(ProcessContext {
-            start_millis,
-            counter: self.counter.fetch_add(1, Ordering::Relaxed),
-        })
-    }
-}
-
-/// The `context` of a hedged mailbox key (ADR 0013 rows 26 and 27): the
-/// process start time and a process counter, so a constant `R` still gives
-/// distinct keys inside one process and across restarts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ProcessContext {
-    start_millis: u64,
-    counter: u64,
-}
-
-impl ProcessContext {
-    /// `u64` BE start time followed by `u64` BE counter: 16 fixed-length bytes,
-    /// one encoding per value (ADR 0013 section 3.2, "Canonical inputs").
-    fn to_bytes(self) -> [u8; 16] {
-        let mut bytes = [0_u8; 16];
-        bytes[..8].copy_from_slice(&self.start_millis.to_be_bytes());
-        bytes[8..].copy_from_slice(&self.counter.to_be_bytes());
-        bytes
-    }
-}
 
 /// A 32-byte private scalar in zeroizing heap storage. No `Debug`, `Display`,
 /// `Clone`, `PartialEq`, `Serialize` or bytes getter.
@@ -109,7 +45,7 @@ impl CurveScalar {
     /// first reading of the clock or the derivation of `HK`. A generator
     /// failure aborts the process instead (ADR 0013 section 3.6).
     pub(crate) fn generate(
-        domain: &[u8],
+        domain: &'static [u8],
         root_key: Option<&RootKey>,
         clock: &dyn Clock,
     ) -> Result<Self, CryptoError> {
@@ -120,32 +56,22 @@ impl CurveScalar {
     /// own counter.
     fn generate_in(
         state: &ProcessState,
-        domain: &[u8],
+        domain: &'static [u8],
         root_key: Option<&RootKey>,
         clock: &dyn Clock,
     ) -> Result<Self, CryptoError> {
         let mut scalar = Self(Secret::zeroed());
         match root_key {
             Some(root_key) => {
-                let context = state.next_context(clock)?;
+                // ADR 0013 rows 26 and 27: `S = HK`, `X` empty, `context =
+                // start time ‖ counter of this domain`, through the one helper
+                // of rows 3, 9, 26 and 27.
                 let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;
-                scalar.fill_hedged(domain, hedge_key.expose(), context);
+                state.hedged(domain, hedge_key.expose(), clock, scalar.0.fill_in_place())?;
             }
             None => random::fill(scalar.0.fill_in_place()),
         }
         Ok(scalar)
-    }
-
-    /// The hedged derivation of ADR 0013 rows 26 and 27 for a given `HK` and
-    /// context: `S = HK`, `X` empty, `context = start time ‖ counter`.
-    fn fill_hedged(&mut self, domain: &[u8], hedge_key: &[u8; 32], context: ProcessContext) {
-        random::hedged(
-            domain,
-            hedge_key,
-            &[],
-            &[&context.to_bytes()],
-            self.0.fill_in_place(),
-        );
     }
 
     /// The canonical public half.

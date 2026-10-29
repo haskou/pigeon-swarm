@@ -17,12 +17,14 @@
 //! linking bundle (ADR 0025 section 2.1, ADR 0013 row 16) and the throwaway
 //! stand-in keys of constant-work paths, which are never a device's key.
 
+use pigeon_platform::clock::Clock;
 use zeroize::ZeroizeOnDrop;
 
 use crate::curve_key::{self, PUBLIC_KEY_LEN, PublicKeyBytes};
 use crate::error::{CryptoError, IdentityKeyError};
 use crate::local_protection::RootKey;
 use crate::local_protection::hedge_key::HedgeKey;
+use crate::random::process_context::{PROCESS, ProcessState};
 use crate::random::{self, AbortingRng};
 use crate::secret::Secret;
 use libsignal_protocol::PrivateKey;
@@ -73,26 +75,30 @@ impl DeviceAuthKey {
     /// A new device authentication key for the unlocked profile of
     /// `root_key`, hedged with its client hedge key `HK` (ADR 0013 row 9,
     /// section 3.2): `S = HK`, `X` empty, domain
-    /// `pigeon.random.device-auth-key.v1`, empty context (a profile makes its
-    /// key once, so no counter is needed). The key stays unpredictable if
+    /// `pigeon.random.device-auth-key.v1`, `context` = `u64` BE process start
+    /// time (milliseconds, read once from `clock`) ‖ `u64` BE counter of this
+    /// domain, the context of rows 26 and 27. The key stays unpredictable if
     /// either the operating system generator or `HK` is good; `HK` is derived
     /// here and wiped when the call returns.
     ///
+    /// The context is what keeps a second key of the same profile and a
+    /// second profile of the same account distinct when the generator repeats
+    /// `R`: the same seed gives the same root key and the same `HK`, and a
+    /// device list refuses a key it ever listed, so a repeated key would make
+    /// a linking retry, a re-link after removal and a recovery after a wipe
+    /// fail every time (audit finding AUD-CRY L5, card PS-746). A virtual
+    /// machine resumed twice repeats the context too (residual risk R4, ADR
+    /// 0013 section 6).
+    ///
     /// # Errors
     ///
-    /// [`CryptoError::Internal`] if `HK` cannot be derived, which a 32-byte
-    /// output never causes. A generator failure aborts the process instead
-    /// (ADR 0013 section 3.6).
-    pub fn generate_hedged(root_key: &RootKey) -> Result<Self, CryptoError> {
-        let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;
+    /// [`CryptoError::ClockBeforeEpoch`] when the clock reads before 1970 on
+    /// the first hedged value of the process, and [`CryptoError::Internal`] if
+    /// `HK` cannot be derived, which a 32-byte output never causes. A
+    /// generator failure aborts the process instead (ADR 0013 section 3.6).
+    pub fn generate_hedged(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
         let mut key = Self(Secret::zeroed());
-        random::hedged(
-            random::DEVICE_AUTH_KEY_DOMAIN,
-            hedge_key.expose(),
-            &[],
-            &[],
-            key.0.fill_in_place(),
-        );
+        fill_hedged(&PROCESS, root_key, clock, key.0.fill_in_place())?;
         Ok(key)
     }
 
@@ -150,6 +156,31 @@ impl DeviceAuthKey {
     fn scalar(&self) -> Result<PrivateKey, CryptoError> {
         PrivateKey::deserialize(self.0.expose()).map_err(|_| CryptoError::Internal)
     }
+}
+
+/// Writes the hedged device key block of ADR 0013 row 9 (`S = HK`, `X` empty,
+/// `context` = process start time ‖ counter of the device-key domain) into
+/// `block`, with the process state given so a test can use its own start time
+/// and counter. A free function on purpose: [`DeviceAuthKey::generate_hedged`]
+/// is the only constructor of a hedged key, and the device-key source rule
+/// (`tools/guards`, PS-724) lists the associated functions of the type.
+///
+/// # Errors
+///
+/// As [`DeviceAuthKey::generate_hedged`].
+pub(crate) fn fill_hedged(
+    state: &ProcessState,
+    root_key: &RootKey,
+    clock: &dyn Clock,
+    block: &mut [u8; DEVICE_KEY_LEN],
+) -> Result<(), CryptoError> {
+    let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;
+    state.hedged(
+        random::DEVICE_AUTH_KEY_DOMAIN,
+        hedge_key.expose(),
+        clock,
+        block,
+    )
 }
 
 /// The public half of a device authentication key, in canonical form.
@@ -241,6 +272,7 @@ impl DeviceAuthSignature {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::random::process_context::ProcessContext;
     use crate::random::tests::{counting, derive_with, kat, with_planted_r};
 
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
@@ -265,15 +297,17 @@ mod tests {
 
     /// ADR 0013 rule 3.8.2: the row 9 derivation against the OpenSSL known
     /// answer (`tests/vectors/hedge_kat_openssl.sh`, `R` = a0.., `HK` = 60..,
-    /// no `X`, empty context), also checked with Python `hmac`.
+    /// no `X`, context = start time 1792800000123 ms ‖ counter 5, each `u64`
+    /// BE), also checked with Python `hmac`.
     #[test]
     fn the_hedged_derivation_matches_its_openssl_known_answer() {
+        let context = ProcessContext::from_parts(1_792_800_000_123, 5);
         let key: [u8; DEVICE_KEY_LEN] = derive_with(
             &counting::<32>(0xa0),
             random::DEVICE_AUTH_KEY_DOMAIN,
             &counting::<32>(0x60),
             &[],
-            &[],
+            &[&context.to_bytes()],
         );
         assert_eq!(key, kat::<DEVICE_KEY_LEN>("device-auth-key"));
     }

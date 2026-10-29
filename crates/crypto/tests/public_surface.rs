@@ -372,8 +372,12 @@ fn every_local_protection_function_has_the_documented_signature() {
     let _: for<'a> fn(
         &Password,
         &Seed,
+        &dyn Clock,
         &UnlockEnvironment<'a>,
     ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> = create_password_only_with_seed;
+    // PS-746 (ADR 0013 row 9): the hedged device key reads the process start time.
+    let _: fn(&RootKey, &dyn Clock) -> Result<DeviceAuthKey, CryptoError> =
+        DeviceAuthKey::generate_hedged;
     let _: fn() = pigeon_crypto::random::check_generator;
     // local_protection/database_key.rs (spec 3.3, PS-021 decision D2)
     let _: fn(&RootKey) -> Result<(DatabaseKey, WrappedDatabaseKey), LocalProtectionError> =

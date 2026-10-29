@@ -5,18 +5,19 @@
 //! (Python `hmac`/`hashlib` HKDF and OpenSSL X25519); nothing is computed by
 //! the code under test and then compared with itself.
 
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde_json::Value;
 use zeroize::ZeroizeOnDrop;
 
 use super::*;
-use crate::clock::tests::{FixedClock, clock_at_millis};
+use crate::clock::tests::clock_at_millis;
 use crate::kdf::UnlockBudget;
 use crate::local_protection::{
     MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
 };
 use crate::password::Password;
+use crate::random::process_context::{ProcessContext, hedged_with_context};
 use crate::random::tests::{counting, derive_with, with_planted_r};
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 
@@ -46,10 +47,10 @@ fn array<const N: usize>(entry: &Value, name: &str) -> [u8; N] {
 }
 
 fn context_of(entry: &Value) -> ProcessContext {
-    ProcessContext {
-        start_millis: entry["start_millis"].as_u64().expect("start"),
-        counter: entry["counter"].as_u64().expect("counter"),
-    }
+    ProcessContext::from_parts(
+        entry["start_millis"].as_u64().expect("start"),
+        entry["counter"].as_u64().expect("counter"),
+    )
 }
 
 #[test]
@@ -59,50 +60,6 @@ fn the_scalar_is_zeroize_on_drop_heap_storage() {
     assert_zeroize_on_drop::<Secret<[u8; SCALAR_LEN]>>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_eq!(size_of::<CurveScalar>(), size_of::<usize>());
-}
-
-#[test]
-fn the_context_is_the_start_time_then_the_counter_each_eight_bytes_big_endian() {
-    let context = ProcessContext {
-        start_millis: 0x0102_0304_0506_0708,
-        counter: 0x1112_1314_1516_1718,
-    };
-    assert_eq!(
-        context.to_bytes(),
-        [
-            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16,
-            0x17, 0x18
-        ]
-    );
-}
-
-#[test]
-fn the_start_time_is_read_once_and_the_counter_counts_up() {
-    let state = ProcessState::new();
-    let first = state
-        .next_context(&clock_at_millis(1_000))
-        .expect("context");
-    let second = state
-        .next_context(&clock_at_millis(9_000))
-        .expect("context");
-    let third = state
-        .next_context(&clock_at_millis(9_500))
-        .expect("context");
-    assert_eq!((first.start_millis, first.counter), (1_000, 0));
-    assert_eq!((second.start_millis, second.counter), (1_000, 1));
-    assert_eq!((third.start_millis, third.counter), (1_000, 2));
-}
-
-#[test]
-fn a_clock_before_the_epoch_gives_no_context_and_consumes_no_counter() {
-    let state = ProcessState::new();
-    let before_epoch = FixedClock(UNIX_EPOCH - Duration::from_secs(1));
-    assert_eq!(
-        state.next_context(&before_epoch),
-        Err(CryptoError::ClockBeforeEpoch)
-    );
-    let context = state.next_context(&clock_at_millis(5)).expect("context");
-    assert_eq!((context.start_millis, context.counter), (5, 0));
 }
 
 /// ADR 0013 rows 26 and 27: every hedged scalar of the vector file is
@@ -118,7 +75,12 @@ fn the_hedged_scalars_match_the_frozen_vectors() {
         let domain = entry["domain_ascii"].as_str().expect("domain").as_bytes();
         let mut scalar = CurveScalar(Secret::zeroed());
         with_planted_r(array(entry, "r"), || {
-            scalar.fill_hedged(domain, &array(entry, "hedge_key"), context_of(entry));
+            hedged_with_context(
+                domain,
+                &array::<32>(entry, "hedge_key"),
+                context_of(entry),
+                scalar.fill_in_place(),
+            );
         });
         assert_eq!(*scalar.expose(), array::<32>(entry, "scalar"), "{id}");
         assert_eq!(
@@ -198,10 +160,7 @@ fn generation_with_a_root_key_is_hedged_with_hk_and_the_process_counter() {
         (first, second)
     });
     for (scalar, counter) in [(&first, 0_u64), (&second, 1)] {
-        let context = ProcessContext {
-            start_millis: start,
-            counter,
-        };
+        let context = ProcessContext::from_parts(start, counter);
         let expected: [u8; 32] = derive_with(
             &r,
             MAILBOX_KEY_DOMAIN,
@@ -223,6 +182,8 @@ fn generation_without_a_root_key_draws_from_the_os_and_uses_no_context() {
     assert!(first.expose().iter().any(|byte| *byte != 0));
     assert_ne!(first.expose(), second.expose());
     // Nothing was drawn from the counter and the clock was not read.
-    let context = state.next_context(&clock_at_millis(99)).expect("context");
-    assert_eq!((context.start_millis, context.counter), (99, 0));
+    let context = state
+        .next_context(MAILBOX_KEY_DOMAIN, &clock_at_millis(99))
+        .expect("context");
+    assert_eq!(context.parts(), (99, 0));
 }

@@ -30,6 +30,11 @@
 //!   copy that `hkdf` returns is wiped at once. `hkdf`'s own stack residue is
 //!   the one described in `crate::derive` (ADR 0001 rule 10).
 //!
+//! A value that a device makes many times (rows 3, 9, 26 and 27) adds the
+//! process context of `process_context` to `context`: the process start time
+//! and a counter of its own domain, so a constant `R` still gives distinct
+//! values inside one process and across restarts.
+//!
 //! Every other use of `OsRng` in non-test code is refused by
 //! `tests/source_rules.rs` (ADR 0013 rule 3.8.1), and so is every library
 //! function that picks its own generator (rule 3.8.6).
@@ -48,7 +53,10 @@ use rand09::{CryptoRng, RngCore, TryRngCore as _};
 use sha2::Sha256;
 use zeroize::{Zeroize as _, Zeroizing};
 
-/// ADR 0013 row 3: the root key, hedged with the seed when one is in memory.
+pub(crate) mod process_context;
+
+/// ADR 0013 row 3: the root key, hedged with the seed and the process context
+/// when a seed is in memory.
 pub(crate) const ROOT_KEY_DOMAIN: &[u8] = b"pigeon.random.root-key.v1";
 /// ADR 0013 row 4: the client hedge key `HK`, derived from the root key.
 pub(crate) const HEDGE_KEY_DOMAIN: &[u8] = b"pigeon.random.hedge-key.v1";
@@ -389,6 +397,7 @@ pub(crate) fn length_prefix(field: &[u8]) -> Result<[u8; 2], FieldTooLong> {
 pub(crate) mod tests {
     use std::cell::Cell;
 
+    use super::process_context::ProcessContext;
     use super::*;
 
     thread_local! {
@@ -860,8 +869,17 @@ pub(crate) mod tests {
         );
         assert_eq!(key_nonce, kat("database-key-nonce"));
         let seed = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
-        let root: [u8; 32] = derive_with(&r, ROOT_KEY_DOMAIN, seed, &[], &[]);
+        let process_context = ProcessContext::from_parts(1_792_800_000_123, 5).to_bytes();
+        let root: [u8; 32] = derive_with(&r, ROOT_KEY_DOMAIN, seed, &[], &[&process_context]);
         assert_eq!(root, kat("root-key"));
+        let device_key: [u8; 32] = derive_with(
+            &r,
+            DEVICE_AUTH_KEY_DOMAIN,
+            &hedge_key,
+            &[],
+            &[&process_context],
+        );
+        assert_eq!(device_key, kat("device-auth-key"));
     }
 
     #[test]

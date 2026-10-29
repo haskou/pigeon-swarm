@@ -508,7 +508,7 @@ fn creation::PendingSeed::confirmation_group(&self)->usize
 fn creation::PendingSeed::expose_for_display<R>(&mut self,show:impl FnOnce(&str)->R)->Result<R,AlreadyDisplayed>
 fn creation::begin()->Result<PendingSeed,CryptoError>
 fn device_auth::DeviceAuthKey::generate()->Result<Self,CryptoError>
-fn device_auth::DeviceAuthKey::generate_hedged(root_key:&RootKey)->Result<Self,CryptoError>
+fn device_auth::DeviceAuthKey::generate_hedged(root_key:&RootKey,clock:&dyn Clock)->Result<Self,CryptoError>
 fn device_auth::DeviceAuthKey::public_key(&self)->Result<DeviceAuthPublicKey,CryptoError>
 fn device_auth::DeviceAuthKey::sign(&self,message:&[u8])->Result<DeviceAuthSignature,CryptoError>
 fn device_auth::DeviceAuthPublicKey::device_address_hash(&self)->[u8;DEVICE_ADDRESS_HASH_LEN]
@@ -607,7 +607,7 @@ fn local_protection::WrappedRootKey::from_bytes(bytes:&[u8])->Result<Self,LocalP
 fn local_protection::WrappedRootKey::to_bytes(&self)->Vec<u8>
 fn local_protection::change_password(current:&WrappedRootKey,old_password:&Password,new_password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::create_password_only(password:&Password,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
-fn local_protection::create_password_only_with_seed(password:&Password,seed:&Seed,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
+fn local_protection::create_password_only_with_seed(password:&Password,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
 fn local_protection::database_key::DatabaseKey::with_sqlcipher_key_statement<E:From<LocalProtectionError>>(&self,apply:impl FnOnce(&str)->Result<(),E>)->Result<(),E>
 fn local_protection::database_key::WrappedDatabaseKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::database_key::create_database_key(root_key:&RootKey)->Result<(DatabaseKey,WrappedDatabaseKey),LocalProtectionError>

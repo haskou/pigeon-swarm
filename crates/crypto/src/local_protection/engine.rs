@@ -13,7 +13,7 @@ use pigeon_platform::memory::MemInfo;
 use super::format::{KeySource, Wrap};
 use super::mode::{FactorKindId, Mode, NoPasswordConditions, check_mode};
 use super::wrap_writer::{Parameters, wrap_key, write};
-use super::{RootKey, UnlockEnvironment, Unlocked, WrappedRootKey, seal};
+use super::{RootKey, SeedHedge, UnlockEnvironment, Unlocked, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
 use crate::kdf::RamPolicy;
 use crate::kdf::combine::FACTOR_LEN;
@@ -21,7 +21,6 @@ use crate::kdf::header::KdfHeader;
 use crate::kdf::upgrade::{FLOOR_KIB, plan_upgrade};
 use crate::password::Password;
 use crate::secret::Secret;
-use crate::seed::Seed;
 
 /// A factor value for the factor modes.
 ///
@@ -140,12 +139,12 @@ pub(crate) fn create(
 }
 
 /// Creates a new root key and its wrap (what the tests' `create` wrapper
-/// calls with no seed), with the root key hedged with `seed` when one is given
-/// (ADR 0013 row 3).
+/// calls with no seed), with the root key hedged with the seed and the process
+/// context of `hedge` when one is given (ADR 0013 row 3).
 pub(crate) fn create_with(
     secrets: &Secrets<'_>,
     kind: FactorKindId,
-    seed: Option<&Seed>,
+    hedge: Option<SeedHedge<'_>>,
     environment: &UnlockEnvironment<'_>,
 ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
     check_mode(
@@ -154,7 +153,7 @@ pub(crate) fn create_with(
         kind,
     )?;
     secrets.require_new_password()?;
-    let root_key = RootKey::generate(seed);
+    let root_key = RootKey::generate(hedge);
     let parameters = Parameters {
         mode: secrets.mode(),
         kind,

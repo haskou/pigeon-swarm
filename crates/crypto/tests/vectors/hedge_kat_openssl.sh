@@ -7,13 +7,16 @@
 #   hedge_kat_openssl.sh <hedge_kat.txt>   check the file, exit 1 on any mismatch
 # Runs on the host (macOS has OpenSSL 3.6) or in any image with OpenSSL 3.
 #
+# Rows root-key (ADR 0013 row 3, S = the seed) and device-auth-key (row 9, S = HK) carry
+# the process context start time || counter (PS-746, audit finding AUD-CRY L5).
 # Inputs (test values, not keys of any profile): R = a0 a1 .. bf; the hedge key
 # HK = 60 61 .. 7f; the root key = 20 21 .. 3f; the database key = 80 81 .. 9f;
 # the seed = the 64 ASCII bytes below; the KDF header of the nonce AAD = alg 1,
 # version 0x13, m = 262144, t = 3, p = 4, salt 00 01 .. 0f. The two mailbox-key nonce rows
 # (PS-510) take the scalar (X), the mailbox id and the public half of the AAD from
 # mailbox_key_wrap.txt, which mailbox_key_wrap_oracle.mjs makes without this crate.
-# The three PS-238 rows: the device auth key (ADR 0013 row 9, no X, empty context);
+# The three PS-238 rows: the device auth key (ADR 0013 row 9, no X, the process context of
+# PS-746 as context);
 # the nonce of its wrap (row 23) with the device key = c0 c1 .. df as X and the AAD
 # label || version 1 || registration id 4242 (u32 BE); the nonce of the sealed private
 # prekeys (row 24) with X = u32 BE length || plaintext, the plaintext = 00 01 .. (4956
@@ -39,6 +42,9 @@ plain() { # <length> <ikm hex> <info hex>: HKDF with no salt (32 zero bytes)
 }
 
 R=$(counting 160 32)
+# The process context of rows 3 and 9 (PS-746, as rows 26 and 27): u64 BE start time
+# 1792800000123 ms (0x000001a16b35087b) then u64 BE counter 5.
+PROCESS_CONTEXT=000001a16b35087b0000000000000005
 HK=$(counting 96 32)
 ROOT_KEY=$(counting 32 32)
 DATABASE_KEY=$(counting 128 32)
@@ -65,7 +71,7 @@ MK_AAD=$(hex_of pigeon.store.mailbox-key.v1)01$MAILBOX_ID$(vector mk-public)
 WK_AAD=$(hex_of pigeon.store.mailbox-write-key.v1)01$MAILBOX_ID$(vector wk-public)
 
 rows() {
-    echo "root-key = $(hedged 32 "$R" "$(hex_of "$SEED")" "$(hex_of pigeon.random.root-key.v1)00")"
+    echo "root-key = $(hedged 32 "$R" "$(hex_of "$SEED")" "$(hex_of pigeon.random.root-key.v1)00$PROCESS_CONTEXT")"
     echo "hedge-key = $(plain 32 "$ROOT_KEY" "$(hex_of pigeon.random.hedge-key.v1)")"
     echo "wrap-salt = $(hedged 16 "$R" "$HK" "$(hex_of pigeon.random.wrap-salt.v1)00$PREAMBLE")"
     echo "wrap-nonce = $(hedged 12 "$R" "$HK$ROOT_KEY" "$(hex_of pigeon.random.wrap-nonce.v1)000022$WRAP_AAD")"
@@ -73,7 +79,7 @@ rows() {
     echo "database-key-nonce = $(hedged 12 "$R" "$HK$DATABASE_KEY" "$(hex_of pigeon.random.database-key-nonce.v1)00001a$DATABASE_AAD")"
     echo "mailbox-key-nonce = $(hedged 12 "$R" "$HK$(vector mk-scalar)" "$(hex_of pigeon.random.mailbox-key-nonce.v1)00005d$MK_AAD")"
     echo "mailbox-write-key-nonce = $(hedged 12 "$R" "$HK$(vector wk-scalar)" "$(hex_of pigeon.random.mailbox-write-key-nonce.v1)000063$WK_AAD")"
-    echo "device-auth-key = $(hedged 32 "$R" "$HK" "$(hex_of pigeon.random.device-auth-key.v1)00")"
+    echo "device-auth-key = $(hedged 32 "$R" "$HK" "$(hex_of pigeon.random.device-auth-key.v1)00$PROCESS_CONTEXT")"
     echo "device-auth-key-nonce = $(hedged 12 "$R" "$HK$DEVICE_KEY" "$(hex_of pigeon.random.device-auth-key-nonce.v1)000024$DEVICE_KEY_AAD")"
     echo "private-prekeys-nonce = $(hedged 12 "$R" "$HK$PREKEYS_PLAINTEXT_LEN$PREKEYS_PLAINTEXT" "$(hex_of pigeon.random.private-prekeys-nonce.v1)000025$PREKEYS_AAD")"
 }

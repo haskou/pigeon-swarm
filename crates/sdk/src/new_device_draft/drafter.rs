@@ -15,6 +15,7 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     seed::Seed,
 };
+use pigeon_platform::clock::SystemClock;
 use zeroize::Zeroizing;
 
 use super::secrets::{Secrets, Shared, locked};
@@ -117,13 +118,17 @@ impl MemoryDrafter {
         let (root_key, wrapped_root_key) = self
             .environment
             .environment()
-            .with(|environment| create_password_only_with_seed(&password, seed, environment))
+            .with(|environment| {
+                create_password_only_with_seed(&password, seed, &SystemClock, environment)
+            })
             .map_err(|_| DraftError)?;
         let (database_key, wrapped_database_key) =
             create_database_key(&root_key).map_err(|_| DraftError)?;
-        // Hedged: the profile is unlocked here, so `HK` is in hand (ADR 0013
-        // row 9).
-        let device_key = DeviceAuthKey::generate_hedged(&root_key).map_err(|_| DraftError)?;
+        // Hedged: the profile is unlocked here, so `HK` is in hand, and the
+        // process context keeps a second draft's key distinct from the first
+        // one's under the same seed (ADR 0013 row 9, AUD-CRY L5).
+        let device_key =
+            DeviceAuthKey::generate_hedged(&root_key, &SystemClock).map_err(|_| DraftError)?;
         let identity = seed.identity().map_err(|_| DraftError)?;
         let account_id = AccountId::of(&identity.public_key().map_err(|_| DraftError)?);
         Ok(Secrets {

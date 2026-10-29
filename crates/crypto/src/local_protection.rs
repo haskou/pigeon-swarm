@@ -67,10 +67,12 @@ use zeroize::ZeroizeOnDrop;
 
 use self::engine::{Secrets, Target};
 use self::format::{ROOT_KEY_LEN, Wrap};
+use crate::clock::Clock;
 use crate::error::LocalProtectionError;
 use crate::kdf::{RamPolicy, UnlockBudget};
 use crate::password::Password;
 use crate::random;
+use crate::random::process_context::{PROCESS, ProcessContext};
 use crate::secret::Secret;
 use crate::seed::Seed;
 
@@ -131,13 +133,15 @@ impl ZeroizeOnDrop for RootKey {}
 
 impl RootKey {
     /// A new root key, written in place (ADR 0013 row 3): hedged with the
-    /// seed when one is in memory (`pigeon.random.root-key.v1`), otherwise 32
-    /// bytes from the aborting OS draw path (no secret exists yet, ADR 0013
-    /// section 3.4).
-    fn generate(seed: Option<&Seed>) -> Self {
+    /// seed and the process context when a seed is in memory
+    /// (`pigeon.random.root-key.v1`), otherwise 32 bytes from the aborting OS
+    /// draw path (no secret exists yet, ADR 0013 section 3.4).
+    fn generate(hedge: Option<SeedHedge<'_>>) -> Self {
         let mut root_key = Self::zeroed();
-        match seed {
-            Some(seed) => seed.hedge_root_key_into(root_key.fill_in_place()),
+        match hedge {
+            Some(SeedHedge { seed, context }) => {
+                seed.hedge_root_key_into(context, root_key.fill_in_place());
+            }
             None => random::fill(root_key.fill_in_place()),
         }
         root_key
@@ -166,6 +170,19 @@ impl RootKey {
         root_key.fill_in_place().copy_from_slice(&bytes);
         root_key
     }
+}
+
+/// What a root key is hedged with when the account's seed is in memory (ADR
+/// 0013 row 3): the seed (`S`) and the process context of this draw (start
+/// time ‖ root-key counter), so the same seed gives a different root key at
+/// every draw even when the generator repeats `R` (audit finding AUD-CRY L5,
+/// card PS-746).
+#[derive(Clone, Copy)]
+pub(crate) struct SeedHedge<'a> {
+    /// The seed, `S` of row 3.
+    pub(crate) seed: &'a Seed,
+    /// The context of this draw, from the process state of the root-key domain.
+    pub(crate) context: ProcessContext,
 }
 
 /// A wrapped root key: the stored form (spec §3.3). Not secret; it is the
@@ -255,18 +272,30 @@ pub fn create_password_only(
 /// then hedged with the seed (ADR 0013 section 3.2, row 3), so it stays
 /// unpredictable to anyone without the seed even if the generator is weak.
 ///
+/// The hedge carries the process context of rows 26 and 27 (the process start
+/// time, read once from `clock`, then a counter of root keys): two root keys
+/// made from one seed, in one process or after a restart, never repeat when
+/// the generator repeats `R`, so a second profile of the account (a linking
+/// retry, a re-link, a recovery after a wipe) gets its own root key and `HK`
+/// (audit finding AUD-CRY L5, card PS-746).
+///
 /// # Errors
 ///
-/// As [`create_password_only`].
+/// As [`create_password_only`]; a clock that reads before 1970 on the first
+/// hedged value of the process gives [`LocalProtectionError::Internal`].
 pub fn create_password_only_with_seed(
     password: &Password,
     seed: &Seed,
+    clock: &dyn Clock,
     environment: &UnlockEnvironment<'_>,
 ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
+    let context = PROCESS
+        .next_context(random::ROOT_KEY_DOMAIN, clock)
+        .map_err(|_| LocalProtectionError::Internal)?;
     engine::create_with(
         &Secrets::PasswordOnly { password },
         engine::kind_none(),
-        Some(seed),
+        Some(SeedHedge { seed, context }),
         environment,
     )
 }
@@ -1205,11 +1234,18 @@ mod tests {
     /// The seed test input of `tests/vectors/hedge_kat.txt` (row `root-key`).
     const KAT_SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
 
+    /// The process context of the `root-key` row: start 1792800000123 ms,
+    /// counter 5.
+    fn kat_context() -> ProcessContext {
+        ProcessContext::from_parts(1_792_800_000_123, 5)
+    }
+
     /// Code review CR-PS235 (MEDIUM), wiring of the seed path: with a planted
-    /// `R`, `create_with(…, Some(seed), …)` makes the root key
-    /// `derive(R, pigeon.random.root-key.v1, seed)`, the OpenSSL known answer.
+    /// `R`, `create_with(…, Some(hedge), …)` makes the root key
+    /// `derive(R, pigeon.random.root-key.v1, seed, context)`, the OpenSSL
+    /// known answer (ADR 0013 row 3 with the process context, PS-746).
     #[test]
-    fn create_with_a_seed_hedges_the_root_key_with_it() {
+    fn create_with_a_seed_hedges_the_root_key_with_it_and_the_context() {
         use crate::random::ROOT_KEY_DOMAIN;
         use crate::random::tests::{counting, derive_with, kat, with_planted_r};
         let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
@@ -1225,11 +1261,21 @@ mod tests {
             presence: Presence::Enforced,
         };
         let r = counting::<32>(0xa0);
+        let context = kat_context();
         let (root_key, wrapped) = with_planted_r(r, || {
-            engine::create_with(&secrets, macos_se(), Some(&seed), &desktop)
+            engine::create_with(
+                &secrets,
+                macos_se(),
+                Some(SeedHedge {
+                    seed: &seed,
+                    context,
+                }),
+                &desktop,
+            )
         })
         .expect("create");
-        let expected: [u8; 32] = derive_with(&r, ROOT_KEY_DOMAIN, KAT_SEED, &[], &[]);
+        let expected: [u8; 32] =
+            derive_with(&r, ROOT_KEY_DOMAIN, KAT_SEED, &[], &[&context.to_bytes()]);
         assert_eq!(expected, kat::<32>("root-key"));
         assert!(root_key.same_as(&RootKey::from_test_bytes(expected)));
         let (opened, _) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
@@ -1243,10 +1289,48 @@ mod tests {
         assert!(!unhedged.same_as(&root_key));
     }
 
-    /// The public entry point takes the same path (real Argon2id at 256 MiB).
+    /// AUD-CRY L5 (PS-746): under a constant `R` and one seed, two root keys
+    /// of one process differ (the counter), and two processes that started at
+    /// different times differ (the start time).
+    #[test]
+    fn a_constant_r_and_one_seed_still_give_distinct_root_keys() {
+        use crate::clock::tests::clock_at_millis;
+        use crate::random::process_context::ProcessState;
+        use crate::random::tests::with_planted_r;
+        let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
+        let make = |state: &ProcessState, start: u64| {
+            let context = state
+                .next_context(random::ROOT_KEY_DOMAIN, &clock_at_millis(start))
+                .expect("context");
+            RootKey::generate(Some(SeedHedge {
+                seed: &seed,
+                context,
+            }))
+        };
+        let (first, second, restarted) = with_planted_r([0x42; 32], || {
+            let state = ProcessState::new();
+            let restarted_state = ProcessState::new();
+            (
+                make(&state, 1_000),
+                make(&state, 1_000),
+                make(&restarted_state, 2_000),
+            )
+        });
+        assert!(!first.same_as(&second), "same process, next counter");
+        assert!(
+            !first.same_as(&restarted),
+            "another start time, same counter"
+        );
+        assert!(!second.same_as(&restarted));
+    }
+
+    /// The public entry point takes the same path (real Argon2id at 256 MiB):
+    /// the root key is the hedge over the seed and a context, never the
+    /// empty-context value of the old row, and a second call gives another key.
     #[test]
     fn create_password_only_with_seed_hedges_the_root_key_with_the_seed() {
-        use crate::random::tests::{counting, kat, with_planted_r};
+        use crate::clock::tests::clock_at_millis;
+        use crate::random::tests::{counting, derive_with, with_planted_r};
         let _lock = exclusive_memory_lock();
         let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
         let (probe, clock, gate) = (
@@ -1255,11 +1339,17 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
-        let (root_key, wrapped) = with_planted_r(counting::<32>(0xa0), || {
-            create_password_only_with_seed(&password("seeded"), &seed, &environment)
+        let wall_clock = clock_at_millis(1_792_800_000_123);
+        let r = counting::<32>(0xa0);
+        let (root_key, wrapped) = with_planted_r(r, || {
+            create_password_only_with_seed(&password("seeded"), &seed, &wall_clock, &environment)
         })
         .expect("create");
-        assert!(root_key.same_as(&RootKey::from_test_bytes(kat::<32>("root-key"))));
+        let empty_context: [u8; 32] = derive_with(&r, random::ROOT_KEY_DOMAIN, KAT_SEED, &[], &[]);
+        assert!(
+            !root_key.same_as(&RootKey::from_test_bytes(empty_context)),
+            "the root key is no longer the empty-context value (AUD-CRY L5)"
+        );
         let (opened, _) = unlock_password_only(
             &wrapped,
             &password_for_unlock("seeded"),

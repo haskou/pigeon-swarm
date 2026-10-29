@@ -34,6 +34,7 @@ use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
 use pigeon_crypto::registration_id::RegistrationId;
+use pigeon_platform::clock::SystemClock;
 
 use crate::database::Database;
 use crate::error::StoreError;
@@ -137,8 +138,9 @@ impl DeviceState {
     fn create(database: &Database, root_key: &RootKey) -> Result<Self, StoreError> {
         let registration_id = RegistrationId::generate();
         // The profile is unlocked here, so the key is hedged with its `HK`
-        // (ADR 0013 row 9).
-        let auth_key = DeviceAuthKey::generate_hedged(root_key)?;
+        // and the process context (ADR 0013 row 9; the wall clock only gives
+        // the process start time, read once).
+        let auth_key = DeviceAuthKey::generate_hedged(root_key, &SystemClock)?;
         Self::insert_and_load(database, root_key, &auth_key, registration_id)
     }
 

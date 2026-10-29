@@ -23,17 +23,20 @@
 //! else would notice an edit of it; with the id authenticated here, a record
 //! whose id was changed does not open, and the key and the id stay one pair.
 //!
-//! The nonce is 12 bytes from the aborting draw path (ADR 0013 section 3.6),
-//! not hedged yet: a profile wraps its device key once (and again only when
-//! the key is replaced), under a root key that wraps two other values, so the
-//! collision odds of a random 96-bit nonce are negligible. ADR 0013 row 23
-//! (domain `pigeon.random.device-auth-key-nonce.v1`, ADR 0001 `[A17]`) fixes the
-//! hedged nonce that PS-238 adds.
+//! **The nonce is hedged** (ADR 0013 row 23, section 3.2; domain
+//! `pigeon.random.device-auth-key-nonce.v1`, ADR 0001 `[A17]`): `S` is the
+//! client hedge key `HK` of the root key, `X` the 32 bytes of the key being
+//! sealed, and the context `u16 BE len(AAD) ‖ AAD`. With a working generator
+//! the nonce is a fresh uniform 96-bit value; under a generator stuck on one
+//! `R` it is a function of (`HK`, key, AAD), so two wraps under one root key
+//! share a nonce only when they seal the same key for the same registration
+//! id, and then the two records are identical and leak nothing.
 
 use subtle::ConstantTimeEq as _;
 
 use super::RootKey;
 use super::format::{NONCE_LEN, SEALED_LEN};
+use super::hedge_key::HedgeKey;
 use super::seal::{open_block_into, seal_block};
 use crate::device_auth::DeviceAuthKey;
 use crate::error::LocalProtectionError;
@@ -106,8 +109,9 @@ impl WrappedDeviceAuthKey {
 
 impl DeviceAuthKey {
     /// Seals this key under `root_key` for the store, bound to the device's
-    /// `registration_id`, and checks that the result opens again to the same
-    /// key (the write check of ADR 0002 section 2.5 step 5).
+    /// `registration_id`, with a nonce hedged with `HK` and bound to the key
+    /// and the AAD (ADR 0013 row 23), and checks that the result opens again to
+    /// the same key (the write check of ADR 0002 section 2.5 step 5).
     ///
     /// # Errors
     ///
@@ -118,14 +122,9 @@ impl DeviceAuthKey {
         root_key: &RootKey,
         registration_id: RegistrationId,
     ) -> Result<WrappedDeviceAuthKey, LocalProtectionError> {
-        let mut nonce = [0_u8; NONCE_LEN];
-        random::fill(&mut nonce);
-        let sealed = seal_block(
-            root_key.expose(),
-            &nonce,
-            &aad(FORMAT_VERSION, registration_id),
-            self.expose(),
-        )?;
+        let associated_data = aad(FORMAT_VERSION, registration_id);
+        let nonce = hedged_nonce(root_key, self, &associated_data)?;
+        let sealed = seal_block(root_key.expose(), &nonce, &associated_data, self.expose())?;
         let mut bytes = [0_u8; WrappedDeviceAuthKey::LEN];
         bytes[0] = FORMAT_VERSION;
         bytes[1..=NONCE_LEN].copy_from_slice(&nonce);
@@ -175,6 +174,27 @@ const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
     }
 }
 
+/// The nonce of ADR 0013 row 23: `S = HK` of `root_key`, `X` = the 32 bytes
+/// of `key`, context `u16 BE len(AAD) ‖ AAD`, from a fresh `R`.
+fn hedged_nonce(
+    root_key: &RootKey,
+    key: &DeviceAuthKey,
+    associated_data: &[u8; AAD_LEN],
+) -> Result<[u8; NONCE_LEN], LocalProtectionError> {
+    let prefix =
+        random::length_prefix(associated_data).map_err(|_| LocalProtectionError::Internal)?;
+    let hedge_key = HedgeKey::derive(root_key)?;
+    let mut nonce = [0_u8; NONCE_LEN];
+    random::hedged(
+        random::DEVICE_AUTH_KEY_NONCE_DOMAIN,
+        hedge_key.expose(),
+        key.expose(),
+        &[&prefix, associated_data],
+        &mut nonce,
+    );
+    Ok(nonce)
+}
+
 /// Length of the AAD: purpose string, format version, registration id.
 const AAD_LEN: usize = DEVICE_KEY_AAD.len() + 1 + 4;
 
@@ -195,6 +215,7 @@ mod tests {
     use crate::local_protection::database_key::{
         WrappedDatabaseKey, create_database_key, open_database_key,
     };
+    use crate::random::tests::{counting, derive_with, kat, with_planted_r};
 
     fn registration_id() -> RegistrationId {
         RegistrationId::new(4242).expect("valid")
@@ -310,6 +331,89 @@ mod tests {
         assert_eq!(
             DeviceAuthKey::open(&root_key, &as_device_key, registration_id()).err(),
             Some(LocalProtectionError::WrongPasswordOrFactor)
+        );
+    }
+
+    fn nonce_of(wrapped: &WrappedDeviceAuthKey) -> [u8; NONCE_LEN] {
+        wrapped.nonce()
+    }
+
+    fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
+        [
+            random::length_prefix(associated_data)
+                .expect("short")
+                .as_slice(),
+            associated_data,
+        ]
+        .concat()
+    }
+
+    /// ADR 0013 rule 3.8.2: the row 23 derivation against the OpenSSL known
+    /// answer (`tests/vectors/hedge_kat_openssl.sh`, `R` = a0.., `HK` = 60..,
+    /// `X` = the device key c0.., AAD for registration id 4242), also checked
+    /// with Python `hmac`.
+    #[test]
+    fn the_nonce_derivation_matches_its_openssl_known_answer() {
+        let nonce: [u8; NONCE_LEN] = derive_with(
+            &counting::<32>(0xa0),
+            random::DEVICE_AUTH_KEY_NONCE_DOMAIN,
+            &counting::<32>(0x60),
+            &counting::<32>(0xc0),
+            &[&nonce_context(&aad(1, registration_id()))],
+        );
+        assert_eq!(nonce, kat::<NONCE_LEN>("device-auth-key-nonce"));
+    }
+
+    /// Wiring: the nonce in a record is the hedged derivation of the root
+    /// key's `HK`, the sealed key and the record's AAD.
+    #[test]
+    fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_key_and_aad() {
+        let root_key = RootKey::generate(None);
+        let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
+        let key = DeviceAuthKey::generate().expect("key");
+        let r = [0x3a_u8; 32];
+        let wrapped = with_planted_r(r, || key.wrap(&root_key, registration_id())).expect("wrap");
+        let expected: [u8; NONCE_LEN] = derive_with(
+            &r,
+            random::DEVICE_AUTH_KEY_NONCE_DOMAIN,
+            hedge_key.expose(),
+            key.expose(),
+            &[&nonce_context(&aad(FORMAT_VERSION, registration_id()))],
+        );
+        assert_eq!(nonce_of(&wrapped), expected);
+    }
+
+    /// ADR 0013 section 3.2 at the record level: a generator stuck on one `R`
+    /// repeats a nonce only for the same key, registration id and root key
+    /// (then the whole record is the same, which leaks nothing).
+    #[test]
+    fn a_constant_generator_repeats_a_nonce_only_for_the_same_input() {
+        let root_key = RootKey::generate(None);
+        let other_root = RootKey::generate(None);
+        let key = DeviceAuthKey::generate().expect("key");
+        let other_key = DeviceAuthKey::generate().expect("key");
+        let other_id = RegistrationId::new(4243).expect("valid");
+        let (same_1, same_2, another_key, another_id, another_root) =
+            with_planted_r([0x77; 32], || {
+                (
+                    key.wrap(&root_key, registration_id()).expect("wrap"),
+                    key.wrap(&root_key, registration_id()).expect("wrap"),
+                    other_key.wrap(&root_key, registration_id()).expect("wrap"),
+                    key.wrap(&root_key, other_id).expect("wrap"),
+                    key.wrap(&other_root, registration_id()).expect("wrap"),
+                )
+            });
+        assert_eq!(
+            same_1.to_bytes(),
+            same_2.to_bytes(),
+            "same input, same record"
+        );
+        assert_ne!(nonce_of(&same_1), nonce_of(&another_key), "another key");
+        assert_ne!(nonce_of(&same_1), nonce_of(&another_id), "another id");
+        assert_ne!(
+            nonce_of(&same_1),
+            nonce_of(&another_root),
+            "another root key"
         );
     }
 

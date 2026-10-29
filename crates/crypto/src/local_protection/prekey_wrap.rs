@@ -34,13 +34,17 @@
 //! [`crate::prekeys::MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys) before it decrypts, and the
 //! count read after the tag has to agree with it.
 //!
-//! The nonce is 12 bytes from the aborting draw path (ADR 0013 section 3.6),
-//! not hedged yet. The record is sealed again whenever a one-time prekey is
-//! added or spent, so a root key seals it far more often than the device
-//! key; even so, 2^32 seals under one key is the bound for random 96-bit
-//! nonces and a profile stays orders of magnitude below it. ADR 0013 row 24
-//! (domain `pigeon.random.private-prekeys-nonce.v1`, ADR 0001 `[A18]`) fixes the
-//! hedged nonce that PS-238 adds.
+//! **The nonce is hedged** (ADR 0013 row 24, section 3.2; domain
+//! `pigeon.random.private-prekeys-nonce.v1`, ADR 0001 `[A18]`): `S` is the
+//! client hedge key `HK` of the root key, `X` = `u32 BE len(plaintext) ‖
+//! plaintext` (a variable-length plaintext, section 3.2), and the context
+//! `u16 BE len(AAD) ‖ AAD`. The record is sealed again whenever a one-time
+//! prekey is added or spent, so a root key seals it far more often than the
+//! device key. With a working generator the nonce is a fresh uniform 96-bit
+//! value (2^32 seals under one key is the bound, and a profile stays orders of
+//! magnitude below it); under a generator stuck on one `R` it is a function of
+//! (`HK`, plaintext, AAD), so two seals share a nonce only when they seal the
+//! same prekeys for the same device, and then the records are identical.
 //!
 //! Residual risk, as for every secret in this crate: the AES key schedule and
 //! the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section
@@ -53,6 +57,7 @@ use zeroize::Zeroizing;
 
 use super::RootKey;
 use super::format::{NONCE_LEN, TAG_LEN};
+use super::hedge_key::HedgeKey;
 use crate::device::DeviceId;
 use crate::error::LocalProtectionError;
 use crate::prekeys::{
@@ -84,7 +89,8 @@ impl PrivatePrekeys {
     /// registration id and device id, and checks that the result opens again to
     /// the same prekeys (the write check of ADR 0002 section 2.5 step 5).
     ///
-    /// The result is not secret. It is a fresh record at every call (new nonce).
+    /// The result is not secret. It is a fresh record at every call while
+    /// the generator works (a new hedged nonce, ADR 0013 row 24).
     ///
     /// # Errors
     ///
@@ -104,14 +110,9 @@ impl PrivatePrekeys {
                 LocalProtectionError::DuplicateOneTimePrekeyId
             }
         })?;
-        let mut nonce = [0_u8; NONCE_LEN];
-        random::fill(&mut nonce);
-        let sealed = seal_plaintext(
-            root_key,
-            &nonce,
-            &aad(FORMAT_VERSION, registration_id, self.device_id),
-            &plaintext,
-        )?;
+        let associated_data = aad(FORMAT_VERSION, registration_id, self.device_id);
+        let nonce = hedged_nonce(root_key, &plaintext, &associated_data)?;
+        let sealed = seal_plaintext(root_key, &nonce, &associated_data, &plaintext)?;
         let reopened = Self::open(root_key, &sealed, registration_id, self.device_id)?;
         let same = reopened
             .encode()
@@ -194,6 +195,29 @@ fn aad(version: u8, registration_id: RegistrationId, device_id: DeviceId) -> [u8
     aad
 }
 
+/// The nonce of ADR 0013 row 24: `S = HK` of `root_key`, `X` = `u32 BE
+/// len(plaintext) ‖ plaintext` (written by `random::hedged_pieces`), context
+/// `u16 BE len(AAD) ‖ AAD`, from a fresh `R`.
+fn hedged_nonce(
+    root_key: &RootKey,
+    plaintext: &[u8],
+    associated_data: &[u8; AAD_LEN],
+) -> Result<[u8; NONCE_LEN], LocalProtectionError> {
+    let prefix =
+        random::length_prefix(associated_data).map_err(|_| LocalProtectionError::Internal)?;
+    let hedge_key = HedgeKey::derive(root_key)?;
+    let mut nonce = [0_u8; NONCE_LEN];
+    random::hedged_pieces(
+        random::PRIVATE_PREKEYS_NONCE_DOMAIN,
+        hedge_key.expose(),
+        &[plaintext],
+        &[&prefix, associated_data],
+        &mut nonce,
+    )
+    .map_err(|_| LocalProtectionError::Internal)?;
+    Ok(nonce)
+}
+
 /// Encrypts `plaintext` and returns the record `version ‖ nonce ‖ ciphertext ‖ tag`.
 ///
 /// The record is built in a wiped buffer: the plaintext is copied in and
@@ -238,5 +262,7 @@ fn open_plaintext(
     Ok(plaintext)
 }
 
+#[cfg(test)]
+mod hedged_nonce_tests;
 #[cfg(test)]
 mod tests;

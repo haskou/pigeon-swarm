@@ -43,6 +43,8 @@
 )]
 
 pub mod database_key;
+#[cfg(test)]
+mod device_key_hedge_tests;
 pub mod device_key_wrap;
 mod engine;
 mod format;

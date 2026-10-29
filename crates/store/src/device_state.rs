@@ -97,7 +97,9 @@ impl DeviceState {
     /// the winner's state otherwise (the drawn key is dropped and zeroized).
     fn create(database: &Database, root_key: &RootKey) -> Result<Self, StoreError> {
         let registration_id = RegistrationId::generate();
-        let auth_key = DeviceAuthKey::generate()?;
+        // The profile is unlocked here, so the key is hedged with its `HK`
+        // (ADR 0013 row 9).
+        let auth_key = DeviceAuthKey::generate_hedged(root_key)?;
         let wrapped = auth_key.wrap(root_key, registration_id)?;
         let mut record = Vec::with_capacity(WrappedDeviceAuthKey::LEN + REGISTRATION_ID_LEN);
         record.extend_from_slice(&wrapped.to_bytes());

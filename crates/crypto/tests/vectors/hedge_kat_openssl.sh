@@ -13,6 +13,12 @@
 # version 0x13, m = 262144, t = 3, p = 4, salt 00 01 .. 0f. The two mailbox-key nonce rows
 # (PS-510) take the scalar (X), the mailbox id and the public half of the AAD from
 # mailbox_key_wrap.txt, which mailbox_key_wrap_oracle.mjs makes without this crate.
+# The three PS-238 rows: the device auth key (ADR 0013 row 9, no X, empty context);
+# the nonce of its wrap (row 23) with the device key = c0 c1 .. df as X and the AAD
+# label || version 1 || registration id 4242 (u32 BE); the nonce of the sealed private
+# prekeys (row 24) with X = u32 BE length || plaintext, the plaintext = 00 01 .. (4956
+# bytes, counting mod 256: the length of a record with no one-time prekey), and the AAD
+# label || version 1 || registration id 4242 (u32 BE) || device id 2.
 set -euo pipefail
 
 counting() { # <first byte> <count>: hex of first, first + 1, ...
@@ -41,6 +47,12 @@ PREAMBLE=01032000
 HEADER=0113000004000300000004000000$(counting 0 16)
 WRAP_AAD=$HEADER$PREAMBLE
 DATABASE_AAD=$(hex_of pigeon.store.sqlcipher.v1)01
+DEVICE_KEY=$(counting 192 32)
+REGISTRATION_ID=00001092
+DEVICE_KEY_AAD=$(hex_of pigeon.store.device-auth-key.v1)01$REGISTRATION_ID
+PREKEYS_PLAINTEXT=$(counting 0 4956)
+PREKEYS_PLAINTEXT_LEN=0000135c
+PREKEYS_AAD=$(hex_of pigeon.store.private-prekeys.v1)01${REGISTRATION_ID}02
 
 VECTORS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 vector() { # <row name>: the hex value of a row of mailbox_key_wrap.txt
@@ -61,6 +73,9 @@ rows() {
     echo "database-key-nonce = $(hedged 12 "$R" "$HK$DATABASE_KEY" "$(hex_of pigeon.random.database-key-nonce.v1)00001a$DATABASE_AAD")"
     echo "mailbox-key-nonce = $(hedged 12 "$R" "$HK$(vector mk-scalar)" "$(hex_of pigeon.random.mailbox-key-nonce.v1)00005d$MK_AAD")"
     echo "mailbox-write-key-nonce = $(hedged 12 "$R" "$HK$(vector wk-scalar)" "$(hex_of pigeon.random.mailbox-write-key-nonce.v1)000063$WK_AAD")"
+    echo "device-auth-key = $(hedged 32 "$R" "$HK" "$(hex_of pigeon.random.device-auth-key.v1)00")"
+    echo "device-auth-key-nonce = $(hedged 12 "$R" "$HK$DEVICE_KEY" "$(hex_of pigeon.random.device-auth-key-nonce.v1)000024$DEVICE_KEY_AAD")"
+    echo "private-prekeys-nonce = $(hedged 12 "$R" "$HK$PREKEYS_PLAINTEXT_LEN$PREKEYS_PLAINTEXT" "$(hex_of pigeon.random.private-prekeys-nonce.v1)000025$PREKEYS_AAD")"
 }
 
 if [ $# -eq 0 ]; then

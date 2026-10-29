@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # ADR 0013 rule 3.8.2 known answers, computed by hedge_kat_openssl.sh (OpenSSL 3.6.3, 2026-10-23); inputs in that script.
+# The device-auth-key, device-auth-key-nonce and private-prekeys-nonce rows (PS-238): OpenSSL 4.1.0, 2026-10-29, also checked with Python hmac.
 root-key = 7ea66a197adb199c23e1bf0c985ea4596f16fc7bdde1fa43443421384c88dbcd
 hedge-key = b1e316efcad6870c4cbb86d083160a21c7a28f697ae1d12157963235443c4fc8
 wrap-salt = 4156d44149223a06ea6ce8fa98ff66f2
@@ -8,3 +9,6 @@ database-key = 02499b0d012c23365fc75ee961c8ad53e446fb7d2399107e0e041a7b4972baf2
 database-key-nonce = b34212e2665df7d24252c1c0
 mailbox-key-nonce = 1ca462152f983577235420e3
 mailbox-write-key-nonce = 5117e74ba4ead846f370d3f5
+device-auth-key = a2c3b993485a1beddb130f743816f07e6a8620a449ea2a637da196378532cc51
+device-auth-key-nonce = a671e55a14408fc30c0e0a67
+private-prekeys-nonce = 4dadad396b7bd4a44085eef3

@@ -15,7 +15,9 @@ use crate::secret::Secret;
 /// `HKDF-Expand(HKDF-Extract(salt = none, IKM = root key), "pigeon.random.hedge-key.v1", 32)`.
 ///
 /// The secret `S` of every hedged value this crate makes while a profile is
-/// unlocked (wrap salts and nonces, the database key and its nonce). It is
+/// unlocked (wrap salts and nonces, the database key and its nonce, the
+/// device auth key and the nonces of its wrap and of the sealed private
+/// prekeys, the mailbox keys and their seal nonces). It is
 /// derived when needed and never stored; deriving it rather than using the
 /// root key keeps the root key out of every other derivation. A secret type:
 /// zeroized on drop, no `Debug`, `Display`, `Clone`, `Serialize` or bytes

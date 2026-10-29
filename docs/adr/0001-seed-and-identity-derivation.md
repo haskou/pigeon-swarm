@@ -236,7 +236,7 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.random.wrap-nonce.v1` | 27 | HKDF info | Hedged derivation, IKM = `HK` ‖ root key | `crates/crypto/src/random.rs`, `WRAP_NONCE_DOMAIN` | **[A10]** AES-GCM nonce of a root-key wrap (ADR 0013 row 6) |
 | `pigeon.random.database-key.v1` | 29 | HKDF info | Hedged derivation, IKM = `HK` | `crates/crypto/src/random.rs`, `DATABASE_KEY_DOMAIN` | **[A10]** `SQLCipher` database key (ADR 0013 row 7) |
 | `pigeon.random.database-key-nonce.v1` | 35 | HKDF info | Hedged derivation, IKM = `HK` ‖ database key | `crates/crypto/src/random.rs`, `DATABASE_KEY_NONCE_DOMAIN` | **[A10]** AES-GCM nonce of the wrapped database key (ADR 0013 row 8) |
-| `pigeon.random.device-auth-key.v1` | 32 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-238, ADR 0013) | **[A10]** Device auth key (ADR 0013 row 9) |
+| `pigeon.random.device-auth-key.v1` | 32 | HKDF info | Hedged derivation, IKM = `HK` | `crates/crypto/src/random.rs`, `DEVICE_AUTH_KEY_DOMAIN` | **[A10]** Device auth key (ADR 0013 row 9); **[A25]** context empty |
 | `pigeon.random.mailbox-id.v1` | 27 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-239, ADR 0013; withdrawn by [A21], never defined) | **[A10]** Mailbox id (ADR 0013 row 10). **[A21] Withdrawn** (ADR 0021 §2.9): the id is no longer drawn, it is derived from `MK_public`; the string stays registered so no other card takes it |
 | `pigeon.random.mailbox-key.v1` | 28 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` | `crates/crypto/src/mailbox_key.rs`, `MAILBOX_KEY_RANDOM_DOMAIN` | **[A21]** Hedged mailbox key `MK` (ADR 0013 row 26; ADR 0021 §2.9); context = u64 BE process start time (ms) ‖ u64 BE process counter |
 | `pigeon.random.mailbox-write-key.v1` | 34 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` | `crates/crypto/src/mailbox_write_key.rs`, `MAILBOX_WRITE_KEY_RANDOM_DOMAIN` | **[A21]** Hedged write key `WK` (ADR 0013 row 27; ADR 0021 §2.9); context as row 26 |
@@ -246,8 +246,8 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.random.os-keychain-value.v1` | 34 | HKDF info | Hedged derivation, IKM = `HK` | not yet in code (PS-211, ADR 0013) | **[A10]** T1 `os-keychain` factor value (ADR 0013 row 20; ADR 0008 §2.8 row `0x10`) |
 | `pigeon.random.challenge-nonce.v1` | 32 | HKDF info | Hedged derivation, IKM = `NHK` | not yet in code (PS-240, ADR 0013, after PS-103) | **[A10]** Read and register challenge nonce (ADR 0013 row 12) |
 | `pigeon.random.history-object-id.v1` | 34 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| u32 BE len(plaintext) \|\| plaintext | `crates/crypto/src/history/object_id.rs`, `OBJECT_ID_DOMAIN` (PS-387) | **[A16]** Object id of an encrypted history object (ADR 0019 §2.4; ADR 0013 row 22) |
-| `pigeon.random.device-auth-key-nonce.v1` | 38 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| device auth key (32) | not yet in code (PS-238, ADR 0013) | **[A17]** AES-GCM nonce of the wrapped device auth key (ADR 0013 row 23); context = `u16 BE len(AAD) \|\| AAD` |
-| `pigeon.random.private-prekeys-nonce.v1` | 38 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| plaintext of the private prekeys (at most 11 856 bytes) | not yet in code (PS-238, ADR 0013) | **[A18]** AES-GCM nonce of the sealed private prekeys (ADR 0013 row 24); context = `u16 BE len(AAD) \|\| AAD` |
+| `pigeon.random.device-auth-key-nonce.v1` | 38 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| device auth key (32) | `crates/crypto/src/random.rs`, `DEVICE_AUTH_KEY_NONCE_DOMAIN` | **[A17]** AES-GCM nonce of the wrapped device auth key (ADR 0013 row 23); context = `u16 BE len(AAD) \|\| AAD` |
+| `pigeon.random.private-prekeys-nonce.v1` | 38 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| u32 BE len(plaintext) \|\| plaintext of the private prekeys (at most 11 856 bytes) | `crates/crypto/src/random.rs`, `PRIVATE_PREKEYS_NONCE_DOMAIN` | **[A18]** AES-GCM nonce of the sealed private prekeys (ADR 0013 row 24); context = `u16 BE len(AAD) \|\| AAD`; **[A25]** the `u32` BE length prefix of the variable-length plaintext (ADR 0013 §3.2) |
 | `pigeon.rendezvous.name-key.v1` | 29 | HKDF info | HKDF-Expand of the rendezvous PRK (`HKDF-Extract(salt = none, IKM = pnet key (32))`), `info = label \|\| 0x00 \|\| u64 BE epoch \|\| u16 BE slot` | not yet in code (PS-030, ADR 0010) | **[A19]** Ed25519 seed of the IPNS name key of one slot in one epoch of a private network (ADR 0010 §2.3.3) |
 | `pigeon.rendezvous.seal-key.v1` | 29 | HKDF info | HKDF-Expand of the rendezvous PRK, `info = label \|\| 0x00 \|\| u64 BE epoch` | not yet in code (PS-030, ADR 0010) | **[A19]** AES-256-GCM key of the sealed rendezvous records of one epoch (ADR 0010 §2.3.4) |
 | `pigeon.rendezvous.nonce-key.v1` | 30 | HKDF info | HKDF-Expand of the rendezvous PRK, `info = label \|\| 0x00 \|\| u64 BE epoch` | not yet in code (PS-030, ADR 0010) | **[A19]** Hedge secret `S` of the seal nonces of one epoch (ADR 0010 §2.3.4; ADR 0013 row 25) |
@@ -1430,3 +1430,16 @@ domain of the identity key, `LINKING_BUNDLE_DOMAIN`), `pigeon.linking-fingerprin
 `pigeon.l`). The temporary identity key is a libsignal identity key, so the first-byte rule of [A5] applies to the bundle
 domain (`p`, never `0x05` or `0x08`). No existing label, vector or format changes. Custom construction (ADR 0025), reviewed by
 the security lead on PS-592.
+
+### 2026-10-29 — A25 (card PS-238, CE-PS238; ADR 0013 section 7 F1)
+
+Changes are marked `[A25]` in the text (the "Defined in" cells and two "Use" cells of 2.3 [A4]). No label, vector or format
+changes: the three strings were registered by [A10], [A17] and [A18] and are now in the code, so they left
+`DESIGNED_NOT_YET_IN_CODE`. Flagged for security-lead review (the input wording of the third row).
+
+| Point | Resolution | Where |
+|---|---|---|
+| ADR 0013 row 9: the device auth key of an unlocked profile is hedged with `HK` | `DeviceAuthKey::generate_hedged(&RootKey)`, `S = HK`, no `X`, empty context (a profile makes its key once); `DeviceAuthKey::generate` stays OS only for keys made with no profile unlocked (the temporary linking key of ADR 0025 §2.1, stand-in keys). "Defined in" = `random.rs`, `DEVICE_AUTH_KEY_DOMAIN` | 2.3 [A4]; `crates/crypto/src/device_auth.rs`, `crates/store/src/device_state.rs` |
+| ADR 0013 row 23: the wrap nonce of the device auth key is hedged | `IKM = HK \|\| device auth key`, context `u16 BE len(AAD) \|\| AAD`. "Defined in" = `random.rs`, `DEVICE_AUTH_KEY_NONCE_DOMAIN` | 2.3 [A4]; `local_protection/device_key_wrap.rs` |
+| ADR 0013 row 24: the seal nonce of the private prekeys is hedged; the plaintext has a variable length | `IKM = HK \|\| u32 BE len(plaintext) \|\| plaintext` (the variable-plaintext rule of ADR 0013 §3.2, as for `pigeon.random.history-object-id.v1`), context `u16 BE len(AAD) \|\| AAD`. "Defined in" = `random.rs`, `PRIVATE_PREKEYS_NONCE_DOMAIN` | 2.3 [A4]; `local_protection/prekey_wrap.rs` |
+| Known answers | Three rows of `crates/crypto/tests/vectors/hedge_kat.txt` (`device-auth-key`, `device-auth-key-nonce`, `private-prekeys-nonce`), computed by `hedge_kat_openssl.sh` (OpenSSL) and checked with Python `hmac` | ADR 0013 rule 3.8.2 |

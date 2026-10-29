@@ -6,11 +6,23 @@
 //! `DeviceList`; any node can verify with it. The private half never leaves
 //! the device and is not derived from the seed. It is persisted only sealed
 //! under the root key (`crate::local_protection::device_key_wrap`).
+//!
+//! **Two constructors, one per moment (ADR 0013 row 9).** A profile's own
+//! permanent key is made while the profile is unlocked, so the root key is in
+//! hand: [`DeviceAuthKey::generate_hedged`] hedges the 32 bytes with the
+//! client hedge key `HK` (ADR 0013 section 3.2), and the key stays
+//! unpredictable if either the operating system generator or `HK` is good.
+//! [`DeviceAuthKey::generate`] draws from the operating system generator alone,
+//! for keys made when no profile is unlocked: the temporary device key of a
+//! linking bundle (ADR 0025 section 2.1, ADR 0013 row 16) and the throwaway
+//! stand-in keys of constant-work paths, which are never a device's key.
 
 use zeroize::ZeroizeOnDrop;
 
 use crate::curve_key::{self, PUBLIC_KEY_LEN, PublicKeyBytes};
 use crate::error::{CryptoError, IdentityKeyError};
+use crate::local_protection::RootKey;
+use crate::local_protection::hedge_key::HedgeKey;
 use crate::random::{self, AbortingRng};
 use crate::secret::Secret;
 use libsignal_protocol::PrivateKey;
@@ -27,25 +39,60 @@ pub const DEVICE_ADDRESS_HASH_LEN: usize = 32;
 
 /// The private half of a device authentication key pair.
 ///
-/// Generated from the operating system random source straight into a zeroizing
-/// heap block, which is what libsignal's own `KeyPair::generate` does (32 random
-/// bytes, clamped when read). No `Debug`, `Display`, `Clone`, `PartialEq` or
-/// `Serialize`.
+/// Generated straight into a zeroizing heap block, hedged with `HK` when a
+/// profile is unlocked ([`Self::generate_hedged`]) and from the operating
+/// system generator alone otherwise ([`Self::generate`]); 32 bytes, clamped
+/// when read, as libsignal's own `KeyPair::generate` makes them. No `Debug`,
+/// `Display`, `Clone`, `PartialEq` or `Serialize`.
 pub struct DeviceAuthKey(Secret<[u8; DEVICE_KEY_LEN]>);
 
 impl ZeroizeOnDrop for DeviceAuthKey {}
 
 impl DeviceAuthKey {
-    /// A new random device authentication key, 32 bytes from the crate's
-    /// aborting draw path (ADR 0013 row 9; the hedge with `HK` is card PS-238).
+    /// A new device authentication key from the operating system generator
+    /// alone: 32 bytes from the crate's aborting draw path (ADR 0013 row 9,
+    /// "OS only otherwise").
+    ///
+    /// Only for a key made while **no profile is unlocked**: the temporary
+    /// device key of a linking bundle (ADR 0025 section 2.1: the new device has
+    /// no `HK` yet, and a hedge with another profile's key would add nothing)
+    /// and the stand-in keys of constant-work paths. A profile's own permanent
+    /// key comes from [`Self::generate_hedged`].
     ///
     /// # Errors
     ///
-    /// None today: a generator failure aborts the process (ADR 0013 section
-    /// 3.6). The `Result` stays for the hedged form of PS-238.
+    /// None in practice: a generator failure aborts the process (ADR 0013
+    /// section 3.6). The `Result` keeps the signature of
+    /// [`Self::generate_hedged`].
     pub fn generate() -> Result<Self, CryptoError> {
         let mut key = Self(Secret::zeroed());
         random::fill(key.0.fill_in_place());
+        Ok(key)
+    }
+
+    /// A new device authentication key for the unlocked profile of
+    /// `root_key`, hedged with its client hedge key `HK` (ADR 0013 row 9,
+    /// section 3.2): `S = HK`, `X` empty, domain
+    /// `pigeon.random.device-auth-key.v1`, empty context (a profile makes its
+    /// key once, so no counter is needed). The key stays unpredictable if
+    /// either the operating system generator or `HK` is good; `HK` is derived
+    /// here and wiped when the call returns.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if `HK` cannot be derived, which a 32-byte
+    /// output never causes. A generator failure aborts the process instead
+    /// (ADR 0013 section 3.6).
+    pub fn generate_hedged(root_key: &RootKey) -> Result<Self, CryptoError> {
+        let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;
+        let mut key = Self(Secret::zeroed());
+        random::hedged(
+            random::DEVICE_AUTH_KEY_DOMAIN,
+            hedge_key.expose(),
+            &[],
+            &[],
+            key.0.fill_in_place(),
+        );
         Ok(key)
     }
 
@@ -194,6 +241,7 @@ impl DeviceAuthSignature {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::random::tests::{counting, derive_with, kat, with_planted_r};
 
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
@@ -213,6 +261,36 @@ mod tests {
         let second = DeviceAuthKey::generate().expect("random");
         assert!(first.0.expose().iter().any(|byte| *byte != 0));
         assert_ne!(first.0.expose(), second.0.expose());
+    }
+
+    /// ADR 0013 rule 3.8.2: the row 9 derivation against the OpenSSL known
+    /// answer (`tests/vectors/hedge_kat_openssl.sh`, `R` = a0.., `HK` = 60..,
+    /// no `X`, empty context), also checked with Python `hmac`.
+    #[test]
+    fn the_hedged_derivation_matches_its_openssl_known_answer() {
+        let key: [u8; DEVICE_KEY_LEN] = derive_with(
+            &counting::<32>(0xa0),
+            random::DEVICE_AUTH_KEY_DOMAIN,
+            &counting::<32>(0x60),
+            &[],
+            &[],
+        );
+        assert_eq!(key, kat::<DEVICE_KEY_LEN>("device-auth-key"));
+    }
+
+    /// The OS-only constructor (linking and stand-in keys) does not read the
+    /// hedged path: a planted `R` does not reach it.
+    #[test]
+    fn the_os_only_key_does_not_use_the_hedged_draw() {
+        let r = [0x77_u8; 32];
+        let (first, second) = with_planted_r(r, || {
+            (
+                DeviceAuthKey::generate().expect("key"),
+                DeviceAuthKey::generate().expect("key"),
+            )
+        });
+        assert_ne!(first.0.expose(), second.0.expose());
+        assert_ne!(first.0.expose(), &r);
     }
 
     /// The same rule as for identity signatures: `s + L` verifies in

@@ -60,6 +60,12 @@ pub(crate) const WRAP_NONCE_DOMAIN: &[u8] = b"pigeon.random.wrap-nonce.v1";
 pub(crate) const DATABASE_KEY_DOMAIN: &[u8] = b"pigeon.random.database-key.v1";
 /// ADR 0013 row 8: the AES-GCM nonce of the wrapped database key.
 pub(crate) const DATABASE_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.database-key-nonce.v1";
+/// ADR 0013 row 9: the device auth key of an unlocked profile.
+pub(crate) const DEVICE_AUTH_KEY_DOMAIN: &[u8] = b"pigeon.random.device-auth-key.v1";
+/// ADR 0013 row 23: the AES-GCM nonce of the wrapped device auth key.
+pub(crate) const DEVICE_AUTH_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.device-auth-key-nonce.v1";
+/// ADR 0013 row 24: the AES-GCM nonce of the sealed private prekeys.
+pub(crate) const PRIVATE_PREKEYS_NONCE_DOMAIN: &[u8] = b"pigeon.random.private-prekeys-nonce.v1";
 /// ADR 0013 row 28: the AES-GCM nonce of a sealed mailbox key `MK`.
 pub(crate) const MAILBOX_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.mailbox-key-nonce.v1";
 /// ADR 0013 row 28: the AES-GCM nonce of a sealed mailbox write key `WK`.
@@ -525,6 +531,9 @@ pub(crate) mod tests {
             DATABASE_KEY_NONCE_DOMAIN,
             MAILBOX_KEY_NONCE_DOMAIN,
             MAILBOX_WRITE_KEY_NONCE_DOMAIN,
+            DEVICE_AUTH_KEY_DOMAIN,
+            DEVICE_AUTH_KEY_NONCE_DOMAIN,
+            PRIVATE_PREKEYS_NONCE_DOMAIN,
         ] {
             let segments: Vec<&[u8]> = domain.split(|byte| *byte == b'.').collect();
             assert_eq!(segments.first().copied(), Some(b"pigeon".as_slice()));

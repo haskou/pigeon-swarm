@@ -508,6 +508,7 @@ fn creation::PendingSeed::confirmation_group(&self)->usize
 fn creation::PendingSeed::expose_for_display<R>(&mut self,show:impl FnOnce(&str)->R)->Result<R,AlreadyDisplayed>
 fn creation::begin()->Result<PendingSeed,CryptoError>
 fn device_auth::DeviceAuthKey::generate()->Result<Self,CryptoError>
+fn device_auth::DeviceAuthKey::generate_hedged(root_key:&RootKey)->Result<Self,CryptoError>
 fn device_auth::DeviceAuthKey::public_key(&self)->Result<DeviceAuthPublicKey,CryptoError>
 fn device_auth::DeviceAuthKey::sign(&self,message:&[u8])->Result<DeviceAuthSignature,CryptoError>
 fn device_auth::DeviceAuthPublicKey::device_address_hash(&self)->[u8;DEVICE_ADDRESS_HASH_LEN]

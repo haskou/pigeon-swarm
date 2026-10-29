@@ -242,16 +242,14 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.handle-name-key.v1",
     "pigeon.governance-op.v1",
     "pigeon.mls-binding.v1",
-    // [A10] ADR 0013: PS-235 (the first six), then PS-238, PS-239, PS-240 and PS-211.
-    "pigeon.random.device-auth-key.v1",
+    // [A10] ADR 0013: PS-235 defined the first six and PS-238 the device auth
+    // key; PS-239, PS-240 and PS-211 follow.
     "pigeon.random.mailbox-id.v1",
     "pigeon.random.node-hedge-key.v1",
     "pigeon.random.os-keychain-value.v1",
     "pigeon.random.challenge-nonce.v1",
-    // [A17] ADR 0013 row 23: PS-238 hedges the wrap nonce of the device auth key.
-    "pigeon.random.device-auth-key-nonce.v1",
-    // [A18] ADR 0013 row 24: PS-238 hedges the seal nonce of the private prekeys.
-    "pigeon.random.private-prekeys-nonce.v1",
+    // [A17] and [A18] ADR 0013 rows 23 and 24: PS-238 defined both hedged
+    // nonces in `pigeon-crypto` ([A25]), so they left this list.
     // [A14] ADR 0014: PS-309 defines the four swarm-key prefixes in
     // `pigeon-proto`; PS-310 defined the two signing domains.
     "pigeon.identity-doc-key.v1",

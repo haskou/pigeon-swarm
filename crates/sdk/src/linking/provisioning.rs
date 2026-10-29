@@ -85,7 +85,8 @@ pub(super) struct Sealed {
     pub(super) blob: Vec<u8>,
     /// The session, to read the reply on (state `0x02`, one message sent).
     pub(super) session: ProvisioningSession,
-    /// The grants that did not fit, in order, for the `Put` after step 4.
+    /// The grants that did not fit, in order, for the overflow batches after
+    /// step 4 (ADR 0025 section 2.8.6).
     pub(super) overflow: Vec<CarriedGrant>,
     /// How many grants the message carries.
     pub(super) in_message: usize,
@@ -115,7 +116,11 @@ pub(super) fn seal_provisioning(
         clock,
     )?;
     let fixed = FRAME_OVERHEAD_BYTES + own.identity_doc.len() + own.device_list.len();
-    let plan = plan_grants(grants, entry_room(MAX_PROVISIONING_FRAME_BYTES, fixed))?;
+    let plan = plan_grants(
+        grants,
+        &own.grant_sender()?,
+        entry_room(MAX_PROVISIONING_FRAME_BYTES, fixed),
+    )?;
     let frame_length = fixed + payload_length(&plan);
     let pending = session.bind(own.device_key, own.verified_device_list)?;
     let mut plaintext = ProvisioningPlaintext::new(frame_length)?;

@@ -18,7 +18,7 @@ use pigeon_store::{
 
 use crate::{
     kdf_slots::{KdfSlot, exclusive_memory_lock},
-    linking::{CarriedGrant, plan_grants},
+    linking::{CarriedGrant, GrantSender, plan_grants},
     profile::{Profile, ProfileError},
 };
 
@@ -263,7 +263,8 @@ fn the_listed_grants_are_what_the_provisioning_planner_takes_and_it_orders_them(
     hold(&profile, 2, b"private", 5);
 
     let listed: Vec<CarriedGrant> = profile.received_grants().unwrap();
-    let plan = plan_grants(listed, ROOM_FOR_TWO_GRANTS).unwrap();
+    let nobody = GrantSender::from_parts([0xEE; 32], [0xEE; 32]);
+    let plan = plan_grants(listed, &nobody, ROOM_FOR_TWO_GRANTS).unwrap();
 
     assert_eq!(
         (plan.in_message.len(), plan.overflow.len(), plan.total),

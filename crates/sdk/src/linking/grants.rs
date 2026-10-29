@@ -2,13 +2,16 @@
 //! Which grants go in the provisioning and which follow it (ADR 0025 section
 //! 2.8.2, "Room"; ADR 0021 section 2.7, writer side).
 //!
-//! The provisioning carries every grant that fits, in the strictly ascending
-//! order of the payload. The rest, the **overflow**, does not fit the one
-//! 256 KiB message: it follows by `Put` into the new device's mailbox after
-//! linking step 4 (ADR 0021 section 2.5), and `total_grant_count` in the
-//! payload tells the new device to expect it.
+//! The provisioning carries the existing device's own grants and then every
+//! other grant that fits, in the strictly ascending order of the payload. The
+//! rest, the **overflow**, does not fit the one 256 KiB message: it follows
+//! after linking step 4 in overflow batches through the new device's intro
+//! queue, as own-device messages (ADR 0025 section 2.8.6), and
+//! `total_grant_count` in the payload tells the new device to expect it.
 
-use super::payload::{CarriedGrant, PAYLOAD_HEADER_BYTES};
+use pigeon_proto::identity_records::MAX_NETWORKS;
+
+use super::payload::{CarriedGrant, GrantSender, PAYLOAD_HEADER_BYTES};
 
 /// Why the grants cannot be planned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -20,13 +23,22 @@ pub enum GrantError {
     /// More grants than a count of 32 bits holds.
     #[error("there are more grants than the payload counts")]
     TooMany,
+    /// The existing device holds more own grants than an `IdentityDoc` lists
+    /// networks (at most one per network). The provisioning never drops an own
+    /// grant, so the caller has a bug and nothing is sent.
+    #[error("the existing device holds more own grants than an account has networks")]
+    TooManyOwnGrants,
+    /// The own grants alone do not fit the room of the provisioning.
+    #[error("the existing device's own grants do not fit the provisioning")]
+    OwnGrantsDoNotFit,
 }
 
 /// The grants split by what fits.
 pub struct GrantPlan {
     /// In the provisioning, ascending.
     pub in_message: Vec<CarriedGrant>,
-    /// Not in the provisioning, ascending, for the `Put` after step 4.
+    /// Not in the provisioning, ascending, for the overflow batches after
+    /// step 4 (ADR 0025 section 2.8.6).
     pub overflow: Vec<CarriedGrant>,
     /// Every grant, the two lists together.
     pub total: u32,
@@ -35,15 +47,25 @@ pub struct GrantPlan {
 /// Splits `grants` into the part that fits in `room` bytes of payload (after
 /// the payload header) and the overflow.
 ///
-/// The grants are put in the order of the payload; the message takes the
-/// longest prefix that fits, so the order of the message is the order of the
-/// payload and the overflow is a plain remainder.
+/// The grants of `own`, the existing device itself, are always in the message:
+/// the new device needs one of them to send the step-3 reply (ADR 0025 section
+/// 2.8.2, "Which entries the message takes"). The rest of the room takes the
+/// longest prefix of the other grants in the order of the payload, and the
+/// message is written in that order whichever grants it holds, so the overflow
+/// is a plain remainder of the other grants.
 ///
 /// # Errors
 ///
 /// [`GrantError::Duplicate`] for a repeated (sender, network);
-/// [`GrantError::TooMany`] past `u32::MAX` grants.
-pub fn plan_grants(mut grants: Vec<CarriedGrant>, room: usize) -> Result<GrantPlan, GrantError> {
+/// [`GrantError::TooMany`] past `u32::MAX` grants;
+/// [`GrantError::TooManyOwnGrants`] for more own grants than an `IdentityDoc`
+/// lists networks; [`GrantError::OwnGrantsDoNotFit`] when the own grants alone
+/// pass `room`. An own grant is never dropped to make a plan.
+pub fn plan_grants(
+    mut grants: Vec<CarriedGrant>,
+    own: &GrantSender,
+    room: usize,
+) -> Result<GrantPlan, GrantError> {
     let total = u32::try_from(grants.len()).map_err(|_| GrantError::TooMany)?;
     grants.sort_by(|left, right| left.order_key().cmp(&right.order_key()));
     if grants
@@ -52,22 +74,46 @@ pub fn plan_grants(mut grants: Vec<CarriedGrant>, room: usize) -> Result<GrantPl
     {
         return Err(GrantError::Duplicate);
     }
+    let (mut in_message, others): (Vec<CarriedGrant>, Vec<CarriedGrant>) = grants
+        .into_iter()
+        .partition(|carried| carried.sender() == own);
+    if in_message.len() > MAX_NETWORKS {
+        return Err(GrantError::TooManyOwnGrants);
+    }
+    let own_bytes: usize = in_message.iter().map(CarriedGrant::entry_len).sum();
+    let others_room = room
+        .checked_sub(own_bytes)
+        .ok_or(GrantError::OwnGrantsDoNotFit)?;
+    let others_count_cap = usize::from(u16::MAX) - in_message.len();
+    let (taken, overflow) = split_longest_prefix(others, others_room, others_count_cap);
+    in_message.extend(taken);
+    in_message.sort_by(|left, right| left.order_key().cmp(&right.order_key()));
+    Ok(GrantPlan {
+        in_message,
+        overflow,
+        total,
+    })
+}
+
+/// Splits ordered `grants` after the longest prefix of at most `count_cap`
+/// grants that takes at most `room` bytes.
+fn split_longest_prefix(
+    mut grants: Vec<CarriedGrant>,
+    room: usize,
+    count_cap: usize,
+) -> (Vec<CarriedGrant>, Vec<CarriedGrant>) {
     let mut used = 0_usize;
     let mut split = 0_usize;
     for grant in &grants {
         let next = used.saturating_add(grant.entry_len());
-        if next > room || split >= usize::from(u16::MAX) {
+        if next > room || split >= count_cap {
             break;
         }
         used = next;
         split += 1;
     }
     let overflow = grants.split_off(split);
-    Ok(GrantPlan {
-        in_message: grants,
-        overflow,
-        total,
-    })
+    (grants, overflow)
 }
 
 /// The room for entries in a frame of at most `frame_capacity` bytes whose
@@ -83,6 +129,17 @@ pub const fn entry_room(frame_capacity: usize, fixed_frame_bytes: usize) -> usiz
 mod tests {
     use super::*;
     use crate::linking::test_support::{grant, manual_clock};
+
+    /// A device that sent none of the test grants (they use bytes 1 to 5 and
+    /// 200 for the sender).
+    fn nobody() -> GrantSender {
+        GrantSender::from_parts([0xEE; 32], [0xEE; 32])
+    }
+
+    /// The sender `grant(byte, ..)` makes.
+    fn sender_of(byte: u8) -> GrantSender {
+        GrantSender::from_parts([byte; 32], [byte ^ 0xFF; 32])
+    }
 
     /// Bytes of one entry with the network id `public`: 64 for the sender, 80
     /// for the grant record.
@@ -103,7 +160,7 @@ mod tests {
             grant(1, b"public", clock.as_ref()),
             grant(2, b"public", clock.as_ref()),
         ];
-        let plan = plan_grants(grants, 3 * ENTRY).expect("plan");
+        let plan = plan_grants(grants, &nobody(), 3 * ENTRY).expect("plan");
         assert_eq!(senders(&plan.in_message), vec![1, 2, 3]);
         assert!(plan.overflow.is_empty());
         assert_eq!(plan.total, 3);
@@ -115,10 +172,75 @@ mod tests {
         let grants = (1..=5)
             .map(|sender| grant(sender, b"public", clock.as_ref()))
             .collect();
-        let plan = plan_grants(grants, 2 * ENTRY + ENTRY - 1).expect("plan");
+        let plan = plan_grants(grants, &nobody(), 2 * ENTRY + ENTRY - 1).expect("plan");
         assert_eq!(senders(&plan.in_message), vec![1, 2]);
         assert_eq!(senders(&plan.overflow), vec![3, 4, 5]);
         assert_eq!(plan.total, 5);
+    }
+
+    #[test]
+    fn an_own_grant_that_sorts_last_is_in_the_message_and_the_prefix_of_the_others_shrinks() {
+        let clock = manual_clock();
+        let grants = (1..=5)
+            .chain(std::iter::once(200))
+            .map(|sender| grant(sender, b"public", clock.as_ref()))
+            .collect();
+        let plan = plan_grants(grants, &sender_of(200), 3 * ENTRY).expect("plan");
+        assert_eq!(senders(&plan.in_message), vec![1, 2, 200]);
+        assert_eq!(senders(&plan.overflow), vec![3, 4, 5]);
+        assert_eq!(plan.total, 6);
+    }
+
+    #[test]
+    fn the_own_grants_leave_the_others_the_room_that_remains() {
+        let clock = manual_clock();
+        let grants = (1..=3)
+            .chain(std::iter::once(200))
+            .map(|sender| grant(sender, b"public", clock.as_ref()))
+            .collect();
+        let plan = plan_grants(grants, &sender_of(200), ENTRY + ENTRY - 1).expect("plan");
+        assert_eq!(senders(&plan.in_message), vec![200]);
+        assert_eq!(senders(&plan.overflow), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn own_grants_alone_that_pass_the_room_are_refused_not_dropped() {
+        let clock = manual_clock();
+        let grants = vec![
+            grant(200, b"public", clock.as_ref()),
+            grant(200, b"private", clock.as_ref()),
+        ];
+        assert_eq!(
+            plan_grants(grants, &sender_of(200), 2 * ENTRY - 1).err(),
+            Some(GrantError::OwnGrantsDoNotFit)
+        );
+    }
+
+    #[test]
+    fn sixty_four_own_grants_are_planned_and_sixty_five_are_refused() {
+        let clock = manual_clock();
+        let own_grants = |count: u8| -> Vec<CarriedGrant> {
+            (0..count)
+                .map(|index| grant(200, &[b'n', index], clock.as_ref()))
+                .collect()
+        };
+        let plan = plan_grants(own_grants(64), &sender_of(200), 64 * 200).expect("plan");
+        assert_eq!(plan.in_message.len(), 64);
+        assert_eq!(
+            plan_grants(own_grants(65), &sender_of(200), 1_000_000).err(),
+            Some(GrantError::TooManyOwnGrants)
+        );
+    }
+
+    #[test]
+    fn the_message_never_holds_more_than_the_count_cap_even_with_ample_room() {
+        let clock = manual_clock();
+        let grants: Vec<CarriedGrant> = (1..=5)
+            .map(|sender| grant(sender, b"public", clock.as_ref()))
+            .collect();
+        let (taken, left) = split_longest_prefix(grants, 100 * ENTRY, 1);
+        assert_eq!(senders(&taken), vec![1]);
+        assert_eq!(senders(&left), vec![2, 3, 4, 5]);
     }
 
     #[test]
@@ -127,7 +249,7 @@ mod tests {
         let grants = (1..=2)
             .map(|sender| grant(sender, b"public", clock.as_ref()))
             .collect();
-        let plan = plan_grants(grants, ENTRY - 1).expect("plan");
+        let plan = plan_grants(grants, &nobody(), ENTRY - 1).expect("plan");
         assert!(plan.in_message.is_empty());
         assert_eq!(plan.overflow.len(), 2);
         assert_eq!(plan.total, 2);
@@ -141,7 +263,7 @@ mod tests {
             grant(1, b"public", clock.as_ref()),
         ];
         assert_eq!(
-            plan_grants(grants, 10 * ENTRY).err(),
+            plan_grants(grants, &nobody(), 10 * ENTRY).err(),
             Some(GrantError::Duplicate)
         );
     }
@@ -153,7 +275,7 @@ mod tests {
             grant(1, b"public", clock.as_ref()),
             grant(2, b"public", clock.as_ref()),
         ];
-        assert!(plan_grants(grants, 10 * ENTRY).is_ok());
+        assert!(plan_grants(grants, &nobody(), 10 * ENTRY).is_ok());
     }
 
     #[test]

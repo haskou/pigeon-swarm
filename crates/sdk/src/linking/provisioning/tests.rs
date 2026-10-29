@@ -299,10 +299,127 @@ fn grants_that_do_not_fit_go_to_the_overflow_and_the_total_counts_them_all() {
     assert_eq!(parsed.total_grant_count(), 700);
     assert_eq!(parsed.grants().len(), sealed.in_message);
 
-    // The overflow continues the order: the first one is above the last sent.
+    // None of these grants is the device's own, so the message is a plain
+    // prefix: the first grant left is above the last one sent. (With own
+    // grants the message may hold an entry above the overflow, which is the
+    // point of the own-grants tests below.)
     let last_sent = parsed.grants().last().expect("grants sent");
     let first_left = sealed.overflow.first().expect("overflow");
     assert!(last_sent.order_key() < first_left.order_key());
+}
+
+/// 255-byte network ids make the longest entries (393 bytes); `index` keeps
+/// them distinct.
+fn long_network(index: u32) -> Vec<u8> {
+    let mut network = vec![b'n'; 255];
+    network[..4].copy_from_slice(&index.to_be_bytes());
+    network
+}
+
+/// A grant of the existing device itself for `network`.
+fn own_grant(
+    existing: &Existing,
+    network: Vec<u8>,
+    clock: &dyn pigeon_crypto::clock::Clock,
+) -> CarriedGrant {
+    let write_key = MailboxWriteKey::generate(None, clock).expect("write key");
+    CarriedGrant::new(
+        existing.own().grant_sender().expect("derived"),
+        WriteGrant::new(
+            NetworkId::new(network).expect("network id"),
+            MailboxId::new([7; 32]),
+            &write_key,
+            1,
+        ),
+    )
+}
+
+/// PS-720, ADR 0025 section 2.8.2 (amendment): the new device needs an own
+/// grant of the existing device to send the step-3 reply, so the message
+/// carries them whatever the account holds. The other grants are 700 whose
+/// sender sorts before the own one, so a plain canonical prefix would fill the
+/// room with them and push the own grant into the overflow.
+#[test]
+fn the_provisioning_always_carries_the_existing_device_own_grants() {
+    let (clock, existing, new) = devices();
+    let own_sender = existing.own().grant_sender().expect("derived");
+    let mut grants: Vec<CarriedGrant> = (0..700_u32)
+        .map(|index| grant(0, &long_network(index), clock.as_ref()))
+        .collect();
+    assert!(
+        grants.iter().all(|other| *other.sender() < own_sender),
+        "the own sender must sort last for this test to mean anything"
+    );
+    grants.push(own_grant(&existing, b"public".to_vec(), clock.as_ref()));
+
+    let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
+
+    assert_eq!(sealed.total, 701);
+    assert!(
+        sealed
+            .overflow
+            .iter()
+            .all(|left| *left.sender() != own_sender)
+    );
+    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    // The test the new device runs to find the grant it replies with
+    // (`put_reply`): the initiator's own address.
+    let initiator = existing
+        .verified_list
+        .active_device(existing.account.device_id())
+        .expect("this device is active");
+    let initiator_address = GrantSender::of_device(initiator.account_id(), initiator.key());
+    assert!(
+        parsed
+            .grants()
+            .iter()
+            .any(|carried| *carried.sender() == initiator_address),
+        "the new device finds no grant of the initiator to reply with"
+    );
+    assert_eq!(initiator_address, own_sender);
+}
+
+#[test]
+fn sixty_four_own_grants_all_arrive_beside_a_full_account() {
+    let (clock, existing, new) = devices();
+    let mut grants: Vec<CarriedGrant> = (0..700_u32)
+        .map(|index| grant(0, &long_network(index), clock.as_ref()))
+        .collect();
+    grants.extend(
+        (1000..1064_u32).map(|index| own_grant(&existing, long_network(index), clock.as_ref())),
+    );
+
+    let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
+
+    let own_sender = existing.own().grant_sender().expect("derived");
+    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    let own_in_message = parsed
+        .grants()
+        .iter()
+        .filter(|carried| *carried.sender() == own_sender)
+        .count();
+    assert_eq!(own_in_message, 64);
+    assert_eq!(sealed.total, 764);
+    assert_eq!(parsed.grants().len(), sealed.in_message);
+}
+
+#[test]
+fn more_than_sixty_four_own_grants_are_refused_not_truncated() {
+    let (clock, existing, new) = devices();
+    let grants: Vec<CarriedGrant> = (0..65_u32)
+        .map(|index| own_grant(&existing, long_network(index), clock.as_ref()))
+        .collect();
+    let refused = seal_provisioning(
+        &existing.own(),
+        &new.target(),
+        &NONCE,
+        grants,
+        clock as std::sync::Arc<dyn pigeon_crypto::clock::Clock>,
+    );
+    assert!(matches!(
+        refused.err(),
+        Some(LinkingError::Grants(GrantError::TooManyOwnGrants))
+    ));
 }
 
 #[test]

@@ -4,9 +4,10 @@
 //! binaries over TCP on the loopback address. The seed, the records, the
 //! temporary identity, the libsignal sessions, the mailbox registrations, the
 //! `DeviceList` and the node's checks are the real ones. The existing device
-//! is the real `ExistingDevice`; step 4 of the existing side (A9, the new
-//! `DeviceList`) is played by the test, signing and publishing the list with
-//! the account's keys, which is what any device that holds the seed can do.
+//! is the real `ExistingDevice`, including step 4 of its side (A9,
+//! `ExistingDevice::apply_reply`: the new `DeviceList` and the grants); the
+//! tests that need a list the existing device did not sign sign and publish it
+//! with the account's keys, which any device that holds the seed can do.
 //!
 //! The monotonic clock of the new device is moved by hand, so the 12 minutes
 //! of the wait and the 10 minutes of the reply do not run in real time.
@@ -59,15 +60,15 @@ use pigeon_proto::{
     mailbox_v1::{IntroTicket, LinkingBundleBytes},
 };
 use pigeon_sdk::{
-    Libp2pConnector, LinkingError, MailboxVault, SharedVault,
+    Libp2pConnector, LinkingError, MailboxVault, Profile, SharedVault,
     directory::DirectoryClient,
     error::TransportError,
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
         CancelHandle, CarriedGrant, CodeOrigin, DeviceDraft, DeviceDrafter, DraftError,
         ExistingDevice, GrantSender, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking,
-        NodeAddresses, OwnDevice, REPLY_DEADLINE, ReplyEvent, ReplyOutcome, WaitEnd, WaitStep,
-        Watch, WipeReason,
+        NodeAddresses, OwnDevice, REPLY_DEADLINE, ReplyEvent, ReplyOutcome, StepFour, WaitEnd,
+        WaitStep, Watch, WipeReason,
     },
     port::{DirectoryConnector, LinkingConnector, LinkingNode, NodeConnector, OwnMailboxNode as _},
 };
@@ -652,30 +653,62 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
         .pending()
         .expect("pending")
         .confirm_safety_number();
-    let reply = scene
-        .existing_device
-        .accept_reply(
-            &scene.world.existing.verified_list,
-            &scene.world.existing.verified_doc,
-        )
-        .expect("A6 to A8")
-        .expect("a held, confirmed reply");
-    assert_eq!(reply.device_key(), &scene.new_key());
-    assert_eq!(reply.grants().len(), 1, "one mailbox grant per network");
-    scene.existing_device.cancel_pending();
-
     // Before the listing there is nothing to link.
     let step = scene.linking.wait_step(&Libp2pConnector).await.unwrap();
     assert!(is_waiting(&step));
 
-    let list = scene.world.existing.signed_list(
-        2,
-        &scene
-            .world
-            .existing
-            .list_with(Some((scene.new_key(), false))),
+    // A6 to A9 through the one public entry: the reply is checked against the
+    // list fetched now, `DeviceList` v2 is signed and published, and the grants
+    // are stored after it (the cached list of `Scene` is not given to it).
+    let profile_directory = tempfile::tempdir().unwrap();
+    let profile = Profile::open_or_create(
+        &profile_directory.path().join("existing.db"),
+        b"linking new device test password",
+        SEED_TEXT,
+    )
+    .unwrap();
+    let mut directory = DirectoryClient::new(
+        Libp2pConnector
+            .connect_directory(&scene.world.addresses[0])
+            .await
+            .unwrap(),
     );
-    scene.world.publish_list(list).await;
+    let listed = scene
+        .existing_device
+        .apply_reply(StepFour {
+            directory: &mut directory,
+            profile: &profile,
+            account: &scene.world.existing.account,
+            identity_doc: &scene.world.existing.verified_doc,
+            identity_doc_bytes: &scene.world.existing.identity_doc,
+            held_device_list: &scene.world.existing.verified_list,
+        })
+        .await
+        .expect("A6 to A9")
+        .expect("a held, confirmed reply");
+    assert_eq!(listed.device_key(), &scene.new_key());
+    assert_eq!(listed.device_id(), id(2));
+    assert_eq!(listed.list_version(), 2);
+    let stored = profile.received_grants().unwrap();
+    assert_eq!(stored.len(), 1, "one mailbox grant per network");
+    assert!(scene.existing_device.pending().is_none());
+
+    let served = directory
+        .fetch_record(
+            RecordKind::DeviceList,
+            *scene
+                .world
+                .existing
+                .account
+                .account_id()
+                .unwrap()
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    for address in &scene.world.addresses[1..] {
+        publish(address, RecordKind::DeviceList, served.clone()).await;
+    }
     let WaitEnd::Linked(linked) = ended(scene.linking.wait_step(&Libp2pConnector).await.unwrap())
     else {
         panic!("the verified listing lists the device");
@@ -726,17 +759,7 @@ async fn the_existing_device_timing_out_after_the_reply_ends_in_the_deadline_wip
     // The existing device lets its pending state time out (LV10).
     scene.existing_monotonic.advance(REPLY_DEADLINE);
     assert!(scene.existing_device.pending().is_none());
-    assert!(
-        scene
-            .existing_device
-            .accept_reply(
-                &scene.world.existing.verified_list,
-                &scene.world.existing.verified_doc
-            )
-            .unwrap()
-            .is_none(),
-        "no confirmed reply, so no new list"
-    );
+    // No pending linking, so no confirmed reply and no new list.
 
     // The new device sees only the old list for the whole wait.
     scene.monotonic.advance(Duration::from_secs(60));
@@ -763,16 +786,6 @@ async fn the_existing_device_cancelling_after_the_reply_ends_in_the_deadline_wip
     existing_holds_the_reply(&mut scene).await;
     scene.existing_device.cancel_pending();
     assert!(scene.existing_device.pending().is_none());
-    assert!(
-        scene
-            .existing_device
-            .accept_reply(
-                &scene.world.existing.verified_list,
-                &scene.world.existing.verified_doc
-            )
-            .unwrap()
-            .is_none()
-    );
 
     // Nothing tells the new device: it waits, then the cap wipes it.
     scene.monotonic.advance(Duration::from_mins(5));

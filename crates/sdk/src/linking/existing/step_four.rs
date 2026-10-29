@@ -6,7 +6,7 @@
 //!
 //! [`ExistingDevice::apply_reply`] is the one entry. It reads the account's
 //! `DeviceList` fresh from the node and gives that list, not a cached one, to
-//! [`ExistingDevice::accept_reply`] (A7 against what is published now, review
+//! `ExistingDevice::accept_reply` (A7 against what is published now, review
 //! SL-PS024 I4). The publication, its deadline and the unknown outcome are in
 //! [`listing`]. The overflow grants that did not fit the provisioning are
 //! returned in [`LinkedDevice`]; their `Put` into the new device's mailbox is
@@ -94,7 +94,7 @@ impl ExistingDevice {
     /// device and stores its grants.
     ///
     /// In order: read the account's `DeviceList` from the node and verify it;
-    /// check the reply against it ([`ExistingDevice::accept_reply`], A7 and A8);
+    /// check the reply against it (`ExistingDevice::accept_reply`, A7 and A8);
     /// sign `DeviceList` v+1 under the lowest free device id and publish it
     /// (module `listing`); only when the node took it (or a fetch shows it lists the
     /// key) store the grants under the sender address of the new device; wipe

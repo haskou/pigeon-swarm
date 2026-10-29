@@ -173,7 +173,12 @@ impl ProfileInbox<'_> {
     /// [`ReceiveError::PrekeyAlreadySpent`]; [`ReceiveError::Contended`];
     /// [`ReceiveError::Store`] when a record cannot be read, sealed or
     /// replaced (the plaintext is dropped and the blob can be read again).
-    pub fn open(
+    ///
+    /// Crate-private on purpose (rule A1 of ADR 0025 section 2.8.4, review
+    /// SL-PS697 F1): the one public way to read the own mailbox is
+    /// [`ProfileInbox::open_or_link`], which asks the linking state first, so no
+    /// caller can hand a blob that names the pending identity to this handler.
+    pub(crate) fn open(
         &mut self,
         account: &Account,
         blob: &[u8],

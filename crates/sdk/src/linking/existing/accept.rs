@@ -10,7 +10,8 @@
 //!   does not decrypt on the pending temporary session, and the wait goes on.
 //!   A message that decrypts ends the wait (A4) and is read strictly (A3): a
 //!   refusal is A5, a confirmation is held, and anything else ends the linking.
-//! - [`ExistingDevice::accept_reply`] needs the local user's own confirmation of
+//! - `ExistingDevice::accept_reply` (crate-private; the public entry is
+//!   [`ExistingDevice::apply_reply`]) needs the local user's own confirmation of
 //!   the safety number (A6), then checks the key against the account's device
 //!   list (A7) and the grants against its networks (A8).
 //!
@@ -138,6 +139,11 @@ impl ExistingDevice {
     /// A6 to A8: the held reply, once the local user confirmed the safety
     /// number, checked against `device_list` and `identity_doc`.
     ///
+    /// Crate-private on purpose (review SL-PS697 F3, I4): `device_list` must be
+    /// the list fetched now, and the one caller that gives it is
+    /// [`ExistingDevice::apply_reply`]; a public entry would let a caller pass a
+    /// cached list.
+    ///
     /// A7 checks the key against this local list, the account's current
     /// verified `DeviceList` as this device holds it, not against the node's
     /// `DeviceListJoin` (which the new device has not written yet).
@@ -151,7 +157,7 @@ impl ExistingDevice {
     /// [`LinkingError::ReplyKeyIsTemporary`] and [`LinkingError::ReplyKeyKnown`]
     /// (A7), [`LinkingError::ReplyGrantForUnknownNetwork`] (A8). Each ends the
     /// linking and wipes the pending state.
-    pub fn accept_reply(
+    pub(crate) fn accept_reply(
         &mut self,
         device_list: &VerifiedDeviceList,
         identity_doc: &VerifiedIdentityDoc,

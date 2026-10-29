@@ -6,7 +6,8 @@
 //! [`ProfileInbox`]. [`ProfileInbox::open_or_link`] asks the
 //! [`ExistingDevice`] first: a blob that names the pending temporary identity
 //! is the linking handler's, and whatever the handler does with it, it is never
-//! given to [`ProfileInbox::open`] (review SL-PS024, I2 and I4).
+//! given to the normal handler (`ProfileInbox::open`, which is crate-private;
+//! review SL-PS024, I2 and I4).
 
 use pigeon_core::account::Account;
 use zeroize::Zeroizing;
@@ -42,7 +43,7 @@ impl ProfileInbox<'_> {
     /// # Errors
     /// [`InboxError::Linking`] for a reply that decrypted and then failed the
     /// strict reader; [`InboxError::Receive`] with the errors of
-    /// [`ProfileInbox::open`] for any other blob.
+    /// `ProfileInbox::open` (crate-private) for any other blob.
     pub fn open_or_link(
         &mut self,
         linking: &mut ExistingDevice,

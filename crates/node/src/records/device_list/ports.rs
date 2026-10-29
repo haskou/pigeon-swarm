@@ -81,7 +81,9 @@ pub struct PurgeScope<'transaction> {
 }
 
 impl<'transaction> PurgeScope<'transaction> {
-    pub(super) const fn new(connection: &'transaction Connection) -> Self {
+    /// A scope over the caller's open transaction. The caller (the `DeviceList`
+    /// store, or a test that models its transaction) owns the transaction.
+    pub(in crate::records) const fn new(connection: &'transaction Connection) -> Self {
         Self { connection }
     }
 

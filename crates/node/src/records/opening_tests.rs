@@ -26,7 +26,7 @@ use super::identity_doc::SqliteIdentityDocStore;
 use super::profile::SqliteProfileStore;
 
 /// The tables and triggers of the file, in the order they were created.
-const EXPECTED_SCHEMA: [(&str, &str); 20] = [
+const EXPECTED_SCHEMA: [(&str, &str); 39] = [
     ("table", "identity_docs"),
     ("table", "admitted_identities"),
     ("table", "admitted_identity_counter"),
@@ -48,6 +48,29 @@ const EXPECTED_SCHEMA: [(&str, &str); 20] = [
     ("trigger", "device_floors_need_an_identity_doc"),
     ("trigger", "prekey_pools_need_an_identity_doc"),
     ("trigger", "one_time_prekeys_need_an_identity_doc"),
+    // PS-767: the delete flag, then a delete guard and a key guard per table.
+    ("table", "record_delete_flag"),
+    ("trigger", "identity_docs_deletes_need_a_helper"),
+    ("trigger", "identity_docs_key_changes_need_a_helper"),
+    ("trigger", "admitted_identities_deletes_need_a_helper"),
+    ("trigger", "admitted_identities_key_changes_need_a_helper"),
+    ("trigger", "admitted_identity_counter_deletes_need_a_helper"),
+    (
+        "trigger",
+        "admitted_identity_counter_key_changes_need_a_helper",
+    ),
+    ("trigger", "profiles_deletes_need_a_helper"),
+    ("trigger", "profiles_key_changes_need_a_helper"),
+    ("trigger", "device_lists_deletes_need_a_helper"),
+    ("trigger", "device_lists_key_changes_need_a_helper"),
+    ("trigger", "device_bundles_deletes_need_a_helper"),
+    ("trigger", "device_bundles_key_changes_need_a_helper"),
+    ("trigger", "device_floors_deletes_need_a_helper"),
+    ("trigger", "device_floors_key_changes_need_a_helper"),
+    ("trigger", "prekey_pools_deletes_need_a_helper"),
+    ("trigger", "prekey_pools_key_changes_need_a_helper"),
+    ("trigger", "one_time_prekeys_deletes_need_a_helper"),
+    ("trigger", "one_time_prekeys_key_changes_need_a_helper"),
 ];
 
 /// Collaborators that never touch the file, so that the store under test is

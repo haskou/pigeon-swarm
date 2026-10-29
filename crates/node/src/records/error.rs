@@ -43,6 +43,11 @@ pub enum RecordStoreError {
     /// the implementor of the port, which must not put a secret in it.
     #[error("a record store collaborator failed")]
     Collaborator(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// A removal or purge helper asked to delete record rows without an open
+    /// transaction. The delete flag would then be committed on its own and
+    /// would let every later delete through, so the helper refuses instead.
+    #[error("a record deletion helper ran outside a transaction")]
+    DeleteGuardOutsideTransaction,
 }
 
 impl RecordStoreError {

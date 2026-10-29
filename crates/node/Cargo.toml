@@ -36,7 +36,7 @@ pigeon-net = { workspace = true }
 pigeon-platform = { workspace = true }
 pigeon-proto = { workspace = true }
 rand = { workspace = true }
-rusqlite = { workspace = true }
+rusqlite = { workspace = true, features = ["hooks"] }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

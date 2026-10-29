@@ -25,7 +25,9 @@
 //! that are no longer its own.
 
 pub mod bundle;
+mod connection_lock;
 mod database;
+mod delete_guard;
 mod device_floors;
 pub mod device_list;
 mod error;
@@ -42,6 +44,12 @@ mod write_path;
 #[cfg(test)]
 mod bundle_race_tests;
 #[cfg(test)]
+mod database_tests;
+#[cfg(test)]
+mod delete_guard_tests;
+#[cfg(test)]
+mod delete_lock_tests;
+#[cfg(test)]
 mod opening_tests;
 #[cfg(test)]
 mod overtaken_tests;
@@ -49,8 +57,6 @@ mod overtaken_tests;
 mod race_tests;
 #[cfg(test)]
 mod starvation_tests;
-#[cfg(test)]
-mod write_statement_tests;
 
 pub use error::RecordStoreError;
 pub use refusal::Refusal;

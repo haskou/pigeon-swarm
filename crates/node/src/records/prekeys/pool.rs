@@ -18,6 +18,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 
 use super::rate::TargetDevice;
 use crate::records::RecordStoreError;
+use crate::records::delete_guard;
 
 /// The tables. `position` is never reused, so the oldest key is the lowest
 /// position.
@@ -156,10 +157,15 @@ pub(in crate::records) fn take_oldest(
     let public_key = public_key
         .try_into()
         .map_err(|_| RecordStoreError::CorruptRecord)?;
-    connection.execute(
-        "DELETE FROM one_time_prekeys WHERE position = ?1",
-        [position],
-    )?;
+    // Serving a key is a removal helper: it deletes exactly the row it read,
+    // in the caller's transaction.
+    delete_guard::with_deletes(connection, || {
+        connection.execute(
+            "DELETE FROM one_time_prekeys WHERE position = ?1",
+            [position],
+        )?;
+        Ok(())
+    })?;
     Ok(Some(OneTimePrekey { id, public_key }))
 }
 
@@ -168,11 +174,15 @@ pub(super) fn delete_keys(
     connection: &Connection,
     target: &TargetDevice,
 ) -> Result<(), RecordStoreError> {
-    connection.execute(
-        "DELETE FROM one_time_prekeys WHERE account_id = ?1 AND device_id = ?2",
-        params![target.account_id.as_slice(), target.device_id.get()],
-    )?;
-    Ok(())
+    // Replacing a pool of another key is a removal helper: it deletes the old
+    // pool's keys in the caller's transaction.
+    delete_guard::with_deletes(connection, || {
+        connection.execute(
+            "DELETE FROM one_time_prekeys WHERE account_id = ?1 AND device_id = ?2",
+            params![target.account_id.as_slice(), target.device_id.get()],
+        )?;
+        Ok(())
+    })
 }
 
 /// Deletes the pool of device `device_id` of `account_id` if `writer_key` wrote

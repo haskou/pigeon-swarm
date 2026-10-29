@@ -6,6 +6,7 @@
 use pigeon_crypto::error::RecordError;
 
 use super::IdentityDocStore as _;
+use crate::records::delete_guard;
 use crate::records::device_list::AccountKeyLookup as _;
 use crate::records::fixtures::{Directory, account_id_of, doc_claiming};
 use crate::records::{RecordPublishOutcome, RecordStoreError};
@@ -151,12 +152,19 @@ fn a_stored_document_with_a_corrupted_signature_gives_no_keys() {
 fn a_stored_document_filed_under_another_account_is_an_error() {
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &[])).unwrap();
-    node.raw()
-        .execute(
+    // Filing a document under another key is a re-keying, which only a helper
+    // may do; the test models the corruption with one.
+    let mut connection = node.raw();
+    let transaction = connection.transaction().unwrap();
+    delete_guard::with_deletes(&transaction, || {
+        transaction.execute(
             "UPDATE identity_docs SET account_id = ?1",
             [node.bob.account_bytes().as_slice()],
-        )
-        .unwrap();
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    transaction.commit().unwrap();
     let restarted = node.another_docs_handle();
 
     assert!(matches!(

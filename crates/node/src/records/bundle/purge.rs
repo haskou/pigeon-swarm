@@ -16,6 +16,7 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 
 use super::schema::delete_written_by;
 use crate::records::RecordStoreError;
+use crate::records::delete_guard;
 use crate::records::device_list::{DevicePurge, PurgeScope};
 use crate::records::prekeys::pool;
 
@@ -33,9 +34,15 @@ impl DevicePurge for BundlePurge {
     ) -> Result<(), RecordStoreError> {
         let account = account_id.as_bytes();
         let key = key.serialize();
-        // Keyed by the writer: an id that already has a new holder keeps the
-        // new holder's rows.
-        delete_written_by(scope.connection(), account, device_id.get(), &key)?;
-        pool::delete_written_by(scope.connection(), account, device_id.get(), &key)
+        // The caller's transaction is a purge helper: the delete guards let it
+        // delete, and no other transaction may. The flag is cleared before this
+        // returns; the caller's commit or rollback decides whether the deletes
+        // stay.
+        delete_guard::with_deletes(scope.connection(), || {
+            // Keyed by the writer: an id that already has a new holder keeps the
+            // new holder's rows.
+            delete_written_by(scope.connection(), account, device_id.get(), &key)?;
+            pool::delete_written_by(scope.connection(), account, device_id.get(), &key)
+        })
     }
 }

@@ -11,6 +11,7 @@ use super::test_support::{
     Account, Device, Node, bundle_bytes, fresh_keys, revoking, set_of, standby_and_active,
 };
 use super::{BundlePublishOutcome, BundleStore as _};
+use crate::records::delete_guard;
 use crate::records::device_list::DeviceListStore as _;
 use crate::records::identity_doc::IdentityDocStore as _;
 use crate::records::prekeys::PrekeyPublishOutcome;
@@ -26,6 +27,19 @@ struct Floor {
 
 fn number_of(bytes: Option<Vec<u8>>) -> Option<u64> {
     bytes.map(|bytes| u64::from_be_bytes(bytes.try_into().expect("eight bytes")))
+}
+
+/// Deletes every floor row as a removal helper would: inside a transaction with
+/// the delete flag set, cleared before the commit.
+fn delete_all_floors_as_helper(node: &Node) {
+    let mut connection = node.raw();
+    let transaction = connection.transaction().unwrap();
+    delete_guard::with_deletes(&transaction, || {
+        transaction.execute("DELETE FROM device_floors", [])?;
+        Ok(())
+    })
+    .unwrap();
+    transaction.commit().unwrap();
 }
 
 /// The floor row of `device`, as Alice's account has it in the file.
@@ -146,10 +160,7 @@ fn a_key_that_is_active_again_refuses_a_bundle_at_or_below_its_old_floor() {
 
     // Control: the same history without the kept row accepts the old bundle.
     let (control, k1) = key_that_is_active_again();
-    control
-        .raw()
-        .execute("DELETE FROM device_floors", [])
-        .unwrap();
+    delete_all_floors_as_helper(&control);
     assert_eq!(
         bundle_outcome(&control, &k1, 5),
         BundlePublishOutcome::Accepted { version: 5 }
@@ -178,10 +189,7 @@ fn a_key_that_is_active_again_refuses_a_batch_at_or_below_its_old_sequence() {
 
     // Control: without the kept row the old sequence is accepted.
     let (control, k1) = key_that_is_active_again();
-    control
-        .raw()
-        .execute("DELETE FROM device_floors", [])
-        .unwrap();
+    delete_all_floors_as_helper(&control);
     assert!(matches!(
         batch_outcome(&control, &k1, 2),
         PrekeyPublishOutcome::Stored { .. }

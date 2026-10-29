@@ -23,6 +23,7 @@ use super::{AdmissionRefusal, IdentityAdmission, IdentityDocStore, account_of, a
 use crate::records::RecordStoreError;
 use crate::records::bundle;
 use crate::records::database::RecordDatabase;
+use crate::records::delete_guard;
 use crate::records::device_list::{self, AccountKeyLookup, RecordFormat};
 use crate::records::versioned::{
     self, FloorVerdict, Header, RecordPublishOutcome, RecordTable, StoredRecord, check_floor,
@@ -102,6 +103,14 @@ impl SqliteIdentityDocStore {
             admission,
             verified_keys: Mutex::new(KeyCache::default()),
         })
+    }
+
+    /// The database of this store, for tests that run a statement on the
+    /// connection the store uses (the delete guards of PS-767). Never part of
+    /// the product API.
+    #[cfg(test)]
+    pub(in crate::records) fn database_for_tests(&self) -> &RecordDatabase {
+        &self.database
     }
 
     /// The keys of a stored document, verified. A document that does not
@@ -211,13 +220,17 @@ impl IdentityDocStore for SqliteIdentityDocStore {
     ) -> Result<bool, RecordStoreError> {
         let mut connection = self.database.writer();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // The records that depend on the document go first and in the same
-        // transaction: a failure of any delete keeps all of them. The place of
-        // the account is freed by the delete of its document (a trigger).
-        bundle::delete_account(&transaction, account_id)?;
-        device_list::delete_row(&transaction, account_id)?;
-        versioned::delete(&transaction, RecordTable::Profile, account_id)?;
-        let removed = versioned::delete(&transaction, RecordTable::IdentityDoc, account_id)?;
+        // This transaction is the removal helper: the delete guards let it
+        // delete, and no other transaction may.
+        let removed = delete_guard::with_deletes(&transaction, || {
+            // The records that depend on the document go first and in the same
+            // transaction: a failure of any delete keeps all of them. The place
+            // of the account is freed by the delete of its document (a trigger).
+            bundle::delete_account(&transaction, account_id)?;
+            device_list::delete_row(&transaction, account_id)?;
+            versioned::delete(&transaction, RecordTable::Profile, account_id)?;
+            versioned::delete(&transaction, RecordTable::IdentityDoc, account_id)
+        })?;
         transaction.commit()?;
         self.forget(account_id);
         Ok(removed)

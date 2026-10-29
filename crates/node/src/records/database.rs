@@ -4,6 +4,12 @@
 //! every table and every guard trigger in one fixed order, so the file never
 //! depends on which store the node opened first.
 //!
+//! **Deletion is a helper's job (PS-767, decision D6 amended).** Every
+//! connection runs `PRAGMA recursive_triggers = ON`, so a `REPLACE` fires the
+//! same `DELETE` triggers as a plain `DELETE`; the guards, the helper flag and
+//! the lock that keeps a connection from switching them off are in
+//! [`super::delete_guard`].
+//!
 //! **Two connections, so reads do not queue behind writes.** SQLite lets one
 //! writer at a time into the file; a write that waits for the lock (up to
 //! [`BUSY_TIMEOUT`], behind a slow publisher on another handle or another
@@ -18,6 +24,8 @@ use std::time::Duration;
 use rusqlite::{Connection, TransactionBehavior};
 
 use super::RecordStoreError;
+use super::connection_lock;
+use super::delete_guard;
 use super::device_list;
 use super::versioned::RecordTable;
 use crate::store::lock;
@@ -47,8 +55,12 @@ pub(super) struct RecordDatabase {
 impl RecordDatabase {
     /// Opens (and creates, if needed) the database at `path`: WAL mode with
     /// `synchronous = FULL` (a floor lost to a power cut is a rollback hole,
-    /// ADR 0014 section 2.10), every table of the records and a trigger on each
-    /// table that refuses a row for an account without an `IdentityDoc`.
+    /// ADR 0014 section 2.10), recursive triggers on both connections (a
+    /// `REPLACE` must fire the delete guards), every table of the records, a
+    /// trigger on each table that refuses a row for an account without an
+    /// `IdentityDoc`, and delete and key-change guards on every table
+    /// ([`delete_guard`]). The connections are locked after that: they refuse a
+    /// schema change, an `ATTACH` and a `PRAGMA` that sets a value.
     ///
     /// The trigger closes the race that the order of the key lookup (before the
     /// lock, [`AccountKeyLookup`](super::device_list::AccountKeyLookup)) leaves
@@ -69,8 +81,10 @@ impl RecordDatabase {
         let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
         create_schema(&transaction)?;
         transaction.commit()?;
+        connection_lock::lock_writer(&writer)?;
         let reader = connect(path)?;
         reader.execute_batch("PRAGMA query_only = ON;")?;
+        connection_lock::lock_reader(&reader)?;
         Ok(Self {
             writer: Mutex::new(writer),
             reader: Mutex::new(reader),
@@ -110,13 +124,20 @@ impl std::fmt::Debug for RecordDatabase {
 fn connect(path: &Path) -> Result<Connection, RecordStoreError> {
     let connection = Connection::open(path)?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
+    // The delete guards of the protected tables must see the rows that a
+    // `REPLACE` or an `INSERT OR REPLACE` removes as part of the statement:
+    // SQLite fires `DELETE` triggers for those only when recursive triggers are
+    // on. Every connection that can write gets the pragma here, the one place
+    // both the writer and the reader are opened.
+    connection.execute_batch("PRAGMA recursive_triggers = ON;")?;
     Ok(connection)
 }
 
 /// Every table and trigger, in the one order of the file: the `IdentityDoc` that
 /// the others are guarded by with the count of identities admitted through this
-/// node (PS-371), the `Profile`, the `DeviceList` with the triggers
-/// of both, then the bundle and prekey tables with their own.
+/// node (PS-371), the `Profile`, the `DeviceList` with the triggers of both, the
+/// bundle and prekey tables with their own, then the delete flag and the guards of
+/// every table (PS-767).
 fn create_schema(connection: &Connection) -> Result<(), RecordStoreError> {
     RecordTable::IdentityDoc.create(connection)?;
     super::identity_doc::create_admitted_table(connection)?;
@@ -125,7 +146,9 @@ fn create_schema(connection: &Connection) -> Result<(), RecordStoreError> {
     for table in GUARDED_TABLES {
         guard_table(connection, table)?;
     }
-    super::bundle::create_tables(connection)
+    super::bundle::create_tables(connection)?;
+    delete_guard::create_flag_table(connection)?;
+    delete_guard::install_guards(connection)
 }
 
 /// Makes `table` refuse a row for an account without an `IdentityDoc`. `table`

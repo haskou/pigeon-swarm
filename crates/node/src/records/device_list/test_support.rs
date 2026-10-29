@@ -26,6 +26,7 @@ use super::{
     SqliteDeviceListStore,
 };
 use crate::records::RecordStoreError;
+use crate::records::delete_guard;
 use crate::records::identity_doc::{IdentityDocStore as _, SqliteIdentityDocStore};
 use crate::records::versioned::RecordPublishOutcome;
 use crate::store::lock;
@@ -176,14 +177,19 @@ impl DevicePurge for BundleSpy {
         device_id: DeviceId,
         key: &DeviceAuthPublicKey,
     ) -> Result<(), RecordStoreError> {
-        scope.connection().execute(
-            "DELETE FROM fake_bundles WHERE account = ?1 AND device_id = ?2 AND writer = ?3",
-            params![
-                account_id.as_bytes().as_slice(),
-                device_id.get(),
-                key.serialize().as_slice()
-            ],
-        )?;
+        // The table of the stand-in is in the guarded file like the real ones, so
+        // its purge is a helper too.
+        delete_guard::with_deletes(scope.connection(), || {
+            scope.connection().execute(
+                "DELETE FROM fake_bundles WHERE account = ?1 AND device_id = ?2 AND writer = ?3",
+                params![
+                    account_id.as_bytes().as_slice(),
+                    device_id.get(),
+                    key.serialize().as_slice()
+                ],
+            )?;
+            Ok(())
+        })?;
         if self.fail.load(Ordering::SeqCst) {
             return Err(RecordStoreError::Collaborator("disk full".into()));
         }

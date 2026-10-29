@@ -6,6 +6,7 @@
 
 use super::{AdmissionRefusal, IdentityDocStore as _};
 use crate::records::RecordPublishOutcome;
+use crate::records::delete_guard;
 use crate::records::device_list::AccountKeyLookup as _;
 use crate::records::fixtures::{
     Account, Directory, SEED_CAROL, Signature, doc_with_bad_signature, open_admission,
@@ -332,8 +333,21 @@ fn the_counter_row_equals_the_admitted_rows_after_admits_removals_and_retries() 
     assert_eq!(counter_row(&node), 2);
 }
 
+/// Deletes a row as a removal helper would: inside a transaction with the
+/// delete flag set, cleared before the commit.
+fn delete_as_helper(node: &Directory, sql: &str, account: &[u8; 32]) -> usize {
+    let mut connection = node.raw();
+    let transaction = connection.transaction().unwrap();
+    let deleted = delete_guard::with_deletes(&transaction, || {
+        Ok(transaction.execute(sql, [account.as_slice()])?)
+    })
+    .unwrap();
+    transaction.commit().unwrap();
+    deleted
+}
+
 #[test]
-fn deleting_a_document_row_directly_frees_its_place_and_the_counter() {
+fn a_helper_delete_of_a_document_row_frees_its_place_and_the_counter() {
     let node = Directory::with_admission(open_admission(2, &[SERVED]));
     let _ = node
         .docs
@@ -346,13 +360,11 @@ fn deleting_a_document_row_directly_frees_its_place_and_the_counter() {
     assert_eq!(counter_row(&node), 2);
 
     // A purge that does not go through `remove_account`.
-    let deleted = node
-        .raw()
-        .execute(
-            "DELETE FROM identity_docs WHERE account_id = ?1",
-            [node.alice.account_bytes().as_slice()],
-        )
-        .unwrap();
+    let deleted = delete_as_helper(
+        &node,
+        "DELETE FROM identity_docs WHERE account_id = ?1",
+        &node.alice.account_bytes(),
+    );
 
     assert_eq!(deleted, 1);
     assert_eq!(
@@ -367,7 +379,7 @@ fn deleting_a_document_row_directly_frees_its_place_and_the_counter() {
 }
 
 #[test]
-fn deleting_a_replicated_document_row_leaves_the_counter_alone() {
+fn a_helper_delete_of_a_replicated_document_row_leaves_the_counter_alone() {
     let node = Directory::with_admission(open_admission(2, &[SERVED]));
     let _ = node
         .docs
@@ -375,13 +387,11 @@ fn deleting_a_replicated_document_row_leaves_the_counter_alone() {
         .unwrap();
     let _ = node.docs.publish(&node.bob.doc(1, &[SERVED])).unwrap();
 
-    let _ = node
-        .raw()
-        .execute(
-            "DELETE FROM identity_docs WHERE account_id = ?1",
-            [node.bob.account_bytes().as_slice()],
-        )
-        .unwrap();
+    let _ = delete_as_helper(
+        &node,
+        "DELETE FROM identity_docs WHERE account_id = ?1",
+        &node.bob.account_bytes(),
+    );
 
     assert_eq!((admitted_count(&node), counter_row(&node)), (1, 1));
 }

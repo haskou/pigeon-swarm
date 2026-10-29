@@ -36,7 +36,7 @@ use crate::{
         },
         reply::{ReplyBody, write_reply},
         test_support::{
-            Existing, ManualMonotonic, NewDevice, ScriptedConnector, code_text, manual_clock,
+            Existing, ManualMonotonic, NewDevice, SEED, ScriptedConnector, code_text, manual_clock,
             millis_now, node_address, reply_blob,
         },
     },
@@ -308,10 +308,16 @@ impl Scene {
     /// A device that sent `grants` and holds the signed records of the first
     /// version of its account, in its profile and at the node.
     pub(crate) async fn linking(grants: Vec<CarriedGrant>) -> Self {
+        Self::linking_listing(&[b"public".to_vec()], grants).await
+    }
+
+    /// As [`Scene::linking`], for an account whose `IdentityDoc` lists exactly
+    /// `listed`.
+    pub(crate) async fn linking_listing(listed: &[Vec<u8>], grants: Vec<CarriedGrant>) -> Self {
         let lock = exclusive_memory_lock();
         let clock = manual_clock();
         let monotonic = ManualMonotonic::new();
-        let existing = Existing::new(clock.as_ref());
+        let existing = Existing::listing_networks(SEED, listed, clock.as_ref());
         let linking = Linking::begin(&clock, &monotonic, &existing, grants).await;
         let directory_dir = tempfile::tempdir().expect("directory");
         let profile = Profile::open_or_create(

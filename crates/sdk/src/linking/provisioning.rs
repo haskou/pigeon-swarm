@@ -24,6 +24,7 @@ use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     identity_records::{
         device_list::VerifiedDeviceList,
+        identity_doc::VerifiedIdentityDoc,
         linking_bundle::{target::VerifiedLinkingTarget, temporary::LINKING_NONCE_BYTES},
     },
     session::linking::{
@@ -31,7 +32,7 @@ use pigeon_crypto::{
         plaintext::{MAX_PROVISIONING_FRAME_BYTES, ProvisioningPlaintext},
     },
 };
-use pigeon_proto::identity_records::MAX_RECORD_BYTES;
+use pigeon_proto::identity_records::{MAX_RECORD_BYTES, NetworkId};
 
 use super::{
     LinkingError,
@@ -90,11 +91,16 @@ pub(super) struct Sealed {
     pub(super) overflow: Vec<CarriedGrant>,
     /// How many grants the message carries.
     pub(super) in_message: usize,
-    /// How many grants the account holds, all together.
+    /// How many grants the provisioning hands over, all together (those of
+    /// the networks the `IdentityDoc` lists).
     pub(super) total: u32,
 }
 
 /// Builds the plaintext and seals it to `target`.
+///
+/// Only the grants for a network the own `IdentityDoc` lists are carried
+/// (ADR 0025 section 2.8.2): the new device refuses a grant for any other
+/// network (N2), and the store keeps the grants of networks the account left.
 pub(super) fn seal_provisioning(
     own: &OwnDevice<'_>,
     target: &VerifiedLinkingTarget,
@@ -102,11 +108,35 @@ pub(super) fn seal_provisioning(
     grants: Vec<CarriedGrant>,
     clock: Arc<dyn Clock>,
 ) -> Result<Sealed, LinkingError> {
+    check_own_record_sizes(own)?;
+    let listing =
+        VerifiedIdentityDoc::verify(own.identity_doc, &own.account.account_id()?, None, None)
+            .map_err(|_| LinkingError::OwnRecordUnusable)?;
+    seal_for_networks(own, target, nonce, grants, clock, listing.network_ids())
+}
+
+/// An own record that is empty or larger than a record may be cannot be in a
+/// frame.
+fn check_own_record_sizes(own: &OwnDevice<'_>) -> Result<(), LinkingError> {
     for record in [own.identity_doc, own.device_list] {
         if record.is_empty() || record.len() > MAX_RECORD_BYTES {
             return Err(LinkingError::OwnRecordUnusable);
         }
     }
+    Ok(())
+}
+
+/// Seals for the networks `listed`, which the caller took from the own
+/// `IdentityDoc`.
+fn seal_for_networks(
+    own: &OwnDevice<'_>,
+    target: &VerifiedLinkingTarget,
+    nonce: &[u8; LINKING_NONCE_BYTES],
+    grants: Vec<CarriedGrant>,
+    clock: Arc<dyn Clock>,
+    listed: &[NetworkId],
+) -> Result<Sealed, LinkingError> {
+    check_own_record_sizes(own)?;
     let identity = own.account.identity()?;
     let mut session = ProvisioningSession::start(
         &identity,
@@ -120,6 +150,7 @@ pub(super) fn seal_provisioning(
         grants,
         &own.grant_sender()?,
         entry_room(MAX_PROVISIONING_FRAME_BYTES, fixed),
+        listed,
     )?;
     let frame_length = fixed + payload_length(&plan);
     let pending = session.bind(own.device_key, own.verified_device_list)?;
@@ -152,6 +183,22 @@ pub(super) fn seal_provisioning(
         total: plan.total,
         overflow: plan.overflow,
     })
+}
+
+/// As [`seal_provisioning`], for the networks `listed` whatever the own
+/// `IdentityDoc` lists and without checking that record. It exists so a test
+/// can seal what a sender that skips the filter or signs another record would
+/// send, to show the new device refuses it (N2); the product never calls it.
+#[cfg(test)]
+pub(super) fn seal_for_networks_unchecked(
+    own: &OwnDevice<'_>,
+    target: &VerifiedLinkingTarget,
+    nonce: &[u8; LINKING_NONCE_BYTES],
+    grants: Vec<CarriedGrant>,
+    clock: Arc<dyn Clock>,
+    listed: &[NetworkId],
+) -> Result<Sealed, LinkingError> {
+    seal_for_networks(own, target, nonce, grants, clock, listed)
 }
 
 /// The bytes of the payload of `plan`.

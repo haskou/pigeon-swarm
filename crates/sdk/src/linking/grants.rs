@@ -9,7 +9,7 @@
 //! queue, as own-device messages (ADR 0025 section 2.8.6), and
 //! `total_grant_count` in the payload tells the new device to expect it.
 
-use pigeon_proto::identity_records::MAX_NETWORKS;
+use pigeon_proto::identity_records::{MAX_NETWORKS, NetworkId};
 
 use super::payload::{CarriedGrant, GrantSender, PAYLOAD_HEADER_BYTES};
 
@@ -47,6 +47,15 @@ pub struct GrantPlan {
 /// Splits `grants` into the part that fits in `room` bytes of payload (after
 /// the payload header) and the overflow.
 ///
+/// Only grants for a network in `listed`, the networks of the `IdentityDoc`
+/// that goes in the same frame, are planned (ADR 0025 section 2.8.2, "Only the
+/// networks of the `IdentityDoc`"): the new device refuses a grant for any
+/// other network (N2), and the store keeps the grants of a network the account
+/// has left. The others are dropped first, own and not own, before the grants
+/// are counted, so [`GrantPlan::total`] is what the new device is to receive
+/// and a stale own grant of a left network never counts against the bound of
+/// one own grant per listed network.
+///
 /// The grants of `own`, the existing device itself, are always in the message:
 /// the new device needs one of them to send the step-3 reply (ADR 0025 section
 /// 2.8.2, "Which entries the message takes"). The rest of the room takes the
@@ -56,8 +65,9 @@ pub struct GrantPlan {
 ///
 /// # Errors
 ///
-/// [`GrantError::Duplicate`] for a repeated (sender, network);
-/// [`GrantError::TooMany`] past `u32::MAX` grants;
+/// [`GrantError::Duplicate`] for a repeated (sender, network) among the grants
+/// of a listed network;
+/// [`GrantError::TooMany`] past `u32::MAX` grants of listed networks;
 /// [`GrantError::TooManyOwnGrants`] for more own grants than an `IdentityDoc`
 /// lists networks; [`GrantError::OwnGrantsDoNotFit`] when the own grants alone
 /// pass `room`. An own grant is never dropped to make a plan.
@@ -65,7 +75,11 @@ pub fn plan_grants(
     mut grants: Vec<CarriedGrant>,
     own: &GrantSender,
     room: usize,
+    listed: &[NetworkId],
 ) -> Result<GrantPlan, GrantError> {
+    // First, before any count or bound: what the new device would refuse is
+    // not part of the plan (card PS-723, SL-PS720).
+    grants.retain(|carried| listed.contains(carried.grant().network_id()));
     let total = u32::try_from(grants.len()).map_err(|_| GrantError::TooMany)?;
     grants.sort_by(|left, right| left.order_key().cmp(&right.order_key()));
     if grants
@@ -130,6 +144,24 @@ mod tests {
     use super::*;
     use crate::linking::test_support::{grant, manual_clock};
 
+    /// The networks of `grants`: an `IdentityDoc` that lists all of them.
+    fn networks_of(grants: &[CarriedGrant]) -> Vec<NetworkId> {
+        grants
+            .iter()
+            .map(|carried| carried.grant().network_id().clone())
+            .collect()
+    }
+
+    /// `plan_grants` for an `IdentityDoc` that lists every network of `grants`.
+    fn plan_listing_all(
+        grants: Vec<CarriedGrant>,
+        own: &GrantSender,
+        room: usize,
+    ) -> Result<GrantPlan, GrantError> {
+        let listed = networks_of(&grants);
+        plan_grants(grants, own, room, &listed)
+    }
+
     /// A device that sent none of the test grants (they use bytes 1 to 5 and
     /// 200 for the sender).
     fn nobody() -> GrantSender {
@@ -160,7 +192,7 @@ mod tests {
             grant(1, b"public", clock.as_ref()),
             grant(2, b"public", clock.as_ref()),
         ];
-        let plan = plan_grants(grants, &nobody(), 3 * ENTRY).expect("plan");
+        let plan = plan_listing_all(grants, &nobody(), 3 * ENTRY).expect("plan");
         assert_eq!(senders(&plan.in_message), vec![1, 2, 3]);
         assert!(plan.overflow.is_empty());
         assert_eq!(plan.total, 3);
@@ -172,7 +204,7 @@ mod tests {
         let grants = (1..=5)
             .map(|sender| grant(sender, b"public", clock.as_ref()))
             .collect();
-        let plan = plan_grants(grants, &nobody(), 2 * ENTRY + ENTRY - 1).expect("plan");
+        let plan = plan_listing_all(grants, &nobody(), 2 * ENTRY + ENTRY - 1).expect("plan");
         assert_eq!(senders(&plan.in_message), vec![1, 2]);
         assert_eq!(senders(&plan.overflow), vec![3, 4, 5]);
         assert_eq!(plan.total, 5);
@@ -185,7 +217,7 @@ mod tests {
             .chain(std::iter::once(200))
             .map(|sender| grant(sender, b"public", clock.as_ref()))
             .collect();
-        let plan = plan_grants(grants, &sender_of(200), 3 * ENTRY).expect("plan");
+        let plan = plan_listing_all(grants, &sender_of(200), 3 * ENTRY).expect("plan");
         assert_eq!(senders(&plan.in_message), vec![1, 2, 200]);
         assert_eq!(senders(&plan.overflow), vec![3, 4, 5]);
         assert_eq!(plan.total, 6);
@@ -198,7 +230,7 @@ mod tests {
             .chain(std::iter::once(200))
             .map(|sender| grant(sender, b"public", clock.as_ref()))
             .collect();
-        let plan = plan_grants(grants, &sender_of(200), ENTRY + ENTRY - 1).expect("plan");
+        let plan = plan_listing_all(grants, &sender_of(200), ENTRY + ENTRY - 1).expect("plan");
         assert_eq!(senders(&plan.in_message), vec![200]);
         assert_eq!(senders(&plan.overflow), vec![1, 2, 3]);
     }
@@ -211,7 +243,7 @@ mod tests {
             grant(200, b"private", clock.as_ref()),
         ];
         assert_eq!(
-            plan_grants(grants, &sender_of(200), 2 * ENTRY - 1).err(),
+            plan_listing_all(grants, &sender_of(200), 2 * ENTRY - 1).err(),
             Some(GrantError::OwnGrantsDoNotFit)
         );
     }
@@ -224,10 +256,10 @@ mod tests {
                 .map(|index| grant(200, &[b'n', index], clock.as_ref()))
                 .collect()
         };
-        let plan = plan_grants(own_grants(64), &sender_of(200), 64 * 200).expect("plan");
+        let plan = plan_listing_all(own_grants(64), &sender_of(200), 64 * 200).expect("plan");
         assert_eq!(plan.in_message.len(), 64);
         assert_eq!(
-            plan_grants(own_grants(65), &sender_of(200), 1_000_000).err(),
+            plan_listing_all(own_grants(65), &sender_of(200), 1_000_000).err(),
             Some(GrantError::TooManyOwnGrants)
         );
     }
@@ -249,7 +281,7 @@ mod tests {
         let grants = (1..=2)
             .map(|sender| grant(sender, b"public", clock.as_ref()))
             .collect();
-        let plan = plan_grants(grants, &nobody(), ENTRY - 1).expect("plan");
+        let plan = plan_listing_all(grants, &nobody(), ENTRY - 1).expect("plan");
         assert!(plan.in_message.is_empty());
         assert_eq!(plan.overflow.len(), 2);
         assert_eq!(plan.total, 2);
@@ -263,7 +295,7 @@ mod tests {
             grant(1, b"public", clock.as_ref()),
         ];
         assert_eq!(
-            plan_grants(grants, &nobody(), 10 * ENTRY).err(),
+            plan_listing_all(grants, &nobody(), 10 * ENTRY).err(),
             Some(GrantError::Duplicate)
         );
     }
@@ -275,7 +307,49 @@ mod tests {
             grant(1, b"public", clock.as_ref()),
             grant(2, b"public", clock.as_ref()),
         ];
-        assert!(plan_grants(grants, &nobody(), 10 * ENTRY).is_ok());
+        assert!(plan_listing_all(grants, &nobody(), 10 * ENTRY).is_ok());
+    }
+
+    fn network(name: &[u8]) -> NetworkId {
+        NetworkId::new(name.to_vec()).expect("network id")
+    }
+
+    #[test]
+    fn grants_of_networks_the_identity_doc_does_not_list_are_dropped_and_not_counted() {
+        let clock = manual_clock();
+        let grants = vec![
+            grant(1, b"public", clock.as_ref()),
+            grant(1, b"left", clock.as_ref()),
+            grant(200, b"public", clock.as_ref()),
+            grant(200, b"left", clock.as_ref()),
+        ];
+        let plan =
+            plan_grants(grants, &sender_of(200), 10 * ENTRY, &[network(b"public")]).expect("plan");
+        assert_eq!(senders(&plan.in_message), vec![1, 200]);
+        assert!(plan.overflow.is_empty());
+        assert_eq!(plan.total, 2);
+    }
+
+    #[test]
+    fn stale_own_grants_of_left_networks_are_dropped_before_the_bound_of_sixty_four() {
+        let clock = manual_clock();
+        let name = |index: u8| [b'n', index];
+        let grants: Vec<CarriedGrant> = (0..65)
+            .map(|index| grant(200, &name(index), clock.as_ref()))
+            .collect();
+        let listed: Vec<NetworkId> = (0..64).map(|index| network(&name(index))).collect();
+        let plan = plan_grants(grants, &sender_of(200), 1_000_000, &listed).expect("plan");
+        assert_eq!(plan.in_message.len(), 64);
+        assert_eq!(plan.total, 64);
+    }
+
+    #[test]
+    fn a_plan_with_no_listed_network_carries_nothing() {
+        let clock = manual_clock();
+        let grants = vec![grant(1, b"public", clock.as_ref())];
+        let plan = plan_grants(grants, &nobody(), 10 * ENTRY, &[]).expect("plan");
+        assert!(plan.in_message.is_empty() && plan.overflow.is_empty());
+        assert_eq!(plan.total, 0);
     }
 
     #[test]

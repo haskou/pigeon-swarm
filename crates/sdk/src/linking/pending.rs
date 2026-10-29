@@ -168,20 +168,22 @@ impl PendingLinking {
         &mut self.session
     }
 
-    /// Every grant the account held when the provisioning was sent.
+    /// Every grant the provisioning was to hand over when it was sent: those of
+    /// the networks its `IdentityDoc` lists.
     #[must_use]
     pub const fn total_grants(&self) -> u32 {
         self.total_grants
     }
 
     /// The grants that did not fit the provisioning, in the payload's order.
-    /// They go to the new device's mailbox by `Put` after step 4 (A9).
+    /// They follow after step 4 in batches through the new device's intro
+    /// queue (ADR 0025 section 2.8.6), not by a `Put` into its mailbox.
     #[must_use]
     pub fn overflow_grants(&self) -> &[CarriedGrant] {
         &self.overflow
     }
 
-    /// Takes the overflow out for that `Put`, leaving none behind.
+    /// Takes the overflow out for those batches, leaving none behind.
     pub fn take_overflow_grants(&mut self) -> Vec<CarriedGrant> {
         std::mem::take(&mut self.overflow)
     }

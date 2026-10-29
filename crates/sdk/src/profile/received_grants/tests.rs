@@ -264,7 +264,11 @@ fn the_listed_grants_are_what_the_provisioning_planner_takes_and_it_orders_them(
 
     let listed: Vec<CarriedGrant> = profile.received_grants().unwrap();
     let nobody = GrantSender::from_parts([0xEE; 32], [0xEE; 32]);
-    let plan = plan_grants(listed, &nobody, ROOM_FOR_TWO_GRANTS).unwrap();
+    let networks: Vec<NetworkId> = listed
+        .iter()
+        .map(|carried| carried.grant().network_id().clone())
+        .collect();
+    let plan = plan_grants(listed, &nobody, ROOM_FOR_TWO_GRANTS, &networks).unwrap();
 
     assert_eq!(
         (plan.in_message.len(), plan.overflow.len(), plan.total),

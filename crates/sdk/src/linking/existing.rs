@@ -39,9 +39,11 @@ use crate::port::{LinkingConnector, LinkingNode};
 pub struct ProvisioningReceipt {
     /// The grants in the provisioning.
     pub grants_sent: usize,
-    /// The grants that did not fit and wait for the `Put` after step 4.
+    /// The grants that did not fit and follow after step 4 in batches through
+    /// the new device's intro queue (ADR 0025 section 2.8.6).
     pub grants_pending: usize,
-    /// Every grant the account held, the two together.
+    /// Every grant the provisioning is to hand over, the two together: the
+    /// grants of the networks the `IdentityDoc` lists (ADR 0025 section 2.8.2).
     pub grants_total: u32,
 }
 
@@ -129,8 +131,12 @@ impl ExistingDevice {
     /// pending linking.
     ///
     /// `grants` are every grant the account holds (its own and the received
-    /// ones). They go in the provisioning in the payload's order as far as
-    /// they fit; the rest waits in the pending state.
+    /// ones). Those for a network the `IdentityDoc` of `own` does not list are
+    /// dropped (the new device refuses them, N2). The others go in the
+    /// provisioning in the payload's order as far as they fit; the rest, the
+    /// overflow, waits in the pending state and follows in batches through the
+    /// new device's intro queue after step 4, not by a `Put` into its mailbox
+    /// (ADR 0025 section 2.8.6, option C4; C3 was rejected).
     ///
     /// The temporary account is remembered as provisioned before the blob is
     /// put: a put that fails after the node took the blob must not allow a

@@ -78,7 +78,8 @@ pub enum LinkingError {
     #[error("two different accounts answered the linking invitation")]
     AnotherDeviceAnswered,
     /// The device's own `IdentityDoc` or `DeviceList` is empty or larger than a
-    /// record may be, so no frame can carry it.
+    /// record may be, so no frame can carry it, or its `IdentityDoc` is not a
+    /// valid record of the device's own account.
     #[error("an own record does not fit the provisioning frame")]
     OwnRecordUnusable,
     /// The grants cannot be put in a provisioning.

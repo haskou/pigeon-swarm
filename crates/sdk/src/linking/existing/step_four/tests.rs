@@ -18,7 +18,7 @@ use super::{
 use crate::linking::{
     GrantSender, LinkingError, PENDING_LINKING_TIMEOUT,
     existing::tests::scene::{Publish, Request, Scene, permanent_key},
-    test_support::{grant, write_grant},
+    test_support::write_grant,
 };
 use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
 
@@ -394,18 +394,15 @@ async fn a_list_that_cannot_be_fetched_keeps_the_pending_linking_and_the_held_re
 
 #[tokio::test]
 async fn the_grants_that_did_not_fit_the_provisioning_come_back_in_order() {
-    let grants: Vec<_> = (0..700_u32)
-        .map(|index| {
-            let mut network = vec![b'n'; 255];
-            network[..4].copy_from_slice(&index.to_be_bytes());
-            grant(
-                1,
-                &network,
-                crate::linking::test_support::manual_clock().as_ref(),
-            )
-        })
-        .collect();
-    let mut scene = Scene::linking(grants).await;
+    // 64 networks, one of them `public`, the network of the reply's grant.
+    let mut listed = crate::linking::test_support::full_account_networks();
+    listed[0] = b"public".to_vec();
+    let grants = crate::linking::test_support::early_grants(
+        700,
+        &listed,
+        crate::linking::test_support::manual_clock().as_ref(),
+    );
+    let mut scene = Scene::linking_listing(&listed, grants).await;
     assert!(scene.receipt.grants_pending > 0);
     let waiting: Vec<(GrantSender, Vec<u8>)> = scene
         .device

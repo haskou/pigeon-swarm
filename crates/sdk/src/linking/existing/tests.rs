@@ -20,8 +20,8 @@ use crate::linking::{
     grants::GrantError,
     payload::parse_payload,
     test_support::{
-        Existing, ManualMonotonic, NewDevice, ScriptedConnector, code_text, grant, manual_clock,
-        millis_now, node_address, payload_of,
+        Existing, ManualMonotonic, NewDevice, SEED, ScriptedConnector, code_text, early_grants,
+        full_account_networks, grant, manual_clock, millis_now, node_address, payload_of,
     },
 };
 
@@ -41,8 +41,13 @@ struct Scene {
 }
 
 fn scene() -> Scene {
+    scene_listing(&[b"public".to_vec()])
+}
+
+/// A scene whose existing device lists exactly `listed` in its `IdentityDoc`.
+fn scene_listing(listed: &[Vec<u8>]) -> Scene {
     let clock = manual_clock();
-    let existing = Existing::new(clock.as_ref());
+    let existing = Existing::listing_networks(SEED, listed, clock.as_ref());
     let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
     let (address, peer) = node_address();
     let code = code_text(&address, &new.bundle, NONCE);
@@ -283,14 +288,9 @@ async fn a_confirmed_offer_that_waited_past_the_bundle_age_is_refused_at_the_sen
 
 #[tokio::test]
 async fn the_grants_that_do_not_fit_wait_in_the_pending_state_in_order() {
-    let mut scene = scene();
-    let grants: Vec<CarriedGrant> = (0..700_u32)
-        .map(|index| {
-            let mut network = vec![b'n'; 255];
-            network[..4].copy_from_slice(&index.to_be_bytes());
-            grant(1, &network, scene.clock.as_ref())
-        })
-        .collect();
+    let listed = full_account_networks();
+    let mut scene = scene_listing(&listed);
+    let grants = early_grants(700, &listed, scene.clock.as_ref());
     let receipt = scene.send(grants).await.expect("sent");
     assert_eq!(receipt.grants_total, 700);
     assert_eq!(receipt.grants_sent + receipt.grants_pending, 700);

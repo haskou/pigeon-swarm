@@ -14,7 +14,10 @@ use super::*;
 use crate::linking::{
     grants::GrantError,
     payload::parse_payload,
-    test_support::{Existing, NewDevice, grant, manual_clock, payload_of, provision},
+    test_support::{
+        Existing, NewDevice, SEED, early_grants, full_account_networks, grant, long_network,
+        manual_clock, payload_of, provision,
+    },
 };
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [5; LINKING_NONCE_BYTES];
@@ -41,6 +44,21 @@ fn devices() -> (
 ) {
     let clock = manual_clock();
     let existing = Existing::new(clock.as_ref());
+    let new = NewDevice::new(clock.as_ref(), 0);
+    (clock, existing, new)
+}
+
+/// An existing device whose `IdentityDoc` lists exactly `listed`, and a new
+/// device.
+fn devices_listing(
+    listed: &[Vec<u8>],
+) -> (
+    std::sync::Arc<pigeon_platform::clock::ManualClock>,
+    Existing,
+    NewDevice,
+) {
+    let clock = manual_clock();
+    let existing = Existing::listing_networks(SEED, listed, clock.as_ref());
     let new = NewDevice::new(clock.as_ref(), 0);
     (clock, existing, new)
 }
@@ -196,7 +214,11 @@ const _: fn(OwnDevice<'_>) = |own| {
 
 #[test]
 fn the_grants_arrive_in_order_whatever_the_order_they_were_given_in() {
-    let (clock, existing, new) = devices();
+    let (clock, existing, new) = devices_listing(&[
+        b"public".to_vec(),
+        b"private-a".to_vec(),
+        b"private-b".to_vec(),
+    ]);
     let grants = vec![
         grant(3, b"public", clock.as_ref()),
         grant(1, b"private-b", clock.as_ref()),
@@ -276,21 +298,17 @@ fn the_ciphertext_has_the_same_size_for_no_grant_and_for_many() {
 
 #[test]
 fn grants_that_do_not_fit_go_to_the_overflow_and_the_total_counts_them_all() {
-    let (clock, existing, new) = devices();
+    let listed = full_account_networks();
+    let (clock, existing, new) = devices_listing(&listed);
     // 255-byte network ids make the longest entries: 393 bytes each, so about
-    // 650 fit beside the two records and 700 do not.
-    let grants: Vec<CarriedGrant> = (0..700_u32)
-        .map(|index| {
-            let mut network = vec![b'n'; 255];
-            network[..4].copy_from_slice(&index.to_be_bytes());
-            grant(1, &network, clock.as_ref())
-        })
-        .collect();
+    // 590 fit beside the two records (the `IdentityDoc` of 64 such networks is
+    // 17 KiB) and 700 do not.
+    let grants = early_grants(700, &listed, clock.as_ref());
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
     assert_eq!(sealed.total, 700);
     assert_eq!(sealed.in_message + sealed.overflow.len(), 700);
     assert!(
-        (600..700).contains(&sealed.in_message),
+        (500..700).contains(&sealed.in_message),
         "{}",
         sealed.in_message
     );
@@ -306,14 +324,6 @@ fn grants_that_do_not_fit_go_to_the_overflow_and_the_total_counts_them_all() {
     let last_sent = parsed.grants().last().expect("grants sent");
     let first_left = sealed.overflow.first().expect("overflow");
     assert!(last_sent.order_key() < first_left.order_key());
-}
-
-/// 255-byte network ids make the longest entries (393 bytes); `index` keeps
-/// them distinct.
-fn long_network(index: u32) -> Vec<u8> {
-    let mut network = vec![b'n'; 255];
-    network[..4].copy_from_slice(&index.to_be_bytes());
-    network
 }
 
 /// A grant of the existing device itself for `network`.
@@ -341,11 +351,11 @@ fn own_grant(
 /// room with them and push the own grant into the overflow.
 #[test]
 fn the_provisioning_always_carries_the_existing_device_own_grants() {
-    let (clock, existing, new) = devices();
+    let mut listed: Vec<Vec<u8>> = (0..63_u32).map(long_network).collect();
+    listed.push(b"public".to_vec());
+    let (clock, existing, new) = devices_listing(&listed);
     let own_sender = existing.own().grant_sender().expect("derived");
-    let mut grants: Vec<CarriedGrant> = (0..700_u32)
-        .map(|index| grant(0, &long_network(index), clock.as_ref()))
-        .collect();
+    let mut grants = early_grants(700, &listed, clock.as_ref());
     assert!(
         grants.iter().all(|other| *other.sender() < own_sender),
         "the own sender must sort last for this test to mean anything"
@@ -381,12 +391,13 @@ fn the_provisioning_always_carries_the_existing_device_own_grants() {
 
 #[test]
 fn sixty_four_own_grants_all_arrive_beside_a_full_account() {
-    let (clock, existing, new) = devices();
-    let mut grants: Vec<CarriedGrant> = (0..700_u32)
-        .map(|index| grant(0, &long_network(index), clock.as_ref()))
-        .collect();
+    let listed = full_account_networks();
+    let (clock, existing, new) = devices_listing(&listed);
+    let mut grants = early_grants(700, &listed, clock.as_ref());
     grants.extend(
-        (1000..1064_u32).map(|index| own_grant(&existing, long_network(index), clock.as_ref())),
+        listed
+            .iter()
+            .map(|network| own_grant(&existing, network.clone(), clock.as_ref())),
     );
 
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
@@ -404,17 +415,23 @@ fn sixty_four_own_grants_all_arrive_beside_a_full_account() {
 }
 
 #[test]
-fn more_than_sixty_four_own_grants_are_refused_not_truncated() {
+fn more_than_sixty_four_own_grants_of_listed_networks_are_refused_not_truncated() {
+    // An `IdentityDoc` lists at most 64 networks, so 65 listed ones come from a
+    // caller that built its list by hand: the plan still refuses them.
     let (clock, existing, new) = devices();
+    let listed: Vec<NetworkId> = (0..65_u32)
+        .map(|index| NetworkId::new(long_network(index)).expect("network id"))
+        .collect();
     let grants: Vec<CarriedGrant> = (0..65_u32)
         .map(|index| own_grant(&existing, long_network(index), clock.as_ref()))
         .collect();
-    let refused = seal_provisioning(
+    let refused = super::seal_for_networks_unchecked(
         &existing.own(),
         &new.target(),
         &NONCE,
         grants,
         clock as std::sync::Arc<dyn pigeon_crypto::clock::Clock>,
+        &listed,
     );
     assert!(matches!(
         refused.err(),
@@ -424,14 +441,9 @@ fn more_than_sixty_four_own_grants_are_refused_not_truncated() {
 
 #[test]
 fn the_message_never_passes_the_bucket_even_with_more_grants_than_fit() {
-    let (clock, existing, new) = devices();
-    let grants: Vec<CarriedGrant> = (0..900_u32)
-        .map(|index| {
-            let mut network = vec![b'n'; 255];
-            network[..4].copy_from_slice(&index.to_be_bytes());
-            grant(2, &network, clock.as_ref())
-        })
-        .collect();
+    let listed = full_account_networks();
+    let (clock, existing, new) = devices_listing(&listed);
+    let grants = early_grants(900, &listed, clock.as_ref());
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
     assert!(sealed.overflow.len() >= 200);
     assert!(bound.frame().len() < PROVISIONING_PLAINTEXT_BYTES);
@@ -483,4 +495,80 @@ fn the_provisioning_session_accepts_no_second_seal() {
         .bind(&existing.device_key, &existing.verified_list)
         .err();
     assert!(again.is_some(), "a sealed session binds nothing more");
+}
+
+/// The network names of the grants a provisioning carries, in payload order.
+fn carried_networks(frame: &[u8]) -> Vec<Vec<u8>> {
+    parse_payload(payload_of(frame))
+        .expect("strict reader")
+        .grants()
+        .iter()
+        .map(|carried| carried.grant().network_id().as_bytes().to_vec())
+        .collect()
+}
+
+/// PS-723, ADR 0025 section 2.8.2 ("Only the networks of the `IdentityDoc`"):
+/// the new device refuses a grant for a network its frame's `IdentityDoc` does
+/// not list (N2), and the store keeps grants of networks the account left, so
+/// the plan drops them, the existing device's own ones and the others, and
+/// `total_grant_count` counts only what remains.
+#[test]
+fn the_plan_carries_only_grants_for_networks_of_the_identity_doc() {
+    let (clock, existing, new) = devices();
+    let grants = vec![
+        own_grant(&existing, b"public".to_vec(), clock.as_ref()),
+        own_grant(&existing, b"left-network".to_vec(), clock.as_ref()),
+        grant(1, b"public", clock.as_ref()),
+        grant(2, b"left-network", clock.as_ref()),
+    ];
+
+    let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
+
+    assert_eq!(
+        carried_networks(bound.frame()),
+        vec![b"public".to_vec(), b"public".to_vec()]
+    );
+    assert_eq!(sealed.total, 2);
+    assert_eq!(sealed.in_message, 2);
+    assert!(sealed.overflow.is_empty());
+}
+
+/// PS-723 (SL-PS720): stale own grants of networks the account left must not
+/// keep blocking a linking. 64 listed networks with an own grant each, plus an
+/// own grant of a left network: 65 own grants in the store, 64 in the plan.
+#[test]
+fn stale_own_grants_of_left_networks_do_not_count_against_the_sixty_four_own_grants() {
+    let clock = manual_clock();
+    let listed: Vec<Vec<u8>> = (0..64_u32).map(long_network).collect();
+    let existing = Existing::listing_networks(SEED, &listed, clock.as_ref());
+    let new = NewDevice::new(clock.as_ref(), 0);
+    let mut grants: Vec<CarriedGrant> = listed
+        .iter()
+        .map(|network| own_grant(&existing, network.clone(), clock.as_ref()))
+        .collect();
+    grants.push(own_grant(&existing, long_network(1_000), clock.as_ref()));
+    assert_eq!(grants.len(), 65);
+
+    let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
+
+    assert_eq!(sealed.total, 64);
+    assert_eq!(carried_networks(bound.frame()), listed);
+}
+
+/// The product seals only a record that is its own account's: a foreign
+/// `IdentityDoc` gives no listing to filter by.
+#[test]
+fn an_identity_doc_of_another_account_is_refused_before_anything_is_sealed() {
+    let (clock, existing, new) = devices();
+    let stranger = Existing::with_seed(
+        b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+        clock.as_ref(),
+    );
+    let mut own = existing.own();
+    own.identity_doc = &stranger.identity_doc;
+    let refused = seal_provisioning(&own, &new.target(), &NONCE, Vec::new(), clock);
+    assert!(matches!(
+        refused.err(),
+        Some(LinkingError::OwnRecordUnusable)
+    ));
 }

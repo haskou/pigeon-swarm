@@ -73,12 +73,23 @@ impl Existing {
         Self::with_seed(SEED, clock)
     }
 
-    /// An existing device of the account of `seed_bytes`.
+    /// An existing device of the account of `seed_bytes`, whose `IdentityDoc`
+    /// lists the one network `public`.
     pub(super) fn with_seed(seed_bytes: &[u8; 64], clock: &dyn Clock) -> Self {
+        Self::listing_networks(seed_bytes, &[b"public".to_vec()], clock)
+    }
+
+    /// An existing device of the account of `seed_bytes`, whose `IdentityDoc`
+    /// lists exactly `listed` (at most 64 networks).
+    pub(super) fn listing_networks(
+        seed_bytes: &[u8; 64],
+        listed: &[Vec<u8>],
+        clock: &dyn Clock,
+    ) -> Self {
         let account =
             Account::from_seed_bytes(seed_bytes, RegistrationId::generate()).expect("account");
         let device_key = DeviceAuthKey::generate().expect("device key");
-        let networks = network_ids(&[b"public".to_vec()]).expect("networks");
+        let networks = network_ids(listed).expect("networks");
         let records = first_records(&account, &device_key, networks, clock).expect("records");
         let doc = VerifiedIdentityDoc::verify(
             &records.identity_doc,
@@ -442,6 +453,68 @@ pub(super) fn provision(
     .expect("sealed");
     let bound = new.receive(existing, &sealed.blob, Arc::clone(clock) as Arc<dyn Clock>);
     (sealed, bound)
+}
+
+/// 255-byte network ids make the longest entries (393 bytes); `index` keeps
+/// them distinct.
+pub(super) fn long_network(index: u32) -> Vec<u8> {
+    let mut network = vec![b'n'; 255];
+    network[..4].copy_from_slice(&index.to_be_bytes());
+    network
+}
+
+/// The 64 networks of a full account (the most an `IdentityDoc` lists), each
+/// with the longest id so that a grant takes the longest entry.
+pub(super) fn full_account_networks() -> Vec<Vec<u8>> {
+    (0..64_u32).map(long_network).collect()
+}
+
+/// `count` grants of other devices of the account spread over `listed`, in
+/// the order of the payload before any own grant: the account part of their
+/// sender is all zeros, which sorts before any real account.
+pub(super) fn early_grants(
+    count: usize,
+    listed: &[Vec<u8>],
+    clock: &dyn Clock,
+) -> Vec<CarriedGrant> {
+    (0..count)
+        .map(|index| {
+            let device = u8::try_from(index / listed.len()).expect("at most 256 devices");
+            let key = MailboxWriteKey::generate(None, clock).expect("write key");
+            CarriedGrant::new(
+                GrantSender::from_parts([0; 32], [device; 32]),
+                WriteGrant::new(
+                    NetworkId::new(listed[index % listed.len()].clone()).expect("network id"),
+                    MailboxId::new([device; 32]),
+                    &key,
+                    1,
+                ),
+            )
+        })
+        .collect()
+}
+
+/// Seals as a sender that does not filter its grants by the networks of its
+/// `IdentityDoc` would, or that sends a record the product would not (the
+/// product path is [`provision`]): `listed` are the networks the plan keeps,
+/// whatever the own `IdentityDoc` lists.
+pub(super) fn provision_unchecked(
+    existing: &Existing,
+    new: &NewDevice,
+    nonce: &[u8; LINKING_NONCE_BYTES],
+    grants: Vec<CarriedGrant>,
+    listed: &[NetworkId],
+    clock: &Arc<ManualClock>,
+) -> super::provisioning::Sealed {
+    super::provisioning::seal_for_networks_unchecked(
+        &existing.own(),
+        &new.target(),
+        nonce,
+        grants,
+        Arc::clone(clock) as Arc<dyn Clock>,
+        listed,
+    )
+    .expect("sealed")
 }
 
 /// Seals `payload`, whatever it holds, as the provisioning of `existing` to

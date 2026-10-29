@@ -19,7 +19,7 @@ use crate::linking::{
     payload::{CarriedGrant, PayloadError},
     test_support::{
         Existing, NewDevice, bare_payload, grant, manual_clock, millis_now, provision,
-        seal_payload_bytes, seal_payload_with_binding,
+        provision_unchecked, seal_payload_bytes, seal_payload_with_binding,
     },
 };
 
@@ -149,7 +149,17 @@ fn n2_an_identity_doc_of_another_account_is_refused() {
     let mut scene = scene();
     let stranger = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
     scene.existing.identity_doc = stranger.identity_doc.clone();
-    let blob = scene.blob();
+    // The product refuses to seal a record that is not its account's; a sender
+    // that does is what N2 is for.
+    let blob = provision_unchecked(
+        &scene.existing,
+        &scene.new,
+        &scene.nonce,
+        vec![],
+        &[],
+        &scene.clock,
+    )
+    .blob;
     assert!(matches!(scene.refusal(&blob), BlobRefusal::IdentityDoc(_)));
 }
 
@@ -251,11 +261,17 @@ impl Scene {
 fn n2_a_grant_for_a_network_outside_the_frames_identity_doc_is_refused() {
     let scene = scene();
     let outside = vec![grant(1, b"elsewhere", scene.clock.as_ref())];
-    let (sealed, _) = provision(
+    // The product filters this grant out (PS-723); a sender that does not is
+    // what N2 is for.
+    let sealed = provision_unchecked(
         &scene.existing,
         &scene.new,
         &scene.nonce,
         outside,
+        &[
+            pigeon_proto::identity_records::NetworkId::new(b"elsewhere".to_vec())
+                .expect("network id"),
+        ],
         &scene.clock,
     );
     assert_eq!(

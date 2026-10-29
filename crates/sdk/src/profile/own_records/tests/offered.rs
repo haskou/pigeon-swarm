@@ -13,8 +13,10 @@ use pigeon_crypto::{
     },
 };
 use pigeon_store::{
+    contacts::SignedRecord,
     error::StoreError,
     offered_keys::{self, OfferedKeys},
+    own_records::{self, OwnRecords},
 };
 
 use super::{Disk, Person, alice, held, keep};
@@ -77,6 +79,32 @@ fn keep_offering(
     key: &DeviceAuthPublicKey,
 ) -> Result<(), SdkError> {
     profile.keep_offered_records(&person.account_id(), doc, list, key)
+}
+
+/// The state of a signer that skipped `next_list_base`: two keys offered and
+/// both still active in the kept list v3. The keep itself refuses it (F2, card
+/// PS-733), so it is planted through the store, to test what the set and the
+/// base do with several keys.
+fn plant_two_unsettled_keys(
+    profile: &crate::profile::Profile,
+    person: &Person,
+    doc: &[u8],
+    keys: (&DeviceAuthPublicKey, &DeviceAuthPublicKey),
+) {
+    let before = own_records::load(&profile.database).unwrap().unwrap();
+    let list = list_of(person, 3, &[(2, keys.0, false), (3, keys.1, false)]);
+    let planted = OwnRecords::new(
+        SignedRecord::new(1, doc.to_vec()).unwrap(),
+        SignedRecord::new(3, list).unwrap(),
+    );
+    own_records::replace(&profile.database, Some(&before), &planted).unwrap();
+    let held_set = offered_keys::load(&profile.database).unwrap();
+    let both = OfferedKeys::new()
+        .with(*keys.0)
+        .unwrap()
+        .with(*keys.1)
+        .unwrap();
+    offered_keys::replace(&profile.database, held_set.as_ref(), &both).unwrap();
 }
 
 #[test]
@@ -149,7 +177,8 @@ fn a_key_the_list_does_not_name_is_refused_and_nothing_is_written() {
 }
 
 #[test]
-fn offering_a_second_key_keeps_the_first_while_the_list_still_names_it_active() {
+fn a_kept_list_that_revokes_every_offered_key_clears_them_and_one_that_revokes_only_one_is_refused()
+{
     let (_disk, profile) = Disk::new(super::ALICE_SEED);
     let alice = alice();
     let doc = alice.identity_doc(1);
@@ -163,61 +192,32 @@ fn offering_a_second_key_keeps_the_first_while_the_list_still_names_it_active() 
         &first,
     )
     .unwrap();
+    plant_two_unsettled_keys(&profile, &alice, &doc, (&first, &second));
 
-    keep_offering(
-        &profile,
-        &alice,
-        &doc,
-        &list_of(&alice, 3, &[(2, &first, false), (3, &second, false)]),
-        &second,
-    )
-    .unwrap();
-
-    let recorded = offered(&profile);
-    assert!(recorded.contains(&first) && recorded.contains(&second));
-    assert_eq!(
-        recorded.len(),
-        2,
-        "a set: both failed linkings are remembered"
-    );
-}
-
-#[test]
-fn a_kept_list_that_revokes_a_key_clears_that_key_and_only_that_key() {
-    let (_disk, profile) = Disk::new(super::ALICE_SEED);
-    let alice = alice();
-    let doc = alice.identity_doc(1);
-    keep(&profile, &alice, &doc, &alice.device_list(1)).unwrap();
-    let (first, second) = (device_key(), device_key());
-    keep_offering(
-        &profile,
-        &alice,
-        &doc,
-        &list_of(&alice, 2, &[(2, &first, false)]),
-        &first,
-    )
-    .unwrap();
-    keep_offering(
-        &profile,
-        &alice,
-        &doc,
-        &list_of(&alice, 3, &[(2, &first, false), (3, &second, false)]),
-        &second,
-    )
-    .unwrap();
-
-    // v4 revokes the first key and offers nothing.
-    keep(
+    // v4 revokes the first key only: the second stays active in the kept list,
+    // which F2 refuses.
+    let only_one = keep(
         &profile,
         &alice,
         &doc,
         &list_of(&alice, 4, &[(2, &first, true), (3, &second, false)]),
+    );
+    assert_eq!(
+        only_one.err(),
+        Some(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState))
+    );
+    assert_eq!(offered(&profile).len(), 2, "nothing changed");
+
+    // v4 revokes both and offers nothing.
+    keep(
+        &profile,
+        &alice,
+        &doc,
+        &list_of(&alice, 4, &[(2, &first, true), (3, &second, true)]),
     )
     .unwrap();
 
-    let recorded = offered(&profile);
-    assert!(!recorded.contains(&first), "revoked by a kept list");
-    assert!(recorded.contains(&second), "still unsettled");
+    assert!(offered(&profile).is_empty(), "revoked by a kept list");
 }
 
 #[test]
@@ -264,14 +264,7 @@ fn the_base_revokes_every_offered_key_and_rises_above_the_highest_version() {
         &first,
     )
     .unwrap();
-    keep_offering(
-        &profile,
-        &alice,
-        &doc,
-        &list_of(&alice, 3, &[(2, &first, false), (3, &second, false)]),
-        &second,
-    )
-    .unwrap();
+    plant_two_unsettled_keys(&profile, &alice, &doc, (&first, &second));
     let fetched = verified(&profile, &alice, &list_of(&alice, 9, &[]));
 
     let base = profile
@@ -440,8 +433,18 @@ fn a_damaged_record_of_offered_keys_stops_the_base_and_the_keep_and_is_not_rewri
             malformed,
             "{name}: keep"
         );
+        // Handing out the kept list needs the offered keys too: fail closed.
         assert_eq!(
-            held(&profile, &alice).device_list().version(),
+            profile.published_records(&alice.account_id()).err(),
+            malformed,
+            "{name}: records"
+        );
+        assert_eq!(
+            own_records::load(&profile.database)
+                .unwrap()
+                .unwrap()
+                .device_list()
+                .version(),
             1,
             "{name}: the list was not kept"
         );
@@ -500,4 +503,109 @@ fn linking_and_recovery_use_the_one_attempts_constant_of_the_profile() {
         include_str!("../../../linking/existing/step_four/listing.rs")
             .contains("own_records::MAX_LISTING_ATTEMPTS")
     );
+}
+
+// SL-PS710 follow-ups F1 and F2 (card PS-733).
+
+#[test]
+fn a_kept_list_that_offers_an_unsettled_key_is_flagged_and_a_settled_one_is_not() {
+    let (_disk, profile) = Disk::new(super::ALICE_SEED);
+    let alice = alice();
+    let doc = alice.identity_doc(1);
+    keep(&profile, &alice, &doc, &alice.device_list(1)).unwrap();
+    assert!(held(&profile, &alice).is_settled(), "nothing was offered");
+    let key = device_key();
+    keep_offering(
+        &profile,
+        &alice,
+        &doc,
+        &list_of(&alice, 2, &[(2, &key, false)]),
+        &key,
+    )
+    .unwrap();
+
+    let unsettled = held(&profile, &alice);
+
+    // The kept list lists the key as active: handing it out republishes it.
+    assert!(!unsettled.is_settled());
+    assert_eq!(unsettled.unsettled_offered_keys(), [key]);
+    assert!(matches!(
+        unsettled.records_to_hand_out(),
+        Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState))
+    ));
+
+    // A kept list that revokes the key settles it.
+    keep(
+        &profile,
+        &alice,
+        &doc,
+        &list_of(&alice, 3, &[(2, &key, true)]),
+    )
+    .unwrap();
+    let settled = held(&profile, &alice);
+    assert!(settled.is_settled());
+    let (handed_doc, handed_list) = settled.records_to_hand_out().unwrap();
+    assert_eq!(handed_doc, settled.identity_doc_bytes());
+    assert_eq!(handed_list, settled.device_list_bytes());
+}
+
+#[test]
+fn a_new_list_that_leaves_an_earlier_offered_key_active_is_refused_and_the_kept_list_stays() {
+    let (_disk, profile) = Disk::new(super::ALICE_SEED);
+    let alice = alice();
+    let doc = alice.identity_doc(1);
+    keep(&profile, &alice, &doc, &alice.device_list(1)).unwrap();
+    let (first, second) = (device_key(), device_key());
+    let kept = list_of(&alice, 2, &[(2, &first, false)]);
+    keep_offering(&profile, &alice, &doc, &kept, &first).unwrap();
+    let invalid = Some(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState));
+
+    // A signer that skipped `next_list_base`: the first key stays active, or is
+    // not in the list at all (the old holders keep it as active).
+    let leaves_it_active = list_of(&alice, 3, &[(2, &first, false)]);
+    let drops_it = list_of(&alice, 3, &[(3, &second, false)]);
+    let offers_another_beside_it = list_of(&alice, 3, &[(2, &first, false), (3, &second, false)]);
+
+    assert_eq!(
+        keep(&profile, &alice, &doc, &leaves_it_active).err(),
+        invalid
+    );
+    assert_eq!(keep(&profile, &alice, &doc, &drops_it).err(), invalid);
+    assert_eq!(
+        keep_offering(&profile, &alice, &doc, &offers_another_beside_it, &second).err(),
+        invalid
+    );
+    assert_eq!(held(&profile, &alice).device_list_bytes(), kept);
+    assert!(offered(&profile).contains(&first));
+    assert!(!offered(&profile).contains(&second));
+}
+
+#[test]
+fn a_new_list_that_revokes_the_earlier_key_and_offers_another_is_kept() {
+    let (_disk, profile) = Disk::new(super::ALICE_SEED);
+    let alice = alice();
+    let doc = alice.identity_doc(1);
+    keep(&profile, &alice, &doc, &alice.device_list(1)).unwrap();
+    let (first, second) = (device_key(), device_key());
+    keep_offering(
+        &profile,
+        &alice,
+        &doc,
+        &list_of(&alice, 2, &[(2, &first, false)]),
+        &first,
+    )
+    .unwrap();
+
+    // The exception is the one key being offered; the earlier one is revoked.
+    keep_offering(
+        &profile,
+        &alice,
+        &doc,
+        &list_of(&alice, 3, &[(2, &first, true), (3, &second, false)]),
+        &second,
+    )
+    .unwrap();
+
+    assert!(!offered(&profile).contains(&first));
+    assert!(offered(&profile).contains(&second));
 }

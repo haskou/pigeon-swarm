@@ -16,9 +16,18 @@
 #   - a path that holds a profile is refused before anything is published;
 #   - a node that holds the IdentityDoc and no DeviceList is refused
 #     (DeviceListMissing): no profile is made and nothing is published;
-#   - failures before the node stores the list remove the profile (the path is
-#     free for a retry); failures after it keep the profile (a retry on the path
-#     is refused with AlreadyExists).
+#   - a recovery that never sent a DeviceList request removes its profile (the
+#     path is free for a retry); one that ended after a request may have left
+#     the device keeps the profile with the unconfirmed mark, which refuses the
+#     identity until the listing is settled (a retry on the path is refused with
+#     AlreadyExists);
+#   - the kept profile is settled by the gated finish (a served list confirms
+#     it, a missing one is listed again above the kept version, a key another
+#     device took is revoked), by the gated give-up (the profile is removed only
+#     after a served list shows the key revoked) or by the resume, which cannot
+#     undo a give-up whose revoking list never reached the node; a profile that
+#     no recovery made is never removed by them; a wrong password signs nothing
+#     (tests/recovery/finish.rs).
 #
 # The account state and the history (the other half of F08) are PS-684.
 #

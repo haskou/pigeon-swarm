@@ -132,11 +132,12 @@ impl Existing {
             Account::from_seed_bytes(seed.as_bytes(), RegistrationId::generate()).unwrap();
         let account_id = account.account_id().unwrap();
         let records = profile.published_records(&account_id).unwrap().unwrap();
+        let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
         Self {
             account,
             account_id,
-            identity_doc: records.identity_doc_bytes().to_vec(),
-            device_list: records.device_list_bytes().to_vec(),
+            identity_doc: identity_doc.to_vec(),
+            device_list: device_list.to_vec(),
             verified_list: records.device_list().clone(),
             doc: records.identity_doc().clone(),
             profile,

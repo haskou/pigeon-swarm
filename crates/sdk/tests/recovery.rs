@@ -209,6 +209,11 @@ enum Fault {
     /// (version, bytes) and serves that list when it is fetched, as a real
     /// node does.
     StaleServing(Vec<(u64, Vec<u8>)>),
+    /// As `StaleServing` for the lists it holds, and every `DeviceList` publish
+    /// after them is forwarded to the real node.
+    StaleServingThenForward(Vec<(u64, Vec<u8>)>),
+    /// The node serves no `DeviceList` when one is fetched.
+    NoListServed,
     /// The `DeviceList` reaches the node, whose answer is lost on the wire.
     LoseListAnswer,
     /// The node takes the `DeviceList` and serves other bytes for it.
@@ -255,7 +260,9 @@ impl DirectoryConnector for FaultConnector {
             return Err(TransportError::Connect("refused by the test".to_owned()));
         }
         let served_after_stale = match &self.fault {
-            Fault::StaleServing(lists) => lists.iter().cloned().collect(),
+            Fault::StaleServing(lists) | Fault::StaleServingThenForward(lists) => {
+                lists.iter().cloned().collect()
+            }
             _ => VecDeque::new(),
         };
         Ok(FaultNode {
@@ -341,6 +348,16 @@ impl DirectoryNode for FaultNode {
                 let served = DirectoryResponse::FetchRecord { record };
                 return Ok(self.stale(version, Some(served)));
             }
+            (Fault::StaleServingThenForward(_), _)
+                if publishes_list && !self.served_after_stale.is_empty() =>
+            {
+                let (version, record) = self.served_after_stale.pop_front().unwrap();
+                let served = DirectoryResponse::FetchRecord { record };
+                return Ok(self.stale(version, Some(served)));
+            }
+            (Fault::NoListServed, _) if fetches_list => {
+                return Ok(DirectoryResponse::error(ErrorCode::NotFound));
+            }
             (Fault::InternalWithoutStoring, _) if publishes_list => {
                 return Ok(DirectoryResponse::error(ErrorCode::Internal));
             }
@@ -402,6 +419,21 @@ async fn assert_path_is_free_for_a_retry(
             .active_key(expected_id)
             .is_some()
     );
+}
+
+/// After a failure once a list of the recovery was kept (ADR 0025 2.8.4, the
+/// recovery paragraph): the profile is still there, a retry on the path is
+/// refused, and the profile does not open as an identity (its listing is
+/// unconfirmed). Says nothing of what the node holds.
+fn assert_profile_is_kept_unconfirmed(directory: &tempfile::TempDir, seed: &str, device: DeviceId) {
+    assert!(recovered_path(directory).exists());
+    let opened = Profile::open_or_create_as_device(
+        &recovered_path(directory),
+        PASSWORD.as_bytes(),
+        seed.as_bytes(),
+        device,
+    );
+    assert!(matches!(opened, Err(ProfileError::ListingUnconfirmed)));
 }
 
 /// After a failure once the node stored the list: the profile is still there,
@@ -619,8 +651,10 @@ async fn a_device_that_takes_the_chosen_id_meanwhile_ends_the_recovery_with_devi
     assert!(matches!(error, RecoveryError::DeviceIdTaken));
     // The sibling's list is what the node serves; this device was not added.
     assert_eq!(served_list(&address, &first.seed).await.version(), 2);
-    // The profile that was made is gone, and a retry takes the next free id.
-    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(3)).await;
+    // A list of this recovery was kept before the `STALE` that showed the taken
+    // id, and a node may hold it: the profile stays, unconfirmed (it is
+    // finished in `finish.rs`).
+    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
 }
 
 #[tokio::test]
@@ -748,7 +782,7 @@ async fn a_node_that_holds_the_document_and_not_the_list_is_refused_and_creates_
 }
 
 #[tokio::test]
-async fn a_conflict_from_the_node_ends_the_recovery_and_removes_the_profile() {
+async fn a_conflict_from_the_node_ends_the_recovery_and_keeps_the_profile_unconfirmed() {
     let (_node, address) = node();
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
@@ -765,7 +799,7 @@ async fn a_conflict_from_the_node_ends_the_recovery_and_removes_the_profile() {
 
     assert!(matches!(error, RecoveryError::DeviceListConflict));
     assert_eq!(served_list(&address, &first.seed).await.version(), 1);
-    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
 }
 
 /// Lists of the account signed at each of `versions` with the devices of its
@@ -795,7 +829,8 @@ fn sibling_lists(first: &FirstDevice, versions: &[u64]) -> Vec<(u64, Vec<u8>)> {
 }
 
 #[tokio::test]
-async fn a_node_that_keeps_serving_newer_lists_stops_at_the_bound_and_removes_the_profile() {
+async fn a_node_that_keeps_serving_newer_lists_stops_at_the_bound_and_keeps_the_profile_unconfirmed()
+ {
     let (_node, address) = node();
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
@@ -822,7 +857,7 @@ async fn a_node_that_keeps_serving_newer_lists_stops_at_the_bound_and_removes_th
         MAX_LISTING_ATTEMPTS
     );
     assert_eq!(served_list(&address, &first.seed).await.version(), 1);
-    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
 }
 
 #[tokio::test]
@@ -852,7 +887,7 @@ async fn a_stale_version_the_served_list_does_not_have_signs_and_sends_nothing_m
         "no second list is signed or sent"
     );
     assert_eq!(served_list(&address, &first.seed).await.version(), 1);
-    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
 }
 
 #[tokio::test]
@@ -879,7 +914,7 @@ async fn a_stale_version_above_the_list_the_node_serves_ends_the_recovery_even_w
 
     assert!(matches!(error, RecoveryError::StaleNotConfirmed));
     assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
-    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
 }
 
 #[tokio::test]
@@ -901,7 +936,7 @@ async fn a_stale_answer_while_the_served_list_is_no_newer_than_the_floor_ends_th
 
     assert!(matches!(error, RecoveryError::StaleNotConfirmed));
     assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
-    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
 }
 
 #[tokio::test]
@@ -923,7 +958,7 @@ async fn a_stale_answer_from_a_node_that_then_serves_no_list_ends_the_recovery()
 
     assert!(matches!(error, RecoveryError::StaleNotConfirmed));
     assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
-    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
 }
 
 #[tokio::test]
@@ -1018,5 +1053,7 @@ async fn a_bundle_the_node_refuses_after_the_list_keeps_the_profile() {
     assert_profile_is_kept_and_listed(&address, &first.seed, &directory).await;
 }
 
+#[path = "recovery/finish.rs"]
+mod finish;
 #[path = "recovery/resume.rs"]
 mod resume;

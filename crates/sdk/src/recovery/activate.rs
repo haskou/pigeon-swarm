@@ -15,7 +15,7 @@ use pigeon_crypto::{clock::Clock, device::DeviceId, device_auth::DeviceAuthKey};
 use super::{
     candidate::RecoveryCandidate,
     discard::discard_new_profile,
-    error::{Failure, RecoveryError},
+    error::RecoveryError,
     listing::{Listing, ListingContext, publish_listing},
 };
 use crate::{
@@ -45,7 +45,7 @@ impl RecoveryCandidate {
     /// # Errors
     /// [`RecoveryError::Sdk`] with `NoFreeDeviceId` when all 127 ids are held.
     pub fn device_id(&self) -> Result<DeviceId, RecoveryError> {
-        lowest_free_device_id(&self.listed).map_err(|error| SdkError::from(error).into())
+        lowest_free_device_id(self.listed()).map_err(|error| SdkError::from(error).into())
     }
 
     /// Activates this device: creates the profile at `database_path` under
@@ -61,17 +61,22 @@ impl RecoveryCandidate {
     /// anything is derived. Argon2id runs for about a second and uses 256 MiB.
     ///
     /// # The profile after an error
-    /// While the node holds no `DeviceList` that names this device (the
-    /// connection, `STALE` that never ends, `CONFLICT`, a taken device id, any
-    /// refusal of the list), nothing was published: the profile this call made
-    /// is **removed** and the same path can be used again. Once the list may be
-    /// stored (a request that failed on the wire, a refusal that is not a
-    /// protocol rejection, a list the node does not serve back, then the bundle
-    /// and the prekeys) the profile **stays**, because the list already holds
-    /// its device id and removing it would leave an id that no device uses. A
-    /// new recovery on that path then fails with `ProfileError::AlreadyExists`;
-    /// [`resume`](Self::resume) goes on from the kept profile. The variants of
-    /// [`RecoveryError`] say which case each one is.
+    /// One fact decides, never the error variant (ADR 0025 2.8.4, the recovery
+    /// paragraph): whether the profile **kept a `DeviceList`** of this
+    /// recovery, which it does, with the unconfirmed mark, before the first
+    /// request that carries one leaves. Before that (the profile cannot be
+    /// made, no room for the publication, the connection fails, the first list
+    /// cannot be signed or kept) nothing left the device: the profile this call
+    /// made is **removed** and the same path can be used again. From it on
+    /// every failure (a refusal, a `CONFLICT`, a `STALE` that never ends, a
+    /// taken device id after a `STALE`, an answer lost on the wire, a list the
+    /// node does not serve back, the bundle, the prekeys) **keeps the
+    /// profile**: a node may hold a list that lists its key, and removing the
+    /// profile would list a key without a holder. A new recovery on that path
+    /// then fails with `ProfileError::AlreadyExists`; the next start runs
+    /// [`finish`](Self::finish) (the listing is unconfirmed) or
+    /// [`resume`](Self::resume) (it is confirmed and the bundle is missing),
+    /// and the profile cannot be opened as an identity until then.
     ///
     /// # One caller per path
     /// The profile is created exclusively: a path that holds a profile is
@@ -105,15 +110,16 @@ impl RecoveryCandidate {
             .await
         {
             Ok(registered) => Ok(Recovered {
-                identity: DeviceIdentity::from_parts(registered.account, profile),
+                identity: DeviceIdentity::from_parts(registered.account, profile)?,
                 published: registered.published,
                 device_list_version: registered.device_list_version,
             }),
-            Err(Failure::NotStored(error)) => {
-                discard_new_profile(profile, database_path);
+            Err(error) => {
+                if !a_list_may_have_left(&profile) {
+                    discard_new_profile(profile, database_path);
+                }
                 Err(error)
             }
-            Err(Failure::MaybeStored(error)) => Err(error),
         }
     }
 
@@ -125,19 +131,20 @@ impl RecoveryCandidate {
         profile: &Profile,
         one_time_prekeys: usize,
         clock: &dyn Clock,
-    ) -> Result<Registered, Failure> {
+    ) -> Result<Registered, RecoveryError> {
         profile
             .check_room_for_publication(one_time_prekeys)
-            .map_err(|error| Failure::NotStored(SdkError::from(error).into()))?;
+            .map_err(SdkError::from)?;
+        let listing = Listing {
+            devices: self.listed().clone(),
+            version_floor: self.list_version(),
+        };
         let account = Account::for_device(
             self.seed,
             profile.device_id(),
             profile.device().registration_id(),
         );
-        let node = connector
-            .connect_directory(&self.node_address)
-            .await
-            .map_err(|error| Failure::NotStored(error.into()))?;
+        let node = connector.connect_directory(&self.node_address).await?;
         let mut directory = DirectoryClient::new(node);
         let device_key = profile.device().auth_key();
 
@@ -151,15 +158,13 @@ impl RecoveryCandidate {
                 profile,
                 identity_doc_bytes: &self.identity_doc_bytes,
             },
-            Listing {
-                devices: self.listed,
-                version_floor: self.list_version,
-            },
+            listing,
         )
         .await?;
 
-        // The list is stored (or may be) from here on: every error keeps the
-        // profile.
+        // The listing is confirmed from here on (`publish_listing` cleared the
+        // mark on a verified served list), and the list is at the node: every
+        // error keeps the profile.
         let published = publish_device_keys(
             &mut directory,
             &account,
@@ -168,14 +173,21 @@ impl RecoveryCandidate {
             one_time_prekeys,
             clock,
         )
-        .await
-        .map_err(Failure::MaybeStored)?;
+        .await?;
         Ok(Registered {
             account,
             published,
             device_list_version,
         })
     }
+}
+
+/// Whether a request with a list of the recovery may have left the device: the
+/// profile kept one (the keep comes before the request). A profile whose records
+/// cannot be read is treated as having kept them: nothing is ever removed on
+/// doubt.
+fn a_list_may_have_left(profile: &Profile) -> bool {
+    profile.has_kept_records().unwrap_or(true)
 }
 
 /// What a finished registration hands back to `activate`.

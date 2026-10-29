@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The rounds of the finishing and the giving up (ADR 0025 section 2.8.4, the
+//! recovery paragraph, point 2): read the list a node serves, decide in the
+//! order of the ADR, sign the join and publish it with the `STALE` rounds of
+//! LV15, read again, until a verified served list settles the key.
+
+use pigeon_core::account::Account;
+use pigeon_crypto::{
+    account::AccountId,
+    device::DeviceId,
+    device_auth::DeviceAuthPublicKey,
+    error::RecordError,
+    identity_records::{
+        device_list::{DeviceSet, VerifiedDeviceList},
+        identity_doc::VerifiedIdentityDoc,
+    },
+};
+use pigeon_net::directory::{ErrorCode, RecordKind};
+
+use super::super::{
+    candidate::RecoveryCandidate,
+    error::RecoveryError,
+    fetch::{device_list_error, fetch_if_held},
+    join_signer::sign_join,
+    listing::{ListingContext, served_after_stale},
+};
+use crate::{
+    directory::DirectoryClient,
+    error::{SdkError, TransportError},
+    peer::verify_device_list,
+    port::{DirectoryConnector, DirectoryNode},
+    profile::{
+        Profile,
+        own_records::{MAX_LISTING_ATTEMPTS, Standing, standing_of},
+    },
+};
+
+/// What the rounds of the decision ended with.
+pub(super) enum Settled {
+    /// A verified served list shows the key listed alone under its id; the
+    /// mark is cleared. Carries the version of that list.
+    Confirmed { list_version: u64 },
+    /// A verified served list shows the key revoked.
+    KeyRevoked,
+}
+
+/// Whether the rounds end in a listed device or a revoked key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Intent {
+    Finish,
+    GiveUp,
+}
+
+/// What to do after reading the lists (ADR 0025 2.8.4, point 2).
+enum Decision {
+    /// Case 1: the verified served list revokes the key.
+    KeyRevoked,
+    /// Case 4: the verified served list lists the key alone under its id.
+    Confirm,
+    /// Cases 2, 3 and 5, and the giving up: sign and publish these devices.
+    Publish(DeviceSet),
+}
+
+/// What the rounds need of the candidate once its seed became the account of
+/// the profile's device (the seed moves into the account; it is not copied).
+pub(super) struct Unfinished {
+    pub(super) account: Account,
+    pub(super) account_id: AccountId,
+    pub(super) node_address: String,
+    pub(super) identity_doc: VerifiedIdentityDoc,
+    pub(super) identity_doc_bytes: Vec<u8>,
+}
+
+impl Unfinished {
+    pub(super) fn of(candidate: RecoveryCandidate, profile: &Profile) -> Self {
+        let RecoveryCandidate {
+            seed,
+            account_id,
+            node_address,
+            identity_doc,
+            identity_doc_bytes,
+            list: _,
+        } = candidate;
+        Self {
+            account: Account::for_device(
+                seed,
+                profile.device_id(),
+                profile.device().registration_id(),
+            ),
+            account_id,
+            node_address,
+            identity_doc,
+            identity_doc_bytes,
+        }
+    }
+
+    /// A connection to the node the account was found on.
+    pub(super) async fn connect<C: DirectoryConnector>(
+        &self,
+        connector: &C,
+    ) -> Result<DirectoryClient<C::Node>, RecoveryError> {
+        let node = connector.connect_directory(&self.node_address).await?;
+        Ok(DirectoryClient::new(node))
+    }
+
+    pub(super) fn context<'a>(&'a self, profile: &'a Profile) -> ListingContext<'a> {
+        ListingContext {
+            account: &self.account,
+            account_id: &self.account_id,
+            keys: self.identity_doc.keys(),
+            device_key: profile.device().auth_key(),
+            profile,
+            identity_doc_bytes: &self.identity_doc_bytes,
+        }
+    }
+}
+
+/// The rounds of ADR 0025 2.8.4 point 2: read the served list, decide, publish,
+/// read again, until a verified served list settles the key.
+pub(super) async fn settle<N: DirectoryNode>(
+    directory: &mut DirectoryClient<N>,
+    context: &ListingContext<'_>,
+    intent: Intent,
+) -> Result<Settled, RecoveryError> {
+    let profile = context.profile;
+    let own_key = context.device_key.public_key().map_err(SdkError::from)?;
+    let device_id = profile.device_id();
+    let mut served = fetch_served(directory, context).await?;
+    let mut publishes = 0;
+    loop {
+        let base = profile.next_list_base(context.account_id, &[&served])?;
+        match decide(intent, &base.devices, &served, device_id, &own_key)? {
+            Decision::KeyRevoked => return Ok(Settled::KeyRevoked),
+            Decision::Confirm => {
+                profile.confirm_listing(context.account_id, &served)?;
+                return Ok(Settled::Confirmed {
+                    list_version: served.version(),
+                });
+            }
+            Decision::Publish(devices) => {
+                if publishes == MAX_LISTING_ATTEMPTS {
+                    return Err(RecoveryError::VersionFloorNotReached);
+                }
+                publishes += 1;
+                let (bytes, _) = sign_join(context.account, &devices, base.version_floor)?;
+                profile.keep_published_records(
+                    context.account_id,
+                    context.identity_doc_bytes,
+                    &bytes,
+                )?;
+                served = match directory
+                    .publish_record(RecordKind::DeviceList, bytes)
+                    .await
+                {
+                    Ok(_) => fetch_served(directory, context).await?,
+                    Err(TransportError::DirectoryRefused {
+                        code: ErrorCode::Stale,
+                        current,
+                    }) => {
+                        served_after_stale(
+                            directory,
+                            context.account_id,
+                            context.keys,
+                            base.version_floor,
+                            current,
+                        )
+                        .await?
+                    }
+                    Err(TransportError::DirectoryRefused {
+                        code: ErrorCode::Conflict,
+                        ..
+                    }) => return Err(RecoveryError::DeviceListConflict),
+                    Err(error) => return Err(error.into()),
+                };
+            }
+        }
+    }
+}
+
+/// The second fact that lets a profile with no kept list be removed (the first
+/// is the recovery mark): a verified list that a node serves does not list its
+/// key in any state. A listed key is never removed this way.
+///
+/// # Errors
+/// [`RecoveryError::LeftoverIsListed`]; the errors of [`fetch_served`].
+pub(super) async fn ensure_leftover_unlisted<N: DirectoryNode>(
+    directory: &mut DirectoryClient<N>,
+    context: &ListingContext<'_>,
+) -> Result<(), RecoveryError> {
+    let own_key = context.device_key.public_key().map_err(SdkError::from)?;
+    let served = fetch_served(directory, context).await?;
+    match standing_of(served.devices(), context.profile.device_id(), &own_key) {
+        Standing::Absent => Ok(()),
+        Standing::Revoked | Standing::Shared | Standing::Alone => {
+            Err(RecoveryError::LeftoverIsListed)
+        }
+    }
+}
+
+/// The verified list a node serves for the account.
+///
+/// # Errors
+/// [`RecoveryError::DeviceListMissing`] when the node serves none;
+/// [`RecoveryError::DeviceList`] for a list that does not verify.
+async fn fetch_served<N: DirectoryNode>(
+    directory: &mut DirectoryClient<N>,
+    context: &ListingContext<'_>,
+) -> Result<VerifiedDeviceList, RecoveryError> {
+    let bytes = fetch_if_held(
+        directory,
+        RecordKind::DeviceList,
+        *context.account_id.as_bytes(),
+    )
+    .await?
+    .ok_or(RecoveryError::DeviceListMissing)?;
+    verify_device_list(&bytes, context.keys, None).map_err(device_list_error)
+}
+
+/// The decision of ADR 0025 2.8.4, point 2, in its order, on `join` (the kept
+/// list joined to the served one) and `served`. Giving up is cases 2 and 3 for
+/// every key that is listed: it always signs the join with the key revoked.
+fn decide(
+    intent: Intent,
+    join: &DeviceSet,
+    served: &VerifiedDeviceList,
+    device_id: DeviceId,
+    own_key: &DeviceAuthPublicKey,
+) -> Result<Decision, RecoveryError> {
+    let served_standing = standing_of(served.devices(), device_id, own_key);
+    if served_standing == Standing::Revoked {
+        return Ok(Decision::KeyRevoked);
+    }
+    match standing_of(join, device_id, own_key) {
+        // The kept list always lists the key: a join without it is corruption.
+        Standing::Absent => Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice).into()),
+        Standing::Revoked => Ok(Decision::Publish(join.clone())),
+        Standing::Shared => Ok(Decision::Publish(revoked(join, own_key)?)),
+        Standing::Alone => match intent {
+            Intent::GiveUp => Ok(Decision::Publish(revoked(join, own_key)?)),
+            Intent::Finish if served_standing == Standing::Alone => Ok(Decision::Confirm),
+            Intent::Finish => Ok(Decision::Publish(join.clone())),
+        },
+    }
+}
+
+/// `devices` with `key` revoked.
+fn revoked(devices: &DeviceSet, key: &DeviceAuthPublicKey) -> Result<DeviceSet, RecoveryError> {
+    let mut revoked = devices.clone();
+    revoked
+        .revoke(key)
+        .map_err(|error| SdkError::OwnRecordInvalid(error).into())
+        .map(|()| revoked)
+}

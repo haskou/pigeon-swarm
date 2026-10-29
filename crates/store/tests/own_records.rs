@@ -262,8 +262,12 @@ fn of_two_handles_that_read_version_one_only_one_writes_version_two() {
 #[test]
 fn an_edited_stored_value_is_malformed_and_is_not_rewritten() {
     let good = encoded((1, b"doc"), (1, b"list"));
+    // Format bytes 1 and 2 are the two states of the listing mark; every other
+    // value is corruption.
     let mut wrong_format = good.clone();
-    wrong_format[0] = 2;
+    wrong_format[0] = 3;
+    let mut zero_format = good.clone();
+    zero_format[0] = 0;
     let mut trailing = good.clone();
     trailing.push(0);
     let truncated = good[..good.len() - 1].to_vec();
@@ -275,6 +279,7 @@ fn an_edited_stored_value_is_malformed_and_is_not_rewritten() {
 
     for (name, edited) in [
         ("format", wrong_format),
+        ("zero format", zero_format),
         ("trailing", trailing),
         ("truncated", truncated),
         ("empty doc", empty_doc),
@@ -396,5 +401,156 @@ fn a_lost_swap_of_the_offered_keys_stores_no_records() {
     assert_eq!(
         offered_keys::load(&profile.database).unwrap(),
         Some(held_set)
+    );
+}
+
+// The unconfirmed mark of a recovery that may have reached a node (PS-733).
+
+fn unconfirmed(doc: (u64, &[u8]), list: (u64, &[u8])) -> OwnRecords {
+    records(doc, list).with_unconfirmed_listing()
+}
+
+#[test]
+fn records_written_without_a_mark_load_as_confirmed() {
+    let profile = Profile::new();
+    replace(&profile.database, None, &records((1, b"doc"), (1, b"list"))).unwrap();
+
+    assert!(
+        !load(&profile.database)
+            .unwrap()
+            .unwrap()
+            .listing_unconfirmed()
+    );
+    // Byte for byte what every record written before the mark holds.
+    let stored = profile.database.get(RECORD_NAME).unwrap().unwrap();
+    assert_eq!(stored[0], 1);
+}
+
+#[test]
+fn the_mark_is_stored_with_the_first_write_and_survives_a_restart() {
+    let mut profile = Profile::new();
+    replace(
+        &profile.database,
+        None,
+        &unconfirmed((1, b"doc"), (2, b"list v2")),
+    )
+    .unwrap();
+
+    profile.restart();
+
+    assert!(
+        load(&profile.database)
+            .unwrap()
+            .unwrap()
+            .listing_unconfirmed()
+    );
+    assert_holds(&profile.database, (1, b"doc"), (2, b"list v2"));
+    assert_eq!(profile.database.get(RECORD_NAME).unwrap().unwrap()[0], 2);
+}
+
+#[test]
+fn the_mark_is_cleared_with_the_same_bytes() {
+    let profile = Profile::new();
+    let marked = unconfirmed((1, b"doc"), (2, b"list v2"));
+    replace(&profile.database, None, &marked).unwrap();
+
+    replace(
+        &profile.database,
+        Some(&marked),
+        &marked.clone().with_confirmed_listing(),
+    )
+    .unwrap();
+
+    assert!(
+        !load(&profile.database)
+            .unwrap()
+            .unwrap()
+            .listing_unconfirmed()
+    );
+    assert_holds(&profile.database, (1, b"doc"), (2, b"list v2"));
+}
+
+#[test]
+fn the_mark_is_not_cleared_by_a_write_that_also_changes_the_records() {
+    let profile = Profile::new();
+    let marked = unconfirmed((1, b"doc"), (2, b"list v2"));
+    replace(&profile.database, None, &marked).unwrap();
+
+    let result = replace(
+        &profile.database,
+        Some(&marked),
+        &records((1, b"doc"), (3, b"list v3")),
+    );
+
+    assert_eq!(result.err(), Some(StoreError::OwnRecordsNotNewer));
+    assert!(
+        load(&profile.database)
+            .unwrap()
+            .unwrap()
+            .listing_unconfirmed()
+    );
+}
+
+#[test]
+fn a_newer_write_keeps_the_mark_when_it_carries_it() {
+    let profile = Profile::new();
+    let marked = unconfirmed((1, b"doc"), (2, b"list v2"));
+    replace(&profile.database, None, &marked).unwrap();
+
+    replace(
+        &profile.database,
+        Some(&marked),
+        &unconfirmed((1, b"doc"), (3, b"list v3")),
+    )
+    .unwrap();
+
+    assert!(
+        load(&profile.database)
+            .unwrap()
+            .unwrap()
+            .listing_unconfirmed()
+    );
+    assert_holds(&profile.database, (1, b"doc"), (3, b"list v3"));
+}
+
+#[test]
+fn the_mark_is_never_set_on_records_that_were_stored_without_it() {
+    let profile = Profile::new();
+    let plain = records((1, b"doc"), (2, b"list v2"));
+    replace(&profile.database, None, &plain).unwrap();
+
+    for marked in [
+        plain.clone().with_unconfirmed_listing(),
+        unconfirmed((1, b"doc"), (3, b"list v3")),
+    ] {
+        assert_eq!(
+            replace(&profile.database, Some(&plain), &marked).err(),
+            Some(StoreError::OwnRecordsNotNewer)
+        );
+    }
+    assert!(
+        !load(&profile.database)
+            .unwrap()
+            .unwrap()
+            .listing_unconfirmed()
+    );
+}
+
+#[test]
+fn a_swap_that_expects_the_other_mark_state_is_lost() {
+    let profile = Profile::new();
+    let marked = unconfirmed((1, b"doc"), (2, b"list v2"));
+    replace(&profile.database, None, &marked).unwrap();
+    let plain = marked.clone().with_confirmed_listing();
+
+    // The writer believes the listing is confirmed already.
+    let result = replace(&profile.database, Some(&plain), &plain);
+
+    assert_eq!(result.err(), Some(StoreError::OwnRecordsChanged));
+    assert!(
+        load(&profile.database)
+            .unwrap()
+            .unwrap()
+            .listing_unconfirmed()
     );
 }

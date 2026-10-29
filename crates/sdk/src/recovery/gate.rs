@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The gate in front of every signature of a `DeviceList` (spec section 3.2:
+//! the password or user presence is asked before any `DeviceList` is signed;
+//! ADR 0025 section 2.8.4, the recovery paragraph, points 2 and 3).
+//!
+//! The operations that finish or give up a recovery sign a `DeviceList`, so
+//! they take the result of the check and refuse a missing one: a client that
+//! forgot to ask gets no signature out of the SDK.
+//!
+//! This value is **not** proof of anything. Any caller can build it, so it is
+//! a reminder that stops a forgotten check, not a defence against a caller
+//! that lies. The real check is the unlock of the profile with the password
+//! inside each operation: a profile cannot be opened, and so no key can sign,
+//! with a wrong password, whatever the gate says. In the no-password mode the
+//! platform unlocks the profile key and presence is the only check there is.
+//! The card that makes the gate a type shared by all the link and revoke
+//! operations is PS-401, which may replace this value.
+
+use super::error::RecoveryError;
+
+/// What the check in front of a signature of a `DeviceList` answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateResult {
+    /// The client says the user typed the password. The operation unlocks the
+    /// profile with the password again; this value proves nothing by itself.
+    PasswordVerified,
+    /// The platform confirmed user presence (spec section 3.2, no-password
+    /// mode).
+    PresenceConfirmed,
+    /// The check was not made or failed. Nothing is signed or sent.
+    Refused,
+}
+
+impl GateResult {
+    /// Lets the operation go on only for a check that passed.
+    ///
+    /// # Errors
+    /// [`RecoveryError::GateRefused`] for [`GateResult::Refused`].
+    pub(super) const fn require(self) -> Result<(), RecoveryError> {
+        match self {
+            Self::PasswordVerified | Self::PresenceConfirmed => Ok(()),
+            Self::Refused => Err(RecoveryError::GateRefused),
+        }
+    }
+}

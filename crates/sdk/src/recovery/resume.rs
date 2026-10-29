@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Going on with a recovery that stopped after its `DeviceList` was taken (card
-//! PS-693; ADR 0025 section 2.8.4, the recovery paragraph, point 2 case 4).
+//! Going on with a recovery that stopped after its `DeviceList` was taken (cards
+//! PS-693 and PS-733; ADR 0025 section 2.8.4, the recovery paragraph, point 2
+//! case 4).
 
 use std::path::Path;
 
 use pigeon_core::account::Account;
-use pigeon_crypto::{clock::Clock, device::DeviceId, device_auth::DeviceAuthPublicKey};
+use pigeon_crypto::clock::Clock;
 
 use super::{
     activate::{Recovered, publish_device_keys},
@@ -42,6 +43,16 @@ impl RecoveryCandidate {
     /// recovery is complete) is refused before any request, as `activate`
     /// refuses a second set.
     ///
+    /// A profile whose listing is unconfirmed (the mark of ADR 0025 2.8.4,
+    /// point 1) is opened for this call, and the list the candidate fetched
+    /// confirms it (case 4): the mark is cleared on that verified list before
+    /// anything is published, but only when the **join** of the kept list and
+    /// that list shows the key alone under its id. A kept list that revokes the
+    /// key (a giving up whose publication did not settle) is case 2, not a
+    /// confirmation: the resume refuses, and the gated
+    /// [`finish`](Self::finish) decides. Any other list is not a confirmation
+    /// either, and the profile stays marked.
+    ///
     /// The profile is never removed by this call, whatever the outcome.
     ///
     /// # Errors
@@ -62,12 +73,12 @@ impl RecoveryCandidate {
         one_time_prekeys: usize,
         clock: &dyn Clock,
     ) -> Result<Recovered, RecoveryError> {
-        let profile = Profile::open_existing_with_seed(database_path, password, &self.seed)?;
-        let device_key = profile.device().auth_key();
-        let own_key = device_key.public_key().map_err(SdkError::from)?;
-        if !self.lists_alone(profile.device_id(), &own_key) {
+        let profile = Profile::open_unconfirmed_with_seed(database_path, password, &self.seed)?;
+        if !profile.listing_confirmable(&self.account_id, &self.list)? {
             return Err(RecoveryError::ListingNotConfirmed);
         }
+        profile.confirm_listing(&self.account_id, &self.list)?;
+        let device_list_version = self.list_version();
         profile
             .check_room_for_publication(one_time_prekeys)
             .map_err(SdkError::from)?;
@@ -88,20 +99,9 @@ impl RecoveryCandidate {
         )
         .await?;
         Ok(Recovered {
-            identity: DeviceIdentity::from_parts(account, profile),
+            identity: DeviceIdentity::from_parts(account, profile)?,
             published,
-            device_list_version: self.list_version,
+            device_list_version,
         })
-    }
-
-    /// Whether the fetched list names `own_key` as the active holder of
-    /// `device_id` and no other key that is not revoked carries the id: with
-    /// `own_key` revoked, nobody holds the id any more.
-    fn lists_alone(&self, device_id: DeviceId, own_key: &DeviceAuthPublicKey) -> bool {
-        if self.listed.active_key(device_id).as_ref() != Some(own_key) {
-            return false;
-        }
-        let mut without_own_key = self.listed.clone();
-        without_own_key.revoke(own_key).is_ok() && without_own_key.active_key(device_id).is_none()
     }
 }

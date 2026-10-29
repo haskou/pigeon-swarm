@@ -5,7 +5,10 @@
 
 use pigeon_crypto::{
     account::AccountId,
-    identity_records::{device_list::DeviceSet, identity_doc::VerifiedIdentityDoc},
+    identity_records::{
+        device_list::{DeviceSet, VerifiedDeviceList},
+        identity_doc::VerifiedIdentityDoc,
+    },
     seed::Seed,
 };
 use pigeon_net::directory::RecordKind;
@@ -31,10 +34,8 @@ pub struct RecoveryCandidate {
     pub(super) node_address: String,
     pub(super) identity_doc: VerifiedIdentityDoc,
     pub(super) identity_doc_bytes: Vec<u8>,
-    /// Every device the fetched list names, revoked ones included.
-    pub(super) listed: DeviceSet,
-    /// The version of the fetched list.
-    pub(super) list_version: u64,
+    /// The `DeviceList` the node served and the verifier accepted.
+    pub(super) list: VerifiedDeviceList,
 }
 
 impl RecoveryCandidate {
@@ -49,6 +50,16 @@ impl RecoveryCandidate {
     #[must_use]
     pub fn networks(&self) -> &[NetworkId] {
         self.identity_doc.network_ids()
+    }
+
+    /// Every device the fetched list names, revoked ones included.
+    pub(super) fn listed(&self) -> &DeviceSet {
+        self.list.devices()
+    }
+
+    /// The version of the fetched list.
+    pub(super) fn list_version(&self) -> u64 {
+        self.list.version()
     }
 
     /// The node the account was found on and the recovery publishes to.
@@ -108,15 +119,13 @@ pub async fn begin_recovery<C: DirectoryConnector>(
         .await?
         .ok_or(RecoveryError::DeviceListMissing)?;
     let list = verify_device_list(&served, identity_doc.keys(), None).map_err(device_list_error)?;
-    let (listed, list_version) = (list.devices().clone(), list.version());
     Ok(RecoveryCandidate {
         seed,
         account_id,
         node_address: node_address.to_owned(),
         identity_doc,
         identity_doc_bytes,
-        listed,
-        list_version,
+        list,
     })
 }
 

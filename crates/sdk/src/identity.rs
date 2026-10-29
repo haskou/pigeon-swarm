@@ -183,8 +183,14 @@ pub struct Published {
 impl DeviceIdentity {
     /// The identity of a device whose profile and account were made elsewhere
     /// in the crate (recovery from the seed, `crate::recovery`).
-    pub(crate) const fn from_parts(account: Account, profile: Profile) -> Self {
-        Self { account, profile }
+    ///
+    /// # Errors
+    /// [`ProfileError::ListingUnconfirmed`] while the profile's listing is
+    /// unconfirmed (ADR 0025 2.8.4, the recovery paragraph): such a profile is
+    /// not a usable identity, whatever opened it.
+    pub(crate) fn from_parts(account: Account, profile: Profile) -> Result<Self, ProfileError> {
+        profile.refuse_unconfirmed_listing()?;
+        Ok(Self { account, profile })
     }
 
     /// The public account id.
@@ -197,9 +203,15 @@ impl DeviceIdentity {
 
     /// The `IdentityDoc` and `DeviceList` this device published, as the exact
     /// signed bytes the profile stored before the first request left, verified
-    /// again; `None` before the first publication. Hand these out; never sign
-    /// the account's records again (a second signature at one version is a
-    /// fork, PS-478).
+    /// again; `None` before the first publication. Never sign the account's
+    /// records again (a second signature at one version is a fork, PS-478).
+    ///
+    /// **Hand the bytes out with [`PublishedRecords::records_to_hand_out`]**,
+    /// which refuses unless [`PublishedRecords::is_settled`] holds. After a
+    /// linking that did not settle (ADR 0025 A9) the kept `DeviceList` lists
+    /// the offered key as active ([`PublishedRecords::unsettled_offered_keys`]); handing it out, or
+    /// publishing it again, republishes that key against the rule of A9. The
+    /// next list is built from the join with the key revoked instead.
     ///
     /// # Errors
     /// [`SdkError::OwnRecordInvalid`] when a stored record no longer verifies;

@@ -24,6 +24,8 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::{DirectoryResponse, ErrorCode};
 
+mod leftover;
+
 use super::*;
 use crate::{error::TransportError, port::DirectoryConnector, scripted::ScriptedNode};
 
@@ -201,7 +203,7 @@ async fn a_list_with_one_device_leaves_id_two_for_the_new_device() {
     let (doc, list) = records(SEED, 4, &[1]);
     let node = OneNode::answering(vec![record(doc), record(list)]);
     let candidate = begin(&node, SEED).await.unwrap();
-    assert_eq!(candidate.list_version, 4);
+    assert_eq!(candidate.list_version(), 4);
     assert_eq!(candidate.device_id().unwrap(), id(2));
     assert_eq!(
         candidate.account_id(),

@@ -21,7 +21,7 @@ use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_crypto::{device::DeviceId, seed::Seed};
 use pigeon_store::{database::Database, error::StoreError, key_files::PlatformFiles};
 
-use super::{Environment, OpenMode, Profile, ProfileError};
+use super::{Environment, OpenMode, Profile, ProfileError, recovery_mark};
 use crate::error::SdkError;
 
 /// The name of the record in the database. The new device's draft writes the
@@ -110,6 +110,29 @@ impl Profile {
         )
     }
 
+    /// As [`Profile::open_existing_with_seed`], and also a profile whose listing
+    /// is unconfirmed: the profile of a recovery that kept it after a
+    /// `DeviceList` may have reached a node (`own_records::listing`). Only the
+    /// recovery that made the profile calls it, to finish it, give it up or
+    /// resume it.
+    ///
+    /// # Errors
+    /// As [`Profile::open_existing_with_seed`].
+    pub(crate) fn open_unconfirmed_with_seed(
+        database_path: &Path,
+        password: &[u8],
+        seed: &Seed,
+    ) -> Result<Self, ProfileError> {
+        Self::open_in_as(
+            database_path,
+            password,
+            seed,
+            (None, OpenMode::OpenUnconfirmed),
+            &PlatformFiles,
+            &Environment::for_open(),
+        )
+    }
+
     /// The id of this device in its account: 1 for the first device, otherwise
     /// the lowest free id it took when the profile was made (ADR 0025 A9).
     #[must_use]
@@ -192,10 +215,26 @@ pub(super) fn bind_or_check(
 /// # Errors
 /// [`ProfileError::Store`] for the database, the record or the rename; the
 /// staging file is removed again on failure.
+#[cfg(test)]
 pub(super) fn create_database(
     path: &Path,
     key: &DatabaseKey,
     requested: Option<DeviceId>,
+) -> Result<Database, ProfileError> {
+    create_database_as(path, key, requested, false)
+}
+
+/// As [`create_database`]; `by_recovery` also writes the recovery mark
+/// (`recovery_mark`) in the same staged file, so the fact "a recovery made this
+/// profile" is on disk from the first moment the profile exists.
+///
+/// # Errors
+/// As [`create_database`].
+pub(super) fn create_database_as(
+    path: &Path,
+    key: &DatabaseKey,
+    requested: Option<DeviceId>,
+    by_recovery: bool,
 ) -> Result<Database, ProfileError> {
     let mut staging_name = path.as_os_str().to_owned();
     staging_name.push(STAGING_SUFFIX);
@@ -205,7 +244,7 @@ pub(super) fn create_database(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(StoreError::from(error).into()),
     }
-    let built = stage(staging, key, requested.map_or_else(first, Ok)?)
+    let built = stage(staging, key, requested.map_or_else(first, Ok)?, by_recovery)
         .and_then(|()| std::fs::rename(staging, path).map_err(StoreError::from));
     if let Err(error) = built {
         // The staging file holds nothing a retry needs.
@@ -215,8 +254,17 @@ pub(super) fn create_database(
     Ok(Database::open(path, key)?)
 }
 
-/// Creates the staging database and writes the record, then closes it.
-fn stage(staging: &Path, key: &DatabaseKey, device_id: DeviceId) -> Result<(), StoreError> {
+/// Creates the staging database and writes the records, then closes it.
+fn stage(
+    staging: &Path,
+    key: &DatabaseKey,
+    device_id: DeviceId,
+    by_recovery: bool,
+) -> Result<(), StoreError> {
     let database = Database::create(staging, key)?;
-    database.put(RECORD_NAME, &[device_id.get()])
+    database.put(RECORD_NAME, &[device_id.get()])?;
+    if by_recovery {
+        recovery_mark::write(&database)?;
+    }
+    Ok(())
 }

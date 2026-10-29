@@ -33,7 +33,7 @@ async fn recovery_whose_list_answer_was_lost(
 }
 
 /// Resumes the recovery of `seed` over `connector`.
-async fn resume_via<C: DirectoryConnector>(
+pub(super) async fn resume_via<C: DirectoryConnector>(
     connector: &C,
     address: &str,
     seed: &str,

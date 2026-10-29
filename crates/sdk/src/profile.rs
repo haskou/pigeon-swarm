@@ -42,11 +42,8 @@ use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     error::{CryptoError, LocalProtectionError, PasswordError, SeedError},
-    kdf::RamPolicy,
     local_protection::{
-        RootKey, create_password_only_with_seed,
-        database_key::{DatabaseKey, create_database_key, open_database_key},
-        unlock_password_only,
+        RootKey, create_password_only_with_seed, database_key::create_database_key,
     },
     password::Password,
     seed::Seed,
@@ -63,7 +60,11 @@ use pigeon_store::{
 
 pub use self::first_message::{ProfileInbox, ReceiveError};
 pub use self::linking_route::InboxError;
-use self::{claims::PrekeyIdClaims, environment::Environment, held_prekeys::mark_held_ids_used};
+pub(crate) use self::open_mode::OpenMode;
+use self::{
+    claims::PrekeyIdClaims, environment::Environment, held_prekeys::mark_held_ids_used,
+    key_unlock::unlock,
+};
 pub use crate::linking::InboxOutcome;
 
 /// Why a profile could not be opened or created. No variant carries the
@@ -98,6 +99,20 @@ pub enum ProfileError {
     /// A profile already exists at this path: a new one is not made over it.
     #[error("a profile already exists at this path")]
     AlreadyExists,
+    /// The profile is the one a recovery from the seed made and kept after a
+    /// `DeviceList` of its own may have reached a node, and no verified list a
+    /// node serves has shown the device listed yet (ADR 0025 section 2.8.4, the
+    /// recovery paragraph, point 1). It is not a usable identity: no send,
+    /// receive, linking or revocation. Finish the recovery with
+    /// [`RecoveryCandidate::finish`](crate::recovery::RecoveryCandidate::finish)
+    /// or give it up with
+    /// [`RecoveryCandidate::give_up`](crate::recovery::RecoveryCandidate::give_up).
+    #[error("the recovery of this profile is not finished; its device list is unconfirmed")]
+    ListingUnconfirmed,
+    /// The record that says a recovery made this profile is not exactly what
+    /// the SDK writes: local corruption, nothing is rewritten over it.
+    #[error("the record that marks a profile made by a recovery is malformed")]
+    RecoveryMarkMalformed,
     /// The account of the seed could not be derived.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
@@ -107,20 +122,6 @@ pub enum ProfileError {
     /// The key file or the database could not be used.
     #[error(transparent)]
     Store(#[from] StoreError),
-}
-
-/// What an open of a profile may do when a profile is, or is not, already at
-/// the path (`Profile::open_in_as`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OpenMode {
-    /// Open the profile that is there, or create one when there is none.
-    OpenOrCreate,
-    /// Create a profile and refuse a path that holds one: the caller decided
-    /// from its own state that nothing is there, and must never end up holding
-    /// a profile that another caller of the same path made (PS-693).
-    CreateNew,
-    /// Open the profile that is there and never create one.
-    OpenExisting,
 }
 
 /// A device's profile, open: what the device keeps between runs.
@@ -223,17 +224,33 @@ impl Profile {
             Ok((key_file, _locator)) => {
                 unlock(&files, &key_file, typed, database_path, environment)?
             }
-            Err(StoreError::NoProfile) if mode == OpenMode::OpenExisting => {
+            Err(StoreError::NoProfile)
+                if matches!(mode, OpenMode::OpenExisting | OpenMode::OpenUnconfirmed) =>
+            {
                 return Err(StoreError::NoProfile.into());
             }
             Err(StoreError::NoProfile) => {
-                create(&files, typed, seed, requested, database_path, environment)?
+                let by_recovery = mode == OpenMode::CreateNew;
+                create(
+                    &files,
+                    typed,
+                    seed,
+                    (requested, by_recovery),
+                    database_path,
+                    environment,
+                )?
             }
             Err(error) => return Err(error.into()),
         };
         // Bound before the device state is drawn, so a seed of another account
         // is refused with nothing written for it (PS-417).
         bind_account(&database, seed)?;
+        // Before anything else is read or drawn: a profile that is not yet a
+        // usable identity opens for the recovery that made it and for nobody
+        // else.
+        if mode != OpenMode::OpenUnconfirmed {
+            own_records::listing::refuse_unconfirmed_listing(&database)?;
+        }
         let device_id = device_id::bind_or_check(&database, requested)?;
         let device = DeviceState::load_or_create(&database, &root_key)?;
         // After the device state: it proves the root key, so a held set that
@@ -308,74 +325,13 @@ fn bind_account(database: &Database, seed: &Seed) -> Result<(), ProfileError> {
     })
 }
 
-/// Opens an existing profile: unlock, store a raised wrap, open the database.
-fn unlock(
-    files: &KeyFiles<'_>,
-    key_file: &KeyFile,
-    typed: &str,
-    database_path: &Path,
-    environment: &Environment,
-) -> Result<(RootKey, Database), ProfileError> {
-    report_widened_modes(files, key_file.factor_kind());
-    let password = Password::for_unlock(typed)?;
-    let unlocked = environment.with(|unlock_environment| {
-        unlock_password_only(
-            &key_file.root_key,
-            &password,
-            RamPolicy::Checked,
-            unlock_environment,
-        )
-    })?;
-    // The password opened the key file: only now is a wider mode found at
-    // read set back to 0600 (ADR 0008 section 2.10). A failure does not fail
-    // the unlock (the file holds no secret) and is retried at the next start.
-    if let Err(error) = files.restrict_to_owner(key_file.factor_kind()) {
-        tracing::warn!(%error, "the key files could not be set back to owner-only");
-    }
-    let (root_key, raised) = unlocked.into_parts();
-    if let Some(raised) = raised {
-        // The old wrap still opens, so a failed write loses nothing (ADR 0002
-        // section 2.5): the raise is tried again at the next start.
-        if let Err(error) = files.replace_root_key(&raised) {
-            tracing::warn!(%error, "the raised key parameters could not be stored");
-        }
-    }
-    let database_key: DatabaseKey = open_database_key(&root_key, &key_file.database_key)?;
-    let database = Database::open(database_path, &database_key)?;
-    Ok((root_key, database))
-}
-
-/// Reports each key file of `kind` whose mode is wider than owner-only, once
-/// per read. The read is not refused: the file holds no secret, and the mode
-/// is set back only after a successful unlock (ADR 0008 section 2.10, PS-248).
-/// A mode that cannot be read is warned about and skipped for the same reason:
-/// it does not refuse the unlock (ADR 0008 section 2.10 "reported, not
-/// refused"; review finding 1), and the next start checks it again. Only the
-/// path and the error are logged, never a password or a key.
-fn report_widened_modes(files: &KeyFiles<'_>, kind: u8) {
-    for (path, owner_only) in files.owner_only_modes(kind) {
-        match owner_only {
-            Ok(true) => {}
-            Ok(false) => tracing::warn!(
-                file = %path.display(),
-                "a key file is readable beyond its owner; it is set back to 0600 after a successful unlock"
-            ),
-            Err(error) => tracing::warn!(
-                file = %path.display(),
-                %error,
-                "the mode of a key file could not be read; the unlock goes on and the next start checks it again"
-            ),
-        }
-    }
-}
-
 /// Creates a new profile: key file first, then the database it opens, which
 /// holds the device id from its first moment (`device_id::create_database`).
 fn create(
     files: &KeyFiles<'_>,
     typed: &str,
     seed: &Seed,
-    requested: Option<DeviceId>,
+    (requested, by_recovery): (Option<DeviceId>, bool),
     database_path: &Path,
     environment: &Environment,
 ) -> Result<(RootKey, Database), ProfileError> {
@@ -399,7 +355,8 @@ fn create(
         StoreError::AlreadyExists => ProfileError::AlreadyExists,
         other => ProfileError::from(other),
     })?;
-    let database = device_id::create_database(database_path, &database_key, requested)?;
+    let database =
+        device_id::create_database_as(database_path, &database_key, requested, by_recovery)?;
     Ok((root_key, database))
 }
 
@@ -408,10 +365,13 @@ pub(crate) mod device_id;
 pub(crate) mod environment;
 mod first_message;
 mod held_prekeys;
+mod key_unlock;
 mod linked_grants;
 mod linking_route;
+mod open_mode;
 pub mod own_records;
 mod received_grants;
+mod recovery_mark;
 mod stored_contacts;
 #[cfg(test)]
 mod test_environment;

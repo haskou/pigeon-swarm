@@ -20,7 +20,7 @@
 //! or not at all. Layout, all integers big endian:
 //!
 //! ```text
-//! format (1)                = 1
+//! format (1)                = 1 (listing confirmed) or 2 (listing unconfirmed)
 //! identity_doc_version (8)
 //! device_list_version (8)
 //! identity_doc_len (4)      1..=MAX_SIGNED_RECORD_BYTES
@@ -31,6 +31,18 @@
 //! The value is canonical: [`load`] refuses anything [`OwnRecords`]' encoder
 //! would not have written (format byte, lengths, trailing bytes), checking
 //! every length against the cap before it reads with it.
+//!
+//! **The unconfirmed mark** (ADR 0025 section 2.8.4, the recovery paragraph,
+//! point 1; card PS-733). A recovery from the seed makes a profile whose
+//! `DeviceList` may have reached a node without the device knowing. The mark
+//! says so: it is set in the very write that first stores the list, so it is
+//! stored with the list and read with it, and a kill of the application at any
+//! point leaves both or neither. The format byte carries it, one value for
+//! each state (`1` confirmed, which is byte for byte what every record written
+//! before the mark holds, `2` unconfirmed), and any other value is local
+//! corruption: nothing is rewritten over it. [`replace`] sets the mark only
+//! as the first write of the records (`expected` is `None`); it clears it only
+//! with the very same bytes, so the mark never moves with a version.
 //!
 //! **Replacing is a compare-and-swap**, as for contacts ([`crate::contacts`]):
 //! [`replace`] writes only if the stored value is still exactly `expected`, in
@@ -43,8 +55,11 @@ use crate::error::StoreError;
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "own.records.v1";
-/// The only format byte this module writes and reads.
-const FORMAT: u8 = 1;
+/// The format byte of records whose listing is confirmed (the only one written
+/// before PS-733).
+const FORMAT_CONFIRMED: u8 = 1;
+/// The format byte of records whose listing is unconfirmed (the mark).
+const FORMAT_UNCONFIRMED: u8 = 2;
 /// Width of a stored version.
 const VERSION_LEN: usize = 8;
 /// Width of a stored length.
@@ -55,16 +70,46 @@ const LENGTH_LEN: usize = 4;
 pub struct OwnRecords {
     identity_doc: SignedRecord,
     device_list: SignedRecord,
+    /// The mark of the module documentation.
+    listing_unconfirmed: bool,
 }
 
 impl OwnRecords {
-    /// The own `IdentityDoc` and `DeviceList` as published.
+    /// The own `IdentityDoc` and `DeviceList` as published, with the listing
+    /// confirmed (no mark).
     #[must_use]
     pub const fn new(identity_doc: SignedRecord, device_list: SignedRecord) -> Self {
         Self {
             identity_doc,
             device_list,
+            listing_unconfirmed: false,
         }
+    }
+
+    /// The same records with the unconfirmed mark set: the `DeviceList` may
+    /// have reached a node and no verified list a node serves has shown the
+    /// device listed yet (ADR 0025 section 2.8.4, the recovery paragraph).
+    #[must_use]
+    pub fn with_unconfirmed_listing(self) -> Self {
+        Self {
+            listing_unconfirmed: true,
+            ..self
+        }
+    }
+
+    /// The same records with the mark cleared.
+    #[must_use]
+    pub fn with_confirmed_listing(self) -> Self {
+        Self {
+            listing_unconfirmed: false,
+            ..self
+        }
+    }
+
+    /// Whether the unconfirmed mark is set.
+    #[must_use]
+    pub const fn listing_unconfirmed(&self) -> bool {
+        self.listing_unconfirmed
     }
 
     /// The own `IdentityDoc`, with the version the caller verified in it.
@@ -81,13 +126,21 @@ impl OwnRecords {
 
     /// Whether replacing `self` by `newer` goes forward on both records: a
     /// higher version, or the very same bytes. Other bytes at an equal version
-    /// would be a second signature of one version.
+    /// would be a second signature of one version. The mark is only ever
+    /// cleared by the very same bytes (it never moves with a version), and
+    /// never set here: only the first write of the records sets it.
     fn is_followed_by(&self, newer: &Self) -> bool {
         let follows = |old: &SignedRecord, new: &SignedRecord| {
             new.version() > old.version()
                 || (new.version() == old.version() && new.bytes() == old.bytes())
         };
-        follows(&self.identity_doc, &newer.identity_doc)
+        let same_bytes =
+            self.identity_doc == newer.identity_doc && self.device_list == newer.device_list;
+        let (was_set, is_set) = (self.listing_unconfirmed, newer.listing_unconfirmed);
+        // Set only if it was set; cleared only with the same bytes.
+        let mark_allowed = (was_set || !is_set) && (!was_set || is_set || same_bytes);
+        mark_allowed
+            && follows(&self.identity_doc, &newer.identity_doc)
             && follows(&self.device_list, &newer.device_list)
     }
 
@@ -96,7 +149,11 @@ impl OwnRecords {
         let mut out = Vec::with_capacity(
             1 + 2 * VERSION_LEN + 2 * LENGTH_LEN + doc.bytes().len() + list.bytes().len(),
         );
-        out.push(FORMAT);
+        out.push(if self.listing_unconfirmed {
+            FORMAT_UNCONFIRMED
+        } else {
+            FORMAT_CONFIRMED
+        });
         out.extend_from_slice(&doc.version().to_be_bytes());
         out.extend_from_slice(&list.version().to_be_bytes());
         // Both lengths are at most `MAX_SIGNED_RECORD_BYTES` (checked by
@@ -110,9 +167,11 @@ impl OwnRecords {
 
     fn decode(record: &[u8]) -> Result<Self, StoreError> {
         let mut reader = Reader(record);
-        if reader.take_byte()? != FORMAT {
-            return Err(StoreError::OwnRecordsMalformed);
-        }
+        let listing_unconfirmed = match reader.take_byte()? {
+            FORMAT_CONFIRMED => false,
+            FORMAT_UNCONFIRMED => true,
+            _ => return Err(StoreError::OwnRecordsMalformed),
+        };
         let doc_version = reader.take_u64()?;
         let list_version = reader.take_u64()?;
         let doc_len = reader.take_length()?;
@@ -120,7 +179,12 @@ impl OwnRecords {
         let doc = signed(doc_version, reader.take(doc_len)?)?;
         let list = signed(list_version, reader.take(list_len)?)?;
         reader.finish()?;
-        Ok(Self::new(doc, list))
+        let records = Self::new(doc, list);
+        Ok(if listing_unconfirmed {
+            records.with_unconfirmed_listing()
+        } else {
+            records
+        })
     }
 }
 

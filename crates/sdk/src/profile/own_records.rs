@@ -22,6 +22,8 @@
 
 use pigeon_crypto::{
     account::AccountId,
+    device_auth::DeviceAuthPublicKey,
+    error::RecordError,
     identity_pq::IdentityPqPublicKey,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
 };
@@ -32,10 +34,14 @@ use pigeon_store::{
     own_records::{self, OwnRecords},
 };
 
+use self::offered_keys::Mark;
 use super::Profile;
 use crate::error::SdkError;
 
+pub(super) mod listing;
 mod offered_keys;
+
+pub(crate) use listing::{Standing, standing_of};
 
 /// How many versions of the `DeviceList` one own publication signs, and so
 /// keeps here: the first list and at most two more after a `STALE` that a
@@ -61,6 +67,7 @@ pub struct PublishedRecords {
     identity_doc_bytes: Vec<u8>,
     device_list: VerifiedDeviceList,
     device_list_bytes: Vec<u8>,
+    unsettled_offered_keys: Vec<DeviceAuthPublicKey>,
 }
 
 impl PublishedRecords {
@@ -82,10 +89,53 @@ impl PublishedRecords {
         &self.device_list
     }
 
-    /// The `DeviceList` bytes exactly as signed and published.
+    /// The `DeviceList` bytes exactly as signed and published. **Does not check
+    /// that the list is settled**, so it exists for this crate's tests only: the
+    /// records are handed out with
+    /// [`records_to_hand_out`](Self::records_to_hand_out), which refuses while
+    /// an offered key is unsettled.
+    #[cfg(test)]
     #[must_use]
-    pub fn device_list_bytes(&self) -> &[u8] {
+    pub(crate) fn device_list_bytes(&self) -> &[u8] {
         &self.device_list_bytes
+    }
+
+    /// The `IdentityDoc` and the `DeviceList` bytes, in that order, to hand
+    /// out to a peer or to publish again, **only while the list is settled**
+    /// ([`is_settled`](Self::is_settled), ADR 0025 A9): while a key that a
+    /// publication offered is unsettled, every holder of these bytes lists it
+    /// as active, so handing them out republishes the key.
+    ///
+    /// # Errors
+    /// [`SdkError::OwnRecordInvalid`] with `InvalidJoinState` while an offered
+    /// key is unsettled; build the next list from the join with
+    /// `Profile::next_list_base` instead.
+    pub fn records_to_hand_out(&self) -> Result<(&[u8], &[u8]), SdkError> {
+        if !self.is_settled() {
+            return Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState));
+        }
+        Ok((&self.identity_doc_bytes, &self.device_list_bytes))
+    }
+
+    /// The keys this kept list lists as active whose linking is **not settled**
+    /// (ADR 0025 A9, "The record of K"): a publication that offered them ended
+    /// without the grants stored, so any node may hold these bytes and every
+    /// holder lists the keys as active until a tombstone says otherwise.
+    ///
+    /// While this is not empty the kept list is **not to be handed out or
+    /// published again**: that would republish a key against the rule of A9.
+    /// The next list is built instead from the join of the lists with these
+    /// keys revoked (`Profile::next_list_base`).
+    #[must_use]
+    pub fn unsettled_offered_keys(&self) -> &[DeviceAuthPublicKey] {
+        &self.unsettled_offered_keys
+    }
+
+    /// Whether the kept list may be handed out as it is (no offered key is
+    /// unsettled).
+    #[must_use]
+    pub fn is_settled(&self) -> bool {
+        self.unsettled_offered_keys.is_empty()
     }
 
     /// Verifies both records for `account_id`. `pinned_pq` is the ML-DSA-65
@@ -107,6 +157,7 @@ impl PublishedRecords {
             identity_doc_bytes: identity_doc_bytes.to_vec(),
             device_list,
             device_list_bytes: device_list_bytes.to_vec(),
+            unsettled_offered_keys: Vec::new(),
         })
     }
 
@@ -140,8 +191,10 @@ impl PublishedRecords {
 
 impl Profile {
     /// The records this profile published about `account_id`, verified again,
-    /// or `None` when it published none. These are the bytes to hand out;
+    /// or `None` when it published none. These are the bytes that were signed;
     /// never sign the account's records again (see the module documentation).
+    /// Hand them out only when [`PublishedRecords::is_settled`] holds: after an
+    /// unsettled linking the kept list lists the offered key as active.
     ///
     /// # Errors
     /// [`SdkError::Store`] with `AccountMismatch` when the profile belongs to
@@ -153,9 +206,12 @@ impl Profile {
         account_id: &AccountId,
     ) -> Result<Option<PublishedRecords>, SdkError> {
         account_binding::bind_or_check(&self.database, account_id)?;
-        own_records::load(&self.database)?
-            .map(|record| PublishedRecords::from_record(account_id, &record))
-            .transpose()
+        let Some(record) = own_records::load(&self.database)? else {
+            return Ok(None);
+        };
+        let mut records = PublishedRecords::from_record(account_id, &record)?;
+        records.unsettled_offered_keys = self.offered_keys()?.keys().copied().collect();
+        Ok(Some(records))
     }
 
     /// Stores the exact `identity_doc` and `device_list` bytes about to be
@@ -178,7 +234,7 @@ impl Profile {
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, device_list, None)
+        self.keep_records(account_id, identity_doc, device_list, None, Mark::Carry)
     }
 }
 

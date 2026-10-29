@@ -29,11 +29,17 @@
 //!    one-time prekeys are published, and nothing is signed, so the device
 //!    keeps its id and the list is not published twice (card PS-693). A kept
 //!    profile whose list the node does not hold is the gated finishing and
-//!    giving up of ADR 0025 (card PS-733), not this call.
+//!    giving up below, not this call.
+//! 4. A recovery that ended after a `DeviceList` of its own may have reached a
+//!    node keeps its profile, marked **unconfirmed** (ADR 0025 2.8.4, the
+//!    recovery paragraph, card PS-733), and the profile does not open as an
+//!    identity until the mark is cleared. [`RecoveryCandidate::finish`] and
+//!    [`RecoveryCandidate::give_up`] settle it behind the [`GateResult`] of
+//!    the password or presence check, on the list a node serves.
 //!
 //! The account state and the history are recovered from the swarms by a later
-//! card (PS-684). Module graph: `error`, `fetch` ← `candidate` ← `listing` ←
-//! `discard` ← `activate` ← `resume`.
+//! card (PS-684). Module graph: `error`, `fetch`, `gate` ← `candidate` ←
+//! `listing` ← `discard` ← `activate` ← `resume` ← `join_signer` ← `finish`.
 //!
 //! [`AccountId`]: pigeon_crypto::account::AccountId
 
@@ -42,6 +48,9 @@ mod candidate;
 mod discard;
 mod error;
 mod fetch;
+mod finish;
+mod gate;
+mod join_signer;
 mod listing;
 mod resume;
 
@@ -52,3 +61,5 @@ pub use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
 pub use activate::Recovered;
 pub use candidate::{RecoveryCandidate, begin_recovery};
 pub use error::RecoveryError;
+pub use finish::{Finish, Removal};
+pub use gate::GateResult;

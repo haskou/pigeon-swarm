@@ -24,6 +24,7 @@ use pigeon_store::{
 
 use super::PublishedRecords;
 
+mod listing;
 mod offered;
 use crate::{error::SdkError, profile::Profile};
 
@@ -56,6 +57,14 @@ impl Disk {
     fn open(&self) -> Profile {
         let _lock = exclusive_memory_lock();
         Profile::open_or_create(&self.path, PASSWORD.as_bytes(), self.seed).unwrap()
+    }
+
+    /// Opens the profile as the recovery that made it does, whatever its
+    /// unconfirmed mark says.
+    fn open_unconfirmed(&self) -> Profile {
+        let _lock = exclusive_memory_lock();
+        let seed = pigeon_crypto::seed::Seed::from_provisioning(self.seed).unwrap();
+        Profile::open_unconfirmed_with_seed(&self.path, PASSWORD.as_bytes(), &seed).unwrap()
     }
 }
 

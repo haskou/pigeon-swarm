@@ -16,7 +16,7 @@ use pigeon_crypto::{
 use pigeon_net::directory::{ErrorCode, RecordKind};
 
 use super::{
-    error::{Failure, RecoveryError},
+    error::RecoveryError,
     fetch::{device_list_error, fetch_if_held},
 };
 use crate::{
@@ -53,11 +53,13 @@ pub(super) struct ListingContext<'recovery> {
 /// `STALE` it reads the list the node serves, joins it to what it knew, and
 /// signs again above the version of that verified list.
 ///
-/// The error says whether the node may hold the list ([`Failure`]): a protocol
-/// rejection of the node (`STALE`, `CONFLICT`, `INVALID` and the other codes
-/// of [`is_protocol_rejection`]) means it does not; a request that failed on
-/// the wire, a refusal that is not a protocol rejection (`INTERNAL`) and a
-/// list the node took but does not serve back may have been stored.
+/// **The first keep carries the unconfirmed mark** (ADR 0025 2.8.4, the
+/// recovery paragraph, point 1): from that write on a request with a list of
+/// this device may have left, so every later failure keeps the profile, and the
+/// mark is cleared only by the read-back of a verified list that a node serves
+/// ([`read_back`]). Nothing here looks at *which* error ended a request: a
+/// refusal, a lost answer and a list not served back all leave the profile with
+/// the mark, to be finished or given up.
 ///
 /// # Errors
 /// [`RecoveryError::DeviceIdTaken`] when the list the node serves holds an
@@ -74,66 +76,49 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,
     mut listing: Listing,
-) -> Result<u64, Failure> {
-    for _ in 0..MAX_LISTING_ATTEMPTS {
-        let (bytes, version) = sign(context, &listing).map_err(Failure::NotStored)?;
-        context
-            .profile
-            .keep_published_records(context.account_id, context.identity_doc_bytes, &bytes)
-            .map_err(|error| Failure::NotStored(error.into()))?;
+) -> Result<u64, RecoveryError> {
+    for round in 0..MAX_LISTING_ATTEMPTS {
+        let (bytes, version) = sign(context, &listing)?;
+        keep(context, &bytes, round == 0)?;
         match directory
             .publish_record(RecordKind::DeviceList, bytes.clone())
             .await
         {
             Ok(_) => {
-                read_back(directory, context.account_id, &bytes)
-                    .await
-                    .map_err(Failure::MaybeStored)?;
+                read_back(directory, context, &bytes).await?;
                 return Ok(version);
             }
             Err(TransportError::DirectoryRefused {
                 code: ErrorCode::Stale,
                 current,
-            }) => learn_floor(directory, context, &mut listing, current)
-                .await
-                .map_err(Failure::NotStored)?,
+            }) => learn_floor(directory, context, &mut listing, current).await?,
             Err(TransportError::DirectoryRefused {
                 code: ErrorCode::Conflict,
                 ..
-            }) => return Err(Failure::NotStored(RecoveryError::DeviceListConflict)),
-            Err(error @ TransportError::DirectoryRefused { code, .. })
-                if is_protocol_rejection(code) =>
-            {
-                return Err(Failure::NotStored(error.into()));
-            }
-            // A wire failure, and a refusal that is not a protocol rejection
-            // (`Internal`, an unknown code): the node may have stored the list
-            // before it failed, and a ghost entry whose key is lost must not
-            // be left behind (PS-693 criterion 4a).
-            Err(error) => return Err(Failure::MaybeStored(error.into())),
+            }) => return Err(RecoveryError::DeviceListConflict),
+            Err(error) => return Err(error.into()),
         }
     }
-    Err(Failure::NotStored(RecoveryError::VersionFloorNotReached))
+    Err(RecoveryError::VersionFloorNotReached)
 }
 
-/// Whether a directory refusal says the node checked the request and stored
-/// nothing. `Internal` and `Unspecified` (which also stands for a code an older
-/// reader does not know) say only that the node failed, possibly after storing
-/// the list. The match is exhaustive on purpose: a new code must be classified
-/// here before it compiles.
-const fn is_protocol_rejection(code: ErrorCode) -> bool {
-    match code {
-        ErrorCode::Invalid
-        | ErrorCode::Stale
-        | ErrorCode::Conflict
-        | ErrorCode::UnknownAccount
-        | ErrorCode::DeviceNotActive
-        | ErrorCode::NotFound
-        | ErrorCode::QuotaExceeded
-        | ErrorCode::RegistrationClosed
-        | ErrorCode::NetworkNotListed => true,
-        ErrorCode::Unspecified | ErrorCode::Internal => false,
-    }
+/// Keeps the signed bytes in the profile before they leave: the first keep of
+/// a recovery stores them with the unconfirmed mark, the later ones carry it.
+fn keep(context: &ListingContext<'_>, bytes: &[u8], first: bool) -> Result<(), RecoveryError> {
+    let kept = if first {
+        context.profile.keep_first_unconfirmed_records(
+            context.account_id,
+            context.identity_doc_bytes,
+            bytes,
+        )
+    } else {
+        context.profile.keep_published_records(
+            context.account_id,
+            context.identity_doc_bytes,
+            bytes,
+        )
+    };
+    kept.map_err(RecoveryError::from)
 }
 
 /// Signs the list for the state known so far.
@@ -169,22 +154,44 @@ async fn learn_floor<N: DirectoryNode>(
     listing: &mut Listing,
     reported: Option<u64>,
 ) -> Result<(), RecoveryError> {
-    let served = fetch_if_held(
+    let list = served_after_stale(
         directory,
-        RecordKind::DeviceList,
-        *context.account_id.as_bytes(),
+        context.account_id,
+        context.keys,
+        listing.version_floor,
+        reported,
     )
-    .await?
-    .ok_or(RecoveryError::StaleNotConfirmed)?;
-    let list: VerifiedDeviceList =
-        verify_device_list(&served, context.keys, None).map_err(device_list_error)?;
-    let beyond_served = reported.is_some_and(|current| current > list.version());
-    if beyond_served || list.version() <= listing.version_floor {
-        return Err(RecoveryError::StaleNotConfirmed);
-    }
+    .await?;
     listing.devices = joined(&listing.devices, &list)?;
     listing.version_floor = list.version();
     Ok(())
+}
+
+/// The verified list a node serves after it answered `STALE`, believed only as
+/// far as it shows (see [`learn_floor`]): it must be newer than `floor` and
+/// not older than the version the refusal `reported`.
+///
+/// # Errors
+/// [`RecoveryError::StaleNotConfirmed`] as described;
+/// [`RecoveryError::DeviceList`] for a list that does not verify;
+/// [`RecoveryError::Sdk`] for the transport.
+pub(super) async fn served_after_stale<N: DirectoryNode>(
+    directory: &mut DirectoryClient<N>,
+    account_id: &AccountId,
+    keys: &AccountKeys,
+    floor: u64,
+    reported: Option<u64>,
+) -> Result<VerifiedDeviceList, RecoveryError> {
+    let served = fetch_if_held(directory, RecordKind::DeviceList, *account_id.as_bytes())
+        .await?
+        .ok_or(RecoveryError::StaleNotConfirmed)?;
+    let list: VerifiedDeviceList =
+        verify_device_list(&served, keys, None).map_err(device_list_error)?;
+    let beyond_served = reported.is_some_and(|current| current > list.version());
+    if beyond_served || list.version() <= floor {
+        return Err(RecoveryError::StaleNotConfirmed);
+    }
+    Ok(list)
 }
 
 /// Joins the devices a served list names into the ones known: no revocation of
@@ -195,27 +202,31 @@ fn joined(listed: &DeviceSet, served: &VerifiedDeviceList) -> Result<DeviceSet, 
         .map_err(RecoveryError::DeviceList)
 }
 
-/// The node must serve the bytes it was given.
+/// The node must serve the bytes it was given. When it does, the listing is
+/// confirmed: the served list is verified again and the profile clears its
+/// unconfirmed mark on it (ADR 0025 2.8.4, point 1).
 ///
 /// Limitation: the check compares the whole record, so a sibling device that
 /// publishes a newer `DeviceList` between this device's publication and this
 /// read makes the node serve other bytes, and the recovery reports
 /// `SdkError::NotServedBack` although the node did take the list. The profile
-/// stays (the list names its device id) and
-/// [`RecoveryCandidate::resume`](super::RecoveryCandidate::resume) repairs it
-/// when the list the node serves still names the device; the window is one
-/// round trip.
+/// stays with its mark and
+/// [`RecoveryCandidate::finish`](super::RecoveryCandidate::finish) decides it
+/// on the list the node serves then; the window is one round trip.
 async fn read_back<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
-    account_id: &AccountId,
+    context: &ListingContext<'_>,
     published: &[u8],
 ) -> Result<(), RecoveryError> {
     let served = directory
-        .fetch_record(RecordKind::DeviceList, *account_id.as_bytes())
+        .fetch_record(RecordKind::DeviceList, *context.account_id.as_bytes())
         .await?;
-    if served == published {
-        Ok(())
-    } else {
-        Err(SdkError::NotServedBack.into())
+    if served != published {
+        return Err(SdkError::NotServedBack.into());
     }
+    let list = verify_device_list(&served, context.keys, None).map_err(device_list_error)?;
+    context
+        .profile
+        .confirm_listing(context.account_id, &list)
+        .map_err(RecoveryError::from)
 }

@@ -37,12 +37,25 @@ use pigeon_crypto::{
 };
 use pigeon_store::{
     account_binding,
+    error::StoreError,
     offered_keys::{self, OfferedKeys},
-    own_records,
+    own_records::{self, OwnRecords},
 };
 
 use super::PublishedRecords;
 use crate::{error::SdkError, profile::Profile};
+
+/// What a keep does with the unconfirmed mark of the records (ADR 0025 2.8.4,
+/// the recovery paragraph; `own_records::listing`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::profile) enum Mark {
+    /// The new records carry the mark the held ones have (none when nothing is
+    /// held): a keep never clears it and never sets it.
+    Carry,
+    /// The first keep of a recovery: the records are stored with the mark, and
+    /// nothing may be held yet.
+    SetWithFirstKeep,
+}
 
 /// What the next own `DeviceList` is built from (the rule in the module
 /// documentation). Public data.
@@ -123,7 +136,13 @@ impl Profile {
         device_list: &[u8],
         offered: &DeviceAuthPublicKey,
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, device_list, Some(offered))
+        self.keep_records(
+            account_id,
+            identity_doc,
+            device_list,
+            Some(offered),
+            Mark::Carry,
+        )
     }
 
     /// Removes `key` from the offered keys on its own: the linking is settled
@@ -143,13 +162,20 @@ impl Profile {
 
     /// Keeps the two records in one compare-and-swap with the set of offered
     /// keys: `offered` is added when given, and every key that the kept list
-    /// revokes is removed.
-    pub(super) fn keep_records(
+    /// revokes is removed. `mark` says what happens to the unconfirmed mark.
+    ///
+    /// A new list that leaves an earlier offered key unrevoked is refused
+    /// (the rule of the module documentation is checked here as well as built
+    /// by [`Profile::next_list_base`], so a signer that skips the base cannot
+    /// drop it silently): the one key being offered now is the only
+    /// exception.
+    pub(in crate::profile) fn keep_records(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
         device_list: &[u8],
         offered: Option<&DeviceAuthPublicKey>,
+        mark: Mark,
     ) -> Result<(), SdkError> {
         account_binding::bind_or_check(&self.database, account_id)?;
         let held = own_records::load(&self.database)?;
@@ -165,6 +191,7 @@ impl Profile {
                 .map(|held| held.identity_doc.keys().identity_pq_public_key()),
         )?;
         let before = offered_keys::load(&self.database)?;
+        refuse_unrevoked_earlier_keys(before.as_ref(), offered, new.device_list.devices())?;
         let after = settled(
             before.clone().unwrap_or_default(),
             offered,
@@ -174,8 +201,20 @@ impl Profile {
             Some(before) => *before != after,
             None => !after.is_empty(),
         };
+        let record = match mark {
+            Mark::Carry => {
+                let unconfirmed = held.as_ref().is_some_and(OwnRecords::listing_unconfirmed);
+                if unconfirmed {
+                    new.to_record()?.with_unconfirmed_listing()
+                } else {
+                    new.to_record()?
+                }
+            }
+            Mark::SetWithFirstKeep if held.is_none() => new.to_record()?.with_unconfirmed_listing(),
+            Mark::SetWithFirstKeep => return Err(StoreError::OwnRecordsChanged.into()),
+        };
         self.database.transaction(|transaction| {
-            own_records::replace_in(transaction, held.as_ref(), &new.to_record()?)?;
+            own_records::replace_in(transaction, held.as_ref(), &record)?;
             if changes_the_set {
                 offered_keys::replace_in(transaction, before.as_ref(), &after)?;
             }
@@ -183,6 +222,25 @@ impl Profile {
         })?;
         Ok(())
     }
+}
+
+/// Refuses a list that leaves a key of `before` unrevoked, other than the key
+/// `offered` now (ADR 0025 A9: a join never drops an addition, only a
+/// tombstone does, so the next list must carry the tombstone of every earlier
+/// offered key).
+fn refuse_unrevoked_earlier_keys(
+    before: Option<&OfferedKeys>,
+    offered: Option<&DeviceAuthPublicKey>,
+    devices: &DeviceSet,
+) -> Result<(), SdkError> {
+    let unrevoked = |key: &&DeviceAuthPublicKey| {
+        let is_offered_now = offered.is_some_and(|now| now == *key);
+        !is_offered_now && !matches!(devices.status(key), Some(DeviceStatus::Revoked(_)))
+    };
+    if before.is_some_and(|keys| keys.keys().any(|key| unrevoked(&key))) {
+        return Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState));
+    }
+    Ok(())
 }
 
 /// `before` with `offered` added, and without every key that `devices` revokes

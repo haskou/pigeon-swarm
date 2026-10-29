@@ -14,7 +14,9 @@ use std::{
 use pigeon_crypto::{
     clock::Clock,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
+    identity_records::{
+        device_list::VerifiedDeviceList, linking_bundle::temporary::LINKING_NONCE_BYTES,
+    },
     local_protection::MonotonicClock,
     secret_payload::SecretPayload,
     session::linking::responder::BoundProvisioning,
@@ -44,6 +46,8 @@ use crate::{
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
 const PASSWORD: &str = "linking step four test password";
+/// The file name of the profile in the scene's directory.
+const PROFILE_FILE: &str = "profile.db";
 
 /// What the scripted directory does with the next `DeviceList` publish request.
 #[derive(Clone, Copy)]
@@ -54,6 +58,8 @@ pub(crate) enum Publish {
     Stale(u64),
     /// Refuses with `CONFLICT`; stores nothing.
     Conflict,
+    /// Refuses with another code than `STALE` and `CONFLICT`; stores nothing.
+    Refuse(ErrorCode),
     /// The answer is lost: the request fails on the wire, with the list stored
     /// or not.
     Lost { stored: bool },
@@ -135,6 +141,16 @@ impl ListNode {
         self.state().fetches_allowed = allowed;
     }
 
+    /// Lets every fetch through again (the network came back).
+    pub(crate) fn allow_all_fetches(&self) {
+        self.state().fetches_allowed = usize::MAX;
+    }
+
+    /// The list the node serves now.
+    pub(crate) fn served(&self) -> Option<Vec<u8>> {
+        self.state().list.clone()
+    }
+
     /// A sibling device publishes meanwhile: each `STALE` answer also makes the
     /// node serve the next of these lists, in order, as a real node that holds
     /// the version it reports does.
@@ -198,6 +214,7 @@ impl DirectoryNode for ListNode {
                         Publish::Conflict => {
                             return Ok(DirectoryResponse::error(ErrorCode::Conflict));
                         }
+                        Publish::Refuse(code) => return Ok(DirectoryResponse::error(code)),
                         Publish::Lost { stored } => {
                             if stored {
                                 state.list = Some(record);
@@ -236,25 +253,32 @@ pub(crate) struct Scene {
     pub(crate) profile: Profile,
     pub(crate) directory: DirectoryClient<ListNode>,
     pub(crate) node: ListNode,
-    _directory: tempfile::TempDir,
+    profile_dir: tempfile::TempDir,
     _lock: KdfSlot,
 }
 
-impl Scene {
-    /// A device that sent `grants` and holds the signed records of the first
-    /// version of its account, in its profile and at the node.
-    pub(crate) async fn linking(grants: Vec<CarriedGrant>) -> Self {
-        let lock = exclusive_memory_lock();
-        let clock = manual_clock();
-        let monotonic = ManualMonotonic::new();
-        let existing = Existing::new(clock.as_ref());
+/// One linking from the offer to the provisioning the new device opened.
+struct Linking {
+    new: NewDevice,
+    device: ExistingDevice,
+    bound: BoundProvisioning,
+    receipt: ProvisioningReceipt,
+}
+
+impl Linking {
+    async fn begin(
+        clock: &Arc<ManualClock>,
+        monotonic: &Arc<ManualMonotonic>,
+        existing: &Existing,
+        grants: Vec<CarriedGrant>,
+    ) -> Self {
         let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
         let (address, peer) = node_address();
         let code = code_text(&address, &new.bundle, NONCE);
         let connector = ScriptedConnector::serving(&peer, &new.bundle);
         let mut device = ExistingDevice::new(
-            Arc::clone(&clock) as Arc<dyn Clock>,
-            Arc::clone(&monotonic) as Arc<dyn MonotonicClock>,
+            Arc::clone(clock) as Arc<dyn Clock>,
+            Arc::clone(monotonic) as Arc<dyn MonotonicClock>,
         );
         let offer = device
             .offer(&connector, &code, CodeOrigin::Pasted)
@@ -270,10 +294,28 @@ impl Scene {
         let [blob] = blobs.as_slice() else {
             panic!("one provisioning must be put");
         };
-        let bound = new.receive(&existing, blob, Arc::clone(&clock) as Arc<dyn Clock>);
+        let bound = new.receive(existing, blob, Arc::clone(clock) as Arc<dyn Clock>);
+        Self {
+            new,
+            device,
+            bound,
+            receipt,
+        }
+    }
+}
+
+impl Scene {
+    /// A device that sent `grants` and holds the signed records of the first
+    /// version of its account, in its profile and at the node.
+    pub(crate) async fn linking(grants: Vec<CarriedGrant>) -> Self {
+        let lock = exclusive_memory_lock();
+        let clock = manual_clock();
+        let monotonic = ManualMonotonic::new();
+        let existing = Existing::new(clock.as_ref());
+        let linking = Linking::begin(&clock, &monotonic, &existing, grants).await;
         let directory_dir = tempfile::tempdir().expect("directory");
         let profile = Profile::open_or_create(
-            &directory_dir.path().join("profile.db"),
+            &directory_dir.path().join(PROFILE_FILE),
             PASSWORD.as_bytes(),
             crate::linking::test_support::SEED,
         )
@@ -290,16 +332,38 @@ impl Scene {
             clock,
             monotonic,
             existing,
-            new,
-            device,
-            bound,
-            receipt,
+            new: linking.new,
+            device: linking.device,
+            bound: linking.bound,
+            receipt: linking.receipt,
             profile,
             directory: DirectoryClient::new(node.clone()),
             node,
-            _directory: directory_dir,
+            profile_dir: directory_dir,
             _lock: lock,
         }
+    }
+
+    /// A second linking of the same account: a new existing-device state and a
+    /// new device, on the same profile and at the same node. The previous
+    /// linking is over (it failed, or its device was dropped).
+    pub(crate) async fn link_again(&mut self, grants: Vec<CarriedGrant>) {
+        let linking = Linking::begin(&self.clock, &self.monotonic, &self.existing, grants).await;
+        self.new = linking.new;
+        self.device = linking.device;
+        self.bound = linking.bound;
+        self.receipt = linking.receipt;
+    }
+
+    /// Opens the profile again from its file: the application was killed and
+    /// started again, so nothing but the file remains.
+    pub(crate) fn restart_profile(&mut self) {
+        self.profile = Profile::open_or_create(
+            &self.profile_dir.path().join(PROFILE_FILE),
+            PASSWORD.as_bytes(),
+            crate::linking::test_support::SEED,
+        )
+        .expect("profile reopened");
     }
 
     /// The blob of the one reply, sealed on the session of the provisioning.
@@ -341,6 +405,15 @@ impl Scene {
 
     /// Step four against the scripted directory.
     pub(crate) async fn apply(&mut self) -> Result<Option<LinkedDevice>, StepFourError> {
+        let held = self.existing.verified_list.clone();
+        self.apply_held(&held).await
+    }
+
+    /// Step four with `held` as the list this device holds.
+    pub(crate) async fn apply_held(
+        &mut self,
+        held: &VerifiedDeviceList,
+    ) -> Result<Option<LinkedDevice>, StepFourError> {
         self.device
             .apply_reply(StepFour {
                 directory: &mut self.directory,
@@ -348,7 +421,7 @@ impl Scene {
                 account: &self.existing.account,
                 identity_doc: &self.existing.doc,
                 identity_doc_bytes: &self.existing.identity_doc,
-                held_device_list: &self.existing.verified_list,
+                held_device_list: held,
             })
             .await
     }

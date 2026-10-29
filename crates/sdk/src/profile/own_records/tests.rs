@@ -23,6 +23,8 @@ use pigeon_store::{
 };
 
 use super::PublishedRecords;
+
+mod offered;
 use crate::{error::SdkError, profile::Profile};
 
 const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";

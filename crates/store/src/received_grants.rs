@@ -69,7 +69,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::MailboxId;
 
 use self::records::{GRANT_PREFIX, GrantRecord, grant_name, name_parts};
-use crate::database::Database;
+use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::StoreError;
 use crate::mailbox_names::{open_error, unhex};
 
@@ -200,6 +200,35 @@ pub fn store(
     sender: &SenderDeviceAddress,
     grant: &WriteGrant,
 ) -> Result<GrantOutcome, StoreError> {
+    store_with(database, root_key, sender, grant)
+}
+
+/// As [`store`], inside a [`Transaction`]: the write is stored with the other
+/// writes of the transaction or not at all (PS-710: the grants of a linked
+/// device and the removal of the key its linking offered commit together). The
+/// read goes through the same `transaction` as the write, so it sees the writes
+/// made earlier in it and cannot be on another connection. A lost
+/// compare-and-swap is the same [`StoreError::ReceivedGrantChanged`], which the
+/// caller returns from its closure to roll the transaction back.
+///
+/// # Errors
+///
+/// As [`store`].
+pub fn store_in(
+    transaction: &Transaction<'_>,
+    root_key: &RootKey,
+    sender: &SenderDeviceAddress,
+    grant: &WriteGrant,
+) -> Result<GrantOutcome, StoreError> {
+    store_with(transaction, root_key, sender, grant)
+}
+
+fn store_with(
+    writer: &impl RecordWriter,
+    root_key: &RootKey,
+    sender: &SenderDeviceAddress,
+    grant: &WriteGrant,
+) -> Result<GrantOutcome, StoreError> {
     let name = grant_name(sender, grant.network_id());
     let write_public = grant.write_key().public_key()?;
     let new = GrantRecord {
@@ -208,8 +237,8 @@ pub fn store(
         sealed: grant.write_key().wrap(root_key, grant.mailbox_id())?,
         write_public,
     };
-    let Some(stored) = database.get(&name)? else {
-        return if database.put_if_absent(&name, &new.encode())? {
+    let Some(stored) = writer.get(&name)? else {
+        return if writer.put_if_absent(&name, &new.encode())? {
             Ok(GrantOutcome::Stored)
         } else {
             Err(StoreError::ReceivedGrantChanged)
@@ -226,7 +255,7 @@ pub fn store(
         }
         std::cmp::Ordering::Equal => Err(StoreError::ReceivedGrantConflict),
         std::cmp::Ordering::Greater => {
-            if database.replace_if(&name, &stored, &new.encode())? {
+            if writer.replace_if(&name, &stored, &new.encode())? {
                 Ok(GrantOutcome::Replaced)
             } else {
                 Err(StoreError::ReceivedGrantChanged)

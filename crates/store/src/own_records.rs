@@ -38,7 +38,7 @@
 //! whose bytes differ at an equal version (which would be a fork).
 
 use crate::contacts::{MAX_SIGNED_RECORD_BYTES, SignedRecord};
-use crate::database::Database;
+use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::StoreError;
 
 /// The name of the record in the database.
@@ -214,13 +214,38 @@ pub fn replace(
     expected: Option<&OwnRecords>,
     new: &OwnRecords,
 ) -> Result<(), StoreError> {
+    replace_with(database, expected, new)
+}
+
+/// As [`replace`], inside a [`Transaction`]: the write is stored with the other
+/// writes of the transaction or not at all (PS-710: the keys a `DeviceList`
+/// offers are recorded in the same transaction that keeps the list). A lost
+/// compare-and-swap is the same [`StoreError::OwnRecordsChanged`], which the
+/// caller returns from its closure to roll the transaction back.
+///
+/// # Errors
+///
+/// As [`replace`].
+pub fn replace_in(
+    transaction: &Transaction<'_>,
+    expected: Option<&OwnRecords>,
+    new: &OwnRecords,
+) -> Result<(), StoreError> {
+    replace_with(transaction, expected, new)
+}
+
+fn replace_with(
+    writer: &impl RecordWriter,
+    expected: Option<&OwnRecords>,
+    new: &OwnRecords,
+) -> Result<(), StoreError> {
     let written = match expected {
-        None => database.put_if_absent(RECORD_NAME, &new.encode())?,
+        None => writer.put_if_absent(RECORD_NAME, &new.encode())?,
         Some(expected) => {
             if !expected.is_followed_by(new) {
                 return Err(StoreError::OwnRecordsNotNewer);
             }
-            database.replace_if(RECORD_NAME, &expected.encode(), &new.encode())?
+            writer.replace_if(RECORD_NAME, &expected.encode(), &new.encode())?
         }
     };
     if written {

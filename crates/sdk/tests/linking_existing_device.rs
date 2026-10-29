@@ -40,19 +40,20 @@ use pigeon_crypto::{
     session::linking::responder::{BoundProvisioning, UnboundProvisioning},
     write_grant::WriteGrant,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use pigeon_sdk::{
     Confirmation, InboxOutcome, Libp2pConnector, LinkingCode, Profile, PublishRequest,
     SEED_GROUP_LEN, begin_identity,
     directory::DirectoryClient,
+    error::TransportError,
     linking::{
         CodeOrigin, ExistingDevice, GrantSender, OwnDevice, ReplyBody, ReplyEvent, StepFour,
         write_reply,
     },
     linking_code::CheckCode,
-    port::{DirectoryConnector, LinkingConnector, LinkingNode},
+    port::{DirectoryConnector, DirectoryNode, LinkingConnector, LinkingNode},
 };
 use support::node_process::NodeProcess;
 
@@ -394,4 +395,152 @@ async fn a_blob_that_names_the_pending_identity_and_is_dropped_never_reaches_the
         InboxOutcome::Linking(ReplyEvent::Dropped)
     ));
     assert!(linking.pending().is_some(), "the wait goes on");
+}
+
+/// A connection to the real node that loses the answer to the first `DeviceList`
+/// publish request (the node stores the list) and then loses the network: every
+/// later request fails. It is the lost answer of ADR 0025 A9, with the list at
+/// the node.
+struct LosesTheAnswer<N: DirectoryNode> {
+    inner: N,
+    network_down: bool,
+}
+
+impl<N: DirectoryNode> DirectoryNode for LosesTheAnswer<N> {
+    fn node_peer_id(&self) -> Vec<u8> {
+        self.inner.node_peer_id()
+    }
+
+    async fn request(
+        &mut self,
+        request: DirectoryRequest,
+    ) -> Result<DirectoryResponse, TransportError> {
+        if self.network_down {
+            return Err(TransportError::TimedOut);
+        }
+        let is_list_publish = matches!(
+            request,
+            DirectoryRequest::PublishRecord {
+                kind: RecordKind::DeviceList,
+                ..
+            }
+        );
+        let answer = self.inner.request(request).await;
+        if is_list_publish {
+            self.network_down = true;
+            return Err(TransportError::TimedOut);
+        }
+        answer
+    }
+}
+
+async fn served_list(
+    directory: &mut DirectoryClient<impl DirectoryNode>,
+    existing: &Existing,
+) -> VerifiedDeviceList {
+    let served = directory
+        .fetch_record(RecordKind::DeviceList, *existing.account_id.as_bytes())
+        .await
+        .unwrap();
+    VerifiedDeviceList::verify(&served, existing.doc.keys(), None).unwrap()
+}
+
+#[tokio::test]
+async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linking_revoking_the_offered_key()
+ {
+    let (_node, address) = node();
+    let existing = Existing::published_at(&address).await;
+    let clock = Arc::new(ManualClock::at(SystemTime::now()));
+
+    // First linking: the node takes the list that offers `first_key`, the
+    // answer is lost and the network is gone, so the outcome stays unknown.
+    let new = new_device_publishing(&address).await;
+    let mut linking = linking_device(&clock);
+    let mut bound = provisioned(&address, &existing, &mut linking, &new).await;
+    let first_key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let blob = reply_blob(
+        &existing,
+        &new,
+        &mut bound,
+        &first_key,
+        &[write_grant(NETWORK)],
+    );
+    let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
+    inbox
+        .open_or_link(&mut linking, &existing.account, &blob)
+        .unwrap();
+    linking.pending().unwrap().confirm_safety_number();
+    let mut lossy = DirectoryClient::new(LosesTheAnswer {
+        inner: Libp2pConnector.connect_directory(&address).await.unwrap(),
+        network_down: false,
+    });
+    // The fresh list is fetched before the publication, so the loss starts
+    // with the publish request.
+    let ended = linking
+        .apply_reply(StepFour {
+            directory: &mut lossy,
+            profile: &existing.profile,
+            account: &existing.account,
+            identity_doc: &existing.doc,
+            identity_doc_bytes: &existing.identity_doc,
+            held_device_list: &existing.verified_list,
+        })
+        .await;
+    assert!(matches!(
+        ended,
+        Err(pigeon_sdk::linking::StepFourError::OutcomeUnknown)
+    ));
+    assert!(existing.profile.received_grants().unwrap().is_empty());
+    let mut directory = directory_of(&address).await;
+    let at_node = served_list(&mut directory, &existing).await;
+    assert_eq!(at_node.version(), 2, "the node took the list");
+    assert_eq!(
+        at_node.devices().status(&first_key),
+        Some(DeviceStatus::Active(id(2))),
+        "and it lists the key of a linking that failed"
+    );
+
+    // Second linking, with the network back.
+    let new = new_device_publishing(&address).await;
+    let mut linking = linking_device(&clock);
+    let mut bound = provisioned(&address, &existing, &mut linking, &new).await;
+    let second_key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let blob = reply_blob(
+        &existing,
+        &new,
+        &mut bound,
+        &second_key,
+        &[write_grant(NETWORK)],
+    );
+    let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
+    inbox
+        .open_or_link(&mut linking, &existing.account, &blob)
+        .unwrap();
+    linking.pending().unwrap().confirm_safety_number();
+    let linked = linking
+        .apply_reply(StepFour {
+            directory: &mut directory,
+            profile: &existing.profile,
+            account: &existing.account,
+            identity_doc: &existing.doc,
+            identity_doc_bytes: &existing.identity_doc,
+            held_device_list: &existing.verified_list,
+        })
+        .await
+        .unwrap()
+        .expect("linked");
+
+    assert_eq!(linked.list_version(), 3, "above the list the node holds");
+    let at_node = served_list(&mut directory, &existing).await;
+    assert_eq!(at_node.version(), 3);
+    assert_eq!(
+        at_node.devices().status(&first_key),
+        Some(DeviceStatus::Revoked(id(2))),
+        "the key of the failed linking is revoked at the node"
+    );
+    assert_eq!(
+        at_node.devices().status(&second_key),
+        Some(DeviceStatus::Active(id(2)))
+    );
+    assert_eq!(existing.profile.received_grants().unwrap().len(), 1);
 }

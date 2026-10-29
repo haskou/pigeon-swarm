@@ -13,13 +13,16 @@ use pigeon_crypto::{
 
 use super::{
     StepFourError,
-    listing::{Known, MAX_PUBLISH_ATTEMPTS, PublishContext, publish_listing},
+    listing::{Known, PublishContext, publish_listing},
 };
 use crate::linking::{
     GrantSender, LinkingError, PENDING_LINKING_TIMEOUT,
     existing::tests::scene::{Publish, Request, Scene, permanent_key},
     test_support::{grant, write_grant},
 };
+use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
+
+mod offered;
 
 fn device(id: u8) -> DeviceId {
     DeviceId::new(id).expect("device id")
@@ -152,7 +155,7 @@ async fn a_node_that_keeps_answering_stale_ends_the_linking_after_a_few_lists() 
         .serve_when_stale(sibling_lists(&scene, &[5, 6, 7]));
     let ended = scene.apply().await;
     assert!(matches!(ended, Err(StepFourError::VersionFloorNotReached)));
-    assert_eq!(publishes(&scene), MAX_PUBLISH_ATTEMPTS);
+    assert_eq!(publishes(&scene), MAX_LISTING_ATTEMPTS);
     assert_eq!(grants_held(&scene), 0);
     assert!(scene.device.pending().is_none());
 }

@@ -14,7 +14,16 @@
 //!   answer is missing is never sent again: the list is fetched to learn what
 //!   the node holds.
 //! - **The record is kept before it leaves** (PS-478), so one version is never
-//!   signed twice.
+//!   signed twice. The key the list offers is recorded in the same transaction
+//!   (`Profile::keep_offered_records`), so it is on disk before the first
+//!   request is handed to the transport.
+//! - **A failure after that is not told apart by its error.** Whether the
+//!   next own list must revoke the offered key is decided by the record of the
+//!   key, which is the fact "a request may have left the device" and survives a
+//!   kill at any point; no variant of [`StepFourError`] adds the key or
+//!   removes it (ADR 0025 A9, "Scope" and "The record of K"). The next list is
+//!   built from `Profile::next_list_base`, above `max(kept, held, fetched)`
+//!   with every offered key revoked.
 
 use std::time::Duration;
 
@@ -38,15 +47,8 @@ use crate::{
     linking::pending::Deadline,
     peer::verify_device_list,
     port::DirectoryNode,
-    profile::Profile,
+    profile::{Profile, own_records::MAX_LISTING_ATTEMPTS},
 };
-
-/// How many versions of the `DeviceList` are signed before the linking gives
-/// up on a node that keeps reporting a higher floor. Each `STALE` means another
-/// device published in between; three in a row is an account that changes
-/// faster than a person links (own value, the same as the recovery's; no spec
-/// section sets it).
-pub(super) const MAX_PUBLISH_ATTEMPTS: usize = 3;
 
 /// What the existing device knows of the account's `DeviceList` while it
 /// publishes.
@@ -58,16 +60,21 @@ pub(super) struct Known {
 }
 
 impl Known {
-    /// The list just fetched, joined to the one this device already held, so a
-    /// node that serves an older list cannot hide a revocation or lower the
-    /// floor.
+    /// The list just fetched, joined to the one this device already held and
+    /// to the one it kept, with every key whose linking did not settle revoked
+    /// (ADR 0025 A9, failure rule), so a node that serves an older list cannot
+    /// hide a revocation or lower the floor, and a list kept by an earlier
+    /// failed linking is neither discarded nor signed again at its version.
     pub(super) fn of(
+        profile: &Profile,
+        account_id: &AccountId,
         fetched: &VerifiedDeviceList,
         held: &VerifiedDeviceList,
     ) -> Result<Self, SdkError> {
+        let base = profile.next_list_base(account_id, &[fetched, held])?;
         Ok(Self {
-            devices: fetched.devices().merge(held.devices())?,
-            version_floor: fetched.version().max(held.version()),
+            devices: base.devices,
+            version_floor: base.version_floor,
         })
     }
 }
@@ -107,7 +114,7 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
     new_key: &DeviceAuthPublicKey,
     mut known: Known,
 ) -> Result<Listed, StepFourError> {
-    for _ in 0..MAX_PUBLISH_ATTEMPTS {
+    for _ in 0..MAX_LISTING_ATTEMPTS {
         let remaining = remaining_time(context)?;
         let linked = linked_device_list(
             context.account,
@@ -115,10 +122,11 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
             &known.devices,
             known.version_floor,
         )?;
-        context.profile.keep_published_records(
+        context.profile.keep_offered_records(
             context.account_id,
             context.identity_doc_bytes,
             &linked.bytes,
+            new_key,
         )?;
         let listed = Listed {
             version: linked.version,

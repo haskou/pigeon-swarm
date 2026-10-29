@@ -9,8 +9,11 @@
 //! mailboxes. They are stored **after** the `DeviceList` that lists the key was
 //! published, never before ([`crate::linking::ExistingDevice::apply_reply`]).
 
-use pigeon_crypto::write_grant::WriteGrant;
-use pigeon_store::received_grants::{self, SenderDeviceAddress};
+use pigeon_crypto::{device_auth::DeviceAuthPublicKey, write_grant::WriteGrant};
+use pigeon_store::{
+    offered_keys,
+    received_grants::{self, SenderDeviceAddress},
+};
 
 use super::{Profile, ProfileError};
 use crate::linking::GrantSender;
@@ -18,25 +21,49 @@ use crate::linking::GrantSender;
 impl Profile {
     /// Stores `grants`, received from the device named by `sender`, under the
     /// store rules of ADR 0021 section 2.5 (a first grant is stored, a higher
-    /// registration version replaces, a lower or identical one is ignored).
+    /// registration version replaces, a lower or identical one is ignored), and
+    /// in the same transaction removes `device_key`, the key the linking
+    /// offered, from the offered keys (ADR 0025 A9, "The record of K"): the key
+    /// is listed and its grants are stored, or neither change is made.
     ///
     /// The caller has already checked the networks of the grants (A8) and that
-    /// the `DeviceList` which lists `sender`'s key is published. A failure
-    /// leaves the grants stored before it in place; storing the same list
-    /// again is harmless.
+    /// the `DeviceList` which lists `sender`'s key is published. When the
+    /// transaction fails no grant is stored, and the key is removed from the
+    /// offered keys on its own, since the device is listed and linked (A9,
+    /// `GrantsNotStored`); if that removal fails too, the key stays recorded
+    /// and the next own list revokes a device that was linked: fail closed,
+    /// the user links it again (R12). Storing the same list again is harmless.
     ///
     /// # Errors
     /// [`ProfileError::Store`]: `SenderAddressInvalid`, a conflict with a held
     /// grant (`ReceivedGrantMailboxChanged`, `ReceivedGrantConflict`),
-    /// `ReceivedGrantChanged`, a key that cannot be sealed, `Sqlite`.
+    /// `ReceivedGrantChanged`, a key that cannot be sealed, `Sqlite`,
+    /// `OfferedKeysMalformed`, `OfferedKeysChanged`.
     pub(crate) fn store_linked_device_grants(
         &self,
         sender: &GrantSender,
         grants: &[WriteGrant],
+        device_key: &DeviceAuthPublicKey,
     ) -> Result<(), ProfileError> {
         let address = SenderDeviceAddress::parse(&sender.to_address())?;
-        for grant in grants {
-            received_grants::store(&self.database, &self.root_key, &address, grant)?;
+        let offered = offered_keys::load(&self.database)?;
+        let settled = offered.as_ref().filter(|keys| keys.contains(device_key));
+        let stored = self.database.transaction(|transaction| {
+            for grant in grants {
+                received_grants::store_in(transaction, &self.root_key, &address, grant)?;
+            }
+            if let Some(keys) = settled {
+                offered_keys::replace_in(transaction, Some(keys), &keys.without(device_key))?;
+            }
+            Ok(())
+        });
+        if let Err(error) = stored {
+            // The device is listed, so the key is settled whatever happened to
+            // the grants. A failure here leaves the key recorded, which fails
+            // closed (a later list revokes it); the error to report is the
+            // one of the grants.
+            let _ = self.forget_offered_key(device_key);
+            return Err(error.into());
         }
         Ok(())
     }

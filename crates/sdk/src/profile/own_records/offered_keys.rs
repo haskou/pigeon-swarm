@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The keys a `DeviceList` of this device offered, and the rule for the next
+//! own list after a publication that may have reached a node (ADR 0025 section
+//! 2.8.4, A9 "A9 when the publication fails" and "The record of K"; ADR 0014
+//! section 2.9; card PS-710).
+//!
+//! **The rule.** A9 keeps the signed list that lists the offered key K before
+//! the first request leaves. If the publication then ends without K listed
+//! and settled, any node may hold and serve those bytes, and every holder lists
+//! K as active from then on: a join never drops an addition (ADR 0011 section
+//! 2.6 point 3), only a tombstone does. So the next `DeviceList` this device
+//! signs, whatever it is for, is built from [`Profile::next_list_base`]:
+//!
+//! 1. its version is above `max(kept, held, fetched)`, the version of the list
+//!    this device kept, of the lists it holds and of the verified list it
+//!    fetched just before; and
+//! 2. its devices are the join of those lists with every offered key revoked.
+//!
+//! It never discards the kept list (another list at the kept version is a fork)
+//! and never publishes the kept bytes again unchanged (they list K).
+//!
+//! **One fact decides, never the error variant.** The scope of the rule is
+//! "at least one publish request left the device". The record of K is written
+//! in the same transaction that keeps the list, before the first request is
+//! handed to the transport ([`Profile::keep_offered_records`]), so the record
+//! *is* that fact, and it survives a kill of the application at any point of
+//! the publication. No error of the publication adds to it or removes from it:
+//! it is removed only when the linking is settled (the grants are stored,
+//! [`Profile::store_linked_device_grants`]), or when a kept list revokes the
+//! key.
+
+use pigeon_crypto::{
+    account::AccountId,
+    device_auth::DeviceAuthPublicKey,
+    error::RecordError,
+    identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
+};
+use pigeon_store::{
+    account_binding,
+    offered_keys::{self, OfferedKeys},
+    own_records,
+};
+
+use super::PublishedRecords;
+use crate::{error::SdkError, profile::Profile};
+
+/// What the next own `DeviceList` is built from (the rule in the module
+/// documentation). Public data.
+pub(crate) struct ListBase {
+    /// The join of the kept list and the lists given, with every offered key
+    /// revoked: the devices to sign.
+    pub(crate) devices: DeviceSet,
+    /// The highest version among the kept list and the lists given: the new
+    /// list is one above it.
+    pub(crate) version_floor: u64,
+}
+
+impl Profile {
+    /// The keys offered in lists this device kept whose linking is not settled,
+    /// each read back through the canonical check of a device key.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] with `OfferedKeysMalformed` for a stored record that
+    /// is not exactly what the store writes: local corruption, nothing is
+    /// rewritten over it and no list is signed from it.
+    pub(crate) fn offered_keys(&self) -> Result<OfferedKeys, SdkError> {
+        Ok(offered_keys::load(&self.database)?.unwrap_or_default())
+    }
+
+    /// The base of the next own `DeviceList` (module documentation): the kept
+    /// list joined to `lists`, every offered key revoked, and the highest
+    /// version among them.
+    ///
+    /// `lists` are the verified lists the caller holds and fetched for
+    /// `account_id`; the profile adds the list it kept. Nothing is signed or
+    /// written.
+    ///
+    /// # Errors
+    /// The errors of [`Profile::published_records`]; [`SdkError::PeerRecord`]
+    /// with `DeviceListFull` when the join holds more keys than a list names;
+    /// [`SdkError::Store`] with `OfferedKeysMalformed` for a damaged record of
+    /// offered keys; [`SdkError::OwnRecordInvalid`] with `UnknownDevice` when an
+    /// offered key is in no list (local corruption: the record is written with
+    /// the list that names the key).
+    pub(crate) fn next_list_base(
+        &self,
+        account_id: &AccountId,
+        lists: &[&VerifiedDeviceList],
+    ) -> Result<ListBase, SdkError> {
+        let kept = self.published_records(account_id)?;
+        let mut devices = DeviceSet::new();
+        let mut version_floor = 0;
+        let known = kept
+            .iter()
+            .map(PublishedRecords::device_list)
+            .chain(lists.iter().copied());
+        for list in known {
+            devices = devices.merge(list.devices())?;
+            version_floor = version_floor.max(list.version());
+        }
+        for key in self.offered_keys()?.keys() {
+            devices.revoke(key).map_err(SdkError::OwnRecordInvalid)?;
+        }
+        Ok(ListBase {
+            devices,
+            version_floor,
+        })
+    }
+
+    /// As [`Profile::keep_published_records`], and records `offered` as a key
+    /// whose linking is not settled, in the same transaction and so before the
+    /// first request that carries the list leaves.
+    ///
+    /// # Errors
+    /// As [`Profile::keep_published_records`]; [`SdkError::OwnRecordInvalid`]
+    /// with `UnknownDevice` when `device_list` does not list `offered`;
+    /// [`SdkError::Store`] with `OfferedKeysFull` or `OfferedKeysMalformed`.
+    /// Nothing is written on any error.
+    pub(crate) fn keep_offered_records(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        device_list: &[u8],
+        offered: &DeviceAuthPublicKey,
+    ) -> Result<(), SdkError> {
+        self.keep_records(account_id, identity_doc, device_list, Some(offered))
+    }
+
+    /// Removes `key` from the offered keys on its own: the linking is settled
+    /// because the device is listed and linked, although its grants could not
+    /// be stored (A9, `GrantsNotStored`).
+    ///
+    /// # Errors
+    /// [`SdkError::Store`]: `OfferedKeysMalformed`, `OfferedKeysChanged`,
+    /// `Sqlite`.
+    pub(crate) fn forget_offered_key(&self, key: &DeviceAuthPublicKey) -> Result<(), SdkError> {
+        let Some(before) = offered_keys::load(&self.database)? else {
+            return Ok(());
+        };
+        offered_keys::replace(&self.database, Some(&before), &before.without(key))?;
+        Ok(())
+    }
+
+    /// Keeps the two records in one compare-and-swap with the set of offered
+    /// keys: `offered` is added when given, and every key that the kept list
+    /// revokes is removed.
+    pub(super) fn keep_records(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        device_list: &[u8],
+        offered: Option<&DeviceAuthPublicKey>,
+    ) -> Result<(), SdkError> {
+        account_binding::bind_or_check(&self.database, account_id)?;
+        let held = own_records::load(&self.database)?;
+        let pin = held
+            .as_ref()
+            .map(|record| PublishedRecords::from_record(account_id, record))
+            .transpose()?;
+        let new = PublishedRecords::verify(
+            account_id,
+            identity_doc,
+            device_list,
+            pin.as_ref()
+                .map(|held| held.identity_doc.keys().identity_pq_public_key()),
+        )?;
+        let before = offered_keys::load(&self.database)?;
+        let after = settled(
+            before.clone().unwrap_or_default(),
+            offered,
+            new.device_list.devices(),
+        )?;
+        let changes_the_set = match &before {
+            Some(before) => *before != after,
+            None => !after.is_empty(),
+        };
+        self.database.transaction(|transaction| {
+            own_records::replace_in(transaction, held.as_ref(), &new.to_record()?)?;
+            if changes_the_set {
+                offered_keys::replace_in(transaction, before.as_ref(), &after)?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
+/// `before` with `offered` added, and without every key that `devices` revokes
+/// (a kept list that revokes a key settles it).
+fn settled(
+    before: OfferedKeys,
+    offered: Option<&DeviceAuthPublicKey>,
+    devices: &DeviceSet,
+) -> Result<OfferedKeys, SdkError> {
+    let with = match offered {
+        Some(key) => {
+            if devices.status(key).is_none() {
+                return Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice));
+            }
+            before.with(*key)?
+        }
+        None => before,
+    };
+    Ok(with.without_settled(|key| matches!(devices.status(key), Some(DeviceStatus::Revoked(_)))))
+}

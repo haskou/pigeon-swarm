@@ -12,6 +12,12 @@ use crate::{
 /// except [`StepFourError::Fetch`] means the linking is over, the pending state
 /// is wiped and the reply's grants are dropped; the local user starts a new
 /// linking.
+///
+/// Whether the next own `DeviceList` revokes the offered key is **not** read
+/// from the variant: a variant such as [`StepFourError::Sdk`] stands for errors
+/// before and after the first request. The profile records the key before that
+/// request leaves and removes it only when the linking is settled (ADR 0025 A9,
+/// "Scope" and "The record of K").
 #[derive(Debug, thiserror::Error)]
 pub enum StepFourError {
     /// The reply broke A7 or A8 against the `DeviceList` just fetched.
@@ -34,7 +40,8 @@ pub enum StepFourError {
     #[error("the node refused the device list")]
     Refused(#[source] TransportError),
     /// The node kept answering `STALE`: another device publishes faster than a
-    /// person links. Own limit, `MAX_PUBLISH_ATTEMPTS` (3) in the listing module.
+    /// person links. The limit is `MAX_LISTING_ATTEMPTS` (3, ADR 0025 LV15), shared with
+    /// the recovery.
     #[error("the version floor of the node was not reached")]
     VersionFloorNotReached,
     /// The node refused the `DeviceList` as `STALE`, but the list it serves

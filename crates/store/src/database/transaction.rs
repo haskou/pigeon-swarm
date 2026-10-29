@@ -7,14 +7,18 @@
 //! the transaction and rolls back every write the closure made, so a caller can
 //! store a contact and spend a prekey in one step: either both are stored or
 //! neither is. The writes are the same two statements as the single-record
-//! ones (`put_if_absent`, `replace_if`); reads stay on [`Database`], before the
-//! transaction, because the compare-and-swap checks them again.
+//! ones (`put_if_absent`, `replace_if`). A read through the [`Transaction`] sees
+//! the writes made earlier in it; a caller that reads and then writes in one
+//! step uses that one handle for both (a read on the [`Database`] would be a
+//! different handle, and nothing would tie it to the transaction). The
+//! compare-and-swap checks the value again at the write.
 //!
 //! The transaction is `IMMEDIATE`: it takes the write lock at once, so a second
 //! handle or process waits for the driver's busy timeout instead of failing at
 //! the first write after a long closure. No schema or record format changes.
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
+use zeroize::Zeroizing;
 
 use super::{Database, put_if_absent_on, replace_if_on};
 use crate::error::StoreError;
@@ -26,9 +30,13 @@ pub struct Transaction<'connection> {
     connection: &'connection Connection,
 }
 
-/// The two compare-and-swap writes every record module is built on, for a
-/// [`Database`] (each write on its own) and for a [`Transaction`] (all or none).
+/// The read and the two compare-and-swap writes every record module is built
+/// on, for a [`Database`] (each on its own) and for a [`Transaction`] (writes
+/// all or none, reads see the transaction's own writes). A function that reads
+/// and writes takes one `RecordWriter`, so both go through the same handle.
 pub(crate) trait RecordWriter {
+    /// As [`Database::get`].
+    fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError>;
     /// As [`Database::put_if_absent`].
     fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError>;
     /// As [`Database::replace_if`].
@@ -36,6 +44,10 @@ pub(crate) trait RecordWriter {
 }
 
 impl RecordWriter for Database {
+    fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
+        Self::get(self, name)
+    }
+
     fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
         Self::put_if_absent(self, name, value)
     }
@@ -46,6 +58,16 @@ impl RecordWriter for Database {
 }
 
 impl RecordWriter for Transaction<'_> {
+    fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
+        let value = self
+            .connection
+            .query_row("SELECT value FROM records WHERE name = ?1", [name], |row| {
+                row.get::<_, Vec<u8>>(0)
+            })
+            .optional()?;
+        Ok(value.map(Zeroizing::new))
+    }
+
     fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
         put_if_absent_on(self.connection, name, value)
     }
@@ -56,6 +78,16 @@ impl RecordWriter for Transaction<'_> {
 }
 
 impl Transaction<'_> {
+    /// As [`Database::get`], inside the transaction: it sees the writes made
+    /// earlier in it.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`].
+    pub fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
+        <Self as RecordWriter>::get(self, name)
+    }
+
     /// As [`Database::put_if_absent`], inside the transaction.
     ///
     /// # Errors

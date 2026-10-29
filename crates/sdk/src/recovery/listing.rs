@@ -24,14 +24,8 @@ use crate::{
     error::{SdkError, TransportError},
     peer::verify_device_list,
     port::DirectoryNode,
-    profile::Profile,
+    profile::{Profile, own_records::MAX_LISTING_ATTEMPTS},
 };
-
-/// How many versions of the `DeviceList` are signed before the recovery gives
-/// up on a node that keeps serving a newer list. Each `STALE` means another
-/// device published in between; three in a row is a node or an account that
-/// changes faster than a person recovers (own value, no spec section sets it).
-pub const MAX_LISTING_ATTEMPTS: usize = 3;
 
 /// What the recovery knows of the account's `DeviceList` while it publishes.
 pub(super) struct Listing {

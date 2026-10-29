@@ -20,8 +20,8 @@
 //!    `DeviceList` v+1 that keeps every entry and lists the new device key,
 //!    publishes it first, then the device bundle and the one-time prekeys.
 //!    `STALE` (another device published meanwhile) is answered by reading the
-//!    list the node serves, joining it, and signing again above the floor the
-//!    node reported (ADR 0014 section 2.9).
+//!    list the node serves, joining it, and signing again above the version of
+//!    the list the node serves (ADR 0014 section 2.9).
 //!
 //! 3. [`RecoveryCandidate::resume`] goes on with a recovery that stopped after
 //!    the node took `DeviceList` v+1 (a lost answer, a list not served back, a
@@ -48,7 +48,7 @@ mod resume;
 #[cfg(test)]
 mod tests;
 
+pub use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
 pub use activate::Recovered;
 pub use candidate::{RecoveryCandidate, begin_recovery};
 pub use error::RecoveryError;
-pub use listing::MAX_LISTING_ATTEMPTS;

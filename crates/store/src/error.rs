@@ -135,6 +135,22 @@ pub enum StoreError {
     /// read them again and decide again.
     #[error("the stored own records changed since they were read")]
     OwnRecordsChanged,
+    /// The stored record of the device keys this device offered in a published
+    /// `DeviceList` is not exactly what the store writes (format byte, count,
+    /// order, a key that is not a canonical device key, trailing bytes; ADR 0025
+    /// A9, PS-710). Local corruption: nothing is rewritten over it and the next
+    /// own `DeviceList` is not signed.
+    #[error("the offered device keys record is malformed")]
+    OfferedKeysMalformed,
+    /// The set of offered device keys would hold more keys than a `DeviceList`
+    /// names (PS-710). No key is dropped to make room.
+    #[error("the offered device keys would exceed what a device list names")]
+    OfferedKeysFull,
+    /// The stored offered device keys are no longer the ones the caller read,
+    /// or were already there when none were expected (PS-710). Nothing was
+    /// written; read them again and decide again.
+    #[error("the stored offered device keys changed since they were read")]
+    OfferedKeysChanged,
     /// A stored own-mailbox record, or the name of one, is not exactly what the
     /// store writes (name, format byte, length, canonical public key; PS-500).
     /// Nothing is rewritten over it.

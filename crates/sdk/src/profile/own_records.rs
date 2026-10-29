@@ -35,6 +35,24 @@ use pigeon_store::{
 use super::Profile;
 use crate::error::SdkError;
 
+mod offered_keys;
+
+/// How many versions of the `DeviceList` one own publication signs, and so
+/// keeps here: the first list and at most two more after a `STALE` that a
+/// verified served list confirms (ADR 0014 section 2.9; ADR 0025 value LV15,
+/// decided by the producer on 2026-10-29, not derived; revisit with the client
+/// request timeout). Each confirmed `STALE` means another device of the
+/// account published in between; three in a row is an account that changes
+/// faster than a person links or recovers, and the bound caps the work a node
+/// can cause with `STALE` answers (one signature, one kept record, one request
+/// and one verified fetch per round).
+///
+/// One value for both loops that publish the own `DeviceList` against the same
+/// node rule: the linking on the existing device (`MAX_PUBLISH_ATTEMPTS` of
+/// the ADR text) and the recovery from the seed. It is re-exported as
+/// `recovery::MAX_LISTING_ATTEMPTS`.
+pub const MAX_LISTING_ATTEMPTS: usize = 3;
+
 /// The own `IdentityDoc` and `DeviceList` as published, verified, with the
 /// exact bytes that were signed. Public data.
 #[derive(Clone, Debug)]
@@ -145,7 +163,8 @@ impl Profile {
     /// first request carries them. The same bytes again are accepted; a higher
     /// version replaces the stored one; other bytes at a stored version, or a
     /// lower version, are refused, so a record is never signed twice for one
-    /// version.
+    /// version. A key of the offered keys that the new list revokes is removed
+    /// from them in the same transaction (ADR 0025 A9, "The record of K").
     ///
     /// # Errors
     /// [`SdkError::OwnRecordInvalid`] when a record does not verify for the account
@@ -159,21 +178,7 @@ impl Profile {
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<(), SdkError> {
-        account_binding::bind_or_check(&self.database, account_id)?;
-        let held = own_records::load(&self.database)?;
-        let pin = held
-            .as_ref()
-            .map(|record| PublishedRecords::from_record(account_id, record))
-            .transpose()?;
-        let new = PublishedRecords::verify(
-            account_id,
-            identity_doc,
-            device_list,
-            pin.as_ref()
-                .map(|held| held.identity_doc.keys().identity_pq_public_key()),
-        )?;
-        own_records::replace(&self.database, held.as_ref(), &new.to_record()?)?;
-        Ok(())
+        self.keep_records(account_id, identity_doc, device_list, None)
     }
 }
 

@@ -30,6 +30,9 @@
 //! - [`own_records`]: the exact signed `IdentityDoc` and `DeviceList` bytes the
 //!   profile published about itself, kept so they are never signed again at
 //!   the same version (PS-478).
+//! - [`offered_keys`]: the device keys this device offered in a published
+//!   `DeviceList` whose linking is not settled, so the next own list revokes
+//!   them after a restart (ADR 0025 A9, PS-710).
 //! - [`own_mailboxes`]: the mailbox key, the write key of each registration
 //!   version and the current version of each mailbox this device registered,
 //!   both keys sealed under the root key (PS-500).
@@ -47,6 +50,7 @@ pub mod device_state;
 pub mod error;
 pub mod key_files;
 mod mailbox_names;
+pub mod offered_keys;
 pub mod own_mailboxes;
 pub mod own_records;
 pub mod prekey_ids;

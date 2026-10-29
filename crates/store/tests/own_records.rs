@@ -31,7 +31,8 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_store::contacts::{MAX_SIGNED_RECORD_BYTES, SignedRecord};
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
-use pigeon_store::own_records::{OwnRecords, load, replace};
+use pigeon_store::offered_keys::{self, OfferedKeys};
+use pigeon_store::own_records::{OwnRecords, load, replace, replace_in};
 
 /// The name the store keeps the record under; pinned here so a rename is a
 /// visible format change.
@@ -308,4 +309,92 @@ fn the_largest_signed_records_are_kept_and_read_back() {
     let held = load(&profile.database).unwrap().unwrap();
     assert_eq!(held.identity_doc().bytes(), big.as_slice());
     assert_eq!(held.device_list().bytes(), big.as_slice());
+}
+
+// The keep of a list and the record of the key it offers are one step (PS-710).
+
+fn device_key() -> pigeon_crypto::device_auth::DeviceAuthPublicKey {
+    pigeon_crypto::device_auth::DeviceAuthKey::generate()
+        .unwrap()
+        .public_key()
+        .unwrap()
+}
+
+#[test]
+fn the_records_and_the_offered_key_are_stored_by_one_transaction() {
+    let profile = Profile::new();
+    let first = records((1, b"doc"), (1, b"list v1"));
+    replace(&profile.database, None, &first).unwrap();
+    let offered = OfferedKeys::new().with(device_key()).unwrap();
+
+    profile
+        .database
+        .transaction(|writes| {
+            replace_in(writes, Some(&first), &records((1, b"doc"), (2, b"list v2")))?;
+            offered_keys::replace_in(writes, None, &offered)
+        })
+        .unwrap();
+
+    assert_holds(&profile.database, (1, b"doc"), (2, b"list v2"));
+    assert_eq!(
+        offered_keys::load(&profile.database).unwrap(),
+        Some(offered)
+    );
+}
+
+#[test]
+fn a_lost_swap_of_the_records_stores_no_offered_key() {
+    let profile = Profile::new();
+    let first = records((1, b"doc"), (1, b"list v1"));
+    replace(&profile.database, None, &first).unwrap();
+    let other = profile.second_handle();
+    replace(
+        &other,
+        Some(&first),
+        &records((1, b"doc"), (2, b"list v2 a")),
+    )
+    .unwrap();
+
+    let result = profile.database.transaction(|writes| {
+        offered_keys::replace_in(
+            writes,
+            None,
+            &OfferedKeys::new().with(device_key()).unwrap(),
+        )?;
+        replace_in(
+            writes,
+            Some(&first),
+            &records((1, b"doc"), (2, b"list v2 b")),
+        )
+    });
+
+    assert_eq!(result.err(), Some(StoreError::OwnRecordsChanged));
+    assert_holds(&profile.database, (1, b"doc"), (2, b"list v2 a"));
+    assert!(offered_keys::load(&profile.database).unwrap().is_none());
+}
+
+#[test]
+fn a_lost_swap_of_the_offered_keys_stores_no_records() {
+    let profile = Profile::new();
+    let first = records((1, b"doc"), (1, b"list v1"));
+    replace(&profile.database, None, &first).unwrap();
+    let held_set = OfferedKeys::new().with(device_key()).unwrap();
+    offered_keys::replace(&profile.database, None, &held_set).unwrap();
+
+    // The writer believes the record is absent.
+    let result = profile.database.transaction(|writes| {
+        replace_in(writes, Some(&first), &records((1, b"doc"), (2, b"list v2")))?;
+        offered_keys::replace_in(
+            writes,
+            None,
+            &OfferedKeys::new().with(device_key()).unwrap(),
+        )
+    });
+
+    assert_eq!(result.err(), Some(StoreError::OfferedKeysChanged));
+    assert_holds(&profile.database, (1, b"doc"), (1, b"list v1"));
+    assert_eq!(
+        offered_keys::load(&profile.database).unwrap(),
+        Some(held_set)
+    );
 }

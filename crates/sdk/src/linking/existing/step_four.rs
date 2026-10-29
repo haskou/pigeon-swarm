@@ -100,6 +100,13 @@ impl ExistingDevice {
     /// key) store the grants under the sender address of the new device; wipe
     /// the pending state.
     ///
+    /// The `DeviceList` is built from the join of the fetched, the held and the
+    /// kept list, above the highest of their versions, with every key of an
+    /// earlier linking that did not settle revoked (A9 failure rule,
+    /// `Profile::next_list_base`). The offered key is recorded in the profile
+    /// with the kept list, before the first request, and removed with the
+    /// storing of the grants.
+    ///
     /// Returns `Ok(None)` while there is no pending linking, no held reply or no
     /// local confirmation (nothing is consumed).
     ///
@@ -178,12 +185,12 @@ async fn list_and_store<N: DirectoryNode>(
     device_key: &DeviceAuthPublicKey,
     grants: &[WriteGrant],
 ) -> Result<Listed, StepFourError> {
-    let known = Known::of(fetched, held)?;
+    let known = Known::of(context.profile, context.account_id, fetched, held)?;
     let listed = publish_listing(directory, context, device_key, known).await?;
     let sender = GrantSender::of_device(context.account_id, device_key);
     context
         .profile
-        .store_linked_device_grants(&sender, grants)
+        .store_linked_device_grants(&sender, grants, device_key)
         .map_err(StepFourError::GrantsNotStored)?;
     Ok(listed)
 }

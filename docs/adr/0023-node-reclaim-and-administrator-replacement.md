@@ -10,7 +10,7 @@
 - Spec: `docs/architecture/v1-design.md` §1 (row "Seed exposure: a guidance screen, not a migration"; row "Account seal
   in v1"), §3.2 (verification), §3.5 (recovery), §4.1 (the node), §4.2 (per-network `PeerId`), §4.6 (administration of
   the node and of a private network), §4.8 (what each actor can learn), §7.2 (flows F10, F11, F15), §7.3 (attacks)
-- Inputs: ADR 0011 §2.7 (governance log: spine, epochs, fork choice with finality, PS-542, Proposed; its finding G1 is
+- Inputs: ADR 0011 §2.7 (governance log: spine, epochs, fork choice with finality, PS-542; Accepted as a design, see its status line, with the external review still pending and ADR 0024 Proposed; its finding G1 is
   resolved by design card PS-552, witnessed finality by member-node keys, producer decision 2026-10-25); ADR 0022 §2.8 and
   §2.9 (owned nodes, network administrators, the closing state of the old account; read as it stands, Proposed, under
   rework by PS-550 after the independent review PS-528; its §2.8 item 3 fork rules are withdrawn by ADR 0011 §2.7);

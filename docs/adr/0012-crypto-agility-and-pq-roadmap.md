@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0012 — Crypto agility and the post-quantum roadmap
 
-- Status: **Proposed.** It moves to **Accepted** only when the security lead approves card PS-227. Two parts are
-  custom constructions or new rules and are flagged for that review: the migration rules (2.1 to 2.4) and the
-  post-quantum community layer of 2.7.3 (spec §9). Open values are listed in section 5 and are not invented here.
+- Status: **Accepted** (2026-10-29: the condition "moves to Accepted only when the security lead approves card
+  PS-227" is met by PS-227 Done, 2026-10-23). Two parts are custom constructions or new rules and were flagged for that review:
+  the migration rules (2.1 to 2.4) and the post-quantum community layer of 2.7.3 (spec §9). Open values are listed
+  in section 5 and are not invented here.
 - Date: 2026-10-23
 - Author: TD-PS227 (technical-director) · Reviewer: security-lead (card PS-227)
 - Spec: `docs/architecture/v1-design.md` §1 (crypto for 1:1 and for communities), §3.1 (identity), §3.2 (devices),
@@ -1186,6 +1187,7 @@ depend only on the pinned crates.
 | 2026-10-24 | PS-492 (TD-PS492) | 2.2 rows V6, V7 and V10: the strings and protocol id of ADR 0021 §2.10 and §2.12 (ADR 0001 [A21]); the two mailbox domains of the device auth key are marked retired |
 | 2026-10-24 | PS-495 (NE-PS495) | 2.2 row V10: the `/pigeon/mailbox/1` wire types exist in `pigeon_proto::mailbox_v1`; canonical-encoding rule inside a version; `/0` and `/1` coexist only during the move |
 | 2026-10-25 | PS-592 (CE-PS592) | 2.2 rows V5, V6 and V10: the two signing domains and the `/pigeon/mailbox/1` messages of ADR 0025 (device linking); new row V16 for the linking invitation's versions (the step-3 reply's version byte added after the security-lead review SL-R3). No rule of this ADR changes |
+| 2026-10-29 | PS-745 (technical-director) | Status line updated 2026-10-29 (PS-745): the condition "moves to Accepted only when the security lead approves card PS-227" is met by PS-227 Done. No rule of this ADR changes |
 
 ## Appendix A. Probe 1: sizes and times of four OpenMLS suites
 

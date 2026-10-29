@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0013 — Randomness: sources, hedging and generator failure
 
-- Status: **Proposed** (card PS-234; moves to Accepted when the technical director approves the card and QA verifies
-  it). Section 5.1 records a **user decision of 2026-10-23** (no user-supplied entropy).
-- Date: 2026-10-23
+- Status: **Accepted** (2026-10-29: the condition "moves to Accepted when the technical director approves the card
+  and QA verifies it" is met by PS-234 Done, 2026-10-23). Section 5.1 records a **user decision of 2026-10-23** (no
+  user-supplied entropy).
+- Date: 2026-10-23 · amended 2026-10-29 by card PS-745 — Status line updated 2026-10-29 (PS-745): the condition
+  "moves to Accepted when the technical director approves the card and QA verifies it" is met by PS-234 Done
 - Author: SL-PS234 (security-lead) · Reviewer: technical-director (card PS-234)
 - Spec: `docs/architecture/v1-design.md` §1 (decision log), §3.2 (devices, linking), §3.3 (local key protection),
   §3.4 (invariants on secrets), §4.5 (mailboxes, challenges)

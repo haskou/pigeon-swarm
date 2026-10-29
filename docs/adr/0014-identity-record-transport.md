@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0014 — Transport of the identity records, the device bundles and the one-time prekeys
 
-- Status: **Proposed** (2026-10-24, card PS-308). It moves to Accepted when the security lead approves the card. The
-  rate-limit values of 2.7 are a **user decision** (2026-10-24); everything else, including the bounds in 2.7, the
-  requester definition and the caps, is a decision of the technical director on PS-308, for the security lead to
-  confirm or change.
+- Status: **Accepted** (2026-10-29: the condition "moves to Accepted when the security lead approves the card" is
+  met by PS-308 Done, 2026-10-23). The rate-limit values of 2.7 are a **user decision** (2026-10-24); everything else, including
+  the bounds in 2.7, the requester definition and the caps, is a decision of the technical director on PS-308, for
+  the security lead to confirm or change.
 - Date: 2026-10-24
 - Author: TD-PS308 (technical-director) · Reviewer: security-lead (card PS-308)
 - Spec: `docs/architecture/v1-design.md` §3.1 (identity records), §3.2 (devices, bundles), §4.3 (64 KiB control-plane
@@ -925,7 +925,7 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   2.4 ("Linking order"). ADR 0021 §2.7 adds: the node accepts the temporary bundle, and the temporary intro queue's
   key binding with it, only under the identity key whose hash is the temporary `AccountId`; publication of temporary
   bundles is rate-limited per requester prefix; the temporary queue draws on the linking reserve only.
-  **Closed by ADR 0025 (card PS-592, Proposed):** the temporary bundle is published and fetched on `/pigeon/mailbox/1`
+  **Closed by ADR 0025 (card PS-592; ADR 0025 is Accepted, 2026-10-28, card PS-680):** the temporary bundle is published and fetched on `/pigeon/mailbox/1`
   (`PublishLinkingBundle`, `FetchLinkingBundle`, `CloseLinking`), never on this protocol; its layout, signature,
   fingerprint, node checks and lifetime are in ADR 0025 §2.2 to §2.6.
 - **O4 (PS-306).** The threat-model note about a revoked device that holds the seed (2.4).
@@ -1008,3 +1008,4 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 | 2026-10-25 | PS-592 (ADR 0025, CE-PS592) | O3 closed by ADR 0025 (Proposed): the temporary bundle travels on `/pigeon/mailbox/1`, not on this protocol. No rule of this ADR changes |
 | 2026-10-29 | PS-714 (proposed; security-lead review on that card; reviews SL-PS697 and SL-PS715) | **The `STALE` floor and the linking publication failure (decision, technical-director, on the findings of the security lead).** 2.9: a device learns the floor from `STALE` only up to the version of a verified list the node serves; `current` is not signed and never raises a floor by itself; the step ends when the node serves no verified list, reports above it, or serves one no newer than the known floor (the code of PS-697, `crates/sdk/src/linking/existing/step_four/listing.rs`, and PS-715, `crates/sdk/src/recovery/listing.rs`). 2.4 "Linking order": a new paragraph gives the rule of ADR 0025 A9 for a linking publication that may have reached a node (the next own list above the kept, held and fetched versions, revoking the offered key; implemented by PS-710). No wire, stored or signed byte and no node behaviour changes |
 | 2026-10-29 | PS-727 (proposed; security-lead review on that card) | **The recovery after a publication that may have reached a node (decision, technical-director).** 2.4 "After a linking publication that may have reached a node" and the 2.9 `STALE` bullet: the recovery keeps its new profile (its own key and the kept list) once one of its `DeviceList` requests left the device, until a verified served list lists that key or revokes it, and signs every later list above the kept version; the rule and residual R17 are in ADR 0025 §2.8.4 and §4. Implemented by cards PS-710 and PS-693. No wire, stored or signed byte of this protocol and no node behaviour changes |
+| 2026-10-29 | PS-745 (technical-director) | Status line updated 2026-10-29 (PS-745): the condition "moves to Accepted when the security lead approves the card" is met by PS-308 Done. No rule of this ADR changes |

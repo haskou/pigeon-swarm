@@ -3,11 +3,13 @@
 
 - Status: **Accepted** (2026-10-23, card PS-090 approved by the security lead and verified). The domain strings of `IdentityDoc`, `DeviceList`, `Profile` and the
   governance-log operation are decisions of the producer on PS-090 (2026-10-23), taken because neither the spec nor
-  any ADR fixed them; `pigeon.mls-binding.v1` comes from ADR 0006 §2.4. The ADR moves to Accepted when
-  security-lead approves the card. The CB1 block of 2.6 (card PS-488) is **Accepted** (2026-10-24; independent security
-  review PS-490, spike PS-489; text changes of both applied by card PS-507). Section 2.7, the governance log's spine,
-  epochs and fork choice with finality (card PS-542), is **Proposed**: a custom construction awaiting review; its
-  finding G1 is resolved by design card PS-552 (option B, producer decision 2026-10-25).
+  any ADR fixed them; `pigeon.mls-binding.v1` comes from ADR 0006 §2.4. The CB1 block of 2.6 (card PS-488) is
+  **Accepted** (2026-10-24; independent security review PS-490, spike PS-489; text changes of both applied by card
+  PS-507). Section 2.7, the governance log's spine, epochs and fork choice with finality (card PS-542), is
+  **Accepted as a design** (2026-10-29: card PS-542 was reviewed by the technical-director and verified by QA, and is
+  Done since 2026-10-24). The **external review** that spec §4.6 asks for the governance log is **still pending**, and
+  ADR 0024 (Proposed) amends this section; where they differ ADR 0024 applies. Its finding G1 is resolved by design
+  card PS-552 (option B, producer decision 2026-10-25).
 - Date: 2026-10-23
 - Author: CE-PS090 (crypto-engineer) · Reviewer: security-lead (card PS-090)
 - Spec: `docs/architecture/v1-design.md` §3.1 (identity records), §3.6.4 (`HandleEntry`), §4.2 and §4.6
@@ -1102,10 +1104,12 @@ So no domain is registered for it, and the identity key keeps signing only the m
 
 ### 2.7 Governance log: spine, epochs and fork choice with finality (PS-542)
 
-Status: **Proposed** (2026-10-25, card PS-542, author SL-PS542, security lead; reviewer technical-director). Custom
-construction: spec §4.6 marks the governance log for external review, and this section needs it before Accepted.
-PS-042 builds it. Finding **G1**, at the end of this section, is resolved by design card PS-552 (option B: finality
-witnessed by member nodes, producer decision 2026-10-25), which PS-042 also builds. The design is ADR 0024
+Status: **Accepted as a design** (2026-10-29: card PS-542, authored by SL-PS542 (security lead), was reviewed by the
+technical-director and verified by QA, and is Done since 2026-10-24). Custom construction: spec §4.6 marks the
+governance log for external review, and that **external review is still pending**. ADR 0024, which amends this
+section, is Proposed. PS-042 builds it. Finding **G1**, at the end of this section, is
+resolved by design card PS-552 (option B: finality witnessed by member nodes, producer decision 2026-10-25), which
+PS-042 also builds. The design is ADR 0024
 (`docs/adr/0024-witnessed-governance-finality.md`, Proposed; witness quorum decided as `floor(2n / 3) + 1`, ADR 0024 Q-W1).
 
 **Amended by ADR 0024 (card PS-552).** Where this section and ADR 0024 differ, ADR 0024 applies. In particular (ADR
@@ -1759,3 +1763,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-25 | PS-552 (design, security lead SL-PS552; status Proposed) | **Finality witnessed by member nodes: ADR 0024.** 2.7 opening, G1 decision paragraph, requirements on PS-552 and section 5 point to ADR 0024; an "Amended by ADR 0024" block lists what it changes here (provisional head and O1 to O5 only where no witness voted, final under ADR 0024 §2.5, V7 gate and keys, S5 narrowed through the witnesses, kind `0x03`, the grant operation, at least one witness, pruning, tests 1 f, 14, 16, 17). Findings D1 (a quorum of more than half is unsafe against one thief-hosted witness) and D2 (the literal never-two rule freezes finality after a split); the witness quorum, asked as Q-W1, is decided as `floor(2n / 3) + 1` (producer, 2026-10-25) |
 | 2026-10-25 | PS-592 (ADR 0025, crypto-engineer CE-PS592; rework after security-lead review SL-R3) | 2.2: the linking bundle's identity-key domain `pigeon.linking-bundle.v1` recorded as a designed row below the tested table (PS-594 moves it into the table with its line in `IDENTITY_KEY_SIGNING_DOMAINS`); the device-auth domain `pigeon.linking-close.v1` named. **2.6 rule change:** the CB1 bypass bullet no longer exempts the linking provisioning; it is a session-starting message with frame and CB1, sent to a verified linking target built only from a `VerifiedLinkingBundle`, held in memory only on both sides, `0x02` on the existing device (one send, one accepted `SignalMessage` reply), `0x01` then R3 on the new device (one send, the step-3 reply); its padding to exactly 256 KiB is a named exception to the Q2 rule, confirmed by the user on 2026-10-25 (ADR 0025 LV8). The decrypt-then-bind bypass sentence follows |
 | 2026-10-25 | PS-594 (crypto-engineer CE-PS594; crypto and wire slice of ADR 0025) | 2.2: the `LinkingBundle` row `pigeon.linking-bundle.v1` moved from the designed paragraph into the marked table, in the same change as its line in `IDENTITY_KEY_SIGNING_DOMAINS` and the constant `LINKING_BUNDLE_DOMAIN`; `pigeon.linking-close.v1` is registered (device-auth list). No rule changes |
+| 2026-10-29 | PS-745 (technical-director) | Status line updated 2026-10-29 (PS-745): the 2.7 status "Proposed ... awaiting review" is replaced: 2.7 is Accepted as a design because card PS-542 is Done (technical-director review and QA verification, 2026-10-24); the external review of the governance log (spec §4.6) is still pending and ADR 0024 (Proposed) amends 2.7. The header status line says the same. No rule of this ADR changes |

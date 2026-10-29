@@ -1,11 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0004 — Allowed internal crate graph
 
-- Status: **Accepted** once card PS-106 is Done (technical-director decision within spec §2.2; the
-  one addition to the spec's text, `node -> platform`, is listed in section 5 for the decision log).
+- Status: **Accepted** (2026-10-29: the condition "once card PS-106 is Done" is met by PS-106 Done, 2026-10-22). The
+  technical-director decision within spec §2.2; the one addition to the spec's text, `node -> platform`, is listed
+  in section 5 for the decision log.
 - Date: 2026-10-22 · amended 2026-10-23 by card PS-237 (section 6: the one crypto-library exception)
   · amended 2026-10-24 by card PS-302 (section 7: `pigeon-image`, decided) and applied by card PS-354, which
   created the crate (section 3 rows, guard, fixtures)
+  · amended 2026-10-29 by card PS-745 — Status line updated 2026-10-29 (PS-745): the condition "Accepted once
+  card PS-106 is Done" is met by PS-106 Done
 - Author: TD-PS106 (technical-director) · Reviewer: code-reviewer
 - Spec: `docs/architecture/v1-design.md` §2.1 (crates), §2.2 (dependency rules),
   §3.4.4 (memory hardening)

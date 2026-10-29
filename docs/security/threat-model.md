@@ -581,7 +581,7 @@ safety number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devi
 
 ### 2.11 Device linking: the temporary bundle, its node and the provisioning
 
-**Status.** This section restates [ADR 0025](../adr/0025-device-linking-bundle.md), which is **Proposed** (a custom
+**Status.** This section restates [ADR 0025](../adr/0025-device-linking-bundle.md), which is **Accepted** (2026-10-28; a custom
 construction; its values LV1, LV2, LV8, LV10 and the network choice LV11 were confirmed by the user on 2026-10-25:
 linking runs only through nodes of the public network in v1). Section 2.10 covers the user being tricked; this section covers the machinery: the temporary bundle at a node,
 the code, the provisioning and the answer that carries the new device's key.

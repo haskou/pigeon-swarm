@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0006 — OpenMLS for communities: provider, storage, credential binding and conditions
 
-- Status: **Proposed.** The choice of OpenMLS, its provider, its storage route and the conditions of section 2 are
-  the technical-director's recommendation. The credential binding (2.4) is a custom construction (spec §9), and the
+- Status: **Proposed.** OpenMLS as the engine for communities is decided (spec §1 and the studio handbook). Its
+  provider, its storage route, the ciphersuite, the binding certificate and the conditions of section 2 are the
+  technical-director's recommendation and stay recommendations until review card PS-187 resolves blockers B1 to B10. The credential binding (2.4) is a custom construction (spec §9), and the
   security review of PS-018 found blockers B1 to B10 in it; the ADR moves to **Accepted** only when review card
   PS-187 has resolved them (the list is in 2.4, "Required before Accepted"). Versions are fixed at the start of
   phase 3 by card PS-083, which amends this ADR.
@@ -215,3 +216,4 @@ throwaway volumes with your own prefix, `CARGO_BUILD_JOBS=2`) runs `cargo test -
 |---|---|---|
 | 2026-10-23 | PS-018 | ADR written |
 | 2026-10-23 | PS-018 (rework) | Status Proposed as a whole; blockers B1 to B10 listed as required before Accepted (card PS-187); follow-ups mapped to PS-187 and PS-193 |
+| 2026-10-29 | PS-745 | Status wording only: the engine (OpenMLS for communities) is decided in the spec and the handbook; provider, ciphersuite, storage and the binding certificate stay recommendations until PS-187 and B1 to B10. No value changes |

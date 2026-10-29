@@ -1303,14 +1303,19 @@ records the rows in ADR 0011 and ADR 0012 outside the tested table (section 8). 
   the e2e test of F06 with the attacks of section 3 that a test can drive (T1, T5, T8, T9, T10, T11, T12, T19), on
   native and, under flow F24, on the web (2.14).
 - **Node intro card (follow-up).** Earmark 256 KiB of the linking reserve per live invitation (R8, 2.10).
-- **F-R2a (follow-up; LV11 chose option (a) on 2026-10-25, so the gap is open until this is designed).** Under option (a) of 2.14, an account that lives only in private networks
-  cannot finish linking: the step-3 `Put` into the existing device's mailbox and the R3 `DeviceList` fetch go to a
-  private network, and the new device has no `pnet` key and no membership certificate. It needs a design for handing
-  the private-network credentials to a new device (for example inside the provisioning), with its own review.
-  **Designed in ADR 0026 (Proposed, card PS-603; the user chose its option H on 2026-10-25).** A client never holds the `pnet` key or a
-  certificate and a client endpoint admits any `PeerId`, so the gap is reachability, not a credential: ADR 0026
-  decides client-endpoint addresses of the account's private-network nodes in a trailer of the provisioning
-  payload (2.8.2), a check E7a before the gate and a step N9. It changes nothing PS-594 builds.
+- **F-R2a (decided in ADR 0026; LV11 chose option (a) on 2026-10-25, which left the gap that ADR 0026 closes).** Under option (a) of 2.14, an account that lives only in private networks
+  cannot finish linking as 2.8 stands: the step-3 `Put` into the existing device's mailbox and the R3 `DeviceList` fetch go to a
+  private network, and the new device has no `pnet` key and no membership certificate.
+  **Decided in ADR 0026 (Accepted: security-lead approval, round 2, 2026-10-25; the user chose its option H with M as the fallback on 2026-10-25, decision D1).** A client never holds the `pnet` key or a
+  certificate and a client endpoint admits any `PeerId`, so the gap is reachability, not a credential. ADR 0026 decides:
+  a trailer of client-endpoint addresses after the grant entries of the provisioning payload (2.8.2; up to 8 addresses per
+  private network of the account's `IdentityDoc`, never the public network, no credential of any kind); a check E7a before
+  the gate (2.7); parsing of the trailer in N3 and a new step N9 that decides where the new device sends (2.8.3), and the
+  network that carries the reply (2.8.4); and, as the fallback (option M), the user pastes or scans a node address
+  while the pending linking lasts, when the new device reaches no network for which the payload carries the existing device's own grant (ADR 0026 §4.4). It changes nothing PS-594 builds. **What is not
+  yet in this ADR:** the exact text that ADR 0026 section 9 gives for 2.7, 2.8.2, 2.8.3, 2.8.4 and 2.14 is not applied
+  here (card PS-606), so 2.8 above still describes the provisioning without the trailer; and ADR 0026 leaves the byte value of the public
+  network id open (spec §4.2 does not define it; card PS-605), which it requires before code.
 - **F-R2b (decided, LV12; 2.8.5).** The new device waits for a `DeviceList` that lists its permanent key until 12
   minutes after it accepted the provisioning, then wipes everything and the user starts a new linking.
 - **SDK follow-up (the overflow delivery, 2.8.6; amendment of card PS-708).** `plan_grants`
@@ -1359,13 +1364,15 @@ without the private-gate design and may come later as `psw2`. Caveats that come 
 
 - **R7 metadata goes to a public node.** The node of the code is a public node, so its operator learns that the
   account adds a device and both devices' addresses (2.11), also for an account that chose private networks only.
-- **Private-only accounts cannot finish linking (follow-up F-R2a, 2.13).** The step-3 `Put` into the existing device's
+- **Private-only accounts cannot finish linking as 2.8 stands (F-R2a, 2.13).** The step-3 `Put` into the existing device's
   mailbox and the R3 `DeviceList` fetch go to the account's networks; for an account that lives only in private
-  networks the new device has no `pnet` key and no membership certificate, so it cannot do either. Until F-R2a designs
-  how a new device receives private-network credentials, such an account cannot link a device in v1. **F-R2a is
-  designed in ADR 0026 (Proposed; option H chosen by the user on 2026-10-25):** no client holds those credentials; what the new device
-  lacks is the client-endpoint address of a node of each private network, which ADR 0026 carries in the
-  provisioning.
+  networks the new device has no `pnet` key and no membership certificate, so it cannot do either. **ADR 0026
+  (Accepted; option H chosen by the user on 2026-10-25) decides how this is closed:** no client holds those
+  credentials, and what the new device lacks is the client-endpoint address of a node of each private network, which ADR 0026 carries in a
+  trailer of the provisioning (up to 8 addresses per private network; no secret and nothing to revoke), checks with E7a on the
+  existing device and N3 and N9 on the new device, with a pasted node address (option M) as the fallback. Until the SDK part of
+  ADR 0026 is built (card PS-606 applies the text of its section 9 to this ADR; card PS-605 fixes the byte value of the public network id in
+  spec §4.2), such an account cannot link a device.
 
 **What does not depend on the choice:** the bundle (2.2, 2.3), the fingerprint, the wire (2.5), the node's checks and
 lifetime (2.6), the existing device's checks E3 to E9, the provisioning (2.8) and the reply (2.8.4). Only the code
@@ -1643,3 +1650,4 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-10-29 | PS-727 (approved by the security-lead review SL-PS727, round 2, 2026-10-29; gap found by TD-PS714, R12 opinion of review SL-PS714) | 2.8.4 A9: new paragraph "The recovery from the seed after a publication that may have reached a node". The recovery no longer removes its new profile after a refusal once a `DeviceList` request left the device (a flag, never the error variant); the profile keeps the kept list and its own key K′ and marks its listing unconfirmed in the compare-and-swap of the first keep; on the next start a gated operation fetches the served list and confirms the listing, lists K′ again above `max(kept, fetched)`, or revokes K′ above that version when only the kept list revokes K′ or another key carries its id (each `STALE` round decides again on the new join), and removes the profile only after a verified served list shows K′ revoked; giving up goes through the same revoking list. New residual R17 (a profile lost outside the app before its listing was confirmed). New paragraph "The window until that list" and the R12 row: a publication of its own that revokes K as soon as A9 fails is not part of v1 (decision on the opinion of SL-PS714); the gated "remove the unfinished device" action of card PS-729 instead. Header: the PS-714 amendment approved (SL-PS714, 2026-10-29). Section 8 and ADR 0014 §2.4, §2.9 and §8: pointers. Rework after review SL-PS727 round 1: removal only on a verified served revocation, the `STALE` rounds, the mark in the own-records record with a strict decode, no `DeviceIdentity` while the mark is set, the kept version in the floor of every later own list, the window before the next start in case 3 and R17. Implemented by card PS-710 after card PS-693 (producer decision 2026-10-29). No wire or signed byte, no primitive and no node behaviour changes; the profile gains the unconfirmed mark |
 | 2026-10-29 | PS-732 (approved by the security-lead review SL-PS732, 2026-10-29; question of review SL-PS725) | 2.8.4 A1: the last sentence ("Without a pending state such a blob is dropped") is replaced by the rule the code follows (`ExistingDevice::route_inbox_blob`, `Receiver::poll`, `ProfileInbox::open_or_link`): a blob the linking handler takes never reaches the normal handler, also when it is dropped; without a pending state (LV10 timeout, restart or any other end) no blob is the linking handler's, the E7 memory is not asked, and a blob that names a temporary identity goes to the normal handler, which skips a `SignalMessage` (no session, the temporary record never entered the session store) and treats a `PreKeySignalMessage` as the session start of any unknown account. Kept as the rule, not changed in code: such a blob is treated as one from any unknown account, which anyone can make with a fresh key, and where this device provisioned that identity its holder already holds the seed. New residual R18 (a late reply is lost; availability only). A1 also states the scope of the ADR 0011 §2.6 linking bullet, whose sentence "never accepts a `PreKeySignalMessage` for that address" now names the pending-linking temporary record and the normal inbox while the linking is pending (after it ends, ordinary unknown-sender rules); the header Status line lists the amendment. No primitive, no request, no code change |
 | 2026-10-29 | PS-722 | Status words only: the header and the amendment rows of cards PS-708, PS-714, PS-727 and PS-732 say that each amendment was approved by its security-lead review (SL-PS708 round 2, SL-PS714, SL-PS727 round 2, SL-PS732) and accepted with its card, instead of "proposed" or "waits for the security-lead review". The digest `internal/adr-digests/0025-device-linking-bundle.md` is updated for 2.8.6, A1, A9 and the recovery paragraph, R12 to R18, T21 to T24 and LV13 to LV15. Fixes of review SL-PS722: the header "Amends" bullet names the scope of the ADR 0011 §2.6 linking bullet (card PS-732), and section 8 gets the matching bullet for ADR 0011 §2.6. No rule or value changed |
+| 2026-10-29 | PS-736 | Status words and a summary only: 2.13 F-R2a and the 2.14 caveat say that ADR 0026 is Accepted (security-lead approval, round 2, and the user's decision D1 = H with M as the fallback, both 2026-10-25) instead of Proposed, and state what it decides (trailer of client-endpoint hints in the provisioning, check E7a, N3 and N9, fallback M). They say what is not yet here: the exact text of ADR 0026 section 9 for 2.7, 2.8.2, 2.8.3, 2.8.4 and 2.14 (card PS-606) and the byte value of the public network id (card PS-605). No rule or value changed |

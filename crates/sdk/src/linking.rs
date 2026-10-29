@@ -28,9 +28,11 @@
 //!
 //! - Step four on the **existing device** (card PS-697, ADR 0025 section 2.8.4,
 //!   rules A1 and A9): [`ExistingDevice::route_inbox_blob`] and
-//!   `ProfileInbox::open_or_link` give the linking handler every blob that
-//!   names the pending temporary identity, a dropped one included, so it never
-//!   reaches the normal inbox. [`ExistingDevice::apply_reply`] fetches the
+//!   `ProfileInbox::open_or_link` and [`crate::Receiver::poll`] give the linking
+//!   handler every blob that names the pending temporary identity, a dropped
+//!   one included, so it never reaches the normal inbox ([`InboxOutcome`] says
+//!   which handler took a blob; no public path reads the own mailbox without the
+//!   linking state, PS-725). [`ExistingDevice::apply_reply`] fetches the
 //!   `DeviceList`, checks the reply against it, signs `DeviceList` v+1 under
 //!   the lowest free device id, publishes it inside the LV10 window and only
 //!   then stores the reply's grants under the new device's sender address. The
@@ -71,8 +73,8 @@ use std::time::Duration;
 pub use connect::connect_to_node;
 pub use error::LinkingError;
 pub use existing::{
-    AcceptedReply, ExistingDevice, LinkedDevice, ProvisioningReceipt, ReplyEvent, StepFour,
-    StepFourError,
+    AcceptedReply, ExistingDevice, InboxOutcome, LinkedDevice, ProvisioningReceipt, ReplyEvent,
+    StepFour, StepFourError,
 };
 pub use grants::{GrantError, GrantPlan, plan_grants};
 pub use invitation::{Invitation, Phase, PollOutcome};

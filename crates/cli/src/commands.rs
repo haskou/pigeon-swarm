@@ -5,8 +5,8 @@ use std::{fs, io::Write as _, path::Path, sync::Arc, time::Duration};
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    ContactCard, DeviceIdentity, Libp2pConnector, Messenger, NetworkId, NodeRoles, ProfileError,
-    PublishRequest, error::SdkError,
+    ContactCard, DeviceIdentity, InboxOutcome, Libp2pConnector, Messenger, NetworkId, NodeRoles,
+    ProfileError, PublishRequest, error::SdkError, linking::ExistingDevice,
 };
 
 use crate::{
@@ -47,6 +47,11 @@ pub enum CommandError {
     /// The received message differs from the expected one.
     #[error("payload mismatch")]
     PayloadMismatch,
+    /// The linking handler took a blob of the mailbox although this command
+    /// started no linking: nothing is pending in its fresh linking state, so
+    /// this cannot happen unless the handler is broken.
+    #[error("the linking handler took a blob, but this command started no linking")]
+    UnexpectedLinkingBlob,
     /// Standard output could not be written.
     #[error("cannot write the message to standard output: {0}")]
     Output(std::io::Error),
@@ -163,9 +168,20 @@ pub async fn receive(
         .await?;
     write_card(&args.card_out, &card)?;
     tracing::info!("inbox registered, contact card written, waiting for a message");
-    let plaintext = receiver
-        .receive(Duration::from_secs(args.timeout_secs), POLL_INTERVAL)
+    // This command links nothing, so its linking state has nothing pending and
+    // asks nobody's blob to be the linking handler's; the Receiver still asks
+    // it first (rule A1 of ADR 0025 section 2.8.4).
+    let mut linking = ExistingDevice::with_platform_clock(Arc::new(SystemClock));
+    let outcome = receiver
+        .receive(
+            Duration::from_secs(args.timeout_secs),
+            POLL_INTERVAL,
+            &mut linking,
+        )
         .await?;
+    let InboxOutcome::Message(plaintext) = outcome else {
+        return Err(CommandError::UnexpectedLinkingBlob);
+    };
     tracing::info!(bytes = plaintext.len(), "message received and decrypted");
     if args.expect_stdin {
         if plaintext.as_slice() != input.message() {

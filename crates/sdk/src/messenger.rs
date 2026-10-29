@@ -11,6 +11,8 @@
 //! contact's mailbox a class N connection, never the same one (ADR 0021
 //! section 2.13).
 
+mod normal_handler;
+
 use std::{
     sync::Arc,
     time::{Duration, UNIX_EPOCH},
@@ -22,10 +24,11 @@ use pigeon_core::{
 use pigeon_crypto::{clock::Clock, mailbox_write_key::MailboxWriteKey};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::own_mailboxes::OwnMailbox;
-use zeroize::Zeroizing;
 
+pub(crate) use self::normal_handler::NormalHandler;
 use crate::{
     error::SdkError,
+    linking::{ExistingDevice, InboxOutcome},
     mailbox_vault::{MailboxVault as _, SharedVault},
     node_roles::NodeRoles,
     port::{NodeConnector, OutboundNode, OwnMailboxNode},
@@ -94,7 +97,7 @@ impl<C: NodeConnector> Messenger<C> {
         let receiver = Receiver {
             node,
             account: Arc::clone(&self.account),
-            inbox,
+            inbox: Box::new(inbox),
             mailbox,
             seen: 0,
         };
@@ -148,7 +151,8 @@ fn timestamp_ms(clock: &dyn Clock) -> Result<u64, SdkError> {
 pub struct Receiver<N: OwnMailboxNode> {
     node: N,
     account: Arc<Account>,
-    inbox: Inbox,
+    /// The normal handler: reached only by blobs the linking state left alone.
+    inbox: Box<dyn NormalHandler>,
     mailbox: OwnMailbox,
     /// How many blobs of the mailbox were already looked at. The node returns
     /// the whole mailbox, oldest first, and does not drop what it returned.
@@ -156,39 +160,79 @@ pub struct Receiver<N: OwnMailboxNode> {
 }
 
 impl<N: OwnMailboxNode> Receiver<N> {
-    /// Reads the mailbox once and returns the first new message that opens.
+    /// A receiver over the given parts, for the tests that play a mailbox
+    /// with a scripted node.
+    #[cfg(test)]
+    pub(crate) fn from_parts(
+        node: N,
+        account: Arc<Account>,
+        inbox: Box<dyn NormalHandler>,
+        mailbox: OwnMailbox,
+    ) -> Self {
+        Self {
+            node,
+            account,
+            inbox,
+            mailbox,
+            seen: 0,
+        }
+    }
+
+    /// Reads the mailbox once and returns the first new blob that the linking
+    /// handler takes or that opens as a message.
     ///
-    /// A blob that does not open (garbled, replayed, from an unknown sender) is
-    /// logged without its content and skipped.
+    /// `linking` must be the one [`ExistingDevice`] of this device, the
+    /// instance that ran `offer` and `send`: it alone knows the pending
+    /// temporary identity. A fresh instance has nothing pending, so it takes
+    /// no blob and voids rule A1 (a caller that links nothing, like the cli,
+    /// may pass a fresh one).
+    ///
+    /// Every blob goes to `linking` first (rule A1 of ADR 0025 section 2.8.4,
+    /// review SL-PS024): one that names the pending temporary identity is the
+    /// linking handler's and is never given to the normal handler, whatever the
+    /// handler does with it, so this is [`InboxOutcome::Linking`] even for a
+    /// blob it dropped. Only the others are opened as messages; one that does
+    /// not open (garbled, replayed, from an unknown sender) is logged without
+    /// its content and skipped.
     ///
     /// # Errors
-    /// [`SdkError::Transport`] when the node cannot be read.
-    pub async fn poll(&mut self) -> Result<Option<Zeroizing<Vec<u8>>>, SdkError> {
+    /// [`SdkError::Transport`] when the node cannot be read;
+    /// [`SdkError::Linking`] when the linking handler took a reply that broke
+    /// the strict reader (the linking is over and the blob is not handed on).
+    pub async fn poll(
+        &mut self,
+        linking: &mut ExistingDevice,
+    ) -> Result<Option<InboxOutcome>, SdkError> {
         let blobs = self.node.fetch(self.mailbox.mailbox_key()).await?;
         while let Some(blob) = blobs.get(self.seen) {
             self.seen += 1;
+            if let Some(event) = linking.route_inbox_blob(blob)? {
+                return Ok(Some(InboxOutcome::Linking(event)));
+            }
             match self.inbox.open(&self.account, blob) {
-                Ok(opened) => return Ok(Some(opened.plaintext)),
+                Ok(plaintext) => return Ok(Some(InboxOutcome::Message(plaintext))),
                 Err(error) => tracing::warn!(%error, "skipped a blob that does not open"),
             }
         }
         Ok(None)
     }
 
-    /// Polls every `interval` until a message opens or `timeout` passes.
+    /// Polls every `interval` until a message opens, the linking handler takes
+    /// a blob, or `timeout` passes. See [`Receiver::poll`] for `linking`.
     ///
     /// # Errors
-    /// [`SdkError::NothingReceived`] at the timeout; [`SdkError::Transport`]
-    /// when the node cannot be read.
+    /// [`SdkError::NothingReceived`] at the timeout; the errors of
+    /// [`Receiver::poll`].
     pub async fn receive(
         &mut self,
         timeout: Duration,
         interval: Duration,
-    ) -> Result<Zeroizing<Vec<u8>>, SdkError> {
+        linking: &mut ExistingDevice,
+    ) -> Result<InboxOutcome, SdkError> {
         let attempt = async {
             loop {
-                if let Some(plaintext) = self.poll().await? {
-                    return Ok(plaintext);
+                if let Some(outcome) = self.poll(linking).await? {
+                    return Ok(outcome);
                 }
                 tokio::time::sleep(interval).await;
             }

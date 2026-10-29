@@ -4,13 +4,18 @@
 //! normal inbox (review SL-PS024, I2 and I4). Real signed records, a real
 //! profile and real libsignal sessions.
 
+mod receiver;
+
 use pigeon_core::{envelope::Envelope, padding::PADDED_PLAINTEXT_BYTES};
 use pigeon_crypto::secret_payload::SecretPayload;
 
-use crate::linking::existing::tests::scene::{Scene, permanent_key};
+use crate::linking::{
+    existing::tests::scene::{Scene, permanent_key},
+    test_support::{Existing, reply_blob, seal_payload_bytes},
+};
 use crate::{
-    linking::{LinkingError, ReplyEvent},
-    profile::{InboxError, InboxOutcome},
+    linking::{InboxOutcome, LinkingError, ReplyEvent},
+    profile::InboxError,
 };
 
 fn inbox_clock(scene: &Scene) -> std::sync::Arc<dyn pigeon_crypto::clock::Clock> {
@@ -112,4 +117,34 @@ async fn a_reply_that_decrypts_but_does_not_parse_ends_the_linking_through_the_h
         Err(InboxError::Linking(LinkingError::ReplyUnreadable(_)))
     ));
     assert!(scene.device.pending().is_none());
+}
+
+const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+
+/// The stranger case of a session start that names the pending identity: the
+/// header names the temporary identity, but the message was sealed by another
+/// account, so the profile inbox refuses it before it reads any record.
+///
+/// This does not prove the order of `ProfileInbox::open_or_link` (PS-725
+/// review SL-PS725, mutant M3: normal handler first, linking state on failure;
+/// it survives the tests, accepted as LOW, follow-up PS-735). A blob that the
+/// normal handler could open needs the temporary identity's private key, which
+/// only the new device holds, and that device already holds the seed (E9); this
+/// test covers the stranger case only.
+#[tokio::test]
+async fn the_profile_inbox_itself_refuses_a_session_start_that_names_the_pending_identity() {
+    let mut scene = Scene::linking(Vec::new()).await;
+    let stranger = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
+    let (start, _) = seal_payload_bytes(&stranger, &scene.new, &[1], &scene.clock);
+    let ciphertext = Envelope::decode(&start).expect("envelope").ciphertext;
+    let blob = reply_blob(&scene.new, ciphertext);
+    scene.device.cancel_pending();
+    let mut inbox = scene.profile.inbox(inbox_clock(&scene));
+
+    let refused = inbox.open(&scene.existing.account, &blob);
+
+    assert!(
+        refused.is_err(),
+        "no records of the temporary identity exist, so its session start cannot open"
+    );
 }

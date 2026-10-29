@@ -14,6 +14,8 @@ use pigeon_net::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::error::StoreError;
 
+use crate::linking::LinkingError;
+
 /// Why a node connection or request failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TransportError {
@@ -133,4 +135,9 @@ pub enum SdkError {
     /// No message arrived within the time limit.
     #[error("no message arrived in time")]
     NothingReceived,
+    /// The linking handler took a blob of the own mailbox and the reply broke
+    /// the strict reader: the linking is over (rule A1 of ADR 0025 section
+    /// 2.8.4; the blob is not handed on to the normal handler).
+    #[error(transparent)]
+    Linking(#[from] LinkingError),
 }

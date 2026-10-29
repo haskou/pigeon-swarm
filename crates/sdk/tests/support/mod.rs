@@ -31,10 +31,12 @@ use pigeon_crypto::{
     },
     password::Password,
 };
+use pigeon_platform::clock::SystemClock;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    DeviceState, MailboxVault,
+    DeviceState, InboxOutcome, MailboxVault,
+    linking::ExistingDevice,
     mailbox_vault::{
         create_mailbox, load_mailbox, mark_registered, registered_version, rotate_mailbox,
     },
@@ -185,5 +187,21 @@ impl MailboxVault for TestVault {
             return Ok(());
         }
         mark_registered(&self.database, mailbox, node_address)
+    }
+}
+
+/// The linking state of a device that links nothing: no linking is pending, so
+/// the receiver never finds a blob that is the linking handler's.
+pub fn no_linking() -> ExistingDevice {
+    ExistingDevice::with_platform_clock(Arc::new(SystemClock))
+}
+
+/// The plaintext of an outcome that must be a message.
+pub fn message(outcome: InboxOutcome) -> zeroize::Zeroizing<Vec<u8>> {
+    match outcome {
+        InboxOutcome::Message(plaintext) => plaintext,
+        InboxOutcome::Linking(_) => {
+            panic!("the linking handler took a blob, no linking is pending")
+        }
     }
 }

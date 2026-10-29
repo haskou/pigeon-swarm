@@ -9,19 +9,9 @@
 //! given to the normal handler (`ProfileInbox::open`, which is crate-private;
 //! review SL-PS024, I2 and I4).
 
-use pigeon_core::account::Account;
-use zeroize::Zeroizing;
-
 use super::{ProfileInbox, ReceiveError};
-use crate::linking::{ExistingDevice, LinkingError, ReplyEvent};
-
-/// What one blob of the own mailbox came to.
-pub enum InboxOutcome {
-    /// An ordinary message: its plaintext, opened by the profile's inbox.
-    Message(Zeroizing<Vec<u8>>),
-    /// The blob was the linking handler's; this is what it did.
-    Linking(ReplyEvent),
-}
+use crate::linking::{ExistingDevice, InboxOutcome, LinkingError};
+use pigeon_core::account::Account;
 
 /// Why a blob of the own mailbox could not be taken. No variant carries a key,
 /// a plaintext or a blob.

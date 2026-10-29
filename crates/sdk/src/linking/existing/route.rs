@@ -12,8 +12,21 @@
 //! otherwise open a `PreKeySignalMessage` for that address and start a session
 //! with the temporary identity (review SL-PS024, I2 and I4).
 
+use zeroize::Zeroizing;
+
 use super::{ExistingDevice, accept::ReplyEvent};
 use crate::linking::LinkingError;
+
+/// What one blob of the own mailbox came to, for every reader of that mailbox
+/// that asks the linking state first (rule A1): the profile inbox
+/// (`ProfileInbox::open_or_link`) and the messenger's
+/// [`Receiver`](crate::Receiver).
+pub enum InboxOutcome {
+    /// An ordinary message: its plaintext, opened by the normal handler.
+    Message(Zeroizing<Vec<u8>>),
+    /// The blob was the linking handler's; this is what it did.
+    Linking(ReplyEvent),
+}
 
 impl ExistingDevice {
     /// Routes one blob read from this device's own mailbox.

@@ -31,6 +31,7 @@ mod support;
 use support::{
     TestProfile,
     fake_network::{Class, FakeNetwork},
+    message, no_linking,
 };
 
 const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -125,11 +126,15 @@ async fn a_message_crosses_from_a_sender_on_one_node_to_a_receiver_on_another() 
         .await
         .unwrap();
     let received = bob_inbox
-        .receive(Duration::from_secs(5), Duration::from_millis(10))
+        .receive(
+            Duration::from_secs(5),
+            Duration::from_millis(10),
+            &mut no_linking(),
+        )
         .await
         .unwrap();
 
-    assert_eq!(received.as_slice(), MARKER);
+    assert_eq!(message(received).as_slice(), MARKER);
 }
 
 #[tokio::test]
@@ -178,8 +183,9 @@ async fn polling_does_not_deliver_the_same_message_twice() {
         .await
         .unwrap();
 
-    assert!(bob_inbox.poll().await.unwrap().is_some());
-    assert!(bob_inbox.poll().await.unwrap().is_none());
+    let mut linking = no_linking();
+    assert!(bob_inbox.poll(&mut linking).await.unwrap().is_some());
+    assert!(bob_inbox.poll(&mut linking).await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -200,9 +206,9 @@ async fn a_blob_that_does_not_open_is_skipped_and_the_next_one_is_delivered() {
         .await
         .unwrap();
 
-    let received = bob_inbox.poll().await.unwrap();
+    let received = bob_inbox.poll(&mut no_linking()).await.unwrap();
 
-    assert_eq!(received.unwrap().as_slice(), MARKER);
+    assert_eq!(message(received.unwrap()).as_slice(), MARKER);
 }
 
 #[tokio::test]
@@ -216,7 +222,11 @@ async fn receiving_with_nothing_sent_times_out() {
         .unwrap();
 
     let result = bob_inbox
-        .receive(Duration::from_millis(100), Duration::from_millis(10))
+        .receive(
+            Duration::from_millis(100),
+            Duration::from_millis(10),
+            &mut no_linking(),
+        )
         .await;
 
     assert_eq!(result.err(), Some(SdkError::NothingReceived));
@@ -687,7 +697,7 @@ async fn registering_and_reading_use_class_u_and_writing_uses_class_n_never_the_
         .send(&bob_card, MARKER, bob.mailbox(&public).write_key())
         .await
         .unwrap();
-    bob_inbox.poll().await.unwrap();
+    bob_inbox.poll(&mut no_linking()).await.unwrap();
 
     let served = fake.served();
     for request in &served {

@@ -207,6 +207,7 @@ mod route;
 mod step_four;
 
 pub use accept::{AcceptedReply, ReplyEvent};
+pub use route::InboxOutcome;
 pub use step_four::{LinkedDevice, StepFour, StepFourError};
 
 #[cfg(test)]

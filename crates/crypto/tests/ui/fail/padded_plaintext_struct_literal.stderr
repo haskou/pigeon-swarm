@@ -1,7 +1,9 @@
-error[E0451]: field `bytes` of struct `PaddedPlaintext` is private
- --> tests/ui/fail/padded_plaintext_struct_literal.rs:9:9
+error: cannot construct `PaddedPlaintext` with struct literal syntax due to private fields
+ --> tests/ui/fail/padded_plaintext_struct_literal.rs:8:5
   |
 8 |     PaddedPlaintext {
-  |     --------------- in this type
+  |     ^^^^^^^^^^^^^^^
 9 |         bytes: Zeroizing::new(bytes),
-  |         ^^^^^ private field
+  |         ---------------------------- private field
+  |
+  = note: ...and other private field `never` that was not provided

@@ -330,7 +330,13 @@ makes no promise to recover objects that exist only under the broken value). Rai
 4. Negative control: a planted floor of `0` (or a planted `NEWEST = 2`) makes test 2 fail.
 5. Every case of `negative` in the vector file gives the listed error (the two extension cases included), and vector E is
    refused as `Malformed` although its tags verify.
-6. The writer has no entry that takes unpadded bytes (section 2.11); a `trybuild` compile-fail test proves it.
+6. The writer has no entry that takes unpadded bytes (section 2.11). Two compiler facts prove it: the `trybuild`
+   compile-fail cases `tests/ui/fail/padded_plaintext_*.rs` (no constructor, trait impl or literal from outside), and
+   the type itself, which holds a `core::convert::Infallible` field in every build except `cfg(test)`, so no value of it
+   exists in a product build whatever code or cargo feature is added. A positive probe in `padded.rs`
+   (`match padded.never {}`, compiled in every non-test build) stops compiling if the field becomes inhabited. No test
+   reads source text; only the manifest rule that `test-support` is a bare flag stays in `tests/history_padded.rs`
+   until PS-775 derives it from the manifest tags.
 
 ### 2.10 Who can decrypt, and what a swarm node sees
 
@@ -362,8 +368,10 @@ header, the chunking, the nonces, the tags and every vector in section 3 are unc
 change. This is a rule, not a recommendation:
 
 1. The writer of section 2.8 accepts only an already padded plaintext. In `crates/crypto` that is a type with no
-   constructor from raw bytes outside the padding function, and the compile-fail test of section 2.9 (test 6) proves
-   there is no other way in. The vectors of section 3 seal fixed byte strings and test the container only; their
+   constructor from raw bytes outside the padding function, and the type is uninhabited in every build except
+   `cfg(test)` (it holds a `core::convert::Infallible` field; section 2.9 test 6), so the compiler proves there is no
+   value and no other way in. The padding function that closes open decision O2 replaces that field by the real gate,
+   in the change that reviewers read. The vectors of section 3 seal fixed byte strings and test the container only; their
    plaintexts are the "padded plaintext" of those tests.
 2. The padding must be **canonical and removable**: one logical payload has one padded form, the reader checks the
    padding bytes (for example all zero) and the length field before it hands anything out, and refuses anything else as

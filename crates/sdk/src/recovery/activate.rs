@@ -75,8 +75,8 @@ impl RecoveryCandidate {
     /// # Errors
     /// [`RecoveryError::Profile`] when the profile cannot be made;
     /// [`RecoveryError::DeviceIdTaken`], [`RecoveryError::DeviceListConflict`]
-    /// and [`RecoveryError::VersionFloorNotReached`] from the publication of
-    /// the list; [`RecoveryError::Sdk`] for the transport, the list that is not
+    /// [`RecoveryError::VersionFloorNotReached`] and
+    /// [`RecoveryError::StaleNotConfirmed`] from the publication of the list; [`RecoveryError::Sdk`] for the transport, the list that is not
     /// served back, the bundle and the prekeys.
     pub async fn activate<C: DirectoryConnector>(
         self,

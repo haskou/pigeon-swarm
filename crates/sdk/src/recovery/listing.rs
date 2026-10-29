@@ -28,7 +28,7 @@ use crate::{
 };
 
 /// How many versions of the `DeviceList` are signed before the recovery gives
-/// up on a node that keeps reporting a higher floor. Each `STALE` means another
+/// up on a node that keeps serving a newer list. Each `STALE` means another
 /// device published in between; three in a row is a node or an account that
 /// changes faster than a person recovers (own value, no spec section sets it).
 pub const MAX_LISTING_ATTEMPTS: usize = 3;
@@ -37,7 +37,9 @@ pub const MAX_LISTING_ATTEMPTS: usize = 3;
 pub(super) struct Listing {
     /// Every device named by the lists fetched so far, joined.
     pub(super) devices: DeviceSet,
-    /// The highest version known to exist (fetched, or reported by `STALE`).
+    /// The highest version known to exist: that of a verified list (the one
+    /// fetched first, or the one a node served after `STALE`). A version only
+    /// reported by `STALE` is never part of it.
     pub(super) version_floor: u64,
 }
 
@@ -55,7 +57,7 @@ pub(super) struct ListingContext<'recovery> {
 /// profile **before** they leave (PS-478: a record is signed once per
 /// version), and publishes them; the result is the version the node took. On
 /// `STALE` it reads the list the node serves, joins it to what it knew, and
-/// signs again above the floor the node reported.
+/// signs again above the version of that verified list.
 ///
 /// The error says whether the node may hold the list ([`Failure`]): a refusal
 /// of the node (`STALE`, `CONFLICT`, any directory error code) means it does
@@ -68,6 +70,8 @@ pub(super) struct ListingContext<'recovery> {
 /// [`RecoveryError::DeviceListConflict`] when the node answers `CONFLICT`;
 /// [`RecoveryError::VersionFloorNotReached`] after
 /// [`MAX_LISTING_ATTEMPTS`] answers of `STALE`;
+/// [`RecoveryError::StaleNotConfirmed`] when the list the node serves does not
+/// show the newer version `STALE` reported;
 /// [`SdkError::NotServedBack`] when the node serves other bytes than it was
 /// given; [`RecoveryError::DeviceList`] for a served list that does not
 /// verify; [`RecoveryError::Sdk`] for the profile and the transport.
@@ -125,28 +129,40 @@ fn sign(context: &ListingContext<'_>, listing: &Listing) -> Result<(Vec<u8>, u64
     })
 }
 
-/// After `STALE`: raise the floor to what the node reported, then read the list
-/// it serves and join it, so a device or a revocation another device published
-/// is in the next list.
+/// After `STALE`: read the list the node serves, verify it, and raise the floor
+/// to **its** version, joining its devices so a device or a revocation another
+/// device published is in the next list.
+///
+/// The `current` of the refusal is not signed, so a node (or anything that can
+/// answer for it) could report `u64::MAX - 1` and make this device sign, keep
+/// and publish a list at `u64::MAX`, which has no successor and locks the
+/// account out of every later version (ADR 0011 section 2.6). It is only a
+/// hint, believed no further than a verified list shows: the recovery ends with
+/// [`RecoveryError::StaleNotConfirmed`] when the node serves no list, when the
+/// report names a version above the served list, or when the served list is no
+/// newer than the floor already known (an honest `STALE` means the node holds
+/// a version at least the one just sent).
 async fn learn_floor<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,
     listing: &mut Listing,
     reported: Option<u64>,
 ) -> Result<(), RecoveryError> {
-    listing.version_floor = listing.version_floor.max(reported.unwrap_or(0));
     let served = fetch_if_held(
         directory,
         RecordKind::DeviceList,
         *context.account_id.as_bytes(),
     )
-    .await?;
-    if let Some(bytes) = served {
-        let list: VerifiedDeviceList =
-            verify_device_list(&bytes, context.keys, None).map_err(device_list_error)?;
-        listing.devices = joined(&listing.devices, &list)?;
-        listing.version_floor = listing.version_floor.max(list.version());
+    .await?
+    .ok_or(RecoveryError::StaleNotConfirmed)?;
+    let list: VerifiedDeviceList =
+        verify_device_list(&served, context.keys, None).map_err(device_list_error)?;
+    let beyond_served = reported.is_some_and(|current| current > list.version());
+    if beyond_served || list.version() <= listing.version_floor {
+        return Err(RecoveryError::StaleNotConfirmed);
     }
+    listing.devices = joined(&listing.devices, &list)?;
+    listing.version_floor = list.version();
     Ok(())
 }
 

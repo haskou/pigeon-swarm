@@ -13,6 +13,7 @@
 mod support;
 
 use std::{
+    collections::VecDeque,
     path::Path,
     sync::{
         Arc,
@@ -190,14 +191,22 @@ async fn activate_via<C: DirectoryConnector>(
 
 /// What a node that fails in one way does on the connection of the
 /// activation; everything else it forwards to the real node.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Fault {
     /// The connection cannot be opened.
     RefuseConnection,
     /// The `DeviceList` is refused as a conflict.
     Conflict,
-    /// The `DeviceList` is refused as `STALE` at a higher floor each time.
-    AlwaysStale,
+    /// The `DeviceList` is refused as `STALE` reporting this version each
+    /// time, while the node serves the list it really holds.
+    StaleAt(u64),
+    /// The `DeviceList` is refused as `STALE` and the node then serves no list.
+    StaleWithoutList,
+    /// A node that holds a newer list each time the `DeviceList` is published:
+    /// it answers `STALE` with the version of the next of these signed lists
+    /// (version, bytes) and serves that list when it is fetched, as a real
+    /// node does.
+    StaleServing(Vec<(u64, Vec<u8>)>),
     /// The `DeviceList` reaches the node, whose answer is lost on the wire.
     LoseListAnswer,
     /// The node takes the `DeviceList` and serves other bytes for it.
@@ -207,10 +216,11 @@ enum Fault {
 }
 
 /// Opens connections that carry out `fault`; `stale_answers` counts the `STALE`
-/// answers it gave.
+/// answers it gave and `list_publishes` the `DeviceList` publications it saw.
 struct FaultConnector {
     fault: Fault,
     stale_answers: Arc<AtomicUsize>,
+    list_publishes: Arc<AtomicUsize>,
 }
 
 impl FaultConnector {
@@ -218,6 +228,7 @@ impl FaultConnector {
         Self {
             fault,
             stale_answers: Arc::new(AtomicUsize::new(0)),
+            list_publishes: Arc::new(AtomicUsize::new(0)),
         }
     }
 }
@@ -229,10 +240,17 @@ impl DirectoryConnector for FaultConnector {
         if matches!(self.fault, Fault::RefuseConnection) {
             return Err(TransportError::Connect("refused by the test".to_owned()));
         }
+        let served_after_stale = match &self.fault {
+            Fault::StaleServing(lists) => lists.iter().cloned().collect(),
+            _ => VecDeque::new(),
+        };
         Ok(FaultNode {
             inner: Libp2pConnector.connect_directory(address).await?,
-            fault: self.fault,
+            fault: self.fault.clone(),
             stale_answers: Arc::clone(&self.stale_answers),
+            list_publishes: Arc::clone(&self.list_publishes),
+            served_after_stale,
+            next_list_fetch: None,
             list_taken: false,
         })
     }
@@ -242,7 +260,23 @@ struct FaultNode {
     inner: <Libp2pConnector as DirectoryConnector>::Node,
     fault: Fault,
     stale_answers: Arc<AtomicUsize>,
+    list_publishes: Arc<AtomicUsize>,
+    /// For `Fault::StaleServing`: the lists still to serve, one per `STALE`.
+    served_after_stale: VecDeque<(u64, Vec<u8>)>,
+    /// What the next fetch of the `DeviceList` gets instead of the real node's
+    /// answer (set by a `STALE` of this node).
+    next_list_fetch: Option<DirectoryResponse>,
     list_taken: bool,
+}
+
+impl FaultNode {
+    /// Answers `STALE` reporting `reported`, and says what the node serves when
+    /// the device fetches the list after it.
+    fn stale(&mut self, reported: u64, served: Option<DirectoryResponse>) -> DirectoryResponse {
+        self.stale_answers.fetch_add(1, Ordering::SeqCst);
+        self.next_list_fetch = served;
+        DirectoryResponse::stale(reported)
+    }
 }
 
 impl DirectoryNode for FaultNode {
@@ -261,13 +295,34 @@ impl DirectoryNode for FaultNode {
                 ..
             }
         );
-        match (self.fault, &request) {
+        if publishes_list {
+            self.list_publishes.fetch_add(1, Ordering::SeqCst);
+        }
+        let fetches_list = matches!(
+            request,
+            DirectoryRequest::FetchRecord {
+                kind: RecordKind::DeviceList,
+                ..
+            }
+        );
+        if fetches_list && let Some(answer) = self.next_list_fetch.take() {
+            return Ok(answer);
+        }
+        match (self.fault.clone(), &request) {
             (Fault::Conflict, _) if publishes_list => {
                 return Ok(DirectoryResponse::error(ErrorCode::Conflict));
             }
-            (Fault::AlwaysStale, _) if publishes_list => {
-                let answered = self.stale_answers.fetch_add(1, Ordering::SeqCst) as u64;
-                return Ok(DirectoryResponse::stale(100 + answered));
+            (Fault::StaleAt(reported), _) if publishes_list => {
+                return Ok(self.stale(reported, None));
+            }
+            (Fault::StaleWithoutList, _) if publishes_list => {
+                let missing = DirectoryResponse::error(ErrorCode::NotFound);
+                return Ok(self.stale(5, Some(missing)));
+            }
+            (Fault::StaleServing(_), _) if publishes_list => {
+                let (version, record) = self.served_after_stale.pop_front().unwrap();
+                let served = DirectoryResponse::FetchRecord { record };
+                return Ok(self.stale(version, Some(served)));
             }
             (Fault::RefuseBundle, DirectoryRequest::PublishBundle(_)) => {
                 return Ok(DirectoryResponse::error(ErrorCode::Internal));
@@ -690,12 +745,39 @@ async fn a_conflict_from_the_node_ends_the_recovery_and_removes_the_profile() {
     assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
 }
 
+/// Lists of the account signed at each of `versions` with the devices of its
+/// first device, as a sibling that publishes meanwhile does.
+fn sibling_lists(first: &FirstDevice, versions: &[u64]) -> Vec<(u64, Vec<u8>)> {
+    let account = account_of(&first.seed);
+    let identity = account.identity().unwrap();
+    let identity_pq = account.identity_pq().unwrap();
+    let devices = first
+        .identity
+        .published_records()
+        .unwrap()
+        .unwrap()
+        .device_list()
+        .devices()
+        .clone();
+    versions
+        .iter()
+        .map(|version| {
+            let bytes = RecordSigner::new(&identity, &identity_pq)
+                .unwrap()
+                .device_list(*version, &devices)
+                .unwrap();
+            (*version, bytes)
+        })
+        .collect()
+}
+
 #[tokio::test]
-async fn a_node_that_keeps_answering_stale_stops_at_the_bound_and_removes_the_profile() {
+async fn a_node_that_keeps_serving_newer_lists_stops_at_the_bound_and_removes_the_profile() {
     let (_node, address) = node();
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
-    let connector = FaultConnector::new(Fault::AlwaysStale);
+    let versions: Vec<u64> = (2..).take(MAX_LISTING_ATTEMPTS).collect();
+    let connector = FaultConnector::new(Fault::StaleServing(sibling_lists(&first, &versions)));
 
     let error = activate_via(
         &connector,
@@ -712,7 +794,112 @@ async fn a_node_that_keeps_answering_stale_stops_at_the_bound_and_removes_the_pr
         connector.stale_answers.load(Ordering::SeqCst),
         MAX_LISTING_ATTEMPTS
     );
+    assert_eq!(
+        connector.list_publishes.load(Ordering::SeqCst),
+        MAX_LISTING_ATTEMPTS
+    );
     assert_eq!(served_list(&address, &first.seed).await.version(), 1);
+    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+}
+
+#[tokio::test]
+async fn a_stale_version_the_served_list_does_not_have_signs_and_sends_nothing_more() {
+    // The `current` of a refusal is not signed (SL-PS697 HIGH, PS-715): believed,
+    // it would make this device sign `u64::MAX`, which has no successor.
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    let connector = FaultConnector::new(Fault::StaleAt(u64::MAX - 1));
+
+    let error = activate_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(error, RecoveryError::StaleNotConfirmed));
+    assert_eq!(connector.stale_answers.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        connector.list_publishes.load(Ordering::SeqCst),
+        1,
+        "no second list is signed or sent"
+    );
+    assert_eq!(served_list(&address, &first.seed).await.version(), 1);
+    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+}
+
+#[tokio::test]
+async fn a_stale_version_above_the_list_the_node_serves_ends_the_recovery_even_when_the_list_is_newer()
+ {
+    // The node serves v3 and reports 9: the floor rises to what the verified
+    // list shows, never to the report.
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    let mut lists = sibling_lists(&first, &[3]);
+    lists[0].0 = 9;
+    let connector = FaultConnector::new(Fault::StaleServing(lists));
+
+    let error = activate_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(error, RecoveryError::StaleNotConfirmed));
+    assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
+    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+}
+
+#[tokio::test]
+async fn a_stale_answer_while_the_served_list_is_no_newer_than_the_floor_ends_the_recovery() {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    let connector = FaultConnector::new(Fault::StaleAt(1));
+
+    let error = activate_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(error, RecoveryError::StaleNotConfirmed));
+    assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
+    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+}
+
+#[tokio::test]
+async fn a_stale_answer_from_a_node_that_then_serves_no_list_ends_the_recovery() {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    let connector = FaultConnector::new(Fault::StaleWithoutList);
+
+    let error = activate_via(
+        &connector,
+        &address,
+        &first.seed,
+        &recovered_path(&directory),
+    )
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(error, RecoveryError::StaleNotConfirmed));
+    assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
     assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
 }
 

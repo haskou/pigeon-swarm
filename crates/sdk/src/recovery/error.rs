@@ -50,15 +50,25 @@ pub enum RecoveryError {
     DeviceListConflict,
     /// The node answered `STALE` to each of the [`MAX_LISTING_ATTEMPTS`]
     /// `DeviceList` versions this device signed, so other devices publish
-    /// faster than this one can follow. The versions are not required to rise
-    /// each time: the recovery raises its floor to the highest the node
-    /// reported or served and signs above it, and stops after the bound.
+    /// faster than this one can follow. The recovery raises its floor to the
+    /// version of the verified list the node serves after each `STALE`, signs
+    /// above it, and stops after the bound.
     /// Nothing was published and the profile the recovery made was removed;
     /// recover again on the same path.
     ///
     /// [`MAX_LISTING_ATTEMPTS`]: super::MAX_LISTING_ATTEMPTS
     #[error("the node kept reporting a newer device list; try again")]
     VersionFloorNotReached,
+    /// The node refused the new `DeviceList` as `STALE`, but the list it serves
+    /// does not confirm it: the version it reported is above the verified
+    /// served list, the served list is no newer than the floor already known,
+    /// or the node serves no list at all. The reported version is not signed,
+    /// so nothing was signed, kept or sent above the served list (ADR 0011
+    /// section 2.6: `u64::MAX` has no successor; review SL-PS697, PS-715).
+    /// Nothing was published and the profile the recovery made was removed;
+    /// recover again on the same path, on another node if it repeats.
+    #[error("the node refused the device list as stale without a newer list to show")]
+    StaleNotConfirmed,
     /// The profile could not be made or used. Nothing was published.
     #[error(transparent)]
     Profile(#[from] ProfileError),

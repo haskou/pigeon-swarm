@@ -273,6 +273,28 @@ fn a_stale_list_adds_no_listed_key_and_takes_no_id_for_a_key_the_join_holds() {
 }
 
 #[test]
+fn a_stale_tombstone_that_also_lowers_the_id_is_still_learned() {
+    // The shared lookup (`HeldStates::novelty`) has a lower-id outcome for
+    // the observed set of ADR 0027; a revocation of a key held as listed must
+    // still be reported as a revocation when its entry also gives a smaller
+    // id, or the stale step would lose the tombstone.
+    let fixture = Fixture::new();
+    let v6 = fixture.accept(6, &fixture.both(), None).expect("v6");
+    let mut stale = set_of(&[(3, &fixture.first), (1, &fixture.second)]);
+    stale.revoke(&public(&fixture.second)).expect("revoked");
+    let after = learned(learn(&fixture, &fixture.alice.device_list(4, &stale), &v6));
+    assert_eq!(
+        after.devices().status(&public(&fixture.second)),
+        Some(DeviceStatus::Revoked(device(2))),
+        "learned, under the join's id"
+    );
+    assert_eq!(
+        after.devices().status(&public(&fixture.first)),
+        Some(DeviceStatus::Active(device(1)))
+    );
+}
+
+#[test]
 fn a_stale_list_that_lists_a_revoked_key_as_active_and_revokes_nothing_new_is_nothing_new() {
     // STALE, not CONFLICT, and no signature work: the signature is corrupted.
     let fixture = Fixture::new();

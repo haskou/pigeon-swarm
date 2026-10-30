@@ -13,6 +13,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod kdf_slots;
+// The own-device notice records (ADR 0027, PS-803) share this binary's real
+// profile database and its nextest group.
+mod own_device_notices;
 
 use kdf_slots::exclusive_memory_lock;
 use std::path::{Path, PathBuf};

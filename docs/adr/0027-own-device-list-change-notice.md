@@ -11,6 +11,16 @@
 - Coordinates with: card PS-797 (in flight: ADR 0021 §2.6 amendment, every own-device revoke rotates the mailbox write
   keys of every remaining device). Cited by card only; this ADR does not depend on its final wording (section 2.8).
 - Date: 2026-10-30
+- Amendment PS-803 (user decision 2026-10-30, option A of review finding F1, SL-PS803): a lower device id for a held
+  key is evidence, so the observed set is a true join, ids included (2.1, 2.2 step 2); `ThisDeviceDisplaced` is judged
+  on each list alone against the own key's listing id and raised once per key (2.4); the notices bound is three per
+  key plus one (2.4; both refined for rule (b) by round 3 below); the answer call is the one writer of the notices that takes no `ObservedTransition` (2.2).
+- Amendment PS-803, round 3 (user decision 2026-10-30, option C of review finding TD-PS803-adr F1, on the pick of
+  SL-ASK-PS803F1; with TD-PS803-adr F2 to F5). It keeps the lower-id rule and the fixed anchor of the first amendment
+  and adds the **baseline tombstone set** T, fixed with the listing id at the profile's baseline (2.4, 2.6): rule (a)
+  skips keys of T, and a new rule (c) raises `ThisDeviceDisplaced` for a list that lists the own key and does not
+  revoke a key of T. Rule (b) is marked per device id, so the notices bound is 3 × 1 024 + 125 + 1 (2.4). The
+  soundness argument now holds whatever T contains; T only decides which honest lists raise no notice (2.4).
 
 ## 1. Context
 
@@ -49,10 +59,17 @@ Facts this design starts from:
 
 Each device profile keeps, in its SQLCipher database, the **observed set** of its own account: for every device
 authentication key that any verified `DeviceList` of the account has ever shown to this device, the key, the smallest
-device id any such list gave it and one state, `listed` or `revoked`. A key's state only moves from absent to listed,
-from absent to revoked, or from listed to revoked (revoked wins, as in the merge of ADR 0011 §2.6 point 3). **Below
-the 1 024-entry cap** the set is a join-semilattice and its updates commute: the order in which lists arrive changes
-neither the end state nor the set of keys that raised a notice. **At the cap** this no longer holds: which keys the set
+device id any such list gave it, one state, `listed` or `revoked`, and a **displacement mark**, set once the key has
+raised `ThisDeviceDisplaced` (2.4). For the own key the mark is a set of device ids, one per id under which rule (b)
+of 2.4 has raised; for every other key it is one flag. A key's state only moves from absent to listed, from absent to
+revoked, or from listed to revoked (revoked wins, as in the merge of ADR 0011 §2.6 point 3); its id only moves down (a
+lower id for a held key is evidence, 2.2 step 2, and the join keeps the smaller id); its mark only moves from unset to
+set, and the own key's id set only grows. **Below
+the 1 024-entry cap** the set, ids and marks included, is a join-semilattice and its updates commute: the order in
+which lists arrive changes neither the end state (its canonical bytes) nor, for any key, which of the facts
+"entered", "removed" and "displaced" raised a notice (for the own key, "displaced" per device id). The kinds that carry those facts may differ by order: a key seen
+listed and then revoked raises `DeviceAdded` and then `SiblingRemoved`, the other order `DeviceAddedAndRemoved`.
+**At the cap** this no longer holds: which keys the set
 holds depends on the order in which they arrived. What still holds in every order is weaker and is what section 2.6
 guarantees: a revocation of a held key is always applied and raised, and every key the set cannot hold is covered by
 the single `ObservationFull` record.
@@ -62,6 +79,13 @@ The observed set is the "last list this device holds" of the card, generalised t
 publishes; those keep using the held `VerifiedDeviceList` and `Profile::next_list_base` exactly as today. Because it
 never authorises anything, the observed set may hold what the held list refuses to take, for example the addition of
 an equal-version fork, without becoming a way to revive a key or list one.
+
+**The stored ids decide nothing.** Displacement is judged on each list alone against the fixed anchor of 2.4 (the
+listing id and the baseline tombstone set), never on the ids of the observed set. The smallest id kept per key is
+shown on the device list screen and written into the notices; no rule of this ADR reads it. Lower-id evidence (2.2
+step 2) is kept by the user decision of the first amendment (option A), and its cost, at most 126 verifications per
+held key over the life of the set, buys exactly that: the set shows the id under which a holder that took the
+smallest id places each key.
 
 The observed set has at most 1 024 entries, the lifetime cap of the `DeviceList` (ADR 0011 §2.6, "Caps"); section 2.6
 says what happens at the cap. No new value is introduced.
@@ -76,19 +100,35 @@ There is no second writer of the observed set except the keep of section 2.3. Th
    account, strictly ascending keys) of ADR 0011 §2.6 and the format ratchet of ADR 0014 §2.9. A list that fails any
    of them teaches nothing.
 2. **Cheap evidence test, before any signature.** The **evidence** of a list is the set of its entries that would
-   change the observed set: a key the set lacks (listed or revoked), or a key the set holds as listed that the list
-   marks revoked. Device-id differences alone are not evidence. If the evidence is empty, the step ends and **no
+   change the observed set or raise a notice: a key the set lacks (listed or revoked); a key the set holds as listed
+   that the list marks revoked; a key the set holds, listed or revoked, under a larger device id than the list gives
+   it (a **lower id**); and a **displacing entry** of section 2.4 that its mark has not raised yet: (a) a key larger in
+   byte order than the own key, not revoked in the list, not in the baseline tombstone set T, under the own key's
+   listing id, while that key's mark is unset; (b) the own key under another id, while that id is not in the own key's
+   mark set; (c) when the list lists the own key as not revoked, each key of T that the list does not revoke (absent,
+   or present and not revoked), while that key's mark is unset. A higher id for a held key is not evidence, unless it
+   is a displacing entry. Rule (c) costs one lookup per key of T (at most 1 024) and no signature. If the evidence is empty, the step ends and **no
    signature is verified**: a replay, an identical copy, an older list already learned and a list this device signed
    itself all cost a decode and map lookups. At the cap, the evidence also excludes keys the set cannot hold when the
    list's version is not above the version stored in the `ObservationFull` record (section 2.6), so a replay of such a
    list is free too. The test is a `pigeon-crypto` helper next to `DeviceSet`, sharing its lookups with the stale
-   step's `new_tombstones` (`identity_records/device_list/learn.rs`), so nodes, contacts and the own device run one
-   code for "what in this list is new".
+   step's `new_tombstones` (`crates/crypto/src/identity_records/device_join/stale.rs`, which the client's stale step in
+   `identity_records/device_list/learn.rs` calls), so nodes, contacts and the own device run one code for "what in
+   this list is new". The shared lookup reports a lower id as an outcome of its own, which `new_tombstones` treats
+   like a key it already has, so the stale step, the node's join and contacts keep their rules (2.9). A revocation of
+   a key held as listed is always reported as a revocation, whatever its id; the lower-id outcome applies only when
+   the entry's state brings nothing new, so no tombstone is ever lost to it.
+   **Cost of a lower id.** Device ids run from 1 to 127 (ADR 0011 §2.6) and a held key's id only moves down, so lists
+   that lower ids can make the device verify at most 126 lists per held key, about 129 000 over the life of the set
+   and not per fetch; a displacing entry of rule (a) or (c) costs at most one verification per key (its mark), and one
+   of rule (b) at most one per device id of the own key, 126 in all. Once observed, such a list
+   is free to replay, and a forged one costs one `XEdDSA` check that fails, as for any forged evidence (T6).
 3. **Signatures.** Otherwise both signatures are verified under the account keys (the seed's `AccountKeys` or the
    verified `IdentityDoc`, ADR 0011 §2.6 "Which keys verify"), `XEdDSA` first and ML-DSA-65 only if it passed, for any
    version, the stale and the equal-version-fork cases included. If the list already went through `verify` or the
    stale step on the same path, their result is reused and nothing is verified twice. A failure teaches nothing.
-4. **Classify and commit.** Each evidence entry is classified (section 2.4), the observed set is joined with the list,
+4. **Classify and commit.** Each evidence entry is classified (section 2.4; a displacing entry against the own key's
+   listing id and the baseline tombstone set, on this list alone, never on the joined set), the observed set is joined with the list,
    and the resulting notices are written, in the same transaction as the update of the held list that the same list
    causes (when it causes one). Events are emitted only after the commit (section 2.5).
 
@@ -100,11 +140,13 @@ contact who hands one back).
 
 **A path that skips the step does not compile.** The observation step's pure part is a `pigeon-crypto` function that
 returns an `ObservedTransition` (the new observed set, the notices to write, the keys newly revoked); the type has
-private fields and no other constructor. Every `pigeon-store` function that writes the own account's held list, the
-observed set or the notices takes an `ObservedTransition`, never a bare list or set (`pigeon-store` depends on
-`pigeon-crypto`, ADR 0004, so the type crosses no forbidden edge). A trybuild compile-fail test proves that building an
-`ObservedTransition` outside `pigeon-crypto`, or calling those writers with a `VerifiedDeviceList`, does not compile
-(card C2).
+private fields and no other constructor. Every `pigeon-store` function that writes the own account's held list or the
+observed set, or adds a notice, takes an `ObservedTransition`, never a bare list or set (`pigeon-store` depends on
+`pigeon-crypto`, ADR 0004, so the type crosses no forbidden edge). The one other writer of the notices record is the
+answer call of 2.4: it takes a change id and an answer, can only move the notices of that change from `pending` to
+`mine` or `not mine`, and can neither add a notice nor touch the observed set or the held list. A trybuild
+compile-fail test proves that building an `ObservedTransition` outside `pigeon-crypto`, or calling those writers with a
+`VerifiedDeviceList`, does not compile (card C2).
 
 ### 2.3 "Signed by this device": the intended change of a gated operation
 
@@ -144,7 +186,11 @@ updated together with the kept bytes.
 ### 2.4 The notices
 
 A notice is a record in the profile's SQLCipher database. Kinds, decided by the observation step from each evidence
-entry (own key = this device's device authentication key):
+entry. Own key = this device's device authentication key. Its **listing id** L = the device id this profile was
+listed under, which no gated operation of 2.3 changes. The **baseline tombstone set** T = the keys larger in byte
+order than the own key that the profile's baseline revokes (2.6). L and T are fixed once, when the profile's first
+observed set is written (2.6), are stored with it, and are inputs of the step; they are replaced only together with
+the own key, by a new profile.
 
 | Kind | Raised when | Meaning shown to the user (wording belongs to the UX card) |
 |---|---|---|
@@ -152,10 +198,66 @@ entry (own key = this device's device authentication key):
 | `DeviceAddedAndRemoved` | a key the observed set lacks arrives revoked | a device was added and removed while this device did not see it |
 | `SiblingRemoved` | a key other than the own key moves from listed to revoked | another device of the account was removed |
 | `ThisDeviceRemoved` | the own key moves to revoked, and that is not this device's own intended change | this device was removed from the account |
-| `ThisDeviceDisplaced` | a key that is not revoked arrives under the own key's device id and is larger in byte order, so this device becomes a standby key (ADR 0011 §2.6 point 4) at whoever holds that list | another device took this device's place |
+| `ThisDeviceDisplaced` | a verified list carries a displacing entry that its mark has not raised yet: (a) a key larger in byte order than the own key, not revoked in that list and not in T, under the listing id L; (b) the own key under a device id d other than L (the notice names the own key and d); (c) the list lists the own key as not revoked and does not revoke a key of T, which is absent from it or present and not revoked (the notice names that key, under its id in the list, or under its id in the observed set when the list lacks it; that id is display only, read from the observed set and so order dependent, and is not part of the raised facts). Each can make this device a standby key (ADR 0011 §2.6 point 4) at whoever joins that list. (a) and (c) are raised at most once per key, (b) at most once per id d, whatever the state of the own key. A notice of rule (b) at id d means that any larger key at id d, now or later, may take this device's place at a holder that joined that list | another device took this device's place |
 | `ObservationFull` | the observed set is at its 1 024-entry cap and a list whose version is above the one this record stores carries a key the set cannot hold (section 2.6) | more changes than can be listed |
 
-`ThisDeviceDisplaced` is raised together with the `DeviceAdded` of the same key. Every kind except `ObservationFull`
+**Why a fixed anchor and not the joined set.** The observed set takes a lower id from every verified list, stale
+lists and forks included, while a holder takes ids only from the lists it joins (ADR 0011 §2.6 points 4 and 6: a stale
+list gives no id). The joined set can therefore show the own key under a lower id than a holder does and hide a
+displacement there. A displacement at any holder needs, in some list that holder joined, a listed key larger than the
+own key under the own key's id at that holder; that id is the listing id unless some list gave the own key another
+id, which is case (b). At the cap, a displacing key the set cannot hold is covered by `ObservationFull` (2.6); the own
+key is always held, so case (b) is always raised, and T holds only keys the observed set holds (2.6), so case (c) is
+always raised.
+
+**Why the baseline tombstone set (user decision 2026-10-30, option C).** Rule (a) alone raises a false notice on the
+ordinary relink. Linking step A9 takes the lowest free device id, and an id whose holders are all revoked is free
+(ADR 0025 §2.8.4 A9; ADR 0011 §2.6 point 2), so a new device K often gets the id L of a revoked old key K_old. When
+K_old is larger than K, any list from before that revocation, served by a lagging node or replayed, lists K_old not
+revoked under L, and rule (a) would tell the user that another device took this device's place. Suppressing (a) when
+the observed set holds K_old as revoked is not sound and not order-independent: a seed holder who kept K_old's private
+key could list K_old again in a newer list that drops its tombstone. T is the fixed form of that suppression: it is
+read once, from the baseline, never from the current observed set, and rule (c) catches the list that drops a
+tombstone of T.
+
+**Soundness (every displacement that a list reaching this device can cause is raised), whatever T contains.** Let a
+holder H (a contact, a node, a sibling) place this device's key K as standby. Then H holds K not revoked under some id
+d and a key X larger than K, not revoked, under d (ADR 0011 §2.6 point 4). H took K, and K's id, only from lists that
+it joined (a stale list gives tombstones only, ADR 0011 §2.6 point 6.2; a holder at the cap adds nothing, point 5).
+- If one of those lists gives K an id other than L, rule (b) raises on it.
+- Otherwise d = L. X is not revoked at H, so no list that H took in revokes X, and some list Λ1 that H joined gives X
+  the id L. If X is not in T, Λ1 carries X larger than K, not revoked, under L, and rule (a) raises on Λ1. If X is in
+  T, take any list Λ2 from which H took K: it lists K as not revoked and does not revoke X, so rule (c) raises on Λ2.
+Every list that H joined can reach this device on the paths of 2.2; one that never does is withholding (R2). The
+argument uses no property of T, so the choice of T in 2.6 can only add or remove notices on honest lists, never hide a
+displacement.
+
+**No false notice from rules (a) and (c) on the honest flows.** (Rule (b) has one rare benign case, below and R4.)
+A key of T raises (c) only on a list that lists K and lacks its tombstone.
+Every honest list that lists K descends from the list that first listed K (the A9 join, or the recovery's own
+listing): honest signers join and never drop an entry (ADR 0011 §2.6 point 3), and a key revoked in the baseline is
+revoked in that first list (2.6 says which revocations the baseline takes for this reason). So the old key K_old of a
+relink, revoked before the linking and larger than K, is in T (a smaller one never meets rule (a)): a list from before
+its revocation lists no K and raises nothing for K_old (no rule fires and it is no evidence for that key), and every
+honest list that lists K revokes K_old. Only a list that lists K
+and drops the tombstone raises (c), and no honest signer makes one.
+
+**Order independence.** L and T are fixed before the first observation and never read from the observed set. Rules
+(a), (b) and (c) are judged on each list alone; the marks only stop a second notice for a key (or, for (b), an id)
+that has raised. For every key, and for the own key for every id, whether a displacement is raised is therefore true
+in every arrival order as soon as one list of the multiset satisfies the rule, and the marks are a union, so 2.1
+holds with T as for the first amendment.
+
+**One mark per id for rule (b).** No gated operation of 2.3 moves the own key to another id, but an honest path can
+still list it under two: after a `STALE` answer, A9 signs again over the merged join and may take another free id,
+and every list it sent may have reached a node ("A9 when the publication fails", point 2 of ADR 0025 §2.8.4: the
+tombstone "also covers an earlier `STALE` round that listed K under another id"). A (b) notice can therefore be
+benign and answered `mine`, so it cannot be made unanswerable by `mine`; with one mark for the own key, a later list
+that moves the own key under a third id and puts a larger key there would then be silent. The mark is a set of ids
+instead: each id other than L raises once, at most 126.
+
+`ThisDeviceDisplaced` of case (a) is raised together with the `DeviceAdded` of the same key when that key is new to
+the observed set, and alone when the set already holds it. Every kind except `ObservationFull`
 names the key: its device id and a short fingerprint computed only from the validated canonical device key (ADR 0001
 §2.9). A record holds: a local notice id, a **change id** shared by every notice of one commit, the kind, the key and
 its device id, the version of the list that carried it, the local time it was raised (display only, never used for a
@@ -165,9 +267,12 @@ back to `pending` with that version and a new change id instead of adding a reco
 read (one byte value per kind and per state); a record that fails is local corruption and is reported as for an own record that does not
 verify (`SdkError::OwnRecordInvalid`), never skipped.
 
-**Bound.** Each key can cause at most two notices (its addition and its removal) plus the own-key kinds, the
-observed set holds at most 1 024 keys, and `ObservationFull` is one record, so the store is bounded without a new
-value. A notice is never deleted by the
+**Bound.** Each key other than the own key can cause at most three notices: its entry (`DeviceAdded`, or
+`DeviceAddedAndRemoved`, which is entry and removal in one), one `ThisDeviceDisplaced` (its mark, rule (a) or (c))
+and its removal (`SiblingRemoved` or `ThisDeviceRemoved`). The own key can cause one `ThisDeviceDisplaced` of rule
+(b) per device id other than L, at most 126 (ids run from 1 to 127, ADR 0011 §2.6), instead of one, so 125 more. The
+observed set holds at most 1 024 keys and `ObservationFull` is one record, so the store holds at most
+3 × 1 024 + 125 + 1 = 3 198 notices, a bound derived from existing values (no new value). A notice is never deleted by the
 code; answered notices stay as the history that Security and recovery may show.
 
 **Not silently dismissable.** A pending notice has no expiry, no timeout, no swipe-away and no "dismiss" or "dismiss
@@ -195,17 +300,23 @@ same holds for `ThisDeviceDisplaced` while the displacing key is not revoked, wh
 ### 2.5 Where the code lives, and the event every front end gets
 
 **Layering (ADR 0004).** `pigeon-store` depends on `pigeon-crypto`, `pigeon-proto` and `pigeon-platform`, never on
-`pigeon-core`, so every type the store persists or takes lives in `pigeon-crypto`, next to `DeviceSet` and the stale
-step (`identity_records::device_list`):
+`pigeon-core`, so every type the store persists or takes lives in `pigeon-crypto`, next to `DeviceSet` and the client's
+stale step (`identity_records::device_list`; the shared tombstone rule itself is in
+`identity_records::device_join::stale`):
 
 - the observed set and its canonical encoding;
 - the notice kind enum (`OwnDeviceNoticeKind`, the six kinds of 2.4) and the answer state, each with its one-byte
   encoding and strict decoding;
-- the evidence test of 2.2 step 2, sharing its lookups with `new_tombstones`;
+- the evidence test of 2.2 step 2, sharing its lookups with `new_tombstones`
+  (`crates/crypto/src/identity_records/device_join/stale.rs`);
 - the pure observation function (no I/O): it takes the observed set, a list whose signatures are verified, the own key
-  and the exempt change, and returns the `ObservedTransition` of 2.2.
+  with its listing id and the baseline tombstone set (2.4, in one input type) and the exempt change, and returns the
+  `ObservedTransition` of 2.2.
 
-`pigeon-store` persists the observed set and the notice records and takes an `ObservedTransition` in every writer.
+`pigeon-store` persists three records, the observed set, the fixed anchor (`own.observation_anchor.v1`, written once
+with the first observed set, 2.6) and the notices, and takes an `ObservedTransition` in every writer of
+the held list and the observed set and in every writer that adds a notice; the answer call is the one other writer
+(2.2).
 `pigeon-core` has no part in it; the SDK runs the step on every path, verifies signatures through the existing
 `VerifiedDeviceList` calls, commits through the store, and then:
 
@@ -232,12 +343,57 @@ the security lead).
 - **Recovery from the seed.** There is no earlier knowledge: the observed set starts as the first verified list the
   recovery fetches, joined with the recovery's own listing, and raises no notice (residual R3). The device list
   screen shows that set, as it shows the current set at any time.
+- **The listing id L and the baseline tombstone set T (2.4), fixed once per profile.** They are written in the
+  transaction that writes the profile's first observed set (for a linked device, the activation transaction, which
+  also observes the activation list with them), never later, and the observation function takes them from the store,
+  never from the current observed set:
+  - *Account creation:* L is the own key's id in the first list; T is empty.
+  - *A newly linked device:* L is the device id under which the activation list lists the new key as the active holder
+    (ADR 0025 §2.8.5, "the device id under that key becomes the device id of the new device"). T is the union of the
+    keys larger than the own key that the provisioning list revokes (under any id) and the keys larger than the own
+    key that the activation list revokes under L, kept only where the observed set holds the key after the activation
+    observation. A key of the activation list that the set cannot hold (only near the cap, from an activation list
+    that a seed holder forged to drop entries) is covered by `ObservationFull` like any key the set cannot hold, and is
+    not in T, so the stored T always matches the stored set.
+  - *Recovery from the seed:* L is the id of the recovery's own listing (ADR 0025 §2.8.4, recovery amendment PS-727,
+    the lowest free id): L is the id under which the last list the recovery kept lists K′; an earlier round with
+    another id raises (b) like A9; T is the keys larger than the own key that the recovery's baseline (the fetched join with
+    that listing, signed by the recovery itself) revokes.
+  - *Why these lists.* T must hold only keys that every honest list listing the own key revokes (2.4). The recovery's
+    baseline is itself the first list that lists the own key. For a linked device, A9 signs over the existing
+    device's join, which includes the list it provisioned (its held list only grows by joins, ADR 0011 §2.6 point 3),
+    so a tombstone of the provisioning list is in the A9 join; and a key under L in the A9 join is revoked there,
+    because L was free (ADR 0025 §2.8.4 A9). The two windows of a linking: a key under L revoked between the
+    provisioning and A9 (the user revokes the old device during the linking) is in T by the activation part; a key
+    under another id revoked between A9 and the activation is not in T, so the A9 list, served late, raises nothing.
+    The one remaining case is a key that the activation list revokes under L but the A9 join did not hold under L:
+    another list put it under L after A9 (a concurrent linking that took the same id, or a seed holder), which is a
+    real collision at every holder that joined both lists, so the (c) notice it can raise on the A9 list is true. A
+    `STALE` round of A9 gives the same effect: a list signed before A9 learned that a key under L was revoked lists K
+    under another id and does not revoke that key; served late it raises (c), and (b) for its id, until the
+    revocation reaches the holder. If
+    the premise on A9 ever failed, the effect is a notice too many: the soundness argument of 2.4 uses no property
+    of T.
+  - *Stored form.* L is one byte, 1 to 127. T is a count and the keys in canonical form (ADR 0001 §2.9), strictly
+    ascending, each larger than the own key and each held by the observed set as revoked, at most 1 024. Every field
+    is decoded strictly on read; a record that fails, or a T that does not match the observed set, is local
+    corruption (`SdkError::OwnRecordInvalid`), never skipped or rebuilt. A new pair (key, L) with its T comes only
+    with a new key, that is, a new profile (a standby or removed device links again, 2.4).
+- **Displacement marks at a baseline.** A baseline (a newly linked device, a recovery) sets no displacement mark. A
+  displacing entry already present in the baseline list is raised at the next observation of a list that carries it:
+  one verification, bounded by the mark, a notice too many and never too few. The baseline raises no rule (c) by
+  construction: the recovery's baseline and the activation list revoke the keys of T they define. An activation list
+  that lists the new key and does not revoke a key of the provisioning part of T dropped a tombstone, which no honest
+  signer does, and raises (c) at activation like any later list.
 - **A device that was offline across many versions.** One fetch of the newest list brings every key added or revoked
   in between (fact 3), so the step raises every notice it missed in one change, `DeviceAddedAndRemoved` included. No
   intermediate list is needed and none is stored by nodes.
-- **Rollback and replay of an older list.** The observed set only grows. An older list can only bring a revocation or
-  a key the set lacks, which is real evidence signed with the account's key and is raised once; a list already
-  learned is no evidence and costs no signature. The held list keeps its own rules (ADR 0011 §2.6 points 4 and 6).
+- **Rollback and replay of an older list.** The observed set only grows. An older list can only bring a revocation, a
+  key the set lacks, a lower id or a displacing entry, which is real evidence signed with the account's key and is
+  observed once (a lower id raises nothing unless it is also a displacing entry); a list already
+  learned is no evidence and costs no signature. A list from before the revocation of a key of T, which shows that key
+  not revoked under L and does not list the own key, is no evidence for that key: rule (a) skips T, and it raises
+  nothing (the relink case of 2.4). The held list keeps its own rules (ADR 0011 §2.6 points 4 and 6).
 - **Equal-version forks and lists refused as `CONFLICT`.** Their evidence is verified and observed like any other
   (section 2.2 step 3), including additions that the held list does not take: contacts that joined such a list encrypt
   to its keys, so the owner must hear of them.
@@ -287,7 +443,8 @@ mailboxes after an own-device revoke, after a random delay or at the next app op
 ### 2.9 What this ADR does not change
 
 No wire format, no signing domain, no node rule, no flow of spec §7.2, and no value. The held list, the merge, the
-stale step and reconcile keep their rules. The linking and recovery operations only pass their intended change to the
+stale step and reconcile keep their rules (the lower-id outcome of the shared lookup, 2.2 step 2, is "already known"
+to `new_tombstones`). The linking and recovery operations only pass their intended change to the
 keep they already perform.
 
 ## 3. Threats and how the design meets them
@@ -297,9 +454,9 @@ keep they already perform.
 | T1 | A seed holder links a device of their own, through any device or none | Every owner device that next sees a list with that key raises `DeviceAdded` (2.4), on any path (2.2) |
 | T2 | A seed holder revokes some or all of the owner's devices | `SiblingRemoved` on the others, `ThisDeviceRemoved` on each revoked one, from the local held list, without needing a remaining device; the removed device keeps its data and offers SE-01 (2.4) |
 | T3 | A seed holder adds and later revokes a key to hide it | The list keeps the revoked entry for good; `DeviceAddedAndRemoved` (2.4, 2.6) |
-| T4 | A seed holder lists a key under this device's id to make it standby | `ThisDeviceDisplaced` (2.4) |
+| T4 | A seed holder lists a key under this device's id, moves a held key onto it, moves this device's key onto another id, or lists this device again with a revoked old key revived (its tombstone dropped), to make it standby | `ThisDeviceDisplaced`, judged on each list alone against the fixed anchor (listing id L and baseline tombstone set T) and raised once per key, and once per id for the own key, so a stale list or fork that lowers the own key's id in the observed set hides nothing, and a list from before a revocation of the relinked device's old key raises nothing (2.2 step 2, 2.4, 2.6) |
 | T5 | A seed holder publishes an equal-version fork or a list that loses to the held one, so contacts hold a key the owner never takes | The evidence test sees the fork's additions; signatures verified; notice raised (2.2, 2.6) |
-| T6 | Notice flood or signature-cost denial of service by replaying lists | No signature without evidence; once observed, a replay is free, at the cap too (dedupe per list version, 2.6); a forged list costs one `XEdDSA` check that fails before ML-DSA; notices bounded by the 1 024-entry cap and one `ObservationFull` record (2.2, 2.4) |
+| T6 | Notice flood or signature-cost denial of service by replaying lists | No signature without evidence; once observed, a replay is free, at the cap too (dedupe per list version, 2.6); a forged list costs one `XEdDSA` check that fails before ML-DSA; a lower id costs at most one verification per id step, ids only go down (2.2 step 2); a displacing entry costs at most one verification per key, and per id for the own key; rule (c) costs at most 1 024 lookups and no signature before it is evidence; notices bounded by 3 × 1 024 + 125 + 1 (2.4) |
 | T7 | A path that updates the held list without observing (a relay, a later transport, reconcile) | One observation step; every store writer takes an `ObservedTransition` that only the `pigeon-crypto` observation function makes, proven by a trybuild compile-fail test (2.2, card C2) |
 | T8 | An outbound path that absorbs other devices' changes as this device's own | Only the intended change of a gated operation is exempt; everything else in a kept list raises a notice (2.3) |
 | T9 | A UI or bot that drops the notice | Core/SDK events, re-emitted at every unlock, no off switch, no dismiss (2.4, 2.5) |
@@ -321,7 +478,13 @@ keep they already perform.
   list screen shows every listed device.
 - **R4. Benign notices.** Every link and revoke made from one device raises a notice on each other device. That is the
   spec's "the other devices of the account are notified that a device was linked" (§3.2), and it is what makes the
-  malicious case visible; the answer `mine` closes it.
+  malicious case visible; the answer `mine` closes it. One rare `ThisDeviceDisplaced` of rule (b) is benign too: a
+  linking or a recovery whose A9 or listing signed again after a `STALE` answer and took another free id can leave a
+  list that names the new device under its first id (2.4, "One mark per id for rule (b)"), which raises (b) and, when
+  the same round freed L, (c) (2.6); the notice is shown and answered like any other, and its mark is per id, so a
+  later move to another id still raises. The mark is once per id: after an answered (b) at id d, an already-known
+  larger key later placed at d raises nothing (a new key raises `DeviceAdded`); it is the same once-per-key rule as
+  for (a) and (c) (user decision A).
 - **R5. Local control of an unlocked device.** Malware running as the user, or a person holding the unlocked device,
   can answer notices. Such an attacker already holds the seed (threat model §2.3).
 - **R6. Cap.** Beyond 1 024 observed keys, individual keys are not listed and which keys are held depends on arrival
@@ -350,8 +513,9 @@ keep they already perform.
 
 ## 6. Consequences
 
-- The profile gains two store records, the observed set and the notices, in SQLCipher, with strict decoding. That is a
-  store layout change, reviewed by the security lead. Their types live in `pigeon-crypto`, which the store may use
+- The profile gains three store records, the observed set, the fixed anchor (`own.observation_anchor.v1`: the own key,
+  its listing id L and the baseline tombstone set T, 2.4 and 2.6) and the notices, in SQLCipher, with strict decoding.
+  That is a store layout change, reviewed by the security lead. Their types live in `pigeon-crypto`, which the store may use
   (2.5); `pigeon-core` is not involved.
 - Every own-account list path goes through one observation step, and the keep takes the intended change of its
   operation. The linking (A9), the revoke, the recovery and reconcile pass it; reconcile passes nothing.
@@ -365,34 +529,85 @@ keep they already perform.
 
 - **C1. Observation domain and store records** (crypto-engineer, reviewer security-lead, 3 points). `pigeon-crypto`
   (`identity_records::device_list`): the observed set, `OwnDeviceNoticeKind` and the answer state with their one-byte
-  encodings, the evidence test of 2.2 step 2 as a helper that shares its lookups with `new_tombstones`, and the pure
-  observation function returning `ObservedTransition` (private fields, no other constructor; it carries the keys newly
-  revoked). `pigeon-store`: the observed set and the notice records, strict decode, the 1 024-entry cap, the single
-  `ObservationFull` record with its stored version; every writer takes an `ObservedTransition`. Tests: `a_key_another_device_added_raises_device_added`,
+  encodings, the evidence test of 2.2 step 2 (lower ids and displacing entries included) as a helper that shares its
+  lookups with `new_tombstones`, and the pure observation function returning `ObservedTransition` (private fields, no
+  other constructor; it takes the own key with its listing id L and the baseline tombstone set T, in one input type
+  that only the baseline constructors of 2.6 and the strict store decode make; it carries the keys newly revoked); the
+  evidence test has the rule (c) branch (map lookups, before any signature) and skips keys of T in rule (a); the own
+  key's mark is a set of device ids (rule (b), one per id). `pigeon-store`: the
+  observed set (displacement marks included, the own key's id set too, in its canonical stored form), L and T in the
+  stored form of 2.6, and the notice records, strict decode, the
+  1 024-entry cap, the single `ObservationFull` record with its stored version, the bound 3 × 1 024 + 125 + 1, and the
+  check of one answer state per change in linear time (a map from change id to state); every writer of the observed
+  set and every writer that adds a notice takes an `ObservedTransition`, and the answer call only moves `pending` to
+  `mine` or `not mine`. Tests: `a_key_another_device_added_raises_device_added`,
   `a_key_this_device_added_through_its_gated_operation_raises_nothing`,
   `a_sibling_revoked_by_another_device_raises_sibling_removed`, `the_own_key_revoked_raises_this_device_removed`,
   `a_larger_key_under_the_own_device_id_raises_this_device_displaced`,
+  `a_held_key_moved_under_the_own_device_id_raises_this_device_displaced`,
+  `the_own_key_moved_under_a_larger_held_key_id_raises_this_device_displaced`,
+  `the_own_key_under_an_unheld_id_raises_this_device_displaced`,
+  `the_own_key_under_a_higher_id_raises_this_device_displaced`,
+  `a_second_other_id_for_the_own_key_raises_again` (one notice per id; the same id again raises nothing),
+  `an_older_list_with_a_larger_revoked_key_under_the_own_id_raises_no_false_notice` (relink: K_old larger than K,
+  revoked under L in the baseline, served not revoked by a list from before its revocation; no notice and no
+  signature verified),
+  `a_list_that_lists_this_device_and_revives_a_baseline_tombstoned_key_raises_displaced_once` (the attacker list that
+  lists K with K_old not revoked; a replay raises nothing and verifies no signature),
+  `a_list_that_lists_this_device_and_omits_a_baseline_tombstoned_key_raises_displaced_once`,
+  `a_revocation_between_provisioning_and_linking_under_the_listing_id_is_in_the_baseline_tombstones` (window 1 of 2.6),
+  `a_revocation_between_linking_and_activation_under_another_id_raises_no_notice_on_the_linking_list` (window 2),
+  `the_baseline_tombstone_set_holds_only_revoked_keys_larger_than_the_own_key` (each constructor of 2.6),
+  `a_stale_list_that_lowers_the_own_id_does_not_hide_a_later_displacement`,
+  `a_replayed_displacing_or_id_lowering_list_verifies_no_signature_and_raises_nothing`,
+  `a_lower_id_for_a_held_key_is_verified_once_and_joined`,
+  `a_baseline_sets_no_displacement_mark_and_the_next_displacing_list_raises_it`,
+  `a_stale_tombstone_that_also_lowers_the_id_is_still_learned` (in the stale step's tests, so `new_tombstones` stays
+  proven unchanged),
   `a_key_added_and_revoked_while_offline_raises_device_added_and_removed`,
   `a_replayed_or_already_observed_list_raises_nothing_and_verifies_no_signature`,
-  `an_equal_version_fork_addition_is_observed_and_raised`, a proptest **below the cap** that every arrival order gives
-  the same observed set and the same set of raised keys,
+  `an_equal_version_fork_addition_is_observed_and_raised`, a proptest **below the cap**, with device ids that vary per
+  list (the own key's included) and versions at, below and above one another, that every arrival order gives the same
+  observed-set bytes (ids and marks included, the own key's id set too) and, per key, the same raised facts (entered,
+  removed, displaced, and for the own key the displaced ids; 2.1; the id shown in a (c) notice for a key absent from
+  the list is display only and is not compared), with lists drawn so that every rule (a), (b) and
+  (c) fires in some runs and with a non-empty T,
   `at_the_cap_every_arrival_order_raises_each_revocation_of_a_held_key_and_observation_full`,
   `at_the_cap_a_replayed_list_with_an_unheld_key_verifies_no_signature_and_raises_nothing`,
   `at_the_cap_a_higher_version_with_an_unheld_key_re_raises_the_one_observation_full_record`,
-  `the_intended_changes_of_one_operation_combine_and_nothing_else_is_exempt`, and a strict-decode refusal per field. Mutation control: the
-  evidence test skips revoked entries (a test must fail).
+  `the_intended_changes_of_one_operation_combine_and_nothing_else_is_exempt`, the store holding 3 198 notices and no
+  more, and a strict-decode refusal per field (the own key's id set and the stored L and T included: L outside 1 to
+  127, a T key not larger than the own key, not ascending, not canonical, or not held as revoked).
+  Mutation controls, each with the test that must fail: (1) the evidence test skips revoked entries; (2) displacement
+  is judged only on keys new to the observed set; (3) displacement is judged against the ids of the observed set
+  instead of L (`a_stale_list_that_lowers_the_own_id_does_not_hide_a_later_displacement`); (4) the mark is never set
+  (`a_replayed_displacing_or_id_lowering_list_verifies_no_signature_and_raises_nothing`); (5) the shared lookup reports
+  the lower-id outcome ahead of a revocation (`a_stale_tombstone_that_also_lowers_the_id_is_still_learned`); (6) rule
+  (a) does not skip T (`an_older_list_with_a_larger_revoked_key_under_the_own_id_raises_no_false_notice`); (7) rule (c)
+  is removed (`a_list_that_lists_this_device_and_revives_a_baseline_tombstoned_key_raises_displaced_once`); (8) rule
+  (c) counts only keys present and not revoked
+  (`a_list_that_lists_this_device_and_omits_a_baseline_tombstoned_key_raises_displaced_once`); (9) the own key's mark
+  is one flag (`a_second_other_id_for_the_own_key_raises_again`).
 - **C2. SDK wiring and events** (sdk-engineer, reviewer security-lead, 3 points; depends on C1). Every own-account
-  list path of 2.2 calls the observation step; the keep takes the combined intended change (table of 2.3) in its
-  compare-and-swap and goes through the same observation function; a trybuild compile-fail test
+  list path of 2.2 calls the observation step, with the format ratchet of ADR 0014 §2.9 applied before it and the own
+  key's listing id and the baseline tombstone set taken from the profile; the keep takes the combined intended change (table of 2.3) in its
+  compare-and-swap and goes through the same observation function; the exempt change is reachable only from the gated
+  operations of 2.3 (the keep and the activation observation), through a witness type that only those operations
+  make, so a received path cannot pass one; the rotation trigger drops the own key, which `newly_revoked` carries
+  (2.8 points 2 and 4); a trybuild compile-fail test
   (`crates/store/tests/ui/`, or the crate that owns the writers) proves that building an `ObservedTransition` outside
-  `pigeon-crypto`, and calling a held-list, observed-set or notice writer with a `VerifiedDeviceList`, do not compile; activation seeds the observed set from the
-  provisioning frame (2.6); the events, query and answer call of 2.5, with the replay at unlock before any network
+  `pigeon-crypto`, calling a held-list, observed-set or notice writer with a `VerifiedDeviceList`, and building the
+  exempt witness outside the gated operations, do not compile; activation seeds the observed set from the
+  provisioning frame and writes L and T (2.6) in the activation transaction, and recovery and account creation write
+  them with their first observed set; the events, query and answer call of 2.5, with the replay at unlock before any network
   request; the removed state of 2.4 (no signature, no send except the seal; no wipe); the PS-797 rotation trigger in
   the same transaction through both triggers of 2.8, once per commit. Tests:
   `a_revocation_learned_by_the_observation_step_starts_the_rotation_in_the_same_transaction`,
   `a_revocation_this_device_keeps_starts_the_rotation_in_the_keep_transaction`,
   `a_replayed_or_own_kept_revocation_starts_no_second_rotation` (one mark per commit, keys already rotated for
-  draw none), `a_revocation_of_the_own_key_draws_no_mark`; a fetch, a `STALE` current, a reconcile input and a stale list each raise the
+  draw none), `a_revocation_of_the_own_key_draws_no_mark`,
+  `a_relinked_device_takes_the_old_key_tombstone_into_its_baseline_and_a_late_pre_revocation_list_raises_nothing`
+  (end to end through activation), `the_listing_id_and_baseline_tombstones_survive_a_restart_unchanged`; a fetch, a `STALE` current, a reconcile input and a stale list each raise the
   notice; reconcile that re-signs another device's change raises it once and never absorbs it; a crash after the
   commit still reports the notice at the next unlock; the answer is the only way out of pending and sends nothing;
   a removed device sends nothing and keeps its data. Mutation controls: (1) reconcile keeps without observing first

@@ -18,6 +18,60 @@ use crate::error::RecordError;
 /// The bytes of a device key, the order of the entries.
 type KeyBytes = [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES];
 
+/// What one entry of a received list is to a held set of keys: the lookup
+/// that the stale step ([`new_tombstones`]) and the observation step's
+/// evidence test (`device_list::observation`, ADR 0027 section 2.2 step 2)
+/// share, so nodes, contacts and the own device run one code for "what in
+/// this list is new".
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::identity_records) enum Novelty {
+    /// The held set already has the key in this state or a later one
+    /// (listed or revoked as listed, revoked as revoked), under the same
+    /// device id or a smaller one: nothing new.
+    Known,
+    /// The entry revokes a key the held set has as listed, whatever its id.
+    RevokesListed,
+    /// The held set does not have the key.
+    NewKey,
+    /// The entry's state brings nothing new, but its device id is smaller
+    /// than the held one (ADR 0027 section 2.2 step 2: evidence for the
+    /// observed set). The stale step treats it like [`Self::Known`]: a stale
+    /// list gives no id (ADR 0011 section 2.6 point 6.2).
+    LowerId,
+}
+
+/// The state and device id of every held key, for [`Novelty`] lookups.
+pub(in crate::identity_records) struct HeldStates(BTreeMap<KeyBytes, (DeviceState, u8)>);
+
+impl HeldStates {
+    /// The states and ids of `held`'s entries.
+    pub(in crate::identity_records) fn of(held: &[DeviceEntry]) -> Self {
+        Self(
+            held.iter()
+                .map(|entry| (entry.auth_public_key, (entry.state, entry.device_id)))
+                .collect(),
+        )
+    }
+
+    /// How many new keys the held set has room for under
+    /// [`MAX_DEVICE_ENTRIES`].
+    pub(in crate::identity_records) fn room(&self) -> usize {
+        MAX_DEVICE_ENTRIES.saturating_sub(self.0.len())
+    }
+
+    /// What `entry` is to the held set. A revocation of a key held as listed
+    /// is reported as one whatever its id, so no tombstone is lost to the
+    /// lower-id outcome, which applies only when the state brings nothing.
+    pub(in crate::identity_records) fn novelty(&self, entry: &DeviceEntry) -> Novelty {
+        match (self.0.get(&entry.auth_public_key), entry.state) {
+            (None, _) => Novelty::NewKey,
+            (Some((DeviceState::Listed, _)), DeviceState::Revoked) => Novelty::RevokesListed,
+            (Some((_, held_id)), _) if entry.device_id < *held_id => Novelty::LowerId,
+            (Some(_), _) => Novelty::Known,
+        }
+    }
+}
+
 /// The entries of `received` that revoke something `held` does not yet have
 /// revoked, in ascending key order, as read from the list: a key `held` has as
 /// not revoked, and a key `held` does not have, as far as `held` has room for
@@ -29,24 +83,22 @@ pub(in crate::identity_records) fn new_tombstones(
     held: &[DeviceEntry],
     received: &[DeviceEntry],
 ) -> Vec<DeviceEntry> {
-    let states: BTreeMap<KeyBytes, DeviceState> = held
-        .iter()
-        .map(|entry| (entry.auth_public_key, entry.state))
-        .collect();
-    let mut room = MAX_DEVICE_ENTRIES.saturating_sub(held.len());
+    let states = HeldStates::of(held);
+    let mut room = states.room();
     let mut tombstones = Vec::new();
     for entry in received
         .iter()
         .filter(|entry| entry.state == DeviceState::Revoked)
     {
-        match states.get(&entry.auth_public_key) {
-            Some(DeviceState::Listed) => tombstones.push(*entry),
-            None if room > 0 => {
+        match states.novelty(entry) {
+            Novelty::RevokesListed => tombstones.push(*entry),
+            Novelty::NewKey if room > 0 => {
                 room -= 1;
                 tombstones.push(*entry);
             }
-            // Already revoked, or no room for a key the join does not hold.
-            Some(DeviceState::Revoked) | None => {}
+            // Already revoked (a lower id included: a stale list gives no
+            // id), or no room for a key the join does not hold.
+            Novelty::Known | Novelty::LowerId | Novelty::NewKey => {}
         }
     }
     tombstones

@@ -38,6 +38,11 @@
 //!   both keys sealed under the root key (PS-500).
 //! - [`received_grants`]: the account-wide write grants received from other
 //!   devices, per sender device and network, the write key sealed (PS-500).
+//! - [`own_device_notices`]: three records, the observed set of the own
+//!   account, its fixed anchor (`own.observation_anchor.v1`: the own key,
+//!   its listing id L and the baseline tombstone set T) and the notices of
+//!   `DeviceList` changes this device did not make, written only from a
+//!   `pigeon-crypto` `ObservedTransition` (ADR 0027, PS-803).
 //!
 //! This crate names no cryptographic library: keys and wraps come from
 //! `pigeon-crypto`, file durability from `pigeon-platform`.
@@ -51,6 +56,7 @@ pub mod error;
 pub mod key_files;
 mod mailbox_names;
 pub mod offered_keys;
+pub mod own_device_notices;
 pub mod own_mailboxes;
 pub mod own_records;
 pub mod prekey_ids;

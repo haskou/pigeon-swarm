@@ -246,6 +246,39 @@ pub enum StoreError {
     /// The database file is missing (open) or already present (create).
     #[error("the database file is missing or already present")]
     DatabaseFile,
+    /// The stored observed set of the own account, or the anchor stored with
+    /// it (own key, listing id, baseline tombstone set), is not in its
+    /// canonical form, the two disagree or one is stored without the other,
+    /// or the set disagrees with the `ObservationFull` record (ADR 0027
+    /// sections 2.4 and 2.6: local corruption, reported like an own record
+    /// that does not verify). Nothing is written over it.
+    #[error("the stored observed device set is malformed")]
+    ObservedSetMalformed,
+    /// The stored own-device notices are malformed (a field, the order of
+    /// the ids, a second `ObservationFull` record, or two answer states in
+    /// one change). Nothing is written over them.
+    #[error("the stored own-device notices are malformed")]
+    OwnDeviceNoticesMalformed,
+    /// The stored observed set is no longer the starting point of the
+    /// observation step being committed (a concurrent commit won). Nothing
+    /// was written; observe again from a fresh read.
+    #[error("the observed device set changed since it was read")]
+    ObservedSetChanged,
+    /// The notices record changed between the read and the write of an
+    /// answer. Nothing was written; read again.
+    #[error("the own-device notices changed since they were read")]
+    OwnDeviceNoticesChanged,
+    /// The notices would pass the bound of ADR 0027 section 2.4, which the
+    /// observation step cannot reach. Nothing was written.
+    #[error("the own-device notices are full")]
+    OwnDeviceNoticesFull,
+    /// An answer names a change that has no notice.
+    #[error("no own-device notice has this change id")]
+    NoticeChangeUnknown,
+    /// An answer for a change that is already answered: an answer is given
+    /// once and nothing changes.
+    #[error("this own-device change is already answered")]
+    NoticeChangeAnswered,
     /// Any other `SQLite` failure; carries the extended result code only.
     #[error("database error {0}")]
     Sqlite(i32),

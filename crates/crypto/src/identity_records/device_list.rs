@@ -43,6 +43,7 @@ use pigeon_proto::identity_records::{DeviceList, MAX_DEVICE_ENTRIES, Signed};
 mod entry;
 mod learn;
 mod merge;
+pub mod observation;
 
 use self::entry::{Entry, KeyBytes};
 use super::{AccountKeys, RecordCodec, RecordSigner, next_version, verify_decoded};

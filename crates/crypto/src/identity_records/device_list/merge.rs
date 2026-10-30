@@ -13,7 +13,7 @@ use crate::identity_records::device_join::stale::{new_tombstones, with_tombstone
 
 impl Entry {
     /// The join of two entries of one key (module documentation).
-    fn join(self, other: Self) -> Self {
+    pub(super) fn join(self, other: Self) -> Self {
         Self {
             key: self.key,
             device_id: self.device_id.min(other.device_id),

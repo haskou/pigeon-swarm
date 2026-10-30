@@ -42,6 +42,24 @@ const fn identity_records::device_list::RemoteDevice::key(&self)->&DeviceAuthPub
 const fn identity_records::device_list::VerifiedDeviceList::account_id(&self)->&AccountId
 const fn identity_records::device_list::VerifiedDeviceList::devices(&self)->&DeviceSet
 const fn identity_records::device_list::VerifiedDeviceList::version(&self)->u64
+const fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::listing_id(&self)->DeviceId
+const fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::own_key(&self)->&DeviceAuthPublicKey
+const fn identity_records::device_list::observation::notice::NoticeAnswer::state(self)->NoticeAnswerState
+const fn identity_records::device_list::observation::notice::NoticeAnswerState::from_byte(byte:u8)->Result<Self,ObservationError>
+const fn identity_records::device_list::observation::notice::NoticeAnswerState::to_byte(self)->u8
+const fn identity_records::device_list::observation::notice::OwnDeviceNotice::key(&self)->Option<(DeviceId,DeviceAuthPublicKey)>
+const fn identity_records::device_list::observation::notice::OwnDeviceNotice::kind(&self)->OwnDeviceNoticeKind
+const fn identity_records::device_list::observation::notice::OwnDeviceNotice::new(kind:OwnDeviceNoticeKind,key:Option<(DeviceId,DeviceAuthPublicKey)>)->Result<Self,ObservationError>
+const fn identity_records::device_list::observation::notice::OwnDeviceNoticeKind::from_byte(byte:u8)->Result<Self,ObservationError>
+const fn identity_records::device_list::observation::notice::OwnDeviceNoticeKind::names_a_key(self)->bool
+const fn identity_records::device_list::observation::notice::OwnDeviceNoticeKind::to_byte(self)->u8
+const fn identity_records::device_list::observation::observed_set::ObservedSet::account_id(&self)->&AccountId
+const fn identity_records::device_list::observation::observed_set::ObservedSet::empty(account_id:AccountId)->Self
+const fn identity_records::device_list::observation::observed_set::ObservedSet::observation_full_version(&self)->Option<u64>
+const fn identity_records::device_list::observation::transition::ObservedTransition::anchor(&self)->&OwnDeviceAnchor
+const fn identity_records::device_list::observation::transition::ObservedTransition::list_version(&self)->u64
+const fn identity_records::device_list::observation::transition::ObservedTransition::observed(&self)->&ObservedSet
+const fn identity_records::device_list::observation::transition::ObservedTransition::previous(&self)->&ObservedSet
 const fn identity_records::identity_doc::VerifiedIdentityDoc::keys(&self)->&AccountKeys
 const fn identity_records::identity_doc::VerifiedIdentityDoc::version(&self)->u64
 const fn identity_records::linking_bundle::bundle::LinkingBundle::created_at_ms(&self)->u64
@@ -159,6 +177,15 @@ derive Clone for identity_records::device_list::DeviceStatus
 derive Clone for identity_records::device_list::RemoteDevice
 derive Clone for identity_records::device_list::StaleListOutcome
 derive Clone for identity_records::device_list::VerifiedDeviceList
+derive Clone for identity_records::device_list::observation::anchor::OwnDeviceAnchor
+derive Clone for identity_records::device_list::observation::error::ObservationError
+derive Clone for identity_records::device_list::observation::intended::IntendedChange
+derive Clone for identity_records::device_list::observation::notice::NoticeAnswer
+derive Clone for identity_records::device_list::observation::notice::NoticeAnswerState
+derive Clone for identity_records::device_list::observation::notice::OwnDeviceNotice
+derive Clone for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
+derive Clone for identity_records::device_list::observation::observed_set::ObservedKeyState
+derive Clone for identity_records::device_list::observation::observed_set::ObservedSet
 derive Clone for identity_records::identity_doc::VerifiedIdentityDoc
 derive Clone for identity_records::linking_bundle::bundle::LinkingBundle
 derive Clone for identity_records::linking_bundle::close_proof::LinkingCloseProof
@@ -221,6 +248,12 @@ derive Copy for history::error::HistoryError
 derive Copy for identity::IdentityPublicKey
 derive Copy for identity_records::device_list::DeviceStatus
 derive Copy for identity_records::device_list::RemoteDevice
+derive Copy for identity_records::device_list::observation::error::ObservationError
+derive Copy for identity_records::device_list::observation::notice::NoticeAnswer
+derive Copy for identity_records::device_list::observation::notice::NoticeAnswerState
+derive Copy for identity_records::device_list::observation::notice::OwnDeviceNotice
+derive Copy for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
+derive Copy for identity_records::device_list::observation::observed_set::ObservedKeyState
 derive Copy for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive Copy for identity_records::linking_bundle::error::LinkingBundleError
 derive Copy for identity_records::linking_bundle::fingerprint::LinkingFingerprint
@@ -274,6 +307,16 @@ derive Debug for identity_records::device_list::DeviceStatus
 derive Debug for identity_records::device_list::RemoteDevice
 derive Debug for identity_records::device_list::StaleListOutcome
 derive Debug for identity_records::device_list::VerifiedDeviceList
+derive Debug for identity_records::device_list::observation::anchor::OwnDeviceAnchor
+derive Debug for identity_records::device_list::observation::error::ObservationError
+derive Debug for identity_records::device_list::observation::intended::IntendedChange
+derive Debug for identity_records::device_list::observation::notice::NoticeAnswer
+derive Debug for identity_records::device_list::observation::notice::NoticeAnswerState
+derive Debug for identity_records::device_list::observation::notice::OwnDeviceNotice
+derive Debug for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
+derive Debug for identity_records::device_list::observation::observed_set::ObservedKeyState
+derive Debug for identity_records::device_list::observation::observed_set::ObservedSet
+derive Debug for identity_records::device_list::observation::transition::ObservedTransition
 derive Debug for identity_records::identity_doc::VerifiedIdentityDoc
 derive Debug for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive Debug for identity_records::linking_bundle::error::LinkingBundleError
@@ -300,6 +343,7 @@ derive Debug for session::linking::error::ProvisioningError
 derive Debug for work_count::WorkCounts
 derive Debug for write_grant::WriteGrantError
 derive Default for identity_records::device_list::DeviceSet
+derive Default for identity_records::device_list::observation::intended::IntendedChange
 derive Default for identity_records::profile::ProfileContent
 derive Default for kdf::RamPolicy
 derive Default for local_protection::UpgradeGate
@@ -334,6 +378,16 @@ derive Eq for identity_records::device_list::DeviceStatus
 derive Eq for identity_records::device_list::RemoteDevice
 derive Eq for identity_records::device_list::StaleListOutcome
 derive Eq for identity_records::device_list::VerifiedDeviceList
+derive Eq for identity_records::device_list::observation::anchor::OwnDeviceAnchor
+derive Eq for identity_records::device_list::observation::error::ObservationError
+derive Eq for identity_records::device_list::observation::intended::IntendedChange
+derive Eq for identity_records::device_list::observation::notice::NoticeAnswer
+derive Eq for identity_records::device_list::observation::notice::NoticeAnswerState
+derive Eq for identity_records::device_list::observation::notice::OwnDeviceNotice
+derive Eq for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
+derive Eq for identity_records::device_list::observation::observed_set::ObservedKeyState
+derive Eq for identity_records::device_list::observation::observed_set::ObservedSet
+derive Eq for identity_records::device_list::observation::transition::ObservedTransition
 derive Eq for identity_records::identity_doc::VerifiedIdentityDoc
 derive Eq for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive Eq for identity_records::linking_bundle::error::LinkingBundleError
@@ -380,6 +434,7 @@ derive Error for error::PasswordError
 derive Error for error::RecordError
 derive Error for error::SeedError
 derive Error for history::error::HistoryError
+derive Error for identity_records::device_list::observation::error::ObservationError
 derive Error for identity_records::linking_bundle::error::LinkingBundleError
 derive Error for mailbox_proof::MailboxProofError
 derive Error for secret_payload::SecretPayloadError
@@ -390,12 +445,17 @@ derive Hash for account::AccountId
 derive Hash for device::DeviceId
 derive Hash for device_auth::DeviceAuthPublicKey
 derive Hash for identity::IdentityPublicKey
+derive Hash for identity_records::device_list::observation::notice::NoticeAnswer
+derive Hash for identity_records::device_list::observation::notice::NoticeAnswerState
+derive Hash for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
+derive Hash for identity_records::device_list::observation::observed_set::ObservedKeyState
 derive Hash for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Hash for mailbox_key::MailboxPublicKey
 derive Hash for mailbox_write_key::MailboxWritePublicKey
 derive Hash for mailbox_write_proof::BlobDigest
 derive Hash for registration_id::RegistrationId
 derive Ord for device::DeviceId
+derive Ord for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 derive PartialEq for account::AccountId
 derive PartialEq for device::DeviceId
 derive PartialEq for device_auth::DeviceAuthPublicKey
@@ -426,6 +486,16 @@ derive PartialEq for identity_records::device_list::DeviceStatus
 derive PartialEq for identity_records::device_list::RemoteDevice
 derive PartialEq for identity_records::device_list::StaleListOutcome
 derive PartialEq for identity_records::device_list::VerifiedDeviceList
+derive PartialEq for identity_records::device_list::observation::anchor::OwnDeviceAnchor
+derive PartialEq for identity_records::device_list::observation::error::ObservationError
+derive PartialEq for identity_records::device_list::observation::intended::IntendedChange
+derive PartialEq for identity_records::device_list::observation::notice::NoticeAnswer
+derive PartialEq for identity_records::device_list::observation::notice::NoticeAnswerState
+derive PartialEq for identity_records::device_list::observation::notice::OwnDeviceNotice
+derive PartialEq for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
+derive PartialEq for identity_records::device_list::observation::observed_set::ObservedKeyState
+derive PartialEq for identity_records::device_list::observation::observed_set::ObservedSet
+derive PartialEq for identity_records::device_list::observation::transition::ObservedTransition
 derive PartialEq for identity_records::identity_doc::VerifiedIdentityDoc
 derive PartialEq for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive PartialEq for identity_records::linking_bundle::error::LinkingBundleError
@@ -460,6 +530,7 @@ derive PartialEq for session::linking::error::ProvisioningError
 derive PartialEq for work_count::WorkCounts
 derive PartialEq for write_grant::WriteGrantError
 derive PartialOrd for device::DeviceId
+derive PartialOrd for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 enum error::ConfirmError
 enum error::CryptoError
 enum error::DirectoryError
@@ -476,6 +547,11 @@ enum identity_records::device_join::AcceptOutcome
 enum identity_records::device_join::StaleOutcome
 enum identity_records::device_list::DeviceStatus
 enum identity_records::device_list::StaleListOutcome
+enum identity_records::device_list::observation::error::ObservationError
+enum identity_records::device_list::observation::notice::NoticeAnswer
+enum identity_records::device_list::observation::notice::NoticeAnswerState
+enum identity_records::device_list::observation::notice::OwnDeviceNoticeKind
+enum identity_records::device_list::observation::observed_set::ObservedKeyState
 enum identity_records::linking_bundle::error::LinkingBundleError
 enum kdf::RamPolicy
 enum mailbox_proof::MailboxProofError
@@ -565,6 +641,27 @@ fn identity_records::device_list::VerifiedDeviceList::learn_from_stale(bytes:&[u
 fn identity_records::device_list::VerifiedDeviceList::merge(&self,other:&Self)->Result<(DeviceSet,u64),RecordError>
 fn identity_records::device_list::VerifiedDeviceList::verify(bytes:&[u8],keys:&AccountKeys,known:Option<&Self>)->Result<Self,RecordError>
 fn identity_records::device_list::VerifiedDeviceList::with_trusted_revocations(&self,revoked:&[(DeviceId,DeviceAuthPublicKey)])->Result<Self,RecordError>
+fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::baseline_tombstones(&self)->Vec<DeviceAuthPublicKey>
+fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::from_bytes(bytes:&[u8],observed:&ObservedSet)->Result<Self,ObservationError>
+fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::to_bytes(&self)->Vec<u8>
+fn identity_records::device_list::observation::intended::IntendedChange::combined_with(mut self,other:&Self)->Self
+fn identity_records::device_list::observation::intended::IntendedChange::listing(mut self,key:&DeviceAuthPublicKey)->Self
+fn identity_records::device_list::observation::intended::IntendedChange::none()->Self
+fn identity_records::device_list::observation::intended::IntendedChange::revoking(mut self,key:&DeviceAuthPublicKey)->Self
+fn identity_records::device_list::observation::observed_set::ObservedSet::from_bytes(bytes:&[u8],account_id:&AccountId,observation_full_version:Option<u64>)->Result<Self,ObservationError>
+fn identity_records::device_list::observation::observed_set::ObservedSet::is_empty(&self)->bool
+fn identity_records::device_list::observation::observed_set::ObservedSet::keys(&self)->Vec<(DeviceId,DeviceAuthPublicKey,ObservedKeyState)>
+fn identity_records::device_list::observation::observed_set::ObservedSet::len(&self)->usize
+fn identity_records::device_list::observation::observed_set::ObservedSet::status(&self,key:&DeviceAuthPublicKey)->Option<(DeviceId,ObservedKeyState)>
+fn identity_records::device_list::observation::observed_set::ObservedSet::to_bytes(&self)->Vec<u8>
+fn identity_records::device_list::observation::transition::ObservedTransition::account_creation(first:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
+fn identity_records::device_list::observation::transition::ObservedTransition::activation(provisioning:&VerifiedDeviceList,activation:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
+fn identity_records::device_list::observation::transition::ObservedTransition::changes_nothing(&self)->bool
+fn identity_records::device_list::observation::transition::ObservedTransition::newly_revoked(&self)->&[(DeviceId,DeviceAuthPublicKey)]
+fn identity_records::device_list::observation::transition::ObservedTransition::notices(&self)->&[OwnDeviceNotice]
+fn identity_records::device_list::observation::transition::ObservedTransition::observe_received(bytes:&[u8],keys:&AccountKeys,observed:&ObservedSet,anchor:&OwnDeviceAnchor,exempt:&IntendedChange)->Result<Self,ObservationError>
+fn identity_records::device_list::observation::transition::ObservedTransition::observe_verified(list:&VerifiedDeviceList,observed:&ObservedSet,anchor:&OwnDeviceAnchor,exempt:&IntendedChange)->Result<Self,ObservationError>
+fn identity_records::device_list::observation::transition::ObservedTransition::recovery(baseline:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
 fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 fn identity_records::identity_doc::VerifiedIdentityDoc::network_ids(&self)->&[NetworkId]
 fn identity_records::identity_doc::VerifiedIdentityDoc::verify(bytes:&[u8],expected_account:&AccountId,pinned_pq:Option<&IdentityPqPublicKey>,known_version:Option<u64>)->Result<Self,RecordError>
@@ -789,6 +886,13 @@ mod identity_records
 mod identity_records::device_join
 mod identity_records::device_join::stand_in
 mod identity_records::device_list
+mod identity_records::device_list::observation
+mod identity_records::device_list::observation::anchor
+mod identity_records::device_list::observation::error
+mod identity_records::device_list::observation::intended
+mod identity_records::device_list::observation::notice
+mod identity_records::device_list::observation::observed_set
+mod identity_records::device_list::observation::transition
 mod identity_records::identity_doc
 mod identity_records::linking_bundle
 mod identity_records::linking_bundle::bundle
@@ -854,6 +958,11 @@ struct identity_records::device_join::stand_in::StandInDeviceJoin
 struct identity_records::device_list::DeviceSet
 struct identity_records::device_list::RemoteDevice
 struct identity_records::device_list::VerifiedDeviceList
+struct identity_records::device_list::observation::anchor::OwnDeviceAnchor
+struct identity_records::device_list::observation::intended::IntendedChange
+struct identity_records::device_list::observation::notice::OwnDeviceNotice
+struct identity_records::device_list::observation::observed_set::ObservedSet
+struct identity_records::device_list::observation::transition::ObservedTransition
 struct identity_records::identity_doc::VerifiedIdentityDoc
 struct identity_records::linking_bundle::bundle::LinkingBundle
 struct identity_records::linking_bundle::close_proof::LinkingCloseProof
@@ -1020,6 +1129,28 @@ variant identity_records::device_list::DeviceStatus::Standby(DeviceId)
 variant identity_records::device_list::StaleListOutcome::Learned(VerifiedDeviceList)
 variant identity_records::device_list::StaleListOutcome::NotStale
 variant identity_records::device_list::StaleListOutcome::NothingNew
+variant identity_records::device_list::observation::error::ObservationError::EmptyBaseline
+variant identity_records::device_list::observation::error::ObservationError::InvalidAnchor
+variant identity_records::device_list::observation::error::ObservationError::InvalidObservedSet
+variant identity_records::device_list::observation::error::ObservationError::NoticeKeyMismatch
+variant identity_records::device_list::observation::error::ObservationError::OwnKeyNotListed
+variant identity_records::device_list::observation::error::ObservationError::Record(RecordError)
+variant identity_records::device_list::observation::error::ObservationError::UnknownAnswerState
+variant identity_records::device_list::observation::error::ObservationError::UnknownNoticeKind
+variant identity_records::device_list::observation::error::ObservationError::WrongAccount
+variant identity_records::device_list::observation::notice::NoticeAnswer::Mine
+variant identity_records::device_list::observation::notice::NoticeAnswer::NotMine
+variant identity_records::device_list::observation::notice::NoticeAnswerState::Mine
+variant identity_records::device_list::observation::notice::NoticeAnswerState::NotMine
+variant identity_records::device_list::observation::notice::NoticeAnswerState::Pending
+variant identity_records::device_list::observation::notice::OwnDeviceNoticeKind::DeviceAdded
+variant identity_records::device_list::observation::notice::OwnDeviceNoticeKind::DeviceAddedAndRemoved
+variant identity_records::device_list::observation::notice::OwnDeviceNoticeKind::ObservationFull
+variant identity_records::device_list::observation::notice::OwnDeviceNoticeKind::SiblingRemoved
+variant identity_records::device_list::observation::notice::OwnDeviceNoticeKind::ThisDeviceDisplaced
+variant identity_records::device_list::observation::notice::OwnDeviceNoticeKind::ThisDeviceRemoved
+variant identity_records::device_list::observation::observed_set::ObservedKeyState::Listed
+variant identity_records::device_list::observation::observed_set::ObservedKeyState::Revoked
 variant identity_records::linking_bundle::error::LinkingBundleError::AccountMismatch
 variant identity_records::linking_bundle::error::LinkingBundleError::ClockBeforeEpoch
 variant identity_records::linking_bundle::error::LinkingBundleError::FingerprintMismatch

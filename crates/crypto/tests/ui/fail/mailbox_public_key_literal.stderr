@@ -1,0 +1,12 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/ui/fail/mailbox_public_key_literal.rs:7:13
+  |
+7 |     let _ = MailboxPublicKey([0_u8; 33]);
+  |             ^^^^^^^^^^^^^^^^
+  |
+  = note: a struct named `MailboxPublicKey` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> src/mailbox_key.rs
+  |
+  | pub struct MailboxPublicKey(CurvePublicKey);
+  |                             ^^^^^^^^^^^^^^ private field

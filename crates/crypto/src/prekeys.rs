@@ -21,18 +21,17 @@
 //! the pool is empty or the requester is over its limit (ADR 0014 sections
 //! 2.6, 2.7).
 
-use libsignal_protocol::{
-    IdentityKey, KeyPair, KyberPreKeyId, PreKeyBundle, PreKeyId, PublicKey, SignedPreKeyId,
-    Timestamp, kem,
-};
+use libsignal_protocol::{KyberPreKeyId, PreKeyBundle, PreKeyId, SignedPreKeyId, Timestamp};
 use rand09::Rng;
 
 use crate::bundle_wire;
 use crate::clock::{Clock, epoch_millis};
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
-use crate::error::{CryptoError, internal};
+use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::keys::bundle::{self as bundle_keys, BundleParts, KyberPart, OneTimePart, SignedPart};
+use crate::keys::{generate_kem_pair, generate_pair};
 use crate::random::AbortingRng;
 use crate::registration_id::RegistrationId;
 
@@ -113,58 +112,64 @@ fn generate(
 ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> {
     let created = Timestamp::from_epoch_millis(epoch_millis(clock)?);
     let mut rng = AbortingRng;
-    let identity_pair = identity.libsignal_pair()?;
-    let signing_key = identity_pair.private_key();
+    let signing_key = identity.curve_key();
 
-    let signed_pair = KeyPair::generate(&mut rng);
-    let kyber_pair = kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut rng);
-    let signed_signature = signing_key
-        .calculate_signature(&signed_pair.public_key.serialize(), &mut rng)
-        .map_err(internal)?;
-    let kyber_signature = signing_key
-        .calculate_signature(&kyber_pair.public_key.serialize(), &mut rng)
-        .map_err(internal)?;
+    let (signed_public, signed_private) = generate_pair()?;
+    let (kyber_public, kyber_private) = generate_kem_pair()?;
+    let signed_signature = signing_key.sign(signed_public.as_bytes())?;
+    let kyber_signature = signing_key.sign(kyber_public.as_bytes())?;
 
-    let one_time = with_one_time.then(|| {
-        let id = PreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
-        (id, KeyPair::generate(&mut rng))
-    });
+    let one_time = with_one_time
+        .then(|| {
+            let id = PreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
+            generate_pair().map(|(public, private)| (id, public, private))
+        })
+        .transpose()?;
     let signed_id = SignedPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
     let kyber_id = KyberPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
 
-    let bundle = PreKeyBundle::new(
-        registration_id.get(),
-        device_id.to_libsignal()?,
-        one_time.as_ref().map(|(id, pair)| (*id, pair.public_key)),
-        signed_id,
-        signed_pair.public_key,
-        signed_signature.to_vec(),
-        kyber_id,
-        kyber_pair.public_key.clone(),
-        kyber_signature.to_vec(),
-        *identity_pair.identity_key(),
-    )
-    .map_err(internal)?;
-    let public = PublicBundle::new(bundle, identity.public_key()?, device_id, None);
+    let identity_public = identity.public_key()?;
+    let bundle = bundle_keys::build(&BundleParts {
+        registration_id: registration_id.get(),
+        device_id,
+        one_time: one_time.as_ref().map(|(id, public, _)| OneTimePart {
+            id: u32::from(*id),
+            key: *public,
+        }),
+        signed: SignedPart {
+            id: u32::from(signed_id),
+            key: signed_public,
+            signature: signed_signature,
+        },
+        kyber: KyberPart {
+            id: u32::from(kyber_id),
+            key: kyber_public.clone(),
+            signature: kyber_signature,
+        },
+        identity: identity_public,
+    })?;
+    let public = PublicBundle::new(bundle, identity_public, device_id, None);
     let private = PrivatePrekeys {
         registration_id: registration_id.get(),
         device_id,
         one_time: one_time
-            .iter()
-            .map(|(id, pair)| OneTimePrekeySecret::new(*id, pair))
-            .collect::<Result<_, _>>()?,
+            .into_iter()
+            .map(|(id, public, private)| OneTimePrekeySecret::new(id, public, private))
+            .collect(),
         signed: SignedPrekeySecret::new(
             signed_id,
             created,
-            &signed_pair,
-            &secrets::fixed_signature(&signed_signature)?,
-        )?,
+            signed_public,
+            signed_private,
+            signed_signature,
+        ),
         kyber: KyberPrekeySecret::new(
             kyber_id,
             created,
-            &kyber_pair,
-            &secrets::fixed_signature(&kyber_signature)?,
-        )?,
+            kyber_public,
+            kyber_private,
+            kyber_signature,
+        ),
     };
     Ok((public, private))
 }
@@ -231,25 +236,11 @@ impl PublicBundle {
     /// The same static part with `one_time` as its one-time prekey (or none).
     pub(crate) fn with_one_time_prekey(
         &self,
-        one_time: Option<(u32, PublicKey)>,
+        one_time: Option<OneTimePart>,
     ) -> Result<Self, CryptoError> {
-        let bundle = &self.bundle;
-        let rebuilt = PreKeyBundle::new(
-            bundle.registration_id().map_err(internal)?,
-            bundle.device_id().map_err(internal)?,
-            one_time.map(|(id, key)| (PreKeyId::from(id), key)),
-            bundle.signed_pre_key_id().map_err(internal)?,
-            bundle.signed_pre_key_public().map_err(internal)?,
-            bundle
-                .signed_pre_key_signature()
-                .map_err(internal)?
-                .to_vec(),
-            bundle.kyber_pre_key_id().map_err(internal)?,
-            bundle.kyber_pre_key_public().map_err(internal)?.clone(),
-            bundle.kyber_pre_key_signature().map_err(internal)?.to_vec(),
-            IdentityKey::new(self.identity.to_libsignal().map_err(internal)?),
-        )
-        .map_err(internal)?;
+        let mut parts = bundle_keys::read(&self.bundle)?;
+        parts.one_time = one_time;
+        let rebuilt = bundle_keys::build(&parts)?;
         Ok(Self::new(
             rebuilt,
             self.identity,
@@ -437,23 +428,16 @@ mod tests {
             &clock,
         )
         .expect("ok");
-        let identity_key = public.identity_key().to_libsignal().expect("key");
-        let bundle = &public.bundle;
-        let signed = bundle
-            .signed_pre_key_public()
-            .expect("signed key")
-            .serialize();
-        let kyber = bundle
-            .kyber_pre_key_public()
-            .expect("kyber key")
-            .serialize();
-        assert!(identity_key.verify_signature(
-            &signed,
-            bundle.signed_pre_key_signature().expect("signature")
-        ));
+        let parts = bundle_keys::read(&public.bundle).expect("parts");
         assert!(
-            identity_key
-                .verify_signature(&kyber, bundle.kyber_pre_key_signature().expect("signature"))
+            public
+                .identity_key()
+                .verify_xeddsa(parts.signed.key.as_bytes(), &parts.signed.signature)
+        );
+        assert!(
+            public
+                .identity_key()
+                .verify_xeddsa(parts.kyber.key.as_bytes(), &parts.kyber.signature)
         );
     }
 
@@ -491,8 +475,11 @@ mod tests {
             &clock,
         )
         .expect("ok");
-        let kyber = public.bundle.kyber_pre_key_public().expect("kyber key");
-        assert_eq!(kyber.serialize().len(), bundle_wire::KYBER_PUBLIC_KEY_LEN);
+        let parts = bundle_keys::read(&public.bundle).expect("parts");
+        assert_eq!(
+            parts.kyber.key.as_bytes().len(),
+            bundle_wire::KYBER_PUBLIC_KEY_LEN
+        );
     }
 
     #[test]
@@ -607,14 +594,14 @@ mod tests {
             &clock,
         )
         .expect("ok");
-        let key = KeyPair::generate(&mut AbortingRng).public_key;
+        let key = crate::keys::test_support::real_curve_public_key();
         let with = public
-            .with_one_time_prekey(Some((7, key)))
+            .with_one_time_prekey(Some(OneTimePart { id: 7, key }))
             .expect("rebuilt");
         assert!(with.has_one_time_prekey());
         assert_eq!(
-            with.bundle.pre_key_id().expect("id"),
-            Some(PreKeyId::from(7))
+            bundle_keys::read(&with.bundle).expect("parts").one_time,
+            Some(OneTimePart { id: 7, key })
         );
         let without = with.with_one_time_prekey(None).expect("rebuilt");
         assert_eq!(

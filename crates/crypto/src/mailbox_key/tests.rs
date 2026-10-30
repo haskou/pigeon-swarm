@@ -6,7 +6,7 @@ use zeroize::ZeroizeOnDrop;
 
 use super::*;
 use crate::clock::tests::clock_at_millis;
-use crate::curve_key::tests::with_group_order_added;
+use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_scalar::CurveScalar;
 use crate::secret::Secret;
 
@@ -75,8 +75,11 @@ fn a_signature_with_the_group_order_added_is_refused() {
     let public = signer.public_key().expect("public key");
     let signature = signer.sign(b"challenge").expect("sign");
     let malleated = with_group_order_added(signature.as_bytes());
-    let libsignal_key = curve_key::to_libsignal(&public.0).expect("key");
-    assert!(libsignal_key.verify_signature(b"challenge", &malleated));
+    assert!(libsignal_accepts(
+        &public.serialize(),
+        b"challenge",
+        &malleated
+    ));
     assert_eq!(
         public.verify(
             b"challenge",

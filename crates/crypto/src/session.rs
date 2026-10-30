@@ -43,7 +43,7 @@ use crate::error::{CryptoError, DirectoryError, map_protocol_error};
 use crate::framing;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_records::device_list::RemoteDevice;
-use crate::identity_store::LocalIdentityStore;
+use crate::keys::store::LocalIdentityStore;
 use crate::prekeys::{PrivatePrekeys, PublicBundle};
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
@@ -94,7 +94,7 @@ pub const MAX_CIPHERTEXT_BYTES: usize = MAX_PLAINTEXT_BYTES + CIPHERTEXT_OVERHEA
 /// copy of the 32-byte [`IdentityPrivateKey`] (`Zeroizing`, wiped when the
 /// session is dropped). That is the cache form rule 3 allows ("cache the
 /// 32-byte `IdentityPrivateKey`, never libsignal types"); the libsignal pair is
-/// still rebuilt per call and never stored (see `identity_store`). The copy
+/// still rebuilt per call and never stored (see `keys::store`). The copy
 /// lives exactly as long as the `Session`.
 pub struct Session {
     local: ProtocolAddress,

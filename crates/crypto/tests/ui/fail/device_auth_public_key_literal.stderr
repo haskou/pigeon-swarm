@@ -1,0 +1,12 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/ui/fail/device_auth_public_key_literal.rs:7:13
+  |
+7 |     let _ = DeviceAuthPublicKey([0_u8; 33]);
+  |             ^^^^^^^^^^^^^^^^^^^
+  |
+  = note: a struct named `DeviceAuthPublicKey` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> src/device_auth.rs
+  |
+  | pub struct DeviceAuthPublicKey(CurvePublicKey);
+  |                                ^^^^^^^^^^^^^^ private field

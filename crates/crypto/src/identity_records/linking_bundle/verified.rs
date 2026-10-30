@@ -14,7 +14,6 @@
 
 use std::fmt;
 
-use libsignal_protocol::{PublicKey, kem};
 use pigeon_proto::mailbox_v1::limits::{ACCOUNT_ID_BYTES, LINKING_BUNDLE_BYTES};
 use pigeon_proto::mailbox_v1::{IntroQueueKey, LINKING_BUNDLE_DOMAIN, LinkingBundleBytes};
 
@@ -22,12 +21,11 @@ use super::bundle::{Fields, LinkingBundle};
 use super::error::LinkingBundleError;
 use super::fingerprint::LinkingFingerprint;
 use crate::account::AccountId;
-use crate::bundle_wire::{curve_public_key, kyber_public_key};
-use crate::curve_key::{self, PublicKeyBytes};
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::identity::IdentityPublicKey;
 use crate::intro_queue_key::intro_queue_key;
+use crate::keys::{CurvePublicKey, KemPublicKey};
 use crate::registration_id::RegistrationId;
 
 /// The device id of every temporary identity (ADR 0025 §2.1): a constant, not
@@ -50,8 +48,8 @@ pub(super) const LINKING_DEVICE: DeviceId = match DeviceId::new(LINKING_DEVICE_I
 struct CheckedKeys {
     identity: IdentityPublicKey,
     device_key: DeviceAuthPublicKey,
-    signed_prekey: PublicKey,
-    kyber_prekey: kem::PublicKey,
+    signed_prekey: CurvePublicKey,
+    kyber_prekey: KemPublicKey,
 }
 
 /// A linking bundle whose three curve keys are in canonical form and whose
@@ -81,8 +79,9 @@ impl CheckedKeys {
                 .map_err(invalid)?,
             device_key: DeviceAuthPublicKey::from_serialized(&fields.device_auth_public_key)
                 .map_err(invalid)?,
-            signed_prekey: curve_public_key(&fields.signed_prekey).map_err(invalid)?,
-            kyber_prekey: kyber_public_key(&*fields.kyber_prekey).map_err(invalid)?,
+            signed_prekey: CurvePublicKey::from_serialized(&fields.signed_prekey)
+                .map_err(invalid)?,
+            kyber_prekey: KemPublicKey::from_serialized(&*fields.kyber_prekey).map_err(invalid)?,
         })
     }
 }
@@ -137,17 +136,21 @@ impl CanonicalLinkingBundle {
     /// [`LinkingBundleError::InvalidSignature`].
     pub fn verify(self) -> Result<VerifiedLinkingBundle, LinkingBundleError> {
         let fields = self.bundle.fields();
-        let identity: PublicKeyBytes = self.keys.identity.serialize();
+        let identity = &self.keys.identity;
         let signed_message = signed_message(&self.account_id, fields);
-        let signed_prekey = self.keys.signed_prekey.serialize();
-        let kyber_prekey = self.keys.kyber_prekey.serialize();
         let checks: [(&[u8], &[u8; 64]); 3] = [
             (&signed_message, &fields.bundle_signature),
-            (&signed_prekey, &fields.signed_prekey_signature),
-            (&kyber_prekey, &fields.kyber_prekey_signature),
+            (
+                self.keys.signed_prekey.as_bytes(),
+                &fields.signed_prekey_signature,
+            ),
+            (
+                self.keys.kyber_prekey.as_bytes(),
+                &fields.kyber_prekey_signature,
+            ),
         ];
         for (message, signature) in checks {
-            if !curve_key::verify_xeddsa(&identity, message, signature) {
+            if !identity.verify_xeddsa(message, signature) {
                 return Err(LinkingBundleError::InvalidSignature);
             }
         }
@@ -303,8 +306,8 @@ impl VerifiedLinkingBundle {
 
 /// What the verified linking target copies from a witness.
 pub(super) struct PrekeyParts<'a> {
-    pub(super) signed_prekey: &'a PublicKey,
-    pub(super) kyber_prekey: &'a kem::PublicKey,
+    pub(super) signed_prekey: &'a CurvePublicKey,
+    pub(super) kyber_prekey: &'a KemPublicKey,
     pub(super) fields: &'a Fields,
 }
 

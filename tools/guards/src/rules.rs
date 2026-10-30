@@ -396,7 +396,12 @@ pub const SUPPRESSING_ATTRIBUTES: &[&str] = &["allow", "expect", "warn"];
 ///   `hash_password_into_with_memory` and its own wiped buffer;
 /// - `SystemClock` of `pigeon-platform` is the single `SystemTime::now` call
 ///   site (ADR 0004 section 4); its `#[expect]` is also the negative control
-///   of that crate's `clippy.toml`.
+///   of that crate's `clippy.toml`;
+/// - `src/keys` of `pigeon-crypto` is the key adapter (PS-785): the only place
+///   that names libsignal key types and calls the libsignal functions that take
+///   or return them (`disallowed_types` and `disallowed_methods`). It is pinned
+///   by a reviewed digest (`crates/crypto/tests/keys_digest.rs`), and its one
+///   suppression is in [`GATED_SUPPRESSION_EXCEPTIONS`], not here.
 ///
 /// A new row needs a technical-director review.
 pub const SUPPRESSION_EXCEPTIONS: &[(&str, &str, &str)] = &[
@@ -405,20 +410,46 @@ pub const SUPPRESSION_EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("pigeon-platform", "src/clock.rs", "disallowed_methods"),
 ];
 
-/// Whether `lint` may be suppressed in `relative_path` of `crate_name`
-/// according to [`SUPPRESSION_EXCEPTIONS`]. `relative_path` uses `/`.
+/// The cfg whose negation gates the key adapter's suppression: the audit clippy pass of
+/// `just guards` sets it (`--cfg pigeon_keys_audit`) and so sees the adapter without the
+/// suppression (PS-796, ADR 0001 PS-785 amendment). It is declared in the root `Cargo.toml`
+/// (`unexpected_cfgs`), and the keylint driver refuses it anywhere in `src/keys` but this one
+/// attribute.
+pub const AUDIT_CFG: &str = "pigeon_keys_audit";
+
+/// Where a [`GUARDED_LINTS`] lint may be suppressed only as a direct argument of
+/// `cfg_attr(not(pigeon_keys_audit), ...)`: `(crate, file, lint)`. The key adapter
+/// (PS-785) is the only place that names libsignal key types and calls the functions that take or
+/// return them, and `src/keys/mod.rs` is the one file that switches the two lints off for it. Any
+/// other attribute, in `mod.rs` or in another file of the adapter, is a violation: an
+/// unconditional suppression in `mod.rs` would also blind the audit pass, which checks the rows of
+/// `clippy.toml` that are not key bans against the adapter.
+pub const GATED_SUPPRESSION_EXCEPTIONS: &[(&str, &str, &str)] = &[
+    ("pigeon-crypto", "src/keys/mod.rs", "disallowed_types"),
+    ("pigeon-crypto", "src/keys/mod.rs", "disallowed_methods"),
+];
+
+/// Whether `lint` may be suppressed in `relative_path` of `crate_name` according to
+/// [`SUPPRESSION_EXCEPTIONS`], or, when `gated` (the attribute is a direct argument of
+/// `cfg_attr(not(pigeon_keys_audit), ...)`), [`GATED_SUPPRESSION_EXCEPTIONS`]. `relative_path`
+/// uses `/`.
 #[must_use]
-pub fn suppression_allowed(crate_name: &str, relative_path: &str, lint: &str) -> bool {
-    SUPPRESSION_EXCEPTIONS
-        .iter()
-        .any(|(allowed_crate, allowed_path, allowed_lint)| {
-            *allowed_crate == crate_name
-                && *allowed_lint == lint
-                && (relative_path == *allowed_path
-                    || relative_path
-                        .strip_prefix(allowed_path)
-                        .is_some_and(|rest| rest.starts_with('/')))
-        })
+pub fn suppression_allowed(crate_name: &str, relative_path: &str, lint: &str, gated: bool) -> bool {
+    // Ungated rows name a file or a directory (children match); gated rows name one file and
+    // match only that exact path, so `src/keys/mod.rs/x.rs` is never the adapter module file.
+    let listed = |rows: &[(&str, &str, &str)], directories: bool| {
+        rows.iter()
+            .any(|(allowed_crate, allowed_path, allowed_lint)| {
+                *allowed_crate == crate_name
+                    && *allowed_lint == lint
+                    && (relative_path == *allowed_path
+                        || (directories
+                            && relative_path
+                                .strip_prefix(allowed_path)
+                                .is_some_and(|rest| rest.starts_with('/'))))
+            })
+    };
+    listed(SUPPRESSION_EXCEPTIONS, true) || (gated && listed(GATED_SUPPRESSION_EXCEPTIONS, false))
 }
 
 /// `rand` items that are or build a `ThreadRng`, named anywhere outside
@@ -1091,11 +1122,11 @@ mod tests {
     fn the_kdf_module_of_crypto_may_suppress_the_types_list_only() {
         for path in ["src/kdf.rs", "src/kdf/mod.rs", "src/kdf/memory/wipe.rs"] {
             assert!(
-                suppression_allowed("pigeon-crypto", path, "disallowed_types"),
+                suppression_allowed("pigeon-crypto", path, "disallowed_types", false),
                 "{path}"
             );
             assert!(
-                !suppression_allowed("pigeon-crypto", path, "disallowed_methods"),
+                !suppression_allowed("pigeon-crypto", path, "disallowed_methods", false),
                 "{path}"
             );
         }
@@ -1133,15 +1164,22 @@ mod tests {
             "examples/forbidden_calls.rs",
             "kdf.rs",
             "src",
+            "src/keys.rs",
+            "src/keysx/curve.rs",
+            "src/other/keys/curve.rs",
+            "tests/keys/curve.rs",
+            "keys/curve.rs",
         ] {
-            assert!(
-                !suppression_allowed("pigeon-crypto", path, "disallowed_types"),
-                "{path}"
-            );
-            assert!(
-                !suppression_allowed("pigeon-crypto", path, "disallowed_methods"),
-                "{path}"
-            );
+            for gated in [false, true] {
+                assert!(
+                    !suppression_allowed("pigeon-crypto", path, "disallowed_types", gated),
+                    "{path}"
+                );
+                assert!(
+                    !suppression_allowed("pigeon-crypto", path, "disallowed_methods", gated),
+                    "{path}"
+                );
+            }
         }
     }
 
@@ -1150,32 +1188,82 @@ mod tests {
         assert!(suppression_allowed(
             "pigeon-platform",
             "src/clock.rs",
-            "disallowed_methods"
+            "disallowed_methods",
+            false
         ));
         assert!(!suppression_allowed(
             "pigeon-platform",
             "src/clock.rs",
-            "disallowed_types"
+            "disallowed_types",
+            false
         ));
         assert!(!suppression_allowed(
             "pigeon-platform",
             "src/lib.rs",
-            "disallowed_methods"
+            "disallowed_methods",
+            false
         ));
         assert!(!suppression_allowed(
             "pigeon-node",
             "src/kdf.rs",
-            "disallowed_types"
+            "disallowed_types",
+            false
         ));
         assert!(!suppression_allowed(
             "pigeon-crypto",
             "src/clock.rs",
-            "disallowed_methods"
+            "disallowed_methods",
+            false
         ));
         assert!(!suppression_allowed(
             "pigeon-crypto",
             "src/kdf.rs",
-            "clippy::all"
+            "clippy::all",
+            false
+        ));
+    }
+
+    #[test]
+    fn the_key_adapter_module_file_may_suppress_both_lints_only_gated_by_the_audit_cfg() {
+        // PS-785 / PS-796: `src/keys/mod.rs` only, both lints, only as a direct argument of
+        // `cfg_attr(not(pigeon_keys_audit), ...)`.
+        for lint in ["disallowed_types", "disallowed_methods"] {
+            assert!(suppression_allowed(
+                "pigeon-crypto",
+                "src/keys/mod.rs",
+                lint,
+                true
+            ));
+            assert!(
+                !suppression_allowed("pigeon-crypto", "src/keys/mod.rs", lint, false),
+                "an ungated allow in mod.rs would blind the audit pass"
+            );
+        }
+        for path in [
+            "src/keys/curve.rs",
+            "src/keys/a/b.rs",
+            "src/keys/mod.rs/x.rs",
+        ] {
+            for lint in ["disallowed_types", "disallowed_methods"] {
+                for gated in [false, true] {
+                    assert!(
+                        !suppression_allowed("pigeon-crypto", path, lint, gated),
+                        "{path}"
+                    );
+                }
+            }
+        }
+        assert!(!suppression_allowed(
+            "pigeon-crypto",
+            "src/keys/mod.rs",
+            "clippy::all",
+            true
+        ));
+        assert!(!suppression_allowed(
+            "pigeon-core",
+            "src/keys/mod.rs",
+            "disallowed_types",
+            true
         ));
     }
 }

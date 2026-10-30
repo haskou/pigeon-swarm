@@ -21,20 +21,20 @@
 //! ```
 //!
 //! Every curve key goes through the canonical-form check of ADR 0001 section
-//! 2.9 and the Kyber key must have the length and the type byte `0x08` of
-//! Kyber1024 (nothing else about its bytes is checked here), before the bundle
-//! is built; the signatures are checked later, by libsignal, when a session is
+//! 2.9 and the Kyber key must have the length, the type byte `0x08` of
+//! Kyber1024 and reduced coefficients (`KemPublicKey`, FIPS 203 section 7.2),
+//! before the bundle is built; the signatures are checked later, by libsignal, when a session is
 //! started from the bundle.
 
-use libsignal_protocol::{
-    IdentityKey, KyberPreKeyId, PreKeyBundle, PreKeyId, PublicKey, SignedPreKeyId, kem,
-};
-use pigeon_proto::directory::limits::KYBER_1024_KEY_TYPE;
-
-use crate::curve_key::{self, PUBLIC_KEY_LEN};
 use crate::device::DeviceId;
-use crate::error::{CryptoError, internal};
+use crate::error::CryptoError;
 use crate::identity::IdentityPublicKey;
+use crate::keys::bundle::{
+    BundleParts, KyberPart, OneTimePart, SignedPart, build as build_bundle, read as read_bundle,
+};
+use crate::keys::kem::KEM_PUBLIC_KEY_LEN;
+use crate::keys::{CurvePublicKey, KemPublicKey, PUBLIC_KEY_LEN};
+use libsignal_protocol::PreKeyBundle;
 
 /// Format version byte.
 const WIRE_VERSION: u8 = 2;
@@ -43,7 +43,7 @@ const ONE_TIME_ABSENT: u8 = 0;
 /// Presence byte of a bundle with a one-time prekey.
 const ONE_TIME_PRESENT: u8 = 1;
 /// Serialized Kyber1024 public key: one type byte plus 1568 key bytes.
-pub(crate) const KYBER_PUBLIC_KEY_LEN: usize = 1569;
+pub(crate) const KYBER_PUBLIC_KEY_LEN: usize = KEM_PUBLIC_KEY_LEN;
 /// `XEdDSA` signature length.
 const SIGNATURE_LEN: usize = 64;
 /// The one-time prekey part: id and key.
@@ -68,41 +68,26 @@ pub(crate) struct DecodedBundle {
 
 /// Serializes `bundle` in the fixed layout.
 pub(crate) fn encode(bundle: &PreKeyBundle) -> Result<Vec<u8>, CryptoError> {
-    let one_time = match (
-        bundle.pre_key_id().map_err(internal)?,
-        bundle.pre_key_public().map_err(internal)?,
-    ) {
-        (Some(id), Some(key)) => Some((id, key)),
-        (None, None) => None,
-        _ => return Err(CryptoError::Internal),
-    };
-    let device = u8::try_from(u32::from(bundle.device_id().map_err(internal)?))
-        .map_err(|_| CryptoError::Internal)?;
-
+    let parts = read_bundle(bundle)?;
     let mut out = Vec::with_capacity(WIRE_LEN_WITH_ONE_TIME);
     out.push(WIRE_VERSION);
-    out.extend_from_slice(&bundle.registration_id().map_err(internal)?.to_be_bytes());
-    out.push(device);
-    match one_time {
+    out.extend_from_slice(&parts.registration_id.to_be_bytes());
+    out.push(parts.device_id.get());
+    match &parts.one_time {
         None => out.push(ONE_TIME_ABSENT),
-        Some((id, key)) => {
+        Some(one_time) => {
             out.push(ONE_TIME_PRESENT);
-            out.extend_from_slice(&u32::from(id).to_be_bytes());
-            out.extend_from_slice(&key.serialize());
+            out.extend_from_slice(&one_time.id.to_be_bytes());
+            out.extend_from_slice(one_time.key.as_bytes());
         }
     }
-    out.extend_from_slice(&u32::from(bundle.signed_pre_key_id().map_err(internal)?).to_be_bytes());
-    out.extend_from_slice(
-        &bundle
-            .signed_pre_key_public()
-            .map_err(internal)?
-            .serialize(),
-    );
-    out.extend_from_slice(bundle.signed_pre_key_signature().map_err(internal)?);
-    out.extend_from_slice(&u32::from(bundle.kyber_pre_key_id().map_err(internal)?).to_be_bytes());
-    out.extend_from_slice(&bundle.kyber_pre_key_public().map_err(internal)?.serialize());
-    out.extend_from_slice(bundle.kyber_pre_key_signature().map_err(internal)?);
-    out.extend_from_slice(&bundle.identity_key().map_err(internal)?.serialize());
+    out.extend_from_slice(&parts.signed.id.to_be_bytes());
+    out.extend_from_slice(parts.signed.key.as_bytes());
+    out.extend_from_slice(&parts.signed.signature);
+    out.extend_from_slice(&parts.kyber.id.to_be_bytes());
+    out.extend_from_slice(parts.kyber.key.as_bytes());
+    out.extend_from_slice(&parts.kyber.signature);
+    out.extend_from_slice(parts.identity.curve_key().as_bytes());
     Ok(out)
 }
 
@@ -125,81 +110,38 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DecodedBundle, CryptoError> {
     let device_id = DeviceId::new(reader.byte()?).map_err(|_| CryptoError::InvalidBundle)?;
     let one_time = match reader.byte()? {
         ONE_TIME_ABSENT if bytes.len() == WIRE_LEN_WITHOUT_ONE_TIME => None,
-        ONE_TIME_PRESENT if bytes.len() == WIRE_LEN_WITH_ONE_TIME => {
-            Some((PreKeyId::from(reader.u32()?), reader.public_key()?))
-        }
+        ONE_TIME_PRESENT if bytes.len() == WIRE_LEN_WITH_ONE_TIME => Some(OneTimePart {
+            id: reader.u32()?,
+            key: reader.public_key()?,
+        }),
         _ => return Err(CryptoError::InvalidBundle),
     };
-    let signed_id = SignedPreKeyId::from(reader.u32()?);
-    let signed_key = reader.public_key()?;
-    let signed_signature = reader.take(SIGNATURE_LEN)?.to_vec();
-    let kyber_id = KyberPreKeyId::from(reader.u32()?);
-    let kyber_key = kyber_public_key(reader.take(KYBER_PUBLIC_KEY_LEN)?)?;
-    let kyber_signature = reader.take(SIGNATURE_LEN)?.to_vec();
+    let signed = SignedPart {
+        id: reader.u32()?,
+        key: reader.public_key()?,
+        signature: reader.signature()?,
+    };
+    let kyber = KyberPart {
+        id: reader.u32()?,
+        key: KemPublicKey::from_serialized(reader.take(KYBER_PUBLIC_KEY_LEN)?)?,
+        signature: reader.signature()?,
+    };
     let identity = IdentityPublicKey::from_serialized(reader.take(PUBLIC_KEY_LEN)?)
         .map_err(|_| CryptoError::InvalidBundle)?;
-
-    let identity_key = identity
-        .to_libsignal()
-        .map(IdentityKey::new)
-        .map_err(|_| CryptoError::InvalidBundle)?;
-    let bundle = PreKeyBundle::new(
+    let parts = BundleParts {
         registration_id,
-        device_id.to_libsignal()?,
+        device_id,
         one_time,
-        signed_id,
-        signed_key,
-        signed_signature,
-        kyber_id,
-        kyber_key,
-        kyber_signature,
-        identity_key,
-    )
-    .map_err(|_| CryptoError::InvalidBundle)?;
+        signed,
+        kyber,
+        identity,
+    };
+    let bundle = build_bundle(&parts).map_err(|_| CryptoError::InvalidBundle)?;
     Ok(DecodedBundle {
         bundle,
         identity,
         device_id,
     })
-}
-
-/// A serialized Kyber1024 public key: exactly 1569 bytes whose first byte is
-/// the type byte `0x08` (Kyber1024 of NIST round 3, the only KEM type on the
-/// allow-list of ADR 0012 V8), then read by libsignal.
-///
-/// The allow-list is checked here, before libsignal, so it holds whatever
-/// libsignal features are compiled in: with its `mlkem1024` feature libsignal
-/// would also read type `0x0A` (ML-KEM-1024, the same length), which a bundle
-/// of this version must not carry.
-///
-/// What is checked is the type byte and the length, and no more: libsignal
-/// (`b2a5c30`, `kem.rs` `Key::deserialize`) keeps the key bytes as they came
-/// and checks nothing about the coefficients, so a key that decodes to the same
-/// bytes can still be a value no Kyber key generation makes. Such a key is
-/// stopped by the prekey signature, which covers its exact bytes, not by this
-/// parser. A coefficient range check is a follow-up (ADR 0014, amendment of
-/// PS-310, item (j)).
-pub(crate) fn kyber_public_key(bytes: &[u8]) -> Result<kem::PublicKey, CryptoError> {
-    check_kyber_key_form(bytes)?;
-    kem::PublicKey::deserialize(bytes).map_err(|_| CryptoError::InvalidBundle)
-}
-
-/// The length and type-byte rules of [`kyber_public_key`], on their own so
-/// that a test can show the type byte is refused without libsignal's help.
-fn check_kyber_key_form(bytes: &[u8]) -> Result<(), CryptoError> {
-    if bytes.len() == KYBER_PUBLIC_KEY_LEN && bytes.first() == Some(&KYBER_1024_KEY_TYPE) {
-        Ok(())
-    } else {
-        Err(CryptoError::InvalidBundle)
-    }
-}
-
-/// A serialized curve key in canonical form (ADR 0001 section 2.9), as
-/// libsignal's type.
-pub(crate) fn curve_public_key(bytes: &[u8]) -> Result<PublicKey, CryptoError> {
-    let canonical =
-        curve_key::validate_public_key(bytes).map_err(|_| CryptoError::InvalidBundle)?;
-    curve_key::to_libsignal(&canonical).map_err(|_| CryptoError::InvalidBundle)
 }
 
 /// A cursor over the input that never reads past the end.
@@ -227,8 +169,14 @@ impl<'a> Reader<'a> {
         Ok(u32::from_be_bytes(bytes))
     }
 
-    fn public_key(&mut self) -> Result<PublicKey, CryptoError> {
-        curve_public_key(self.take(PUBLIC_KEY_LEN)?)
+    fn public_key(&mut self) -> Result<CurvePublicKey, CryptoError> {
+        CurvePublicKey::from_serialized(self.take(PUBLIC_KEY_LEN)?)
+            .map_err(|_| CryptoError::InvalidBundle)
+    }
+
+    fn signature(&mut self) -> Result<[u8; SIGNATURE_LEN], CryptoError> {
+        <[u8; SIGNATURE_LEN]>::try_from(self.take(SIGNATURE_LEN)?)
+            .map_err(|_| CryptoError::InvalidBundle)
     }
 }
 
@@ -244,61 +192,7 @@ mod tests {
 
     /// A real serialized Kyber1024 public key, from libsignal's own generator.
     fn real_kyber_key() -> Vec<u8> {
-        use crate::clock::tests::clock_at_millis;
-        use crate::device::DeviceId;
-        use crate::prekeys::generate_static_prekeys_with_registration_id;
-        use crate::registration_id::RegistrationId;
-        use crate::seed::Seed;
-
-        let seed =
-            Seed::from_provisioning(crate::test_directory::SEED_V1).expect("canonical test seed");
-        let identity = seed.identity().expect("identity");
-        let (public, _private) = generate_static_prekeys_with_registration_id(
-            &identity,
-            DeviceId::new(1).expect("valid id"),
-            RegistrationId::generate(),
-            &clock_at_millis(1_700_000_000_000),
-        )
-        .expect("prekeys");
-        let key = public
-            .bundle
-            .kyber_pre_key_public()
-            .expect("has a kyber key")
-            .serialize();
-        key.to_vec()
-    }
-
-    #[test]
-    fn a_real_kyber_key_is_accepted_and_keeps_its_bytes() {
-        let bytes = real_kyber_key();
-        assert_eq!(bytes.len(), KYBER_PUBLIC_KEY_LEN);
-        assert_eq!(bytes[0], KYBER_1024_KEY_TYPE);
-        let key = kyber_public_key(&bytes).expect("a real key parses");
-        assert_eq!(&*key.serialize(), bytes.as_slice());
-    }
-
-    /// ADR 0012 V8: only `0x08` is on the list. The type byte is refused by our
-    /// own check (`check_kyber_key_form`), so this does not depend on whether
-    /// libsignal was built with its `mlkem1024` feature, which would read
-    /// `0x0A` (the same 1569-byte length).
-    #[test]
-    fn every_kem_type_byte_but_kyber1024_is_refused_before_libsignal_is_asked() {
-        let bytes = real_kyber_key();
-        for type_byte in (0..=u8::MAX).filter(|byte| *byte != KYBER_1024_KEY_TYPE) {
-            let mut changed = bytes.clone();
-            changed[0] = type_byte;
-            assert_eq!(
-                check_kyber_key_form(&changed),
-                Err(CryptoError::InvalidBundle),
-                "type byte {type_byte:#04x}"
-            );
-            assert_eq!(
-                kyber_public_key(&changed).err(),
-                Some(CryptoError::InvalidBundle),
-                "type byte {type_byte:#04x}"
-            );
-        }
-        assert_eq!(check_kyber_key_form(&bytes), Ok(()));
+        crate::keys::test_support::real_kem_public_key_bytes()
     }
 
     #[test]
@@ -306,25 +200,49 @@ mod tests {
         let bytes = real_kyber_key();
         for length in [0, 1, KYBER_PUBLIC_KEY_LEN - 1, KYBER_PUBLIC_KEY_LEN + 1] {
             let mut changed = bytes.clone();
-            changed.resize(length, KYBER_1024_KEY_TYPE);
+            changed.resize(length, 0x08);
             assert_eq!(
-                kyber_public_key(&changed).err(),
+                KemPublicKey::from_serialized(&changed).err(),
                 Some(CryptoError::InvalidBundle),
                 "length {length}"
             );
         }
     }
 
-    /// States what the parser does not do, so no document can claim it does:
-    /// libsignal keeps the key bytes as they came, so a changed body byte
-    /// parses. The prekey signature (which covers the exact bytes) is what
-    /// stops such a key.
+    /// ADR 0014 amendment of PS-310, item (j): a Kyber key whose first
+    /// coefficient is 3329 is a second encoding and the bundle is refused.
     #[test]
-    fn the_parser_checks_only_the_type_byte_and_the_length() {
-        let mut bytes = real_kyber_key();
-        bytes[1 + 700] ^= 0xFF;
-        let key = kyber_public_key(&bytes).expect("the body is not inspected");
-        assert_eq!(&*key.serialize(), bytes.as_slice());
+    fn a_bundle_with_an_unreduced_kyber_coefficient_is_refused() {
+        use crate::clock::tests::clock_at_millis;
+        use crate::prekeys::{PublicBundle, generate_static_prekeys_with_registration_id};
+        use crate::registration_id::RegistrationId;
+        use crate::seed::Seed;
+
+        let identity = Seed::from_provisioning(crate::test_directory::SEED_V1)
+            .expect("canonical test seed")
+            .identity()
+            .expect("identity");
+        let (public, _) = generate_static_prekeys_with_registration_id(
+            &identity,
+            DeviceId::new(1).expect("valid id"),
+            RegistrationId::generate(),
+            &clock_at_millis(1_700_000_000_000),
+        )
+        .expect("prekeys");
+        let bytes = public.to_bytes().expect("bytes");
+        assert_eq!(bytes.len(), WIRE_LEN_WITHOUT_ONE_TIME);
+        // version, registration id, device, presence, signed prekey (id, key,
+        // signature), Kyber prekey id, then the Kyber key with its type byte.
+        let kyber_key_at = 1 + 4 + 1 + 1 + (4 + PUBLIC_KEY_LEN + SIGNATURE_LEN) + 4;
+        assert_eq!(bytes[kyber_key_at], 0x08);
+        let mut changed = bytes.clone();
+        changed[kyber_key_at + 1] = 0x01; // coefficient 0 = 0xD01 = 3329
+        changed[kyber_key_at + 2] = (changed[kyber_key_at + 2] & 0xF0) | 0x0D;
+        assert_eq!(
+            PublicBundle::from_bytes(&changed).err(),
+            Some(CryptoError::InvalidBundle)
+        );
+        assert!(PublicBundle::from_bytes(&bytes).is_ok());
     }
 
     #[test]

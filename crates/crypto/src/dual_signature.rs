@@ -20,13 +20,10 @@
 
 use core::fmt;
 
-use libsignal_protocol::PrivateKey;
-
-use crate::curve_key;
 use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::{self, IdentityPqKey, IdentityPqPublicKey, PQ_SIGNATURE_LEN};
-use crate::random::AbortingRng;
+use crate::keys::signature_scalar_is_canonical;
 
 /// Length of an `XEdDSA` signature.
 pub const CLASSICAL_SIGNATURE_LEN: usize = 64;
@@ -106,13 +103,7 @@ pub fn dual_sign(
 ) -> Result<DualSignature, CryptoError> {
     check_domain(domain)?;
     let message = [domain, fields].concat();
-    let classical_key = classical_private_key(identity)?;
-    let classical = classical_key
-        .calculate_signature(&message, &mut AbortingRng)
-        .map_err(|_| CryptoError::Internal)?;
-    let classical: [u8; CLASSICAL_SIGNATURE_LEN] = (&*classical)
-        .try_into()
-        .map_err(|_| CryptoError::Internal)?;
+    let classical: [u8; CLASSICAL_SIGNATURE_LEN] = identity.curve_key().sign(&message)?;
     let post_quantum = identity_pq.sign(&message, domain)?;
     Ok(DualSignature {
         classical,
@@ -154,22 +145,17 @@ pub fn dual_verify(
     }
     check_domain(domain)?;
     let message = [domain, fields].concat();
-    let classical_key = identity
-        .to_libsignal()
-        .map_err(|_| CryptoError::InvalidSignature)?;
     // The classical signature first, and ML-DSA-65 only if it passed (ADR 0014
     // section 2.5 step 5): the expensive check is spent only on a record that
     // already carries a valid classical signature, on every node in the same
     // order. Both are still required. Everything here is public (keys,
     // message, signatures), so the time can tell which one failed without
     // telling anything secret. `s < L` is required on top of libsignal, which
-    // alone also accepts `s + L` (`curve_key`).
-    let classical_ok = curve_key::signature_scalar_is_canonical(&signature.classical) && {
+    // alone also accepts `s + L` (`keys::curve`).
+    let classical_ok = signature_scalar_is_canonical(&signature.classical) && {
         #[cfg(test)]
         verification_count::record_classical_check();
-        #[cfg(feature = "test-support")]
-        crate::work_count::record_classical_signature_check();
-        classical_key.verify_signature(&message, &signature.classical)
+        identity.verify_xeddsa(&message, &signature.classical)
     };
     if !classical_ok {
         return Err(CryptoError::InvalidSignature);
@@ -203,11 +189,6 @@ fn check_domain(domain: &[u8]) -> Result<(), CryptoError> {
     } else {
         Err(CryptoError::InvalidDomain)
     }
-}
-
-/// The identity key as libsignal's `PrivateKey`, for one signature.
-fn classical_private_key(identity: &IdentityPrivateKey) -> Result<PrivateKey, CryptoError> {
-    Ok(*identity.libsignal_pair()?.private_key())
 }
 
 /// How many signature checks [`dual_verify`] ran on this thread, for tests

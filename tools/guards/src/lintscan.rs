@@ -65,6 +65,11 @@ pub struct Suppression {
     pub form: Form,
     /// What it silences.
     pub silenced: Silenced,
+    /// True when the attribute is a direct argument of
+    /// `cfg_attr(not(pigeon_keys_audit), ...)`: the one form the key adapter's `mod.rs` may use, so
+    /// that the audit clippy pass (`--cfg pigeon_keys_audit`) sees the code without the suppression
+    /// (PS-796, [`crate::rules::AUDIT_CFG`]).
+    pub gated: bool,
 }
 
 /// Every suppression of a guarded lint, or of a group containing one, in
@@ -96,6 +101,7 @@ pub fn suppressions(src: &str) -> Vec<Suppression> {
                     line: token.line,
                     form: Form::Attribute(attribute),
                     silenced,
+                    gated: gated_by_audit_cfg(&tokens, index),
                 });
             }
         }
@@ -109,11 +115,52 @@ pub fn suppressions(src: &str) -> Vec<Suppression> {
                 line: token.line,
                 form: Form::Mention,
                 silenced: Silenced::Lint(lint),
+                gated: false,
             });
         }
     }
     found.sort_by_key(|hit| hit.line);
     found
+}
+
+/// True when the attribute whose name is at `attribute` is a direct argument of
+/// `cfg_attr(not(<audit cfg>), ...)`: the enclosing call is `cfg_attr`, its first argument is exactly
+/// `not(pigeon_keys_audit)`, and the attribute starts right after a comma at the depth of that call.
+fn gated_by_audit_cfg(tokens: &[Token], attribute: usize) -> bool {
+    let mut depth = 0_usize;
+    let mut open = None;
+    for index in (0..attribute).rev() {
+        if tokens[index].is_punct(')') {
+            depth += 1;
+        } else if tokens[index].is_punct('(') {
+            if depth == 0 {
+                open = Some(index);
+                break;
+            }
+            depth -= 1;
+        }
+    }
+    let Some(open) = open else { return false };
+    let called_cfg_attr = open
+        .checked_sub(1)
+        .and_then(|before| tokens[before].ident())
+        .is_some_and(|name| name == "cfg_attr");
+    let after_comma = attribute
+        .checked_sub(1)
+        .is_some_and(|before| tokens[before].is_punct(','));
+    let first_argument: Vec<&str> = tokens[open + 1..attribute]
+        .iter()
+        .take_while(|token| !token.is_punct(','))
+        .filter_map(|token| token.ident())
+        .collect();
+    let first_argument_tokens = tokens[open + 1..attribute]
+        .iter()
+        .take_while(|token| !token.is_punct(','))
+        .count();
+    called_cfg_attr
+        && after_comma
+        && first_argument == ["not", crate::rules::AUDIT_CFG]
+        && first_argument_tokens == 4
 }
 
 /// The index of the `)` that closes the `(` at `open`, or the end of the
@@ -332,5 +379,49 @@ fn f() { let _ = Some(1).expect("clippy::all"); let _ = x.allow(1); }
     #[test]
     fn empty_source_has_no_findings() {
         assert!(found("").is_empty(), "nothing to find in nothing");
+    }
+
+    fn gated(src: &str) -> Vec<bool> {
+        suppressions(src).iter().map(|hit| hit.gated).collect()
+    }
+
+    #[test]
+    fn only_a_direct_argument_of_the_audit_cfg_attr_is_gated() {
+        let lints = "clippy::disallowed_types, clippy::disallowed_methods, reason = \"x\"";
+        // The accepted form, and the same with other attributes next to the allow.
+        assert_eq!(
+            gated(&format!(
+                "#![cfg_attr(not(pigeon_keys_audit), allow({lints}))]"
+            )),
+            [true, true]
+        );
+        assert_eq!(
+            gated(&format!(
+                "#[cfg_attr(\n  not( pigeon_keys_audit ),\n  derive(Debug),\n  allow({lints})\n)] fn f() {{}}"
+            )),
+            [true, true]
+        );
+        // Everything else is not gated.
+        for src in [
+            format!("#![allow({lints})]"),
+            format!("#![cfg_attr(test, allow({lints}))]"),
+            format!("#![cfg_attr(pigeon_keys_audit, allow({lints}))]"),
+            format!("#![cfg_attr(not(pigeon_keys_audit_x), allow({lints}))]"),
+            format!("#![cfg_attr(all(not(pigeon_keys_audit)), allow({lints}))]"),
+            format!("#![cfg_attr(not(pigeon_keys_audit, test), allow({lints}))]"),
+            format!("#![cfg_attr(not(pigeon_keys_audit), cfg_attr(test, allow({lints})))]"),
+            format!("#![not(pigeon_keys_audit)]\n#![allow({lints})]"),
+            format!("#![cfg(not(pigeon_keys_audit))]\n#![allow({lints})]"),
+        ] {
+            let flags = gated(&src);
+            assert!(flags.iter().all(|flag| !flag), "{src}: {flags:?}");
+        }
+        // The gated attribute first, the plain one after it: only the first is gated.
+        assert_eq!(
+            gated(&format!(
+                "#![cfg_attr(not(pigeon_keys_audit), allow({lints}))] #![allow({lints})]"
+            )),
+            [true, true, false, false]
+        );
     }
 }

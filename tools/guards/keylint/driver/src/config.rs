@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the driver is told through the environment, and what it reads from the repository.
+
+use pigeon_keylint_support::rows::{self, KeyPath};
+use std::path::PathBuf;
+
+/// The module of the adapter crate that is the only place for key types, and the directory name next
+/// to the crate root file that must hold its source (PS-785 A2, SL-PS799 holder, INSIDE). Which unit is
+/// the adapter crate is decided by package, entry and path, not by name: `pigeon_keylint_support::location`.
+pub const ADAPTER_MODULE: &str = "keys";
+
+/// The one list of key types: the `disallowed-types` rows of this file, relative to the workspace root.
+pub const KEY_ROWS_FILE: &str = "crates/crypto/clippy.toml";
+
+/// The folder the unit reports go to and the key list.
+pub struct Settings {
+    /// The repository being analysed (`KEYLINT_ROOT`): the adapter is `crates/crypto/src/keys` below it.
+    pub root: PathBuf,
+    /// Fresh per-run folder for unit reports (`KEYLINT_REPORT_DIR`).
+    pub report_dir: PathBuf,
+    /// The key types, from [`KEY_ROWS_FILE`].
+    pub key_paths: Vec<KeyPath>,
+}
+
+impl Settings {
+    /// Reads the environment and the key list. Any missing piece is an error: the driver never
+    /// analyses against an empty list.
+    ///
+    /// # Errors
+    /// A variable is missing or not absolute, the report folder does not exist, or the list is unreadable.
+    pub fn from_environment() -> Result<Self, String> {
+        let root = absolute_variable("KEYLINT_ROOT")?;
+        let report_dir = absolute_variable("KEYLINT_REPORT_DIR")?;
+        if !report_dir.is_dir() {
+            return Err(format!(
+                "KEYLINT_REPORT_DIR {} is not a folder",
+                report_dir.display()
+            ));
+        }
+        let file = root.join(KEY_ROWS_FILE);
+        let text = std::fs::read_to_string(&file)
+            .map_err(|error| format!("cannot read the key list {}: {error}", file.display()))?;
+        let key_paths =
+            rows::key_paths(&text).map_err(|error| format!("{}: {error}", file.display()))?;
+        Ok(Self {
+            root,
+            report_dir,
+            key_paths,
+        })
+    }
+}
+
+fn absolute_variable(name: &str) -> Result<PathBuf, String> {
+    let value = std::env::var_os(name).ok_or_else(|| {
+        format!("{name} is not set; run the driver through tools/guards/keylint/run.sh")
+    })?;
+    let path = PathBuf::from(value);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Err(format!("{name} must be an absolute path"))
+    }
+}

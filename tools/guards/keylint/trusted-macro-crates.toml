@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The registry crates whose macros may expand inside crates/crypto/src/keys (PS-796 criterion 11).
+# std, core and alloc are trusted by their place in the toolchain sysroot and need no entry. A crate
+# named here is trusted only when its macro is defined in a source file of the locked crates.io
+# release under `$CARGO_HOME/registry/src`, found in the root Cargo.lock with a `registry+` source;
+# a path dependency, a patch or a vendored copy of the same name is refused (origin, never name).
+# A new entry is a reviewed change: its macros then run inside the key adapter. The review checks the
+# property "never splits and rejoins an ident with a tt": no macro of the crate may take a token tree
+# that carries `cfg`, `cfg_attr` or an attribute name apart from its group and build an attribute from
+# the pieces, because the cfg rule of the adapter reads the tokens of the call, not the expansion
+# (criterion 16). The adapter itself defines no macro, so this list is the only source of macros there.
+
+[[registry]]
+package = "proptest"
+reason = "proptest! and prop_assert! in the adapter's property tests (keys/canary_tests.rs)"
+
+[[registry]]
+package = "async-trait"
+reason = "#[async_trait(?Send)] on the IdentityKeyStore impl of keys/store.rs; libsignal's store traits are async"

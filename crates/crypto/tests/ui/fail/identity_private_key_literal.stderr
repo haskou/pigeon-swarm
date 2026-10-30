@@ -1,0 +1,16 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/ui/fail/identity_private_key_literal.rs:7:13
+  |
+7 |     let _ = IdentityPrivateKey([0_u8; 32]);
+  |             ^^^^^^^^^^^^^^^^^^
+  |
+  = note: a struct named `IdentityPrivateKey` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> src/identity.rs
+  |
+  | pub struct IdentityPrivateKey(CurvePrivateKey);
+  |                               ^^^^^^^^^^^^^^^ private field
+help: you might have meant to use the `draw_for_linking` associated function
+  |
+7 |     let _ = IdentityPrivateKey::draw_for_linking([0_u8; 32]);
+  |                               ++++++++++++++++++

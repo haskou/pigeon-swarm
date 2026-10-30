@@ -119,10 +119,11 @@ pub mod work_count;
 
 mod address;
 mod bundle_wire;
-mod curve_key;
 mod derive;
 mod framing;
-mod identity_store;
+#[cfg(test)]
+mod key_probes;
+mod keys;
 mod mailbox_scalar;
 mod ready;
 mod secret;

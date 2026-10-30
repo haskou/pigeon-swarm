@@ -118,10 +118,6 @@ pub const ASSOCIATED_FUNCTIONS: &[AssociatedFunction] = &[
         callers: Callers::Anywhere,
     },
     AssociatedFunction {
-        name: "scalar",
-        callers: Callers::Anywhere,
-    },
-    AssociatedFunction {
         name: "wrap",
         callers: Callers::Anywhere,
     },

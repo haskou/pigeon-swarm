@@ -25,8 +25,7 @@
 use std::fmt;
 
 use libsignal_protocol::{
-    CiphertextMessage, InMemSessionStore, PublicKey, SessionRecord, SessionStore,
-    SessionUsabilityRequirements,
+    CiphertextMessage, InMemSessionStore, SessionRecord, SessionStore, SessionUsabilityRequirements,
 };
 use pigeon_proto::session_binding::{
     BASE_KEY_BYTES, SESSION_BINDING_SIGNED_BYTES, SessionBindingFields,
@@ -36,12 +35,12 @@ use thiserror::Error;
 
 use super::{MAX_PLAINTEXT_BYTES, Session};
 use crate::account::AccountId;
-use crate::curve_key;
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN};
 use crate::error::{CryptoError, internal, map_protocol_error};
 use crate::framing;
 use crate::identity_records::device_list::{RemoteDevice, VerifiedDeviceList};
+use crate::keys::{CurvePublicKey, message as key_message, signature_scalar_is_canonical};
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
 
@@ -172,13 +171,6 @@ fn statement(parties: &Parties<'_>) -> Result<[u8; SESSION_BINDING_SIGNED_BYTES]
     .map_err(|_| CryptoError::InvalidDeviceId)
 }
 
-/// The canonical serialization of a libsignal base key (V2; ADR 0001 section
-/// 2.9 \[A2\]). A key libsignal generates is always canonical, so an honest
-/// initiator is never refused.
-fn canonical_base_key(key: &PublicKey) -> Result<[u8; BASE_KEY_BYTES], BindingError> {
-    curve_key::from_libsignal(key).map_err(|_| BindingError::Invalid)
-}
-
 /// V1 to V4 for the responder: `s < L` first, then the base key's canonical
 /// form, then the rebuilt statement against the signature under `initiator`.
 ///
@@ -189,12 +181,12 @@ pub(super) fn verify_for_responder(
     binding: &SessionBinding,
     initiator: &RemoteDevice,
     responder: (&AccountId, DeviceId, &DeviceAuthPublicKey),
-    base_key: &PublicKey,
+    base_key: &CurvePublicKey,
 ) -> Result<(), BindingError> {
-    if !curve_key::signature_scalar_is_canonical(&binding.0) {
+    if !signature_scalar_is_canonical(&binding.0) {
         return Err(BindingError::Invalid);
     }
-    let base_key = canonical_base_key(base_key)?;
+    let base_key = base_key.serialize();
     let bytes = statement(&Parties {
         initiator_account: initiator.account_id(),
         initiator_device: initiator.device_id(),
@@ -279,8 +271,9 @@ impl Session {
         }
         // The record's own base key is canonical when libsignal generated it;
         // the same check as V2 (ADR 0001 section 2.9) guards the signed value.
-        let base_key = curve_key::validate_public_key(record.alice_base_key().map_err(internal)?)
-            .map_err(internal)?;
+        let base_key = CurvePublicKey::from_serialized(record.alice_base_key().map_err(internal)?)
+            .map_err(internal)?
+            .serialize();
         let bytes = statement(&Parties {
             initiator_account: &initiation.own_account,
             initiator_device: initiation.own_device,
@@ -354,7 +347,7 @@ impl PendingBinding<'_> {
         let names_signed_base_key = matches!(
             &message,
             CiphertextMessage::PreKeySignalMessage(prekey)
-                if canonical_base_key(prekey.base_key()).is_ok_and(|key| key == self.base_key)
+                if key_message::base_key(prekey).is_ok_and(|key| key.serialize() == self.base_key)
         );
         if !names_signed_base_key {
             return Err(BindingError::BaseKeyMismatch);

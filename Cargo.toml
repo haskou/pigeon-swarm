@@ -118,6 +118,11 @@ unsafe_code = "forbid"
 # Handbook "Readability": every public item has a doc comment (PS-111). Private
 # items and test code are not checked by this lint.
 missing_docs = "deny"
+# `pigeon_keys_audit` is the switch of the audit clippy pass (PS-796): `crates/crypto/src/keys/mod.rs`
+# lifts its `disallowed_*` allow when the cfg is set, and `just guards` runs the second pass with
+# `--cfg pigeon_keys_audit`. A cfg and not a Cargo feature, because `--all-features` runs would switch
+# it on in the main pass and drop the allow there.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

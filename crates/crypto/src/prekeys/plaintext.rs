@@ -246,11 +246,8 @@ mod tests {
         .expect("prekeys");
         // The generated set holds one random id; force it to collide.
         let mut colliding = again;
-        colliding.one_time[0] = OneTimePrekeySecret::new(
-            PreKeyId::from(held[0]),
-            &libsignal_protocol::KeyPair::generate(&mut crate::random::AbortingRng),
-        )
-        .expect("secret");
+        let (public, private) = crate::keys::generate_pair().expect("pair");
+        colliding.one_time[0] = OneTimePrekeySecret::new(PreKeyId::from(held[0]), public, private);
         prekeys.add_one_time_prekeys(PrivateOneTimePrekeys(colliding.one_time));
         assert_eq!(
             prekeys.encode().err(),

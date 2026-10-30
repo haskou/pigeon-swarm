@@ -5,8 +5,8 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::curve_key::tests::with_group_order_added;
 use crate::identity_records::device_list::DeviceSet;
+use crate::keys::test_support::with_group_order_added;
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, set_of};
 
 const NODE: &[u8] = b"\x00\x24\x08\x01\x12\x20node-a-peer-id-bytes-for-tests!!";
@@ -115,8 +115,10 @@ fn each_published_key_is_the_public_half_of_its_private_record() {
     let (keys, private) = generate_one_time_prekeys(3, &|_| false).expect("generated");
     for (key, record) in keys.iter().zip(&private.0) {
         assert_eq!(u32::from(record.id()), key.id);
-        let public = record.public_key().serialize();
-        assert_eq!(&*public, key.public_key.as_slice());
+        assert_eq!(
+            record.public_key().as_bytes().as_slice(),
+            key.public_key.as_slice()
+        );
     }
 }
 
@@ -288,7 +290,7 @@ fn batch_with_ids(fixture: &Fixture, ids: &[u32]) -> PrekeyBatch {
         device_id: 1,
         sequence: 1,
         one_time_prekeys: content.one_time_prekeys,
-        signature: [0; curve_key::SIGNATURE_LEN],
+        signature: [0; crate::keys::SIGNATURE_LEN],
     })
 }
 

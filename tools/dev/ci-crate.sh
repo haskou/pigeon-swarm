@@ -36,6 +36,9 @@
 #      selects the sdk. Always on, not "when pigeon-node is in the closure": it
 #      takes about 12 s on a warm volume and needs no gate that would itself need
 #      a proof.
+#      The same holds for pigeon-sdk `f06_link_device`, which builds and runs the
+#      real `pigeon-cli` (`cargo build -p pigeon-cli`): the sdk does not depend on
+#      the cli either, so a cli change alone would never select it.
 #   3. Tests that read a document of docs/: pigeon-cli and pigeon-node
 #      `guide_tests::` compare docs/guide/{cli,node}.md with the program, so a
 #      guide edit alone (a docs-only card) is checked.
@@ -326,6 +329,7 @@ cc_scan() {
 cc_scan '(package(pigeon-proto) & test(signing_domains::))' crates/proto/src/lib.rs 'mod signing_domains;' 'crates/proto/src/signing_domains*'
 cc_scan '(package(pigeon-crypto) & binary(trusted_revocations))' crates/crypto/tests/trusted_revocations.rs '' 'crates/crypto/tests/trusted_revocations.rs'
 cc_scan '(package(pigeon-sdk) & binary(node_wire))' crates/sdk/tests/node_wire.rs '' 'crates/sdk/tests/support/node_process.rs'
+cc_scan '(package(pigeon-sdk) & binary(f06_link_device))' crates/sdk/tests/f06_link_device.rs '' 'crates/sdk/tests/f06_link_device.rs'
 cc_scan '(package(pigeon-cli) & test(guide_tests::))' crates/cli/src/main.rs 'mod guide_tests;' 'crates/cli/src/guide_tests.rs'
 cc_scan '(package(pigeon-node) & test(guide_tests::))' crates/node/src/lib.rs 'mod guide_tests;' 'crates/node/src/guide_tests.rs'
 

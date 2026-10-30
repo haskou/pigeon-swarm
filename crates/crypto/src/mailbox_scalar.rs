@@ -8,25 +8,23 @@
 //! signing domains (a mailbox key never signs for the write key and the other
 //! way round), and neither exposes the bytes.
 
-use libsignal_protocol::PrivateKey;
 use pigeon_platform::clock::Clock;
 use zeroize::ZeroizeOnDrop;
 
-use crate::curve_key::{self, PublicKeyBytes, SIGNATURE_LEN};
 use crate::error::CryptoError;
+use crate::keys::{CurvePrivateKey, CurvePublicKey, PRIVATE_KEY_LEN, SIGNATURE_LEN};
 use crate::local_protection::RootKey;
 use crate::local_protection::hedge_key::HedgeKey;
+use crate::random;
 use crate::random::process_context::{PROCESS, ProcessState};
-use crate::random::{self, AbortingRng};
-use crate::secret::Secret;
 use crate::secret_payload::{SecretPayload, SecretPayloadError};
 
 /// Length of the private scalar: libsignal clamps 32 bytes when it reads them.
-pub(crate) const SCALAR_LEN: usize = 32;
+pub(crate) const SCALAR_LEN: usize = PRIVATE_KEY_LEN;
 
 /// A 32-byte private scalar in zeroizing heap storage. No `Debug`, `Display`,
 /// `Clone`, `PartialEq`, `Serialize` or bytes getter.
-pub(crate) struct CurveScalar(Secret<[u8; SCALAR_LEN]>);
+pub(crate) struct CurveScalar(CurvePrivateKey);
 
 impl ZeroizeOnDrop for CurveScalar {}
 
@@ -60,7 +58,7 @@ impl CurveScalar {
         root_key: Option<&RootKey>,
         clock: &dyn Clock,
     ) -> Result<Self, CryptoError> {
-        let mut scalar = Self(Secret::zeroed());
+        let mut scalar = Self(CurvePrivateKey::zeroed());
         match root_key {
             Some(root_key) => {
                 // ADR 0013 rows 26 and 27: `S = HK`, `X` empty, `context =
@@ -80,12 +78,8 @@ impl CurveScalar {
     ///
     /// [`CryptoError::Internal`] if the derived key is not canonical, which an
     /// honest scalar never produces.
-    pub(crate) fn public_key(&self) -> Result<PublicKeyBytes, CryptoError> {
-        let public = self
-            .private_key()?
-            .public_key()
-            .map_err(|_| CryptoError::Internal)?;
-        curve_key::from_libsignal(&public).map_err(|_| CryptoError::Internal)
+    pub(crate) fn public_key(&self) -> Result<CurvePublicKey, CryptoError> {
+        self.0.public_key()
     }
 
     /// An `XEdDSA` signature over `message`, randomized from the aborting draw
@@ -95,27 +89,18 @@ impl CurveScalar {
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
     pub(crate) fn sign(&self, message: &[u8]) -> Result<[u8; SIGNATURE_LEN], CryptoError> {
-        let mut rng = AbortingRng;
-        let signature = self
-            .private_key()?
-            .calculate_signature(message, &mut rng)
-            .map_err(|_| CryptoError::Internal)?;
-        <[u8; SIGNATURE_LEN]>::try_from(&*signature).map_err(|_| CryptoError::Internal)
+        self.0.sign(message)
     }
 
     /// A second block with the same 32 bytes, filled in place (no stack copy).
     pub(crate) fn duplicate(&self) -> Self {
-        let mut copy = Self(Secret::zeroed());
-        copy.0.fill_in_place().copy_from_slice(self.0.expose());
-        copy
+        Self(self.0.duplicate())
     }
 
     /// A scalar from 32 bytes that a verified session delivered, copied
     /// straight into the zeroizing block.
     pub(crate) fn from_private_bytes(bytes: &[u8; SCALAR_LEN]) -> Self {
-        let mut scalar = Self(Secret::zeroed());
-        scalar.0.fill_in_place().copy_from_slice(bytes);
-        scalar
+        Self(CurvePrivateKey::from_bytes(bytes))
     }
 
     /// Appends the 32 bytes to `out`, heap to heap. `out` refuses the write
@@ -128,7 +113,7 @@ impl CurveScalar {
     /// sealed key (`local_protection::mailbox_key_wrap`). Not a valid key
     /// until filled: it never leaves that function unfilled.
     pub(crate) fn zeroed() -> Self {
-        Self(Secret::zeroed())
+        Self(CurvePrivateKey::zeroed())
     }
 
     /// Write access to the 32 bytes, so the store can decrypt straight into the
@@ -141,10 +126,6 @@ impl CurveScalar {
     /// (`local_protection::mailbox_key_wrap`) and the tests of this crate.
     pub(crate) fn expose(&self) -> &[u8; SCALAR_LEN] {
         self.0.expose()
-    }
-
-    fn private_key(&self) -> Result<PrivateKey, CryptoError> {
-        PrivateKey::deserialize(self.0.expose()).map_err(|_| CryptoError::Internal)
     }
 }
 

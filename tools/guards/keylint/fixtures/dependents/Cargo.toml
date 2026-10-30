@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The crypto library is clean here, so cargo goes on to the units that depend on it: integration test,
+# example, bench, another member and a doctest. A line that carries the marker comment of the
+# fixtures is reported by the lint, no other line is.
+[workspace]
+members = ["crates/crypto", "crates/sdk"]
+resolver = "3"

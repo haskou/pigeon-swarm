@@ -24,19 +24,18 @@
 //!      stored: it returns the [`VerifiedPrekeyBatch`], the only holder of
 //!      the keys. The pool cap and the duplicate ids come after.
 
-use libsignal_protocol::{KeyPair, PreKeyId};
+use libsignal_protocol::PreKeyId;
 use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 use pigeon_proto::directory::{DirectoryEncodingError, OneTimePrekey, PrekeyBatch};
 use rand09::Rng;
 use sha2::{Digest, Sha256};
 
 use crate::account::AccountId;
-use crate::bundle_wire::curve_public_key;
-use crate::curve_key;
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthSignature};
 use crate::error::DirectoryError;
 use crate::identity_records::device_list::RemoteDevice;
+use crate::keys::{CurvePublicKey, SIGNATURE_LEN, generate_pair};
 use crate::prekeys::{MAX_PREKEY_ID, OneTimePrekeySecret, PrivateOneTimePrekeys};
 use crate::random::AbortingRng;
 
@@ -78,16 +77,16 @@ pub fn generate_one_time_prekeys(
         let id = draw_unused_id(&mut rng, &|id| {
             is_used(id) || public.iter().any(|key: &OneTimePrekey| key.id == id)
         })?;
-        let pair = KeyPair::generate(&mut rng);
+        let (public_key, private_key) = generate_pair().map_err(|_| DirectoryError::Internal)?;
         public.push(OneTimePrekey {
             id,
-            public_key: curve_key::from_libsignal(&pair.public_key)
-                .map_err(|_| DirectoryError::Internal)?,
+            public_key: public_key.serialize(),
         });
-        private.push(
-            OneTimePrekeySecret::new(PreKeyId::from(id), &pair)
-                .map_err(|_| DirectoryError::Internal)?,
-        );
+        private.push(OneTimePrekeySecret::new(
+            PreKeyId::from(id),
+            public_key,
+            private_key,
+        ));
     }
     Ok((public, PrivateOneTimePrekeys(private)))
 }
@@ -138,7 +137,7 @@ pub fn sign_prekey_batch(
         device_id: content.device_id.get(),
         sequence: content.sequence,
         one_time_prekeys: content.one_time_prekeys,
-        signature: [0; curve_key::SIGNATURE_LEN],
+        signature: [0; SIGNATURE_LEN],
     };
     let signature = device_key
         .sign(&batch.signed_message(node_peer_id)?)
@@ -319,7 +318,8 @@ fn check_key_forms(one_time_prekeys: &[OneTimePrekey]) -> Result<(), DirectoryEr
     for prekey in one_time_prekeys {
         #[cfg(test)]
         decompressions::record();
-        curve_public_key(&prekey.public_key).map_err(|_| DirectoryError::InvalidKey)?;
+        CurvePublicKey::from_serialized(&prekey.public_key)
+            .map_err(|_| DirectoryError::InvalidKey)?;
     }
     Ok(())
 }

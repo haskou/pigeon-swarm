@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Stand-in for libsignal-core in the key-type lint fixtures (PS-796): the same module and type names as
+# the pinned revision, none of its behaviour. Its own workspace, so it is never a member of a fixture
+# workspace and the driver never lints it.
+[package]
+name = "libsignal-core"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]

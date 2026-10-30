@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The audit pass fixture: a workspace whose pigeon-crypto holds an adapter that is clean under the audit clippy
+# pass. driver/tests/audit.rs copies it, plants a violation in src/keys and requires the pass to fire.
+[workspace]
+members = ["crates/crypto"]
+resolver = "3"

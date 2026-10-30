@@ -5,8 +5,8 @@
 //! and prekeys as they were.
 
 use super::*;
-use crate::curve_key::tests::with_group_order_added;
 use crate::device_auth::DeviceAuthKey;
+use crate::keys::test_support::{base_key_bytes, with_group_order_added};
 use crate::prekeys::generate_prekeys_with_registration_id;
 use crate::registration_id::RegistrationId;
 use crate::seed::Seed;
@@ -687,7 +687,7 @@ fn every_session_starting_message_of_one_start_names_the_same_base_key() {
             &sealed,
         )
         .unwrap();
-        base_keys.push(unbound.message.base_key().serialize().to_vec());
+        base_keys.push(base_key_bytes(&unbound.message));
     }
     assert_eq!(base_keys[0], base_keys[1]);
     assert_eq!(base_keys[1], base_keys[2]);

@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `pigeon-keylint`: the stable-side checks around the driver, called by `tools/guards/keylint/run.sh`.
+//!
+//! ```text
+//! pigeon-keylint coverage --metadata <cargo-metadata.json> --mode all|default --reports <dir>
+//! pigeon-keylint members --metadata <cargo-metadata.json>
+//! pigeon-keylint audit-pass --root <repository> [--directory <folder for the generated configuration>]
+//! pigeon-keylint adapter-sites --reports <dir> [--reports <dir>...]
+//! pigeon-keylint doctests --log <cargo test --doc log> --reports <dir>
+//! pigeon-keylint currency --lock <Cargo.lock> --clippy-toml <file> --exclusions <file> --rustdoc <json>...
+//! ```
+//!
+//! Exit 0 when the check holds, 1 when it found a problem (each printed on its own line), 2 on bad usage
+//! or unreadable input. A check that cannot run never passes.
+
+use pigeon_keylint_support::audit;
+use pigeon_keylint_support::coverage::{self, FeatureMode};
+use pigeon_keylint_support::currency::{self, Exclusions};
+use pigeon_keylint_support::{doctest, report, rows};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::process::ExitCode;
+
+/// Result of a subcommand: the problems found (empty means the check holds) or a usage/input error.
+type Outcome = Result<Vec<String>, String>;
+
+fn read(path: &str) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|error| format!("cannot read {path}: {error}"))
+}
+
+/// The value after `--name`, and the other arguments with both removed.
+fn take_flag(arguments: &mut Vec<String>, name: &str) -> Result<String, String> {
+    let position = arguments
+        .iter()
+        .position(|argument| argument == name)
+        .ok_or_else(|| format!("missing {name}"))?;
+    if position + 1 >= arguments.len() {
+        return Err(format!("{name} needs a value"));
+    }
+    let value = arguments.remove(position + 1);
+    arguments.remove(position);
+    Ok(value)
+}
+
+fn run_coverage(mut arguments: Vec<String>) -> Outcome {
+    let metadata = read(&take_flag(&mut arguments, "--metadata")?)?;
+    let mode = match take_flag(&mut arguments, "--mode")?.as_str() {
+        "all" => FeatureMode::All,
+        "default" => FeatureMode::Default,
+        other => return Err(format!("--mode must be all or default, got {other}")),
+    };
+    let directory = take_flag(&mut arguments, "--reports")?;
+    if let Some(extra) = arguments.first() {
+        return Err(format!("unexpected argument {extra}"));
+    }
+    let expected = coverage::expected_units(&metadata, mode).map_err(|error| error.to_string())?;
+    let reports = report::read_all(Path::new(&directory)).map_err(|error| error.to_string())?;
+    if expected.is_empty() {
+        return Err("the workspace has no unit to cover".to_owned());
+    }
+    Ok(coverage::problems(&expected, &reports))
+}
+
+/// The audit clippy pass over `pigeon-crypto` (see `audit`): generates the configuration without the key
+/// rows and runs clippy against it with the audit cfg. Exit 1 when clippy reports anything.
+fn run_audit_pass(mut arguments: Vec<String>) -> Outcome {
+    let root = take_flag(&mut arguments, "--root")?;
+    let directory = match take_flag(&mut arguments, "--directory") {
+        Ok(directory) => std::path::PathBuf::from(directory),
+        Err(_) => audit::default_directory(std::env::var_os("CARGO_TARGET_DIR").as_deref()),
+    };
+    if let Some(extra) = arguments.first() {
+        return Err(format!("unexpected argument {extra}"));
+    }
+    match audit::run(Path::new(&root), &directory) {
+        Ok(generated) => {
+            println!(
+                "keylint audit-pass: {}",
+                audit::summary(&generated, &directory)
+            );
+            Ok(Vec::new())
+        }
+        Err(audit::AuditError::Io(message)) => Ok(vec![message]),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// The macro coverage of the key adapter over the report folders of every feature set run.
+fn run_adapter_sites(mut arguments: Vec<String>) -> Outcome {
+    let mut reports = Vec::new();
+    while arguments.iter().any(|argument| argument == "--reports") {
+        let directory = take_flag(&mut arguments, "--reports")?;
+        reports.extend(report::read_all(Path::new(&directory)).map_err(|error| error.to_string())?);
+    }
+    if let Some(extra) = arguments.first() {
+        return Err(format!("unexpected argument {extra}"));
+    }
+    Ok(coverage::adapter_site_problems(&reports))
+}
+
+/// Prints the workspace member names, one per line, for `cargo clean -p`.
+fn run_members(mut arguments: Vec<String>) -> Outcome {
+    let metadata = read(&take_flag(&mut arguments, "--metadata")?)?;
+    if let Some(extra) = arguments.first() {
+        return Err(format!("unexpected argument {extra}"));
+    }
+    let names = coverage::member_names(&metadata).map_err(|error| error.to_string())?;
+    if names.is_empty() {
+        return Err("the workspace has no member".to_owned());
+    }
+    for name in names {
+        println!("{name}");
+    }
+    Ok(Vec::new())
+}
+
+fn run_doctests(mut arguments: Vec<String>) -> Outcome {
+    let log = read(&take_flag(&mut arguments, "--log")?)?;
+    let directory = take_flag(&mut arguments, "--reports")?;
+    if let Some(extra) = arguments.first() {
+        return Err(format!("unexpected argument {extra}"));
+    }
+    let reports = report::read_all(Path::new(&directory)).map_err(|error| error.to_string())?;
+    if !log.contains("Doc-tests ") {
+        return Err(
+            "the log has no `Doc-tests` section: cargo did not run the doctests".to_owned(),
+        );
+    }
+    Ok(doctest::problems(&log, &reports))
+}
+
+fn run_currency(mut arguments: Vec<String>) -> Outcome {
+    let lock = read(&take_flag(&mut arguments, "--lock")?)?;
+    let clippy = read(&take_flag(&mut arguments, "--clippy-toml")?)?;
+    let exclusions = Exclusions::parse(&read(&take_flag(&mut arguments, "--exclusions")?)?)
+        .map_err(|error| error.to_string())?;
+    let mut documented = BTreeSet::new();
+    while arguments.iter().any(|argument| argument == "--rustdoc") {
+        let json = read(&take_flag(&mut arguments, "--rustdoc")?)?;
+        documented.extend(
+            currency::public_types(&json, &exclusions.modules)
+                .map_err(|error| error.to_string())?,
+        );
+    }
+    if let Some(extra) = arguments.first() {
+        return Err(format!("unexpected argument {extra}"));
+    }
+    let key_paths = rows::key_paths(&clippy).map_err(|error| error.to_string())?;
+    let locked = currency::locked_revision(&lock).map_err(|error| error.to_string())?;
+    match currency::check(&key_paths, &exclusions, &documented, &locked) {
+        Ok(()) => Ok(Vec::new()),
+        Err(currency::CurrencyError::Mismatch(lines)) => Ok(lines),
+        Err(error) => Ok(vec![error.to_string()]),
+    }
+}
+
+fn main() -> ExitCode {
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.is_empty() {
+        eprintln!(
+            "usage: pigeon-keylint coverage|members|adapter-sites|audit-pass|doctests|currency ..."
+        );
+        return ExitCode::from(2);
+    }
+    let command = arguments.remove(0);
+    let outcome = match command.as_str() {
+        "coverage" => run_coverage(arguments),
+        "members" => run_members(arguments),
+        "adapter-sites" => run_adapter_sites(arguments),
+        "audit-pass" => run_audit_pass(arguments),
+        "doctests" => run_doctests(arguments),
+        "currency" => run_currency(arguments),
+        other => Err(format!("unknown command {other}")),
+    };
+    match outcome {
+        Ok(problems) if problems.is_empty() => ExitCode::SUCCESS,
+        Ok(problems) => {
+            for problem in problems {
+                eprintln!("keylint {command}: {problem}");
+            }
+            ExitCode::from(1)
+        }
+        Err(message) => {
+            eprintln!("keylint {command}: {message}");
+            ExitCode::from(2)
+        }
+    }
+}

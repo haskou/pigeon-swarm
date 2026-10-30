@@ -90,6 +90,7 @@ env:   CARGO_BUILD_JOBS=4         parallel rustc jobs (default 4; Docker VM RAM 
                                   debuginfo level (default line-tables-only; saves RAM)
        DEV_PLATFORM=linux/amd64   force a platform (default: host native)
        DEV_WASM=1|0               force or forbid the Node+Chromium image (default: used for 'just ci' and 'just wasm')
+       DEV_KEYLINT=1|0            force or forbid the rustc-dev image of the key-type lint (default: used for 'just guards', 'ci', 'ci-crate'; build it with bash tools/guards/keylint/image.sh)
        DEV_MIN_FREE_GB=10         refuse cargo/just below this much free Docker disk (0 = off)
        DEV_SCCACHE=1|0            compiler cache (sccache, volume $VOL_SCCACHE) on or off (default on; use 0 for mutation controls)
        SCCACHE_CACHE_SIZE=6G      cap of the compiler cache (see docs/dev.md, "Compiler cache")
@@ -164,6 +165,21 @@ if disk_guard_wanted "$@"; then
   disk_guard_run "$IMAGE" "$VOL_TARGET" ${PLATFORM:+--platform "$PLATFORM"} || exit 1
 fi
 
+# --- rustc-dev for the key-type lint of `just guards` (PS-796) ---------------
+# `just guards`, `just ci` and `just ci-crate` run the lint, which needs the analysis nightly
+# with rustc-dev. It lives in a derived image (built on the host by
+# `bash tools/guards/keylint/image.sh`); a missing image stops the command here. Chosen before the
+# wasm image so that `just ci` builds the wasm image on top of this one.
+# shellcheck source=tools/dev/keylint-image.sh
+. "$CTX/keylint-image.sh"
+keylint_rc=0
+keylint_image_wanted "$@" || keylint_rc=$?
+case "$keylint_rc" in
+  0) IMAGE=$(keylint_require_image "$IMAGE" "$ROOT") || exit 1 ;;
+  1) ;;
+  *) exit 1 ;;
+esac
+
 # --- Node and Chromium for `just ci` / `just wasm` (PS-068) -----------------
 # The wasm test stage needs them; the main image does not carry them. Those two
 # recipes run in a derived image on top of it (tools/dev/wasm/image.sh).
@@ -188,9 +204,12 @@ esac
 TTY_FLAGS="-i"
 if [ -t 0 ] && [ -t 1 ]; then TTY_FLAGS="-it"; fi
 
-# Optional passthrough of a few harmless variables (set only when defined).
+# Optional passthrough of a few harmless variables (set only when defined). The KEYLINT_ ones are the
+# knobs of tools/guards/keylint/run.sh (stage subset, build folders); without them `KEYLINT_STAGES=...
+# ./dev bash tools/guards/keylint/run.sh` would silently run every stage. KEYLINT_ROOT is not passed:
+# inside the container the repository is /w.
 ENV_FLAGS=""
-for v in RUST_BACKTRACE RUST_LOG CARGO_TERM_COLOR; do
+for v in RUST_BACKTRACE RUST_LOG CARGO_TERM_COLOR KEYLINT_STAGES KEYLINT_TARGET KEYLINT_WS_TARGET; do
   eval "val=\${$v+set}"
   [ -n "$val" ] && ENV_FLAGS="$ENV_FLAGS -e $v"
 done

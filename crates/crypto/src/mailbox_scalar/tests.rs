@@ -10,6 +10,8 @@ use std::time::Duration;
 use serde_json::Value;
 use zeroize::ZeroizeOnDrop;
 
+use crate::keys::CurvePrivateKey;
+
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::kdf::UnlockBudget;
@@ -56,8 +58,8 @@ fn context_of(entry: &Value) -> ProcessContext {
 #[test]
 fn the_scalar_is_zeroize_on_drop_heap_storage() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(CurveScalar) -> Secret<[u8; SCALAR_LEN]> = |scalar| scalar.0;
-    assert_zeroize_on_drop::<Secret<[u8; SCALAR_LEN]>>();
+    const _: fn(CurveScalar) -> CurvePrivateKey = |scalar| scalar.0;
+    assert_zeroize_on_drop::<CurvePrivateKey>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_eq!(size_of::<CurveScalar>(), size_of::<usize>());
 }
@@ -73,7 +75,7 @@ fn the_hedged_scalars_match_the_frozen_vectors() {
     for entry in entries {
         let id = entry["id"].as_str().expect("id");
         let domain = entry["domain_ascii"].as_str().expect("domain").as_bytes();
-        let mut scalar = CurveScalar(Secret::zeroed());
+        let mut scalar = CurveScalar(CurvePrivateKey::zeroed());
         with_planted_r(array(entry, "r"), || {
             hedged_with_context(
                 domain,
@@ -84,7 +86,11 @@ fn the_hedged_scalars_match_the_frozen_vectors() {
         });
         assert_eq!(*scalar.expose(), array::<32>(entry, "scalar"), "{id}");
         assert_eq!(
-            scalar.public_key().expect("public key").to_vec(),
+            scalar
+                .public_key()
+                .expect("public key")
+                .serialize()
+                .to_vec(),
             from_hex(entry["public_key"].as_str().expect("public key")),
             "{id}"
         );

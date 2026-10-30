@@ -24,7 +24,7 @@
 //! one call during generation and signing are `Copy` and cannot be wiped (ADR
 //! 0001 \[A1\], \[A15\]); the same residual as every other key of this crate.
 
-use libsignal_protocol::{KeyPair, KyberPreKeyId, PrivateKey, SignedPreKeyId, Timestamp, kem};
+use libsignal_protocol::{KyberPreKeyId, SignedPreKeyId, Timestamp};
 use rand09::Rng as _;
 use subtle::ConstantTimeEq as _;
 use zeroize::ZeroizeOnDrop;
@@ -34,13 +34,14 @@ use super::close_proof::LinkingCloseProof;
 use super::error::{LinkingBundleError, internal};
 use super::verified::{LINKING_DEVICE, VerifiedLinkingBundle, signed_message};
 use crate::account::AccountId;
-use crate::bundle_wire::KYBER_PUBLIC_KEY_LEN as KYBER_KEY_LEN;
 use crate::clock::{Clock, epoch_millis};
-use crate::curve_key::{PUBLIC_KEY_LEN as CURVE_KEY_LEN, SIGNATURE_LEN};
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::intro_read_proof::IntroReadProof;
+use crate::keys::{
+    CurvePrivateKey, CurvePublicKey, KemPublicKey, SIGNATURE_LEN, generate_kem_pair, generate_pair,
+};
 use crate::mailbox_proof::MailboxProofError;
 use crate::prekeys::{KyberPrekeySecret, MAX_PREKEY_ID, PrivatePrekeys, SignedPrekeySecret};
 use crate::random::{self, AbortingRng};
@@ -122,21 +123,19 @@ impl TemporaryIdentity {
     ) -> Result<Self, LinkingBundleError> {
         let created = creation_timestamp(clock)?;
         let identity = IdentityPrivateKey::draw_for_linking(LinkingIdentityDraw(()));
-        let signer = libsignal_signer(&identity)?;
         let identity_public_key = identity.public_key().map_err(internal)?;
         let device_key = DeviceAuthKey::generate().map_err(internal)?;
         let device_public_key = device_key.public_key().map_err(internal)?;
-        let prekeys = NewPrekeys::sign_with(&signer)?;
-        let template =
-            prekeys.template(&identity_public_key, &device_public_key, registration_id)?;
+        let prekeys = NewPrekeys::sign_with(identity.curve_key(), created)?;
+        let template = prekeys.template(&identity_public_key, &device_public_key, registration_id);
         let mut nonce = Secret::<[u8; LINKING_NONCE_BYTES]>::zeroed();
         random::fill(nonce.fill_in_place());
         let prekeys = PrivatePrekeys {
             registration_id: registration_id.get(),
             device_id: LINKING_DEVICE,
             one_time: Vec::new(),
-            signed: prekeys.signed_secret(created)?,
-            kyber: prekeys.kyber_secret(created)?,
+            signed: prekeys.signed_secret,
+            kyber: prekeys.kyber_secret,
         };
         Ok(Self {
             identity,
@@ -255,15 +254,15 @@ impl TemporaryIdentity {
         ReceiverDevice::new(&self.identity, self.device_public_key, &self.prekeys)
     }
 
-    /// The identity signer for the length of one call. Private: a libsignal
-    /// `PrivateKey` is `Copy` and never wiped, so only this module makes one.
-    fn signer(&self) -> Result<PrivateKey, LinkingBundleError> {
-        libsignal_signer(&self.identity)
+    /// The identity signer. Private: only this module signs with the temporary
+    /// identity key.
+    const fn signer(&self) -> &CurvePrivateKey {
+        self.identity.curve_key()
     }
 
     /// The same signer, for the tests that forge bundles with it.
     #[cfg(test)]
-    pub(super) fn test_signer(&self) -> Result<PrivateKey, LinkingBundleError> {
+    pub(super) const fn test_signer(&self) -> &CurvePrivateKey {
         self.signer()
     }
 }
@@ -289,23 +288,9 @@ pub fn sign_linking_bundle(
     let mut fields = identity.template.clone();
     fields.created_at_ms = created_at_ms;
     let message = signed_message(&identity.account_id(), &fields);
-    let mut rng = AbortingRng;
-    let signature = identity
-        .signer()?
-        .calculate_signature(&message, &mut rng)
-        .map_err(internal)?;
-    fields.bundle_signature = fixed(&signature)?;
+    fields.bundle_signature = identity.signer().sign(&message).map_err(internal)?;
     let bundle = LinkingBundle::from_fields(&fields)?;
     VerifiedLinkingBundle::verify(bundle).map_err(|_| LinkingBundleError::Internal)
-}
-
-/// libsignal's view of the temporary identity scalar, for the length of one
-/// call (a `PrivateKey` is `Copy` and never wiped).
-fn libsignal_signer(identity: &IdentityPrivateKey) -> Result<PrivateKey, LinkingBundleError> {
-    identity
-        .libsignal_pair()
-        .map(|pair| *pair.private_key())
-        .map_err(internal)
 }
 
 /// The time that stamps the prekey records, from the injected clock.
@@ -322,32 +307,46 @@ fn creation_timestamp(clock: &dyn Clock) -> Result<Timestamp, LinkingBundleError
 /// key's signatures over their public halves (ADR 0025 §2.1, ADR 0013 rows 13
 /// and 14), before they are split into public fields and wiped secrets.
 struct NewPrekeys {
-    signed_pair: KeyPair,
+    signed_public: CurvePublicKey,
     signed_signature: [u8; SIGNATURE_LEN],
     signed_id: SignedPreKeyId,
-    kyber_pair: kem::KeyPair,
+    signed_secret: SignedPrekeySecret,
+    kyber_public: KemPublicKey,
     kyber_signature: [u8; SIGNATURE_LEN],
     kyber_id: KyberPreKeyId,
+    kyber_secret: KyberPrekeySecret,
 }
 
 impl NewPrekeys {
-    fn sign_with(signer: &PrivateKey) -> Result<Self, LinkingBundleError> {
+    fn sign_with(signer: &CurvePrivateKey, created: Timestamp) -> Result<Self, LinkingBundleError> {
         let mut rng = AbortingRng;
-        let signed_pair = KeyPair::generate(&mut rng);
-        let kyber_pair = kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut rng);
-        let signed_signature = signer
-            .calculate_signature(&signed_pair.public_key.serialize(), &mut rng)
-            .map_err(internal)?;
-        let kyber_signature = signer
-            .calculate_signature(&kyber_pair.public_key.serialize(), &mut rng)
-            .map_err(internal)?;
+        let (signed_public, signed_private) = generate_pair().map_err(internal)?;
+        let (kyber_public, kyber_private) = generate_kem_pair().map_err(internal)?;
+        let signed_signature = signer.sign(signed_public.as_bytes()).map_err(internal)?;
+        let kyber_signature = signer.sign(kyber_public.as_bytes()).map_err(internal)?;
+        let signed_id = SignedPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
+        let kyber_id = KyberPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
         Ok(Self {
-            signed_pair,
-            signed_signature: fixed(&signed_signature)?,
-            signed_id: SignedPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID)),
-            kyber_pair,
-            kyber_signature: fixed(&kyber_signature)?,
-            kyber_id: KyberPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID)),
+            signed_public,
+            signed_signature,
+            signed_id,
+            signed_secret: SignedPrekeySecret::new(
+                signed_id,
+                created,
+                signed_public,
+                signed_private,
+                signed_signature,
+            ),
+            kyber_public: kyber_public.clone(),
+            kyber_signature,
+            kyber_id,
+            kyber_secret: KyberPrekeySecret::new(
+                kyber_id,
+                created,
+                kyber_public,
+                kyber_private,
+                kyber_signature,
+            ),
         })
     }
 
@@ -359,48 +358,21 @@ impl NewPrekeys {
         identity: &IdentityPublicKey,
         device_key: &DeviceAuthPublicKey,
         registration_id: RegistrationId,
-    ) -> Result<Fields, LinkingBundleError> {
-        Ok(Fields {
+    ) -> Fields {
+        Fields {
             identity_public_key: identity.serialize(),
             device_auth_public_key: device_key.serialize(),
             registration_id,
             signed_prekey_id: u32::from(self.signed_id),
-            signed_prekey: fixed::<CURVE_KEY_LEN>(&self.signed_pair.public_key.serialize())?,
+            signed_prekey: self.signed_public.serialize(),
             signed_prekey_signature: self.signed_signature,
             kyber_prekey_id: u32::from(self.kyber_id),
-            kyber_prekey: Box::new(fixed::<KYBER_KEY_LEN>(
-                &self.kyber_pair.public_key.serialize(),
-            )?),
+            kyber_prekey: Box::new(*self.kyber_public.as_bytes()),
             kyber_prekey_signature: self.kyber_signature,
             created_at_ms: 0,
             bundle_signature: [0; SIGNATURE_LEN],
-        })
+        }
     }
-
-    fn signed_secret(&self, created: Timestamp) -> Result<SignedPrekeySecret, LinkingBundleError> {
-        SignedPrekeySecret::new(
-            self.signed_id,
-            created,
-            &self.signed_pair,
-            &self.signed_signature,
-        )
-        .map_err(internal)
-    }
-
-    fn kyber_secret(&self, created: Timestamp) -> Result<KyberPrekeySecret, LinkingBundleError> {
-        KyberPrekeySecret::new(
-            self.kyber_id,
-            created,
-            &self.kyber_pair,
-            &self.kyber_signature,
-        )
-        .map_err(internal)
-    }
-}
-
-/// `bytes` as an array of exactly `N` bytes.
-fn fixed<const N: usize>(bytes: &[u8]) -> Result<[u8; N], LinkingBundleError> {
-    <[u8; N]>::try_from(bytes).map_err(internal)
 }
 
 #[cfg(test)]

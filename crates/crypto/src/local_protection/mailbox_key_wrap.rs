@@ -61,8 +61,8 @@ use super::RootKey;
 use super::format::{NONCE_LEN, SEALED_LEN};
 use super::hedge_key::HedgeKey;
 use super::seal::{open_block_into, seal_block};
-use crate::curve_key::PUBLIC_KEY_LEN;
 use crate::error::LocalProtectionError;
+use crate::keys::PUBLIC_KEY_LEN;
 use crate::mailbox_key::{MailboxKey, MailboxPublicKey};
 use crate::mailbox_scalar::CurveScalar;
 use crate::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
@@ -338,7 +338,7 @@ impl Record {
         let derived = scalar
             .public_key()
             .map_err(|_| LocalProtectionError::Malformed)?;
-        if bool::from(derived.ct_eq(public_key)) {
+        if bool::from(derived.as_bytes().ct_eq(public_key)) {
             Ok(scalar)
         } else {
             Err(LocalProtectionError::Malformed)

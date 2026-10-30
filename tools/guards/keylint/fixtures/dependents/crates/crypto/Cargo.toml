@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-crypto"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+extra = []
+
+[[example]]
+name = "leak"
+path = "examples/leak.rs"
+required-features = ["extra"]
+
+[[bench]]
+name = "leak"
+path = "benches/leak.rs"
+harness = false
+
+[dependencies]
+libsignal-core = { path = "../../../stubs/libsignal-core" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }

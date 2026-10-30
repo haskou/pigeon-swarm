@@ -14,7 +14,7 @@
 //!
 //! - `classical_signature_checks`: one per `XEdDSA` signature handed to
 //!   libsignal, after the canonical-scalar refusal (`s < L`), so a signature
-//!   refused before the check is not counted. Sites: `curve_key::verify_xeddsa`
+//!   refused before the check is not counted. Sites: `CurvePublicKey::verify_xeddsa`
 //!   (mailbox key, write key, the three checks of
 //!   `CanonicalLinkingBundle::verify`), `dual_signature::dual_verify`,
 //!   `DeviceAuthPublicKey::verify` and the signed-prekey check of the device
@@ -22,7 +22,7 @@
 //! - `post_quantum_signature_checks`: one per ML-DSA-65 signature handed to
 //!   `identity_pq::verify` by `dual_verify`, after the classical one passed.
 //! - `canonical_key_checks`: one per curve public key that reaches the
-//!   libsignal decode in `curve_key::validate_public_key`, after the length and
+//!   libsignal decode in `CurvePublicKey::from_serialized`, after the length and
 //!   type-byte refusals. It is the one canonical-form check behind every
 //!   `from_serialized` of the identity, device, mailbox and write keys, and
 //!   behind the key checks of bundles and linking bundles.

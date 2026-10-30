@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted violations of the key-type lint (PS-796). Every line that ends in `//~ KEY` must be reported by
+# the driver, and no other line may be. Layout mirrors the repository: `crates/crypto` is the adapter
+# crate (lib name pigeon_crypto) with its adapter module `src/keys`. `crates/impostor` has the same lib
+# name and its own `src/keys`: it is not the adapter (SL-PS796 probe B).
+[workspace]
+members = ["crates/crypto", "crates/macros", "crates/derive", "crates/impostor", "crates/fakealloc", "crates/fakeprop", "crates/proptest"]
+resolver = "3"

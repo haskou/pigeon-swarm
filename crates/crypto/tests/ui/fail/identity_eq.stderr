@@ -9,5 +9,5 @@ error[E0369]: binary operation `==` cannot be applied to type `&IdentityPrivateK
 note: `IdentityPrivateKey` does not implement `PartialEq`
  --> src/identity.rs
   |
-  | pub struct IdentityPrivateKey(Secret<[u8; IDENTITY_KEY_LEN]>);
+  | pub struct IdentityPrivateKey(CurvePrivateKey);
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `IdentityPrivateKey` is defined in another crate

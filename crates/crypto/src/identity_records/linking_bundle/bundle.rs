@@ -32,13 +32,13 @@ use super::error::LinkingBundleError;
 use super::fingerprint::LinkingFingerprint;
 use super::verified::CanonicalLinkingBundle;
 use crate::bundle_wire::KYBER_PUBLIC_KEY_LEN as KYBER_KEY_LEN;
-use crate::curve_key::{PUBLIC_KEY_LEN as CURVE_KEY_LEN, SIGNATURE_LEN};
+use crate::keys::{PUBLIC_KEY_LEN as CURVE_KEY_LEN, SIGNATURE_LEN};
 use crate::registration_id::RegistrationId;
 
 /// The only version of the bundle (ADR 0025 §2.2).
 pub(super) const BUNDLE_VERSION: u8 = 0x01;
 // The lengths and type bytes are the ones the rest of the crate and
-// `pigeon-proto` already define (`curve_key`, `bundle_wire`, the directory and
+// `pigeon-proto` already define (`keys`, `bundle_wire`, the directory and
 // mailbox limits), imported above under the names of ADR 0025 §2.2, so they
 // cannot diverge from them. The layout below is checked against the ADR's
 // literal offsets.

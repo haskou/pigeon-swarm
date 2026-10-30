@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use libsignal_protocol::{
-    CiphertextMessage, IdentityKeyStore, PreKeySignalMessage, PreKeyStore, ProtocolAddress,
-    SessionRecord, SessionStore, SignalProtocolError,
+    CiphertextMessage, PreKeySignalMessage, PreKeyStore, ProtocolAddress, SessionRecord,
+    SessionStore, SignalProtocolError,
 };
 use zeroize::Zeroizing;
 
@@ -75,11 +75,8 @@ impl Session {
                 .map_err(internal)?;
             run_ready(self.sessions.store_session(&self.remote, &copy))?.map_err(internal)?;
         }
-        if let Some(identity) =
-            run_ready(held.identity.get_identity(&held.remote))?.map_err(internal)?
-        {
-            run_ready(self.identity.save_identity(&self.remote, &identity))?.map_err(internal)?;
-        }
+        self.identity
+            .copy_identity_from(&held.identity, &held.remote, &self.remote)?;
         self.initiation.clone_from(&held.initiation);
         Ok(())
     }
@@ -94,11 +91,7 @@ impl Session {
             .map_err(internal)?
             .ok_or(CryptoError::Internal)?;
         run_ready(self.sessions.store_session(&address, &record))?.map_err(internal)?;
-        if let Some(identity) =
-            run_ready(self.identity.get_identity(&self.remote))?.map_err(internal)?
-        {
-            run_ready(self.identity.save_identity(&address, &identity))?.map_err(internal)?;
-        }
+        self.identity.move_identity(&self.remote, &address)?;
         self.remote = address;
         Ok(())
     }

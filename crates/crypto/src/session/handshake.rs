@@ -16,7 +16,7 @@ use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::error::{CryptoError, internal};
 use crate::identity::IdentityPrivateKey;
-use crate::identity_store::LocalIdentityStore;
+use crate::keys::store::LocalIdentityStore;
 use crate::prekeys::{PrivatePrekeys, PublicBundle};
 use crate::random::AbortingRng;
 use crate::ready::run_ready;

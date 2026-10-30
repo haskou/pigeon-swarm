@@ -40,7 +40,7 @@ pub(crate) fn check_source(crate_name: &str, relative_path: &str, src: &str, rep
         let (what, allowed) = match &found.silenced {
             Silenced::Lint(lint) => (
                 format!("clippy::{lint}"),
-                rules::suppression_allowed(crate_name, relative_path, lint),
+                rules::suppression_allowed(crate_name, relative_path, lint, found.gated),
             ),
             Silenced::Group(group) => (group.clone(), false),
         };

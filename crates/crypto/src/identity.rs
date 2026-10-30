@@ -7,36 +7,33 @@
 //! identity key enters or leaves the crate, and it exists only in canonical
 //! form (ADR 0001 section 2.9).
 
-use libsignal_protocol::{IdentityKeyPair, PrivateKey};
 use zeroize::ZeroizeOnDrop;
 
-use crate::curve_key::{self, PUBLIC_KEY_LEN, PublicKeyBytes};
-use crate::derive::{self, DERIVED_KEY_LEN};
+use crate::derive;
 use crate::error::{CryptoError, IdentityKeyError};
 use crate::identity_records::linking_bundle::temporary::LinkingIdentityDraw;
+#[cfg(test)]
+use crate::keys::PRIVATE_KEY_LEN;
+use crate::keys::{CurvePrivateKey, CurvePublicKey, PUBLIC_KEY_LEN, SIGNATURE_LEN};
 use crate::random;
-use crate::secret::Secret;
 use crate::seed::SEED_LEN;
-
-/// Length of the identity private key: a 32-byte curve scalar.
-pub(crate) const IDENTITY_KEY_LEN: usize = DERIVED_KEY_LEN;
 
 /// The identity private key, derived on demand from the `Seed` and never persisted.
 ///
 /// Holds the 32 HKDF output bytes (libsignal clamps them when it reads them).
-/// Heap storage `Box<Zeroizing<[u8; 32]>>`; no `Debug`, `Display`, `Clone`,
+/// Heap storage `Box<Zeroizing<[u8; 32]>>` inside a `CurvePrivateKey`; no `Debug`, `Display`, `Clone`,
 /// `PartialEq` or `Serialize` (ADR 0001 section 2.7 rule 4: equality of secrets
 /// is never `==`, compare [`IdentityPublicKey`]s instead). libsignal's
 /// `PrivateKey` and `IdentityKeyPair` are `Copy` and cannot be wiped, so they
-/// only exist for the length of one function (rules 3 and 6).
-pub struct IdentityPrivateKey(Secret<[u8; IDENTITY_KEY_LEN]>);
+/// only exist for the length of one adapter function (rules 3 and 6).
+pub struct IdentityPrivateKey(CurvePrivateKey);
 
 impl ZeroizeOnDrop for IdentityPrivateKey {}
 
 impl IdentityPrivateKey {
     /// HKDF-expands the seed with the identity label straight into the secret block.
     pub(crate) fn derive_from_seed(seed: &[u8; SEED_LEN]) -> Result<Self, CryptoError> {
-        let mut key = Self(Secret::zeroed());
+        let mut key = Self(CurvePrivateKey::zeroed());
         derive::expand_label(seed, derive::IDENTITY_LABEL, key.0.fill_in_place())?;
         Ok(key)
     }
@@ -48,7 +45,7 @@ impl IdentityPrivateKey {
     /// the linking bundle can make, so the compiler keeps every other module of
     /// the crate from drawing an identity key.
     pub(crate) fn draw_for_linking(_permission: LinkingIdentityDraw) -> Self {
-        let mut key = Self(Secret::zeroed());
+        let mut key = Self(CurvePrivateKey::zeroed());
         random::fill(key.0.fill_in_place());
         key
     }
@@ -61,37 +58,25 @@ impl IdentityPrivateKey {
     /// [`CryptoError::Internal`] if libsignal cannot derive or the derived key
     /// is not canonical; neither happens for an honest scalar.
     pub fn public_key(&self) -> Result<IdentityPublicKey, CryptoError> {
-        let public = self
-            .scalar()?
-            .public_key()
-            .map_err(|_| CryptoError::Internal)?;
-        let bytes = curve_key::from_libsignal(&public).map_err(|_| CryptoError::Internal)?;
-        Ok(IdentityPublicKey(bytes))
+        self.0.public_key().map(IdentityPublicKey)
     }
 
-    /// The libsignal pair, for the length of one store callback or call.
-    pub(crate) fn libsignal_pair(&self) -> Result<IdentityKeyPair, CryptoError> {
-        IdentityKeyPair::try_from(self.scalar()?).map_err(|_| CryptoError::Internal)
+    /// The curve private key inside, for the adapter and the signers.
+    pub(crate) const fn curve_key(&self) -> &CurvePrivateKey {
+        &self.0
     }
 
     /// An independent heap copy for a session that must outlive the caller's
     /// reference. Both blocks are wiped on drop.
     pub(crate) fn duplicate(&self) -> Self {
-        let mut copy = Self(Secret::zeroed());
-        copy.0.fill_in_place().copy_from_slice(self.0.expose());
-        copy
-    }
-
-    /// libsignal's view of the scalar (clamped on read).
-    fn scalar(&self) -> Result<PrivateKey, CryptoError> {
-        PrivateKey::deserialize(self.0.expose()).map_err(|_| CryptoError::Internal)
+        Self(self.0.duplicate())
     }
 }
 
 #[cfg(test)]
 impl IdentityPrivateKey {
     pub(crate) fn zeroed() -> Self {
-        Self(Secret::zeroed())
+        Self(CurvePrivateKey::zeroed())
     }
 }
 
@@ -103,7 +88,7 @@ impl IdentityPrivateKey {
 /// `Default`, no `From<&[u8]>`. The key is public data: it may be compared with
 /// `==`, printed and hashed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct IdentityPublicKey(PublicKeyBytes);
+pub struct IdentityPublicKey(CurvePublicKey);
 
 impl IdentityPublicKey {
     /// Reads a serialized identity public key from outside the crate.
@@ -118,25 +103,29 @@ impl IdentityPublicKey {
     ///
     /// [`IdentityKeyError`], without any key byte in it.
     pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
-        curve_key::validate_public_key(bytes).map(Self)
+        CurvePublicKey::from_serialized(bytes).map(Self)
     }
 
     /// The 33-byte serialization: `0x05` followed by the X25519 `u` coordinate.
     #[must_use]
     pub fn serialize(&self) -> [u8; PUBLIC_KEY_LEN] {
-        self.0
+        self.0.serialize()
     }
 
-    /// Validates a key that libsignal hands over (a store callback).
-    pub(crate) fn from_libsignal(
-        key: &libsignal_protocol::PublicKey,
-    ) -> Result<Self, IdentityKeyError> {
-        curve_key::from_libsignal(key).map(Self)
+    /// Wraps a key that is already canonical.
+    pub(crate) const fn from_curve_key(key: CurvePublicKey) -> Self {
+        Self(key)
     }
 
-    /// The same key as libsignal's type, for the length of one call.
-    pub(crate) fn to_libsignal(self) -> Result<libsignal_protocol::PublicKey, IdentityKeyError> {
-        curve_key::to_libsignal(&self.0)
+    /// The canonical curve key inside.
+    pub(crate) const fn curve_key(&self) -> &CurvePublicKey {
+        &self.0
+    }
+
+    /// Checks an `XEdDSA` signature of this key over `message`; a scalar
+    /// `s >= L` is refused first, so a signature has one encoding.
+    pub(crate) fn verify_xeddsa(&self, message: &[u8], signature: &[u8; SIGNATURE_LEN]) -> bool {
+        self.0.verify_xeddsa(message, signature)
     }
 }
 
@@ -151,14 +140,14 @@ mod tests {
     /// stops being wiped by `Secret`'s zeroizing block) this does not compile.
     #[test]
     fn identity_private_key_is_zeroize_on_drop_heap_storage() {
-        const _: fn(IdentityPrivateKey) -> Secret<[u8; IDENTITY_KEY_LEN]> = |key| key.0;
-        assert_zeroize_on_drop::<Secret<[u8; IDENTITY_KEY_LEN]>>();
+        const _: fn(IdentityPrivateKey) -> CurvePrivateKey = |key| key.0;
+        assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<IdentityPrivateKey>();
-        assert_eq!(IDENTITY_KEY_LEN, 32);
+        assert_eq!(PRIVATE_KEY_LEN, 32);
         assert_eq!(size_of::<IdentityPrivateKey>(), size_of::<usize>());
         assert_eq!(
             IdentityPrivateKey::zeroed().0.expose().len(),
-            IDENTITY_KEY_LEN
+            PRIVATE_KEY_LEN
         );
     }
 
@@ -172,14 +161,13 @@ mod tests {
     }
 
     #[test]
-    fn the_public_half_of_a_libsignal_pair_matches_the_public_key() {
+    fn the_public_half_matches_the_libsignal_pair_of_the_scalar() {
         let mut private = IdentityPrivateKey::zeroed();
         private.0.fill_in_place().fill(0x42);
-        let pair = private.libsignal_pair().expect("pair");
         let public = private.public_key().expect("public key");
         assert_eq!(
-            public.serialize().as_slice(),
-            &*pair.public_key().serialize()
+            public.serialize(),
+            crate::keys::test_support::libsignal_public_key_of(private.0.expose())
         );
     }
 }

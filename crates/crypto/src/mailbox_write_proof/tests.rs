@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::clock::tests::clock_at_millis;
-use crate::curve_key::{self, tests::with_group_order_added};
+use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 
 const TIMESTAMP: u64 = 1_792_800_000_000;
 
@@ -141,9 +141,8 @@ fn a_signature_with_the_group_order_added_is_refused() {
     let proof = MailboxWriteProof::sign(&key, &mailbox_id(1), TIMESTAMP, b"blob").expect("sign");
     let malleated = with_group_order_added(proof.signature().as_bytes());
     let signed = MailboxWriteProof::signed_bytes(&mailbox_id(1), TIMESTAMP, &digest);
-    let libsignal_key = curve_key::to_libsignal(&public(&key).serialize()).expect("key");
     assert!(
-        libsignal_key.verify_signature(&signed, &malleated),
+        libsignal_accepts(&public(&key).serialize(), &signed, &malleated),
         "libsignal alone accepts s + L"
     );
     let forged = MailboxWriteProof::from_parts(TIMESTAMP, &malleated).expect("64 bytes");

@@ -18,4 +18,5 @@
 pub mod argon2_methods;
 pub mod argon2_types;
 pub mod libsignal;
+pub mod libsignal_keys;
 pub mod ml_dsa_calls;

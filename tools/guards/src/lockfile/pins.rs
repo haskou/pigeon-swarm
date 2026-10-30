@@ -43,7 +43,9 @@ const LIBSIGNAL_SOURCE: &str = "git+https://github.com/signalapp/libsignal?rev=b
 /// `digest`, `sha2`, `hkdf`, `hmac`, `rand`, `rand_core`, `getrandom`, `tokio`,
 /// `web-sys` and `libsignal-protocol` are pinned ahead of the cards that add their generated sets (PS-771, PS-752,
 /// PS-757, PS-759, PS-760, PS-765, PS-770, PS-772), so no card can add an entry
-/// set over an unpinned version.
+/// set over an unpinned version. `libsignal-core` and `libsignal-protocol` carry the
+/// key bans of PS-785 (generated from their rustdoc JSON by `key-bans/generate.py`): a
+/// bump of either fails until the set is generated again.
 pub const REVIEWED_PINS: &[PinRow] = &[
     PinRow {
         package: "argon2",
@@ -74,6 +76,11 @@ pub const REVIEWED_PINS: &[PinRow] = &[
         package: "hmac",
         versions: &["0.13.0"],
         source: PinSource::CratesIo,
+    },
+    PinRow {
+        package: "libsignal-core",
+        versions: &["0.1.0"],
+        source: PinSource::Exact(LIBSIGNAL_SOURCE),
     },
     PinRow {
         package: "libsignal-protocol",

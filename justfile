@@ -33,6 +33,7 @@ ci-selftest:
     bash tools/dev/disk-guard-selftest.sh
     bash tools/dev/mutate-selftest.sh
     bash tools/dev/wasm/selftest.sh
+    bash tools/dev/keylint-image-selftest.sh
     bash tools/dev/sccache-selftest.sh
     bash tools/dev/product-artifact-check-selftest.sh
     bash tools/dev/nextest-groups-selftest.sh
@@ -159,7 +160,7 @@ e2e:
 
 # Licences compatible with AGPL-3.0-only, advisories (RustSec, fetched
 # read-only), duplicate versions, sources. Policy: deny.toml, for the product
-# workspace and for the guard tool (its own workspace and lockfile).
+# workspace, for the guard tool and for the key-type lint (each its own workspace and lockfile).
 deny:
     # Unmatched skips/git allowances are an error: stale exceptions must go.
     cargo deny --locked check -D unmatched-skip -D unmatched-source
@@ -168,6 +169,8 @@ deny:
     # section must equal the root one: diff fails on drift.
     diff <(sed -n '/^\[licenses\]/,/^\[bans\]/p' deny.toml | sed '$d') <(sed -n '/^\[licenses\]/,/^\[bans\]/p' tools/guards/deny.toml | sed '$d')
     cargo deny --manifest-path tools/guards/Cargo.toml --config tools/guards/deny.toml --locked check -D unmatched-skip -D unmatched-source
+    # The key-type lint workspace (PS-796, tools/guards/keylint, own lockfile) under the same config.
+    cargo deny --manifest-path tools/guards/keylint/Cargo.toml --config tools/guards/deny.toml --locked check -D unmatched-skip -D unmatched-source
 
 # REUSE 3.3 compliance of the repository minus studio tooling and build
 # output, with negative controls (see tools/guards/reuse-lint.sh).
@@ -175,12 +178,17 @@ reuse:
     bash tools/guards/reuse-lint.sh
 
 # Architecture rules of spec §2.2: the guard tool's own checks and fixture
-# tests first (so a broken guard cannot pass), then the real workspace.
+# tests first (so a broken guard cannot pass), then the real workspace. The last line is the key-type
+# lint (PS-796): a rustc driver on the pinned analysis nightly that refuses libsignal key types outside
+# crates/crypto/src/keys over every unit of every member. It runs only in the derived analysis image,
+# which `./dev just guards` selects by itself (docs/dev.md "Key-type lint"), and FAILS in any other
+# image: a lint that cannot run never passes.
 guards:
     cargo fmt --manifest-path tools/guards/Cargo.toml --check
     cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings
     cargo nextest run --manifest-path tools/guards/Cargo.toml --locked
     cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members
+    bash tools/guards/keylint/run.sh
 
 # Generated clippy blocks of tools/guards/clippy-bans.toml (PS-771, plan decision D3): rebuilt
 # from the rustdoc JSON of the pinned nightly (tools/refactor/Dockerfile, analysis only), in a

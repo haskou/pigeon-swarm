@@ -4,14 +4,14 @@
 
 use std::sync::Arc;
 
-use libsignal_protocol::{KeyPair, kem};
-
 use super::*;
 use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::identity::IdentityPrivateKey;
+use crate::keys::test_support::{
+    kyber_record_halves, real_curve_private_bytes, real_curve_public_bytes, real_kem_pair_bytes,
+};
 use crate::prekey_batch::generate_one_time_prekeys;
 use crate::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID};
-use crate::random::AbortingRng;
 use crate::seed::Seed;
 use crate::test_directory::{DevicePeer, Offer, SEED_V1, SEED_V2, offer_holding};
 
@@ -92,16 +92,8 @@ fn sealed_prekeys_open_with_their_root_key_to_the_same_prekeys() {
     assert_eq!(opened.one_time_prekey_ids(), prekeys.one_time_prekey_ids());
     let (original, reread) = (prekeys.kyber.to_record(), opened.kyber.to_record());
     assert_eq!(
-        original
-            .expect("record")
-            .secret_key()
-            .expect("key")
-            .serialize(),
-        reread
-            .expect("record")
-            .secret_key()
-            .expect("key")
-            .serialize()
+        kyber_record_halves(&original.expect("record")).1,
+        kyber_record_halves(&reread.expect("record")).1
     );
 }
 
@@ -261,11 +253,8 @@ fn two_one_time_prekeys_with_the_same_id_are_not_sealed() {
     let root_key = RootKey::generate(None);
     let (_, mut prekeys) = prekeys_holding(2);
     let repeated = prekeys.one_time[0].id();
-    prekeys.one_time[1] = crate::prekeys::OneTimePrekeySecret::new(
-        repeated,
-        &libsignal_protocol::KeyPair::generate(&mut crate::random::AbortingRng),
-    )
-    .expect("secret");
+    let (public, private) = crate::keys::generate_pair().expect("pair");
+    prekeys.one_time[1] = crate::prekeys::OneTimePrekeySecret::new(repeated, public, private);
     assert_eq!(
         prekeys.seal(&root_key).err(),
         Some(LocalProtectionError::DuplicateOneTimePrekeyId)
@@ -370,7 +359,7 @@ fn a_curve_private_key_that_does_not_derive_its_public_key_is_refused() {
             .is_ok(),
             "{name}: control"
         );
-        let stranger = KeyPair::generate(&mut AbortingRng).private_key.serialize();
+        let stranger = real_curve_private_bytes();
         assert_ne!(stranger.as_slice(), own.as_slice());
         assert!(
             malformed(open_it(
@@ -393,7 +382,7 @@ fn a_curve_public_key_that_the_private_key_does_not_derive_is_refused() {
         ("signed", SIGNED_PUBLIC_AT),
         ("one-time", ONE_TIME_PUBLIC_AT),
     ] {
-        let stranger = KeyPair::generate(&mut AbortingRng).public_key.serialize();
+        let stranger = real_curve_public_bytes();
         assert!(
             malformed(open_it(
                 &root_key,
@@ -412,9 +401,7 @@ fn a_kyber_public_key_that_the_secret_key_does_not_embed_is_refused() {
     let root_key = RootKey::generate(None);
     let (_, prekeys) = prekeys_holding(1);
     let canonical = plaintext_of(&prekeys);
-    let stranger = kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut AbortingRng);
-    let stranger_public = stranger.public_key.serialize();
-    let stranger_secret = stranger.secret_key.serialize();
+    let (stranger_public, stranger_secret) = real_kem_pair_bytes();
 
     let own_public = canonical[KYBER_PUBLIC_AT..KYBER_PUBLIC_AT + 1569].to_vec();
     assert!(

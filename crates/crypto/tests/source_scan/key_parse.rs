@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The rule "public key bytes are parsed in one place" (PS-425; ADR 0001
 //! section 2.9): `PublicKey::deserialize` and `kem::PublicKey::deserialize` are
-//! named only in `curve_key` and `bundle_wire`, the two modules that check the
+//! named only in `keys`, the adapter whose newtypes check the
 //! canonical form first. libsignal's own parser keeps trailing bytes and bit 255
 //! and accepts non-canonical aliases, so a third caller would be a second,
 //! weaker parser.
@@ -35,7 +35,7 @@
 //! A second rule of the same scan covers `KeyPair::from_public_and_private`
 //! (`KeyPair` and `kem::KeyPair`, with aliases), which parses both halves through
 //! the same libsignal code and checks that they belong together not at all. It is
-//! named only in `prekeys/secrets.rs`, whose `to_record` methods run on values
+//! named only in `keys/records.rs`, whose builders run on values
 //! that `prekeys/secrets/codec.rs` (or key generation) already made, and nowhere
 //! else (PS-426). The two rules share every other mechanism ([`Rule`]).
 //!
@@ -60,7 +60,7 @@
 //! parser, `try_from(PrivateKey)` derives the public half, and `from(KeyPair)`
 //! converts a pair. A syntax scan cannot tell a 32-byte scalar from the bytes of
 //! a serialized pair (both are an argument to `try_from`), so the rule does not
-//! try: it allows exactly `identity.rs`, the one file that derives the pair from
+//! try: it allows the key adapter `keys/`, whose `store.rs` derives the pair from
 //! the stored scalar, and a test pins that the rule sees that file.
 //!
 //! A path that names a watched type is found however it is written: with any
@@ -121,18 +121,18 @@ pub struct Rule {
 }
 
 /// Libsignal's public key parser and the `TryFrom` entry to the same parser
-/// (ADR 0001 section 2.9): only the two modules that check the canonical form
-/// first may name them.
+/// (ADR 0001 section 2.9): only the key adapter (`src/keys/`, PS-785), whose
+/// newtypes check the canonical form first, may name them.
 pub const PUBLIC_KEY_PARSER: Rule = Rule {
     type_name: "PublicKey",
     functions: &["deserialize", "try_from"],
-    allowed: &["curve_key", "bundle_wire"],
+    allowed: &["keys"],
     struct_literal: false,
 };
 
 /// The libsignal identity key parsers (`IdentityKey::decode`, and `try_from`
-/// which calls it): the crate parses identity keys through `curve_key`'s
-/// validated type only, so no file may name them (PS-426).
+/// which calls it): the crate parses identity keys through the validated
+/// `CurvePublicKey` only, so no file may name them (PS-426).
 pub const IDENTITY_KEY_PARSER: Rule = Rule {
     type_name: "IdentityKey",
     functions: &["decode", "try_from"],
@@ -140,29 +140,28 @@ pub const IDENTITY_KEY_PARSER: Rule = Rule {
     struct_literal: false,
 };
 
-/// The pair constructors that check nothing (PS-425, PS-426): `to_record` in
-/// `prekeys/secrets.rs` builds libsignal records from pairs that the codec
-/// already checked. `from_public_and_private` parses both halves and `new`
+/// The pair constructors that check nothing (PS-425, PS-426): `keys/records.rs`
+/// builds libsignal records from pairs that the codec already checked. `from_public_and_private` parses both halves and `new`
 /// takes two parsed keys; both pair them without asking that they belong
 /// together, and so does the struct literal (the fields are public).
 pub const KEY_PAIR_ASSEMBLY: Rule = Rule {
     type_name: "KeyPair",
     functions: &["from_public_and_private", "new"],
-    allowed: &["prekeys/secrets.rs"],
+    allowed: &["keys"],
     struct_literal: true,
 };
 
 /// The ways to assemble libsignal's `IdentityKeyPair` (PS-434): `new` pairs two
 /// parsed keys, `try_from` parses a serialized pair (`&[u8]`) or derives the
 /// public half of a `PrivateKey`, and `from` converts a `KeyPair`. Only
-/// `identity.rs` may: it derives the pair from the stored scalar for the length
-/// of one store callback. `generate` takes no bytes and is not refused. The
+/// the key adapter may (`keys/store.rs` derives the pair from the stored scalar
+/// for the length of one store callback). `generate` takes no bytes and is not refused. The
 /// fields of the type are private in libsignal; the struct literal is refused
 /// anyway, so a future public field cannot open a way around the rule.
 pub const IDENTITY_KEY_PAIR_ASSEMBLY: Rule = Rule {
     type_name: "IdentityKeyPair",
     functions: &["new", "try_from", "from"],
-    allowed: &["identity.rs"],
+    allowed: &["keys"],
     struct_literal: true,
 };
 

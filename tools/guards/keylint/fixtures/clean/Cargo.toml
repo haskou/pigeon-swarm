@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A workspace that holds libsignal key types only inside the adapter module: the lint must pass and every
+# unit of every member (library, library tests, build script, integration test, example, bench) must report.
+[workspace]
+members = ["crates/crypto", "crates/sdk"]
+resolver = "3"

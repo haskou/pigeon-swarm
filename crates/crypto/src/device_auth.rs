@@ -20,17 +20,15 @@
 use pigeon_platform::clock::Clock;
 use zeroize::ZeroizeOnDrop;
 
-use crate::curve_key::{self, PUBLIC_KEY_LEN, PublicKeyBytes};
 use crate::error::{CryptoError, IdentityKeyError};
+use crate::keys::{CurvePrivateKey, CurvePublicKey, PRIVATE_KEY_LEN, PUBLIC_KEY_LEN};
 use crate::local_protection::RootKey;
 use crate::local_protection::hedge_key::HedgeKey;
+use crate::random;
 use crate::random::process_context::{PROCESS, ProcessState};
-use crate::random::{self, AbortingRng};
-use crate::secret::Secret;
-use libsignal_protocol::PrivateKey;
 
 /// Length of the device private scalar.
-pub(crate) const DEVICE_KEY_LEN: usize = 32;
+pub(crate) const DEVICE_KEY_LEN: usize = PRIVATE_KEY_LEN;
 
 /// Length of an `XEdDSA` signature in bytes.
 pub const SIGNATURE_LEN: usize = 64;
@@ -46,7 +44,7 @@ pub const DEVICE_ADDRESS_HASH_LEN: usize = 32;
 /// system generator alone otherwise ([`Self::generate`]); 32 bytes, clamped
 /// when read, as libsignal's own `KeyPair::generate` makes them. No `Debug`,
 /// `Display`, `Clone`, `PartialEq` or `Serialize`.
-pub struct DeviceAuthKey(Secret<[u8; DEVICE_KEY_LEN]>);
+pub struct DeviceAuthKey(CurvePrivateKey);
 
 impl ZeroizeOnDrop for DeviceAuthKey {}
 
@@ -67,7 +65,7 @@ impl DeviceAuthKey {
     /// section 3.6). The `Result` keeps the signature of
     /// [`Self::generate_hedged`].
     pub fn generate() -> Result<Self, CryptoError> {
-        let mut key = Self(Secret::zeroed());
+        let mut key = Self(CurvePrivateKey::zeroed());
         random::fill(key.0.fill_in_place());
         Ok(key)
     }
@@ -97,7 +95,7 @@ impl DeviceAuthKey {
     /// `HK` cannot be derived, which a 32-byte output never causes. A
     /// generator failure aborts the process instead (ADR 0013 section 3.6).
     pub fn generate_hedged(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
-        let mut key = Self(Secret::zeroed());
+        let mut key = Self(CurvePrivateKey::zeroed());
         fill_hedged(&PROCESS, root_key, clock, key.0.fill_in_place())?;
         Ok(key)
     }
@@ -109,12 +107,7 @@ impl DeviceAuthKey {
     /// [`CryptoError::Internal`] if the derived key is not canonical, which an
     /// honest scalar never produces.
     pub fn public_key(&self) -> Result<DeviceAuthPublicKey, CryptoError> {
-        let public = self
-            .scalar()?
-            .public_key()
-            .map_err(|_| CryptoError::Internal)?;
-        let bytes = curve_key::from_libsignal(&public).map_err(|_| CryptoError::Internal)?;
-        Ok(DeviceAuthPublicKey(bytes))
+        self.0.public_key().map(DeviceAuthPublicKey)
     }
 
     /// Signs `message` with `XEdDSA`. Signatures are randomized, so two
@@ -124,20 +117,13 @@ impl DeviceAuthKey {
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
     pub fn sign(&self, message: &[u8]) -> Result<DeviceAuthSignature, CryptoError> {
-        let mut rng = AbortingRng;
-        let signature = self
-            .scalar()?
-            .calculate_signature(message, &mut rng)
-            .map_err(|_| CryptoError::Internal)?;
-        let bytes =
-            <[u8; SIGNATURE_LEN]>::try_from(&*signature).map_err(|_| CryptoError::Internal)?;
-        Ok(DeviceAuthSignature(bytes))
+        self.0.sign(message).map(DeviceAuthSignature)
     }
 
     /// An all-zero key block, for the in-place fill of
     /// `local_protection::device_key_wrap`; never a usable key by itself.
     pub(crate) fn zeroed() -> Self {
-        Self(Secret::zeroed())
+        Self(CurvePrivateKey::zeroed())
     }
 
     /// Write access to the key block, so the wrap opens straight into it
@@ -151,10 +137,6 @@ impl DeviceAuthKey {
     /// this type, and only encrypted.
     pub(crate) fn expose(&self) -> &[u8; DEVICE_KEY_LEN] {
         self.0.expose()
-    }
-
-    fn scalar(&self) -> Result<PrivateKey, CryptoError> {
-        PrivateKey::deserialize(self.0.expose()).map_err(|_| CryptoError::Internal)
     }
 }
 
@@ -189,7 +171,7 @@ pub(crate) fn fill_hedged(
 /// section 2.9 point 4: the `DeviceList` device keys get the same check).
 /// Public data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct DeviceAuthPublicKey(PublicKeyBytes);
+pub struct DeviceAuthPublicKey(CurvePublicKey);
 
 impl DeviceAuthPublicKey {
     /// Reads a serialized device public key from outside the crate.
@@ -198,13 +180,13 @@ impl DeviceAuthPublicKey {
     ///
     /// [`IdentityKeyError`] under the same checks as an identity key.
     pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
-        curve_key::validate_public_key(bytes).map(Self)
+        CurvePublicKey::from_serialized(bytes).map(Self)
     }
 
     /// The 33-byte serialization: `0x05` followed by the X25519 `u` coordinate.
     #[must_use]
     pub fn serialize(&self) -> [u8; PUBLIC_KEY_LEN] {
-        self.0
+        self.0.serialize()
     }
 
     /// `SHA-256("pigeon.device-address.v1" || key)`: the device part of the
@@ -231,14 +213,8 @@ impl DeviceAuthPublicKey {
         message: &[u8],
         signature: &DeviceAuthSignature,
     ) -> Result<(), CryptoError> {
-        let key = curve_key::to_libsignal(&self.0).map_err(|_| CryptoError::Internal)?;
-        // `s < L` first: libsignal alone also accepts `s + L` (`curve_key`).
-        let verified = curve_key::signature_scalar_is_canonical(&signature.0) && {
-            #[cfg(feature = "test-support")]
-            crate::work_count::record_classical_signature_check();
-            key.verify_signature(message, &signature.0)
-        };
-        if verified {
+        // `s < L` first: libsignal alone also accepts `s + L` (`keys::curve`).
+        if self.0.verify_xeddsa(message, &signature.0) {
             Ok(())
         } else {
             Err(CryptoError::InvalidSignature)
@@ -281,8 +257,8 @@ mod tests {
     /// secret types.
     #[test]
     fn device_auth_key_is_zeroize_on_drop_heap_storage() {
-        const _: fn(DeviceAuthKey) -> Secret<[u8; DEVICE_KEY_LEN]> = |key| key.0;
-        assert_zeroize_on_drop::<Secret<[u8; DEVICE_KEY_LEN]>>();
+        const _: fn(DeviceAuthKey) -> CurvePrivateKey = |key| key.0;
+        assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<DeviceAuthKey>();
         assert_eq!(size_of::<DeviceAuthKey>(), size_of::<usize>());
     }
@@ -335,9 +311,12 @@ mod tests {
         let public = key.public_key().expect("public");
         let signature = key.sign(b"challenge").expect("sign");
         assert_eq!(public.verify(b"challenge", &signature), Ok(()));
-        let malleated = crate::curve_key::tests::with_group_order_added(signature.as_bytes());
-        let libsignal_key = curve_key::to_libsignal(&public.0).expect("key");
-        assert!(libsignal_key.verify_signature(b"challenge", &malleated));
+        let malleated = crate::keys::test_support::with_group_order_added(signature.as_bytes());
+        assert!(crate::keys::test_support::libsignal_accepts(
+            &public.serialize(),
+            b"challenge",
+            &malleated
+        ));
         assert_eq!(
             public.verify(b"challenge", &DeviceAuthSignature(malleated)),
             Err(CryptoError::InvalidSignature)

@@ -238,49 +238,6 @@ fn rejected_aliases_would_have_hashed_to_a_different_account_id() {
     assert_eq!(account_id_hash_of_raw(&base_point_alias), U9_PLUS_P_HASH);
 }
 
-/// Canary (ADR 0001 section 2.6): if upstream ever changes these facts, the
-/// ADR is revisited. The canonical validation stays either way.
-#[test]
-fn libsignal_hazards_are_still_true() {
-    fn assert_copy<T: Copy>() {}
-    assert_copy::<libsignal_protocol::PrivateKey>();
-    assert_copy::<libsignal_protocol::IdentityKeyPair>();
-}
-
-/// Canary (ADR 0001 section 2.9): libsignal reads the alias, tolerates trailing
-/// bytes and verifies one `XEdDSA` signature under both encodings.
-#[test]
-fn libsignal_accepts_noncanonical_keys_still_true() {
-    use libsignal_protocol::{PrivateKey, PublicKey};
-    use rand09::TryRngCore as _;
-
-    let private = PrivateKey::deserialize(&[0x2a; 32]).expect("32 bytes");
-    let public = private.public_key().expect("public key");
-    let canonical = public.serialize();
-    let mut alias = canonical.to_vec();
-    alias[32] |= 0x80;
-    let mut trailing = canonical.to_vec();
-    trailing.push(0);
-
-    assert!(PublicKey::deserialize(&alias).is_ok(), "alias is read");
-    assert!(
-        PublicKey::deserialize(&trailing).is_ok(),
-        "trailing byte tolerated"
-    );
-
-    let message = b"canary";
-    let mut rng = rand09::rngs::OsRng.unwrap_err();
-    let signature = private
-        .calculate_signature(message, &mut rng)
-        .expect("sign");
-    let alias_key = PublicKey::deserialize(&alias).expect("alias");
-    assert!(public.verify_signature(message, &signature));
-    assert!(
-        alias_key.verify_signature(message, &signature),
-        "same signature, both encodings"
-    );
-}
-
 /// Little-endian comparison `candidate < p`.
 fn below_prime(candidate: &[u8; 32]) -> bool {
     for (a, b) in candidate.iter().rev().zip(prime().iter().rev()) {
@@ -334,20 +291,5 @@ proptest! {
                 Some(IdentityKeyError::NotCanonical)
             );
         }
-    }
-
-    /// Every honest key (a base-point multiple) is accepted, and its bit-255
-    /// alias is not, so the generator of the property above is not vacuous.
-    #[test]
-    fn every_honest_key_is_accepted_and_its_alias_is_not(scalar in prop::array::uniform32(any::<u8>())) {
-        let private = libsignal_protocol::PrivateKey::deserialize(&scalar).expect("32 bytes");
-        let public = private.public_key().expect("public key").serialize();
-        prop_assert!(IdentityPublicKey::from_serialized(&public).is_ok());
-        let mut aliased = public.to_vec();
-        aliased[32] |= 0x80;
-        prop_assert_eq!(
-            IdentityPublicKey::from_serialized(&aliased).err(),
-            Some(IdentityKeyError::NotCanonical)
-        );
     }
 }

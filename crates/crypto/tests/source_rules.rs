@@ -1175,7 +1175,7 @@ fn each_refusal_of_the_prk_rule_says_why() {
 
 const KEY_PARSE_FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/key_parse");
 
-/// Ways to name `PublicKey::deserialize` outside `curve_key` and `bundle_wire`
+/// Ways to name `PublicKey::deserialize` outside the key adapter `keys`
 /// that the rule must report. Checked against the directory.
 const KEY_PARSE_VIOLATIONS: &[&str] = &[
     "alias_of_an_alias",
@@ -1442,10 +1442,10 @@ fn files(sources: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// ADR 0001 section 2.9: the canonical-form checks live in `curve_key` and
-/// `bundle_wire`; a third caller of libsignal's parser would skip them.
+/// ADR 0001 section 2.9: the canonical-form checks live in the key adapter
+/// `keys`; a caller of libsignal's parser elsewhere would skip them.
 #[test]
-fn public_key_bytes_are_parsed_only_by_curve_key_and_bundle_wire() {
+fn public_key_bytes_are_parsed_only_by_the_key_adapter() {
     let sources = product_sources();
     let uses = key_parse::public_key_parse_uses(&sources).expect("the product source is judged");
     let mut parsers: Vec<&str> = uses.iter().map(|(file, _)| file.as_str()).collect();
@@ -1453,7 +1453,7 @@ fn public_key_bytes_are_parsed_only_by_curve_key_and_bundle_wire() {
     parsers.dedup();
     assert_eq!(
         parsers,
-        ["bundle_wire.rs", "curve_key.rs"],
+        ["keys/curve.rs", "keys/kem.rs"],
         "the rule sees both allowed parsers, so it is not vacuous"
     );
     assert_eq!(key_parse::outside_the_parser_modules(uses), []);
@@ -1537,10 +1537,10 @@ fn product_sources() -> Vec<(String, String)> {
 }
 
 /// PS-426: `KeyPair::from_public_and_private` pairs two keys without checking
-/// that they belong together; only `to_record` in `prekeys/secrets.rs` (after
-/// the codec or generation made the pair) may name it.
+/// that they belong together; only `keys/records.rs` (after the codec or
+/// generation made the pair) may name it.
 #[test]
-fn a_key_pair_is_assembled_from_bytes_only_by_prekeys_secrets() {
+fn a_key_pair_is_assembled_from_bytes_only_by_the_records_adapter() {
     let uses = key_parse::uses_of(&product_sources(), &KEY_PAIR_ASSEMBLY)
         .expect("the product source is judged");
     let mut files: Vec<&str> = uses.iter().map(|(file, _)| file.as_str()).collect();
@@ -1548,13 +1548,13 @@ fn a_key_pair_is_assembled_from_bytes_only_by_prekeys_secrets() {
     files.dedup();
     assert_eq!(
         files,
-        ["prekeys/secrets.rs"],
+        ["keys/records.rs"],
         "the rule sees the allowed file, so it is not vacuous"
     );
     assert_eq!(key_parse::outside(uses, &KEY_PAIR_ASSEMBLY), []);
 }
 
-/// PS-426: the crate parses identity keys through `curve_key`'s validated type;
+/// PS-426: the crate parses identity keys through the validated `CurvePublicKey`;
 /// libsignal's `IdentityKey::decode` is named nowhere.
 #[test]
 fn libsignals_identity_key_parser_is_named_nowhere_in_the_product_source() {
@@ -1563,17 +1563,17 @@ fn libsignals_identity_key_parser_is_named_nowhere_in_the_product_source() {
     assert_eq!(uses, []);
 }
 
-/// PS-434: `IdentityKeyPair` is assembled in `identity.rs` alone, from the
+/// PS-434: `IdentityKeyPair` is assembled in `keys/store.rs` alone, from the
 /// stored scalar. A syntax scan cannot tell that scalar from the bytes of a
 /// serialized pair (both go to `try_from`), so the rule allows the file, and
 /// this test pins that it sees the file and the one derivation in it.
 #[test]
-fn an_identity_key_pair_is_assembled_only_by_identity_rs_in_one_place() {
+fn an_identity_key_pair_is_assembled_only_by_the_store_adapter_in_one_place() {
     let uses = key_parse::uses_of(&product_sources(), &IDENTITY_KEY_PAIR_ASSEMBLY)
         .expect("the product source is judged");
     assert_eq!(
         uses,
-        [("identity.rs".to_owned(), "libsignal_pair".to_owned())],
+        [("keys/store.rs".to_owned(), "identity_key_pair".to_owned())],
         "the rule sees the one derivation from the scalar, so it is not vacuous"
     );
     assert_eq!(key_parse::outside(uses, &IDENTITY_KEY_PAIR_ASSEMBLY), []);
@@ -1589,25 +1589,29 @@ fn every_planted_way_to_assemble_an_identity_key_pair_is_reported_and_the_accept
     );
 }
 
-/// The criterion of PS-434: outside `identity.rs` every planted shape is a
+/// The criterion of PS-434: outside `keys/` every planted shape is a
 /// violation, and the derivation of the pair from a scalar is one too, while in
-/// `identity.rs` it is allowed.
+/// `keys/store.rs` it is allowed.
 #[test]
-fn an_identity_key_pair_assembly_is_a_violation_outside_identity_rs_and_allowed_in_it() {
+fn an_identity_key_pair_assembly_is_a_violation_outside_the_key_adapter_and_allowed_in_it() {
     let rule = &IDENTITY_KEY_PAIR_ASSEMBLY;
     let planted = fixtures_in(KEY_PARSE_FIXTURES, "identity_pair_violations")
         .into_iter()
         .chain(fixtures_in(KEY_PARSE_FIXTURES, "identity_pair_allowed"));
     for (name, text) in planted {
-        for file in ["identity_store.rs", "identity_records.rs", "lib.rs"] {
+        for file in ["identity.rs", "identity_records.rs", "lib.rs"] {
             let uses = key_parse::uses_of(&[(file.to_owned(), text.clone())], rule)
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
             assert!(!uses.is_empty(), "{name}: not reported");
             assert_eq!(key_parse::outside(uses.clone(), rule), uses, "{name}");
         }
-        let uses = key_parse::uses_of(&[("identity.rs".to_owned(), text)], rule)
+        let uses = key_parse::uses_of(&[("keys/store.rs".to_owned(), text)], rule)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-        assert_eq!(key_parse::outside(uses, rule), [], "{name} in identity.rs");
+        assert_eq!(
+            key_parse::outside(uses, rule),
+            [],
+            "{name} in keys/store.rs"
+        );
     }
 }
 
@@ -1618,13 +1622,13 @@ fn the_derivation_of_an_identity_key_pair_from_a_scalar_is_reported_in_its_funct
         .find(|(name, _)| name == "derivation_from_a_scalar")
         .expect("fixture exists");
     let uses = key_parse::uses_of(
-        &[("identity.rs".to_owned(), text)],
+        &[("keys/store.rs".to_owned(), text)],
         &IDENTITY_KEY_PAIR_ASSEMBLY,
     )
     .expect("judged");
     assert_eq!(
         uses,
-        [("identity.rs".to_owned(), "libsignal_pair".to_owned())]
+        [("keys/store.rs".to_owned(), "libsignal_pair".to_owned())]
     );
 }
 
@@ -1659,59 +1663,43 @@ fn the_macro_scan_tells_generic_arguments_from_a_qualified_path() {
 
 #[test]
 fn the_allowed_files_of_each_key_parse_rule_are_exact() {
-    let in_codec = ("prekeys/secrets/codec.rs".to_owned(), String::new());
-    let in_secrets = ("prekeys/secrets.rs".to_owned(), String::new());
-    let elsewhere = ("prekeys.rs".to_owned(), String::new());
-    let outside = |rule: &Rule| {
-        key_parse::outside(
-            vec![in_codec.clone(), in_secrets.clone(), elsewhere.clone()],
-            rule,
-        )
-    };
-    // The pair rule allows the one file, not the directory below it.
-    assert_eq!(
-        outside(&KEY_PAIR_ASSEMBLY),
-        [in_codec.clone(), elsewhere.clone()]
-    );
-    // The identity rule allows nothing.
-    assert_eq!(outside(&IDENTITY_KEY_PARSER).len(), 3);
-    // The identity pair rule allows `identity.rs` and nothing near its name.
-    let near_identity: Vec<key_parse::Use> = [
+    let names = [
+        "keys/records.rs",
+        "keys/deeper/x.rs",
+        "keys.rs.bak",
+        "keys_other.rs",
+        "x/keys/y.rs",
+        "Keys/x.rs",
+        "prekeys/secrets.rs",
         "identity.rs",
-        "identity_store.rs",
-        "identity_records.rs",
-        "identity/x.rs",
-        "identity.rs.bak",
-        "x/identity.rs",
-        "Identity.rs",
-    ]
-    .iter()
-    .map(|file| ((*file).to_owned(), String::new()))
-    .collect();
-    let refused: Vec<String> = key_parse::outside(near_identity, &IDENTITY_KEY_PAIR_ASSEMBLY)
-        .into_iter()
-        .map(|(file, _)| file)
-        .collect();
-    assert_eq!(
-        refused,
-        [
-            "identity_store.rs",
-            "identity_records.rs",
-            "identity/x.rs",
-            "identity.rs.bak",
-            "x/identity.rs",
-            "Identity.rs",
-        ]
-    );
-    let parser = vec![
-        ("curve_key.rs".to_owned(), String::new()),
-        ("bundle_wire/x.rs".to_owned(), String::new()),
-        ("curve_key_other.rs".to_owned(), String::new()),
     ];
-    assert_eq!(
-        key_parse::outside_the_parser_modules(parser),
-        [("curve_key_other.rs".to_owned(), String::new())]
-    );
+    let uses = || -> Vec<key_parse::Use> {
+        names
+            .iter()
+            .map(|file| ((*file).to_owned(), String::new()))
+            .collect()
+    };
+    let refused = |rule: &Rule| -> Vec<String> {
+        key_parse::outside(uses(), rule)
+            .into_iter()
+            .map(|(file, _)| file)
+            .collect()
+    };
+    // The pair, the parser and the identity-pair rules allow the key adapter
+    // directory and nothing near its name.
+    let expected = [
+        "keys.rs.bak",
+        "keys_other.rs",
+        "x/keys/y.rs",
+        "Keys/x.rs",
+        "prekeys/secrets.rs",
+        "identity.rs",
+    ];
+    assert_eq!(refused(&KEY_PAIR_ASSEMBLY), expected);
+    assert_eq!(refused(&IDENTITY_KEY_PAIR_ASSEMBLY), expected);
+    assert_eq!(refused(&key_parse::PUBLIC_KEY_PARSER), expected);
+    // The identity key rule allows nothing.
+    assert_eq!(refused(&IDENTITY_KEY_PARSER).len(), names.len());
 }
 
 #[test]
@@ -1966,36 +1954,6 @@ fn files_loaded_by_a_cfg_test_module_declaration_are_not_product_code() {
     ]);
     let uses = key_parse::public_key_parse_uses(&sources).expect("judged");
     assert_eq!(uses, [("product/helper.rs".to_owned(), "other".to_owned())]);
-}
-
-#[test]
-fn only_curve_key_and_bundle_wire_may_name_the_public_key_parser() {
-    let uses: Vec<key_parse::Use> = [
-        "curve_key.rs",
-        "curve_key/canonical.rs",
-        "bundle_wire.rs",
-        "bundle_wire/kyber.rs",
-        "curve_key_helpers.rs",
-        "prekeys/curve_key.rs",
-        "bundle_wire_extra.rs",
-        "identity_store.rs",
-    ]
-    .iter()
-    .map(|file| ((*file).to_owned(), "f".to_owned()))
-    .collect();
-    let files_left: Vec<String> = key_parse::outside_the_parser_modules(uses)
-        .into_iter()
-        .map(|(file, _)| file)
-        .collect();
-    assert_eq!(
-        files_left,
-        [
-            "curve_key_helpers.rs",
-            "prekeys/curve_key.rs",
-            "bundle_wire_extra.rs",
-            "identity_store.rs"
-        ]
-    );
 }
 
 /// The normalising steps of the scan must not hide code: a cfg(test) on a

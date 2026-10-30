@@ -7,11 +7,11 @@ use pigeon_proto::mailbox_v1::{INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN};
 use super::tests::{
     CREATED_AT_MS, bundle_bytes, fields_of, forge, identity, message, parse, sign_bytes, signed,
 };
-use crate::curve_key::tests::with_group_order_added;
 use crate::identity_records::linking_bundle::error::LinkingBundleError;
 use crate::identity_records::linking_bundle::fingerprint::LinkingFingerprint;
 use crate::identity_records::linking_bundle::temporary::sign_linking_bundle;
 use crate::identity_records::linking_bundle::verified::VerifiedLinkingBundle;
+use crate::keys::test_support::with_group_order_added;
 
 const BUNDLE_SIGNATURE_AT: usize = 1817;
 const SIGNED_PREKEY_SIGNATURE_AT: usize = 108;
@@ -81,11 +81,11 @@ fn a_prekey_signature_by_a_foreign_key_is_refused() {
     let foreign = super::tests::identity();
     for which in 0..2 {
         let mut fields = fields_of(&identity);
-        let foreign_signer = foreign.test_signer().expect("signer");
+        let foreign_signer = foreign.test_signer();
         if which == 0 {
-            fields.signed_prekey_signature = sign_bytes(&foreign_signer, &fields.signed_prekey);
+            fields.signed_prekey_signature = sign_bytes(foreign_signer, &fields.signed_prekey);
         } else {
-            fields.kyber_prekey_signature = sign_bytes(&foreign_signer, &*fields.kyber_prekey);
+            fields.kyber_prekey_signature = sign_bytes(foreign_signer, &*fields.kyber_prekey);
         }
         let bytes = forge(&fields, identity.account_id().as_bytes(), &identity);
         assert_eq!(
@@ -104,7 +104,7 @@ fn a_bundle_signed_under_another_domain_is_refused() {
     other.extend_from_slice(identity.account_id().as_bytes());
     other.extend_from_slice(&fields.signed_part());
     let mut forged = fields.clone();
-    forged.bundle_signature = sign_bytes(&identity.test_signer().expect("signer"), &other);
+    forged.bundle_signature = sign_bytes(identity.test_signer(), &other);
     assert_eq!(
         refused(&*forged.encode().expect("encodes")),
         LinkingBundleError::InvalidSignature
@@ -118,7 +118,7 @@ fn a_bundle_signed_without_the_account_in_the_message_is_refused() {
     let mut bare = LINKING_BUNDLE_DOMAIN.to_vec();
     bare.extend_from_slice(&fields.signed_part());
     let mut forged = fields.clone();
-    forged.bundle_signature = sign_bytes(&identity.test_signer().expect("signer"), &bare);
+    forged.bundle_signature = sign_bytes(identity.test_signer(), &bare);
     assert_eq!(
         refused(&*forged.encode().expect("encodes")),
         LinkingBundleError::InvalidSignature
@@ -130,7 +130,7 @@ fn a_non_canonical_scalar_is_refused_in_each_of_the_three_signatures() {
     let identity = identity();
     let bytes = bundle_bytes(&identity);
     let bundle = parse(&bytes);
-    let key = identity.identity_public_key().to_libsignal().expect("key");
+    let key = identity.identity_public_key().serialize();
     let message = message(identity.account_id().as_bytes(), bundle.fields());
     let kyber = bundle.fields().kyber_prekey.to_vec();
     let signed_prekey = bundle.fields().signed_prekey.to_vec();
@@ -142,7 +142,7 @@ fn a_non_canonical_scalar_is_refused_in_each_of_the_three_signatures() {
         let original = signature_at(&bytes, at);
         let second_encoding = with_group_order_added(&original);
         assert!(
-            key.verify_signature(signed, &second_encoding),
+            crate::keys::test_support::libsignal_accepts(&key, signed, &second_encoding),
             "control: libsignal alone accepts s + L at {at}"
         );
         let mut changed = bytes;
@@ -159,8 +159,11 @@ fn a_non_canonical_scalar_is_refused_in_each_of_the_three_signatures() {
 fn a_changed_signed_field_breaks_the_bundle_signature() {
     let bytes = bundle_bytes(&identity());
     // created_at, registration id, signed prekey id, Kyber prekey id, and a
-    // byte of the Kyber key (the key is covered by its own signature too).
-    for at in [1809, 70, 74, 175, 700] {
+    // byte of the Kyber key (the key is covered by its own signature too). The
+    // byte is in the public seed at the end of the key (offset 176 + 1 + 1536
+    // + 3): a flipped bit in a packed coefficient can leave the range 0..3329,
+    // and the key form is refused before any signature is checked.
+    for at in [1809, 70, 74, 175, 1716] {
         let mut changed = bytes;
         changed[at] ^= 0x01;
         assert_eq!(

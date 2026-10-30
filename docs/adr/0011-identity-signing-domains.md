@@ -213,7 +213,7 @@ both signatures over the rebuilt bytes, never over received bytes. **One encodin
 (security-lead finding on PS-020): at libsignal `b2a5c30`, `verify_signature` (`rust/core/src/curve/curve25519.rs`)
 refuses only `s >= 2^253` and then reduces `s` modulo `L`, so `R || s` and `R || s + L` both verify. Every Pigeon
 `XEdDSA` verifier (identity records and device authentication proofs) refuses `s >= L` first
-(`crates/crypto/src/curve_key.rs`, `signature_scalar_is_canonical`; tests with the `s + L` variant of the frozen
+(`crates/crypto/src/keys/curve.rs`, `signature_scalar_is_canonical`; tests with the `s + L` variant of the frozen
 `IdentityDoc` vector).
 
 **Which keys verify.** An `IdentityDoc` is verified with its own two keys: its identity key must hash to the account
@@ -777,7 +777,7 @@ the same bytes differ, and both verify.
   any curve work (`signature_scalar_is_canonical`, "One encoding of the classical signature" above).
 - V2. `base_key` is the base key of the `PreKeySignalMessage` that libsignal decrypted into this unbound first message
   (`PreKeySignalMessage::base_key`, public at `b2a5c30`), never a value from the frame. It is checked in canonical form
-  (`curve_key::from_libsignal`, ADR 0001 §2.9 [A2]) before it is used. A base key libsignal generates is the product of
+  (`CurvePublicKey::from_libsignal_key`, the canonical parser of ADR 0001 §2.9 [A2] and PS-785) before it is used. A base key libsignal generates is the product of
   a clamped scalar and the base point, so it is always canonical and an honest initiator is never refused.
 - V3. The responder rebuilds the 190 bytes: the initiator account is the hash of the envelope's identity key (equal to
   the `IdentityDoc`'s and to the `PreKeySignalMessage`'s, step 4); the initiator device id is the envelope's; the

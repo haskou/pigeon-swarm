@@ -8,5 +8,9 @@ error[E0423]: cannot initialize a tuple struct which contains private fields
 note: constructor is not visible here due to private fields
  --> src/identity.rs
   |
-  | pub struct IdentityPublicKey(PublicKeyBytes);
+  | pub struct IdentityPublicKey(CurvePublicKey);
   |                              ^^^^^^^^^^^^^^ private field
+help: you might have meant to use the `from_curve_key` associated function
+  |
+6 |     let _ = IdentityPublicKey::from_curve_key([0_u8; 33]);
+  |                              ++++++++++++++++

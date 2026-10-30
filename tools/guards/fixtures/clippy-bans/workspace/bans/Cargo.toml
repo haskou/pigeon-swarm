@@ -9,8 +9,10 @@ publish = false
 # the workspace root, so the crates expose the same items.
 [dependencies]
 argon2 = { version = "=0.5.3", default-features = false, features = ["alloc", "simple", "zeroize"] }
+libsignal-core = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
 ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+rand_core = "=0.9.5"
 # Not called here: it hands out values whose type this crate never spells.
 producer = { path = "../../deps/producer" }
 shake = { version = "=0.1.0", default-features = false, features = ["zeroize"] }

@@ -109,13 +109,9 @@ fn the_account_is_derived_from_the_identity_key() {
 #[test]
 fn the_public_identity_key_is_the_public_half_of_the_scalar() {
     let temporary = identity();
-    let derived = temporary
-        .test_signer()
-        .expect("signer")
-        .public_key()
-        .expect("public");
+    let derived = temporary.test_signer().public_key().expect("public");
     assert_eq!(
-        IdentityPublicKey::from_libsignal(&derived).expect("canonical"),
+        IdentityPublicKey::from_curve_key(derived),
         *temporary.identity_public_key()
     );
 }
@@ -165,12 +161,12 @@ fn a_clock_before_the_epoch_stops_generation() {
 #[test]
 fn the_prekey_signatures_in_the_template_verify_under_the_identity_key() {
     let temporary = identity();
-    let key = temporary.identity_public_key().to_libsignal().expect("key");
-    assert!(key.verify_signature(
+    let key = temporary.identity_public_key();
+    assert!(key.verify_xeddsa(
         &temporary.template.signed_prekey,
         &temporary.template.signed_prekey_signature
     ));
-    assert!(key.verify_signature(
+    assert!(key.verify_xeddsa(
         &*temporary.template.kyber_prekey,
         &temporary.template.kyber_prekey_signature
     ));

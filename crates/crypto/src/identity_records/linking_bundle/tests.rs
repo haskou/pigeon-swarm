@@ -7,7 +7,6 @@
 //! call, so the negative tests exercise the verifier, not a hand-made byte
 //! pattern.
 
-use libsignal_protocol::PrivateKey;
 use pigeon_proto::mailbox_v1::LINKING_BUNDLE_DOMAIN;
 use pigeon_proto::mailbox_v1::limits::LINKING_BUNDLE_BYTES;
 
@@ -15,7 +14,7 @@ use super::bundle::{Fields, LinkingBundle};
 use super::temporary::{TemporaryIdentity, sign_linking_bundle};
 use super::verified::VerifiedLinkingBundle;
 use crate::clock::tests::clock_at_millis;
-use crate::random::AbortingRng;
+use crate::keys::CurvePrivateKey;
 
 /// The creation time of the bundles of these tests.
 pub(super) const CREATED_AT_MS: u64 = 1_761_300_000_000;
@@ -61,19 +60,10 @@ pub(super) fn forge(
     signer: &TemporaryIdentity,
 ) -> [u8; LINKING_BUNDLE_BYTES] {
     let mut forged = fields.clone();
-    forged.bundle_signature = sign_bytes(
-        &signer.test_signer().expect("signer"),
-        &message(account, fields),
-    );
+    forged.bundle_signature = sign_bytes(signer.test_signer(), &message(account, fields));
     *forged.encode().expect("encodes")
 }
 
-pub(super) fn sign_bytes(signer: &PrivateKey, message: &[u8]) -> [u8; 64] {
-    let mut rng = AbortingRng;
-    signer
-        .calculate_signature(message, &mut rng)
-        .expect("signs")
-        .as_ref()
-        .try_into()
-        .expect("64 bytes")
+pub(super) fn sign_bytes(signer: &CurvePrivateKey, message: &[u8]) -> [u8; 64] {
+    signer.sign(message).expect("signs")
 }

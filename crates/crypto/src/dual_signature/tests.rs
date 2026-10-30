@@ -380,10 +380,13 @@ fn a_classical_signature_with_the_group_order_added_is_refused() {
         Ok(())
     );
 
-    let malleated = crate::curve_key::tests::with_group_order_added(record.signature.classical());
-    let libsignal_key = signer.public.to_libsignal().expect("key");
+    let malleated = crate::keys::test_support::with_group_order_added(record.signature.classical());
     assert!(
-        libsignal_key.verify_signature(&message, &malleated),
+        crate::keys::test_support::libsignal_accepts(
+            &signer.public.serialize(),
+            &message,
+            &malleated
+        ),
         "control: libsignal alone accepts s + L"
     );
     let mangled =

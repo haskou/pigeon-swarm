@@ -12,13 +12,12 @@
 //! (one send, no one-time prekey, memory only) is
 //! `session::linking::ProvisioningSession::start` (PS-680).
 
-use libsignal_protocol::{IdentityKey, KyberPreKeyId, PreKeyBundle, SignedPreKeyId};
-
 use super::error::{LinkingBundleError, internal};
 use super::verified::VerifiedLinkingBundle;
 use crate::account::AccountId;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
+use crate::keys::bundle::{self as bundle_keys, BundleParts, KyberPart, SignedPart};
 use crate::prekeys::PublicBundle;
 
 /// The temporary device that an existing device provisions. Public data.
@@ -45,18 +44,22 @@ impl VerifiedLinkingTarget {
         let device_id = bundle.device_id();
         let parts = bundle.prekey_parts();
         let identity = *bundle.identity_public_key();
-        let libsignal_bundle = PreKeyBundle::new(
-            bundle.registration_id().get(),
-            device_id.to_libsignal().map_err(internal)?,
-            None,
-            SignedPreKeyId::from(parts.fields.signed_prekey_id),
-            *parts.signed_prekey,
-            parts.fields.signed_prekey_signature.to_vec(),
-            KyberPreKeyId::from(parts.fields.kyber_prekey_id),
-            parts.kyber_prekey.clone(),
-            parts.fields.kyber_prekey_signature.to_vec(),
-            IdentityKey::new(identity.to_libsignal().map_err(internal)?),
-        )
+        let libsignal_bundle = bundle_keys::build(&BundleParts {
+            registration_id: bundle.registration_id().get(),
+            device_id,
+            one_time: None,
+            signed: SignedPart {
+                id: parts.fields.signed_prekey_id,
+                key: *parts.signed_prekey,
+                signature: parts.fields.signed_prekey_signature,
+            },
+            kyber: KyberPart {
+                id: parts.fields.kyber_prekey_id,
+                key: parts.kyber_prekey.clone(),
+                signature: parts.fields.kyber_prekey_signature,
+            },
+            identity,
+        })
         .map_err(internal)?;
         let device_key = *bundle.device_auth_public_key();
         Ok(Self {

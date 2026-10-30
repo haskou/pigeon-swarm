@@ -14,8 +14,8 @@ use std::fmt;
 use pigeon_platform::clock::Clock;
 use zeroize::ZeroizeOnDrop;
 
-use crate::curve_key::{self, PUBLIC_KEY_LEN, PublicKeyBytes};
 use crate::error::{CryptoError, IdentityKeyError};
+use crate::keys::{CurvePublicKey, PUBLIC_KEY_LEN};
 use crate::local_protection::RootKey;
 use crate::mailbox_key::MailboxSignature;
 use crate::mailbox_scalar::{CurveScalar, SCALAR_LEN};
@@ -113,7 +113,7 @@ impl MailboxWriteKey {
 /// not written to a log at info level or above (ADR 0021 section 2.1), so
 /// `Debug` shows only the first four bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MailboxWritePublicKey(PublicKeyBytes);
+pub struct MailboxWritePublicKey(CurvePublicKey);
 
 impl MailboxWritePublicKey {
     /// Reads a serialized write public key from outside the crate.
@@ -122,13 +122,13 @@ impl MailboxWritePublicKey {
     ///
     /// [`IdentityKeyError`] under the same checks as an identity key.
     pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
-        curve_key::validate_public_key(bytes).map(Self)
+        CurvePublicKey::from_serialized(bytes).map(Self)
     }
 
     /// The 33-byte serialization: `0x05` followed by the X25519 `u` coordinate.
     #[must_use]
     pub fn serialize(&self) -> [u8; PUBLIC_KEY_LEN] {
-        self.0
+        self.0.serialize()
     }
 
     /// Checks an `XEdDSA` signature over `message`. A scalar `s >= L` is
@@ -138,7 +138,7 @@ impl MailboxWritePublicKey {
         message: &[u8],
         signature: &MailboxSignature,
     ) -> Result<(), CryptoError> {
-        if curve_key::verify_xeddsa(&self.0, message, signature.as_bytes()) {
+        if self.0.verify_xeddsa(message, signature.as_bytes()) {
             Ok(())
         } else {
             Err(CryptoError::InvalidSignature)
@@ -151,7 +151,10 @@ impl fmt::Debug for MailboxWritePublicKey {
         write!(
             f,
             "MailboxWritePublicKey({:02x}{:02x}{:02x}{:02x}..)",
-            self.0[0], self.0[1], self.0[2], self.0[3]
+            self.0.as_bytes()[0],
+            self.0.as_bytes()[1],
+            self.0.as_bytes()[2],
+            self.0.as_bytes()[3]
         )
     }
 }

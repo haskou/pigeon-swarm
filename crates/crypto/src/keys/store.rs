@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The libsignal `IdentityKeyStore` of one session (crate-private).
+//! The libsignal `IdentityKeyStore` of one session (crate-private, adapter
+//! file: the trait signatures spell `IdentityKey`).
 //!
 //! This is the one place where libsignal's trait forces `IdentityKeyPair` out
 //! by value (ADR 0001 section 2.7 rule 1): `get_identity_key_pair` builds the
@@ -15,7 +16,7 @@
 //! peer's key (a) from the bundle in `process_prekey_bundle` (we initiate) and
 //! (b) from the `PreKeySignalMessage` in `process_prekey` (we accept), and
 //! `is_trusted_identity`/`get_identity` again for every later message. All
-//! three convert the key with [`IdentityPublicKey::from_libsignal`] before
+//! three convert the key with [`CurvePublicKey::from_libsignal_key`] before
 //! comparing or saving, so a non-canonical key is never trusted, stored or used
 //! as a map value. A peer address is the hex of the `AccountId` of its identity
 //! key (see `address`), so a key is trusted only at the address it hashes to:
@@ -38,10 +39,21 @@ use libsignal_protocol::{
     SignalProtocolError,
 };
 
+use super::{CurvePrivateKey, CurvePublicKey};
 use crate::address::names_identity;
+use crate::error::{CryptoError, internal};
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::ready::run_ready;
 
 type Result<T> = std::result::Result<T, SignalProtocolError>;
+
+/// libsignal's pair of the identity scalar, for the length of one store
+/// callback (the pair is `Copy` and never wiped).
+fn identity_key_pair(
+    private: &CurvePrivateKey,
+) -> std::result::Result<IdentityKeyPair, CryptoError> {
+    IdentityKeyPair::try_from(private.to_libsignal_key()?).map_err(|_| CryptoError::Internal)
+}
 
 /// The local identity plus the first-use record of peer identities.
 pub(crate) struct LocalIdentityStore {
@@ -59,10 +71,39 @@ impl LocalIdentityStore {
         }
     }
 
+    /// Pins at `to` the identity `other` holds for `from`, if it holds one (the first
+    /// use of that identity at the new address, as `save_identity` records it).
+    pub(crate) fn copy_identity_from(
+        &mut self,
+        other: &Self,
+        from: &ProtocolAddress,
+        to: &ProtocolAddress,
+    ) -> std::result::Result<(), CryptoError> {
+        let held = run_ready(other.get_identity(from))?.map_err(internal)?;
+        if let Some(identity) = held {
+            run_ready(self.save_identity(to, &identity))?.map_err(internal)?;
+        }
+        Ok(())
+    }
+
+    /// Pins at `to` the identity this store holds for `from`, if it holds one.
+    pub(crate) fn move_identity(
+        &mut self,
+        from: &ProtocolAddress,
+        to: &ProtocolAddress,
+    ) -> std::result::Result<(), CryptoError> {
+        let held = run_ready(self.get_identity(from))?.map_err(internal)?;
+        if let Some(identity) = held {
+            run_ready(self.save_identity(to, &identity))?.map_err(internal)?;
+        }
+        Ok(())
+    }
+
     /// Validates a key libsignal hands over, or reports the peer as untrusted:
     /// the key must be canonical and must be the identity `address` names.
     fn canonical(address: &ProtocolAddress, identity: &IdentityKey) -> Result<IdentityPublicKey> {
-        let key = IdentityPublicKey::from_libsignal(identity.public_key())
+        let key = CurvePublicKey::from_libsignal_key(identity.public_key())
+            .map(IdentityPublicKey::from_curve_key)
             .map_err(|_| SignalProtocolError::UntrustedIdentity(address.clone()))?;
         if names_identity(address, &key) {
             Ok(key)
@@ -75,8 +116,7 @@ impl LocalIdentityStore {
 #[async_trait(?Send)]
 impl IdentityKeyStore for LocalIdentityStore {
     async fn get_identity_key_pair(&self) -> Result<IdentityKeyPair> {
-        self.private_key
-            .libsignal_pair()
+        identity_key_pair(self.private_key.curve_key())
             .map_err(|_| SignalProtocolError::InvalidState("identity", "key pair".to_owned()))
     }
 
@@ -113,7 +153,8 @@ impl IdentityKeyStore for LocalIdentityStore {
             return Ok(None);
         };
         let public = key
-            .to_libsignal()
+            .curve_key()
+            .to_libsignal_key()
             .map_err(|_| SignalProtocolError::UntrustedIdentity(address.clone()))?;
         Ok(Some(IdentityKey::new(public)))
     }
@@ -150,7 +191,12 @@ mod tests {
 
     fn public_identity_key(seed: &[u8; 64]) -> IdentityKey {
         let public = identity_for(seed).public_key().expect("public key");
-        IdentityKey::new(public.to_libsignal().expect("libsignal key"))
+        IdentityKey::new(
+            public
+                .curve_key()
+                .to_libsignal_key()
+                .expect("libsignal key"),
+        )
     }
 
     fn store_for(seed: &[u8; 64]) -> LocalIdentityStore {

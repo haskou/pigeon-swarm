@@ -32,18 +32,16 @@
 //! signature (section 2.5 step 5), so a peer without the device key never
 //! learns it.
 
-use libsignal_protocol::{IdentityKey, KyberPreKeyId, PreKeyBundle, SignedPreKeyId};
-use pigeon_proto::directory::limits::KYBER_PREKEY_BYTES;
 use pigeon_proto::directory::{DeviceBundle, KyberPrekey, OneTimePrekey, SignedPrekey};
 
 use crate::account::AccountId;
-use crate::bundle_wire::{curve_public_key, kyber_public_key};
-use crate::curve_key::{self, signature_scalar_is_canonical};
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature};
 use crate::error::{CryptoError, DirectoryError};
 use crate::identity::IdentityPublicKey;
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
+use crate::keys::bundle::{self as bundle_keys, BundleParts, KyberPart, OneTimePart, SignedPart};
+use crate::keys::{CurvePublicKey, KemPublicKey, SIGNATURE_LEN};
 use crate::prekeys::{MAX_PREKEY_ID, PublicBundle};
 
 /// Signs the static part of `bundle` (its one-time prekey, if any, is left
@@ -128,18 +126,22 @@ impl VerifiedDeviceBundle {
             bundle.kyber_prekey.public_key.as_slice(),
             &bundle.kyber_prekey.signature,
         )?;
-        let libsignal_bundle = PreKeyBundle::new(
-            bundle.registration_id,
-            device.device_id().to_libsignal().map_err(internal)?,
-            None,
-            SignedPreKeyId::from(bundle.signed_prekey.id),
-            checked.signed_prekey,
-            bundle.signed_prekey.signature.to_vec(),
-            KyberPreKeyId::from(bundle.kyber_prekey.id),
-            checked.kyber_prekey,
-            bundle.kyber_prekey.signature.to_vec(),
-            IdentityKey::new(checked.identity.to_libsignal().map_err(internal)?),
-        )
+        let libsignal_bundle = bundle_keys::build(&BundleParts {
+            registration_id: bundle.registration_id,
+            device_id: device.device_id(),
+            one_time: None,
+            signed: SignedPart {
+                id: bundle.signed_prekey.id,
+                key: checked.signed_prekey,
+                signature: bundle.signed_prekey.signature,
+            },
+            kyber: KyberPart {
+                id: bundle.kyber_prekey.id,
+                key: checked.kyber_prekey,
+                signature: bundle.kyber_prekey.signature,
+            },
+            identity: checked.identity,
+        })
         .map_err(internal)?;
         Ok(Self {
             device: *device,
@@ -192,8 +194,8 @@ impl VerifiedDeviceBundle {
                 if !(1..=MAX_PREKEY_ID).contains(&prekey.id) {
                     return Err(DirectoryError::InvalidKey);
                 }
-                curve_public_key(&prekey.public_key)
-                    .map(|key| (prekey.id, key))
+                CurvePublicKey::from_serialized(&prekey.public_key)
+                    .map(|key| OneTimePart { id: prekey.id, key })
                     .map_err(|_| DirectoryError::InvalidKey)
             })
             .transpose()?;
@@ -206,8 +208,8 @@ impl VerifiedDeviceBundle {
 struct CheckedKeys {
     identity: IdentityPublicKey,
     device_key: DeviceAuthPublicKey,
-    signed_prekey: libsignal_protocol::PublicKey,
-    kyber_prekey: libsignal_protocol::kem::PublicKey,
+    signed_prekey: CurvePublicKey,
+    kyber_prekey: KemPublicKey,
 }
 
 impl CheckedKeys {
@@ -217,28 +219,23 @@ impl CheckedKeys {
                 .map_err(|_| DirectoryError::InvalidKey)?,
             device_key: DeviceAuthPublicKey::from_serialized(&bundle.device_auth_public_key)
                 .map_err(|_| DirectoryError::InvalidKey)?,
-            signed_prekey: curve_public_key(&bundle.signed_prekey.public_key)
+            signed_prekey: CurvePublicKey::from_serialized(&bundle.signed_prekey.public_key)
                 .map_err(|_| DirectoryError::InvalidKey)?,
-            kyber_prekey: kyber_public_key(bundle.kyber_prekey.public_key.as_slice())
+            kyber_prekey: KemPublicKey::from_serialized(bundle.kyber_prekey.public_key.as_slice())
                 .map_err(|_| DirectoryError::InvalidKey)?,
         })
     }
 }
 
 /// The identity's `XEdDSA` signature over a serialized prekey, with the
-/// canonical-scalar check that libsignal alone does not make (`curve_key`).
+/// canonical-scalar check that libsignal alone does not make
+/// (`CurvePublicKey::verify_xeddsa`).
 fn verify_prekey_signature(
     identity: &IdentityPublicKey,
     serialized_prekey: &[u8],
-    signature: &[u8; curve_key::SIGNATURE_LEN],
+    signature: &[u8; SIGNATURE_LEN],
 ) -> Result<(), DirectoryError> {
-    let identity_key = identity.to_libsignal().map_err(internal)?;
-    let verified = signature_scalar_is_canonical(signature) && {
-        #[cfg(feature = "test-support")]
-        crate::work_count::record_classical_signature_check();
-        identity_key.verify_signature(serialized_prekey, signature)
-    };
-    if verified {
+    if identity.verify_xeddsa(serialized_prekey, signature) {
         Ok(())
     } else {
         Err(invalid_signature())
@@ -251,52 +248,25 @@ fn static_fields(
     device_key: &DeviceAuthPublicKey,
     version: u64,
 ) -> Result<DeviceBundle, CryptoError> {
-    let libsignal_bundle = &bundle.bundle;
-    let signed_key = libsignal_bundle
-        .signed_pre_key_public()
-        .map_err(crate::error::internal)?;
-    let kyber_key = libsignal_bundle
-        .kyber_pre_key_public()
-        .map_err(crate::error::internal)?;
+    let parts = bundle_keys::read(&bundle.bundle)?;
     Ok(DeviceBundle {
         account_id: *AccountId::of(bundle.identity_key()).as_bytes(),
         device_id: bundle.device_id().get(),
         version,
-        registration_id: libsignal_bundle
-            .registration_id()
-            .map_err(crate::error::internal)?,
+        registration_id: parts.registration_id,
         identity_public_key: bundle.identity_key().serialize(),
         device_auth_public_key: device_key.serialize(),
         signed_prekey: SignedPrekey {
-            id: u32::from(
-                libsignal_bundle
-                    .signed_pre_key_id()
-                    .map_err(crate::error::internal)?,
-            ),
-            public_key: curve_key::from_libsignal(&signed_key).map_err(crate::error::internal)?,
-            signature: libsignal_bundle
-                .signed_pre_key_signature()
-                .map_err(crate::error::internal)?
-                .try_into()
-                .map_err(crate::error::internal)?,
+            id: parts.signed.id,
+            public_key: parts.signed.key.serialize(),
+            signature: parts.signed.signature,
         },
         kyber_prekey: KyberPrekey {
-            id: u32::from(
-                libsignal_bundle
-                    .kyber_pre_key_id()
-                    .map_err(crate::error::internal)?,
-            ),
-            public_key: Box::new(
-                <[u8; KYBER_PREKEY_BYTES]>::try_from(&*kyber_key.serialize())
-                    .map_err(crate::error::internal)?,
-            ),
-            signature: libsignal_bundle
-                .kyber_pre_key_signature()
-                .map_err(crate::error::internal)?
-                .try_into()
-                .map_err(crate::error::internal)?,
+            id: parts.kyber.id,
+            public_key: Box::new(*parts.kyber.key.as_bytes()),
+            signature: parts.kyber.signature,
         },
-        signature: [0; curve_key::SIGNATURE_LEN],
+        signature: [0; SIGNATURE_LEN],
     })
 }
 

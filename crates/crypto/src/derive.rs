@@ -69,7 +69,6 @@ pub(crate) fn expand_label(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use libsignal_protocol::PrivateKey;
     use std::fmt::Write as _;
     use zeroize::Zeroizing;
 
@@ -142,8 +141,8 @@ mod tests {
     fn libsignal_clamps_the_okm_to_the_adr_clamped_key() {
         for vector in &VECTORS {
             let okm = expand(vector.seed, IDENTITY_LABEL);
-            let private = PrivateKey::deserialize(&*okm).expect("32 bytes");
-            assert_eq!(hex(&private.serialize()), vector.clamped_key);
+            let clamped = crate::keys::test_support::clamped_scalar(&*okm);
+            assert_eq!(hex(&clamped), vector.clamped_key);
         }
     }
 

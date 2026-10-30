@@ -23,8 +23,8 @@ use pigeon_proto::mailbox::MailboxId;
 use sha2::{Digest as _, Sha256};
 use zeroize::ZeroizeOnDrop;
 
-use crate::curve_key::{self, PUBLIC_KEY_LEN, PublicKeyBytes};
 use crate::error::{CryptoError, IdentityKeyError};
+use crate::keys::{CurvePublicKey, PUBLIC_KEY_LEN};
 use crate::local_protection::RootKey;
 use crate::mailbox_scalar::CurveScalar;
 
@@ -99,7 +99,7 @@ impl MailboxKey {
 /// but not written to a log at info level or above (ADR 0021 section 2.1), so
 /// `Debug` shows only the first four bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MailboxPublicKey(PublicKeyBytes);
+pub struct MailboxPublicKey(CurvePublicKey);
 
 impl MailboxPublicKey {
     /// Reads a serialized mailbox public key from outside the crate.
@@ -109,13 +109,13 @@ impl MailboxPublicKey {
     /// [`IdentityKeyError`] under the same checks as an identity key: exact
     /// length, type byte, readable, canonical, one encoding.
     pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
-        curve_key::validate_public_key(bytes).map(Self)
+        CurvePublicKey::from_serialized(bytes).map(Self)
     }
 
     /// The 33-byte serialization: `0x05` followed by the X25519 `u` coordinate.
     #[must_use]
     pub fn serialize(&self) -> [u8; PUBLIC_KEY_LEN] {
-        self.0
+        self.0.serialize()
     }
 
     /// The mailbox id of this key: `SHA-256("pigeon.mailbox-id.v1" || MK_public)`
@@ -123,10 +123,10 @@ impl MailboxPublicKey {
     #[must_use]
     pub fn mailbox_id(&self) -> MailboxId {
         #[cfg(feature = "test-support")]
-        crate::work_count::record_hashed_bytes(MAILBOX_ID_PREFIX.len() + self.0.len());
+        crate::work_count::record_hashed_bytes(MAILBOX_ID_PREFIX.len() + PUBLIC_KEY_LEN);
         let mut hasher = Sha256::new();
         hasher.update(MAILBOX_ID_PREFIX);
-        hasher.update(self.0);
+        hasher.update(self.0.as_bytes());
         MailboxId::new(hasher.finalize().into())
     }
 
@@ -137,7 +137,7 @@ impl MailboxPublicKey {
         message: &[u8],
         signature: &MailboxSignature,
     ) -> Result<(), CryptoError> {
-        if curve_key::verify_xeddsa(&self.0, message, &signature.0) {
+        if self.0.verify_xeddsa(message, &signature.0) {
             Ok(())
         } else {
             Err(CryptoError::InvalidSignature)
@@ -150,7 +150,10 @@ impl fmt::Debug for MailboxPublicKey {
         write!(
             f,
             "MailboxPublicKey({:02x}{:02x}{:02x}{:02x}..)",
-            self.0[0], self.0[1], self.0[2], self.0[3]
+            self.0.as_bytes()[0],
+            self.0.as_bytes()[1],
+            self.0.as_bytes()[2],
+            self.0.as_bytes()[3]
         )
     }
 }

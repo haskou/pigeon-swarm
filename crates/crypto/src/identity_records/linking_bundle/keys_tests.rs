@@ -2,7 +2,6 @@
 //! Steps 7 and 8 of ADR 0025 §2.6.1: the key forms, then the derived account.
 //! The canonical check comes before anything is hashed or verified.
 
-use libsignal_protocol::PublicKey;
 use sha2::{Digest as _, Sha256};
 
 use super::tests::{
@@ -12,6 +11,7 @@ use crate::account::AccountId;
 use crate::identity_records::linking_bundle::error::LinkingBundleError;
 use crate::identity_records::linking_bundle::temporary::sign_linking_bundle;
 use crate::identity_records::linking_bundle::verified::VerifiedLinkingBundle;
+use crate::keys::test_support::libsignal_reads_and_verifies;
 
 const IDENTITY_AT: usize = 1;
 const DEVICE_AT: usize = 34;
@@ -75,11 +75,13 @@ fn an_aliased_identity_key_that_libsignal_would_verify_is_refused() {
     assert_ne!(&alias_account, identity.account_id().as_bytes());
     let bytes = forge(&fields, &alias_account, &identity);
 
-    let alias_key =
-        PublicKey::deserialize(&fields.identity_public_key).expect("libsignal reads it");
     let signature: [u8; 64] = bytes[1817..].try_into().expect("signature");
     assert!(
-        alias_key.verify_signature(&message(&alias_account, &fields), &signature),
+        libsignal_reads_and_verifies(
+            &fields.identity_public_key,
+            &message(&alias_account, &fields),
+            &signature
+        ),
         "control: libsignal alone verifies the aliased bundle"
     );
     assert_eq!(

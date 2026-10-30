@@ -760,9 +760,13 @@ fn a_deleted_reach_block_fails_the_inventory() {
 #[test]
 fn an_applied_reach_block_is_refused_while_a_crate_of_its_closure_is_unread() {
     // The two rand_core 0.10 blocks also list paths the hand-written bans name (the generator-taking
-    // functions of the D5 (c) list): applying them is refused until the consumer card removes those
-    // hand lines, which is what `check_unique_paths` guards.
+    // functions of the D5 (c) list), and the rand_core 0.9 `RngCore` block lists eleven libsignal
+    // functions that take a generator and a libsignal key type, which the generated key bans of
+    // PS-785 already name (`KeyPair::generate`, `PrivateKey::calculate_signature`, ...): applying
+    // any of them is refused until the consumer card removes the duplicate lines, which is what
+    // `check_unique_paths` guards.
     let overlapping = [
+        "node-taking-rand-core-09-rngcore",
         "node-taking-rand-core-010-rng",
         "node-taking-rand-core-010-tryrng",
     ];

@@ -13,8 +13,8 @@
 //!   value (`let open = message_decrypt;`), because both would hide a call from
 //!   the first rule;
 //! - the system clock and `KyberPreKeyRecord::generate` are never named;
-//! - public key bytes are parsed only in `curve_key` and `bundle_wire`, a key pair
-//!   is assembled from bytes only in `prekeys/secrets.rs`, and libsignal's
+//! - public key bytes are parsed only in the key adapter `keys`, a key pair
+//!   is assembled from bytes only in `keys/records.rs`, and libsignal's
 //!   `IdentityKey::decode` is named nowhere ([`key_parse`]).
 //!
 //! Every way past a rule that a reviewer or this file found is a permanent

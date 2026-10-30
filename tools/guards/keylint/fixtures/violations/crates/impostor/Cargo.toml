@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Not the adapter: another package whose library is called `pigeon_crypto` and has a `keys` module.
+# The adapter is identified by package, entry and path, never by crate name (SL-PS796 probe B).
+[package]
+name = "pigeon-impostor"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "pigeon_crypto"
+
+[dependencies]
+libsignal-core = { path = "../../../stubs/libsignal-core" }

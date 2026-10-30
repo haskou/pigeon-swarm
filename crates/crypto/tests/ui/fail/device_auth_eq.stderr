@@ -9,5 +9,5 @@ error[E0369]: binary operation `==` cannot be applied to type `&DeviceAuthKey`
 note: `DeviceAuthKey` does not implement `PartialEq`
  --> src/device_auth.rs
   |
-  | pub struct DeviceAuthKey(Secret<[u8; DEVICE_KEY_LEN]>);
+  | pub struct DeviceAuthKey(CurvePrivateKey);
   | ^^^^^^^^^^^^^^^^^^^^^^^^ `DeviceAuthKey` is defined in another crate

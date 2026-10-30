@@ -13,6 +13,12 @@
 # list. The justfile removes it with its one `unexport` line, ci-crate.sh with its
 # one `unset` line; this file proves both take effect.
 #
+# Named exception (PS-796 criterion 12): the audit clippy pass of `just guards` points clippy at a
+# generated configuration directory on purpose. It does that in one place, the Rust helper
+# tools/guards/keylint/support/src/audit.rs (a Rust source, which the guard does not scan), by one
+# `.env("CLIPPY_CONF_DIR", ...)` on the one `cargo clippy` command it starts; no script, recipe or
+# other source names the variable for a run. `audit_pass_exception_checks` below proves that.
+#
 # Uses from the caller: $here, $work, fail, live_* helpers, cc_* functions.
 
 # The stage with the variable exported to an empty clippy.toml (it must drop it).
@@ -136,12 +142,59 @@ open(target, "w", encoding="utf-8").write(text.replace(needle, replacement))
     fi
 }
 
+# The named exception for the audit pass. assert_audit_pass_exception <keylint folder>: the folder holds
+# exactly one line that names the variable, in audit.rs, as the `.env(...)` of the pass, and no shell
+# script, justfile line or other Rust source of the folder names it.
+assert_audit_pass_exception() {
+    local folder=$1 hits
+    hits=$(grep -rn 'CLIPPY_CONF_DIR' "$folder" --exclude-dir=fixtures --exclude-dir=target || true)
+    if [[ $(printf '%s\n' "$hits" | grep -c .) -ne 1 ]]; then
+        echo "the key-type lint folder must name the variable exactly once, found: ${hits:-nothing}"
+        return 1
+    fi
+    case $hits in
+        */support/src/audit.rs:*'.env("CLIPPY_CONF_DIR", configuration)'*) ;;
+        *) echo "the one mention must be the .env(...) of the audit pass in support/src/audit.rs: $hits"; return 1 ;;
+    esac
+}
+
+# plant_audit_exception <name> <file relative to the keylint folder> <text to append>: the copy of the
+# keylint folder with the text appended must be refused.
+plant_audit_exception() {
+    local name=$1 file=$2 text=$3 copy
+    copy=$clippy_env_dir/planted-audit-$name
+    mkdir -p "$copy"
+    # The checks run from the repository root (see ci-crate-selftest.sh).
+    (cd tools/guards/keylint && tar --exclude=target --exclude=fixtures -cf - .) | (cd "$copy" && tar -xf -)
+    printf '%s\n' "$text" >>"$copy/$file"
+    if assert_audit_pass_exception "$copy" >/dev/null 2>&1; then
+        fail "planted audit-exception bug '$name' NOT caught (the check is vacuous)"
+    else
+        echo "ok: planted bug caught: audit-exception-$name"
+    fi
+}
+
+audit_pass_exception_checks() {
+    local folder=tools/guards/keylint
+    if out=$(assert_audit_pass_exception "$folder" 2>&1); then
+        echo "ok: only the audit pass helper names the clippy configuration variable in the key-type lint folder"
+    else
+        fail "$out"
+    fi
+    plant_audit_exception second-mention-in-run-script run.sh 'export CLIPPY_CONF_DIR=/tmp/other'
+    plant_audit_exception second-mention-in-the-helper support/src/audit.rs '// .env("CLIPPY_CONF_DIR", configuration)'
+    plant_audit_exception mention-in-another-source support/src/main.rs '// CLIPPY_CONF_DIR'
+}
+
 # Runs the docker-free checks; the caller defines $work, $here and fail.
 clippy_conf_dir_fake_checks() {
     # shellcheck disable=SC2154
     clippy_env_dir=$work/clippy-env
     mkdir -p "$clippy_env_dir/bin" "$clippy_env_dir/conf"
     : >"$clippy_env_dir/conf/clippy.toml"
+    # The `guards` recipe ends with the key-type lint (PS-796): a no-op stand-in for its script.
+    mkdir -p "$clippy_env_dir/tools/guards/keylint"
+    : >"$clippy_env_dir/tools/guards/keylint/run.sh"
     cat >"$clippy_env_dir/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 # Fake cargo: every `cargo clippy` call writes "<variable or unset>|<arguments>".
@@ -168,6 +221,7 @@ SH
         unset CLIPPY_CONF_DIR
         cc_run_clippy
     )' '    cc_run_clippy'
+    audit_pass_exception_checks
     if command -v just >/dev/null; then
         if out=$(assert_clippy_recipes "$here/../../justfile" 2>&1); then
             echo "ok: every justfile recipe that runs clippy does it without the variable"

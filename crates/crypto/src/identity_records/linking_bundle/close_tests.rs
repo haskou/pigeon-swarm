@@ -5,11 +5,11 @@
 use pigeon_proto::challenge::ChallengeNonce;
 
 use super::tests::{identity, signed};
-use crate::curve_key::tests::with_group_order_added;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthKey;
 use crate::identity_records::linking_bundle::close_proof::LinkingCloseProof;
 use crate::intro_read_proof::IntroReadProof;
+use crate::keys::test_support::with_group_order_added;
 use crate::mailbox_proof::MailboxProofError;
 
 const NODE: &[u8] = &[0x12, 0x20, 0xAB, 0xCD, 0xEF, 0x01];
@@ -102,8 +102,7 @@ fn a_proof_by_the_identity_key_instead_of_the_device_key_is_refused() {
     signed_bytes.extend_from_slice(NODE);
     signed_bytes.extend_from_slice(identity.account_id().as_bytes());
     signed_bytes.extend_from_slice(&[1; 32]);
-    let signature =
-        super::tests::sign_bytes(&identity.test_signer().expect("signer"), &signed_bytes);
+    let signature = super::tests::sign_bytes(identity.test_signer(), &signed_bytes);
     let proof = LinkingCloseProof::from_bytes(&signature).expect("64 bytes");
     assert_eq!(
         proof.verify(&bundle, NODE, &nonce(1)),

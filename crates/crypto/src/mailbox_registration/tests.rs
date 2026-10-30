@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::clock::tests::clock_at_millis;
-use crate::curve_key::{self, tests::with_group_order_added};
 use crate::error::IdentityKeyError;
+use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_write_key::MailboxWriteKey;
 
 fn mailbox_key() -> MailboxKey {
@@ -166,8 +166,11 @@ fn a_signature_over_another_domain_is_not_a_registration() {
 fn a_signature_with_the_group_order_added_is_refused() {
     let record = record(&mailbox_key(), 1);
     let malleated = with_group_order_added(record.signature().as_bytes());
-    let public = curve_key::to_libsignal(&record.mailbox_public_key().serialize()).expect("key");
-    assert!(public.verify_signature(&record.signed_bytes(), &malleated));
+    assert!(libsignal_accepts(
+        &record.mailbox_public_key().serialize(),
+        &record.signed_bytes(),
+        &malleated
+    ));
     let swapped = MailboxRegistration::from_parts(
         &record.mailbox_public_key().serialize(),
         1,

@@ -1,3 +1,17 @@
+error[E0432]: unresolved import `pigeon_crypto::identity::IdentityKeyPair`
+ --> tests/ui/fail/libsignal_types_are_not_reexported.rs:4:5
+  |
+4 | use pigeon_crypto::identity::IdentityKeyPair;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^---------------
+  |                              |
+  |                              no `IdentityKeyPair` in `identity`
+  |
+help: a similar name exists in the module
+  |
+4 - use pigeon_crypto::identity::IdentityKeyPair;
+4 + use pigeon_crypto::identity::IdentityKeyError;
+  |
+
 error[E0432]: unresolved import `pigeon_crypto::seed::AccountEntropyPool`
  --> tests/ui/fail/libsignal_types_are_not_reexported.rs:5:5
   |
@@ -13,20 +27,3 @@ error[E0432]: unresolved import `pigeon_crypto::PrivateKey`
   |     ^^^^^^^^^^^^^^^----------
   |                    |
   |                    no `PrivateKey` in the root
-
-error[E0603]: struct `IdentityKeyPair` is private
- --> tests/ui/fail/libsignal_types_are_not_reexported.rs:4:30
-  |
-4 | use pigeon_crypto::identity::IdentityKeyPair;
-  |                              ^^^^^^^^^^^^^^^ private struct
-  |
-note: the struct `IdentityKeyPair` is defined here
- --> src/identity.rs
-  |
-  | use libsignal_protocol::{IdentityKeyPair, PrivateKey};
-  |                          ^^^^^^^^^^^^^^^
-help: import `IdentityKeyPair` directly
-  |
-4 - use pigeon_crypto::identity::IdentityKeyPair;
-4 + use libsignal_protocol::identity_key::IdentityKeyPair;
-  |

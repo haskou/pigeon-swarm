@@ -42,6 +42,7 @@ use crate::error::CryptoError;
 use crate::framing;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_records::device_list::RemoteDevice;
+use crate::keys::message as key_message;
 use crate::prekeys::PrivatePrekeys;
 
 /// The sessions a caller holds, looked up by the device they are with. The
@@ -236,8 +237,7 @@ impl<'a> UnboundFirstMessage<'a> {
         let (opened, plaintext) =
             open_on_copies(receiver, sender.address()?, held_record, &message, &clock)?;
         let sender_identity =
-            IdentityPublicKey::from_libsignal(message.identity_key().public_key())
-                .map_err(|_| CryptoError::UntrustedIdentity)?;
+            key_message::identity_key(&message).map_err(|_| CryptoError::UntrustedIdentity)?;
         Ok(Self {
             receiver,
             held,
@@ -313,7 +313,7 @@ impl<'a> UnboundFirstMessage<'a> {
                 self.receiver.prekeys.device_id,
                 &self.receiver.device_key,
             ),
-            self.message.base_key(),
+            &key_message::base_key(&self.message).map_err(|_| BindingError::Invalid)?,
         )?;
         let address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
         // Only a prekey the receiver holds can be spent by this open.

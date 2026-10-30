@@ -4,8 +4,8 @@
 //! `tests/mailbox_proof_vectors.rs`.
 
 use super::*;
-use crate::curve_key::{self, tests::with_group_order_added};
 use crate::identity::IdentityPublicKey;
+use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 
 const PEER: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0xaa, 0xbb];
 
@@ -142,9 +142,8 @@ fn a_signature_with_the_group_order_added_is_refused() {
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     let malleated = with_group_order_added(proof.as_bytes());
     let signed = IntroReadProof::signed_bytes(PEER, &account, device(1), &nonce(1)).expect("bytes");
-    let libsignal_key = curve_key::to_libsignal(&public(&key).serialize()).expect("key");
     assert!(
-        libsignal_key.verify_signature(&signed, &malleated),
+        libsignal_accepts(&public(&key).serialize(), &signed, &malleated),
         "libsignal alone accepts s + L"
     );
     let forged = IntroReadProof::from_bytes(&malleated).expect("64 bytes");

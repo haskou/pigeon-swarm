@@ -7,6 +7,7 @@ use pigeon_proto::session_binding::session_binding_signed_bytes;
 use serde_json::Value;
 
 use super::*;
+use crate::keys::CurvePublicKey;
 use crate::session::Session;
 use crate::session::fixture::{
     MovableClock, Party, SEED_A, SEED_B, clock, from_hex, receive_first, record_bytes,
@@ -136,9 +137,11 @@ fn every_negative_vector_is_refused_and_libsignal_alone_accepts_only_the_added_g
         );
         // The planted-bug control: the raw libsignal check, without the `s < L`
         // rule, accepts exactly the signature with the group order added.
-        let raw = crate::curve_key::to_libsignal(&key.serialize())
-            .unwrap()
-            .verify_signature(&message, &signature_bytes);
+        let raw = crate::keys::test_support::libsignal_accepts(
+            &key.serialize(),
+            &message,
+            &signature_bytes,
+        );
         let expected = case["expect"]["libsignal_xeddsa"].as_bool().unwrap();
         assert_eq!(raw, expected, "{}", case["id"]);
         assert_eq!(
@@ -149,7 +152,7 @@ fn every_negative_vector_is_refused_and_libsignal_alone_accepts_only_the_added_g
         );
         if expected {
             let as_binding = SessionBinding::from_bytes(&signature_bytes).unwrap();
-            assert!(!crate::curve_key::signature_scalar_is_canonical(
+            assert!(!crate::keys::signature_scalar_is_canonical(
                 as_binding.as_bytes()
             ));
         }
@@ -163,9 +166,9 @@ fn the_initiator_signs_the_binding_for_the_base_key_of_its_session_starting_stat
     let (alice, bob) = alice_and_bob();
     let mut session = alice.initiate(&bob, &bob.publish(), clock());
     let record = session.current_record().unwrap();
-    let base_key =
-        canonical_base_key(&PublicKey::deserialize(record.alice_base_key().unwrap()).unwrap())
-            .unwrap();
+    let base_key = CurvePublicKey::from_serialized(record.alice_base_key().unwrap())
+        .unwrap()
+        .serialize();
 
     let pending = session
         .session_binding(&alice.device_key, &alice.list)
@@ -418,12 +421,20 @@ fn a_base_key_in_a_second_encoding_is_refused() {
             binding,
             &alice.contact,
             (&bob_account, bob.device_id, &bob_key),
-            &PublicKey::deserialize(base_key).unwrap(),
+            &CurvePublicKey::from_serialized(base_key).unwrap(),
         )
     };
 
+    // The second encoding is no `CurvePublicKey`: it cannot reach the verifier
+    // at all (ADR 0001 section 2.9, the funnel of PS-785).
     assert_eq!(
-        verify(&sign_over(&second), &second),
+        CurvePublicKey::from_serialized(&second),
+        Err(crate::error::IdentityKeyError::NotCanonical)
+    );
+    // A signature over the second encoding does not verify for the canonical
+    // key: the statement is rebuilt from the canonical bytes only.
+    assert_eq!(
+        verify(&sign_over(&second), &canonical),
         Err(BindingError::Invalid)
     );
     // Control: the same statement over the canonical encoding verifies.

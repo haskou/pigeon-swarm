@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::clock::tests::clock_at_millis;
-use crate::curve_key::tests::with_group_order_added;
 use crate::identity_records::device_list::DeviceSet;
+use crate::keys::test_support::with_group_order_added;
 use crate::prekeys::generate_static_prekeys_with_registration_id;
 use crate::registration_id::RegistrationId;
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
@@ -237,8 +237,9 @@ fn a_signature_with_the_group_order_added_is_refused_on_the_bundle_and_on_a_prek
     );
     let mut prekey = fixture.signed(1);
     prekey.signed_prekey.signature = with_group_order_added(&prekey.signed_prekey.signature);
-    let identity = fixture.alice.keys().identity_public_key().to_libsignal();
-    assert!(identity.expect("key").verify_signature(
+    let identity = fixture.alice.keys().identity_public_key().serialize();
+    assert!(crate::keys::test_support::libsignal_accepts(
+        &identity,
         &prekey.signed_prekey.public_key,
         &prekey.signed_prekey.signature
     ));

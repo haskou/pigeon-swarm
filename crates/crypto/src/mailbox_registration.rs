@@ -22,8 +22,8 @@
 use pigeon_proto::mailbox::MailboxId;
 use pigeon_proto::mailbox_v1::MAILBOX_KEYS_DOMAIN;
 
-use crate::curve_key::PUBLIC_KEY_LEN;
 use crate::error::MailboxRegistrationError;
+use crate::keys::PUBLIC_KEY_LEN;
 use crate::mailbox_key::{MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature};
 use crate::mailbox_write_key::MailboxWritePublicKey;
 

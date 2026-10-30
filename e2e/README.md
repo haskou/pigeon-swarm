@@ -207,11 +207,19 @@ least 2 nodes. The nodes of `compose.yml` accept new mailboxes
    is non-root with a read-only root; its writable paths are `/share` (the public
    contact card) and `/profile` (the profile, below). Both exist in the image
    owned by uid 65532, so a fresh named volume mounted there is writable.
-2. The harness draws a random payload (`PS016-CANARY-...`) and two random recovery
-   seeds (the test keys). They live in shell variables only and reach the CLI
-   containers on standard input, never as a file, an argument or an environment
-   variable. The CLIs keep the keys in memory for one run; the only thing that
-   reaches a disk is the profile (below).
+2. The harness draws a random payload (`PS016-CANARY-...`) and two random profile
+   passwords, and starts a node of its own that takes new identities
+   (`pigeon-ps016-idnode`, memory-only `/data`; the mailbox nodes of the harness
+   do not). Each CLI makes its account and profile with `create-identity` on it:
+   the harness types the password and retypes the asked seed group, and keeps the
+   seed shown on standard output (the two seeds are the test keys). The profile
+   keeps the seed sealed in itself, so `send` and `receive` open it with the
+   password alone and read no seed (PS-698). The payload, the passwords and the
+   seeds live in shell variables only (the seeds also in the `create-*` output
+   files, which are outside the scanned places) and reach the CLI containers on
+   standard input, never as a file in a scanned place, an argument or an
+   environment variable. The CLIs keep the keys in memory for one run; the only
+   thing that reaches a disk is the profile (below).
 3. CLI `b` (container `pigeon-ps016-cli-b`, on node2) registers a mailbox
    (challenge, proof of possession), writes its public contact card to the
    volume `pigeon-ps016-share` and waits. CLI `a` (on node1) reads the card
@@ -224,10 +232,10 @@ least 2 nodes. The nodes of `compose.yml` accept new mailboxes
    profile"): each CLI gets its own named volume, `pigeon-ps016-profile-a` and
    `pigeon-ps016-profile-b`, mounted at `/profile` (`--memory 768m`: the password
    takes 256 MiB of Argon2). A profile is two files and nothing else:
-   `<name>.db` (a `SQLCipher` database with the registration id and the device
-   authentication key) and `<name>.db.rootkey` (the database key, locked by the
-   password only). Neither may hold the recovery seed, the password or the
-   payload in clear. The harness creates the volumes, removes them in its
+   `<name>.db` (a `SQLCipher` database with the registration id, the device
+   authentication key and the seed, sealed) and `<name>.db.rootkey` (the database
+   key, locked by the password only). Neither may hold the recovery seed, the
+   password or the payload in clear. The harness creates the volumes, removes them in its
    teardown and checks that both files came back non-empty from each volume
    before it trusts the scan.
 4. `b` decrypts and compares with the payload it was given on standard input;

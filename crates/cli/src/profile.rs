@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The profile of this device, opened for one run of `send` or `receive`, or
-//! created by `create-identity`.
+//! created by `create-identity` or `recover`.
 //!
 //! The password comes from the first line of `--password-file` or, when that
 //! flag is absent, from the first line of standard input. `create-identity`
@@ -14,18 +14,24 @@ use pigeon_platform::{
     key_files::file_is_owner_only,
     terminal::{Echo, SecretLines},
 };
-use pigeon_sdk::{Account, Profile, SharedVault};
+use pigeon_sdk::{Account, Profile, ProfileError, SharedVault};
 use zeroize::Zeroizing;
 
 use crate::{
     args::ProfileArgs,
     commands::CommandError,
-    input::{Input, read_first_line, read_password_line},
+    input::{Input, read_first_line, read_password_line, read_seed_line},
 };
 
-/// Opens, or creates, the profile of `args` and returns the state of this device
-/// (its registration id and its authentication key) and the vault of the sealed
-/// keys of its mailboxes, which is the profile itself.
+/// Opens the profile of `args` with the password alone and returns the state of
+/// this device (its registration id, its device id and the seed the profile
+/// keeps sealed in itself) and the vault of the sealed keys of its mailboxes,
+/// which is the profile itself (card PS-698; PS-826).
+///
+/// No seed is read from anywhere: the account is the one the profile is bound
+/// to, so a run cannot be pointed at another account. A path without a profile
+/// is refused, nothing is created; the commands that make a profile are
+/// `create-identity` and `recover`.
 ///
 /// Argon2id takes about a second and 256 MiB, so this runs before the async
 /// runtime exists.
@@ -36,9 +42,10 @@ use crate::{
 /// is in its own buffer, wiped when this function returns.
 ///
 /// # Errors
-/// [`CommandError::Profile`] for a wrong password or a damaged profile;
-/// [`CommandError::File`] and [`CommandError::Input`] when the password file
-/// cannot be read.
+/// [`CommandError::Profile`] for a wrong password, a path without a profile or
+/// a damaged profile; [`CommandError::ProfileKeepsNoSeed`] for a profile made
+/// before profiles kept their seed; [`CommandError::File`] and
+/// [`CommandError::Input`] when the password file cannot be read.
 pub fn open_profile(args: &ProfileArgs, input: &mut Input) -> Result<OpenedProfile, CommandError> {
     let from_file;
     let password: &[u8] = match &args.password_file {
@@ -48,13 +55,16 @@ pub fn open_profile(args: &ProfileArgs, input: &mut Input) -> Result<OpenedProfi
         }
         None => input.password().ok_or(CommandError::NoPassword)?,
     };
-    let opened = Profile::open_or_create(&args.profile, password, input.seed());
+    let opened = Profile::open(&args.profile, password);
     input.wipe_password();
-    let profile = opened?;
+    let profile = opened.map_err(|error| match error {
+        ProfileError::SeedNotStored => CommandError::ProfileKeepsNoSeed,
+        other => CommandError::Profile(other),
+    })?;
     tracing::info!("profile opened");
     // The device id comes from the profile, so a device that is not the first
     // of its account sends and receives as the device it is.
-    let account = profile.account(input.seed())?;
+    let account = profile.stored_account()?;
     Ok(OpenedProfile {
         account,
         vault: SharedVault::new(profile),
@@ -98,6 +108,27 @@ pub fn new_profile_password(
     };
     Profile::check_new(&args.profile, &password)?;
     Ok(password)
+}
+
+/// The recovery seed of `recover`: one line, after the password. On a terminal
+/// it is asked for without echo; from a pipe it is the next line.
+///
+/// # Errors
+/// [`CommandError::Input`] when the line is missing or too long;
+/// [`CommandError::Terminal`] when the terminal cannot be written.
+pub fn read_recovery_seed(
+    stdin: &mut impl SecretLines,
+    notes: &mut impl Write,
+) -> Result<Zeroizing<Vec<u8>>, CommandError> {
+    if stdin.is_terminal() {
+        notes.write_all(b"Recovery seed: ")?;
+        notes.flush()?;
+    }
+    let seed = read_seed_line(stdin);
+    if stdin.is_terminal() {
+        notes.write_all(b"\n")?;
+    }
+    Ok(seed?)
 }
 
 /// Asks for the password of a new profile (see [`new_profile_password`]).
@@ -176,10 +207,24 @@ mod tests {
         read_input(text.as_bytes(), password_first).unwrap()
     }
 
+    /// A profile of the account of [`SEED`] under [`PASSWORD`], made the way
+    /// `create-identity` and `recover` make one (the seed is kept in it), then
+    /// closed.
+    fn made_profile(directory: &tempfile::TempDir) {
+        let profile = Profile::open_or_create(
+            &directory.path().join("profile.db"),
+            PASSWORD.as_bytes(),
+            SEED.as_bytes(),
+        )
+        .unwrap();
+        drop(profile);
+    }
+
     #[test]
     fn a_password_on_standard_input_and_the_same_one_in_a_file_open_the_same_device() {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
+        made_profile(&directory);
         let password_file = directory.path().join("password");
         private_file(
             &password_file,
@@ -188,7 +233,7 @@ mod tests {
 
         let typed = open_profile(
             &args(&directory, None),
-            &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
+            &mut from_stdin(&format!("{PASSWORD}\nm"), true),
         )
         .unwrap();
         let typed_ids = (typed.account.registration_id(), typed.account.device_id());
@@ -196,7 +241,7 @@ mod tests {
         drop(typed);
         let from_file = open_profile(
             &args(&directory, Some(password_file)),
-            &mut from_stdin(&format!("{SEED}\nm"), false),
+            &mut from_stdin("m", false),
         )
         .unwrap();
 
@@ -210,18 +255,54 @@ mod tests {
     }
 
     #[test]
+    fn the_account_is_the_one_the_profile_keeps_and_no_seed_is_read() {
+        let _lock = exclusive_memory_lock();
+        let directory = tempfile::tempdir().unwrap();
+        made_profile(&directory);
+
+        let opened = open_profile(
+            &args(&directory, None),
+            &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+        )
+        .unwrap();
+
+        let expected = Account::from_seed_bytes(SEED.as_bytes(), opened.account.registration_id())
+            .unwrap()
+            .account_id()
+            .unwrap();
+        assert_eq!(opened.account.account_id().unwrap(), expected);
+    }
+
+    #[test]
+    fn a_line_shaped_like_the_seed_of_another_account_is_message_bytes_not_a_seed() {
+        let _lock = exclusive_memory_lock();
+        let directory = tempfile::tempdir().unwrap();
+        made_profile(&directory);
+        let other_seed = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+        let mut input = from_stdin(&format!("{PASSWORD}\n{other_seed}\nm"), true);
+
+        let opened = open_profile(&args(&directory, None), &mut input);
+
+        // The profile of SEED opens: nothing compared the second line with the
+        // account, so it is no seed (card PS-698).
+        assert!(opened.is_ok());
+        assert_eq!(input.message(), format!("{other_seed}\nm").as_bytes());
+    }
+
+    #[test]
     fn a_profile_that_another_handle_holds_open_is_refused_as_already_open() {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
+        made_profile(&directory);
         let _held = open_profile(
             &args(&directory, None),
-            &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
+            &mut from_stdin(&format!("{PASSWORD}\nm"), true),
         )
         .unwrap();
 
         let error = open_profile(
             &args(&directory, None),
-            &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
+            &mut from_stdin(&format!("{PASSWORD}\nm"), true),
         )
         .err()
         .unwrap();
@@ -233,15 +314,15 @@ mod tests {
     }
 
     #[test]
-    fn the_password_line_is_wiped_once_the_profile_is_open_but_the_seed_stays() {
+    fn the_password_line_is_wiped_once_the_profile_is_open_but_the_message_stays() {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
-        let mut input = from_stdin(&format!("{PASSWORD}\n{SEED}\nthe message"), true);
+        made_profile(&directory);
+        let mut input = from_stdin(&format!("{PASSWORD}\nthe message"), true);
 
         open_profile(&args(&directory, None), &mut input).unwrap();
 
         assert_eq!(input.password(), None);
-        assert_eq!(input.seed(), SEED.as_bytes());
         assert_eq!(input.message(), b"the message");
     }
 
@@ -249,12 +330,8 @@ mod tests {
     fn the_password_line_is_wiped_when_the_profile_refuses_it_too() {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
-        open_profile(
-            &args(&directory, None),
-            &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
-        )
-        .unwrap();
-        let mut input = from_stdin(&format!("not it\n{SEED}\nm"), true);
+        made_profile(&directory);
+        let mut input = from_stdin("not it\nm", true);
 
         let error = open_profile(&args(&directory, None), &mut input)
             .err()
@@ -262,6 +339,33 @@ mod tests {
 
         assert!(matches!(error, CommandError::Profile(_)));
         assert_eq!(input.password(), None);
+    }
+
+    #[test]
+    fn a_path_without_a_profile_is_refused_and_nothing_is_created() {
+        let directory = tempfile::tempdir().unwrap();
+
+        let error = open_profile(
+            &args(&directory, None),
+            &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+        )
+        .err()
+        .unwrap();
+
+        assert!(matches!(error, CommandError::Profile(_)), "{error}");
+        assert!(
+            !directory.path().join("profile.db").exists()
+                && !directory.path().join("profile.db.rootkey").exists(),
+            "no database and no key file were made"
+        );
+    }
+
+    #[test]
+    fn a_profile_that_keeps_no_seed_is_refused_with_what_to_do() {
+        let shown = CommandError::ProfileKeepsNoSeed.to_string();
+
+        assert!(shown.contains("create-identity"), "{shown}");
+        assert!(shown.contains("recover"), "{shown}");
     }
 
     /// A password file the way a careful user makes it: owner-only.
@@ -374,7 +478,7 @@ mod tests {
             .unwrap();
             let opened = open_profile(
                 &args(&directory, Some(password_file.clone())),
-                &mut from_stdin(&format!("{SEED}\nm"), false),
+                &mut from_stdin("m", false),
             )
             .err()
             .unwrap();
@@ -417,11 +521,7 @@ mod tests {
     fn a_new_profile_is_refused_over_an_existing_one_before_anything_else() {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
-        open_profile(
-            &args(&directory, None),
-            &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
-        )
-        .unwrap();
+        made_profile(&directory);
 
         let error = new_password(
             &args(&directory, None),
@@ -445,7 +545,7 @@ mod tests {
 
         let error = open_profile(
             &args(&directory, Some(missing.clone())),
-            &mut from_stdin(&format!("{SEED}\nm"), false),
+            &mut from_stdin("m", false),
         )
         .err()
         .unwrap();
@@ -458,61 +558,64 @@ mod tests {
     fn a_wrong_password_is_a_profile_error() {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
-        open_profile(
-            &args(&directory, None),
-            &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
-        )
-        .unwrap();
+        made_profile(&directory);
 
-        let error = open_profile(
-            &args(&directory, None),
-            &mut from_stdin(&format!("not it\n{SEED}\nm"), true),
-        )
-        .err()
-        .unwrap();
+        let error = open_profile(&args(&directory, None), &mut from_stdin("not it\nm", true))
+            .err()
+            .unwrap();
 
         assert!(matches!(error, CommandError::Profile(_)));
         assert!(!error.to_string().contains("not it"));
     }
 
     #[test]
-    fn the_seed_of_another_account_is_a_profile_error_that_does_not_echo_it() {
-        let _lock = exclusive_memory_lock();
-        let directory = tempfile::tempdir().unwrap();
-        let other_seed = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-        open_profile(
-            &args(&directory, None),
-            &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
-        )
-        .unwrap();
-
-        let error = open_profile(
-            &args(&directory, None),
-            &mut from_stdin(&format!("{PASSWORD}\n{other_seed}\nm"), true),
-        )
-        .err()
-        .unwrap();
-
-        assert!(matches!(
-            error,
-            CommandError::Profile(pigeon_sdk::ProfileError::AccountMismatch)
-        ));
-        let shown = error.to_string();
-        assert!(shown.contains("another account"), "{shown}");
-        assert!(!shown.contains(other_seed) && !shown.contains(SEED));
-    }
-
-    #[test]
     fn without_a_password_line_or_file_there_is_no_password() {
         let directory = tempfile::tempdir().unwrap();
 
-        let error = open_profile(
-            &args(&directory, None),
-            &mut from_stdin(&format!("{SEED}\nm"), false),
-        )
-        .err()
-        .unwrap();
+        let error = open_profile(&args(&directory, None), &mut from_stdin("m", false))
+            .err()
+            .unwrap();
 
         assert!(matches!(error, CommandError::NoPassword));
+    }
+
+    #[test]
+    fn the_recovery_seed_is_the_line_after_the_password_and_is_read_without_echo() {
+        let mut stdin = Scripted::piped(b"the password\nabcd efgh\n");
+        let mut notes = Vec::new();
+        let directory = tempfile::tempdir().unwrap();
+        let password = new_password(&args(&directory, None), &mut stdin, &mut notes).unwrap();
+
+        let seed = read_recovery_seed(&mut stdin, &mut notes).unwrap();
+
+        assert_eq!(password.as_slice(), b"the password");
+        assert_eq!(seed.as_slice(), b"abcd efgh");
+        assert_eq!(stdin.echoes, [Echo::Hidden, Echo::Hidden]);
+        assert!(notes.is_empty(), "a pipe is not prompted");
+    }
+
+    #[test]
+    fn on_a_terminal_the_recovery_seed_is_asked_for_without_echo() {
+        let mut stdin = Scripted::terminal(b"abcd efgh\n");
+        let mut notes = Vec::new();
+
+        let seed = read_recovery_seed(&mut stdin, &mut notes).unwrap();
+
+        assert_eq!(seed.as_slice(), b"abcd efgh");
+        assert_eq!(stdin.echoes, [Echo::Hidden]);
+        assert_eq!(String::from_utf8(notes).unwrap(), "Recovery seed: \n");
+    }
+
+    #[test]
+    fn a_missing_recovery_seed_line_is_refused_and_names_no_input() {
+        let error = read_recovery_seed(&mut Scripted::piped(b"no newline"), &mut Vec::new())
+            .err()
+            .unwrap();
+
+        assert!(matches!(
+            error,
+            CommandError::Input(crate::input::InputError::NoSeedLine)
+        ));
+        assert!(!error.to_string().contains("no newline"));
     }
 }

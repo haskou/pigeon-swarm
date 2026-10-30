@@ -23,9 +23,15 @@
 #      stored, the same account id in the log.
 #   3. A second run asks for a network the node does not serve, with another
 #      profile. Pass: exit non-zero and the refusal names NetworkNotListed.
-#   4. The profile is bound to its account: `send` on the first profile with
-#      the second run's seed stops with "another account" before it reads the
-#      card, and with the first seed it gets as far as the card (PS-411).
+#   4. The profile opens with the password alone (PS-698, PS-826): `send` on
+#      the first profile with the password and no seed reaches the card; a
+#      wrong password is refused before the card; a second line that looks like
+#      the seed of another account is message bytes, not a seed; a path without
+#      a profile is refused and nothing is created.
+#   4b. `recover` brings the first account to a second profile from its seed
+#      (the one command that reads a seed): the account id is the first run's,
+#      the device id is 2, a second recovery on the same path is refused, and
+#      `send` on the recovered profile opens with the password alone.
 #   5. The canary scan: the seeds of both runs and the password are in none of
 #      the node's disk, the node's logs, the CLI's standard error and the
 #      profile files (the seed is on the CLI's standard output by design), and
@@ -50,6 +56,8 @@ F01_OTHER_HEX=656c73657768657265
 # container gets more than the 256m the node runs in.
 F01_CLI_MEMORY=768m
 F01_PASSWORD=""
+# The account id of the first run, for the recovery to be compared with.
+F01_ACCOUNT_ONE=""
 # A card path that does not exist: a `send` that reaches it has passed the
 # profile and the account check.
 F01_MISSING_CARD=/nonexistent/f01.card
@@ -136,20 +144,37 @@ f01_create() {
   docker rm -f "$F01_CLI" >/dev/null || log "F01: could not remove $F01_CLI"
 }
 
-# f01_probe <directory> <seed>: `send` on the first profile with <seed> and the
-# right password, aimed at a card that does not exist. Leaves stdout and stderr
-# in the directory and sets F01_RC. It never reaches a node: the run ends at
-# the account check or at the missing card.
+# f01_probe <directory> <profile file> <standard input>: `send` on a profile of
+# the profile volume, aimed at a card that does not exist, with <standard input>
+# as it is (the password line, then the message). Leaves stdout and stderr in
+# the directory and sets F01_RC. It never reaches a node: the run ends at the
+# profile or at the missing card.
 f01_probe() {
-  fp_dir=$1; fp_seed=$2
+  fp_dir=$1; fp_profile=$2; fp_stdin=$3
   mkdir -p "$fp_dir"
   F01_RC=0
-  printf '%s\n%s\nprobe\n' "$F01_PASSWORD" "$fp_seed" \
+  printf '%s' "$fp_stdin" \
     | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
       --read-only --cap-drop ALL --security-opt no-new-privileges:true \
       --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
-      send --profile /profile/public.db --node "$F01_ADDR" --network 7075626c6963 --to "$F01_MISSING_CARD" \
+      send --profile "/profile/$fp_profile" --node "$F01_ADDR" --network 7075626c6963 --to "$F01_MISSING_CARD" \
       >"$fp_dir/stdout" 2>"$fp_dir/stderr" || F01_RC=$?
+  docker rm -f "$F01_CLI" >/dev/null || log "F01: could not remove $F01_CLI"
+}
+
+# f01_recover <directory> <profile file> <seed>: `recover` of the first account
+# onto a new profile of the profile volume, with the password and the seed on
+# standard input. Leaves stdout and stderr in the directory and sets F01_RC.
+f01_recover() {
+  fr_dir=$1; fr_profile=$2; fr_seed=$3
+  mkdir -p "$fr_dir"
+  F01_RC=0
+  printf '%s\n%s\n' "$F01_PASSWORD" "$fr_seed" \
+    | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
+      --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+      recover --profile "/profile/$fr_profile" --node "$F01_ADDR" --one-time-prekeys 5 \
+      >"$fr_dir/stdout" 2>"$fr_dir/stderr" || F01_RC=$?
   docker rm -f "$F01_CLI" >/dev/null || log "F01: could not remove $F01_CLI"
 }
 
@@ -207,6 +232,7 @@ f01_check_created() {
   else fail "F01: standard output holds no single grid of 16 seed groups"; F01_SEED=""; fi
   if cc_id=$(f01_account_id "$cc_out"); then pass "F01: the CLI printed the account id"
   else fail "F01: standard output has no valid account-id line"; cc_id=""; fi
+  F01_ACCOUNT_ONE=$cc_id
   if cc_count=$(f01_published_prekeys "$cc_err"); then
     if [ "$cc_count" -eq 100 ]; then pass "F01: the node stored 100 one-time prekeys"
     else fail "F01: the node stored $cc_count one-time prekeys, expected 100"; fi
@@ -228,33 +254,79 @@ f01_check_refused() {
   else pass "F01: a refused run prints no account id"; fi
 }
 
-# f01_check_bound: the first profile belongs to the first run's account.
-# Needs both seeds.
-f01_check_bound() {
-  if [ -z "$F01_SEED_ONE" ] || [ -z "$F01_SEED_TWO" ]; then
-    fail "F01: a seed could not be read from standard output, the account check cannot run"
+# f01_reached_the_card <stderr file>: the run got past the profile to the
+# missing card.
+f01_reached_the_card() {
+  [ "$F01_RC" -ne 0 ] && grep -q -F -- "$F01_MISSING_CARD" "$1"
+}
+
+# f01_check_password_only: the first profile opens with the password alone.
+# Needs the second run's seed, shown as a line that must not be read as a seed.
+f01_check_password_only() {
+  if [ -z "$F01_SEED_TWO" ]; then
+    fail "F01: a seed could not be read from standard output, the seed-line check cannot run"
     return 0
   fi
-  f01_probe "$F01_DIR/probe-other-seed" "$F01_SEED_TWO"
-  cb_err=$(cat "$F01_DIR/probe-other-seed/stderr")
-  if [ "$F01_RC" -ne 0 ] && printf '%s\n' "$cb_err" | grep -q 'another account'; then
-    pass "F01: the profile refuses the seed of another account"
-  else fail "F01: the profile did not refuse another account's seed (exit $F01_RC, stderr: $F01_DIR/probe-other-seed/stderr)"; fi
-  if printf '%s\n' "$cb_err" | grep -q -F -- "$F01_MISSING_CARD"; then
-    fail "F01: the run with another account's seed went on to the card"
-  else pass "F01: the refusal comes before the card is read"; fi
+  f01_probe "$F01_DIR/probe-password-only" public.db "$F01_PASSWORD
+message"
+  if f01_reached_the_card "$F01_DIR/probe-password-only/stderr"; then
+    pass "F01: send opens the profile with the password alone (no seed line) and reaches the card"
+  else fail "F01: send with the password alone did not reach the card (exit $F01_RC, stderr: $F01_DIR/probe-password-only/stderr)"; fi
 
-  f01_probe "$F01_DIR/probe-own-seed" "$F01_SEED_ONE"
-  cb_err=$(cat "$F01_DIR/probe-own-seed/stderr")
-  if [ "$F01_RC" -ne 0 ] && printf '%s\n' "$cb_err" | grep -q -F -- "$F01_MISSING_CARD"; then
-    pass "F01: the profile opens with its own seed and the run reaches the card"
-  else fail "F01: the run with the profile's own seed did not reach the card (exit $F01_RC, stderr: $F01_DIR/probe-own-seed/stderr)"; fi
+  f01_probe "$F01_DIR/probe-wrong-password" public.db "not the password
+message"
+  cb_err=$(cat "$F01_DIR/probe-wrong-password/stderr")
+  if [ "$F01_RC" -ne 0 ] && printf '%s\n' "$cb_err" | grep -q 'password or the device key is wrong' \
+    && ! printf '%s\n' "$cb_err" | grep -q -F -- "$F01_MISSING_CARD"; then
+    pass "F01: a wrong password is refused before the card is read"
+  else fail "F01: a wrong password was not refused at the profile (exit $F01_RC, stderr: $F01_DIR/probe-wrong-password/stderr)"; fi
+
+  f01_probe "$F01_DIR/probe-extra-line" public.db "$F01_PASSWORD
+$F01_SEED_TWO
+message"
+  cb_err=$(cat "$F01_DIR/probe-extra-line/stderr")
+  if f01_reached_the_card "$F01_DIR/probe-extra-line/stderr" && ! printf '%s\n' "$cb_err" | grep -q 'another account'; then
+    pass "F01: a line shaped like another account's seed is message bytes, not a seed (the run reaches the card)"
+  else fail "F01: a seed-shaped second line changed the run (exit $F01_RC, stderr: $F01_DIR/probe-extra-line/stderr)"; fi
+
+  f01_probe "$F01_DIR/probe-absent" absent.db "$F01_PASSWORD
+message"
+  cb_err=$(cat "$F01_DIR/probe-absent/stderr")
+  if [ "$F01_RC" -ne 0 ] && printf '%s\n' "$cb_err" | grep -q 'no profile was found' \
+    && ! printf '%s\n' "$cb_err" | grep -q -F -- "$F01_MISSING_CARD"; then
+    pass "F01: send on a path without a profile is refused at the profile"
+  else fail "F01: send on a path without a profile was not refused (exit $F01_RC, stderr: $F01_DIR/probe-absent/stderr)"; fi
+}
+
+# f01_check_recovered: `recover` of the first account onto a second profile.
+f01_check_recovered() {
+  if [ -z "$F01_SEED_ONE" ] || [ -z "$F01_ACCOUNT_ONE" ]; then
+    fail "F01: the first run's seed or account id is missing, the recovery cannot run"
+    return 0
+  fi
+  f01_recover "$F01_DIR/run-recover" recovered.db "$F01_SEED_ONE"
+  cr_out=$(cat "$F01_DIR/run-recover/stdout")
+  if [ "$F01_RC" -eq 0 ] && [ "$(f01_account_id "$cr_out")" = "$F01_ACCOUNT_ONE" ] \
+    && printf '%s\n' "$cr_out" | grep -q '^device-id 2$'; then
+    pass "F01: recover brought the account to a second profile as device 2"
+  else fail "F01: recover did not print the first account id and device-id 2 (exit $F01_RC, $F01_DIR/run-recover)"; fi
+
+  f01_recover "$F01_DIR/run-recover-again" recovered.db "$F01_SEED_ONE"
+  if [ "$F01_RC" -ne 0 ] && grep -q 'a profile already exists' "$F01_DIR/run-recover-again/stderr"; then
+    pass "F01: a second recovery on the same path is refused"
+  else fail "F01: a second recovery on a recovered profile was not refused (exit $F01_RC, $F01_DIR/run-recover-again)"; fi
+
+  f01_probe "$F01_DIR/probe-recovered" recovered.db "$F01_PASSWORD
+message"
+  if f01_reached_the_card "$F01_DIR/probe-recovered/stderr"; then
+    pass "F01: send opens the recovered profile with the password alone"
+  else fail "F01: send on the recovered profile did not reach the card (exit $F01_RC, $F01_DIR/probe-recovered)"; fi
 }
 
 # f01_check_profiles <directory>: both runs left a profile (two files with
 # content), so the scan of the profile files reads something.
 f01_check_profiles() {
-  for cp_name in public.db other.db; do
+  for cp_name in public.db other.db recovered.db; do
     if ck_profile_files_ok "$1" "$cp_name"; then pass "F01: the profile volume holds $cp_name and $cp_name.rootkey"
     else fail "F01: the profile volume lacks $cp_name or $cp_name.rootkey (a scan of it would prove nothing)"; fi
   done
@@ -277,7 +349,8 @@ f01_run() {
   f01_check_refused "$F01_DIR/run-other"
   F01_SEED_TWO=$(f01_seed "$(cat "$F01_DIR/run-other/stdout")") || F01_SEED_TWO=""
 
-  f01_check_bound
+  f01_check_password_only
+  f01_check_recovered
   mkdir -p "$F01_DIR/disk/profile"
   if f01_collect_profiles "$F01_DIR/disk/profile"; then f01_check_profiles "$F01_DIR/disk/profile"
   else fail "F01: cannot collect the profile volume"; fi
@@ -314,7 +387,7 @@ f01_scan() {
     cp "$F01_DIR/$run/stdout" "$F01_TMP/cli-stdout/$run.stdout"
     cp "$F01_DIR/$run/docker.stdout" "$F01_TMP/cli-stdout/$run.docker.stdout"
   done
-  for run in probe-other-seed probe-own-seed; do
+  for run in probe-password-only probe-wrong-password probe-extra-line probe-absent probe-recovered run-recover run-recover-again; do
     cp "$F01_DIR/$run/stderr" "$F01_TMP/cli-stderr/$run.stderr"
     cp "$F01_DIR/$run/stdout" "$F01_TMP/cli-stdout/$run.stdout"
   done

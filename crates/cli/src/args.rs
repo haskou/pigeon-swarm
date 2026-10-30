@@ -10,13 +10,14 @@ use crate::hex;
 
 /// `pigeon-cli`: headless Pigeon Swarm client (skeleton).
 ///
-/// `create-identity`, `send` and `receive` keep a profile (`--profile`): an encrypted database and
-/// its key file, opened with the local password. The password is the first line
-/// of standard input, or the first line of `--password-file`; then comes the
-/// 64-character recovery seed; the rest of standard input is the message
-/// (`send`) or, with `--expect-stdin`, the message `receive` must see. The
-/// password, the seed and the message never appear in arguments, in the
-/// environment or in the log.
+/// `create-identity`, `recover`, `send` and `receive` keep a profile
+/// (`--profile`): an encrypted database and its key file. The profile keeps the
+/// recovery seed sealed in itself, so `send` and `receive` open it with the
+/// local password alone: the password is the first line of standard input, or
+/// the first line of `--password-file`; the rest of standard input is the
+/// message (`send`) or, with `--expect-stdin`, the message `receive` must see.
+/// `recover` is the only command that reads a seed. The password, the seed and
+/// the message never appear in arguments, in the environment or in the log.
 #[derive(Debug, Parser)]
 #[command(name = "pigeon-cli", version)]
 pub struct Cli {
@@ -45,16 +46,25 @@ pub enum Command {
     ///
     /// Takes nothing on standard input but the password line (unless
     /// `--password-file` supplies it) and the retyped group. The seed goes to
-    /// standard output once and is not kept: write it down.
+    /// standard output once and no command shows it again: write it down.
     CreateIdentity(CreateIdentityArgs),
+    /// Recover an existing account on this device from its recovery seed: find
+    /// the account on `--node`, make the profile, list this device in a new
+    /// `DeviceList` and publish its bundle and one-time prekeys.
+    ///
+    /// The only command that reads a seed. Standard input is the password line
+    /// (unless `--password-file` supplies it), then the seed line. The profile
+    /// keeps the seed sealed in itself, so every later `send` and `receive`
+    /// needs the password alone.
+    Recover(RecoverArgs),
 }
 
 /// Where the profile of this device is and how to unlock it.
 #[derive(Debug, Args)]
 pub struct ProfileArgs {
-    /// The profile database file. It is created, with the key file
-    /// `<profile>.rootkey` next to it, when the key file does not exist yet;
-    /// otherwise it is opened.
+    /// The profile database file, with the key file `<profile>.rootkey` next to
+    /// it. `create-identity` and `recover` make it (it must not exist yet);
+    /// `send` and `receive` open it and make nothing.
     #[arg(long)]
     pub profile: PathBuf,
     /// Read the local password from the first line of this file instead of
@@ -133,6 +143,23 @@ pub struct CreateIdentityArgs {
     /// if it lists a network that the node serves.
     #[arg(long = "network", required = true, value_parser = network_id)]
     pub networks: Vec<Vec<u8>>,
+    /// How many one-time prekeys to publish (one batch holds at most 100).
+    #[arg(long, default_value_t = MAX_ONE_TIME_PREKEYS_PER_PUBLISH)]
+    pub one_time_prekeys: usize,
+}
+
+/// Arguments of `recover`.
+#[derive(Debug, Args)]
+pub struct RecoverArgs {
+    /// The profile that keeps this device: it must not exist yet. The password
+    /// is the first line of standard input (before the seed line), or the first
+    /// line of `--password-file`.
+    #[command(flatten)]
+    pub profile: ProfileArgs,
+    /// A node that holds the account's records: a multiaddr ending in
+    /// `/p2p/<peer-id>`. The device list and the bundle are published there.
+    #[arg(long)]
+    pub node: String,
     /// How many one-time prekeys to publish (one batch holds at most 100).
     #[arg(long, default_value_t = MAX_ONE_TIME_PREKEYS_PER_PUBLISH)]
     pub one_time_prekeys: usize,

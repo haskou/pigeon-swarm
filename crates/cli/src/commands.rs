@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands, over the `sdk`.
 
-use std::{fs, io::Write as _, path::Path, sync::Arc, time::Duration};
+use std::{
+    fs,
+    io::Write as _,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     ContactCard, DeviceIdentity, InboxOutcome, Libp2pConnector, Messenger, NetworkId, NodeRoles,
-    ProfileError, PublishRequest, error::SdkError, messenger::MIN_RECEIVE_POLL_INTERVAL,
+    ProfileError, PublishRequest, RecoveryError, error::SdkError,
+    messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
+use zeroize::Zeroizing;
 
 use crate::{
-    args::{CreateIdentityArgs, ReceiveArgs, SendArgs},
+    args::{CreateIdentityArgs, ReceiveArgs, RecoverArgs, SendArgs},
     hex,
     input::{Input, InputError},
     profile::OpenedProfile,
@@ -66,6 +74,35 @@ pub enum CommandError {
     /// profile or a password that cannot be used.
     #[error("cannot open the profile: {0}")]
     Profile(#[from] ProfileError),
+    /// The profile keeps no seed: it was made before profiles kept their seed
+    /// (card PS-826) and the password alone cannot open it. `send` and
+    /// `receive` read no seed (card PS-698), so the user makes a new profile.
+    #[error(
+        "this profile was made before profiles kept their seed, so the password alone \
+         cannot open it; make a new profile with `create-identity`, or with `recover` \
+         from the account's seed"
+    )]
+    ProfileKeepsNoSeed,
+    /// The account was not found on the node, or the recovery stopped.
+    #[error(transparent)]
+    Recovery(#[from] pigeon_sdk::RecoveryError),
+    /// The seed line is not text.
+    #[error("the recovery seed must be text")]
+    SeedNotText,
+    /// The node refused the new device list after the profile was written, so
+    /// the profile at `profile` is kept but unconfirmed. Resuming it is not
+    /// implemented yet (PS-693), and a second `recover` on the same path is
+    /// refused, so the file must be removed first.
+    #[error(
+        "{reason}; the profile at {profile} is unconfirmed and must be removed \
+         before the recovery is tried again"
+    )]
+    UnconfirmedProfile {
+        /// Why the node refused, in words.
+        reason: &'static str,
+        /// The profile file the recovery left behind.
+        profile: PathBuf,
+    },
     /// The password file could not be read.
     #[error(transparent)]
     Input(#[from] InputError),
@@ -136,8 +173,9 @@ fn read_card(path: &Path) -> Result<ContactCard, CommandError> {
 /// [`CommandError::NoWriteGrant`].
 ///
 /// # Errors
-/// [`CommandError`] for a bad seed or card, a node that cannot be used, or a
-/// contact whose write key this device does not hold.
+/// [`CommandError`] for a bad card, a node that cannot be used, or a
+/// contact whose write key this device does not hold, or a profile that cannot
+/// be opened with the password.
 pub async fn send(args: &SendArgs, profile: OpenedProfile) -> Result<(), CommandError> {
     let messenger = messenger(profile);
     let _card = read_card(&args.to)?;
@@ -155,7 +193,7 @@ pub async fn send(args: &SendArgs, profile: OpenedProfile) -> Result<(), Command
 /// `receive`: publish an inbox, write its card, wait for one message.
 ///
 /// # Errors
-/// [`CommandError`] for a bad seed, a node that cannot be used, a timeout, or
+/// [`CommandError`] for a node that cannot be used, a timeout, or
 /// (with `--expect-stdin`) a message that differs.
 pub async fn receive(
     args: &ReceiveArgs,
@@ -190,6 +228,73 @@ pub async fn receive(
     std::io::stdout()
         .write_all(&plaintext)
         .map_err(CommandError::Output)
+}
+
+/// `recover`: find the account of `typed_seed` on the node, make the profile at
+/// `args.profile` under `password`, list this device and publish its bundle and
+/// one-time prekeys (flow F08, identity part).
+///
+/// The seed is held by the SDK only until the profile has sealed it; this
+/// function keeps no copy. Standard output gets the account id and the device
+/// id, as two lines; the log gets the same ids and the version of the new
+/// `DeviceList`.
+///
+/// # Errors
+/// [`CommandError::SeedNotText`] for a seed line that is not text;
+/// [`CommandError::Recovery`] when the node does not know the account, serves a
+/// record that does not verify, or refuses the listing; [`CommandError::Sdk`]
+/// for the transport.
+pub async fn recover(
+    args: &RecoverArgs,
+    password: &[u8],
+    typed_seed: Zeroizing<Vec<u8>>,
+) -> Result<(), CommandError> {
+    let text = std::str::from_utf8(&typed_seed).map_err(|_| CommandError::SeedNotText)?;
+    let candidate = pigeon_sdk::begin_recovery(&Libp2pConnector, &args.node, text).await?;
+    // The candidate holds the seed from here on; the typed copy is wiped now,
+    // not when the command ends.
+    drop(typed_seed);
+    let account_id = hex::encode(candidate.account_id().as_bytes());
+    tracing::info!(account_id = %account_id, "account found on the node");
+    // The lowest free id of the fetched list: the id `activate` gives the
+    // device, read before the candidate is consumed.
+    let device_id = candidate.device_id()?;
+    let recovered = candidate
+        .activate(
+            &Libp2pConnector,
+            &args.profile.profile,
+            password,
+            args.one_time_prekeys,
+            &SystemClock,
+        )
+        .await
+        .map_err(|error| unconfirmed_profile(error, &args.profile.profile))?;
+    tracing::info!(
+        device_id = device_id.get(),
+        device_list_version = recovered.device_list_version,
+        one_time_prekeys = recovered.published.one_time_prekeys_stored,
+        "device listed and published"
+    );
+    println!("account-id {account_id}");
+    println!("device-id {}", device_id.get());
+    Ok(())
+}
+
+/// Turns the refusals that leave a written but unconfirmed profile into
+/// [`CommandError::UnconfirmedProfile`], which tells the user to remove the
+/// file; any other recovery error is passed on as it is.
+fn unconfirmed_profile(error: RecoveryError, profile: &Path) -> CommandError {
+    let reason = match error {
+        RecoveryError::DeviceIdTaken => "another device took the device id this device chose",
+        RecoveryError::DeviceListConflict => {
+            "the node refused the device list as a conflict with a revocation it holds"
+        }
+        other => return CommandError::Recovery(other),
+    };
+    CommandError::UnconfirmedProfile {
+        reason,
+        profile: profile.to_path_buf(),
+    }
 }
 
 /// `create-identity`, second half: publish the records and the one-time
@@ -231,4 +336,59 @@ pub async fn publish_identity(
     }
     println!("account-id {account_id}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::args::ProfileArgs;
+
+    #[test]
+    fn a_seed_line_that_is_not_text_is_refused_before_any_node_is_asked() {
+        let args = RecoverArgs {
+            profile: ProfileArgs {
+                profile: "/nonexistent/profile.db".into(),
+                password_file: None,
+            },
+            node: "not an address".to_owned(),
+            one_time_prekeys: 1,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        let error = runtime
+            .block_on(recover(
+                &args,
+                b"password",
+                Zeroizing::new(vec![0xFF, 0xFE, 0x80]),
+            ))
+            .err()
+            .unwrap();
+
+        assert!(matches!(error, CommandError::SeedNotText), "{error}");
+    }
+
+    #[test]
+    fn a_refusal_that_leaves_an_unconfirmed_profile_names_the_file_and_asks_to_remove_it() {
+        for refusal in [
+            RecoveryError::DeviceIdTaken,
+            RecoveryError::DeviceListConflict,
+        ] {
+            let error = unconfirmed_profile(refusal, Path::new("/data/phone.db"));
+
+            let text = error.to_string();
+            assert!(text.contains("/data/phone.db"), "{text}");
+            assert!(text.contains("unconfirmed"), "{text}");
+            assert!(text.contains("must be removed"), "{text}");
+            assert!(!text.contains("recover again"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_that_leaves_no_profile_is_passed_on_unchanged() {
+        let error = unconfirmed_profile(RecoveryError::DeviceListMissing, Path::new("/x.db"));
+
+        assert!(matches!(error, CommandError::Recovery(_)), "{error}");
+    }
 }

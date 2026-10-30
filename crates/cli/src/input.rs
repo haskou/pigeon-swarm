@@ -3,38 +3,43 @@
 //!
 //! Standard input is read straight from its descriptor, never through the
 //! `BufReader` of `std` (PS-408, `pigeon_platform::terminal`), into a buffer
-//! that is wiped when dropped. When the password is on standard input it is the
-//! first line; then comes the recovery seed line; everything after it is the
-//! message.
+//! that is wiped when dropped. For `send` and `receive` the password, when it
+//! is on standard input, is the first line; everything after it is the
+//! message. **No seed is read here** (card PS-698): a profile keeps the seed
+//! sealed in itself (PS-826) and opens with the password alone, so a line that
+//! looks like a seed is message bytes, never parsed or bound to anything. The
+//! one command that reads a seed is `recover`, line by line, with
+//! [`read_seed_line`].
 //!
 //! What is wiped, and when (PS-417): the password line is overwritten in that
 //! buffer as soon as the profile is open ([`Input::wipe_password`]), not when
 //! the buffer is dropped at the end of the run, which for `receive` can be
-//! hours later. The seed and the message stay until the buffer is dropped: the
-//! command needs them. `create-identity` reads the password line by line from
-//! the same unbuffered source ([`read_password_line`]); it stops at the end of
-//! the line, so nothing of the answer that follows is consumed. What this
-//! module cannot wipe: the kernel's pipe or terminal buffers, and the one-byte
-//! slot and the registers that the read passes each byte through.
+//! hours later. The message stays until the buffer is dropped: the command
+//! needs it. `create-identity` and `recover` read their secret lines one by one
+//! from the same unbuffered source ([`read_password_line`], [`read_seed_line`]);
+//! they stop at the end of the line, so nothing of the answer that follows is
+//! consumed. What this module cannot wipe: the kernel's pipe or terminal
+//! buffers, and the one-byte slot and the registers that the read passes each
+//! byte through.
 //!
-//! A terminal is not a place for these secrets: `send` and `receive` read their
-//! standard input to the end, so what is typed would be shown. A password on a
-//! terminal is refused ([`InputError::PasswordOnTerminal`]); a seed on a
-//! terminal is read with a warning. `create-identity` is the command with a
-//! prompt, and it reads without echo.
+//! A terminal is not a place for the password of `send` and `receive`: they
+//! read their standard input to the end, so what is typed would be shown. A
+//! password on a terminal is refused ([`InputError::PasswordOnTerminal`]).
+//! `create-identity` and `recover` are the commands with a prompt, and they
+//! read without echo.
 
 use std::io::Read;
 
 use pigeon_platform::terminal::{Echo, LineEnd, SecretLines, TerminalError};
 use zeroize::{Zeroize, Zeroizing};
 
-/// Most bytes read from standard input: the seed line plus the largest
+/// Most bytes read from standard input: the password line plus the largest
 /// plaintext (`MAX_PLAINTEXT_BYTES`, 252 KiB) with room to spare.
 pub const MAX_INPUT_BYTES: usize = 300 * 1024;
 
 /// Capacity reserved up front: the limit plus the one byte that shows the input
 /// is too large. A buffer that never grows is never reallocated, and a
-/// reallocation would free an unwiped copy of the seed and the message.
+/// reallocation would free an unwiped copy of the secret line and the message.
 const INPUT_CAPACITY: usize = MAX_INPUT_BYTES + 1;
 
 /// Reads at most [`INPUT_CAPACITY`] bytes of `reader` into `buffer` without
@@ -67,10 +72,11 @@ pub fn read_first_line(reader: impl Read) -> Result<Zeroizing<Vec<u8>>, InputErr
 }
 
 /// Reads one line, the password, from `source` (standard input before the seed
-/// question of `create-identity`), at most [`MAX_INPUT_BYTES`] bytes, into a
-/// buffer that is wiped when dropped and never grows. The line end is not part
-/// of the line. Only that line is consumed: what follows stays for the next
-/// read. With [`Echo::Hidden`] a terminal does not show what is typed.
+/// question of `create-identity`, or before the seed line of `recover`), at
+/// most [`MAX_INPUT_BYTES`] bytes, into a buffer that is wiped when dropped and
+/// never grows. The line end is not part of the line. Only that line is
+/// consumed: what follows stays for the next read. With [`Echo::Hidden`] a
+/// terminal does not show what is typed.
 ///
 /// # Errors
 /// [`InputError::NoPasswordLine`] when the input ends before a newline;
@@ -80,11 +86,44 @@ pub fn read_password_line(
     source: &mut impl SecretLines,
     echo: Echo,
 ) -> Result<Zeroizing<Vec<u8>>, InputError> {
-    let mut line = Zeroizing::new(Vec::with_capacity(INPUT_CAPACITY));
-    match source.read_line(&mut line, MAX_INPUT_BYTES, echo)? {
+    read_secret_line(source, echo, MAX_INPUT_BYTES, InputError::NoPasswordLine)
+}
+
+/// Most bytes of the seed line of `recover`: a seed is 64 characters, and a
+/// pasted grid of 16 numbered groups is about 200, so 1 KiB leaves room for
+/// spaces and line breaks without letting a stream fill the buffer.
+pub const MAX_SEED_LINE_BYTES: usize = 1024;
+
+/// Reads the recovery seed from `source`, one line, into a buffer that is
+/// wiped when dropped. Only the `recover` command calls this: no other command
+/// reads a seed (card PS-698). Without echo on a terminal.
+///
+/// # Errors
+/// [`InputError::NoSeedLine`] when the input ends before a newline;
+/// [`InputError::TooLarge`] when the line is over [`MAX_SEED_LINE_BYTES`];
+/// [`InputError::Terminal`] when the read fails or is cancelled.
+pub fn read_seed_line(source: &mut impl SecretLines) -> Result<Zeroizing<Vec<u8>>, InputError> {
+    read_secret_line(
+        source,
+        Echo::Hidden,
+        MAX_SEED_LINE_BYTES,
+        InputError::NoSeedLine,
+    )
+}
+
+/// One line from `source`, at most `limit` bytes; `missing` is the error for an
+/// input that ends before the newline.
+fn read_secret_line(
+    source: &mut impl SecretLines,
+    echo: Echo,
+    limit: usize,
+    missing: InputError,
+) -> Result<Zeroizing<Vec<u8>>, InputError> {
+    let mut line = Zeroizing::new(Vec::with_capacity(limit + 1));
+    match source.read_line(&mut line, limit, echo)? {
         LineEnd::Newline => Ok(line),
         LineEnd::TooLong => Err(InputError::TooLarge),
-        LineEnd::EndOfInput => Err(InputError::NoPasswordLine),
+        LineEnd::EndOfInput => Err(missing),
     }
 }
 
@@ -103,28 +142,33 @@ pub enum InputError {
          pipe it in, or use --password-file"
     )]
     PasswordOnTerminal,
-    /// More than [`MAX_INPUT_BYTES`] arrived.
-    #[error("standard input is larger than {MAX_INPUT_BYTES} bytes")]
+    /// More than the limit of a line, or of the whole input, arrived:
+    /// [`MAX_INPUT_BYTES`] for the password line or the whole input,
+    /// [`MAX_SEED_LINE_BYTES`] for the seed line.
+    #[error(
+        "standard input is larger than the limit of this field \
+         ({MAX_INPUT_BYTES} bytes, or {MAX_SEED_LINE_BYTES} for the seed line)"
+    )]
     TooLarge,
-    /// There is no newline after the seed.
-    #[error("standard input must start with the seed line")]
+    /// `recover` found no newline after the seed.
+    #[error("the recovery seed must be on a line of its own, after the password line")]
     NoSeedLine,
     /// The password is meant to be the first line of standard input, and there
     /// is no newline after it.
-    #[error("standard input must start with the password line, then the seed line")]
+    #[error("standard input must start with the password line")]
     NoPasswordLine,
 }
 
-/// Standard input, split into an optional password line, the seed line and the
-/// rest.
+/// Standard input of `send` and `receive`, split into an optional password
+/// line and the message.
 pub struct Input {
     all: Zeroizing<Vec<u8>>,
-    /// Length of the password line, when standard input carries one.
+    /// Length of the password line, when standard input carries one. Forgotten
+    /// by [`Input::wipe_password`].
     password_len: Option<usize>,
-    /// Where the seed line starts in `all`.
-    seed_start: usize,
-    /// Length of the seed line.
-    seed_len: usize,
+    /// Where the message starts in `all`: after the password line and its
+    /// newline, or at the start when the password came from a file.
+    message_start: usize,
 }
 
 impl Input {
@@ -137,30 +181,26 @@ impl Input {
 
     /// Overwrites the password line with zeros and forgets it, so
     /// [`Input::password`] answers `None` from now on. Call it as soon as the
-    /// profile is open. Nothing else moves: the seed and the message stay
-    /// where they are. A second call does nothing.
+    /// profile is open. Nothing else moves: the message stays where it is. A
+    /// second call does nothing.
     pub fn wipe_password(&mut self) {
         if let Some(len) = self.password_len.take() {
             self.all[..len].zeroize();
         }
     }
 
-    /// The seed line, without its newline.
-    #[must_use]
-    pub fn seed(&self) -> &[u8] {
-        &self.all[self.seed_start..self.seed_start + self.seed_len]
-    }
-
-    /// Everything after the seed line's newline.
+    /// The message: everything after the password line's newline, or the whole
+    /// input when the password came from a file. A line that looks like a seed
+    /// is part of it, like any other.
     #[must_use]
     pub fn message(&self) -> &[u8] {
-        &self.all[self.seed_start + self.seed_len + 1..]
+        &self.all[self.message_start..]
     }
 }
 
-/// Reads and splits the standard input `source`, after the checks of a
-/// terminal: a password on a terminal is refused, a seed on a terminal is read
-/// with a warning that it is shown. See [`read_input`] for the split.
+/// Reads and splits the standard input `source`, after the check of a
+/// terminal: a password on a terminal is refused. See [`read_input`] for the
+/// split.
 ///
 /// # Errors
 /// [`InputError::PasswordOnTerminal`] for a password on a terminal, otherwise
@@ -169,40 +209,34 @@ pub fn read_stdin(
     source: impl Read + SecretLines,
     password_first: bool,
 ) -> Result<Input, InputError> {
-    if source.is_terminal() {
-        if password_first {
-            return Err(InputError::PasswordOnTerminal);
-        }
-        tracing::warn!("standard input is a terminal: the seed is shown as it is typed");
+    if source.is_terminal() && password_first {
+        return Err(InputError::PasswordOnTerminal);
     }
     read_input(source, password_first)
 }
 
 /// Reads and splits `reader` (standard input in production). With
-/// `password_first` the first line is the password and the second the seed;
-/// without it the first line is the seed.
+/// `password_first` the first line is the password and the rest is the
+/// message; without it everything is the message.
 ///
 /// # Errors
-/// [`InputError`] when the read fails, the input is too large or a line has no
-/// newline after it.
+/// [`InputError`] when the read fails, the input is too large or the password
+/// line has no newline after it.
 pub fn read_input(reader: impl Read, password_first: bool) -> Result<Input, InputError> {
     let mut all = Zeroizing::new(Vec::with_capacity(INPUT_CAPACITY));
     fill(reader, &mut all)?;
     if all.len() > MAX_INPUT_BYTES {
         return Err(InputError::TooLarge);
     }
-    let (password_len, seed_start) = if password_first {
-        let len = line_len(&all, 0).ok_or(InputError::NoPasswordLine)?;
-        (Some(len), len + 1)
+    let password_len = if password_first {
+        Some(line_len(&all, 0).ok_or(InputError::NoPasswordLine)?)
     } else {
-        (None, 0)
+        None
     };
-    let seed_len = line_len(&all, seed_start).ok_or(InputError::NoSeedLine)?;
     Ok(Input {
         all,
         password_len,
-        seed_start,
-        seed_len,
+        message_start: password_len.map_or(0, |len| len + 1),
     })
 }
 
@@ -312,53 +346,58 @@ mod tests {
 
     #[test]
     fn a_password_on_a_terminal_is_refused_before_anything_is_read() {
-        let result = read_stdin(Scripted::terminal(b"the password\nseed\n"), true);
+        let result = read_stdin(Scripted::terminal(b"the password\nmessage\n"), true);
         assert!(matches!(result, Err(InputError::PasswordOnTerminal)));
         let shown = InputError::PasswordOnTerminal.to_string();
         assert!(shown.contains("--password-file"), "{shown}");
     }
 
     #[test]
-    fn a_seed_on_a_terminal_is_read_when_the_password_comes_from_a_file() {
-        let input = read_stdin(Scripted::terminal(b"seedline\nmessage"), false).unwrap();
-        assert_eq!(input.seed(), b"seedline");
+    fn a_message_on_a_terminal_is_read_when_the_password_comes_from_a_file() {
+        let input = read_stdin(Scripted::terminal(b"message"), false).unwrap();
         assert_eq!(input.message(), b"message");
     }
 
     #[test]
     fn a_pipe_is_read_whole_with_the_password_first() {
-        let input = read_stdin(Scripted::piped(b"the password\nseedline\nmessage"), true).unwrap();
+        let input = read_stdin(Scripted::piped(b"the password\nmessage"), true).unwrap();
         assert_eq!(input.password(), Some(&b"the password"[..]));
-        assert_eq!(input.seed(), b"seedline");
         assert_eq!(input.message(), b"message");
     }
 
     #[test]
-    fn the_first_line_is_the_seed_and_the_rest_is_the_message() {
-        let input = read_input(&b"seedline\nline one\nline two"[..], false).unwrap();
-        assert_eq!(input.seed(), b"seedline");
+    fn without_a_password_line_the_whole_input_is_the_message() {
+        let input = read_input(&b"line one\nline two"[..], false).unwrap();
+        assert_eq!(input.password(), None);
         assert_eq!(input.message(), b"line one\nline two");
     }
 
     #[test]
-    fn with_a_password_line_the_password_comes_first_then_the_seed_then_the_message() {
-        let input = read_input(&b"the password\nseedline\nthe message"[..], true).unwrap();
+    fn with_a_password_line_the_password_comes_first_then_the_message() {
+        let input = read_input(&b"the password\nthe message"[..], true).unwrap();
         assert_eq!(input.password(), Some(&b"the password"[..]));
-        assert_eq!(input.seed(), b"seedline");
         assert_eq!(input.message(), b"the message");
     }
 
     #[test]
-    fn without_a_password_line_there_is_no_password() {
-        let input = read_input(&b"seedline\nmessage"[..], false).unwrap();
-        assert_eq!(input.password(), None);
+    fn a_line_shaped_like_a_seed_is_message_bytes_and_nothing_parses_it() {
+        // 64 characters of [0-9a-z]: the shape of the seed that `send` and
+        // `receive` used to read on the second line (card PS-698).
+        let seed_shaped = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+        let text = format!("the password\n{seed_shaped}\nthe message");
+        let input = read_input(text.as_bytes(), true).unwrap();
+        assert_eq!(input.password(), Some(&b"the password"[..]));
+        assert_eq!(
+            input.message(),
+            format!("{seed_shaped}\nthe message").as_bytes()
+        );
     }
 
     #[test]
     fn a_password_line_may_be_empty_so_the_profile_can_refuse_it_with_its_own_error() {
-        let input = read_input(&b"\nseedline\n"[..], true).unwrap();
+        let input = read_input(&b"\nmessage\n"[..], true).unwrap();
         assert_eq!(input.password(), Some(&b""[..]));
-        assert_eq!(input.seed(), b"seedline");
+        assert_eq!(input.message(), b"message\n");
     }
 
     #[test]
@@ -368,9 +407,9 @@ mod tests {
     }
 
     #[test]
-    fn a_password_line_and_no_seed_line_is_refused() {
-        let result = read_input(&b"the password\nseed without newline"[..], true);
-        assert!(matches!(result, Err(InputError::NoSeedLine)));
+    fn a_password_line_and_no_message_leaves_an_empty_message() {
+        let input = read_input(&b"the password\n"[..], true).unwrap();
+        assert_eq!(input.message(), b"");
     }
 
     #[test]
@@ -401,8 +440,8 @@ mod tests {
     }
 
     #[test]
-    fn wiping_the_password_zeroes_its_bytes_and_leaves_the_seed_and_the_message() {
-        let mut input = read_input(&b"the password\nseedline\nthe message"[..], true).unwrap();
+    fn wiping_the_password_zeroes_its_bytes_and_leaves_the_message() {
+        let mut input = read_input(&b"the password\nthe message"[..], true).unwrap();
         let address = input.all.as_ptr();
 
         input.wipe_password();
@@ -413,40 +452,35 @@ mod tests {
             !input.all.windows(8).any(|window| window == b"password"),
             "a copy of the password is left in the buffer"
         );
-        assert_eq!(input.seed(), b"seedline");
-        assert_eq!(input.message(), b"the message");
+        assert_eq!(
+            input.message(),
+            b"the message",
+            "the message is read from where it was, also after the wipe"
+        );
         assert_eq!(input.all.as_ptr(), address, "the buffer was not moved");
     }
 
     #[test]
     fn wiping_twice_or_without_a_password_changes_nothing() {
-        let mut input = read_input(&b"the password\nseedline\nm"[..], true).unwrap();
+        let mut input = read_input(&b"the password\nm"[..], true).unwrap();
         input.wipe_password();
         input.wipe_password();
-        assert_eq!(input.seed(), b"seedline");
+        assert_eq!(input.message(), b"m");
 
-        let mut without = read_input(&b"seedline\nm"[..], false).unwrap();
+        let mut without = read_input(&b"m"[..], false).unwrap();
         without.wipe_password();
-        assert_eq!(without.seed(), b"seedline");
         assert_eq!(without.message(), b"m");
     }
 
     #[test]
     fn a_message_may_be_empty() {
-        let input = read_input(&b"seedline\n"[..], false).unwrap();
+        let input = read_input(&b""[..], false).unwrap();
         assert_eq!(input.message(), b"");
     }
 
     #[test]
-    fn input_without_a_newline_is_refused() {
-        let result = read_input(&b"seedline"[..], false);
-        assert!(matches!(result, Err(InputError::NoSeedLine)));
-    }
-
-    #[test]
     fn input_past_the_limit_is_refused() {
-        let mut bytes = b"seed\n".to_vec();
-        bytes.resize(MAX_INPUT_BYTES + 1, b'x');
+        let bytes = vec![b'x'; MAX_INPUT_BYTES + 1];
         assert!(matches!(
             read_input(&bytes[..], false),
             Err(InputError::TooLarge)
@@ -455,8 +489,37 @@ mod tests {
 
     #[test]
     fn input_exactly_at_the_limit_is_accepted() {
-        let mut bytes = b"seed\n".to_vec();
-        bytes.resize(MAX_INPUT_BYTES, b'x');
+        let bytes = vec![b'x'; MAX_INPUT_BYTES];
         assert!(read_input(&bytes[..], false).is_ok());
+    }
+
+    #[test]
+    fn a_seed_line_leaves_the_rest_of_the_input_and_is_read_without_echo() {
+        let mut input = Scripted::piped(b"seed words\nrest\n");
+        let seed = read_seed_line(&mut input).unwrap();
+        assert_eq!(seed.as_slice(), b"seed words");
+        assert_eq!(input.rest(), b"rest\n");
+        assert_eq!(input.echoes, [Echo::Hidden]);
+    }
+
+    #[test]
+    fn a_seed_line_without_a_newline_is_refused_as_a_missing_seed() {
+        let error = read_seed_line(&mut Scripted::piped(b"seed words"))
+            .err()
+            .unwrap();
+        assert!(matches!(error, InputError::NoSeedLine));
+    }
+
+    #[test]
+    fn a_seed_line_over_its_limit_is_refused_and_one_at_the_limit_is_kept() {
+        let mut over = vec![b'x'; MAX_SEED_LINE_BYTES + 1];
+        over.push(b'\n');
+        let error = read_seed_line(&mut Scripted::piped(&over)).err().unwrap();
+        assert!(matches!(error, InputError::TooLarge));
+
+        let mut at = vec![b'x'; MAX_SEED_LINE_BYTES];
+        at.push(b'\n');
+        let line = read_seed_line(&mut Scripted::piped(&at)).unwrap();
+        assert_eq!(line.len(), MAX_SEED_LINE_BYTES);
     }
 }

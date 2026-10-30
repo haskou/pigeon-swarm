@@ -9,13 +9,20 @@
 # e2e/harness/canary.sh and covered by the docker-free selftest.
 #
 # What happens:
-#   1. The harness picks a random payload, two random recovery seeds (the test
-#      keys) and two random profile passwords. They exist only in shell
-#      variables of this script and travel into the CLI containers on standard
-#      input: never in a file, an argument or an environment variable. Each CLI
-#      creates its profile (PS-392) on its own named volume at /profile
-#      (PS-415), owned by the image's uid 65532; the harness removes the
-#      volumes at the end.
+#   1. The harness picks a random payload and two random profile passwords.
+#      A node of its own that takes new identities (the mailbox nodes of the
+#      harness do not) is started on the same network, and each CLI makes its
+#      account and profile with `create-identity` (PS-411): the flow plays the
+#      user, types the password and retypes the asked seed group, and keeps the
+#      seed shown on standard output, which it only needs for the canary. The
+#      profile keeps the seed sealed in itself (PS-826), so `send` and `receive`
+#      below open it with the password alone (PS-698): they read no seed. The
+#      payload, the passwords and the seeds exist only in shell variables of
+#      this script and travel into the CLI containers on standard input: never
+#      in a file of a scanned place, an argument or an environment variable.
+#      Each CLI has its profile on its own named volume at /profile (PS-415),
+#      owned by the image's uid 65532; the harness removes the volumes at the
+#      end.
 #   2. CLI "b" (on node2) registers a mailbox, writes its public contact card to
 #      a shared volume and waits for a message.
 #   NOTE (PS-501): until PS-502 lands write grants, step 3 ends at `no write
@@ -36,6 +43,12 @@
 #      copies that it finds them, the profile place included: a planted seed is
 #      written into a throwaway profile volume and collected like the real ones.
 
+# The parsers of the F01 flow read the seed grid and the question of
+# `create-identity`, which this flow drives the same way. The harness runs from
+# the repository root, as it does for the other sources.
+# shellcheck source=../f01_create_identity/parse.sh
+. e2e/flows/f01_create_identity/parse.sh
+
 SK_PREFIX=pigeon-ps016
 SK_VOLUME="$SK_PREFIX-share"
 SK_CLI_A="$SK_PREFIX-cli-a"
@@ -44,6 +57,9 @@ SK_PROFILE_A="$SK_PREFIX-profile-a"
 SK_PROFILE_B="$SK_PREFIX-profile-b"
 SK_PROFILE_CONTROL="$SK_PREFIX-profile-control"
 SK_COLLECT="$SK_PREFIX-collect"
+SK_CLI_ID="$SK_PREFIX-cli-identity"
+SK_IDNODE="$SK_PREFIX-idnode"
+SK_NODE_IMAGE="${E2E_IMAGE:-pigeon-node:e2e}"
 SK_PLANT="$SK_PREFIX-plant"
 SK_CLI_IMAGE="${E2E_CLI_IMAGE:-pigeon-cli:e2e}"
 SK_PORT=4001
@@ -134,6 +150,83 @@ sk_plant_profile() {
     --entrypoint sh "$CAP_IMAGE" -c 'cat >"/profile/$1" && chown -R 65532:65532 /profile' _ "$spp_file"
 }
 
+# sk_wait_for <what> <seconds> <command>...: runs the command once a second
+# until it succeeds. Exit 1 on timeout.
+sk_wait_for() {
+  sw_what=$1; sw_limit=$2; shift 2
+  sw_n=0
+  until "$@"; do
+    if [ "$sw_n" -ge "$sw_limit" ]; then
+      log "skeleton: timed out after ${sw_limit}s waiting for $sw_what"
+      return 1
+    fi
+    sleep 1
+    sw_n=$((sw_n + 1))
+  done
+}
+
+sk_idnode_healthy() {
+  [ "$(docker inspect -f '{{.State.Health.Status}}' "$SK_IDNODE")" = healthy ]
+}
+
+sk_asked() {
+  f01_asked_group "$(cat "$1/stderr")" >/dev/null
+}
+
+# sk_start_idnode: a node of its own that takes new identities of the network
+# of the flow, on the harness network, with a memory-only /data. Sets
+# SK_ID_ADDR. Returns 1, with the reason on stderr, when it cannot start.
+sk_start_idnode() {
+  docker run -d --name "$SK_IDNODE" --network "$NETWORK" \
+    --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --pids-limit 256 --memory 256m --tmpfs /data:uid=65532,gid=65532,mode=700 \
+    -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$SK_PORT" \
+    -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 \
+    -e PIGEON_SERVED_NETWORKS="$SK_NETWORK" \
+    "$SK_NODE_IMAGE" >"$SK_DIR/idnode-run.log" 2>&1 \
+    || { cat "$SK_DIR/idnode-run.log" >&2; return 1; }
+  sk_wait_for "the identity node to be healthy" 90 sk_idnode_healthy || return 1
+  docker logs "$SK_IDNODE" >"$SK_DIR/logs/idnode-stdout.txt" 2>"$SK_DIR/logs/idnode-stderr.txt" \
+    || { cat "$SK_DIR/logs/idnode-stderr.txt" >&2; return 1; }
+  SK_ID_ADDR=$(node_listen_addr "$(cat "$SK_DIR/logs/idnode-stdout.txt")" "$SK_PORT") || return 1
+}
+
+# sk_create_identity <directory> <profile volume> <profile file> <password>: one
+# run of `create-identity` on the identity node, driven like a user would: the
+# password is the first line of standard input, then the asked seed group is
+# typed back. Leaves stdout (which holds the seed), stderr and the `docker logs`
+# split in the directory; sets SK_RC to the exit code (255 when the CLI never
+# asked). The directory is outside the places the canary scan reads.
+sk_create_identity() {
+  sci_dir=$1; sci_volume=$2; sci_file=$3; sci_password=$4
+  mkdir -p "$sci_dir"
+  : >"$sci_dir/stderr"
+  mkfifo "$sci_dir/stdin" || die "skeleton: cannot make a fifo in $sci_dir (reason above)"
+  docker run -i --name "$SK_CLI_ID" --network "$NETWORK" \
+    --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --pids-limit 128 --memory "$SK_CLI_MEMORY" -v "$sci_volume:/profile" -v "$SK_VOLUME:/share" "$SK_CLI_IMAGE" \
+    create-identity --profile "/profile/$sci_file" --node "$SK_ID_ADDR" --network "$SK_NETWORK" \
+    <"$sci_dir/stdin" >"$sci_dir/stdout" 2>"$sci_dir/stderr" &
+  sci_pid=$!
+  exec 3>"$sci_dir/stdin"
+  printf '%s\n' "$sci_password" >&3
+  SK_RC=255
+  if sk_wait_for "the seed question of the CLI" 180 sk_asked "$sci_dir"; then
+    if sci_answer=$(f01_answer "$(cat "$sci_dir/stdout")" "$(cat "$sci_dir/stderr")"); then
+      printf '%s\n' "$sci_answer" >&3
+    else
+      kill "$sci_pid" || true
+    fi
+  else
+    kill "$sci_pid" || true
+  fi
+  exec 3>&-
+  SK_RC=0
+  wait "$sci_pid" || SK_RC=$?
+  rm -f "$sci_dir/stdin"
+  docker rm -f "$SK_CLI_ID" >/dev/null || log "skeleton: could not remove $SK_CLI_ID"
+}
+
 # skeleton_run: steps 1-4 above, then collects the logs and the disks. The scan
 # comes later (skeleton_scan), once the pcap exists.
 skeleton_run() {
@@ -143,16 +236,10 @@ skeleton_run() {
   SK_TMP=$(mktemp -d "${TMPDIR:-/tmp}/e2e-skeleton.XXXXXX") || die "mktemp failed (reason above)"
 
   # The canaries. Shell variables only (not exported): the CLI containers get
-  # them on standard input.
+  # them on standard input. The seeds come after the identities are made.
   SK_PAYLOAD="PS016-CANARY-$(sk_random 'A-Za-z0-9' 32)"
-  SK_SEED_A=$(sk_random 'a-z0-9' 64)
-  SK_SEED_B=$(sk_random 'a-z0-9' 64)
   SK_PASSWORD_A="PS392-PW-$(sk_random 'A-Za-z0-9' 24)"
   SK_PASSWORD_B="PS392-PW-$(sk_random 'A-Za-z0-9' 24)"
-  # The pattern file is the one place the canaries are written, outside the
-  # artifacts directory, and it is removed by skeleton_cleanup.
-  canary_patterns_file "$SK_TMP/patterns" "$SK_PAYLOAD" "$SK_SEED_A" "$SK_SEED_B" "$SK_PASSWORD_A" "$SK_PASSWORD_B" \
-    || die "skeleton: cannot build the canary patterns (reason above)"
 
   addr1=""; addr2=""
   for s in node1 node2; do
@@ -169,9 +256,28 @@ skeleton_run() {
       || { cat "$SK_DIR/volume-create-$v.log" >&2; fail "skeleton: cannot create the volume $v"; return 0; }
   done
 
+  # Step 1: the accounts and profiles, on the node of their own.
+  sk_start_idnode || { fail "skeleton: the identity node did not start (reason above)"; return 0; }
+  for who in a b; do
+    case $who in
+      a) sk_volume=$SK_PROFILE_A; sk_password=$SK_PASSWORD_A ;;
+      b) sk_volume=$SK_PROFILE_B; sk_password=$SK_PASSWORD_B ;;
+    esac
+    sk_create_identity "$SK_DIR/create-$who" "$sk_volume" "$who.db" "$sk_password"
+    if [ "$SK_RC" -eq 0 ] && sk_seed=$(f01_seed "$(cat "$SK_DIR/create-$who/stdout")"); then
+      pass "skeleton: create-identity made the account and profile of cli $who"
+    else cat "$SK_DIR/create-$who/stderr" >&2; fail "skeleton: create-identity for cli $who exited $SK_RC (its log is above)"; return 0; fi
+    case $who in a) SK_SEED_A=$sk_seed ;; b) SK_SEED_B=$sk_seed ;; esac
+  done
+  # The pattern file is the one place the canaries are written, outside the
+  # artifacts directory, and it is removed by skeleton_cleanup.
+  canary_patterns_file "$SK_TMP/patterns" "$SK_PAYLOAD" "$SK_SEED_A" "$SK_SEED_B" \
+    "$(f01_spaced_seed "$SK_SEED_A")" "$(f01_spaced_seed "$SK_SEED_B")" "$SK_PASSWORD_A" "$SK_PASSWORD_B" \
+    || die "skeleton: cannot build the canary patterns (reason above)"
+
   # b: registers a mailbox on node2, writes its card, waits for the payload.
   # `--expect-stdin` makes b compare in memory and print only `payload matches`.
-  printf '%s\n%s\n%s' "$SK_PASSWORD_B" "$SK_SEED_B" "$SK_PAYLOAD" \
+  printf '%s\n%s' "$SK_PASSWORD_B" "$SK_PAYLOAD" \
     | sk_cli "$SK_CLI_B" "$SK_PROFILE_B" "$SK_VOLUME:/share" receive --profile /profile/b.db --node "$addr2" --network "$SK_NETWORK" --card-out /share/b.card --expect-stdin --timeout-secs 20 \
       >"$SK_DIR/logs/cli-b.stdout" 2>"$SK_DIR/logs/cli-b.stderr" &
   b_pid=$!
@@ -191,7 +297,7 @@ skeleton_run() {
 
   # a: registers on node1, reads b's card (read-only mount) and sends.
   a_rc=0
-  printf '%s\n%s\n%s' "$SK_PASSWORD_A" "$SK_SEED_A" "$SK_PAYLOAD" \
+  printf '%s\n%s' "$SK_PASSWORD_A" "$SK_PAYLOAD" \
     | sk_cli "$SK_CLI_A" "$SK_PROFILE_A" "$SK_VOLUME:/share:ro" send --profile /profile/a.db --node "$addr1" --network "$SK_NETWORK" --to /share/b.card \
       >"$SK_DIR/logs/cli-a.stdout" 2>"$SK_DIR/logs/cli-a.stderr" || a_rc=$?
   b_rc=0
@@ -286,7 +392,7 @@ skeleton_scan() {
 # before skeleton_run (called from the teardown trap of run.sh).
 skeleton_cleanup() {
   names=$(docker ps -a --format '{{.Names}}') || { log "skeleton cleanup: cannot list containers (reason above)"; return 0; }
-  for c in "$SK_CLI_A" "$SK_CLI_B" "$SK_COLLECT" "$SK_PLANT"; do
+  for c in "$SK_CLI_A" "$SK_CLI_B" "$SK_CLI_ID" "$SK_IDNODE" "$SK_COLLECT" "$SK_PLANT"; do
     if sk_listed "$names" "$c"; then docker rm -f "$c" >/dev/null || log "skeleton cleanup: could not remove $c"; fi
   done
   volumes=$(docker volume ls -q) || { log "skeleton cleanup: cannot list volumes (reason above)"; return 0; }

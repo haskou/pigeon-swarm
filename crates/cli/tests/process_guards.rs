@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! PS-016 criterion 4, with the real binary: `harden_process` and the
 //! `SSLKEYLOGFILE` guard run first thing in `main`, before the command line is
-//! parsed and before anything reads standard input. Also: a bad seed fails
-//! without being echoed.
+//! parsed and before anything reads standard input. Also: a path without a
+//! profile fails without echoing what was piped in.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -128,7 +128,7 @@ fn a_running_cli_has_core_dumps_disabled() {
 }
 
 #[test]
-fn a_seed_that_is_not_canonical_stops_the_command_without_echoing_it() {
+fn a_path_without_a_profile_stops_the_command_without_echoing_stdin_or_creating_one() {
     let directory = tempfile::tempdir().unwrap();
     let mut child = cli()
         .args(["send", "--profile"])
@@ -151,13 +151,14 @@ fn a_seed_that_is_not_canonical_stops_the_command_without_echoing_it() {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
-    assert!(stderr.contains("seed"), "{stderr}");
+    assert!(stderr.contains("no profile was found"), "{stderr}");
     assert!(!stderr.contains("NOT-A-SEED-MARKER"), "{stderr}");
     assert!(!stderr.contains("the message"), "{stderr}");
-    assert_eq!(
-        fs::read_dir(directory.path()).unwrap().count(),
-        0,
-        "a bad seed creates no profile"
+    assert!(!stderr.contains("a password"), "{stderr}");
+    assert!(
+        !directory.path().join("profile.db").exists()
+            && !directory.path().join("profile.db.rootkey").exists(),
+        "send creates no profile"
     );
 }
 
@@ -181,7 +182,7 @@ fn standard_input_without_a_password_line_stops_the_command() {
 }
 
 #[test]
-fn standard_input_without_a_seed_line_stops_the_command() {
+fn a_password_file_and_an_empty_standard_input_reach_the_profile_without_any_seed_line() {
     let directory = tempfile::tempdir().unwrap();
     let password_file = directory.path().join("password");
     fs::write(&password_file, b"a password\n").unwrap();
@@ -201,6 +202,8 @@ fn standard_input_without_a_seed_line_stops_the_command() {
 
     let output = child.wait_with_output().unwrap();
 
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("seed line"));
+    assert!(stderr.contains("cannot open the profile"), "{stderr}");
+    assert!(!stderr.contains("seed line"), "{stderr}");
 }

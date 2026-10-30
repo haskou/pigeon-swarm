@@ -14,6 +14,7 @@ mod judge;
 mod off_the_worker;
 mod refusal;
 mod rotation;
+mod safety_number;
 mod scripted;
 mod seal;
 mod send;
@@ -69,8 +70,8 @@ async fn scene() -> Scene {
 
 impl Scene {
     /// `existing` provisions the new device with one grant for its own mailbox,
-    /// the way E9 does.
-    async fn provision_from(&self, existing: &Existing) {
+    /// the way E9 does. Returns the safety number the existing device showed.
+    async fn provision_from(&self, existing: &Existing) -> String {
         let mut device = ExistingDevice::new(
             Arc::clone(&self.clock) as Arc<dyn Clock>,
             Arc::clone(&self.monotonic) as Arc<dyn MonotonicClock>,
@@ -80,6 +81,7 @@ impl Scene {
             .offer(&self.node, &code, CodeOrigin::Scanned)
             .await
             .expect("offer");
+        let shown = offer.check_code().to_display_text();
         let confirmed = offer.confirm_displayed_match().expect("E8");
         let sender = GrantSender::of_device(
             &existing.account.account_id().expect("account id"),
@@ -93,6 +95,7 @@ impl Scene {
             .send(confirmed, &existing.own(), grants)
             .await
             .expect("E9");
+        shown
     }
 
     /// The provisioning of the scene's own existing device, accepted.

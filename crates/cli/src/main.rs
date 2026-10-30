@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `pigeon-cli`: headless client and bot runner (`create-identity`, `send` and
-//! `receive`).
+//! `pigeon-cli`: headless client and bot runner (`create-identity`, `recover`,
+//! `send` and `receive`).
 //!
 //! The first statement of `main` is [`startup::secure_process`]: core dumps are
 //! disabled and `SSLKEYLOGFILE` is refused before the command line is parsed,
@@ -26,7 +26,7 @@ use clap::Parser as _;
 use pigeon_platform::{Hardening, terminal::UnbufferedStdin};
 
 use crate::{
-    args::{Cli, Command, CreateIdentityArgs, ProfileArgs},
+    args::{Cli, Command, CreateIdentityArgs, ProfileArgs, RecoverArgs},
     input::Input,
 };
 
@@ -66,6 +66,7 @@ fn main() -> ExitCode {
 fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     match &cli.command {
         Command::CreateIdentity(args) => create_identity(args),
+        Command::Recover(args) => recover(args),
         Command::Send(args) => {
             let mut input = read_input(&args.profile)?;
             let profile = profile::open_profile(&args.profile, &mut input)?;
@@ -82,8 +83,9 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Standard input, split into the password line (unless `--password-file`
-/// supplies the password), the seed line and the rest. Read unbuffered, and
-/// refused when the password would be typed on a terminal.
+/// supplies the password) and the message. No seed is read: the profile keeps
+/// it. Read unbuffered, and refused when the password would be typed on a
+/// terminal.
 fn read_input(profile: &ProfileArgs) -> Result<Input, Box<dyn std::error::Error>> {
     let stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
     Ok(input::read_stdin(stdin, profile.password_file.is_none())?)
@@ -111,5 +113,19 @@ fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::
         .map_err(commands::CommandError::from)?;
     tracing::info!("profile created");
     runtime()?.block_on(commands::publish_identity(args, &identity))?;
+    Ok(())
+}
+
+/// `recover`: the one command that reads a seed. The password is read and the
+/// profile checked first (it must not exist), then the seed line; the account is
+/// looked up on the node before anything is written, and the profile is made
+/// from the verified account. Both secrets come in without echo and are wiped
+/// when this function returns.
+fn recover(args: &RecoverArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let mut stdin = UnbufferedStdin::new().map_err(commands::CommandError::Terminal)?;
+    let mut notes = std::io::stderr().lock();
+    let password = profile::new_profile_password(&args.profile, &mut stdin, &mut notes)?;
+    let seed = profile::read_recovery_seed(&mut stdin, &mut notes)?;
+    runtime()?.block_on(commands::recover(args, &password, seed))?;
     Ok(())
 }

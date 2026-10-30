@@ -81,8 +81,8 @@ flows:
   - id: F06
     title: "Link a device by QR with confirmation of the safety number"
     milestone: M1
-    card: PS-024
-    test: pending
+    card: PS-698
+    test: f06_link_device
   - id: F07
     title: "Revoke a device; contacts stop accepting it, and the remaining devices rotate their mailbox write keys"
     milestone: M1

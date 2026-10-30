@@ -155,12 +155,21 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
     let headings: Vec<&str> = sections.iter().map(|s| s.heading.as_str()).collect();
     assert_eq!(
         headings,
-        [GLOBAL_HEADING, "send", "receive", "create-identity"]
+        [
+            GLOBAL_HEADING,
+            "send",
+            "receive",
+            "create-identity",
+            "recover"
+        ]
     );
     let receive = &sections[2].flags;
     assert!(receive.contains("--expect-stdin"), "{receive:?}");
     let create = &sections[3].flags;
     assert!(create.contains("--network"), "{create:?}");
+    let recover = &sections[4].flags;
+    assert!(recover.contains("--node"), "{recover:?}");
+    assert!(!recover.contains("--network"), "{recover:?}");
     assert!(sections[0].flags.contains("--version"));
 }
 

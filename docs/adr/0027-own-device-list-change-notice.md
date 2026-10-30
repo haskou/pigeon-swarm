@@ -259,7 +259,7 @@ the security lead).
 A notice exists from the commit of the first verified list carrying the evidence to reach this device, whatever its
 version and in whatever order the lists arrive (the client form of "refused throughout", ADR 0011 §2.6 point 6.8). It
 lasts until the user answers it. No device can notice a list it was never given: the window between a change and its
-notice is the time until the device next connects, unlocks or receives the list on another path (residual R2).
+notice is the time until the device next connects, unlocks, re-checks (O1, decided) or receives the list on another path (residual R2).
 
 ### 2.8 Interaction with card PS-797 (write-key rotation on revoke)
 
@@ -276,7 +276,7 @@ mailboxes after an own-device revoke, after a random delay or at the next app op
    a revocation recorded without its rotation start, or the other way round.
 2. **Idempotent, once per commit.** Each such commit writes or joins PS-797's pending mark once, with exactly the keys
    it newly revoked that the device has not already rotated for (PS-797 persists the rotated-for keys; a revocation
-   learned while a mark is pending joins it and draws no new delay). A commit that revokes nothing new, a replay, and
+   learned before its deadline joins it and draws no new delay). A commit that revokes nothing new, a replay, and
    the received copy of a list this device already kept start nothing. A revocation of the own key draws no mark
    (point 4).
 3. The rotation is **never gated by the notice or its answer**. A pending, unread or ignored notice does not delay it.
@@ -312,7 +312,9 @@ keep they already perform.
 - **R2. Lag and withholding.** A device notices a change only when a list carrying it reaches the device: at the next
   connect or unlock, or on another path. A device that stays unlocked and connected without reconnecting, or never
   comes online, notices late or never, and an attacker who controls every node the device reaches can withhold the
-  list. A periodic re-check while unlocked would need an interval the spec does not have (open point O1). The fetch at
+  list. While the app is unlocked a periodic re-check narrows the lag (user decision 2026-10-30, O1: every 15 to 45 minutes per
+  network, uniform, spec §4.7 step 5); it does not remove withholding by an attacker who controls every node the device
+  reaches. The fetch at
   connect asks a node of each network (spec §4.7 step 1), and ADR 0014 O7 reconciliation narrows withholding further.
 - **R3. Recovery baseline.** A recovered device takes the list it first fetches as its baseline, so a key a thief
   added before the recovery raises no notice there. The existing devices raised it when it happened, and the device
@@ -406,8 +408,12 @@ keep they already perform.
 
 ## 8. Open points
 
-- **O1.** A re-check of the own `DeviceList` while the app stays unlocked and connected (R2) needs an interval that
-  the spec does not have. Not designed here; a decision for the producer or the user.
+- **O1. Decided (user, 2026-10-30; recommended by an independent security lead).** While the app is unlocked, the device
+  re-checks the own `DeviceList` at a uniform random interval of 15 to 45 minutes, drawn per network. Each check uses its
+  own short-lived class N connection to a randomly picked node of the network (ADR 0021 §2.13), so no long-lived
+  connection and no fixed node ties the checks together. Any other fetch of the own list resets the timer. The interval is a validated
+  client setting with a fixed protocol floor of 5 minutes. Nothing runs while the device is locked: the fetch at unlock
+  covers that gap (R2). Spec §4.7 step 5 records it; a client card implements it and is proposed by the producer.
 
 ## 9. References
 

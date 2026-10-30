@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0021 — A mailbox key separate from the device key, and a cryptographic write permission
 
-- Status: **Proposed** (2026-10-24; amended in place through 2026-10-29, section 11). Two user decisions of
+- Status: **Proposed** (2026-10-24; amended in place through 2026-10-30, section 11). Two user decisions of
   2026-10-24 bind it (section 1.1); the user also decided questions Q1 to Q3 and Q6 to Q11 and the producer Q4 and Q5
-  (section 7: all eleven are decided, none is open). Everything else is a decision of the technical director
+  (section 7: Q1 to Q11 are decided; Q12 to Q14, the rotation delay, the channel to the account's own devices and the grant timing of 2.6, are decided by the user on 2026-10-30). Everything else is a decision of the technical director
   on PS-486 for the security lead to confirm or change. The whole access-control
   scheme of section 2 is a **custom construction (CW1)** built only from `XEdDSA` (libsignal) and SHA-256 (RustCrypto
   `sha2`, ADR 0001 rule 9): it needs the security lead's review before any code. This ADR invents none of the values
@@ -254,7 +254,9 @@ rules below (stripped from the payload, stored in SQLCipher, never logged):
    messages go to every active device of the account (above).
 
 A grant carried this way is accepted only from an own device: inside a provisioning that passed the linking checks of
-spec §3.2, or on a bound session with a device that the account's verified `DeviceList` lists as active. Joining a
+spec §3.2, or on a bound session with a device that the account's verified `DeviceList` lists as active. The same rule
+accepts the **sender's own grant** (the write key of the sending device's mailbox, rotated after an own-device revoke, 2.6)
+from that device, delivered through the receiving device's intro queue; store rules 1 to 5 below do not change. Joining a
 device therefore costs its correspondents no intro write and no grant-only message.
 It costs the new device one grant-only message by `Put` per correspondent device (for its own mailbox) and the
 sessions it needs anyway to send.
@@ -390,26 +392,130 @@ the same 72 bytes stored per blob, plus a 32-byte digest index entry while the b
 |---|---|---|
 | **Blocking a contact** | The blocking device drops the contact's messages (client side, at once), makes a new write key, signs registration version + 1, submits it to its class U nodes (2.3) and sends a grant-only message to every remaining grantee device (2.5) | From the moment a node holds version + 1, the blocked contact's `Put`s are `DENIED` there; it can only knock at the intro queue (2.7), where the recipient's client drops it |
 | **A grantee leaks the write key**, or the user asks to reset the mailbox | As blocking (the client sees, in v1 from the clear header, writes from senders it never granted) | As blocking |
-| **A device is revoked**, the account's own or a correspondent's | **No automatic rotation.** The revoked device gets no later grant (grants go only to active devices of a verified `DeviceList`), so it is excluded at the next rotation. Received grants are account-wide (2.5): until then it keeps the ones it holds, usable only while unlocked (below) | The revoked device's own mailboxes stay registered: the node cannot tell whose they are and does not need to (below). Its intro queue is purged and its intro reads are refused from the moment the node holds a list that revokes its key (ADR 0014 §2.6) |
+| **One of the account's own devices is revoked** (user decision 2026-10-30, amends the wording of 2026-10-24) | **Always a rotation, never conditional.** Every remaining device of the account, the one that signed the `DeviceList` included, rotates the write key of each of its own mailboxes (one per network), exactly as in blocking: one registration write per mailbox and one grant-only message per device of every accepted correspondent (2.5); the account's own remaining devices get the new key as a grant over the own-device session (Q13). It does not depend on a "stolen" mark or on any reason the user gave. When it runs is set below ("When the rotation runs") | From the moment a node holds version + 1 of a mailbox, a `Put` signed with the write key that the revoked device holds is `DENIED` there. The revoked device gets no new grant (grants go only to active devices of a verified `DeviceList`). Its own mailboxes stay registered and readable (below). Its intro queue is purged and its intro reads are refused from the moment the node holds a list that revokes its key (ADR 0014 §2.6) |
+| **A correspondent's device is revoked** | **No automatic rotation.** The revoked device gets no later grant (grants go only to active devices of a verified `DeviceList`), so it is excluded at the next rotation. Received grants are account-wide (2.5): until then it keeps the ones it holds | None |
 
-Why revocation needs no rotation and no node-side refusal: revocation protects against a device that is gone and still
-locked (`docs/security/threat-model.md` §2.6). A locked device cannot sign a read proof or a write proof (`MK` and the
-write keys it holds are inside SQLCipher). An unlocked one holds the seed of its account and has full authority anyway:
-it could add itself back to its `DeviceList` and be granted again as an active device. A blob in its own mailbox was
+**Why an own-device revoke rotates.** The revoked device holds more than its own mailbox. It may hold the write key of
+each sibling's mailbox that the linking provisioning carried (it carries the existing device's own grant and every received grant,
+2.5; from Phase 2, own-device sync carries later ones). It also holds every grant the account received (2.5, "Received grants
+are account-wide"). Rotating the remaining devices' write keys is the one revocation step that the remaining devices can take
+alone, with the blocking mechanics that already exist. It closes the revoked device's write path into the account's own
+mailboxes at every node that holds version + 1. It cannot take back the grants the account *received* from
+contacts: only each contact can rotate those (residuals below).
+
+**The 2026-10-24 wording is withdrawn.** It said that a revoked device loses mailbox reads because the remaining devices
+re-register their mailboxes under new keys and the old registrations are removed. That cannot be done under this ADR.
+A mailbox key is random, one per device and network, and only the device that reads the mailbox holds it (2.1, 2.2; spec
+§4.5), so the remaining devices can neither name nor remove the revoked device's mailboxes, and re-registering their
+own mailboxes does not touch the revoked device's. Making the node remove or refuse the revoked device's mailboxes needs
+a link from the mailbox to the device that the node can check: a device field in the record (section 5, 1), or a
+secret shared by the account's devices (section 5, 12). Both give the node what PS-477 Q4 took away (section 3.1). The
+read model of 2.4 and 2.5 therefore stays as it is: **no node-side refusal of a revoked device's reads.**
+
+**When the rotation runs.** Each mailbox is rotated by the device that owns it. A device that learns a verified
+`DeviceList` of its own account, of any version (a list refused for its version still teaches its revocations, spec §3.1),
+**or that signs one itself** (the keep compare-and-swap of ADR 0027 §2.8, point 1: the signing device would otherwise never
+rotate, because its own revocation is no evidence when the list comes back),
+that revokes a key it has not yet rotated for writes a **pending mark** into its local store: the set of newly revoked
+keys and a **deadline**, drawn from the hedged generator (ADR 0013) as a random delay, uniform over **1 h to 48 h** (user decision
+2026-10-30, Q12), a validated client setting that holds the pair of bounds. The deadline is drawn separately for each mailbox, so the registrations of one device in several
+networks are not simultaneous. The mark and its deadline are stored, so closing the app does not lose or reset them.
+
+- The rotation runs at the first moment the app is open and the deadline has passed: after the delay while the app stays
+  open, or at the next app open if the deadline passed while it was closed. It never runs before the deadline.
+- A further revocation learned before the deadline joins the same mark and does not draw a new delay (a new draw
+  would let a stream of revocations postpone the rotation for ever). One rotation covers every revocation pending at
+  its deadline. The mark is cleared when the node accepted version + 1 and the grant-only messages are queued in the outbox; a
+  rotation that cannot reach a node stays pending and is retried at the next open, as a block is (2.3).
+- The steps are those of blocking: the new write key, registration version + 1 to the class U nodes of the device (2.3),
+  then a grant-only message (2.5) to every active device of every accepted correspondent account **as its verified
+  `DeviceList` stands then**, which excludes the revoked device of a correspondent's account.
+- **The account's own remaining devices (user decision 2026-10-30, Q13).** Grant-only messages go to accepted
+  correspondents, and the account's own devices are not among them, so a sibling gets the new key by the own-device
+  channel of ADR 0025 §2.8.6: the rotating device sends the grant of its own mailbox as the payload of an ordinary own-device
+  session (option B3: provenance `0x02`, started from a verified bundle of a sibling that the verified `DeviceList` lists
+  active) and writes it into the **sibling's intro queue** (option C4: `ReserveIntro` and `PutIntro`, padded to the intro
+  bucket, 2.7), never into the sibling's mailbox. The sibling accepts it by the own-device accept rule of 2.5 (one sentence
+  added there) and stores it under store rules 1 to 5, which do not change. **Fallback:** a sibling whose `Put` into the rotated
+  mailbox is `DENIED` asks through the rotating device's intro queue, as a contact that lost its grant does (2.7), and gets the
+  grant back through its own intro queue. Intro blobs are not replicated and expire after 30 days (2.7), so the fallback covers a
+  grant that was lost with its node or expired unread. **This is a custom construction (CW1):** the security lead reviews it on
+  the code card.
+- **Why the delay, and what it does not hide.** The `DeviceList` that revokes is published, and fetched by the siblings,
+  as account-named class N traffic (2.13). The registration is class U traffic that names no account. No key, record or
+  connection links the two (2.13: never on one connection, and on different nodes when two are reachable, Q3). What
+  would remain is timing: a node that holds both, or an observer of both, sees a registration of version + 1 right after a
+  revocation and can pair the mailbox with the account. The random delay, or the next app open, spreads the
+  registration away from the `DeviceList`. **It hides only that pairing.** The grant-only messages are class N `Put`s whose v1
+  envelope header names the sender's account and device in clear, and they go out as soon as the node accepted version
+  + 1. A node that holds the registration of mailbox M and sees the burst of those `Put`s (or observers that compare
+  them) pairs M with the account and the device by timing, whatever the delay: the delay moves both. Class N grant
+  traffic also shares its class, and so may share nodes and the address, with the `DeviceList` traffic. Blocking a contact
+  has the same property today. It is a residual (item 5 below), **accepted by the user on 2026-10-30 (Q14)** until Phase 2; this ADR
+  adds no mechanism and no value to decouple the timing. The residual also holds for a network with one
+  reachable node and for nodes that compare notes (section 4, first item).
+
+**Rules of the pending mark.** Each of these needs a test (2.11).
+
+- A device whose own key is revoked draws no mark and rotates nothing: it is not a remaining device.
+- The set of revoked keys already rotated for is stored with the mark. A stale list that is replayed, or any list whose
+  revoked keys are all in that set, draws no mark; the comparison is on the set of keys, never on the list version.
+- A revocation learned before the deadline joins the mark; one learned after it starts a second round with its own draw,
+  and the first round completes as it is. A key is marked rotated for only by a rotation that started after the device
+  learned it.
+- The stored deadline is kept with the time at which it was written. If the clock then reads earlier than that time, the
+  deadline is clamped so that it is never later than now plus the 48 h maximum of Q12, so a clock set back cannot hold a rotation
+  off.
+- The delay is uniform over the range of Q12 (1 h to 48 h) in whole seconds, one draw per mailbox, taken from the hedged generator by rejection sampling, with no
+  modulo bias (ADR 0013).
+
+**What stays after an own-device revoke (residuals, all accepted).**
+
+1. **The revoked device still reads its own mailboxes**: the ciphertexts that contacts that had not yet learned
+   the revocation encrypted to it (the F07 window). A locked device cannot sign the read; an unlocked one holds the seed
+   anyway. This is what keeps unlinkability (section 3.1) and it is not new: no node-side refusal ever existed.
+2. **The revoked device keeps the write grants the account received from contacts** until each contact rotates
+   (a contact rotates for its own reasons: a block, a reset, its own device revoke). Until then it can write
+   into the contacts' mailboxes with them (storage spam up to the per-mailbox cap, section 4). Contacts that learned the
+   revocation drop its sessions and refuse what it writes at the session layer (ADR 0011 §2.6); a contact that has not
+   learned it yet still accepts (the F07 window).
+3. **A window between the revoke and the rotation**: until a remaining device has learned the list, waited out its deadline
+   and a node holds version + 1, the revoked device can still write into that device's mailbox. A sibling device
+   that stays closed for weeks rotates only when it opens. Messages written then are refused at the session layer,
+   as in item 2.
+4. **A stolen device that was unlocked, or whose password is known, holds the seed.** Revocation and rotation do not
+   stop it (threat model §2.6): the only remedy is a new account (spec §3.5), with a new seed.
+5. **The grant-only messages link the new registration to the account and the device** at a node that holds both, by
+   timing, whatever the delay (above). **Accepted by the user on 2026-10-30 (Q14) until Phase 2:** the adapted sealed sender
+   removes the clear header, and the condition is that the seam check PS-744 confirms that the v1 envelope header can be
+   replaced without a rewrite of the wire format. The Phase 2 sealed-sender card re-checks jitter on the grant fan-out. The
+   registration alone names nothing.
+6. **The grant for a sibling travels through the sibling's intro queue** (Q13): intro blobs are not replicated and expire after
+   30 days, so a sibling that stays closed longer, or whose custodian node is gone, misses the push and gets the key by the
+   `DENIED` fallback. The intro writes are account-named by design (2.7) and link no mailbox.
+
+Why there is still no node-side refusal and no rotation by a contact: revocation protects against a device that is gone
+and still locked (`docs/security/threat-model.md` §2.6). A locked device cannot sign a read proof or a write proof (`MK`
+and the write keys it holds are inside SQLCipher). An unlocked one holds the seed of its account and has full authority:
+a revoked key never becomes active again (spec §3.1; ADR 0011 §2.6, point 1), so it has to sign a `DeviceList` v+1 that lists
+a **new** key of its own, and the account's other devices see that (the own-device change notice of PS-798, user decision 2026-10-30). The new
+device is then an active device that gets grants like any other. A blob in the revoked device's own mailbox was
 encrypted to that device by a contact who had not yet learned the revocation, so refusing the read at the node would
 only hide a ciphertext the device can decrypt, during a window that ends when contacts learn the revocation (F07). The
-protection that matters, unchanged, is that contacts stop encrypting to a revoked device. Abandoned mailboxes (revoked
+protection that matters is that contacts stop encrypting to a revoked device, and that the remaining devices rotate. Abandoned mailboxes (revoked
 or lost devices) keep their blobs up to the per-mailbox cap; garbage collection of mailboxes nobody reads is open point
 O3.
 
 **Cost of a rotation**: one registration write per mailbox of the rotating device, submitted to its class U nodes
-(replication does the rest), plus one grant-only message (4 KiB bucket) per remaining grantee device. The record names nothing, so a rotation tells
-a node only that some grantee was removed.
+(replication does the rest), plus one grant-only message (4 KiB bucket) per device of every accepted correspondent. The registration record names
+nothing, but each grant-only message is a `Put` with the clear v1 sender header (account and device), sent at about the
+time of the registration (above, residual 5). An own-device revoke costs this once per remaining device and network, however many revocations were pending.
 
 **In flight.** A grantee that writes with the old key after a rotation gets `DENIED`, keeps the message in its outbox,
 reads its own mailbox (where the grant-only message arrives) and retries; if no new grant arrives by its next read, it
-sends the message through the intro path (2.7), which the owner answers with a grant. There is no grace period: a grace
-would also serve the blocked contact.
+sends the message through the intro path (2.7), which the owner answers with a grant (for an accepted correspondent; for a
+sibling, through the intro queues, 2.6). There is no grace period: a grace
+would also serve the blocked contact and the revoked device.
 
 ### 2.7 A stranger's first message: the intro queue
 
@@ -595,7 +701,10 @@ that decision:
    address, the temporary `AccountId`) is public in the code; nothing secret is added.
 3. The provisioning carries the existing device's write grant and every grant the account received (2.5, "Received
    grants are account-wide"), so the new device writes its answers of linking step 3 to the existing device's
-   mailbox, as an own device, and writes to every correspondent with a normal `Put`.
+   mailbox, as an own device, and writes to every correspondent with a normal `Put`. Residual (ADR 0025 §2.8.4, which
+   keeps this path for the one step-3 reply): the node that stores the existing device's mailbox learns from the clear
+   header that the temporary identity wrote there, when, and from which address. The header names the temporary identity,
+   not the account, so this is not the link that ADR 0025 rejected as C3 (a write into the new device's mailbox).
 4. The new device reads the temporary queue with `ReadIntro`, proven by the temporary bundle's device key.
 
 Residual: anyone who sees the QR can also write into the temporary queue for its 2 minutes, within the limiter; the
@@ -716,6 +825,23 @@ the node network key. ADR 0012 §2.2 gets rows for the new domains, the two hash
   sends the rest through the new device's intro queue after linking step 4 (2.5, "Received grants are account-wide";
   ADR 0025 §2.8.6); the new
   device then sends its own grant to each correspondent device by `Put` (2.5).
+- **The rotation after an own-device revoke (sdk and core, user decision 2026-10-30; code card proposed by PS-797).**
+  A device that learns a verified own `DeviceList` of any version, or signs one, that revokes a key it has not rotated for stores a
+  pending mark (the newly revoked keys and a deadline drawn per mailbox from the hedged generator, uniform over 1 h to 48 h, Q12)
+  in its local store, and rotates every own mailbox of every network once the app is open and the deadline has
+  passed, never before; a revocation learned before the deadline joins the mark and draws no new delay, one learned after it starts a second round with its own draw; the grant-only messages go to the
+  devices of the verified `DeviceList` as it stands at the rotation; the registration goes on class U and the
+  grants on class N connections (2.13). Tests that must fail: a rotation before the deadline; a second delay draw;
+  a grant to the revoked device; the registration and the `DeviceList` fetch on one connection; a lost mark after a restart;
+  a device whose own key is revoked drawing a mark; a replayed stale list drawing a mark again (set compare, not version);
+  the signing device of a revoking list drawing no mark; a revocation learned before the deadline not joining the mark, one
+  learned after it not starting a second round with its own draw, or a key marked rotated for by a rotation that began
+  before it was learned; a clock set back that holds the deadline later than now plus 48 h; a delay draw with modulo bias.
+  The card also sends the grant of the rotated mailbox to each active sibling as in 2.6 (Q13): a grant to a sibling that the
+  verified `DeviceList` does not list active; a sibling grant written into a mailbox instead of the intro queue; a sibling
+  grant accepted from a device that is not an own device or from a session below provenance `0x02`; the `DENIED` fallback not
+  answered. It adds no grant-timing decoupling (Q14, accepted until Phase 2).
+  The delay draw is a new use of randomness: the card registers it in ADR 0013 (and its info string in ADR 0001 [A4] if it derives one) in the same change.
 - **Node intro card (`ReserveIntro`, `PutIntro`, `ReadIntro`, intro confirm).** Implements the intro storage of 2.7:
   the budget with its validation floor, the per-queue byte cap, the per-source-prefix share of 1/64 of the budget
   over all queues (kept in memory only, released on confirm or expiry, never on read), the linking reserve, the 30-day expiry
@@ -844,7 +970,7 @@ unknown id and a refusal before the registration cost only the decode.
 | **Contact** (an accepted correspondent's device, holds a grant) | Writes to the mailbox id; nothing stops anyone else from writing there too | Holds the write key of each mailbox of the owner's devices in that network and the mailbox id, so it knows which mailbox is whose (inherent: it writes there). It can leak the key (spam until the owner rotates) and can tell a node which mailbox is the owner's (collusion; out of the node's reach "by itself"). Without a valid grant it falls back to the intro path and is answered with a grant (2.7) |
 | **Stranger** (knows the `AccountId`) | If it learns a mailbox id (from a contact card, from a node), writes without limit up to the quota | Cannot write to any contact mailbox. Reaches each device only through the intro queue at a custodian, one blob per single-use ticket, within the intro limits (Q1, Q7) and the intro budget (Q6) |
 | **Blocked contact** | Keeps writing to the mailbox for ever; the client drops its messages | `DENIED` at every node that holds the rotated registration; only the intro path is left, rate-limited, and the client drops what arrives there. From many source prefixes it can use up the target's intro budget (section 4), not the contact mailboxes' space |
-| **Revoked device** (own or a correspondent's) | Holds the device key that registers and reads; the node could refuse its reads once it holds the revoking list (never specified, threat model §2.6) | Reads only its own mailboxes (blobs encrypted to itself by contacts that had not learned the revocation); its intro reads are refused and its queue purged once the node holds the revoking list; any write key it already holds stays valid until the granting device's next rotation, and it gets no new grant (2.6) |
+| **Revoked device** (own or a correspondent's) | Holds the device key that registers and reads; the node could refuse its reads once it holds the revoking list (never specified, threat model §2.6) | Reads only its own mailboxes (blobs encrypted to itself by contacts that had not learned the revocation); its intro reads are refused and its queue purged once the node holds the revoking list; it gets no new grant (2.6). **Own device:** every remaining device of the account rotates its write key after a random delay or at its next open, so the write keys the revoked device holds for those mailboxes stop working at each node that holds version + 1; the clear sender header of the grant-only messages still links the new registration to the account by timing until Phase 2 (accepted, Q14). **Both kinds:** the write keys it holds for contacts' mailboxes stay valid until each contact rotates |
 
 ### 3.1 Stable-key linkage across mailboxes and IP changes (supersedes the ADR 0018 §4.1 note)
 
@@ -855,6 +981,7 @@ unknown id and a refusal before the registration cost only the decode.
 | A mailbox and the account, at a node that holds the registration and the `DeviceList` | Linked by the key | **Not linked by any key or record.** Linked only by IP and timing of class N traffic from the same address, or by a request on the same connection (forbidden for an honest client, 2.13) |
 | A mailbox and the device's intro queue | Linked by the device key | Not linked by any key; IP and timing as above |
 | Two connections to one node of one run | IP and timing (ADR 0018 option A) | Unchanged |
+| The `DeviceList` that revokes an own device, and the registration of version + 1 that follows it | Not applicable | Not linked by any key, record or connection (the list is class N, the registration class U, 2.13); linked only by timing, which the random delay or the next app open of 2.6 spreads. The grant-only messages of the same rotation are class N `Put`s with the clear sender header and leave with the registration, so a node that holds the registration and sees them pairs the mailbox with the account and device by timing, delay or not (2.6; accepted until Phase 2, Q14) |
 
 ## 4. Consequences
 
@@ -900,6 +1027,14 @@ Negative / accepted:
   per-contact mailboxes are the later remedy.
 - **Rotation race.** A blob signed by a write key that a replica already knows as superseded is refused there and is
   kept only by the nodes that took it before the rotation; the sender's encrypted acknowledgements detect a loss.
+- **A revoked own device (user decision 2026-10-30, 2.6).** It still reads its own mailboxes, whose ciphertexts were
+  encrypted to it before contacts learned the revocation; it keeps the write grants the account received from contacts
+  until each contact rotates (storage spam up to the per-mailbox cap; the session layer of contacts that learned the
+  revocation refuses what it writes); a remaining device that stays closed rotates only when it opens; the grant-only messages carry the clear sender header
+  and leave with the registration, so the delay does not unlink the new registration from the account and device (accepted until Phase 2, Q14); the
+  grant for a sibling travels through its intro queue, which is not replicated and expires after 30 days, so the `DENIED`
+  fallback covers the gap (Q13); and a thief who
+  holds the seed unlocked is stopped only by a new account (spec §3.5, threat model §2.6).
 - **Late duplicates.** A confirmed blob that reaches a node by replication more than `H` after its confirm is stored
   again and read as a duplicate (2.8); bounded by the per-mailbox cap.
 - **No network binding.** Neither the registration record nor the write proof names a network, so a node that is in
@@ -948,6 +1083,14 @@ Negative / accepted:
     would admit an intro write and skip the limiter (2.4).
 14. **A write secret in the linking QR or text code.** It would change the user decision of 2026-10-23 that the code
     holds no secret; the temporary intro queue needs none (2.7).
+15. **The 2026-10-24 wording: the remaining devices re-register under new mailbox keys and the old registrations are
+    removed (so a revoked device loses mailbox reads).** Infeasible: a mailbox key is random, per device, and held only
+    by the device that reads, so the other devices cannot name the revoked device's mailboxes, and re-registering their
+    own does not reach them. A node-side removal needs a device link in the record or a shared secret (alternatives 1
+    and 12), which breaks PS-477 Q4 (user decision 2026-10-30, replacing the wording of 2026-10-24).
+16. **Rotate the write keys only when the user marks a revoked device as stolen.** A mark is a choice the user may not
+    make or may make late, and the revocation is the signal the remaining devices can already see; a rotation
+    costs one registration and one 4 KiB message per grantee (2.6), so it always runs (user decision 2026-10-30).
 
 ## 6. Review checklist for the security lead (CW1)
 
@@ -960,7 +1103,8 @@ Negative / accepted:
   `ReserveIntro` makes an intro ticket (purpose tag); replica treatment only for authenticated swarm nodes; bridges
   never copy mailboxes or intro queues.
 - **Revocation timing.** A block takes effect at a node when it holds the new version; a revoked intro reader when the
-  node holds the revoking list (ADR 0014 §2.4 window).
+  node holds the revoking list (ADR 0014 §2.4 window). After an own-device revoke, a remaining device's write key is
+  replaced when it has learned the list, its random deadline has passed and a node holds version + 1 (2.6).
 - **Replay.** Edge window, confirm floor on client writes only, confirmed set over `max(3 W, H)`, version floors that
   outlive registrations, single-use tickets.
 - **Secrets.** `MK` never leaves the device; `WK` leaves only inside an E2EE payload and is stripped before anything
@@ -970,8 +1114,9 @@ Negative / accepted:
 
 ## 7. Open values and questions for the producer
 
-All eleven questions are decided (the user decided Q1 to Q3 and Q6 to Q11, the producer Q4 and Q5); the table keeps
-its original headings, and the last column now holds each decision.
+Questions Q1 to Q11 are decided (the user decided Q1 to Q3 and Q6 to Q11, the producer Q4 and Q5); the table keeps
+its original headings, and the last column now holds each decision. Q12 to Q14 were added on 2026-10-30 and decided by the
+user the same day, each option recommended by an independent security lead.
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -986,6 +1131,9 @@ its original headings, and the last column now holds each decision.
 | Q9 | Do unread intro blobs expire? | **Decided by the user, 2026-10-24:** yes, 30 days after the node stored them, aligned with libsignal's `MAX_UNACKNOWLEDGED_SESSION_AGE`. Contact delivery mailboxes keep no time-based expiry: the spec §4.5 rule covers delivery mailboxes only (producer ruling, 2026-10-24) |
 | Q10 | The linking reserve inside the intro budget (2.7) | **Decided by the user, 2026-10-24:** 1/16 of the intro budget, a validated, configurable node setting, never below 4 x 256 KiB (with a 1 GiB quota, 4 MiB: sixteen provisioning blobs of 256 KiB; the validation floor, 1 MiB, holds four); and a PS-024 requirement of at most 2 live temporary bundles per source prefix per node. Temporary queues live minutes, so concurrent linkings at one node are few; an attacker who wants to hold the reserve must keep publishing temporary bundles from at least 4 source prefixes and writing within the limiter |
 | Q11 | A cap per source prefix inside the intro budget (2.7) | **Decided by the user, 2026-10-24 (option a):** each source prefix may hold at most 1/64 of the intro budget at once, in bytes of intro blobs it wrote that are not yet confirmed, released only on confirm or expiry, never on read; the node keeps the prefix-to-blob link in memory only (or as a temporary node-local tag), never the prefix on disk; the cap also covers temporary linking queues. A fill of the budget then needs at least 60 source prefixes. The validation floor: a budget of at least 64 x 256 KiB and a linking reserve of at least 4 x 256 KiB (the floor holds 4 blobs; the default holds 16) |
+| Q12 | The bounds of the random delay before a remaining device rotates its mailbox write keys after an own-device revoke (2.6) | **Decided by the user, 2026-10-30:** uniform over **1 h to 48 h**, one draw per mailbox, from the hedged generator (ADR 0013), a validated client setting that holds the pair of bounds. The long maximum spreads the registration far from the `DeviceList` publish (2.6, "Why the delay, and what it does not hide") and lengthens the window in which the revoked device can still write into the remaining mailboxes (residual 3) |
+| Q13 | How the remaining devices of the account learn each other's rotated write keys after an own-device revoke (2.6) | **Decided by the user, 2026-10-30:** the rotating device sends the grant of its own mailbox over the ordinary own-device session (ADR 0025 option B3, provenance `0x02`, sibling active in the verified `DeviceList`), written into the sibling's intro queue (ADR 0025 §2.8.6 option C4). Fallback: a sibling that is `DENIED` asks through the owner's intro queue and gets the grant back through its own queue. 2.5 gets one sentence for the sender's own grant; store rules 1 to 5 are unchanged. Residuals: intro blobs are not replicated and expire after 30 days, so the fallback covers those cases. A custom construction (CW1): the security lead reviews it on the code card |
+| Q14 | Decoupling the timing of the grant-only messages from the registration of version + 1, which the clear sender header ties to the account and device (2.6, residual 5) | **Decided by the user, 2026-10-30:** accepted as a residual until Phase 2, when the adapted sealed sender removes the header, on the condition that the seam check PS-744 confirms that the header can be replaced without a rewrite of the wire format. The Phase 2 sealed-sender card re-checks jitter on the grant fan-out. No mechanism and no value are added in v1. Blocking a contact has the same property today |
 
 ## 8. Follow-up cards (proposed in the PS-486 hand-back)
 
@@ -994,7 +1142,8 @@ frozen vectors); proto (`/pigeon/mailbox/1`); node (challenge purposes, write ch
 replica treatment, registration and floor, confirmed set with its cap, intro queue with its budget, per-queue byte cap,
 linking reserve, 30-day expiry and limiter, removal of `/pigeon/mailbox/0` (done by PS-585) and
 the old registry (done by PS-498)); store (own mailbox keys and account-wide received grants); sdk and core (registration and read path with the two
-connection classes, grants and grant-only messages, send path with the intro fallback, block and rotation); linking
+connection classes, grants and grant-only messages, send path with the intro fallback, block and rotation, and the own-device
+revoke rotation of 2.6 with its pending mark, deadline and retry); linking
 (the temporary intro queue with its key binding and publication limit, every grant in the provisioning, inside
 PS-024); own-device sync of received grants (Phase 2); a guard that no mailbox is ever registered or read with the device key;
 e2e attacks of spec §7.3; the documentation outside this card's paths. Points, owners and dependencies are in the
@@ -1052,3 +1201,4 @@ hand-back.
 | 2026-10-29 | PS-708 (ADR 0025 §2.8.6, TD-PS708) | Sentences only, no rule, value or wire change: 2.5 "Received grants are account-wide", item 1, and 2.11 "PS-024 (linking) and ADR 0014 O3": the grants that do not fit the provisioning go, after linking step 4, as ordinary own-device messages through the new device's intro queue (2.7), never by `Put` into a mailbox of the new device, so that no node can tie that mailbox to the account (ADR 0025 §2.8.6, option C4). The session and the accept rule of 2.5 are unchanged; the intro requests of 2.7 are used as they are. 2.7 "After the first message": a message from an own device (the grant batch) is never a message request (ADR 0025 §2.8.6) |
 | 2026-10-29 | PS-767 (D6 amended, SL-PS767 round 1) | **Record stores: deletion and re-keying are enforced by the database (amends ADR 0014 §2.5 and §2.10, not a rule of this ADR).** Every table of the records file except the flag table gets, derived from the schema when the file is opened (a table added later is guarded without a list), a `BEFORE DELETE` guard trigger and a `BEFORE UPDATE OF <primary key>` guard trigger, dropped and created again on every open so an older file never keeps an old body; the connections run `PRAGMA recursive_triggers = ON`, so `REPLACE`, `INSERT OR REPLACE`, `UPDATE OR REPLACE` and a column-level `ON CONFLICT REPLACE` delete through the guard. Only the removal and purge helpers pass, through one scoped call (`with_deletes`) that inserts the one-row flag (`record_delete_flag`, a regular table because a SQLite trigger cannot read a `TEMP` table) after the helper's transaction begins and deletes it before the call returns, on success and on error, so a rollback clears it and a commit never holds it. A flag row found when the file is opened is stale and is cleared. After the schema is set up both connections are locked: SQLite's defensive mode is on and an authorizer refuses every schema change, `ATTACH`, `DETACH` and every `PRAGMA` that sets a value (`recursive_triggers`, `query_only`, `writable_schema`), so no statement on a records connection switches the guards off; the same authorizer refuses a write to the flag table outside the two statements of `with_deletes`, a write to the quota counter (`admitted_identity_counter`) that is not issued by its count triggers, and a write to any SQLite table (`sqlite_sequence`). The source-text statement scan of PS-390, PS-381 and PS-398 and the source part of the purge test are replaced by behaviour tests (`crates/node/src/records/delete_guard_tests.rs`, `delete_lock_tests.rs`, `database_tests.rs`, `bundle/purge_tests.rs`). No mailbox rule, wire value or answer changes |
 | 2026-10-30 | PS-601 (ADR 0025 R8) | 2.7, 2.11, 2.14: each live temporary linking queue earmarks 256 KiB of the linking reserve (counted for the larger of its stored bytes and 256 KiB); a queue the reserve cannot hold is refused at publish; an admitted queue always finds its provisioning room. Memory only. `t_q` of a `PutIntro` into a temporary queue stays two in-memory totals. No wire change, no new setting. |
+| 2026-10-30 | PS-797 (user decision 2026-10-30, SL-ASK-1030 Q3 option D) | 2.6, 3, 3.1, 4, 5 (new 15, 16), 6, 7 (new Q12 to Q14, decided 2026-10-30), 2.11, 8: an own-device revoke always rotates the write key of every remaining device's mailbox with the blocking mechanics, after a random delay or at the next app open, on separate connections and nodes (2.13); the 2026-10-24 wording "the revoked device loses mailbox reads because the remaining devices re-register under new keys" is withdrawn as infeasible (mailbox keys are per device and held only by the reading device; the removal needs the device link that PS-477 Q4 took away). The read model is unchanged: no node-side refusal. 2.6 corrected: a revoked key never becomes active again (spec 3.1), an unlocked revoked device has to add a new key. Residuals stated. A correspondent's revoked device still causes no rotation. No wire change, no new signing domain. Q12 to Q14 decided by the user on 2026-10-30: delay uniform 1 h to 48 h per mailbox; sibling grant over the own-device session into the sibling's intro queue with the `DENIED` fallback (2.5 gets one sentence; custom construction for the security lead); the clear-header link accepted until Phase 2 on the PS-744 condition. 2.7 item 3 residual added (the temporary identity header, not the C3 link). Review r2 (SL-PS797): the clear header of the grant-only messages links the new registration to the account whatever the delay (residual, Q14 accepted until Phase 2); the gap in the channel to the account's own devices named (Q13 decided); the rules of the pending mark added (device revoked itself, stored rotated-for set, revoke during a retry, clock clamp, unbiased draw) |

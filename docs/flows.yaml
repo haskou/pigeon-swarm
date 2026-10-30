@@ -84,7 +84,7 @@ flows:
     card: PS-024
     test: pending
   - id: F07
-    title: "Revoke a device; contacts stop accepting it, and the revoked device loses mailbox reads because the remaining devices re-register under new keys"
+    title: "Revoke a device; contacts stop accepting it, and the remaining devices rotate their mailbox write keys"
     milestone: M1
     card: PS-025
     test: pending

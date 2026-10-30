@@ -37,6 +37,7 @@ ci-selftest:
     bash tools/dev/product-artifact-check-selftest.sh
     bash tools/dev/nextest-groups-selftest.sh
     bash tools/dev/ci-crate-selftest.sh
+    bash tools/guards/clippy-sets-selftest.sh
 
 # Card tier (PS-624): fmt, clippy, tests and doc of the named packages and all their
 # reverse dependents (`cargo metadata --all-features`, a superset of the nextest
@@ -180,6 +181,20 @@ guards:
     cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings
     cargo nextest run --manifest-path tools/guards/Cargo.toml --locked
     cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members
+
+# Generated clippy blocks of tools/guards/clippy-bans.toml (PS-771, plan decision D3): rebuilt
+# from the rustdoc JSON of the pinned nightly (tools/refactor/Dockerfile, analysis only), in a
+# snapshot of the repository. HOST ONLY (starts a derived Docker image; first build takes several
+# minutes). `check` fails when a committed block differs from its regeneration (a hand edit, a new
+# upstream method, a changed feature set); `just guards` checks what needs no nightly (checksum, pin
+# table, locked versions and closures, nightly date). Release-tier gate; not a stage of `just ci`.
+# Without just: `bash tools/guards/clippy-sets.sh check`.
+clippy-sets-check:
+    bash tools/guards/clippy-sets.sh check
+
+# Rewrites the generated blocks from the rustdoc JSON; review the diff, then commit it.
+clippy-sets-regenerate:
+    bash tools/guards/clippy-sets.sh write
 
 # Shell lint (shellcheck, pinned in the ./dev image) over `dev` and every script
 # under e2e/ and tools/ (PS-070; scope and exclusions: tools/dev/shellcheck.sh).

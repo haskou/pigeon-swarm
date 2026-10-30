@@ -3,6 +3,7 @@ use super::{
     CRATE_MARKER, Config, check_against, conf_dir_scan, entries_reaching, member_problems,
     parse_config, parse_list, render_array, version_matches,
 };
+use crate::generated::inventory::Inventory;
 use crate::lockfile::{PinRow, PinSource};
 use crate::metadata::Member;
 use crate::report::{Report, Rule};
@@ -265,7 +266,7 @@ fn run(repository: &Repository) -> Vec<String> {
     }];
     let mut report = Report::default();
     let root = std::fs::canonicalize(&repository.0).unwrap();
-    let compared = check_against(&root, &members, &[], &mut report).unwrap();
+    let compared = check_against(&root, &members, &[], &Inventory::empty(), &mut report).unwrap();
     assert!(compared > 0 || !report.violations.is_empty());
     report
         .violations
@@ -726,7 +727,7 @@ fn a_rename_key_as_package_names_the_renaming_member() {
     }];
     let mut report = Report::default();
     let root = std::fs::canonicalize(&repository.0).unwrap();
-    check_against(&root, &members, &[], &mut report).unwrap();
+    check_against(&root, &members, &[], &Inventory::empty(), &mut report).unwrap();
     let text: Vec<String> = report.violations.iter().map(|v| v.detail.clone()).collect();
     assert!(
         text.iter()
@@ -768,7 +769,14 @@ fn a_workspace_without_the_guard_tool_is_not_checked() {
     let _ = &package;
     let mut report = Report::default();
     assert_eq!(
-        check_against(&repository.0, &members, &[], &mut report).unwrap(),
+        check_against(
+            &repository.0,
+            &members,
+            &[],
+            &Inventory::empty(),
+            &mut report
+        )
+        .unwrap(),
         0
     );
     assert_eq!(report.violations, []);
@@ -796,7 +804,7 @@ fn a_locked_version_off_the_pin_table_is_named() {
     }];
     let mut report = Report::default();
     let root = std::fs::canonicalize(&repository.0).unwrap();
-    check_against(&root, &members, &pins, &mut report).unwrap();
+    check_against(&root, &members, &pins, &Inventory::empty(), &mut report).unwrap();
     let text: Vec<String> = report.violations.iter().map(|v| v.detail.clone()).collect();
     assert_eq!(text.len(), 1, "{text:?}");
     assert!(text[0].contains("`argon2` is locked at 0.5.3, but the reviewed pin is 0.5.2"));
@@ -810,5 +818,42 @@ fn an_empty_list_is_a_violation_not_a_pass() {
         run(&repository)
             .iter()
             .any(|p| p.contains("holds no [[ban]] entry"))
+    );
+}
+
+#[test]
+fn a_list_without_generated_tables_fails_when_the_inventory_expects_them() {
+    let repository = ready("no-generated", ARGON2_LIST);
+    repository.write(
+        "crates/member/clippy.toml",
+        &member_file(&[("argon2::Params", "r")]),
+    );
+    repository.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.99.1\"\n");
+    repository.write(
+        "tools/refactor/Dockerfile",
+        "ARG NIGHTLY=nightly-2026-10-01\n",
+    );
+    let package = json!({"dependencies": []});
+    let directory = std::fs::canonicalize(repository.0.join("crates/member")).unwrap();
+    let members = [Member {
+        name: "member",
+        version: "0.0.0",
+        package: &package,
+        directory,
+    }];
+    let inventory = Inventory::parse(
+        "digest-011-mac|methods-of|digest::Mac|digest|0.11.3|docs-digest-0-11-3|all|none",
+        "docs-digest-0-11-3|digest|0.11.3|-|all",
+        "",
+    )
+    .unwrap();
+    let mut report = Report::default();
+    let root = std::fs::canonicalize(&repository.0).unwrap();
+    check_against(&root, &members, &[], &inventory, &mut report).unwrap();
+    let text: Vec<String> = report.violations.iter().map(|v| v.detail.clone()).collect();
+    assert!(
+        text.iter()
+            .any(|p| p.contains("reviewed block `digest-011-mac` ")),
+        "deleting every generated table must not pass: {text:?}"
     );
 }

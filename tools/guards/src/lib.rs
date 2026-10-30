@@ -135,6 +135,7 @@ pub mod drawsite;
 pub mod error;
 pub mod exceptions;
 pub mod filesize;
+pub mod generated;
 pub mod lexer;
 pub mod lintconfig;
 pub mod lintflags;

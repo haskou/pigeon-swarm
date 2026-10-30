@@ -457,3 +457,2442 @@ kind = "type"
 package = "argon2"
 reason = "its build() falls back to library defaults; use kdf::pw_key (ADR 0002)"
 source = "ADR 0002 section 2.4, PS-098"
+
+# Generated blocks (PS-771). The keys down to `source` are written by hand; the keys
+# below it are written by `just clippy-sets-regenerate` from the rustdoc JSON of the pinned
+# nightly, and `just clippy-sets-check` fails when they differ. `applies-to = "none"` stages a
+# block: it bans nothing and is not coverage until the card named in `consumer` applies it.
+# A [[generated-closure]] table records the locked closure one documentation crate was built from: a scratch
+# crate that depends on one block package at its exact version with the features cargo resolved for it in the
+# workspace (`cargo metadata`), documented for each triple of the matrix.
+
+[[generated-closure]]
+member = "docs-digest-0-10-7"
+docs-package = "digest"
+docs-version = "0.10.7"
+crates = [
+    "block-buffer 0.10.4 crates.io",
+    "crypto-common 0.1.7 crates.io",
+    "digest 0.10.7 crates.io",
+    "generic-array 0.14.7 crates.io",
+    "subtle 2.6.1 crates.io",
+    "typenum 1.20.1 crates.io",
+    "version_check 0.9.5 crates.io",
+]
+dependents = [
+    "argon2 0.5.3 crates.io",
+    "blake2 0.10.6 crates.io",
+    "libp2p 0.57.1 crates.io",
+    "libp2p-noise 0.47.0 crates.io",
+    "libsignal-account-keys 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "sha2 0.10.9 crates.io",
+    "snow 0.10.0 crates.io",
+]
+
+[[generated-closure]]
+member = "docs-digest-0-11-3"
+docs-package = "digest"
+docs-version = "0.11.3"
+crates = [
+    "block-buffer 0.12.1 crates.io",
+    "bumpalo 3.20.3 crates.io",
+    "cfg-if 1.0.5 crates.io",
+    "cmov 0.5.4 crates.io",
+    "const-oid 0.10.2 crates.io",
+    "critical-section 1.2.0 crates.io",
+    "crypto-common 0.2.2 crates.io",
+    "ctutils 0.4.4 crates.io",
+    "digest 0.11.3 crates.io",
+    "getrandom 0.4.3 crates.io",
+    "hybrid-array 0.4.15 crates.io",
+    "js-sys 0.3.85 crates.io",
+    "libc 0.2.191 crates.io",
+    "once_cell 1.21.4 crates.io",
+    "portable-atomic 1.15.0 crates.io",
+    "proc-macro2 1.0.107 crates.io",
+    "quote 1.0.47 crates.io",
+    "r-efi 6.0.0 crates.io",
+    "rand_core 0.10.1 crates.io",
+    "rustversion 1.0.23 crates.io",
+    "syn 2.0.119 crates.io",
+    "typenum 1.20.1 crates.io",
+    "unicode-ident 1.0.27 crates.io",
+    "wasm-bindgen 0.2.108 crates.io",
+    "wasm-bindgen-macro 0.2.108 crates.io",
+    "wasm-bindgen-macro-support 0.2.108 crates.io",
+    "wasm-bindgen-shared 0.2.108 crates.io",
+    "zeroize 1.9.1 crates.io",
+    "zeroize_derive 1.5.0 crates.io",
+]
+dependents = [
+    "curve25519-dalek 5.0.0 crates.io",
+    "ed25519 3.0.0 crates.io",
+    "ed25519-dalek 3.0.0 crates.io",
+    "hkdf 0.13.0 crates.io",
+    "hmac 0.13.0 crates.io",
+    "libp2p 0.57.1 crates.io",
+    "libp2p-allow-block-list 0.7.0 crates.io",
+    "libp2p-connection-limits 0.7.0 crates.io",
+    "libp2p-core 0.44.0 crates.io",
+    "libp2p-dns 0.45.0 crates.io",
+    "libp2p-identify 0.48.0 crates.io",
+    "libp2p-identity 0.3.0 crates.io",
+    "libp2p-mdns 0.49.0 crates.io",
+    "libp2p-metrics 0.18.0 crates.io",
+    "libp2p-noise 0.47.0 crates.io",
+    "libp2p-ping 0.48.0 crates.io",
+    "libp2p-quic 0.14.0 crates.io",
+    "libp2p-request-response 0.30.0 crates.io",
+    "libp2p-swarm 0.48.0 crates.io",
+    "libp2p-tcp 0.45.0 crates.io",
+    "libp2p-tls 0.7.0 crates.io",
+    "libp2p-upnp 0.7.0 crates.io",
+    "libp2p-yamux 0.48.0 crates.io",
+    "libsignal-account-keys 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-core 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-protocol 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "ml-dsa 0.1.1 crates.io",
+    "multiaddr 0.19.1 crates.io",
+    "sha1 0.11.0 crates.io",
+    "sha2 0.11.1 crates.io",
+    "shake 0.1.0 crates.io",
+    "signal-crypto 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "signature 3.0.0 crates.io",
+    "spqr 1.6.0 git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.6.0#06959b4708f9b7b1e94d0f8cc835f3958c077e94",
+    "x25519-dalek 3.0.0 crates.io",
+]
+
+[[generated-closure]]
+member = "docs-hkdf-0-13-0"
+docs-package = "hkdf"
+docs-version = "0.13.0"
+crates = [
+    "block-buffer 0.12.1 crates.io",
+    "bumpalo 3.20.3 crates.io",
+    "cfg-if 1.0.5 crates.io",
+    "cmov 0.5.4 crates.io",
+    "const-oid 0.10.2 crates.io",
+    "critical-section 1.2.0 crates.io",
+    "crypto-common 0.2.2 crates.io",
+    "ctutils 0.4.4 crates.io",
+    "digest 0.11.3 crates.io",
+    "getrandom 0.4.3 crates.io",
+    "hkdf 0.13.0 crates.io",
+    "hmac 0.13.0 crates.io",
+    "hybrid-array 0.4.15 crates.io",
+    "js-sys 0.3.85 crates.io",
+    "libc 0.2.191 crates.io",
+    "once_cell 1.21.4 crates.io",
+    "portable-atomic 1.15.0 crates.io",
+    "proc-macro2 1.0.107 crates.io",
+    "quote 1.0.47 crates.io",
+    "r-efi 6.0.0 crates.io",
+    "rand_core 0.10.1 crates.io",
+    "rustversion 1.0.23 crates.io",
+    "syn 2.0.119 crates.io",
+    "typenum 1.20.1 crates.io",
+    "unicode-ident 1.0.27 crates.io",
+    "wasm-bindgen 0.2.108 crates.io",
+    "wasm-bindgen-macro 0.2.108 crates.io",
+    "wasm-bindgen-macro-support 0.2.108 crates.io",
+    "wasm-bindgen-shared 0.2.108 crates.io",
+    "zeroize 1.9.1 crates.io",
+    "zeroize_derive 1.5.0 crates.io",
+]
+dependents = [
+    "libp2p 0.57.1 crates.io",
+    "libp2p-allow-block-list 0.7.0 crates.io",
+    "libp2p-connection-limits 0.7.0 crates.io",
+    "libp2p-core 0.44.0 crates.io",
+    "libp2p-dns 0.45.0 crates.io",
+    "libp2p-identify 0.48.0 crates.io",
+    "libp2p-identity 0.3.0 crates.io",
+    "libp2p-mdns 0.49.0 crates.io",
+    "libp2p-metrics 0.18.0 crates.io",
+    "libp2p-noise 0.47.0 crates.io",
+    "libp2p-ping 0.48.0 crates.io",
+    "libp2p-quic 0.14.0 crates.io",
+    "libp2p-request-response 0.30.0 crates.io",
+    "libp2p-swarm 0.48.0 crates.io",
+    "libp2p-tcp 0.45.0 crates.io",
+    "libp2p-tls 0.7.0 crates.io",
+    "libp2p-upnp 0.7.0 crates.io",
+    "libp2p-yamux 0.48.0 crates.io",
+    "libsignal-account-keys 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-protocol 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "multiaddr 0.19.1 crates.io",
+    "signal-crypto 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "spqr 1.6.0 git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.6.0#06959b4708f9b7b1e94d0f8cc835f3958c077e94",
+]
+
+[[generated-closure]]
+member = "docs-rand-0-9-5"
+docs-package = "rand"
+docs-version = "0.9.5"
+crates = [
+    "bumpalo 3.20.3 crates.io",
+    "cfg-if 1.0.5 crates.io",
+    "critical-section 1.2.0 crates.io",
+    "getrandom 0.3.4 crates.io",
+    "js-sys 0.3.85 crates.io",
+    "libc 0.2.191 crates.io",
+    "once_cell 1.21.4 crates.io",
+    "portable-atomic 1.15.0 crates.io",
+    "ppv-lite86 0.2.21 crates.io",
+    "proc-macro2 1.0.107 crates.io",
+    "quote 1.0.47 crates.io",
+    "r-efi 5.3.0 crates.io",
+    "rand 0.9.5 crates.io",
+    "rand_chacha 0.9.0 crates.io",
+    "rand_core 0.9.5 crates.io",
+    "rustversion 1.0.23 crates.io",
+    "syn 2.0.119 crates.io",
+    "unicode-ident 1.0.27 crates.io",
+    "wasip2 1.0.4+wasi-0.2.12 crates.io",
+    "wasm-bindgen 0.2.108 crates.io",
+    "wasm-bindgen-macro 0.2.108 crates.io",
+    "wasm-bindgen-macro-support 0.2.108 crates.io",
+    "wasm-bindgen-shared 0.2.108 crates.io",
+    "wit-bindgen 0.57.1 crates.io",
+    "zerocopy 0.8.63 crates.io",
+    "zerocopy-derive 0.8.63 crates.io",
+]
+dependents = [
+    "libsignal-account-keys 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-core 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-protocol 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "signal-crypto 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "spqr 1.6.0 git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.6.0#06959b4708f9b7b1e94d0f8cc835f3958c077e94",
+]
+
+[[generated-closure]]
+member = "docs-rand-0-10-3"
+docs-package = "rand"
+docs-version = "0.10.3"
+crates = [
+    "bumpalo 3.20.3 crates.io",
+    "cfg-if 1.0.5 crates.io",
+    "chacha20 0.10.2 crates.io",
+    "cpufeatures 0.3.1 crates.io",
+    "critical-section 1.2.0 crates.io",
+    "getrandom 0.4.3 crates.io",
+    "js-sys 0.3.85 crates.io",
+    "libc 0.2.191 crates.io",
+    "once_cell 1.21.4 crates.io",
+    "portable-atomic 1.15.0 crates.io",
+    "proc-macro2 1.0.107 crates.io",
+    "quote 1.0.47 crates.io",
+    "r-efi 6.0.0 crates.io",
+    "rand 0.10.3 crates.io",
+    "rand_core 0.10.1 crates.io",
+    "rustversion 1.0.23 crates.io",
+    "syn 2.0.119 crates.io",
+    "unicode-ident 1.0.27 crates.io",
+    "wasm-bindgen 0.2.108 crates.io",
+    "wasm-bindgen-macro 0.2.108 crates.io",
+    "wasm-bindgen-macro-support 0.2.108 crates.io",
+    "wasm-bindgen-shared 0.2.108 crates.io",
+]
+dependents = [
+    "core-models 0.0.7 crates.io",
+    "hickory-net 0.26.3 crates.io",
+    "hickory-proto 0.26.3 crates.io",
+    "hickory-resolver 0.26.3 crates.io",
+    "hpke-rs 0.7.0 crates.io",
+    "hpke-rs-crypto 0.7.0 crates.io",
+    "igd-next 0.17.1 crates.io",
+    "libcrux-hmac 0.0.8 crates.io",
+    "libcrux-intrinsics 0.0.8 crates.io",
+    "libcrux-ml-kem 0.0.10 crates.io",
+    "libcrux-sha2 0.0.8 crates.io",
+    "libcrux-sha3 0.0.10 crates.io",
+    "libcrux-traits 0.0.8 crates.io",
+    "libp2p 0.57.1 crates.io",
+    "libp2p-allow-block-list 0.7.0 crates.io",
+    "libp2p-connection-limits 0.7.0 crates.io",
+    "libp2p-core 0.44.0 crates.io",
+    "libp2p-dns 0.45.0 crates.io",
+    "libp2p-identify 0.48.0 crates.io",
+    "libp2p-identity 0.3.0 crates.io",
+    "libp2p-mdns 0.49.0 crates.io",
+    "libp2p-metrics 0.18.0 crates.io",
+    "libp2p-noise 0.47.0 crates.io",
+    "libp2p-ping 0.48.0 crates.io",
+    "libp2p-quic 0.14.0 crates.io",
+    "libp2p-request-response 0.30.0 crates.io",
+    "libp2p-swarm 0.48.0 crates.io",
+    "libp2p-tcp 0.45.0 crates.io",
+    "libp2p-tls 0.7.0 crates.io",
+    "libp2p-upnp 0.7.0 crates.io",
+    "libp2p-yamux 0.48.0 crates.io",
+    "libsignal-account-keys 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-protocol 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "multiaddr 0.19.1 crates.io",
+    "proptest 1.12.0 crates.io",
+    "quinn 0.11.12 crates.io",
+    "quinn-proto 0.11.19 crates.io",
+    "signal-crypto 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "spqr 1.6.0 git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.6.0#06959b4708f9b7b1e94d0f8cc835f3958c077e94",
+]
+
+[[generated-closure]]
+member = "docs-rand-core-0-6-4"
+docs-package = "rand_core"
+docs-version = "0.6.4"
+crates = [
+    "bumpalo 3.20.3 crates.io",
+    "cfg-if 1.0.5 crates.io",
+    "critical-section 1.2.0 crates.io",
+    "getrandom 0.2.17 crates.io",
+    "js-sys 0.3.85 crates.io",
+    "libc 0.2.191 crates.io",
+    "once_cell 1.21.4 crates.io",
+    "portable-atomic 1.15.0 crates.io",
+    "proc-macro2 1.0.107 crates.io",
+    "quote 1.0.47 crates.io",
+    "rand_core 0.6.4 crates.io",
+    "rustversion 1.0.23 crates.io",
+    "syn 2.0.119 crates.io",
+    "unicode-ident 1.0.27 crates.io",
+    "wasi 0.11.1+wasi-snapshot-preview1 crates.io",
+    "wasm-bindgen 0.2.108 crates.io",
+    "wasm-bindgen-macro 0.2.108 crates.io",
+    "wasm-bindgen-macro-support 0.2.108 crates.io",
+    "wasm-bindgen-shared 0.2.108 crates.io",
+]
+dependents = [
+    "argon2 0.5.3 crates.io",
+    "libsignal-account-keys 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "password-hash 0.5.0 crates.io",
+]
+
+[[generated-closure]]
+member = "docs-rand-core-0-9-5"
+docs-package = "rand_core"
+docs-version = "0.9.5"
+crates = [
+    "bumpalo 3.20.3 crates.io",
+    "cfg-if 1.0.5 crates.io",
+    "critical-section 1.2.0 crates.io",
+    "getrandom 0.3.4 crates.io",
+    "js-sys 0.3.85 crates.io",
+    "libc 0.2.191 crates.io",
+    "once_cell 1.21.4 crates.io",
+    "portable-atomic 1.15.0 crates.io",
+    "proc-macro2 1.0.107 crates.io",
+    "quote 1.0.47 crates.io",
+    "r-efi 5.3.0 crates.io",
+    "rand_core 0.9.5 crates.io",
+    "rustversion 1.0.23 crates.io",
+    "syn 2.0.119 crates.io",
+    "unicode-ident 1.0.27 crates.io",
+    "wasip2 1.0.4+wasi-0.2.12 crates.io",
+    "wasm-bindgen 0.2.108 crates.io",
+    "wasm-bindgen-macro 0.2.108 crates.io",
+    "wasm-bindgen-macro-support 0.2.108 crates.io",
+    "wasm-bindgen-shared 0.2.108 crates.io",
+    "wit-bindgen 0.57.1 crates.io",
+]
+dependents = [
+    "libsignal-account-keys 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-core 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-protocol 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "rand 0.9.5 crates.io",
+    "rand_chacha 0.9.0 crates.io",
+    "signal-crypto 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "spqr 1.6.0 git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.6.0#06959b4708f9b7b1e94d0f8cc835f3958c077e94",
+]
+
+[[generated-closure]]
+member = "docs-rand-core-0-10-1"
+docs-package = "rand_core"
+docs-version = "0.10.1"
+crates = [
+    "rand_core 0.10.1 crates.io",
+]
+dependents = [
+    "aead 0.6.1 crates.io",
+    "aes 0.9.3 crates.io",
+    "aes-gcm-siv 0.12.1 crates.io",
+    "aws-lc-rs 1.18.2 crates.io",
+    "aws-lc-sys 0.46.0 crates.io",
+    "cbc 0.2.1 crates.io",
+    "cc 1.9.0 crates.io",
+    "chacha20 0.10.2 crates.io",
+    "cipher 0.5.2 crates.io",
+    "cmake 0.1.58 crates.io",
+    "core-models 0.0.7 crates.io",
+    "crabgrind 0.2.6 crates.io",
+    "crypto-common 0.2.2 crates.io",
+    "ctr 0.10.1 crates.io",
+    "curve25519-dalek 5.0.0 crates.io",
+    "digest 0.11.3 crates.io",
+    "ed25519 3.0.0 crates.io",
+    "ed25519-dalek 3.0.0 crates.io",
+    "futures-rustls 0.26.0 crates.io",
+    "getrandom 0.4.3 crates.io",
+    "ghash 0.6.0 crates.io",
+    "hax-lib 0.3.7 crates.io",
+    "hax-lib-macros 0.3.7 crates.io",
+    "hax-lib-macros-types 0.3.7 crates.io",
+    "hickory-net 0.26.3 crates.io",
+    "hickory-proto 0.26.3 crates.io",
+    "hickory-resolver 0.26.3 crates.io",
+    "hkdf 0.13.0 crates.io",
+    "hmac 0.13.0 crates.io",
+    "hpke-rs 0.7.0 crates.io",
+    "hpke-rs-crypto 0.7.0 crates.io",
+    "igd-next 0.17.1 crates.io",
+    "jobserver 0.1.35 crates.io",
+    "libcrux-hmac 0.0.8 crates.io",
+    "libcrux-intrinsics 0.0.8 crates.io",
+    "libcrux-ml-kem 0.0.10 crates.io",
+    "libcrux-secrets 0.0.6 crates.io",
+    "libcrux-sha2 0.0.8 crates.io",
+    "libcrux-sha3 0.0.10 crates.io",
+    "libcrux-traits 0.0.8 crates.io",
+    "libp2p 0.57.1 crates.io",
+    "libp2p-allow-block-list 0.7.0 crates.io",
+    "libp2p-connection-limits 0.7.0 crates.io",
+    "libp2p-core 0.44.0 crates.io",
+    "libp2p-dns 0.45.0 crates.io",
+    "libp2p-identify 0.48.0 crates.io",
+    "libp2p-identity 0.3.0 crates.io",
+    "libp2p-mdns 0.49.0 crates.io",
+    "libp2p-metrics 0.18.0 crates.io",
+    "libp2p-noise 0.47.0 crates.io",
+    "libp2p-ping 0.48.0 crates.io",
+    "libp2p-quic 0.14.0 crates.io",
+    "libp2p-request-response 0.30.0 crates.io",
+    "libp2p-swarm 0.48.0 crates.io",
+    "libp2p-tcp 0.45.0 crates.io",
+    "libp2p-tls 0.7.0 crates.io",
+    "libp2p-upnp 0.7.0 crates.io",
+    "libp2p-yamux 0.48.0 crates.io",
+    "libsignal-account-keys 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-core 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-protocol 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsqlite3-sys 0.38.2 crates.io",
+    "minicov 0.3.9 crates.io",
+    "ml-dsa 0.1.1 crates.io",
+    "moka 0.12.16 crates.io",
+    "multiaddr 0.19.1 crates.io",
+    "openssl-src 300.6.1+3.6.3 crates.io",
+    "openssl-sys 0.9.117 crates.io",
+    "polyval 0.7.3 crates.io",
+    "proptest 1.12.0 crates.io",
+    "prost-build 0.14.4 crates.io",
+    "protobuf-codegen 3.7.2 crates.io",
+    "protobuf-parse 3.7.2 crates.io",
+    "quinn 0.11.12 crates.io",
+    "quinn-proto 0.11.19 crates.io",
+    "rand 0.10.3 crates.io",
+    "rand_pcg 0.10.2 crates.io",
+    "rand_xorshift 0.5.0 crates.io",
+    "rcgen 0.13.2 crates.io",
+    "ring 0.17.14 crates.io",
+    "rusqlite 0.40.2 crates.io",
+    "rustls 0.23.46 crates.io",
+    "rustls-webpki 0.103.16 crates.io",
+    "sha1 0.11.0 crates.io",
+    "sha2 0.11.1 crates.io",
+    "shake 0.1.0 crates.io",
+    "signal-crypto 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "signature 3.0.0 crates.io",
+    "snow 0.10.0 crates.io",
+    "spqr 1.6.0 git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.6.0#06959b4708f9b7b1e94d0f8cc835f3958c077e94",
+    "sqlite-wasm-rs 0.5.5 crates.io",
+    "tempfile 3.27.0 crates.io",
+    "universal-hash 0.6.1 crates.io",
+    "uuid 1.28.0 crates.io",
+    "wasm-bindgen-test 0.3.58 crates.io",
+    "x25519-dalek 3.0.0 crates.io",
+]
+
+[[generated-closure]]
+member = "docs-getrandom-0-2-17"
+docs-package = "getrandom"
+docs-version = "0.2.17"
+crates = [
+    "bumpalo 3.20.3 crates.io",
+    "cfg-if 1.0.5 crates.io",
+    "critical-section 1.2.0 crates.io",
+    "getrandom 0.2.17 crates.io",
+    "js-sys 0.3.85 crates.io",
+    "libc 0.2.191 crates.io",
+    "once_cell 1.21.4 crates.io",
+    "portable-atomic 1.15.0 crates.io",
+    "proc-macro2 1.0.107 crates.io",
+    "quote 1.0.47 crates.io",
+    "rustversion 1.0.23 crates.io",
+    "syn 2.0.119 crates.io",
+    "unicode-ident 1.0.27 crates.io",
+    "wasi 0.11.1+wasi-snapshot-preview1 crates.io",
+    "wasm-bindgen 0.2.108 crates.io",
+    "wasm-bindgen-macro 0.2.108 crates.io",
+    "wasm-bindgen-macro-support 0.2.108 crates.io",
+    "wasm-bindgen-shared 0.2.108 crates.io",
+]
+dependents = [
+    "argon2 0.5.3 crates.io",
+    "futures-rustls 0.26.0 crates.io",
+    "hickory-net 0.26.3 crates.io",
+    "hickory-proto 0.26.3 crates.io",
+    "hickory-resolver 0.26.3 crates.io",
+    "libp2p 0.57.1 crates.io",
+    "libp2p-dns 0.45.0 crates.io",
+    "libp2p-mdns 0.49.0 crates.io",
+    "libp2p-noise 0.47.0 crates.io",
+    "libp2p-quic 0.14.0 crates.io",
+    "libp2p-tls 0.7.0 crates.io",
+    "libsignal-account-keys 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "password-hash 0.5.0 crates.io",
+    "quinn 0.11.12 crates.io",
+    "quinn-proto 0.11.19 crates.io",
+    "rand_core 0.6.4 crates.io",
+    "rcgen 0.13.2 crates.io",
+    "ring 0.17.14 crates.io",
+    "rustls 0.23.46 crates.io",
+    "rustls-webpki 0.103.16 crates.io",
+    "snow 0.10.0 crates.io",
+]
+
+[[generated-closure]]
+member = "docs-getrandom-0-3-4"
+docs-package = "getrandom"
+docs-version = "0.3.4"
+crates = [
+    "bumpalo 3.20.3 crates.io",
+    "cfg-if 1.0.5 crates.io",
+    "critical-section 1.2.0 crates.io",
+    "getrandom 0.3.4 crates.io",
+    "js-sys 0.3.85 crates.io",
+    "libc 0.2.191 crates.io",
+    "once_cell 1.21.4 crates.io",
+    "portable-atomic 1.15.0 crates.io",
+    "proc-macro2 1.0.107 crates.io",
+    "quote 1.0.47 crates.io",
+    "r-efi 5.3.0 crates.io",
+    "rustversion 1.0.23 crates.io",
+    "syn 2.0.119 crates.io",
+    "unicode-ident 1.0.27 crates.io",
+    "wasip2 1.0.4+wasi-0.2.12 crates.io",
+    "wasm-bindgen 0.2.108 crates.io",
+    "wasm-bindgen-macro 0.2.108 crates.io",
+    "wasm-bindgen-macro-support 0.2.108 crates.io",
+    "wasm-bindgen-shared 0.2.108 crates.io",
+    "wit-bindgen 0.57.1 crates.io",
+]
+dependents = [
+    "libp2p 0.57.1 crates.io",
+    "libp2p-noise 0.47.0 crates.io",
+    "libsignal-account-keys 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-core 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-protocol 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "rand 0.9.5 crates.io",
+    "rand_chacha 0.9.0 crates.io",
+    "rand_core 0.9.5 crates.io",
+    "signal-crypto 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "snow 0.10.0 crates.io",
+    "spqr 1.6.0 git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.6.0#06959b4708f9b7b1e94d0f8cc835f3958c077e94",
+]
+
+[[generated-closure]]
+member = "docs-getrandom-0-4-3"
+docs-package = "getrandom"
+docs-version = "0.4.3"
+crates = [
+    "bumpalo 3.20.3 crates.io",
+    "cfg-if 1.0.5 crates.io",
+    "critical-section 1.2.0 crates.io",
+    "getrandom 0.4.3 crates.io",
+    "js-sys 0.3.85 crates.io",
+    "libc 0.2.191 crates.io",
+    "once_cell 1.21.4 crates.io",
+    "portable-atomic 1.15.0 crates.io",
+    "proc-macro2 1.0.107 crates.io",
+    "quote 1.0.47 crates.io",
+    "r-efi 6.0.0 crates.io",
+    "rand_core 0.10.1 crates.io",
+    "rustversion 1.0.23 crates.io",
+    "syn 2.0.119 crates.io",
+    "unicode-ident 1.0.27 crates.io",
+    "wasm-bindgen 0.2.108 crates.io",
+    "wasm-bindgen-macro 0.2.108 crates.io",
+    "wasm-bindgen-macro-support 0.2.108 crates.io",
+    "wasm-bindgen-shared 0.2.108 crates.io",
+]
+dependents = [
+    "aead 0.6.1 crates.io",
+    "aes 0.9.3 crates.io",
+    "aes-gcm-siv 0.12.1 crates.io",
+    "aws-lc-rs 1.18.2 crates.io",
+    "aws-lc-sys 0.46.0 crates.io",
+    "cbc 0.2.1 crates.io",
+    "cc 1.9.0 crates.io",
+    "cipher 0.5.2 crates.io",
+    "cmake 0.1.58 crates.io",
+    "core-models 0.0.7 crates.io",
+    "crabgrind 0.2.6 crates.io",
+    "crypto-common 0.2.2 crates.io",
+    "ctr 0.10.1 crates.io",
+    "curve25519-dalek 5.0.0 crates.io",
+    "digest 0.11.3 crates.io",
+    "ed25519 3.0.0 crates.io",
+    "ed25519-dalek 3.0.0 crates.io",
+    "futures-rustls 0.26.0 crates.io",
+    "ghash 0.6.0 crates.io",
+    "hax-lib 0.3.7 crates.io",
+    "hax-lib-macros 0.3.7 crates.io",
+    "hax-lib-macros-types 0.3.7 crates.io",
+    "hickory-net 0.26.3 crates.io",
+    "hickory-proto 0.26.3 crates.io",
+    "hickory-resolver 0.26.3 crates.io",
+    "hkdf 0.13.0 crates.io",
+    "hmac 0.13.0 crates.io",
+    "hpke-rs 0.7.0 crates.io",
+    "hpke-rs-crypto 0.7.0 crates.io",
+    "igd-next 0.17.1 crates.io",
+    "jobserver 0.1.35 crates.io",
+    "libcrux-hmac 0.0.8 crates.io",
+    "libcrux-intrinsics 0.0.8 crates.io",
+    "libcrux-ml-kem 0.0.10 crates.io",
+    "libcrux-secrets 0.0.6 crates.io",
+    "libcrux-sha2 0.0.8 crates.io",
+    "libcrux-sha3 0.0.10 crates.io",
+    "libcrux-traits 0.0.8 crates.io",
+    "libp2p 0.57.1 crates.io",
+    "libp2p-allow-block-list 0.7.0 crates.io",
+    "libp2p-connection-limits 0.7.0 crates.io",
+    "libp2p-core 0.44.0 crates.io",
+    "libp2p-dns 0.45.0 crates.io",
+    "libp2p-identify 0.48.0 crates.io",
+    "libp2p-identity 0.3.0 crates.io",
+    "libp2p-mdns 0.49.0 crates.io",
+    "libp2p-metrics 0.18.0 crates.io",
+    "libp2p-noise 0.47.0 crates.io",
+    "libp2p-ping 0.48.0 crates.io",
+    "libp2p-quic 0.14.0 crates.io",
+    "libp2p-request-response 0.30.0 crates.io",
+    "libp2p-swarm 0.48.0 crates.io",
+    "libp2p-tcp 0.45.0 crates.io",
+    "libp2p-tls 0.7.0 crates.io",
+    "libp2p-upnp 0.7.0 crates.io",
+    "libp2p-yamux 0.48.0 crates.io",
+    "libsignal-account-keys 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-core 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsignal-protocol 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "libsqlite3-sys 0.38.2 crates.io",
+    "minicov 0.3.9 crates.io",
+    "ml-dsa 0.1.1 crates.io",
+    "moka 0.12.16 crates.io",
+    "multiaddr 0.19.1 crates.io",
+    "openssl-src 300.6.1+3.6.3 crates.io",
+    "openssl-sys 0.9.117 crates.io",
+    "polyval 0.7.3 crates.io",
+    "proptest 1.12.0 crates.io",
+    "prost-build 0.14.4 crates.io",
+    "protobuf-codegen 3.7.2 crates.io",
+    "protobuf-parse 3.7.2 crates.io",
+    "quinn 0.11.12 crates.io",
+    "quinn-proto 0.11.19 crates.io",
+    "rand 0.10.3 crates.io",
+    "rcgen 0.13.2 crates.io",
+    "ring 0.17.14 crates.io",
+    "rusqlite 0.40.2 crates.io",
+    "rustls 0.23.46 crates.io",
+    "rustls-webpki 0.103.16 crates.io",
+    "sha1 0.11.0 crates.io",
+    "sha2 0.11.1 crates.io",
+    "shake 0.1.0 crates.io",
+    "signal-crypto 0.1.0 git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d",
+    "signature 3.0.0 crates.io",
+    "snow 0.10.0 crates.io",
+    "spqr 1.6.0 git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.6.0#06959b4708f9b7b1e94d0f8cc835f3958c077e94",
+    "sqlite-wasm-rs 0.5.5 crates.io",
+    "tempfile 3.27.0 crates.io",
+    "universal-hash 0.6.1 crates.io",
+    "uuid 1.28.0 crates.io",
+    "wasm-bindgen-test 0.3.58 crates.io",
+    "x25519-dalek 3.0.0 crates.io",
+]
+
+[[generated-closure]]
+member = "docs-tokio-1-54-1"
+docs-package = "tokio"
+docs-version = "1.54.1"
+extra-features = "fs,process"
+triples = "unix,windows"
+triples-reason = "tokio does not offer fs and process on wasm32-unknown-unknown (spike G1 rustdoc, section 7.2)"
+crates = [
+    "bytes 1.12.1 crates.io",
+    "errno 0.3.14 crates.io",
+    "libc 0.2.191 crates.io",
+    "mio 1.2.4 crates.io",
+    "pin-project-lite 0.2.17 crates.io",
+    "proc-macro2 1.0.107 crates.io",
+    "quote 1.0.47 crates.io",
+    "signal-hook-registry 1.4.8 crates.io",
+    "socket2 0.6.5 crates.io",
+    "syn 3.0.9 crates.io",
+    "tokio 1.54.1 crates.io",
+    "tokio-macros 2.7.2 crates.io",
+    "unicode-ident 1.0.27 crates.io",
+    "wasi 0.11.1+wasi-snapshot-preview1 crates.io",
+    "windows-link 0.2.1 crates.io",
+    "windows-sys 0.61.2 crates.io",
+]
+dependents = [
+    "h2 0.4.20 crates.io",
+    "hickory-net 0.26.3 crates.io",
+    "hickory-resolver 0.26.3 crates.io",
+    "hyper 1.12.0 crates.io",
+    "hyper-util 0.1.21 crates.io",
+    "if-watch 3.2.2 crates.io",
+    "igd-next 0.17.1 crates.io",
+    "libp2p 0.57.1 crates.io",
+    "libp2p-allow-block-list 0.7.0 crates.io",
+    "libp2p-connection-limits 0.7.0 crates.io",
+    "libp2p-dns 0.45.0 crates.io",
+    "libp2p-identify 0.48.0 crates.io",
+    "libp2p-mdns 0.49.0 crates.io",
+    "libp2p-metrics 0.18.0 crates.io",
+    "libp2p-ping 0.48.0 crates.io",
+    "libp2p-quic 0.14.0 crates.io",
+    "libp2p-request-response 0.30.0 crates.io",
+    "libp2p-swarm 0.48.0 crates.io",
+    "libp2p-tcp 0.45.0 crates.io",
+    "libp2p-upnp 0.7.0 crates.io",
+    "netlink-proto 0.12.2 crates.io",
+    "netlink-sys 0.8.8 crates.io",
+    "quinn 0.11.12 crates.io",
+    "rtnetlink 0.20.0 crates.io",
+    "tokio-util 0.7.20 crates.io",
+]
+
+[[generated]]
+id = "digest-010-digest"
+selector = "methods-of"
+item = "digest::Digest"
+package = "digest"
+version = "0.10.7"
+member = "docs-digest-0-10-7"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-buffer,core-api,mac,std,subtle"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 11
+checksum = "sha256:b97eea8f8999a771cca91fcc53ca2caf52e28723f7088d84b5c9c08330dbeffd"
+paths = [
+    "trait-method digest::Digest::chain_update",
+    "trait-method digest::Digest::digest",
+    "trait-method digest::Digest::finalize",
+    "trait-method digest::Digest::finalize_into",
+    "trait-method digest::Digest::finalize_into_reset",
+    "trait-method digest::Digest::finalize_reset",
+    "trait-method digest::Digest::new",
+    "trait-method digest::Digest::new_with_prefix",
+    "trait-method digest::Digest::output_size",
+    "trait-method digest::Digest::reset",
+    "trait-method digest::Digest::update",
+]
+
+[[generated]]
+id = "digest-010-dyn-digest"
+selector = "methods-of"
+item = "digest::DynDigest"
+package = "digest"
+version = "0.10.7"
+member = "docs-digest-0-10-7"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-buffer,core-api,mac,std,subtle"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 8
+checksum = "sha256:22e7fa64e225a291d72bbc68fc6ef351fff8407cc01ee86067d4698bfc61711c"
+paths = [
+    "trait-method digest::DynDigest::box_clone",
+    "trait-method digest::DynDigest::finalize",
+    "trait-method digest::DynDigest::finalize_into",
+    "trait-method digest::DynDigest::finalize_into_reset",
+    "trait-method digest::DynDigest::finalize_reset",
+    "trait-method digest::DynDigest::output_size",
+    "trait-method digest::DynDigest::reset",
+    "trait-method digest::DynDigest::update",
+]
+
+[[generated]]
+id = "digest-010-update"
+selector = "methods-of"
+item = "digest::Update"
+package = "digest"
+version = "0.10.7"
+member = "docs-digest-0-10-7"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-buffer,core-api,mac,std,subtle"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 2
+checksum = "sha256:30d6ca60473cad87494a02513741cf8bac75fc0478c7d045c6a77bc2c522127a"
+paths = [
+    "trait-method digest::Update::chain",
+    "trait-method digest::Update::update",
+]
+
+[[generated]]
+id = "digest-010-fixed-output"
+selector = "methods-of"
+item = "digest::FixedOutput"
+package = "digest"
+version = "0.10.7"
+member = "docs-digest-0-10-7"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-buffer,core-api,mac,std,subtle"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 2
+checksum = "sha256:fd945372d8923d2a9f737605a3f8b6b0f86c759d85c120417264ae324efd92f3"
+paths = [
+    "trait-method digest::FixedOutput::finalize_fixed",
+    "trait-method digest::FixedOutput::finalize_into",
+]
+
+[[generated]]
+id = "digest-010-fixed-output-reset"
+selector = "methods-of"
+item = "digest::FixedOutputReset"
+package = "digest"
+version = "0.10.7"
+member = "docs-digest-0-10-7"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-buffer,core-api,mac,std,subtle"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 2
+checksum = "sha256:06ca692cd049461349977b1d0162579117a5685ee1e9e0b2b18b725131e30ff1"
+paths = [
+    "trait-method digest::FixedOutputReset::finalize_fixed_reset",
+    "trait-method digest::FixedOutputReset::finalize_into_reset",
+]
+
+[[generated]]
+id = "digest-010-mac"
+selector = "methods-of"
+item = "digest::Mac"
+package = "digest"
+version = "0.10.7"
+member = "docs-digest-0-10-7"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-buffer,core-api,mac,std,subtle"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 13
+checksum = "sha256:641cb2fd2090542f877301193ff9e8ca90b8030ce5073c5caa62124e90096a81"
+paths = [
+    "trait-method digest::Mac::chain_update",
+    "trait-method digest::Mac::finalize",
+    "trait-method digest::Mac::finalize_reset",
+    "trait-method digest::Mac::new",
+    "trait-method digest::Mac::new_from_slice",
+    "trait-method digest::Mac::reset",
+    "trait-method digest::Mac::update",
+    "trait-method digest::Mac::verify",
+    "trait-method digest::Mac::verify_reset",
+    "trait-method digest::Mac::verify_slice",
+    "trait-method digest::Mac::verify_slice_reset",
+    "trait-method digest::Mac::verify_truncated_left",
+    "trait-method digest::Mac::verify_truncated_right",
+]
+
+[[generated]]
+id = "digest-011-digest"
+selector = "methods-of"
+item = "digest::Digest"
+package = "digest"
+version = "0.11.3"
+member = "docs-digest-0-11-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-api,mac,oid,zeroize"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 11
+checksum = "sha256:b97eea8f8999a771cca91fcc53ca2caf52e28723f7088d84b5c9c08330dbeffd"
+paths = [
+    "trait-method digest::Digest::chain_update",
+    "trait-method digest::Digest::digest",
+    "trait-method digest::Digest::finalize",
+    "trait-method digest::Digest::finalize_into",
+    "trait-method digest::Digest::finalize_into_reset",
+    "trait-method digest::Digest::finalize_reset",
+    "trait-method digest::Digest::new",
+    "trait-method digest::Digest::new_with_prefix",
+    "trait-method digest::Digest::output_size",
+    "trait-method digest::Digest::reset",
+    "trait-method digest::Digest::update",
+]
+
+[[generated]]
+id = "digest-011-dyn-digest"
+selector = "methods-of"
+item = "digest::DynDigest"
+package = "digest"
+version = "0.11.3"
+member = "docs-digest-0-11-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-api,mac,oid,zeroize"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 8
+checksum = "sha256:22e7fa64e225a291d72bbc68fc6ef351fff8407cc01ee86067d4698bfc61711c"
+paths = [
+    "trait-method digest::DynDigest::box_clone",
+    "trait-method digest::DynDigest::finalize",
+    "trait-method digest::DynDigest::finalize_into",
+    "trait-method digest::DynDigest::finalize_into_reset",
+    "trait-method digest::DynDigest::finalize_reset",
+    "trait-method digest::DynDigest::output_size",
+    "trait-method digest::DynDigest::reset",
+    "trait-method digest::DynDigest::update",
+]
+
+[[generated]]
+id = "digest-011-update"
+selector = "methods-of"
+item = "digest::Update"
+package = "digest"
+version = "0.11.3"
+member = "docs-digest-0-11-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-api,mac,oid,zeroize"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 2
+checksum = "sha256:30d6ca60473cad87494a02513741cf8bac75fc0478c7d045c6a77bc2c522127a"
+paths = [
+    "trait-method digest::Update::chain",
+    "trait-method digest::Update::update",
+]
+
+[[generated]]
+id = "digest-011-fixed-output"
+selector = "methods-of"
+item = "digest::FixedOutput"
+package = "digest"
+version = "0.11.3"
+member = "docs-digest-0-11-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-api,mac,oid,zeroize"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 2
+checksum = "sha256:fd945372d8923d2a9f737605a3f8b6b0f86c759d85c120417264ae324efd92f3"
+paths = [
+    "trait-method digest::FixedOutput::finalize_fixed",
+    "trait-method digest::FixedOutput::finalize_into",
+]
+
+[[generated]]
+id = "digest-011-fixed-output-reset"
+selector = "methods-of"
+item = "digest::FixedOutputReset"
+package = "digest"
+version = "0.11.3"
+member = "docs-digest-0-11-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-api,mac,oid,zeroize"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 2
+checksum = "sha256:06ca692cd049461349977b1d0162579117a5685ee1e9e0b2b18b725131e30ff1"
+paths = [
+    "trait-method digest::FixedOutputReset::finalize_fixed_reset",
+    "trait-method digest::FixedOutputReset::finalize_into_reset",
+]
+
+[[generated]]
+id = "digest-011-mac"
+selector = "methods-of"
+item = "digest::Mac"
+package = "digest"
+version = "0.11.3"
+member = "docs-digest-0-11-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw digest call outside the crypto helpers that carry work_count and the wipe"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,block-api,mac,oid,zeroize"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 11
+checksum = "sha256:635a10d55fc118dc05152e91869ca15f5045aa26af53a4d7696b53dcff1fd95c"
+paths = [
+    "trait-method digest::Mac::chain_update",
+    "trait-method digest::Mac::finalize",
+    "trait-method digest::Mac::finalize_reset",
+    "trait-method digest::Mac::reset",
+    "trait-method digest::Mac::update",
+    "trait-method digest::Mac::verify",
+    "trait-method digest::Mac::verify_reset",
+    "trait-method digest::Mac::verify_slice",
+    "trait-method digest::Mac::verify_slice_reset",
+    "trait-method digest::Mac::verify_truncated_left",
+    "trait-method digest::Mac::verify_truncated_right",
+]
+
+[[generated]]
+id = "hkdf-generic"
+selector = "methods-of"
+item = "hkdf::GenericHkdf"
+package = "hkdf"
+version = "0.13.0"
+member = "docs-hkdf-0-13-0"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw HKDF call outside the crypto helpers that wipe the PRK"
+source = "plan guard-replacement D3, PS-771"
+features = "none"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::fmt::Debug, core::marker::Freeze, core::marker::Send, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "none"
+entries = 11
+checksum = "sha256:db26fbbcd0b9e094d953ab39aefb5503bbd00f345e1ab433c88a527b3b6cded1"
+paths = [
+    "method hkdf::GenericHkdf::expand",
+    "method hkdf::GenericHkdf::expand_multi_info",
+    "method hkdf::GenericHkdf::extract",
+    "method hkdf::GenericHkdf::from_prk",
+    "method hkdf::GenericHkdf::new",
+    "trait-method typenum::private::IsEqualPrivate::is_equal_private",
+    "trait-method typenum::private::IsGreaterOrEqualPrivate::is_greater_or_equal_private",
+    "trait-method typenum::private::IsGreaterPrivate::is_greater_private",
+    "trait-method typenum::private::IsLessOrEqualPrivate::is_less_or_equal_private",
+    "trait-method typenum::private::IsLessPrivate::is_less_private",
+    "trait-method typenum::private::IsNotEqualPrivate::is_not_equal_private",
+]
+
+[[generated]]
+id = "hkdf-extract"
+selector = "methods-of"
+item = "hkdf::GenericHkdfExtract"
+package = "hkdf"
+version = "0.13.0"
+member = "docs-hkdf-0-13-0"
+triples = "all"
+applies-to = "none"
+consumer = "PS-760"
+reason = "raw HKDF extract outside the crypto helpers that wipe the PRK"
+source = "plan guard-replacement D3, PS-771"
+features = "none"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::fmt::Debug, core::marker::Freeze, core::marker::Send, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "none"
+entries = 9
+checksum = "sha256:2453e9edb1f06a5b74eed3371ae690b3f0d9ffb4f90ce4a7a95eaa37db20a58d"
+paths = [
+    "method hkdf::GenericHkdfExtract::finalize",
+    "method hkdf::GenericHkdfExtract::input_ikm",
+    "method hkdf::GenericHkdfExtract::new",
+    "trait-method typenum::private::IsEqualPrivate::is_equal_private",
+    "trait-method typenum::private::IsGreaterOrEqualPrivate::is_greater_or_equal_private",
+    "trait-method typenum::private::IsGreaterPrivate::is_greater_private",
+    "trait-method typenum::private::IsLessOrEqualPrivate::is_less_or_equal_private",
+    "trait-method typenum::private::IsLessPrivate::is_less_private",
+    "trait-method typenum::private::IsNotEqualPrivate::is_not_equal_private",
+]
+
+[[generated]]
+id = "rand-09-functions"
+selector = "module-functions"
+item = "rand"
+package = "rand"
+version = "0.9.5"
+member = "docs-rand-0-9-5"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "draws from a generator the randomness rules do not allow"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,os_rng,small_rng,std,std_rng,thread_rng"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "rand::rand_core (re-export; listed by the block of its own crate), rand::rand_core::CryptoRng (re-export; listed by the block of its own crate), rand::rand_core::RngCore (re-export; listed by the block of its own crate), rand::rand_core::SeedableRng (re-export; listed by the block of its own crate), rand::rand_core::TryCryptoRng (re-export; listed by the block of its own crate), rand::rand_core::TryRngCore (re-export; listed by the block of its own crate)"
+unsourced = "none"
+entries = 8
+checksum = "sha256:c7d64fdec968ff42d0d687bc4a9aa84c6de9d8fed682710375b5851718bf68d8"
+paths = [
+    "function rand::fill",
+    "function rand::random",
+    "function rand::random_bool",
+    "function rand::random_iter",
+    "function rand::random_range",
+    "function rand::random_ratio",
+    "function rand::rng",
+    "function rand::thread_rng",
+]
+
+[[generated]]
+id = "rand-09-rng"
+selector = "methods-of"
+item = "rand::Rng"
+package = "rand"
+version = "0.9.5"
+member = "docs-rand-0-9-5"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "draws from a generator the randomness rules do not allow"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,os_rng,small_rng,std,std_rng,thread_rng"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 12
+checksum = "sha256:522e266a96f2293c9defa9b835672ee53454589a606fef41271bfff075e9188e"
+paths = [
+    "trait-method rand::Rng::fill",
+    "trait-method rand::Rng::gen",
+    "trait-method rand::Rng::gen_bool",
+    "trait-method rand::Rng::gen_range",
+    "trait-method rand::Rng::gen_ratio",
+    "trait-method rand::Rng::random",
+    "trait-method rand::Rng::random_bool",
+    "trait-method rand::Rng::random_iter",
+    "trait-method rand::Rng::random_range",
+    "trait-method rand::Rng::random_ratio",
+    "trait-method rand::Rng::sample",
+    "trait-method rand::Rng::sample_iter",
+]
+
+[[generated]]
+id = "rand-09-thread-rng"
+selector = "methods-of"
+item = "rand::rngs::ThreadRng"
+package = "rand"
+version = "0.9.5"
+member = "docs-rand-0-9-5"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "thread generator is not the OS generator"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,os_rng,small_rng,std,std_rng,thread_rng"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::default::Default, core::fmt::Debug, core::marker::Freeze, core::marker::Send, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "none"
+entries = 23
+checksum = "sha256:71ff8d27320b2e2b46f93b3a0705181a3a0f852f0b51b5b3dc6ea7906fd072a7"
+paths = [
+    "method rand::prelude::ThreadRng::reseed",
+    "trait-method ppv_lite86::VZip::vzip",
+    "trait-method rand::Rng::fill",
+    "trait-method rand::Rng::gen",
+    "trait-method rand::Rng::gen_bool",
+    "trait-method rand::Rng::gen_range",
+    "trait-method rand::Rng::gen_ratio",
+    "trait-method rand::Rng::random",
+    "trait-method rand::Rng::random_bool",
+    "trait-method rand::Rng::random_iter",
+    "trait-method rand::Rng::random_range",
+    "trait-method rand::Rng::random_ratio",
+    "trait-method rand::Rng::sample",
+    "trait-method rand::Rng::sample_iter",
+    "trait-method rand_core::RngCore::fill_bytes",
+    "trait-method rand_core::RngCore::next_u32",
+    "trait-method rand_core::RngCore::next_u64",
+    "trait-method rand_core::TryRngCore::read_adapter",
+    "trait-method rand_core::TryRngCore::try_fill_bytes",
+    "trait-method rand_core::TryRngCore::try_next_u32",
+    "trait-method rand_core::TryRngCore::try_next_u64",
+    "trait-method rand_core::TryRngCore::unwrap_err",
+    "trait-method rand_core::TryRngCore::unwrap_mut",
+]
+
+[[generated]]
+id = "rand-09-std-rng"
+selector = "methods-of"
+item = "rand::rngs::StdRng"
+package = "rand"
+version = "0.9.5"
+member = "docs-rand-0-9-5"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "seeded generator is not the OS generator"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,os_rng,small_rng,std,std_rng,thread_rng"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::cmp::Eq, core::cmp::PartialEq, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::fmt::Debug, core::marker::Freeze, core::marker::Send, core::marker::StructuralPartialEq, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "none"
+entries = 28
+checksum = "sha256:73316a9e3d9cdd4a752e742b3f1964abc7a36c5ac8b1d62f36571a350c807321"
+paths = [
+    "trait-method ppv_lite86::VZip::vzip",
+    "trait-method rand::Rng::fill",
+    "trait-method rand::Rng::gen",
+    "trait-method rand::Rng::gen_bool",
+    "trait-method rand::Rng::gen_range",
+    "trait-method rand::Rng::gen_ratio",
+    "trait-method rand::Rng::random",
+    "trait-method rand::Rng::random_bool",
+    "trait-method rand::Rng::random_iter",
+    "trait-method rand::Rng::random_range",
+    "trait-method rand::Rng::random_ratio",
+    "trait-method rand::Rng::sample",
+    "trait-method rand::Rng::sample_iter",
+    "trait-method rand_core::RngCore::fill_bytes",
+    "trait-method rand_core::RngCore::next_u32",
+    "trait-method rand_core::RngCore::next_u64",
+    "trait-method rand_core::SeedableRng::from_os_rng",
+    "trait-method rand_core::SeedableRng::from_rng",
+    "trait-method rand_core::SeedableRng::from_seed",
+    "trait-method rand_core::SeedableRng::seed_from_u64",
+    "trait-method rand_core::SeedableRng::try_from_os_rng",
+    "trait-method rand_core::SeedableRng::try_from_rng",
+    "trait-method rand_core::TryRngCore::read_adapter",
+    "trait-method rand_core::TryRngCore::try_fill_bytes",
+    "trait-method rand_core::TryRngCore::try_next_u32",
+    "trait-method rand_core::TryRngCore::try_next_u64",
+    "trait-method rand_core::TryRngCore::unwrap_err",
+    "trait-method rand_core::TryRngCore::unwrap_mut",
+]
+
+[[generated]]
+id = "rand-010-functions"
+selector = "module-functions"
+item = "rand"
+package = "rand"
+version = "0.10.3"
+member = "docs-rand-0-10-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "draws from a generator the randomness rules do not allow"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,std,std_rng,sys_rng,thread_rng"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "rand::rand_core (re-export; listed by the block of its own crate), rand::rand_core::CryptoRng (re-export; listed by the block of its own crate), rand::rand_core::Rng (re-export; listed by the block of its own crate), rand::rand_core::SeedableRng (re-export; listed by the block of its own crate), rand::rand_core::TryCryptoRng (re-export; listed by the block of its own crate), rand::rand_core::TryRng (re-export; listed by the block of its own crate)"
+unsourced = "none"
+entries = 8
+checksum = "sha256:ea63b919f34d77babf7e9e312bf9c2f7f3c22a0cbc45ea5950adbfea6d9e15cb"
+paths = [
+    "function rand::fill",
+    "function rand::make_rng",
+    "function rand::random",
+    "function rand::random_bool",
+    "function rand::random_iter",
+    "function rand::random_range",
+    "function rand::random_ratio",
+    "function rand::rng",
+]
+
+[[generated]]
+id = "rand-010-rngext"
+selector = "methods-of"
+item = "rand::RngExt"
+package = "rand"
+version = "0.10.3"
+member = "docs-rand-0-10-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "draws from a generator the randomness rules do not allow"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,std,std_rng,sys_rng,thread_rng"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 8
+checksum = "sha256:2c809a69056fa6452c622f68a6e404e987efc79c416745049437525dd5e0f464"
+paths = [
+    "trait-method rand::RngExt::fill",
+    "trait-method rand::RngExt::random",
+    "trait-method rand::RngExt::random_bool",
+    "trait-method rand::RngExt::random_iter",
+    "trait-method rand::RngExt::random_range",
+    "trait-method rand::RngExt::random_ratio",
+    "trait-method rand::RngExt::sample",
+    "trait-method rand::RngExt::sample_iter",
+]
+
+[[generated]]
+id = "rand-010-thread-rng"
+selector = "methods-of"
+item = "rand::rngs::ThreadRng"
+package = "rand"
+version = "0.10.3"
+member = "docs-rand-0-10-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "thread generator is not the OS generator"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,std,std_rng,sys_rng,thread_rng"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::default::Default, core::fmt::Debug, core::marker::Freeze, core::marker::Send, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "none"
+entries = 15
+checksum = "sha256:2b291b5706820c44670c377e2fd6714eafe01fc5178621af014fe4007a51abcf"
+paths = [
+    "method rand::prelude::ThreadRng::reseed",
+    "trait-method rand::RngExt::fill",
+    "trait-method rand::RngExt::random",
+    "trait-method rand::RngExt::random_bool",
+    "trait-method rand::RngExt::random_iter",
+    "trait-method rand::RngExt::random_range",
+    "trait-method rand::RngExt::random_ratio",
+    "trait-method rand::RngExt::sample",
+    "trait-method rand::RngExt::sample_iter",
+    "trait-method rand_core::Rng::fill_bytes",
+    "trait-method rand_core::Rng::next_u32",
+    "trait-method rand_core::Rng::next_u64",
+    "trait-method rand_core::TryRng::try_fill_bytes",
+    "trait-method rand_core::TryRng::try_next_u32",
+    "trait-method rand_core::TryRng::try_next_u64",
+]
+
+[[generated]]
+id = "rand-010-std-rng"
+selector = "methods-of"
+item = "rand::rngs::StdRng"
+package = "rand"
+version = "0.10.3"
+member = "docs-rand-0-10-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "seeded generator is not the OS generator"
+source = "plan guard-replacement D3, PS-771"
+features = "alloc,std,std_rng,sys_rng,thread_rng"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::cmp::Eq, core::cmp::PartialEq, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::fmt::Debug, core::marker::Freeze, core::marker::Send, core::marker::StructuralPartialEq, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "none"
+entries = 20
+checksum = "sha256:cfcbab809902912d3bf0181c3da43c1db22189c49a94e5d749fe5fa51cbe3368"
+paths = [
+    "trait-method rand::RngExt::fill",
+    "trait-method rand::RngExt::random",
+    "trait-method rand::RngExt::random_bool",
+    "trait-method rand::RngExt::random_iter",
+    "trait-method rand::RngExt::random_range",
+    "trait-method rand::RngExt::random_ratio",
+    "trait-method rand::RngExt::sample",
+    "trait-method rand::RngExt::sample_iter",
+    "trait-method rand_core::Rng::fill_bytes",
+    "trait-method rand_core::Rng::next_u32",
+    "trait-method rand_core::Rng::next_u64",
+    "trait-method rand_core::SeedableRng::fork",
+    "trait-method rand_core::SeedableRng::from_rng",
+    "trait-method rand_core::SeedableRng::from_seed",
+    "trait-method rand_core::SeedableRng::seed_from_u64",
+    "trait-method rand_core::SeedableRng::try_fork",
+    "trait-method rand_core::SeedableRng::try_from_rng",
+    "trait-method rand_core::TryRng::try_fill_bytes",
+    "trait-method rand_core::TryRng::try_next_u32",
+    "trait-method rand_core::TryRng::try_next_u64",
+]
+
+[[generated]]
+id = "rand-core-06-rngcore"
+selector = "methods-of"
+item = "rand_core::RngCore"
+package = "rand_core"
+version = "0.6.4"
+member = "docs-rand-core-0-6-4"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "generator API outside the OS-generator draw sites"
+source = "plan guard-replacement D3, PS-771"
+features = "getrandom"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 4
+checksum = "sha256:3e970727118bfc08e98bca7220aa97262dec73ff6b82b675f27955e2212539fd"
+paths = [
+    "trait-method rand_core::RngCore::fill_bytes",
+    "trait-method rand_core::RngCore::next_u32",
+    "trait-method rand_core::RngCore::next_u64",
+    "trait-method rand_core::RngCore::try_fill_bytes",
+]
+
+[[generated]]
+id = "rand-core-06-seedablerng"
+selector = "methods-of"
+item = "rand_core::SeedableRng"
+package = "rand_core"
+version = "0.6.4"
+member = "docs-rand-core-0-6-4"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "generator API outside the OS-generator draw sites"
+source = "plan guard-replacement D3, PS-771"
+features = "getrandom"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 4
+checksum = "sha256:87f50acffe819a3cf94ca3b9fbaf906d1e94b1f9a7813989f6b6c758edae6a36"
+paths = [
+    "trait-method rand_core::SeedableRng::from_entropy",
+    "trait-method rand_core::SeedableRng::from_rng",
+    "trait-method rand_core::SeedableRng::from_seed",
+    "trait-method rand_core::SeedableRng::seed_from_u64",
+]
+
+[[generated]]
+id = "rand-core-06-osrng"
+selector = "methods-of"
+item = "rand_core::OsRng"
+package = "rand_core"
+version = "0.6.4"
+member = "docs-rand-core-0-6-4"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "generator API outside the OS-generator draw sites"
+source = "plan guard-replacement D3, PS-771"
+features = "getrandom"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::default::Default, core::fmt::Debug, core::marker::Copy, core::marker::Freeze, core::marker::Send, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "none"
+entries = 5
+checksum = "sha256:a0f2c29bf8864bdc86f7124a9a47a0686dd2b2f19bbc7f0f33f62dcf104ad810"
+paths = [
+    "trait-method rand_core::CryptoRngCore::as_rngcore",
+    "trait-method rand_core::RngCore::fill_bytes",
+    "trait-method rand_core::RngCore::next_u32",
+    "trait-method rand_core::RngCore::next_u64",
+    "trait-method rand_core::RngCore::try_fill_bytes",
+]
+
+[[generated]]
+id = "rand-core-09-rngcore"
+selector = "methods-of"
+item = "rand_core::RngCore"
+package = "rand_core"
+version = "0.9.5"
+member = "docs-rand-core-0-9-5"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "generator API outside the OS-generator draw sites"
+source = "plan guard-replacement D3, PS-771"
+features = "os_rng,std"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 3
+checksum = "sha256:cb113d09e816c404abb469e781c771ec2cc8e20a3367ef42668ed660f4d08c96"
+paths = [
+    "trait-method rand_core::RngCore::fill_bytes",
+    "trait-method rand_core::RngCore::next_u32",
+    "trait-method rand_core::RngCore::next_u64",
+]
+
+[[generated]]
+id = "rand-core-09-tryrngcore"
+selector = "methods-of"
+item = "rand_core::TryRngCore"
+package = "rand_core"
+version = "0.9.5"
+member = "docs-rand-core-0-9-5"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "generator API outside the OS-generator draw sites"
+source = "plan guard-replacement D3, PS-771"
+features = "os_rng,std"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 6
+checksum = "sha256:68d502f3624e6ac5fd854a7972ce78ac46bba6b4c82fd3f0dd40e0298a230f11"
+paths = [
+    "trait-method rand_core::TryRngCore::read_adapter",
+    "trait-method rand_core::TryRngCore::try_fill_bytes",
+    "trait-method rand_core::TryRngCore::try_next_u32",
+    "trait-method rand_core::TryRngCore::try_next_u64",
+    "trait-method rand_core::TryRngCore::unwrap_err",
+    "trait-method rand_core::TryRngCore::unwrap_mut",
+]
+
+[[generated]]
+id = "rand-core-09-seedablerng"
+selector = "methods-of"
+item = "rand_core::SeedableRng"
+package = "rand_core"
+version = "0.9.5"
+member = "docs-rand-core-0-9-5"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "generator API outside the OS-generator draw sites"
+source = "plan guard-replacement D3, PS-771"
+features = "os_rng,std"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 6
+checksum = "sha256:8c077830a4884d2cb55fd787845ea42fdf0b3deb6cbc4b994e76bb286a2f41f7"
+paths = [
+    "trait-method rand_core::SeedableRng::from_os_rng",
+    "trait-method rand_core::SeedableRng::from_rng",
+    "trait-method rand_core::SeedableRng::from_seed",
+    "trait-method rand_core::SeedableRng::seed_from_u64",
+    "trait-method rand_core::SeedableRng::try_from_os_rng",
+    "trait-method rand_core::SeedableRng::try_from_rng",
+]
+
+[[generated]]
+id = "rand-core-09-osrng"
+selector = "methods-of"
+item = "rand_core::OsRng"
+package = "rand_core"
+version = "0.9.5"
+member = "docs-rand-core-0-9-5"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "generator API outside the OS-generator draw sites"
+source = "plan guard-replacement D3, PS-771"
+features = "os_rng,std"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::default::Default, core::fmt::Debug, core::marker::Copy, core::marker::Freeze, core::marker::Send, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "none"
+entries = 6
+checksum = "sha256:68d502f3624e6ac5fd854a7972ce78ac46bba6b4c82fd3f0dd40e0298a230f11"
+paths = [
+    "trait-method rand_core::TryRngCore::read_adapter",
+    "trait-method rand_core::TryRngCore::try_fill_bytes",
+    "trait-method rand_core::TryRngCore::try_next_u32",
+    "trait-method rand_core::TryRngCore::try_next_u64",
+    "trait-method rand_core::TryRngCore::unwrap_err",
+    "trait-method rand_core::TryRngCore::unwrap_mut",
+]
+
+[[generated]]
+id = "rand-core-010-rng"
+selector = "methods-of"
+item = "rand_core::Rng"
+package = "rand_core"
+version = "0.10.1"
+member = "docs-rand-core-0-10-1"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "generator API outside the OS-generator draw sites"
+source = "plan guard-replacement D3, PS-771"
+features = "none"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 3
+checksum = "sha256:978df67c1fa13e591a9dda6e66b254ff4a206fd89050966e26e29b7549c84a27"
+paths = [
+    "trait-method rand_core::Rng::fill_bytes",
+    "trait-method rand_core::Rng::next_u32",
+    "trait-method rand_core::Rng::next_u64",
+]
+
+[[generated]]
+id = "rand-core-010-tryrng"
+selector = "methods-of"
+item = "rand_core::TryRng"
+package = "rand_core"
+version = "0.10.1"
+member = "docs-rand-core-0-10-1"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "generator API outside the OS-generator draw sites"
+source = "plan guard-replacement D3, PS-771"
+features = "none"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 3
+checksum = "sha256:57e7a6e8261ec04a0561d7c737409c592764341e3a7d89c31f7aed2ddb815296"
+paths = [
+    "trait-method rand_core::TryRng::try_fill_bytes",
+    "trait-method rand_core::TryRng::try_next_u32",
+    "trait-method rand_core::TryRng::try_next_u64",
+]
+
+[[generated]]
+id = "rand-core-010-seedablerng"
+selector = "methods-of"
+item = "rand_core::SeedableRng"
+package = "rand_core"
+version = "0.10.1"
+member = "docs-rand-core-0-10-1"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "generator API outside the OS-generator draw sites"
+source = "plan guard-replacement D3, PS-771"
+features = "none"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 6
+checksum = "sha256:a0b6385301ed16730db3f46e8a2566359219a8a334a631f93f22bd32410a7056"
+paths = [
+    "trait-method rand_core::SeedableRng::fork",
+    "trait-method rand_core::SeedableRng::from_rng",
+    "trait-method rand_core::SeedableRng::from_seed",
+    "trait-method rand_core::SeedableRng::seed_from_u64",
+    "trait-method rand_core::SeedableRng::try_fork",
+    "trait-method rand_core::SeedableRng::try_from_rng",
+]
+
+[[generated]]
+id = "getrandom-02-functions"
+selector = "module-functions"
+item = "getrandom"
+package = "getrandom"
+version = "0.2.17"
+member = "docs-getrandom-0-2-17"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "OS randomness is drawn at the draw sites only"
+source = "plan guard-replacement D3, PS-771"
+features = "js,js-sys,wasm-bindgen"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 2
+checksum = "sha256:daa5f9ad56f6ddb4997c5124a1db5ac814bd5a5dedb84ca1db2267d8a8da0ebc"
+paths = [
+    "function getrandom::getrandom",
+    "function getrandom::getrandom_uninit",
+]
+
+[[generated]]
+id = "getrandom-03-functions"
+selector = "module-functions"
+item = "getrandom"
+package = "getrandom"
+version = "0.3.4"
+member = "docs-getrandom-0-3-4"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "OS randomness is drawn at the draw sites only"
+source = "plan guard-replacement D3, PS-771"
+features = "std,wasm_js"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 4
+checksum = "sha256:6eed998d9944911af02ab7cd667efd88e94b44186b66f943ca77db12cb7f6a01"
+paths = [
+    "function getrandom::fill",
+    "function getrandom::fill_uninit",
+    "function getrandom::u32",
+    "function getrandom::u64",
+]
+
+[[generated]]
+id = "getrandom-04-functions"
+selector = "module-functions"
+item = "getrandom"
+package = "getrandom"
+version = "0.4.3"
+member = "docs-getrandom-0-4-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "OS randomness is drawn at the draw sites only"
+source = "plan guard-replacement D3, PS-771"
+features = "std,sys_rng,wasm_js"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "getrandom::rand_core (re-export; listed by the block of its own crate)"
+unsourced = "none"
+entries = 4
+checksum = "sha256:6eed998d9944911af02ab7cd667efd88e94b44186b66f943ca77db12cb7f6a01"
+paths = [
+    "function getrandom::fill",
+    "function getrandom::fill_uninit",
+    "function getrandom::u32",
+    "function getrandom::u64",
+]
+
+[[generated]]
+id = "getrandom-04-sys-rng"
+selector = "methods-of"
+item = "getrandom::SysRng"
+package = "getrandom"
+version = "0.4.3"
+member = "docs-getrandom-0-4-3"
+triples = "all"
+applies-to = "none"
+consumer = "PS-752"
+reason = "OS randomness is drawn at the draw sites only"
+source = "plan guard-replacement D3, PS-771"
+features = "std,sys_rng,wasm_js"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::default::Default, core::fmt::Debug, core::marker::Copy, core::marker::Freeze, core::marker::Send, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "none"
+entries = 3
+checksum = "sha256:57e7a6e8261ec04a0561d7c737409c592764341e3a7d89c31f7aed2ddb815296"
+paths = [
+    "trait-method rand_core::TryRng::try_fill_bytes",
+    "trait-method rand_core::TryRng::try_next_u32",
+    "trait-method rand_core::TryRng::try_next_u64",
+]
+
+[[generated]]
+id = "tokio-instant"
+selector = "methods-of"
+item = "tokio::time::Instant"
+package = "tokio"
+version = "1.54.1"
+member = "docs-tokio-1-54-1"
+triples = "unix,windows"
+applies-to = "none"
+consumer = "PS-765"
+reason = "product code reads time through the clock port"
+source = "plan guard-replacement D3, PS-771"
+features = "bytes,fs,io-util,libc,macros,mio,net,process,rt,rt-multi-thread,signal,signal-hook-registry,socket2,sync,time,tokio-macros,windows-sys"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::cmp::Eq, core::cmp::Ord, core::cmp::PartialEq, core::cmp::PartialOrd, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::fmt::Debug, core::hash::Hash, core::marker::Copy, core::marker::Freeze, core::marker::Send, core::marker::StructuralPartialEq, core::marker::Sync, core::marker::Unpin, core::ops::arith::Add, core::ops::arith::AddAssign, core::ops::arith::Sub, core::ops::arith::SubAssign, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "none"
+entries = 9
+checksum = "sha256:a345d7fa63849e2e75928738a6cf017320d18e0bef1b8b15ed88b8a70df57386"
+paths = [
+    "method tokio::time::Instant::checked_add",
+    "method tokio::time::Instant::checked_duration_since",
+    "method tokio::time::Instant::checked_sub",
+    "method tokio::time::Instant::duration_since",
+    "method tokio::time::Instant::elapsed",
+    "method tokio::time::Instant::from_std",
+    "method tokio::time::Instant::into_std",
+    "method tokio::time::Instant::now",
+    "method tokio::time::Instant::saturating_duration_since",
+]
+
+[[generated]]
+id = "tokio-fs"
+selector = "module-surface"
+item = "tokio::fs"
+package = "tokio"
+version = "1.54.1"
+member = "docs-tokio-1-54-1"
+triples = "unix,windows"
+applies-to = "none"
+consumer = "PS-773"
+reason = "file access goes through the data-root path port"
+source = "plan guard-replacement D3, PS-771"
+features = "bytes,fs,io-util,libc,macros,mio,net,process,rt,rt-multi-thread,signal,signal-hook-registry,socket2,sync,time,tokio-macros,windows-sys"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::default::Default, core::fmt::Debug, core::marker::Freeze, core::marker::Send, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe, std::os::fd::owned::AsFd, std::os::fd::raw::AsRawFd, std::os::windows::io::handle::AsHandle, std::os::windows::io::raw::AsRawHandle, tokio::io::async_read::AsyncRead, tokio::io::async_seek::AsyncSeek, tokio::io::async_write::AsyncWrite, tokio::io::util::async_read_ext::AsyncReadExt, tokio::io::util::async_seek_ext::AsyncSeekExt, tokio::io::util::async_write_ext::AsyncWriteExt"
+unsourced = "none"
+entries = 75
+checksum = "sha256:7065e27a7d75ff90aa6e918ce311ad5ae4a6c68c13157abf69aee310cb937472"
+paths = [
+    "function tokio::fs::canonicalize",
+    "function tokio::fs::copy",
+    "function tokio::fs::create_dir",
+    "function tokio::fs::create_dir_all",
+    "function tokio::fs::hard_link",
+    "function tokio::fs::metadata",
+    "function tokio::fs::read",
+    "function tokio::fs::read_dir",
+    "function tokio::fs::read_link",
+    "function tokio::fs::read_to_string",
+    "function tokio::fs::remove_dir",
+    "function tokio::fs::remove_dir_all",
+    "function tokio::fs::remove_file",
+    "function tokio::fs::rename",
+    "function tokio::fs::set_permissions",
+    "function tokio::fs::symlink @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "function tokio::fs::symlink_dir @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "function tokio::fs::symlink_file @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "function tokio::fs::symlink_metadata",
+    "function tokio::fs::try_exists",
+    "function tokio::fs::write",
+    "method tokio::fs::DirBuilder::create",
+    "method tokio::fs::DirBuilder::mode @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "method tokio::fs::DirBuilder::new",
+    "method tokio::fs::DirBuilder::recursive",
+    "method tokio::fs::DirEntry::file_name",
+    "method tokio::fs::DirEntry::file_type",
+    "method tokio::fs::DirEntry::ino @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "method tokio::fs::DirEntry::metadata",
+    "method tokio::fs::DirEntry::path",
+    "method tokio::fs::File::create",
+    "method tokio::fs::File::create_new",
+    "method tokio::fs::File::from_std",
+    "method tokio::fs::File::into_std",
+    "method tokio::fs::File::max_buf_size",
+    "method tokio::fs::File::metadata",
+    "method tokio::fs::File::open",
+    "method tokio::fs::File::options",
+    "method tokio::fs::File::set_len",
+    "method tokio::fs::File::set_max_buf_size",
+    "method tokio::fs::File::set_modified",
+    "method tokio::fs::File::set_permissions",
+    "method tokio::fs::File::set_times",
+    "method tokio::fs::File::sync_all",
+    "method tokio::fs::File::sync_data",
+    "method tokio::fs::File::try_clone",
+    "method tokio::fs::File::try_into_std",
+    "method tokio::fs::FileTimes::new",
+    "method tokio::fs::FileTimes::set_accessed",
+    "method tokio::fs::FileTimes::set_created @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "method tokio::fs::FileTimes::set_modified",
+    "method tokio::fs::OpenOptions::access_mode @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "method tokio::fs::OpenOptions::append",
+    "method tokio::fs::OpenOptions::attributes @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "method tokio::fs::OpenOptions::create",
+    "method tokio::fs::OpenOptions::create_new",
+    "method tokio::fs::OpenOptions::custom_flags",
+    "method tokio::fs::OpenOptions::mode @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "method tokio::fs::OpenOptions::new",
+    "method tokio::fs::OpenOptions::open",
+    "method tokio::fs::OpenOptions::read",
+    "method tokio::fs::OpenOptions::security_qos_flags @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "method tokio::fs::OpenOptions::share_mode @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "method tokio::fs::OpenOptions::truncate",
+    "method tokio::fs::OpenOptions::write",
+    "method tokio::fs::ReadDir::next_entry",
+    "method tokio::fs::ReadDir::poll_next_entry",
+    "trait-method std::os::fd::FromRawFd::from_raw_fd @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::windows::io::FromRawHandle::from_raw_handle @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "type tokio::fs::DirBuilder",
+    "type tokio::fs::DirEntry",
+    "type tokio::fs::File",
+    "type tokio::fs::FileTimes",
+    "type tokio::fs::OpenOptions",
+    "type tokio::fs::ReadDir",
+]
+
+[[generated]]
+id = "tokio-process-command"
+selector = "methods-of"
+item = "tokio::process::Command"
+package = "tokio"
+version = "1.54.1"
+member = "docs-tokio-1-54-1"
+triples = "unix,windows"
+applies-to = "none"
+consumer = "PS-773"
+reason = "no process is started from this crate"
+source = "plan guard-replacement D3, PS-771"
+features = "bytes,fs,io-util,libc,macros,mio,net,process,rt,rt-multi-thread,signal,signal-hook-registry,socket2,sync,time,tokio-macros,windows-sys"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::fmt::Debug, core::marker::Freeze, core::marker::Send, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "none"
+entries = 26
+checksum = "sha256:e3c99b2efb446e3cdb78a9a986ba9cf83b94689dbca68bc1f821faf1822f247d"
+paths = [
+    "method tokio::process::Command::arg",
+    "method tokio::process::Command::arg0 @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "method tokio::process::Command::args",
+    "method tokio::process::Command::as_std",
+    "method tokio::process::Command::as_std_mut",
+    "method tokio::process::Command::creation_flags @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "method tokio::process::Command::current_dir",
+    "method tokio::process::Command::env",
+    "method tokio::process::Command::env_clear",
+    "method tokio::process::Command::env_remove",
+    "method tokio::process::Command::envs",
+    "method tokio::process::Command::get_kill_on_drop",
+    "method tokio::process::Command::gid @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "method tokio::process::Command::into_std",
+    "method tokio::process::Command::kill_on_drop",
+    "method tokio::process::Command::new",
+    "method tokio::process::Command::output",
+    "method tokio::process::Command::pre_exec @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "method tokio::process::Command::process_group @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "method tokio::process::Command::raw_arg @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "method tokio::process::Command::spawn",
+    "method tokio::process::Command::status",
+    "method tokio::process::Command::stderr",
+    "method tokio::process::Command::stdin",
+    "method tokio::process::Command::stdout",
+    "method tokio::process::Command::uid @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+]
+
+[[generated]]
+id = "std-instant"
+selector = "methods-of"
+item = "std::time::Instant"
+package = "std"
+version = "1.99.1"
+member = "none"
+triples = "all"
+applies-to = "none"
+consumer = "PS-765"
+reason = "product code reads time through the clock port"
+source = "plan guard-replacement D3, PS-771"
+features = "sysroot"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::cmp::Eq, core::cmp::Ord, core::cmp::PartialEq, core::cmp::PartialOrd, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::fmt::Debug, core::hash::Hash, core::marker::Copy, core::marker::Freeze, core::marker::Send, core::marker::StructuralPartialEq, core::marker::Sync, core::marker::Unpin, core::ops::arith::Add, core::ops::arith::AddAssign, core::ops::arith::Sub, core::ops::arith::SubAssign, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "std::os::android [aarch64-linux-android]; std::os::ios [aarch64-apple-ios]; std::os::macos [x86_64-apple-darwin,aarch64-apple-darwin]"
+entries = 7
+checksum = "sha256:fde5f3a65f5e7867c2e03f267477d6a019416b38cf360e83343a50fadee42f38"
+paths = [
+    "method std::time::Instant::checked_add",
+    "method std::time::Instant::checked_duration_since",
+    "method std::time::Instant::checked_sub",
+    "method std::time::Instant::duration_since",
+    "method std::time::Instant::elapsed",
+    "method std::time::Instant::now",
+    "method std::time::Instant::saturating_duration_since",
+]
+
+[[generated]]
+id = "std-fs"
+selector = "module-surface"
+item = "std::fs"
+package = "std"
+version = "1.99.1"
+member = "none"
+triples = "all"
+applies-to = "none"
+consumer = "PS-773"
+reason = "file access goes through the data-root path port"
+source = "plan guard-replacement D3, PS-771"
+features = "sysroot"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "alloc::borrow::ToOwned, alloc::io::read::Read, alloc::string::ToString, core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::clone::Clone, core::cmp::Eq, core::cmp::PartialEq, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::default::Default, core::error::Error, core::fmt::Debug, core::fmt::Display, core::hash::Hash, core::io::seek::Seek, core::io::write::Write, core::iter::traits::collect::IntoIterator, core::iter::traits::iterator::Iterator, core::marker::Copy, core::marker::Freeze, core::marker::Send, core::marker::StructuralPartialEq, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe, std::io::stdio::IsTerminal, std::os::fd::owned::AsFd, std::os::fd::raw::AsRawFd, std::os::fd::raw::IntoRawFd, std::os::windows::io::handle::AsHandle, std::os::windows::io::raw::AsRawHandle, std::os::windows::io::raw::IntoRawHandle"
+unsourced = "std::os::android [aarch64-linux-android]; std::os::ios [aarch64-apple-ios]; std::os::macos [x86_64-apple-darwin,aarch64-apple-darwin]"
+entries = 168
+checksum = "sha256:66279c3daa793b6bcb0649e03705b613d6c766a1f0badd4daf13836eeadef652"
+paths = [
+    "function std::fs::canonicalize",
+    "function std::fs::copy",
+    "function std::fs::create_dir",
+    "function std::fs::create_dir_all",
+    "function std::fs::exists",
+    "function std::fs::hard_link",
+    "function std::fs::metadata",
+    "function std::fs::read",
+    "function std::fs::read_dir",
+    "function std::fs::read_link",
+    "function std::fs::read_to_string",
+    "function std::fs::remove_dir",
+    "function std::fs::remove_dir_all",
+    "function std::fs::remove_file",
+    "function std::fs::rename",
+    "function std::fs::set_permissions",
+    "function std::fs::set_times",
+    "function std::fs::set_times_nofollow",
+    "function std::fs::soft_link",
+    "function std::fs::symlink_metadata",
+    "function std::fs::write",
+    "method std::fs::DirBuilder::create",
+    "method std::fs::DirBuilder::new",
+    "method std::fs::DirBuilder::recursive",
+    "method std::fs::DirEntry::file_name",
+    "method std::fs::DirEntry::file_type",
+    "method std::fs::DirEntry::metadata",
+    "method std::fs::DirEntry::path",
+    "method std::fs::File::create",
+    "method std::fs::File::create_new",
+    "method std::fs::File::lock",
+    "method std::fs::File::lock_shared",
+    "method std::fs::File::metadata",
+    "method std::fs::File::open",
+    "method std::fs::File::options",
+    "method std::fs::File::set_len",
+    "method std::fs::File::set_modified",
+    "method std::fs::File::set_permissions",
+    "method std::fs::File::set_times",
+    "method std::fs::File::sync_all",
+    "method std::fs::File::sync_data",
+    "method std::fs::File::try_clone",
+    "method std::fs::File::try_lock",
+    "method std::fs::File::try_lock_shared",
+    "method std::fs::File::unlock",
+    "method std::fs::FileTimes::new",
+    "method std::fs::FileTimes::set_accessed",
+    "method std::fs::FileTimes::set_modified",
+    "method std::fs::FileType::is_dir",
+    "method std::fs::FileType::is_file",
+    "method std::fs::FileType::is_symlink",
+    "method std::fs::Metadata::accessed",
+    "method std::fs::Metadata::created",
+    "method std::fs::Metadata::file_type",
+    "method std::fs::Metadata::is_dir",
+    "method std::fs::Metadata::is_file",
+    "method std::fs::Metadata::is_symlink",
+    "method std::fs::Metadata::len",
+    "method std::fs::Metadata::modified",
+    "method std::fs::Metadata::permissions",
+    "method std::fs::OpenOptions::append",
+    "method std::fs::OpenOptions::create",
+    "method std::fs::OpenOptions::create_new",
+    "method std::fs::OpenOptions::new",
+    "method std::fs::OpenOptions::open",
+    "method std::fs::OpenOptions::read",
+    "method std::fs::OpenOptions::truncate",
+    "method std::fs::OpenOptions::write",
+    "method std::fs::Permissions::readonly",
+    "method std::fs::Permissions::set_readonly",
+    "trait-method std::os::darwin::fs::FileTimesExt::set_created @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::as_raw_stat @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_atime @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_atime_nsec @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_birthtime @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_birthtime_nsec @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_blksize @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_blocks @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_ctime @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_ctime_nsec @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_dev @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_flags @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_gen @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_gid @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_ino @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_lspare @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_mode @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_mtime @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_mtime_nsec @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_nlink @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_rdev @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_size @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::darwin::fs::MetadataExt::st_uid @x86_64-apple-darwin,aarch64-apple-darwin,aarch64-apple-ios",
+    "trait-method std::os::fd::FromRawFd::from_raw_fd @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::linux::fs::MetadataExt::as_raw_stat @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_atime @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_atime_nsec @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_blksize @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_blocks @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_ctime @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_ctime_nsec @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_dev @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_gid @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_ino @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_mode @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_mtime @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_mtime_nsec @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_nlink @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_rdev @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_size @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::linux::fs::MetadataExt::st_uid @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu",
+    "trait-method std::os::unix::fs::DirBuilderExt::mode @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::DirEntryExt::ino @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::FileExt::read_at @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::FileExt::read_exact_at @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::FileExt::write_all_at @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::FileExt::write_at @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::FileTypeExt::is_block_device @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::FileTypeExt::is_char_device @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::FileTypeExt::is_fifo @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::FileTypeExt::is_socket @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::atime @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::atime_nsec @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::blksize @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::blocks @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::ctime @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::ctime_nsec @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::dev @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::gid @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::ino @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::mode @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::mtime @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::mtime_nsec @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::nlink @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::rdev @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::size @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::MetadataExt::uid @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::OpenOptionsExt::custom_flags @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::OpenOptionsExt::mode @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::PermissionsExt::from_mode @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::PermissionsExt::mode @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::fs::PermissionsExt::set_mode @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::windows::fs::FileExt::seek_read @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::FileExt::seek_write @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::FileTimesExt::set_created @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::FileTypeExt::is_symlink_dir @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::FileTypeExt::is_symlink_file @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::MetadataExt::creation_time @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::MetadataExt::file_attributes @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::MetadataExt::file_size @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::MetadataExt::last_access_time @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::MetadataExt::last_write_time @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::OpenOptionsExt::access_mode @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::OpenOptionsExt::attributes @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::OpenOptionsExt::custom_flags @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::OpenOptionsExt::security_qos_flags @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::fs::OpenOptionsExt::share_mode @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::io::FromRawHandle::from_raw_handle @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "type std::fs::DirBuilder",
+    "type std::fs::DirEntry",
+    "type std::fs::File",
+    "type std::fs::FileTimes",
+    "type std::fs::FileType",
+    "type std::fs::Metadata",
+    "type std::fs::OpenOptions",
+    "type std::fs::Permissions",
+    "type std::fs::ReadDir",
+    "type std::fs::TryLockError",
+]
+
+[[generated]]
+id = "std-process-command"
+selector = "methods-of"
+item = "std::process::Command"
+package = "std"
+version = "1.99.1"
+member = "none"
+triples = "all"
+applies-to = "none"
+consumer = "PS-773"
+reason = "no process is started from this crate"
+source = "plan guard-replacement D3, PS-771"
+features = "sysroot"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios,wasm32-unknown-unknown"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "core::any::Any, core::borrow::Borrow, core::borrow::BorrowMut, core::convert::From, core::convert::Into, core::convert::TryFrom, core::convert::TryInto, core::fmt::Debug, core::marker::Freeze, core::marker::Send, core::marker::Sync, core::marker::Unpin, core::panic::unwind_safe::RefUnwindSafe, core::panic::unwind_safe::UnwindSafe"
+unsourced = "std::os::android [aarch64-linux-android]; std::os::ios [aarch64-apple-ios]; std::os::macos [x86_64-apple-darwin,aarch64-apple-darwin]"
+entries = 27
+checksum = "sha256:4033838234d37254816252b5d60aaf5f5e40a02f9230aa4978f9b65249096ce9"
+paths = [
+    "method std::process::Command::arg",
+    "method std::process::Command::args",
+    "method std::process::Command::current_dir",
+    "method std::process::Command::env",
+    "method std::process::Command::env_clear",
+    "method std::process::Command::env_remove",
+    "method std::process::Command::envs",
+    "method std::process::Command::get_args",
+    "method std::process::Command::get_current_dir",
+    "method std::process::Command::get_envs",
+    "method std::process::Command::get_program",
+    "method std::process::Command::new",
+    "method std::process::Command::output",
+    "method std::process::Command::spawn",
+    "method std::process::Command::status",
+    "method std::process::Command::stderr",
+    "method std::process::Command::stdin",
+    "method std::process::Command::stdout",
+    "trait-method std::os::unix::prelude::CommandExt::arg0 @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::prelude::CommandExt::before_exec @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::prelude::CommandExt::exec @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::prelude::CommandExt::gid @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::prelude::CommandExt::pre_exec @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::prelude::CommandExt::process_group @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::unix::prelude::CommandExt::uid @x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios",
+    "trait-method std::os::windows::process::CommandExt::creation_flags @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+    "trait-method std::os::windows::process::CommandExt::raw_arg @x86_64-pc-windows-msvc,aarch64-pc-windows-msvc",
+]
+
+[[generated]]
+id = "std-os-unix-fs"
+selector = "module-surface"
+item = "std::os::unix::fs"
+package = "std"
+version = "1.99.1"
+member = "none"
+triples = "unix"
+applies-to = "none"
+consumer = "PS-773"
+reason = "file access goes through the data-root path port"
+source = "plan guard-replacement D3, PS-771"
+features = "sysroot"
+generated-triples = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-apple-darwin,aarch64-apple-darwin,aarch64-linux-android,aarch64-apple-ios"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "std::os::android [aarch64-linux-android]; std::os::ios [aarch64-apple-ios]; std::os::macos [x86_64-apple-darwin,aarch64-apple-darwin]"
+entries = 36
+checksum = "sha256:86a246d5a1e3cd6c8c33b49bc2feff1fa2c856af50c4ef7bac3f4a0fa9abf650"
+paths = [
+    "function std::os::unix::fs::chown",
+    "function std::os::unix::fs::chroot",
+    "function std::os::unix::fs::fchown",
+    "function std::os::unix::fs::lchown",
+    "function std::os::unix::fs::symlink",
+    "trait-method std::os::unix::fs::DirBuilderExt::mode",
+    "trait-method std::os::unix::fs::DirEntryExt::ino",
+    "trait-method std::os::unix::fs::FileExt::read_at",
+    "trait-method std::os::unix::fs::FileExt::read_exact_at",
+    "trait-method std::os::unix::fs::FileExt::write_all_at",
+    "trait-method std::os::unix::fs::FileExt::write_at",
+    "trait-method std::os::unix::fs::FileTypeExt::is_block_device",
+    "trait-method std::os::unix::fs::FileTypeExt::is_char_device",
+    "trait-method std::os::unix::fs::FileTypeExt::is_fifo",
+    "trait-method std::os::unix::fs::FileTypeExt::is_socket",
+    "trait-method std::os::unix::fs::MetadataExt::atime",
+    "trait-method std::os::unix::fs::MetadataExt::atime_nsec",
+    "trait-method std::os::unix::fs::MetadataExt::blksize",
+    "trait-method std::os::unix::fs::MetadataExt::blocks",
+    "trait-method std::os::unix::fs::MetadataExt::ctime",
+    "trait-method std::os::unix::fs::MetadataExt::ctime_nsec",
+    "trait-method std::os::unix::fs::MetadataExt::dev",
+    "trait-method std::os::unix::fs::MetadataExt::gid",
+    "trait-method std::os::unix::fs::MetadataExt::ino",
+    "trait-method std::os::unix::fs::MetadataExt::mode",
+    "trait-method std::os::unix::fs::MetadataExt::mtime",
+    "trait-method std::os::unix::fs::MetadataExt::mtime_nsec",
+    "trait-method std::os::unix::fs::MetadataExt::nlink",
+    "trait-method std::os::unix::fs::MetadataExt::rdev",
+    "trait-method std::os::unix::fs::MetadataExt::size",
+    "trait-method std::os::unix::fs::MetadataExt::uid",
+    "trait-method std::os::unix::fs::OpenOptionsExt::custom_flags",
+    "trait-method std::os::unix::fs::OpenOptionsExt::mode",
+    "trait-method std::os::unix::fs::PermissionsExt::from_mode",
+    "trait-method std::os::unix::fs::PermissionsExt::mode",
+    "trait-method std::os::unix::fs::PermissionsExt::set_mode",
+]
+
+[[generated]]
+id = "std-os-windows-fs"
+selector = "module-surface"
+item = "std::os::windows::fs"
+package = "std"
+version = "1.99.1"
+member = "none"
+triples = "windows"
+applies-to = "none"
+consumer = "PS-773"
+reason = "file access goes through the data-root path port"
+source = "plan guard-replacement D3, PS-771"
+features = "sysroot"
+generated-triples = "x86_64-pc-windows-msvc,aarch64-pc-windows-msvc"
+nightly = "2026-10-01"
+format-version = 61
+excluded = "none"
+unsourced = "none"
+entries = 17
+checksum = "sha256:f7fa3cf780f6e61926adfb93950cbcad131d626f90aed5106b5db31e4d491a1f"
+paths = [
+    "function std::os::windows::fs::symlink_dir",
+    "function std::os::windows::fs::symlink_file",
+    "trait-method std::os::windows::fs::FileExt::seek_read",
+    "trait-method std::os::windows::fs::FileExt::seek_write",
+    "trait-method std::os::windows::fs::FileTimesExt::set_created",
+    "trait-method std::os::windows::fs::FileTypeExt::is_symlink_dir",
+    "trait-method std::os::windows::fs::FileTypeExt::is_symlink_file",
+    "trait-method std::os::windows::fs::MetadataExt::creation_time",
+    "trait-method std::os::windows::fs::MetadataExt::file_attributes",
+    "trait-method std::os::windows::fs::MetadataExt::file_size",
+    "trait-method std::os::windows::fs::MetadataExt::last_access_time",
+    "trait-method std::os::windows::fs::MetadataExt::last_write_time",
+    "trait-method std::os::windows::fs::OpenOptionsExt::access_mode",
+    "trait-method std::os::windows::fs::OpenOptionsExt::attributes",
+    "trait-method std::os::windows::fs::OpenOptionsExt::custom_flags",
+    "trait-method std::os::windows::fs::OpenOptionsExt::security_qos_flags",
+    "trait-method std::os::windows::fs::OpenOptionsExt::share_mode",
+]
+
+# The inputs stamp (condition C2): what a regeneration read, recomputed by `just guards`.
+[[generated-stamp]]
+toolchain = "1.99.1"
+nightly = "2026-10-01"
+format-version = 61
+tool-sha = "sha256:16d3d87656356c2389005a41e6b6f02f45b6763cd55fa932368f19130c68de0e"
+locked = "64 sha256:fa0117fc2b7db8211f4391f141d09d4bcbfb0912ed677d548a2a5d0b17531fc7"
+std-dependents = "503 sha256:05a7c596091d0bef884cd8747769b048a9b82083d8200ffc793ea0e110ae0305"
+features = [
+    "block-buffer 0.10.4: ",
+    "block-buffer 0.12.1: zeroize",
+    "bumpalo 3.20.3: default",
+    "bytes 1.12.1: default,std",
+    "cfg-if 1.0.5: ",
+    "chacha20 0.10.2: rng",
+    "cmov 0.5.4: ",
+    "const-oid 0.10.2: ",
+    "cpufeatures 0.3.1: ",
+    "critical-section 1.2.0: ",
+    "crypto-common 0.1.7: std",
+    "crypto-common 0.2.2: getrandom,rand_core,zeroize",
+    "ctutils 0.4.4: ",
+    "digest 0.10.7: alloc,block-buffer,core-api,default,mac,std,subtle",
+    "digest 0.11.3: alloc,block-api,default,mac,oid,zeroize",
+    "errno 0.3.14: default,std",
+    "generic-array 0.14.7: more_lengths",
+    "getrandom 0.2.17: js,js-sys,wasm-bindgen",
+    "getrandom 0.3.4: std,wasm_js",
+    "getrandom 0.4.3: std,sys_rng,wasm_js",
+    "hkdf 0.13.0: ",
+    "hmac 0.13.0: zeroize",
+    "hybrid-array 0.4.15: alloc,ctutils,extra-sizes,zeroize",
+    "js-sys 0.3.85: default,std",
+    "libc 0.2.191: default,extra_traits,std",
+    "mio 1.2.4: net,os-ext,os-poll",
+    "once_cell 1.21.4: alloc,critical-section,default,portable-atomic,race,std",
+    "pin-project-lite 0.2.17: ",
+    "portable-atomic 1.15.0: default,fallback",
+    "ppv-lite86 0.2.21: simd,std",
+    "proc-macro2 1.0.107: default,proc-macro",
+    "quote 1.0.47: default,proc-macro",
+    "r-efi 5.3.0: ",
+    "r-efi 6.0.0: ",
+    "rand 0.10.3: alloc,default,std,std_rng,sys_rng,thread_rng",
+    "rand 0.9.5: alloc,default,os_rng,small_rng,std,std_rng,thread_rng",
+    "rand_chacha 0.9.0: default,std",
+    "rand_core 0.10.1: ",
+    "rand_core 0.6.4: getrandom",
+    "rand_core 0.9.5: os_rng,std",
+    "rustversion 1.0.23: ",
+    "signal-hook-registry 1.4.8: ",
+    "socket2 0.6.5: all",
+    "subtle 2.6.1: const-generics,default,i128,std",
+    "syn 2.0.119: clone-impls,default,derive,extra-traits,full,parsing,printing,proc-macro,visit,visit-mut",
+    "syn 3.0.9: clone-impls,default,derive,extra-traits,fold,full,parsing,printing,proc-macro,visit,visit-mut",
+    "tokio 1.54.1: bytes,default,io-util,libc,macros,mio,net,rt,rt-multi-thread,signal,signal-hook-registry,socket2,sync,time,tokio-macros,windows-sys",
+    "tokio-macros 2.7.2: ",
+    "typenum 1.20.1: const-generics",
+    "unicode-ident 1.0.27: ",
+    "version_check 0.9.5: ",
+    "wasi 0.11.1+wasi-snapshot-preview1: default,std",
+    "wasip2 1.0.4+wasi-0.2.12: ",
+    "wasm-bindgen 0.2.108: default,std",
+    "wasm-bindgen-macro 0.2.108: ",
+    "wasm-bindgen-macro-support 0.2.108: ",
+    "wasm-bindgen-shared 0.2.108: ",
+    "windows-link 0.2.1: ",
+    "windows-sys 0.61.2: Wdk,Wdk_Foundation,Wdk_Storage,Wdk_Storage_FileSystem,Wdk_System,Wdk_System_IO,Win32,Win32_Foundation,Win32_NetworkManagement,Win32_NetworkManagement_IpHelper,Win32_NetworkManagement_Ndis,Win32_Networking,Win32_Networking_WinSock,Win32_Security,Win32_Storage,Win32_Storage_FileSystem,Win32_System,Win32_System_Com,Win32_System_Console,Win32_System_Diagnostics,Win32_System_Diagnostics_Debug,Win32_System_IO,Win32_System_LibraryLoader,Win32_System_Memory,Win32_System_Pipes,Win32_System_Registry,Win32_System_SystemInformation,Win32_System_SystemServices,Win32_System_Threading,Win32_System_WindowsProgramming,Win32_UI,Win32_UI_Shell,default",
+    "wit-bindgen 0.57.1: ",
+    "zerocopy 0.8.63: derive,simd,zerocopy-derive",
+    "zerocopy-derive 0.8.63: ",
+    "zeroize 1.9.1: alloc,default,zeroize_derive",
+    "zeroize_derive 1.5.0: ",
+]

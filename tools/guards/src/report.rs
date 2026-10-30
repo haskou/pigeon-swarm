@@ -193,6 +193,11 @@ pub struct Report {
     /// per member; 0 when the workspace holds no guard tool, so the rule did
     /// not run).
     pub clippy_configs_checked: usize,
+    /// Generated clippy blocks (PS-771) that ban nothing yet (`applies-to =
+    /// "none"`); they are never counted as coverage.
+    pub generated_blocks_staged: usize,
+    /// Generated clippy blocks that reach the members' `clippy.toml`.
+    pub generated_blocks_applied: usize,
     /// Distinct packages inside a member closure that reach `rand_core`, whose
     /// kind the macro-rng rule looked at (0 means it needed no cargo).
     pub macro_candidates_checked: usize,

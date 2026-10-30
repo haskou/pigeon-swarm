@@ -102,8 +102,13 @@ fn a_path_listed_twice_is_refused() {
 
 #[test]
 fn an_unknown_table_is_refused_and_names_the_generated_blocks() {
-    let message = reason("[[generated]]\nname = \"x\"\n");
-    assert!(message.contains("unknown table") && message.contains("PS-771"));
+    let message = reason("[[mystery]]\nname = \"x\"\n");
+    assert!(message.contains("unknown table") && message.contains("[[generated]]"));
+}
+
+#[test]
+fn a_generated_table_with_an_unknown_key_is_refused_by_the_list_reader() {
+    assert!(reason("[[generated]]\nname = \"x\"\n").contains("missing"));
 }
 
 #[test]

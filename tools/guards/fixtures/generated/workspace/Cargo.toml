@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Fixture of tests/generated_clippy.rs (PS-771): one member per version family of the generated
+# blocks of tools/guards/clippy-bans.toml, so each block is resolved by clippy in a unit that loads
+# exactly its package version, and one planted use fires an entry of each. The test copies this
+# folder to a scratch directory, writes the Cargo.lock (the repository lock plus these packages) and
+# one clippy.toml per member rendered from the blocks that member loads.
+[workspace]
+resolver = "3"
+members = ["digest010", "digest011", "rand09", "rand010", "randcore06", "tokio"]

@@ -834,8 +834,8 @@ Every card also keeps the Definition of Done of the handbook (tests, `just ci`, 
 
 | Id | Board | Title | Owner | Reviewer | Milestone | Points | Depends on and notes |
 |---|---|---|---|---|---|---|---|
-| PQ-0 | PS-258 | Spec text alignment: Triple Ratchet and Kyber round 3 wording | technical-director | security-lead | M1 | 1 | none; spec edits outside §1 need this card to own the paths |
-| PQ-1 | PS-259 | Guard: registry of versioned constructions vs code constants | technical-director | security-lead | M1 | 3 | PS-090 |
+| PQ-0 | PS-258 | Spec text alignment: Triple Ratchet and Kyber round 3 wording | technical-director | security-lead | M1 | 1 | none; spec edits outside §1 need this card to own the paths. Stays at M1 (user decision 2026-10-29) |
+| PQ-1 | PS-259 | Guard: registry of versioned constructions vs code constants | technical-director | security-lead | M5 | 3 | PS-090. Moved from M1 to M5 by the M1 scope review of 2026-10-24; the card on the board is M5 |
 | PQ-2 | PS-260 | Session floor: `EstablishedWithPqxdh` and `Spqr` on every session use | crypto-engineer | security-lead | M1 | 2 | none |
 | PQ-3 | PS-261 | Format ratchet and floor for signed records | crypto-engineer | security-lead | M1 | 2 | PS-020 |
 | PQ-4 | PS-262 | Version floors in config and protocol-id rules | network-engineer | code-reviewer | M2 | 2 | PS-016 |
@@ -1193,6 +1193,7 @@ depend only on the pinned crates.
 | 2026-10-24 | PS-495 (NE-PS495) | 2.2 row V10: the `/pigeon/mailbox/1` wire types exist in `pigeon_proto::mailbox_v1`; canonical-encoding rule inside a version; `/0` and `/1` coexist only during the move |
 | 2026-10-25 | PS-592 (CE-PS592) | 2.2 rows V5, V6 and V10: the two signing domains and the `/pigeon/mailbox/1` messages of ADR 0025 (device linking); new row V16 for the linking invitation's versions (the step-3 reply's version byte added after the security-lead review SL-R3). No rule of this ADR changes |
 | 2026-10-29 | PS-745 (technical-director) | Status line updated 2026-10-29 (PS-745): the condition "moves to Accepted only when the security lead approves card PS-227" is met by PS-227 Done. No rule of this ADR changes |
+| 2026-10-30 | PS-327 (technical-director) | 4.1 table: PQ-0 (PS-258) stays at M1 (user decision 2026-10-29); PQ-1 (PS-259) is assigned to M5, as the M1 scope review of 2026-10-24 moved it and as the cards on the board say. No rule or criterion changes |
 
 ## Appendix A. Probe 1: sizes and times of four OpenMLS suites
 

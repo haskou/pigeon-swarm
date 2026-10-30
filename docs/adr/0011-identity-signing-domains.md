@@ -241,7 +241,7 @@ account and record kind is refused, whatever its signatures; `u64::MAX` has no s
   chunk) and declares its size, which must be exactly the slot's (avatar 192x192, banner 768x256). A descriptor holds the
   SHA-256 of the stored bytes, their exact length, the format (PNG, JPEG or WebP) and the declared size; no image byte
   is inline. `pigeon-proto` checks only the declared fields (format, sizes, lengths, caps); decoding the images and
-  checking that they match what they declare is the client's (PS-300). A reader shows an original only if its bytes
+  checking that they match what they declare is the client's (PS-373, received images; PS-300 was dropped). A reader shows an original only if its bytes
   have that length and that SHA-256 (`pigeon_crypto::identity_records::profile::original_matches`); the publisher builds
   the descriptor with `image_reference`. The hash is plain SHA-256 of the bytes, as the decision says (a content
   address, not a signed message, so no domain).
@@ -1778,3 +1778,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-25 | PS-594 (crypto-engineer CE-PS594; crypto and wire slice of ADR 0025) | 2.2: the `LinkingBundle` row `pigeon.linking-bundle.v1` moved from the designed paragraph into the marked table, in the same change as its line in `IDENTITY_KEY_SIGNING_DOMAINS` and the constant `LINKING_BUNDLE_DOMAIN`; `pigeon.linking-close.v1` is registered (device-auth list). No rule changes |
 | 2026-10-29 | PS-745 (technical-director) | Status line updated 2026-10-29 (PS-745): the 2.7 status "Proposed ... awaiting review" is replaced: 2.7 is Accepted as a design because card PS-542 is Done (technical-director review and QA verification, 2026-10-24); the external review of the governance log (spec §4.6) is still pending and ADR 0024 (Proposed) amends 2.7. The header status line says the same. No rule of this ADR changes |
 | 2026-10-29 | PS-758 (crypto-engineer CE-PS758; guard replacement plan row C16) | 2.6 I1 and V5: the account-only exemption is held by visibility instead of a source test; see "The exemption is private to its two constructors" in the V5 bullet. No rule changes |
+| 2026-10-30 | PS-327 (technical-director) | 2.6, profile images: the client-side check that a received image matches what its descriptor declares points to PS-373 (received images: cache, decode concurrency cap, `DisplayPng` and core wiring), not to PS-300, which was dropped. No rule changes |

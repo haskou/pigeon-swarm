@@ -907,7 +907,7 @@ worktree has its own copy, and that copy behaves like this:
   one to use. A directory outside every tree keeps working as before. Trees are
   compared by identity, not by how a path is spelled: paths are resolved
   with `/bin/pwd -P` (the shell's own `pwd -P` keeps the spelling you typed,
-  and on APFS `/users/...` reaches `/Users/...`), and two paths are the same
+  and on a case-insensitive filesystem two spellings that differ only in letter case reach the same directory), and two paths are the same
   tree when `-ef` says so. It does not matter where a worktree sits (outside
   `<main>-wt`, behind a symlinked `<main>-wt`) or how its `.git` file spells
   the gitdir (absolute, or relative as git writes it with

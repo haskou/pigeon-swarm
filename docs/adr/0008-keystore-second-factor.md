@@ -164,7 +164,8 @@ Rules:
    (a) the T1 value exists only in the OS credential store and in `crypto`'s zeroizing buffers: never in an
    environment variable, a file (the locator file of 2.10 included), a log, an error, a cache for a retry, or a
    mock or file-backed store;
-   (b) **threat model** (security-lead, card PS-189 carries it into the threat-model document): an unencrypted
+   (b) **threat model** (security-lead). **Done:** card PS-189 carried it into `docs/security/threat-model.md` section
+   2.3, which quotes this sentence verbatim, and card PS-327 carried the presence text of 2.12 into spec §9. The text: an unencrypted
    Secret Service collection (an empty login password, autologin, a collection stored in clear under
    `~/.local/share/keyrings`) reduces T1 to T2, although the UI says "protected by your system login"; and other
    processes of the same user can read the item, because Secret Service and Credential Manager have no per-app
@@ -513,7 +514,7 @@ Rules:
 5. The no-password wrap is protected by the factor alone. A user who picks it accepts that anyone who can pass the
    presence check on that device opens the data. The screen states this before the user picks the mode (2.5 D3).
 
-Threat-model text (proposed verbatim for the spec §9 list; this card does not edit the spec): "The hardware second
+Threat-model text (proposed verbatim for the spec §9 list by PS-189; **applied in spec §9 by PS-327**, 2026-10-30): "The hardware second
 factor is bound to the device, not to the application. With a password, the factor needs no user presence, so
 malware running as the same user can ask the chip for it and is stopped only by the password. In the no-password
 mode (desktop, Touch ID or Windows Hello enforced by the hardware key) the chip answers only after the user
@@ -651,3 +652,4 @@ the node image (one-time pull).
 | 2026-10-23 | PS-093 (rework, security review SL-PS093) | T1 exception conditions, threat-model sentence and deletion of the superseded item (2.3 rule 7, M1); T1 item stays on the device, Windows local persistence and macOS `ThisDeviceOnly` (rule 5 (e), M2); one locator file per kind, reader picks the header's kind, re-wrap write order, 4096-byte cap (2.10, M3, INFO c); only `Absent` selects a lower tier (2.3 rule 3, 2.7 `Availability`, L1); "per-install" wording narrowed explicitly (2.1, L3); double derivation at creation (2.8 rule 2, L4); non-exportable keys and sealed secret types (2.4, 2.7 rules 5-6, L5); pair check before Argon2 (2.9 rule 1, INFO a); `AdapterFault` reason, creation writes nothing (2.8 rule 2, INFO b); OpenSSL self-test writes only into the output directory (section 8, INFO d) |
 | 2026-10-23 | PS-226 | D3 decided by the user: the T0 no-password mode requires user presence and is not offered where presence is unavailable (Linux, the web); the password is mandatory on mobile in v1 (header, 2.3 rule 2, 2.5 D3, section 3). Spec §3.3 and the decision log carry the same text; no change to the constructions of 2.8; the pairs of 2.9 change: the no-password row loses `0x04`, `0x03` needs the Windows Hello presence policy, and the adapter reports "presence enforced" (2.9 rule 1). The code gate is a separate crypto card |
 | 2026-10-24 | PS-189 | New 2.12: the no-password presence rule as shipped by PS-307 (`check_mode`), a table of what same-user malware can do per tier, the statement that with a password the T0 factor has no presence requirement and presence protects only the no-password mode, and the threat-model sentence proposed for spec §9 |
+| 2026-10-30 | PS-327 (technical-director) | 2.3 rule 7 (b) note marked done (PS-189 put it into `docs/security/threat-model.md` section 2.3); the 2.12 threat-model text is now the last risk bullet of spec §9, which links the threat model. No rule changes |

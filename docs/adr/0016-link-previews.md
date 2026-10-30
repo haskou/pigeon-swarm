@@ -5,7 +5,8 @@
   (the sender's client builds the preview, it travels inside the encrypted message, nobody else fetches the link, the
   user can turn previews off). **Every number, field, default and option below is "proposed, needs decision"**, for the
   technical director and the security lead to confirm or change, except O1 (the default of creating previews), which
-  is a user decision and is open. No code follows from it until the Phase 2 message
+  the user decided on 2026-10-24 (closed, recorded by PS-327): creating previews is **on by default** and the user can
+  turn it off. No code follows from it until the Phase 2 message
   design and the image codec ADR exist.
 - Date: 2026-10-24
 - Author: SD-PS317 (sdk-engineer) · Reviewer: security-lead
@@ -261,9 +262,9 @@ Defaults:
 
 - **Show: on (proposed, needs decision).** Showing costs no network request and no address exposure; only the
   decoder surface of 2.5 remains, and that is the same decoder the profile pictures already use.
-- **Create: a user decision, open (O1).** The spec says only that the user can turn previews off; it does not say
-  whether creating them starts on or off, and this note does not lean either way. Whichever it is, the first-use
-  notice of option A comes before the first fetch.
+- **Create: on by default (user decision 2026-10-24; O1 closed by PS-327).** The sender's device creates the preview
+  and the user can turn creating off. The decision does not change the rest of this section: the first-use notice of
+  option A (2.1) still comes before the first fetch, and it stays proposed with the other options of this note.
 - Option B (own proxy) is **off** until the user enters an address.
 - Settings are stored locally per device in v1. Whether they follow the account across the user's devices depends on
   the settings-sync design, which the spec does not have yet (open point O5).
@@ -308,7 +309,7 @@ of the SDK. For a preview a bot sends, the bot uses the same wrapper as every cl
 
 | # | Point | Owner |
 |---|---|---|
-| O1 | Default of "Create previews": on, or off until accepted in the first-use notice (2.8). **User decision, open** | user |
+| O1 | Default of "Create previews": on, or off until accepted in the first-use notice (2.8). **Closed: on by default, the user can turn it off (user decision 2026-10-24, recorded by PS-327)** | user |
 | O2 | Fetch while composing or at send time (2.1) | security-lead, ux-designer |
 | O3 | Option B (own proxy address) in v1 or later (2.3). Option C (a node fetches) is not an open point: the spec rules it out | producer |
 | O4 | Fetch limits (128 KiB, timings, 3 redirects, 200/500 bytes, 12/14 KiB, 320 pixels) and the accepted input picture formats, the decoded-size limit and the no-animation rule: confirm or change; the last three belong to the codec ADR (2.2, 2.4, 2.5, 2.9) | technical-director, security-lead |
@@ -354,6 +355,9 @@ Cards that would follow after acceptance:
 
 To add to the 2026-10-24 row "Link previews" in spec §1, marked as a consequence and not as a user decision:
 
+> **Decided by the user 2026-10-24 (O1 closed):** the sender's device creates the preview, creating is on by default
+> and the user can turn it off.
+>
 > **Consequences (design, not decided by the user; ADR 0016):** the sender's fetch shows the sender's IP address, and
 > the fact that they are sharing the link, to the linked site (and so to whoever authored the link), so the first use asks and an optional proxy setting is
 > offered; the preview is the sender's claim, so the receiver shows it labelled as provided by the sender next to the
@@ -372,3 +376,4 @@ To add to the 2026-10-24 row "Link previews" in spec §1, marked as a consequenc
 |---|---|---|
 | 2026-10-24 | PS-317 | ADR written; status Proposed |
 | 2026-10-24 | PS-317 (rework) | Full address list, URL form, pinning and certificate rules (2.2); the picture fetch follows all of them; the rules live in one shared wrapper that a bot cannot bypass (2.1); own fuzz targets; decoder requirements and proposals marked as the codec ADR's (2.5); option C rejected by the spec; O1 is a user decision; link-author case and SNI observer (2.3, 3); option B secrets and SOCKS (2.3); receiver canonical rules (2.4, 2.7); SDK view (2.11) |
+| 2026-10-30 | PS-327 (technical-director) | O1 closed by the user decision of 2026-10-24: the sender's device creates the preview, creating is on by default, and the user can turn it off (status, 2.8, section 4, section 7). The spec decision log row "Link previews" records it. No other proposal in this note changes status |

@@ -263,7 +263,7 @@ history writes against a revoked device. No history object is sent to a node bef
   one, a hardware factor, so the finder cannot read the seed or open a session
   ([spec §3.3](../architecture/v1-design.md#33-local-key-protection); sections 2.2 and 2.3 above for the tiers and their
   limits). Revoking the device then ends its place in the `DeviceList`: contacts stop accepting it
-  ([spec §3.2, "Revoking a device"](../architecture/v1-design.md#32-devices); the flow is F07, "Revoke a device; contacts stop accepting it").
+  ([spec §3.2, "Revoking a device"](../architecture/v1-design.md#32-devices); the flow is F07, "Revoke a device; contacts stop accepting it, and the revoked device loses mailbox reads because the remaining devices re-register under new keys").
   Revocation always wins in a merge, and no merge brings a revoked key back
   ([spec §3.1, merging](../architecture/v1-design.md#31-identity); [ADR 0011 §2.6, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
   If the device was unlocked when it was lost, or its password is known, this protection does not apply, because the
@@ -272,9 +272,17 @@ history writes against a revoked device. No history object is sent to a node bef
   device that made it holds, never with the device authentication key
   ([ADR 0021 §2.1](../adr/0021-mailbox-write-permission.md#21-keys-and-identifiers);
   [spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)). A node therefore does not know which device a
-  mailbox belongs to and does **not** refuse a revoked device's reads of its own mailboxes. This page claims no such
-  protection, and none is lost: a locked device cannot sign a read (the key is inside SQLCipher), and an unlocked one
-  holds the seed (above). What revocation does: contacts stop encrypting to the revoked device (F07), so its mailbox
+  mailbox belongs to and does **not** refuse a revoked device's reads of its own mailboxes. The user decided on
+  2026-10-24 that a revoked device loses mailbox reads because the remaining devices re-register their mailboxes under
+  new keys and the old registrations are removed ([spec §1, decision log](../architecture/v1-design.md#1-decisions);
+  [spec §4.5, "Mailbox key linkage"](../architecture/v1-design.md#45-mailboxes-and-quotas); flow F07). That decision
+  conflicts with [ADR 0021](../adr/0021-mailbox-write-permission.md), which says the opposite: no automatic rotation on
+  a revocation, the revoked device's own mailboxes stay registered ([ADR 0021 §2.6](../adr/0021-mailbox-write-permission.md#26-revocation-of-the-permission)),
+  and refusing a revoked device's reads is rejected ([ADR 0021 §5, Alternatives 1 and 12](../adr/0021-mailbox-write-permission.md#5-alternatives-rejected)).
+  The conflict is open; the producer raised it to the user on 2026-10-30. No code implements either behaviour until
+  ADR 0021 is amended or the decision is revisited, so this page claims no protection of mailbox reads against a
+  revoked device. Nothing is lost meanwhile: a locked device cannot sign a read (the key is
+  inside SQLCipher), and an unlocked one holds the seed (above). What revocation does: contacts stop encrypting to the revoked device (F07), so its mailbox
   holds only what contacts sent before they learned the revocation, which was encrypted to that device anyway; the
   revoked device receives no new write key from anyone, its own devices included (received write keys are
   account-wide and travel only to active devices, at linking and, from Phase 2, by own-device sync), but a write key it

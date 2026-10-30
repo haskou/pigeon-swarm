@@ -216,7 +216,7 @@ same answer (the rule of 2.5). **That switch gates only identities that enter a 
 | `DeviceList` | Anyone who holds a valid record (same reason). | The account has a stored `IdentityDoc` (`UNKNOWN_ACCOUNT` otherwise: publish the document first); both signatures verified with **that document's** keys, never with a key from an unsigned field (ADR 0011 §2.6, "Which keys verify"); version rule, except that a stale list still teaches its tombstones (below, PS-318); **no revival** (below). |
 | `Profile` | Anyone who holds a valid record. | As for `DeviceList`, without the revival rule. Image bytes are not parsed by the node; only the declared fields are checked (PS-299). |
 | Device bundle (static part) | **The device authentication key that is the active holder of `device_id` in the node's view of the account's `DeviceList`** (`DEVICE_NOT_ACTIVE` otherwise). | `DeviceBundle.device_auth_public_key` is that key; its `XEdDSA` signature verifies over the rebuilt bytes (2.6); the bundle's identity key equals the stored `IdentityDoc`'s; both prekey signatures verify under that identity key; key forms and lengths; Kyber type byte `0x08` only (ADR 0012 V8); version rule. |
-| One-time prekey batch | The same key. | Signature over the rebuilt, node-bound message (2.6); sequence rule; pool cap; key forms. |
+| One-time prekey batch | The same key. | In this order (2.5, "Order for a prekey batch"): signature over the rebuilt, node-bound message (2.6); sequence rule against the floor; then, only for a batch that will be stored, the key forms; then the pool cap. |
 
 **The node's view of the `DeviceList` is the join, not the latest list.** An owner device may publish a higher version
 that did not see a revocation yet (ADR 0011 §2.6 point 4). The node would then authorize writes by a revoked key. So
@@ -279,9 +279,10 @@ never given; the rule guarantees that after it, no list of any version makes K a
   has on an open node, and needs no new knob. An unauthenticated peer who fabricates a tombstone (a list with a new
   tombstone and a forged signature) costs the node one `XEdDSA` verification per request, which fails before ML-DSA
   (2.5 step 5): the same cost as a forged higher-version list today.
-- **Readers.** In the order v6 then v4 the node keeps serving v6, which lists K. It never serves a bundle that K
-  signed (2.6), so no new session with K starts through this node, but a contact's existing session with K lasts until
-  the contact holds a list that revokes K. The merged v7 closes it: the revoker's device gets `STALE` and merges, and
+- **Readers.** In the order v6 then v4 the node keeps serving v6, which lists K. Once it holds a list that revokes K
+  (here, from the commit of the stale v4; the order table above), it serves no bundle that K signed (2.6), so no new
+  session with K starts through this node from then on; until then K is still an active writer here and a bundle that
+  K signed may be served. A contact's existing session with K lasts until the contact holds a list that revokes K. The merged v7 closes it: the revoker's device gets `STALE` and merges, and
   revocations propagate with priority (spec §4.7 step 3). Two follow-ups close what remains: the same learning rule on
   the client side (the client version rule of ADR 0011 §2.6 also refuses v4 after v6), **closed by ADR 0011 §2.6
   point 6 (PS-323; code `VerifiedDeviceList::learn_from_stale`, PS-347)**, and reconciliation that offers a lower
@@ -365,12 +366,17 @@ answers do not depend on the implementation:
    ML-DSA-65 verification is the expensive step and the version is public. **For a `DeviceList` at or below the floor,
    this step also computes its new tombstones** (2.4, "Revocations that arrive below the floor"): none means `STALE`
    with no signature work; otherwise steps 5 and 6 run for those tombstones only, and the answer is still `STALE`.
+   A list **above** the floor that the revival rule refuses is a second case, found only after step 5 verified it (see
+   step 5 and 2.4, "Revocations carried by a list refused as `CONFLICT`", amendment PS-343).
 5. Signatures, over bytes rebuilt from the decoded fields, never over received bytes (ADR 0011 §2.1). **A dual-signed
    record is verified with the `XEdDSA` signature first and the ML-DSA-65 signature only if that one passed**, so the
    expensive check is spent only on a record that already has a valid classical signature (both are still required,
    ADR 0012 §2.8). **For the bundle
    and the prekey batch this step comes before the floor check of step 4**, so a peer that cannot sign with the device
-   key never learns a floor (2.9, 2.11); the `XEdDSA` check is cheap.
+   key never learns a floor (2.9, 2.11); the `XEdDSA` check is cheap. **A `DeviceList` above the floor that the revival
+   rule then refuses as `CONFLICT` has passed both signatures here, and its new tombstones are applied in step 6 by the
+   same code as those of a stale list, with no further signature work** (2.4, "Revocations carried by a list refused as
+   `CONFLICT`", amendment PS-343).
 6. Store in one transaction that **re-reads the floor** it just compared against (a concurrent writer cannot slip
    an equal or lower version in between).
 
@@ -718,7 +724,7 @@ the floor row is all that is left: a bundle version or a batch sequence at or be
 | Item | Stored | Kept until |
 |---|---|---|
 | The latest accepted `IdentityDoc`, `DeviceList`, `Profile` of an account | the received bytes, unchanged | the node's owner removes the account or the network ends it; **no time-based expiry** (spec §4.5 states it for mailboxes; these records have no lifetime in §3.1). Nothing is deleted to make room: a new account that enters through this node is refused at `max_identities` (replicated and bridged accounts: O6) |
-| The floors of each kind, and the join of the accepted `DeviceList`s (2.4) | numbers and a set of up to 1 024 entries, derived (tombstones learned from stale lists included, 2.4) | as long as the account is kept (a floor that is dropped with the record is a rollback hole) |
+| The floors of each kind, and the join of the accepted `DeviceList`s (2.4) | numbers and a set of up to 1 024 entries, derived (tombstones learned from stale lists and from lists refused as `CONFLICT` included, 2.4, amendments PS-318 and PS-343) | as long as the account is kept (a floor that is dropped with the record is a rollback hole) |
 | The latest `DeviceBundle` of each device id | the received bytes and the writer key | until an accepted `DeviceList` makes the writer key not the active one for that id (immediate purge; the floor stays, next row), or the account is removed |
 | The one-time prekey pool of each device id | id and key of each unserved key, in arrival order; the sequence floor; **the SHA-256 digest of the last accepted batch request body** (a local comparison value, never sent, so it needs no domain), which is what makes the byte-identical retry of 2.6 rule 3 answerable after the keys were served | until the key is handed out (deleted in the same transaction), or the writer key stops being active (purge; the sequence floor stays, next row) |
 | The floor row of each device authentication key that ever wrote a bundle or a batch here (amendment PS-369) | the highest bundle `version` and the highest batch `sequence`, nothing else; at most one row per entry of the account's join (1 024) | as long as the account is kept; a purge does not delete it |
@@ -860,6 +866,19 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
     received list whose signatures verify, `CONFLICT` lists included, instead of skipping them.
   - **Planted-bug control (crypto):** with the revival refused without applying the tombstones (the behaviour before
     PS-343), the "revives one, revokes another (crypto)" test and the order proptest (on v4, v6 in that order) fail.
+- Prekey batch order (PS-330; 2.5, "Order for a prekey batch"; PS-309 and the crypto follow-up ship them):
+  - **Signature before key form:** a batch with a bad key form and a bad signature answers the signature error,
+    not the key error (both are `INVALID` on the wire; the typed errors of `pigeon-crypto` differ); a batch with a bad
+    key form and a good signature answers the key error.
+  - **Device before key form:** a batch with a bad key form and another device id answers `DEVICE_NOT_ACTIVE`.
+  - **No key form checked early:** a counting seam, or a timing-free probe, shows that no key form is checked when the
+    account, the device or the signature fails.
+  - **Stale batch with a bad key:** a batch below the floor, or equal to it with a body that is not byte-identical,
+    that carries a key with a bad type byte or a bad curve point, is answered `STALE`, and no key form is checked (a
+    counting seam shows zero key-form checks).
+  - **Identical retry with a bad key:** a byte-identical retry of an applied batch, with a bad key in it, is answered as
+    applied and changes nothing, because the key forms were checked when the batch was first accepted and the retry
+    never reaches them.
 - One-time prekeys: two fetches never return the same key; consume-on-fetch is in one transaction (a failing store
   hands nothing out); a fetch from a connection with no IP source gets none; no pool, empty pool and rate-limited
   responses are byte-identical in shape; revocation purges the bundle and the pool.
@@ -1009,3 +1028,4 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 | 2026-10-29 | PS-714 (proposed; security-lead review on that card; reviews SL-PS697 and SL-PS715) | **The `STALE` floor and the linking publication failure (decision, technical-director, on the findings of the security lead).** 2.9: a device learns the floor from `STALE` only up to the version of a verified list the node serves; `current` is not signed and never raises a floor by itself; the step ends when the node serves no verified list, reports above it, or serves one no newer than the known floor (the code of PS-697, `crates/sdk/src/linking/existing/step_four/listing.rs`, and PS-715, `crates/sdk/src/recovery/listing.rs`). 2.4 "Linking order": a new paragraph gives the rule of ADR 0025 A9 for a linking publication that may have reached a node (the next own list above the kept, held and fetched versions, revoking the offered key; implemented by PS-710). No wire, stored or signed byte and no node behaviour changes |
 | 2026-10-29 | PS-727 (proposed; security-lead review on that card) | **The recovery after a publication that may have reached a node (decision, technical-director).** 2.4 "After a linking publication that may have reached a node" and the 2.9 `STALE` bullet: the recovery keeps its new profile (its own key and the kept list) once one of its `DeviceList` requests left the device, until a verified served list lists that key or revokes it, and signs every later list above the kept version; the rule and residual R17 are in ADR 0025 §2.8.4 and §4. Implemented by cards PS-710 and PS-693. No wire, stored or signed byte of this protocol and no node behaviour changes |
 | 2026-10-29 | PS-745 (technical-director) | Status line updated 2026-10-29 (PS-745): the condition "moves to Accepted when the security lead approves the card" is met by PS-308 Done. No rule of this ADR changes |
+| 2026-10-30 | PS-327 (technical-director; documentation only, no rule, wire or stored value changes) | 2.4 "Readers": the sentence that the node never serves a bundle that K signed holds only once the node holds a list that revokes K, which is what the order table says (between v6 and v4 K is still an active writer). 2.4 table, prekey batch row, and 2.5: the order is signature, then the floor, then key forms for a batch that will be stored, then the pool cap, as the PS-330 paragraph says. 2.5 steps 4 and 5: pointers to the PS-343 paragraph (a list refused as `CONFLICT` teaches its tombstones after step 5). 2.10: the join row names the tombstones learned from lists refused as `CONFLICT`. 2.13: the PS-330 order tests are listed, among them the stale batch with a bad key (`STALE`, no key form checked) and the identical retry with a bad key (answered as applied). Spec §3.1, §4.5 and §7.3 carry the matching sentences |

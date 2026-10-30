@@ -354,6 +354,12 @@ class of dependency spec §3.1 rules out for pictures) and HEVC has patent and l
 carry; AVIF has the same C-or-young-decoder problem. A user with a HEIC photo exports it as JPEG; the error text
 says so (copy: UX card). Confirm with the user if the product ever needs HEIC (Q6).
 
+**Display decision (user decision 2026-10-24, recorded by PS-327).** Every image is shown as a WebP thumbnail made
+under the rules of this ADR. The full image opens in a viewer, or is downloaded, only on request. A HEIC file has no
+preview: it is not decoded and no thumbnail is made for it. This is the product rule for the later attachment phase
+(spec §8, phase 3); it adds no limit, format or dependency to this ADR, and what a user can do with a HEIC file beyond
+"no preview" is for that phase's design.
+
 ### 2.8 Where the code lives: a new leaf crate `pigeon-image` (`crates/image`)
 
 **Decision.** A new crate `pigeon-image` in `crates/image`. It is a **leaf**: it depends on **no internal crate**
@@ -487,7 +493,7 @@ format, and it leaves these doors open:
 | Q3 | Confirm or change the source limits of section 2.5 (16 MiB, 48 MP, peak 336 MB; preview 2 MiB, 4096, 8 MP, peak 56 MB), the hard ceilings, and the per-view bounds of section 2.4 (cache 32 MiB, N = 2 concurrent decodes). | security-lead, producer |
 | Q4 | Flatten transparency onto white, or another colour or a theme-aware choice? | ux-designer |
 | Q5 | Ignore ICC profiles (treat as sRGB)? | security-lead, ux-designer |
-| Q6 | Refuse HEIC, with the error text of section 2.7. Confirm with the user. | producer |
+| Q6 | Refuse HEIC, with the error text of section 2.7. Confirm with the user. **Partly answered by the user decision of 2026-10-24 (section 2.7): a HEIC file has no preview.** | producer |
 
 ## 6. Decision-log entry proposed for the spec (the producer applies it)
 
@@ -563,3 +569,4 @@ commands and results are here). Nothing was added to the workspace.
 | 2026-10-24 | PS-302 (fix before QA, security-lead approval) | 1: source WebP native size is 4 B/px if any alpha indicator is present (`VP8X` flag, `ALPH`, `VP8L` alpha bit), refused when they disagree, `VP8L` without alpha counts 4 + 3 B/px (section 2.5). 2: `DisplayPng::from_checked_bytes` decodes once through `png` and checks the `IHDR` size, so the `IDAT` stream is validated (section 2.6). 3: refused cache entries cost a nominal 1 KiB and are capped at 1024 entries, both proposed (section 2.4, IC11). 4: CSP baseline `default-src 'none'` with `connect-src` and `form-action` explicit (section 2.6) |
 | 2026-10-24 | PS-362 | Guard pattern list of section 4 widened with `image`, `webp`, `libwebp*`, `turbojpeg*`, `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`, `tiff`, `bmp`, `ravif`, `rav1e`, `avif-*`, `libavif*`, `dav1d*`, `libheif*`, `jpegxl*`, `oxipng` and `pngquant` (the guard's pattern test is amended with it); optional, target-specific and git dependencies are pinned by fixtures |
 | 2026-10-24 | PS-337 (fix before QA) | IC2 notes the transient extra-partition allocation of `image-webp` (`init_partitions`, up to 16 MiB, bounded, not covered by IC2 or `set_memory_limit`) |
+| 2026-10-30 | PS-327 (technical-director) | Section 2.7 records the user decision of 2026-10-24: every image is shown as a WebP thumbnail, the full image opens in a viewer or downloads on request, and a HEIC file has no preview; Q6 notes it. No limit, format or dependency changes |

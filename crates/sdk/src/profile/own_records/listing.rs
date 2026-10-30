@@ -33,7 +33,7 @@ use pigeon_crypto::{
     error::RecordError,
     identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
 };
-use pigeon_store::{account_binding, own_records};
+use pigeon_store::own_records;
 
 use super::offered_keys::Mark;
 use crate::{error::SdkError, profile::Profile};
@@ -188,7 +188,7 @@ impl Profile {
         if !self.listing_confirmable(account_id, served)? {
             return Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice));
         }
-        account_binding::bind_or_check(&self.database, account_id)?;
+        crate::profile::stored_seed::check_bound(&self.database, account_id)?;
         let Some(held) = own_records::load(&self.database)? else {
             return Ok(());
         };

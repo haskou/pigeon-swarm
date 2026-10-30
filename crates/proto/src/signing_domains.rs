@@ -189,6 +189,8 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
         b"pigeon.store.mailbox-write-key.v1",
         Kind::AeadAssociatedData,
     ),
+    // [A27] The AAD label of the sealed seed (PS-826).
+    (b"pigeon.store.seed.v1", Kind::AeadAssociatedData),
     // [A10] The hedged-randomness infos of ADR 0013 section 3.3 (card PS-234).
     (b"pigeon.random.root-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.hedge-key.v1", Kind::HkdfInfo),
@@ -217,6 +219,8 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.device-auth-key-nonce.v1", Kind::HkdfInfo),
     // [A18] ADR 0013 row 24: the hedged seal nonce of the private prekeys (PS-238).
     (b"pigeon.random.private-prekeys-nonce.v1", Kind::HkdfInfo),
+    // [A27] ADR 0013 row 29: the hedged seal nonce of the sealed seed (PS-826).
+    (b"pigeon.random.seed-nonce.v1", Kind::HkdfInfo),
     // [A19] ADR 0010 section 2.3.3 and 2.3.4 (PS-188): the per-epoch name,
     // seal and nonce keys of the sealed rendezvous record, and its hedged
     // nonce (ADR 0013 row 25).

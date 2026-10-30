@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pigeon_crypto::{device::DeviceId, device_auth::DeviceAuthKey, seed::Seed};
+use pigeon_crypto::{account::AccountId, device::DeviceId, device_auth::DeviceAuthKey, seed::Seed};
 use pigeon_platform::clock::SystemClock;
 use pigeon_store::{
     error::StoreError,
@@ -25,7 +25,7 @@ use crate::{
         activate::{LinkedFacts, Ports},
         secrets::locked,
     },
-    profile::{Profile, ProfileError},
+    profile::{Profile, ProfileError, activation_records::ActivationRecords},
 };
 
 const PASSWORD: &str = "a password for the new device";
@@ -252,6 +252,61 @@ fn activation_opens_the_profile_of_the_draft() {
     let loaded = profile.load(&network(b"public")).unwrap().unwrap();
     assert_eq!(loaded.mailbox_id(), public_id);
     assert!(profile.load(&network(b"private")).unwrap().is_some());
+}
+
+/// PS-826, spec section 3.4 invariant 2: step 2 seals the seed with the
+/// account binding, so a crash after the rename (step 4) and before the open of
+/// step 5 leaves a profile that opens with the password alone.
+#[test]
+fn a_crash_after_the_rename_leaves_a_profile_that_opens_with_the_password_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = with_mailboxes();
+    let seed = seed();
+    let facts = listed(&drafted, &seed, device(DEVICE));
+    let records = ActivationRecords::of(LISTED_VERSION, INITIATOR, 0, 0);
+    {
+        let secrets = locked(&drafted.items);
+        let key_files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+        crate::new_device_draft::stage::build(
+            &secrets,
+            &database,
+            (facts.device_id, facts.seed),
+            (facts.grants, &records),
+            &key_files,
+        )
+        .unwrap();
+    }
+
+    let profile = {
+        let _slot = exclusive_memory_lock();
+        Profile::open(&database, PASSWORD.as_bytes()).unwrap()
+    };
+
+    assert_eq!(profile.device_id(), device(DEVICE));
+    let account = profile.stored_account().unwrap();
+    let expected = AccountId::of(&seed.identity().unwrap().public_key().unwrap());
+    assert_eq!(account.account_id().unwrap(), expected);
+}
+
+#[test]
+fn an_activated_profile_reopens_with_the_password_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = with_mailboxes();
+    drop(activate(&drafted, &database).unwrap());
+
+    let reopened = {
+        let _slot = exclusive_memory_lock();
+        Profile::open(&database, PASSWORD.as_bytes()).unwrap()
+    };
+
+    assert_eq!(reopened.device_id(), device(DEVICE));
+    let expected = AccountId::of(&seed().identity().unwrap().public_key().unwrap());
+    assert_eq!(
+        reopened.stored_account().unwrap().account_id().unwrap(),
+        expected
+    );
 }
 
 #[test]

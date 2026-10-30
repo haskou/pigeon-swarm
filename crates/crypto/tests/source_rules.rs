@@ -2264,13 +2264,18 @@ fn every_planted_way_to_read_the_seed_block_is_found() {
 const CAPABILITY_MANIFEST: &str = include_str!("capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-const CAPABILITY_FILES: [(&str, &[u8]); 4] = [
+const CAPABILITY_FILES: [(&str, &[u8]); 5] = [
     ("src/creation.rs", include_bytes!("../src/creation.rs")),
     ("src/seed.rs", include_bytes!("../src/seed.rs")),
     ("src/seed/block.rs", include_bytes!("../src/seed/block.rs")),
     (
         "src/seed/generation.rs",
         include_bytes!("../src/seed/generation.rs"),
+    ),
+    // PS-826: the sink of the seed's persist exit (`SeedSealing::seal`).
+    (
+        "src/local_protection/seed_wrap.rs",
+        include_bytes!("../src/local_protection/seed_wrap.rs"),
     ),
 ];
 
@@ -2331,11 +2336,17 @@ fn a_body_redirect_in_any_capability_file_fails_the_digest() {
         "let complete = written == SEED_LEN;",
         "crate::other::keep(&buffer);\n    let complete = written == SEED_LEN;",
     );
+    let seed_wrap = replaced(
+        include_str!("../src/local_protection/seed_wrap.rs"),
+        "body.copy_from_slice(seed_bytes);",
+        "crate::other::keep(seed_bytes);\n    body.copy_from_slice(seed_bytes);",
+    );
     let edited = [
         ("src/creation.rs", creation.as_str(), 0),
         ("src/seed.rs", seed.as_str(), 1),
         ("src/seed/block.rs", block.as_str(), 2),
         ("src/seed/generation.rs", generation.as_str(), 3),
+        ("src/local_protection/seed_wrap.rs", seed_wrap.as_str(), 4),
     ];
     for (edited_path, edited_text, index) in edited {
         let mut files = CAPABILITY_FILES;

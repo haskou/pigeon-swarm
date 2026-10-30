@@ -5,8 +5,10 @@
 //! This is a leaf module: it has no child module outside `cfg(test)`, because
 //! a private field is visible to child modules. Its field is private, so no
 //! other file of the crate can read the bytes. Every function here either
-//! derives something from them, checks them, or (with the creation flow's
-//! [`Token`]) hands them out. The sibling modules `typed` and `generation` are
+//! derives something from them, checks them, seals them (the provisioning
+//! payload, and the store record through a `SeedSealing` that only
+//! `local_protection::seed_wrap` builds, PS-826), or (with the creation
+//! flow's [`Token`]) hands them out. The sibling modules `typed` and `generation` are
 //! children of `seed`, not of this module: they can write a **new** block
 //! through [`SeedBlock::filled`], but they have no way to read an existing one.
 //! `tests/source_rules.rs` (`the_seed_block_module_has_the_pinned_functions`)
@@ -18,11 +20,12 @@ use zeroize::ZeroizeOnDrop;
 
 use super::{SEED_LEN, is_seed_byte};
 use crate::creation::Token;
-use crate::error::CryptoError;
+use crate::error::{CryptoError, LocalProtectionError};
 use crate::history::error::HistoryError;
 use crate::history::keys::HistoryKey;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_pq::IdentityPqKey;
+use crate::local_protection::seed_wrap::{SealedSeed, SeedSealing};
 use crate::random::process_context::{ProcessContext, hedged_with_context};
 use crate::secret::Secret;
 use crate::session::linking::error::ProvisioningError;
@@ -92,6 +95,15 @@ impl SeedBlock {
         plaintext: &mut ProvisioningPlaintext,
     ) -> Result<(), ProvisioningError> {
         plaintext.append_secret(self.0.expose())
+    }
+
+    /// The persist exit: the 64 bytes go straight into the AEAD of `sealing`
+    /// (ADR 0001 section 2.5 \[A1\], \[A27\]; card PS-826).
+    pub(super) fn seal_for_store(
+        &self,
+        sealing: SeedSealing<'_>,
+    ) -> Result<SealedSeed, LocalProtectionError> {
+        sealing.seal(self.0.expose())
     }
 }
 

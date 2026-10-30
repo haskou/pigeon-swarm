@@ -55,6 +55,7 @@ mod mode;
 mod no_password_gate_tests;
 pub mod prekey_wrap;
 mod seal;
+pub mod seed_wrap;
 #[cfg(test)]
 mod wrap_versioning_tests;
 mod wrap_writer;

@@ -28,7 +28,6 @@ use pigeon_crypto::{
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
 };
 use pigeon_store::{
-    account_binding,
     contacts::SignedRecord,
     error::StoreError,
     own_records::{self, OwnRecords},
@@ -205,7 +204,7 @@ impl Profile {
         &self,
         account_id: &AccountId,
     ) -> Result<Option<PublishedRecords>, SdkError> {
-        account_binding::bind_or_check(&self.database, account_id)?;
+        crate::profile::stored_seed::check_bound(&self.database, account_id)?;
         let Some(record) = own_records::load(&self.database)? else {
             return Ok(None);
         };

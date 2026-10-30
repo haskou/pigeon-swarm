@@ -20,6 +20,7 @@ use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
+use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
 use pigeon_crypto::local_protection::{
     MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
 };
@@ -27,7 +28,9 @@ use pigeon_crypto::password::Password;
 use pigeon_crypto::prekeys::MAX_PREKEY_ID;
 use pigeon_crypto::seed::Seed;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
-use pigeon_store::account_binding::bind_or_check;
+use pigeon_store::account_binding::{
+    bind_or_check, bind_with_sealed_seed, sealed_seed, stored_account,
+};
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use pigeon_store::prekey_ids::UsedPrekeyIds;
@@ -35,6 +38,7 @@ use pigeon_store::prekey_ids::UsedPrekeyIds;
 const SEED_ONE: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const SEED_TWO: &[u8] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const ACCOUNT_RECORD: &str = "account.id.v1";
+const SEALED_SEED_RECORD: &str = "seed.sealed.v1";
 
 struct UnknownMemory;
 
@@ -262,4 +266,95 @@ fn a_record_name_that_is_not_the_canonical_name_of_an_id_is_refused() {
         let error = UsedPrekeyIds::load(&database).err().unwrap();
         assert_eq!(error, StoreError::PrekeyIdsMalformed, "name {name:?}");
     }
+}
+
+fn sealed(seed: &[u8], root_key: &RootKey) -> SealedSeed {
+    SealedSeed::seal(&Seed::from_provisioning(seed).unwrap(), root_key).unwrap()
+}
+
+#[test]
+fn the_binding_and_the_sealed_seed_are_stored_together_and_reopen() {
+    let (_directory, path, database, root_key, wrapped) = new_database();
+    let account = account_of(SEED_ONE);
+    let record = sealed(SEED_ONE, &root_key);
+
+    bind_with_sealed_seed(&database, &account, &record).unwrap();
+    drop(database);
+
+    let reopened = reopen(&path, &root_key, &wrapped);
+    let bound = stored_account(&reopened).unwrap().unwrap();
+    assert_eq!(&bound, account.as_bytes());
+    let stored = sealed_seed(&reopened).unwrap().unwrap();
+    assert!(stored == record);
+    let seed = stored.open(&root_key, &bound).unwrap();
+    assert_eq!(account_of_seed(&seed), account);
+}
+
+#[test]
+fn a_profile_of_another_account_stores_neither_record() {
+    let (_directory, _path, database, root_key, _wrapped) = new_database();
+    bind_or_check(&database, &account_of(SEED_TWO)).unwrap();
+    let before = database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec();
+
+    let error = bind_with_sealed_seed(
+        &database,
+        &account_of(SEED_ONE),
+        &sealed(SEED_ONE, &root_key),
+    )
+    .err()
+    .unwrap();
+
+    assert_eq!(error, StoreError::AccountMismatch);
+    assert!(database.get(SEALED_SEED_RECORD).unwrap().is_none());
+    assert_eq!(
+        database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec(),
+        before
+    );
+}
+
+#[test]
+fn a_stored_sealed_seed_is_never_replaced() {
+    let (_directory, _path, database, root_key, _wrapped) = new_database();
+    let account = account_of(SEED_ONE);
+    let first = sealed(SEED_ONE, &root_key);
+    bind_with_sealed_seed(&database, &account, &first).unwrap();
+
+    bind_with_sealed_seed(&database, &account, &sealed(SEED_ONE, &root_key)).unwrap();
+
+    assert!(sealed_seed(&database).unwrap().unwrap() == first);
+}
+
+/// Mutation control M2 of PS-826 at the store level: the raw record is the
+/// 93-byte sealed form and holds no run of the seed's bytes, so a seed stored
+/// unsealed inside the page-encrypted file is still caught.
+#[test]
+fn the_raw_seed_record_is_the_sealed_form_and_holds_no_seed_bytes() {
+    let (_directory, _path, database, root_key, _wrapped) = new_database();
+    bind_with_sealed_seed(
+        &database,
+        &account_of(SEED_ONE),
+        &sealed(SEED_ONE, &root_key),
+    )
+    .unwrap();
+
+    let raw = database.get(SEALED_SEED_RECORD).unwrap().unwrap();
+
+    assert_eq!(raw.len(), SealedSeed::LEN);
+    assert_eq!(SealedSeed::LEN, 93);
+    for window in SEED_ONE.windows(8) {
+        assert!(!raw.windows(8).any(|stored| stored == window));
+    }
+}
+
+#[test]
+fn a_malformed_sealed_seed_record_is_an_error() {
+    let (_directory, _path, database, _root_key, _wrapped) = new_database();
+    database.put(SEALED_SEED_RECORD, &[1; 92]).unwrap();
+
+    assert!(sealed_seed(&database).is_err());
+    assert_eq!(stored_account(&database).unwrap(), None);
+}
+
+fn account_of_seed(seed: &Seed) -> AccountId {
+    AccountId::of(&seed.identity().unwrap().public_key().unwrap())
 }

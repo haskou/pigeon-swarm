@@ -165,7 +165,8 @@ fn a_database_made_for_a_new_profile_holds_the_device_id_record_when_creation_re
     let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
 
-    let database = create_database(&new_path, &key, Some(id(2))).unwrap();
+    let database =
+        create_database(&new_path, &key, Some(id(2)), (&profile.root_key, &seed())).unwrap();
 
     // Read straight from the creation, before any open step could add it.
     assert_eq!(&*database.get(RECORD_NAME).unwrap().unwrap(), &[2]);
@@ -178,7 +179,7 @@ fn a_database_made_without_a_requested_id_holds_the_first_id() {
     let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
 
-    let database = create_database(&new_path, &key, None).unwrap();
+    let database = create_database(&new_path, &key, None, (&profile.root_key, &seed())).unwrap();
 
     assert_eq!(&*database.get(RECORD_NAME).unwrap().unwrap(), &[1]);
 }
@@ -190,7 +191,7 @@ fn creation_leaves_no_staging_file_behind() {
     let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
 
-    create_database(&new_path, &key, Some(id(2))).unwrap();
+    create_database(&new_path, &key, Some(id(2)), (&profile.root_key, &seed())).unwrap();
 
     let mut staging = new_path.clone().into_os_string();
     staging.push(STAGING_SUFFIX);
@@ -208,7 +209,8 @@ fn a_staging_file_left_by_a_crashed_creation_is_replaced() {
     staging.push(STAGING_SUFFIX);
     std::fs::write(&staging, b"left by a crash").unwrap();
 
-    let database = create_database(&new_path, &key, Some(id(3))).unwrap();
+    let database =
+        create_database(&new_path, &key, Some(id(3)), (&profile.root_key, &seed())).unwrap();
 
     assert_eq!(&*database.get(RECORD_NAME).unwrap().unwrap(), &[3]);
 }
@@ -256,7 +258,7 @@ fn opening_the_existing_profile_keeps_its_id_and_creates_nothing_new() {
 
     let reopened = {
         let _lock = exclusive_memory_lock();
-        Profile::open_existing_with_seed(&path(&directory), PASSWORD, &seed()).unwrap()
+        Profile::open(&path(&directory), PASSWORD).unwrap()
     };
 
     assert_eq!(reopened.device_id(), id(2));
@@ -268,9 +270,7 @@ fn opening_an_existing_profile_where_there_is_none_creates_no_file() {
 
     let refused = {
         let _lock = exclusive_memory_lock();
-        Profile::open_existing_with_seed(&path(&directory), PASSWORD, &seed())
-            .err()
-            .unwrap()
+        Profile::open(&path(&directory), PASSWORD).err().unwrap()
     };
 
     assert!(matches!(

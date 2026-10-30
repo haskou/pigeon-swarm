@@ -33,7 +33,8 @@
 //!    removed: a key file without a database, and a staging database. Before
 //!    step 5 no profile exists, so none of those can be a profile.
 //! 2. The database is built **under a staging name** (`<database>.creating`):
-//!    the device id, the account binding, the device state (`store_new`, the
+//!    the device id, the account binding with the seed sealed under the root
+//!    key in one transaction (PS-826), the device state (`store_new`, the
 //!    same device key the reply offered), then for each mailbox `create`,
 //!    `load` and, for each node that accepted the version, `mark_registered`
 //!    with the **loaded** value (an in-memory mailbox is refused by the
@@ -52,9 +53,11 @@
 //! 4. One rename moves the staging database to the database path. A failure
 //!    leaves the key file and the staging file.
 //! 5. The draft is erased (every key is on disk now), the password the drafter
-//!    held is dropped, and the profile is opened like on any start, never
+//!    held is dropped, and the profile is opened like on any start, with the
+//!    password alone ([`Profile::open`], the sealed seed of step 2), never
 //!    created: a database that is gone between the rename and the open is an
-//!    error, not a fresh profile as the first device.
+//!    error, not a fresh profile as the first device. After a crash between
+//!    step 4 and this open the profile reopens the same way.
 //!
 //! On a failure of steps 2 to 4 the files this call made are removed, the
 //! draft is intact, and the same call can be made again. If a removal fails
@@ -272,7 +275,11 @@ pub(super) fn open_activated(
     password: &str,
     facts: &LinkedFacts<'_>,
 ) -> Result<Profile, ActivationError> {
-    let profile = Profile::open_existing_with_seed(database_path, password.as_bytes(), facts.seed)
+    let profile =
+        Profile::open(database_path, password.as_bytes()).map_err(ActivationError::NotOpened)?;
+    let account_id = account_of(facts.seed)?;
+    profile
+        .check_account(&account_id)
         .map_err(ActivationError::NotOpened)?;
     if profile.device_id() == facts.device_id {
         Ok(profile)
@@ -301,15 +308,21 @@ fn check_listing(secrets: &Secrets, facts: &LinkedFacts<'_>) -> Result<(), Activ
 }
 
 fn check_seed(secrets: &Secrets, seed: &Seed) -> Result<(), ActivationError> {
-    let identity = seed.identity().map_err(|_| ActivationError::SeedMismatch)?;
-    let public = identity
-        .public_key()
-        .map_err(|_| ActivationError::SeedMismatch)?;
-    if AccountId::of(&public) == secrets.account_id {
+    if account_of(seed)? == secrets.account_id {
         Ok(())
     } else {
         Err(ActivationError::SeedMismatch)
     }
+}
+
+/// The account id of `seed`; a seed whose identity cannot be derived is a
+/// seed mismatch.
+fn account_of(seed: &Seed) -> Result<AccountId, ActivationError> {
+    let identity = seed.identity().map_err(|_| ActivationError::SeedMismatch)?;
+    let public = identity
+        .public_key()
+        .map_err(|_| ActivationError::SeedMismatch)?;
+    Ok(AccountId::of(&public))
 }
 
 /// The first half of step 1: only a path that is certainly free goes on.
@@ -338,7 +351,7 @@ fn write_profile(
     match build(
         secrets,
         database_path,
-        facts.device_id,
+        (facts.device_id, facts.seed),
         (facts.grants, &facts.records()),
         &key_files,
     ) {

@@ -22,6 +22,8 @@
 # prekeys (row 24) with X = u32 BE length || plaintext, the plaintext = 00 01 .. (4956
 # bytes, counting mod 256: the length of a record with no one-time prekey), and the AAD
 # label || version 1 || registration id 4242 (u32 BE) || device id 2.
+# The PS-826 row: the nonce of the sealed seed (row 29) with the seed above as X and the AAD
+# label || version 1 || account id e0 e1 .. ff.
 set -euo pipefail
 
 counting() { # <first byte> <count>: hex of first, first + 1, ...
@@ -59,6 +61,8 @@ DEVICE_KEY_AAD=$(hex_of pigeon.store.device-auth-key.v1)01$REGISTRATION_ID
 PREKEYS_PLAINTEXT=$(counting 0 4956)
 PREKEYS_PLAINTEXT_LEN=0000135c
 PREKEYS_AAD=$(hex_of pigeon.store.private-prekeys.v1)01${REGISTRATION_ID}02
+ACCOUNT_ID=$(counting 224 32)
+SEED_AAD=$(hex_of pigeon.store.seed.v1)01$ACCOUNT_ID
 
 VECTORS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 vector() { # <row name>: the hex value of a row of mailbox_key_wrap.txt
@@ -82,6 +86,7 @@ rows() {
     echo "device-auth-key = $(hedged 32 "$R" "$HK" "$(hex_of pigeon.random.device-auth-key.v1)00$PROCESS_CONTEXT")"
     echo "device-auth-key-nonce = $(hedged 12 "$R" "$HK$DEVICE_KEY" "$(hex_of pigeon.random.device-auth-key-nonce.v1)000024$DEVICE_KEY_AAD")"
     echo "private-prekeys-nonce = $(hedged 12 "$R" "$HK$PREKEYS_PLAINTEXT_LEN$PREKEYS_PLAINTEXT" "$(hex_of pigeon.random.private-prekeys-nonce.v1)000025$PREKEYS_AAD")"
+    echo "seed-nonce = $(hedged 12 "$R" "$HK$(hex_of "$SEED")" "$(hex_of pigeon.random.seed-nonce.v1)000035$SEED_AAD")"
 }
 
 if [ $# -eq 0 ]; then

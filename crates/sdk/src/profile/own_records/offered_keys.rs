@@ -36,7 +36,6 @@ use pigeon_crypto::{
     identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
 };
 use pigeon_store::{
-    account_binding,
     error::StoreError,
     offered_keys::{self, OfferedKeys},
     own_records::{self, OwnRecords},
@@ -177,7 +176,7 @@ impl Profile {
         offered: Option<&DeviceAuthPublicKey>,
         mark: Mark,
     ) -> Result<(), SdkError> {
-        account_binding::bind_or_check(&self.database, account_id)?;
+        crate::profile::stored_seed::check_bound(&self.database, account_id)?;
         let held = own_records::load(&self.database)?;
         let pin = held
             .as_ref()

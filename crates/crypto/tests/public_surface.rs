@@ -74,6 +74,7 @@ use pigeon_crypto::local_protection::hedge_key::HedgeKey;
 use pigeon_crypto::local_protection::mailbox_key_wrap::{
     WrappedMailboxKey, WrappedMailboxWriteKey,
 };
+use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
 use pigeon_crypto::local_protection::{
     MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, Unlocked, UpgradeGate,
     WrappedRootKey, change_password, create_password_only, create_password_only_with_seed,
@@ -298,6 +299,18 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
 
 /// PS-510 (ADR 0021 section 2.2): the sealed exits of the mailbox key and the
 /// write key.
+#[test]
+fn every_seed_wrap_function_has_the_documented_signature() {
+    // local_protection/seed_wrap.rs (spec 3.4 invariant 2, PS-826): the persist
+    // exit of the seed, and it is encrypted; `open` takes the stored binding.
+    let _: fn(&Seed, &RootKey) -> Result<SealedSeed, LocalProtectionError> = SealedSeed::seal;
+    let _: fn(&SealedSeed, &RootKey, &[u8; ACCOUNT_ID_LEN]) -> Result<Seed, LocalProtectionError> =
+        SealedSeed::open;
+    let _: fn(&[u8]) -> Result<SealedSeed, LocalProtectionError> = SealedSeed::from_bytes;
+    let _: fn(&SealedSeed) -> [u8; SealedSeed::LEN] = SealedSeed::to_bytes;
+    let _: [u8; 93] = [0; SealedSeed::LEN];
+}
+
 #[test]
 fn every_mailbox_key_wrap_function_has_the_documented_signature() {
     // local_protection/mailbox_key_wrap.rs (ADR 0021 section 2.2, PS-510): the

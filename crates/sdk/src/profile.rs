@@ -13,11 +13,14 @@
 //!    ADR 0002), the parameters are raised and the key file rewritten when the
 //!    machine allows it (ADR 0002 section 2.5), and the database is opened with
 //!    the database key that the root key opens;
-//! 3. the profile is bound to the account of the seed (PS-411): the first open
-//!    stores the account id, every open after it checks it. A seed of another
-//!    account is [`ProfileError::AccountMismatch`], before anything is sent to
-//!    a node, so the device key and the published prekeys of one account never
-//!    run under the identity of another;
+//! 3. the profile is bound to the account of the seed (PS-411): a new profile
+//!    holds the account id and the seed sealed under the root key from its
+//!    first moment (one transaction, PS-826), every open after it checks them.
+//!    A seed of another account is [`ProfileError::AccountMismatch`], before
+//!    anything is sent to a node, so the device key and the published prekeys
+//!    of one account never run under the identity of another. [`Profile::open`]
+//!    takes the password only and opens the sealed seed instead
+//!    (`stored_seed`);
 //! 4. only then is the [`DeviceState`] read from the database, or drawn and
 //!    written on the first use (spec §3.2): the registration id and the device
 //!    authentication key of the bundles. The binding comes first (PS-417), so a
@@ -38,7 +41,6 @@
 use std::{path::Path, sync::Arc};
 
 use pigeon_crypto::{
-    account::AccountId,
     device::DeviceId,
     local_protection::{
         RootKey, create_password_only_with_seed, database_key::create_database_key,
@@ -48,7 +50,6 @@ use pigeon_crypto::{
 };
 use pigeon_platform::{clock::SystemClock, profile_lock::ProfileLock};
 use pigeon_store::{
-    account_binding,
     database::Database,
     device_state::DeviceState,
     error::StoreError,
@@ -63,7 +64,7 @@ pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
 use self::{
     claims::PrekeyIdClaims, environment::Environment, held_prekeys::mark_held_ids_used,
-    key_unlock::unlock,
+    key_unlock::unlock, stored_seed::SeedSource,
 };
 pub use crate::linking::InboxOutcome;
 use crate::linking::OwnLinking;
@@ -172,6 +173,27 @@ impl Profile {
         file_system: &dyn FileSystem,
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
+        Self::open_from(
+            database_path,
+            password,
+            SeedSource::Caller(seed),
+            request,
+            file_system,
+            environment,
+        )
+    }
+
+    /// As [`Profile::open_in_as`], with the seed from `source`: the caller's,
+    /// or the one the profile keeps (`stored_seed`, PS-826). Only a caller's
+    /// seed can create a profile.
+    fn open_from(
+        database_path: &Path,
+        password: &[u8],
+        source: SeedSource<'_>,
+        request: (Option<DeviceId>, OpenMode),
+        file_system: &dyn FileSystem,
+        environment: &Environment,
+    ) -> Result<Self, ProfileError> {
         let (requested, mode) = request;
         // First of all, before any file of the profile is read or written: two
         // handles on one profile would hold two linking states (card PS-730).
@@ -189,6 +211,7 @@ impl Profile {
                 return Err(StoreError::NoProfile.into());
             }
             Err(StoreError::NoProfile) => {
+                let seed = source.caller().ok_or(StoreError::NoProfile)?;
                 let by_recovery = mode == OpenMode::CreateNew;
                 create(
                     &files,
@@ -202,8 +225,9 @@ impl Profile {
             Err(error) => return Err(error.into()),
         };
         // Bound before the device state is drawn, so a seed of another account
-        // is refused with nothing written for it (PS-417).
-        bind_account(&database, seed)?;
+        // is refused with nothing written for it (PS-417); the stored seed is
+        // opened and checked against the binding here too (PS-826).
+        stored_seed::check_open_account(&database, &root_key, source)?;
         // Before anything else is read or drawn: a profile that is not yet a
         // usable identity opens for the recovery that made it and for nobody
         // else.
@@ -301,35 +325,6 @@ impl Profile {
     }
 }
 
-impl Profile {
-    /// Checks that `account_id` is the account this profile is bound to.
-    ///
-    /// The binding always exists: the one place that builds a `Profile`
-    /// (`open_in_as`) calls `bind_account` before it returns, so the
-    /// bind-if-absent step of the store never binds anything here. Keep that
-    /// true for every new way to build a profile, or this call would bind the
-    /// account it is asked about instead of refusing it.
-    ///
-    /// # Errors
-    /// [`ProfileError::AccountMismatch`] for another account;
-    /// [`ProfileError::Store`] when the binding cannot be read.
-    pub(crate) fn check_account(&self, account_id: &AccountId) -> Result<(), ProfileError> {
-        account_binding::bind_or_check(&self.database, account_id).map_err(|error| match error {
-            StoreError::AccountMismatch => ProfileError::AccountMismatch,
-            other => other.into(),
-        })
-    }
-}
-
-/// Binds the profile to the account of `seed`, or checks the binding it has.
-fn bind_account(database: &Database, seed: &Seed) -> Result<(), ProfileError> {
-    let account_id = AccountId::of(&seed.identity()?.public_key()?);
-    account_binding::bind_or_check(database, &account_id).map_err(|error| match error {
-        StoreError::AccountMismatch => ProfileError::AccountMismatch,
-        other => other.into(),
-    })
-}
-
 /// Creates a new profile: key file first, then the database it opens, which
 /// holds the device id from its first moment (`device_id::create_database`).
 fn create(
@@ -365,8 +360,12 @@ fn create(
         StoreError::AlreadyExists => ProfileError::AlreadyExists,
         other => ProfileError::from(other),
     })?;
-    let database =
-        device_id::create_database_as(database_path, &database_key, requested, by_recovery)?;
+    let database = device_id::create_database_as(
+        database_path,
+        &database_key,
+        (requested, by_recovery),
+        (&root_key, seed),
+    )?;
     Ok((root_key, database))
 }
 
@@ -388,6 +387,7 @@ mod recovery_mark;
 #[cfg(test)]
 mod sharing;
 mod stored_contacts;
+pub(crate) mod stored_seed;
 #[cfg(test)]
 mod test_environment;
 #[cfg(test)]

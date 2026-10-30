@@ -82,6 +82,11 @@ pub enum ProfileError {
     /// The key file or the database could not be used.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The profile keeps no sealed seed: it was made before PS-826 and no open
+    /// with its seed has sealed it yet. Open it once with the seed (that open
+    /// seals it), then the password alone opens it. Nothing was written.
+    #[error("the profile keeps no seed yet; open it once with the seed")]
+    SeedNotStored,
 }
 
 /// Maps the lock refusal to the typed profile error: a held lock is

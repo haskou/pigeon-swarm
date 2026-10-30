@@ -8,9 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::{device::DeviceId, seed::Seed};
 use pigeon_store::{
-    account_binding,
     database::Database,
     device_state::DeviceState,
     error::StoreError,
@@ -27,6 +26,7 @@ use crate::{
     profile::{
         activation_records::ActivationRecords,
         device_id::{RECORD_NAME, STAGING_SUFFIX},
+        stored_seed,
     },
 };
 
@@ -34,15 +34,18 @@ use crate::{
 const JOURNAL_SUFFIX: &str = "-journal";
 
 /// Steps 2 to 4: the staging database, the key file, the rename.
+///
+/// `seed` is the seed of the linked account (checked against the draft's
+/// account before), sealed in step 2 with the account binding.
 pub(super) fn build(
     secrets: &Secrets,
     database_path: &Path,
-    device_id: DeviceId,
+    (device_id, seed): (DeviceId, &Seed),
     (grants, records): (&[CarriedGrant], &ActivationRecords),
     key_files: &KeyFiles<'_>,
 ) -> Result<(), StoreError> {
     let staging = staging_path(database_path);
-    stage_database(secrets, &staging, device_id, grants, records)?;
+    stage_database(secrets, &staging, (device_id, seed), grants, records)?;
     let key_file = KeyFile {
         root_key: secrets
             .wrapped_root_key
@@ -62,7 +65,7 @@ pub(super) fn build(
 fn stage_database(
     secrets: &Secrets,
     staging: &Path,
-    device_id: DeviceId,
+    (device_id, seed): (DeviceId, &Seed),
     grants: &[CarriedGrant],
     records: &ActivationRecords,
 ) -> Result<(), StoreError> {
@@ -71,7 +74,10 @@ fn stage_database(
     let device_key = secrets.device_key.as_ref().ok_or(StoreError::NoProfile)?;
     let database = Database::create(staging, database_key)?;
     database.put(RECORD_NAME, &[device_id.get()])?;
-    account_binding::bind_or_check(&database, &secrets.account_id)?;
+    // The account binding and the sealed seed in one transaction (PS-826,
+    // spec section 3.4 invariant 2): the linked profile reopens with the
+    // password alone from its first moment, with no window after the rename.
+    stored_seed::bind_with_seed(&database, root_key, seed)?;
     DeviceState::store_new(&database, root_key, device_key, secrets.registration_id)?;
     for (network, sealed) in &secrets.mailboxes {
         let loaded = store_mailbox(&database, secrets, network, sealed)?;

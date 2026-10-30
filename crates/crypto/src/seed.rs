@@ -6,11 +6,12 @@ mod generation;
 pub(crate) mod typed;
 
 use crate::creation::Token;
-use crate::error::{CryptoError, SeedError};
+use crate::error::{CryptoError, LocalProtectionError, SeedError};
 use crate::history::error::HistoryError;
 use crate::history::keys::HistoryKey;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_pq::IdentityPqKey;
+use crate::local_protection::seed_wrap::{SealedSeed, SeedSealing};
 use crate::random::process_context::ProcessContext;
 use crate::session::linking::error::ProvisioningError;
 use crate::session::linking::plaintext::ProvisioningPlaintext;
@@ -29,8 +30,10 @@ pub(crate) const SEED_LEN: usize = 64;
 ///
 /// Implemented so far: strict reading ([`Seed::from_provisioning`]), the
 /// typed-input normalizer ([`Seed::parse_typed`]) and the identity derivation
-/// ([`Seed::identity`]); its one exit is the provisioning
-/// ([`Seed::provision_into`]). A new seed comes only from the creation flow
+/// ([`Seed::identity`]); its exits are the provisioning
+/// ([`Seed::provision_into`]) and the sealed record of the store
+/// (`Seed::seal_for_store`, reached only through
+/// [`SealedSeed::seal`], PS-826). Both encrypt. A new seed comes only from the creation flow
 /// ([`crate::creation::begin`]); the history key belongs to a later card
 /// (ADR 0001 section 2.5).
 pub struct Seed(SeedBlock);
@@ -167,6 +170,17 @@ impl Seed {
     /// `R` (audit finding AUD-CRY L5, card PS-746).
     pub(crate) fn hedge_root_key_into(&self, context: ProcessContext, root_key: &mut [u8; 32]) {
         self.0.hedge_root_key_into(context, root_key);
+    }
+
+    /// The persist exit of the seed (ADR 0001 section 2.5 \[A1\], \[A27\]; card
+    /// PS-826): the 64 bytes go straight from the block into the AEAD of
+    /// `sealing`, which only `local_protection::seed_wrap` can build, and
+    /// leave as a [`SealedSeed`] under the root key.
+    pub(crate) fn seal_for_store(
+        &self,
+        sealing: SeedSealing<'_>,
+    ) -> Result<SealedSeed, LocalProtectionError> {
+        self.0.seal_for_store(sealing)
     }
 
     /// The provisioning exit of the seed (ADR 0001 section 2.5 \[A1\]; ADR

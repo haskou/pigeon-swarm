@@ -29,6 +29,7 @@ use tracing::{Event, Level, Metadata, field::Field, field::Visit, span};
 mod device_id;
 mod root_key_hedge;
 mod single_open;
+mod stored_seed;
 
 use super::test_environment::UnknownMemory;
 use super::*;

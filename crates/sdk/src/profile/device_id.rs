@@ -17,11 +17,11 @@ use pigeon_core::{
     account::{Account, FIRST_DEVICE_ID},
     error::CoreError,
 };
-use pigeon_crypto::local_protection::database_key::DatabaseKey;
+use pigeon_crypto::local_protection::{RootKey, database_key::DatabaseKey};
 use pigeon_crypto::{device::DeviceId, seed::Seed};
 use pigeon_store::{database::Database, error::StoreError, key_files::PlatformFiles};
 
-use super::{Environment, OpenMode, Profile, ProfileError, recovery_mark};
+use super::{Environment, OpenMode, Profile, ProfileError, recovery_mark, stored_seed};
 use crate::error::SdkError;
 
 /// The name of the record in the database. The new device's draft writes the
@@ -90,35 +90,16 @@ impl Profile {
     }
 
     /// Opens the profile of an interrupted recovery at `database_path`, which
-    /// must be there: it keeps the device id it was made with, and nothing is
-    /// created when the path holds none ([`StoreError::NoProfile`]).
-    ///
-    /// # Errors
-    /// As [`Profile::open_or_create`] for an existing profile, and
-    /// [`ProfileError::Store`] with `NoProfile` when there is none.
-    pub(crate) fn open_existing_with_seed(
-        database_path: &Path,
-        password: &[u8],
-        seed: &Seed,
-    ) -> Result<Self, ProfileError> {
-        Self::open_in_as(
-            database_path,
-            password,
-            seed,
-            (None, OpenMode::OpenExisting),
-            &PlatformFiles,
-            &Environment::for_open(),
-        )
-    }
-
-    /// As [`Profile::open_existing_with_seed`], and also a profile whose listing
-    /// is unconfirmed: the profile of a recovery that kept it after a
+    /// must be there, also when its listing is unconfirmed (nothing is created
+    /// when the path holds none, [`StoreError::NoProfile`]): the profile of a
+    /// recovery that kept it after a
     /// `DeviceList` may have reached a node (`own_records::listing`). Only the
     /// recovery that made the profile calls it, to finish it, give it up or
     /// resume it.
     ///
     /// # Errors
-    /// As [`Profile::open_existing_with_seed`].
+    /// As [`Profile::open_or_create`] for an existing profile, and
+    /// [`ProfileError::Store`] with `NoProfile` when there is none.
     pub(crate) fn open_unconfirmed_with_seed(
         database_path: &Path,
         password: &[u8],
@@ -143,13 +124,18 @@ impl Profile {
 
     /// The account of `seed_bytes` (64 characters of `[0-9a-z]`) as this
     /// device: the device id and the registration id of the profile, so every
-    /// bundle, session and first message of the account carries them.
+    /// bundle, session and first message of the account carries them. The seed
+    /// must be the one of the account the profile is bound to (PS-826: a
+    /// caller seed never stands in for the stored one); [`Profile::stored_account`]
+    /// needs no seed at all.
     ///
     /// # Errors
-    /// [`SdkError::Core`] unless the seed is canonical; the error holds no seed
+    /// [`SdkError::Core`] unless the seed is canonical; [`SdkError::Store`] with
+    /// `AccountMismatch` for the seed of another account. No error holds a seed
     /// byte.
     pub fn account(&self, seed_bytes: &[u8]) -> Result<Account, SdkError> {
         let seed = Seed::from_provisioning(seed_bytes).map_err(CoreError::InvalidSeed)?;
+        stored_seed::check_bound_to(&self.database, &seed)?;
         Ok(Account::for_device(
             seed,
             self.device_id,
@@ -203,9 +189,11 @@ pub(super) fn bind_or_check(
     }
 }
 
-/// Creates the database file of a new profile **with its device id already
-/// in it**: the file is built under a staging name, the record is written, and
-/// only then is the file renamed (atomically) to `path`. A crash at any point
+/// Creates the database file of a new profile **with its device id, its
+/// account binding and its sealed seed already in it** (PS-826; the binding and
+/// the seed in one transaction, `stored_seed::bind_with_seed`): the file is
+/// built under a staging name, the records are written, and only then is the
+/// file renamed (atomically) to `path`. A crash at any point
 /// leaves either no database file at `path` or one that holds the record, so a
 /// profile without the record is only ever a true legacy one and a device that
 /// is not the first never reopens as device 1.
@@ -221,21 +209,23 @@ pub(super) fn create_database(
     path: &Path,
     key: &DatabaseKey,
     requested: Option<DeviceId>,
+    account: (&RootKey, &Seed),
 ) -> Result<Database, ProfileError> {
-    create_database_as(path, key, requested, false)
+    create_database_as(path, key, (requested, false), account)
 }
 
 /// As [`create_database`]; `by_recovery` also writes the recovery mark
 /// (`recovery_mark`) in the same staged file, so the fact "a recovery made this
-/// profile" is on disk from the first moment the profile exists.
+/// profile" is on disk from the first moment the profile exists. `account` is
+/// the root key of the profile and the seed it seals.
 ///
 /// # Errors
 /// As [`create_database`].
 pub(super) fn create_database_as(
     path: &Path,
     key: &DatabaseKey,
-    requested: Option<DeviceId>,
-    by_recovery: bool,
+    (requested, by_recovery): (Option<DeviceId>, bool),
+    account: (&RootKey, &Seed),
 ) -> Result<Database, ProfileError> {
     let mut staging_name = path.as_os_str().to_owned();
     staging_name.push(STAGING_SUFFIX);
@@ -245,7 +235,8 @@ pub(super) fn create_database_as(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(StoreError::from(error).into()),
     }
-    let built = stage(staging, key, requested.map_or_else(first, Ok)?, by_recovery)
+    let device_id = requested.map_or_else(first, Ok)?;
+    let built = stage(staging, key, (device_id, by_recovery), account)
         .and_then(|()| std::fs::rename(staging, path).map_err(StoreError::from));
     if let Err(error) = built {
         // The staging file holds nothing a retry needs.
@@ -259,13 +250,13 @@ pub(super) fn create_database_as(
 fn stage(
     staging: &Path,
     key: &DatabaseKey,
-    device_id: DeviceId,
-    by_recovery: bool,
+    (device_id, by_recovery): (DeviceId, bool),
+    (root_key, seed): (&RootKey, &Seed),
 ) -> Result<(), StoreError> {
     let database = Database::create(staging, key)?;
     database.put(RECORD_NAME, &[device_id.get()])?;
     if by_recovery {
         recovery_mark::write(&database)?;
     }
-    Ok(())
+    stored_seed::bind_with_seed(&database, root_key, seed)
 }

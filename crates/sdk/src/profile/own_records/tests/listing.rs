@@ -148,7 +148,6 @@ fn a_later_keep_carries_the_mark_and_never_clears_it() {
 fn a_profile_with_the_mark_does_not_open_as_an_identity() {
     let (disk, profile, alice) = marked();
     drop(profile);
-    let seed = Seed::from_provisioning(super::ALICE_SEED).unwrap();
 
     let by_open_or_create =
         Profile::open_or_create(&disk.path, super::PASSWORD.as_bytes(), super::ALICE_SEED);
@@ -158,8 +157,7 @@ fn a_profile_with_the_mark_does_not_open_as_an_identity() {
         super::ALICE_SEED,
         id(1),
     );
-    let by_open_existing =
-        Profile::open_existing_with_seed(&disk.path, super::PASSWORD.as_bytes(), &seed);
+    let by_open_existing = Profile::open(&disk.path, super::PASSWORD.as_bytes());
 
     for refused in [by_open_or_create, by_device_id, by_open_existing] {
         assert!(matches!(refused, Err(ProfileError::ListingUnconfirmed)));

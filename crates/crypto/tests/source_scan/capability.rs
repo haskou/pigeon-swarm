@@ -354,7 +354,7 @@ mod block_lists {
     /// is written only through `filled` (a closure that sees the new block) and
     /// read only by the derivations, `is_canonical` and the token-gated
     /// `canonical_bytes`.
-    pub const DEFINITIONS: [&str; 11] = [
+    pub const DEFINITIONS: [&str; 12] = [
         "pub (super) struct SeedBlock (Secret < [u8 ; SEED_LEN] >) ;",
         "impl  ZeroizeOnDrop for SeedBlock",
         "impl  SeedBlock",
@@ -366,10 +366,11 @@ mod block_lists {
         "SeedBlock: pub (super) fn canonical_bytes (& self , _creation : Token) -> & [u8 ; SEED_LEN]",
         "SeedBlock: pub (super) fn hedge_root_key_into (& self , context : ProcessContext , root_key : & mut [u8 ; 32])",
         "SeedBlock: pub (super) fn provision_into (& self , plaintext : & mut ProvisioningPlaintext ,) -> Result < () , ProvisioningError >",
+        "SeedBlock: pub (super) fn seal_for_store (& self , sealing : SeedSealing < '_ > ,) -> Result < SealedSeed , LocalProtectionError >",
     ];
 
     /// Where the block is read (`expose`) or written (`fill_in_place`).
-    pub const MENTIONS: [(&str, &str); 8] = [
+    pub const MENTIONS: [(&str, &str); 9] = [
         ("SeedBlock::filled", "fill_in_place"),
         ("SeedBlock::is_canonical", "expose"),
         ("SeedBlock::identity", "expose"),
@@ -378,6 +379,7 @@ mod block_lists {
         ("SeedBlock::canonical_bytes", "expose"),
         ("SeedBlock::hedge_root_key_into", "expose"),
         ("SeedBlock::provision_into", "expose"),
+        ("SeedBlock::seal_for_store", "expose"),
     ];
 }
 

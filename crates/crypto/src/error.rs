@@ -233,10 +233,10 @@ impl KdfError {
 /// No variant carries key material, a password character or a wrap byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum LocalProtectionError {
-    /// The wrapped root key, device key or private prekeys are malformed:
-    /// wrong length, mode, kind or flag bits, or (for the private prekeys,
+    /// The wrapped root key, device key, private prekeys or seed are malformed:
+    /// wrong length, mode, kind or flag bits, or (for the prekeys and the seed,
     /// after the tag verified) a plaintext that is not the one canonical
-    /// encoding. Final; nothing was derived.
+    /// encoding, or a seed of another account. Final; nothing was derived.
     #[error("the wrapped root key is malformed")]
     Malformed,
     /// The format version of a stored wrap is below the reader's floor (ADR

@@ -60,6 +60,10 @@ use crate::{
     profile::{Profile, ProfileError, own_records::PublishedRecords},
 };
 
+mod reconcile;
+
+pub use reconcile::{ReconcileError, Reconciled};
+
 /// A seed that was made and not yet confirmed by the user.
 pub struct PendingIdentity {
     seed: PendingSeed,

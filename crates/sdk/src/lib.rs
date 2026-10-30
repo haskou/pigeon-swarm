@@ -39,7 +39,10 @@
 //!   `/pigeon/directory/0` (ADR 0014), on the wire layer of `pigeon-net`;
 //! - [`directory`]: typed calls of that protocol;
 //! - [`identity`]: create an identity, show its seed once, publish its records
-//!   and prekeys (flow F01);
+//!   and prekeys (flow F01), and, as an owner device, publish the merged `DeviceList` v+1 when a
+//!   received list carries a tombstone the served one lacks, or the node
+//!   answered `STALE` or `CONFLICT` (`DeviceIdentity::reconcile_device_list`,
+//!   ADR 0014 follow-up F6, card PS-593);
 //! - [`linking_code`]: the `psw1` text code of a device-linking invitation, one
 //!   writer and one parser (ADR 0025 section 2.4);
 //! - [`linking`]: the invitation of the new device: publish first, show the code,
@@ -91,7 +94,7 @@ pub(crate) mod transport;
 pub use contacts::StoredContact;
 pub use identity::{
     Confirmation, ConfirmedIdentity, DeviceIdentity, PendingIdentity, PublishRequest, Published,
-    begin_identity,
+    ReconcileError, Reconciled, begin_identity,
 };
 pub use libp2p_node::Libp2pConnector;
 pub use linking::{Invitation, LinkingError, PollOutcome, connect_to_node};

@@ -50,7 +50,7 @@ mod error;
 mod fetch;
 mod finish;
 mod gate;
-mod join_signer;
+pub(crate) mod join_signer;
 mod listing;
 mod resume;
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Listing the new device: `DeviceList` v+1, published first (ADR 0014 section
 //! 2.4, "Linking order"), with the answers a node gives when other devices
-//! published meanwhile (`STALE`, ADR 0014 section 2.9).
+//! published meanwhile (`STALE`, ADR 0014 section 2.9) and `CONFLICT` (ADR 0014
+//! section 2.4, merged by the rounds of the finishing).
 
 use pigeon_core::{account::Account, error::CoreError, recovery::recovery_device_list};
 use pigeon_crypto::{
@@ -18,6 +19,7 @@ use pigeon_net::directory::{ErrorCode, RecordKind};
 use super::{
     error::RecoveryError,
     fetch::{device_list_error, fetch_if_held},
+    finish::{Intent, Settled, settle},
 };
 use crate::{
     directory::DirectoryClient,
@@ -63,10 +65,13 @@ pub(super) struct ListingContext<'recovery> {
 ///
 /// # Errors
 /// [`RecoveryError::DeviceIdTaken`] when the list the node serves holds an
-/// active key under the id this device chose;
-/// [`RecoveryError::DeviceListConflict`] when the node answers `CONFLICT`;
-/// [`RecoveryError::VersionFloorNotReached`] after
-/// [`MAX_LISTING_ATTEMPTS`] answers of `STALE`;
+/// active key under the id this device chose, or when the merge after a
+/// `CONFLICT` shows the key revoked ([`merge_after_conflict`]);
+/// [`RecoveryError::DeviceListConflict`] when the node answers `CONFLICT` and
+/// then again, and serves no newer list that explains it (a `CONFLICT` is
+/// merged, not reported);
+/// [`RecoveryError::VersionFloorNotReached`] when [`MAX_LISTING_ATTEMPTS`]
+/// lists were signed in all, `STALE` and `CONFLICT` rounds counted together;
 /// [`RecoveryError::StaleNotConfirmed`] when the list the node serves does not
 /// show the newer version `STALE` reported;
 /// [`SdkError::NotServedBack`] when the node serves other bytes than it was
@@ -95,11 +100,63 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
             Err(TransportError::DirectoryRefused {
                 code: ErrorCode::Conflict,
                 ..
-            }) => return Err(RecoveryError::DeviceListConflict),
+            }) => return merge_after_conflict(directory, context, round + 1).await,
             Err(error) => return Err(error.into()),
         }
     }
     Err(RecoveryError::VersionFloorNotReached)
+}
+
+/// After `CONFLICT`: the node holds a revocation that the list just kept would
+/// bring back, so the list is not taken (ADR 0014 section 2.4: "the publisher
+/// fetches, merges and publishes v+1"). The merge is made by the rounds of the
+/// finishing ([`settle`] with [`Intent::Finish`], ADR 0025 2.8.4 point 2),
+/// which follow the reconcile rules of `DeviceIdentity` (card PS-593): fetch
+/// and verify the list the node serves, join it to the list this device kept
+/// (every tombstone stays), and decide before anything is signed:
+///
+/// - the served list revokes this key: nothing is signed, the key is gone;
+/// - another key that is not revoked carries this device's id: the join is
+///   signed with this key revoked (a round never lists the key beside another
+///   key under its id, 2.8.4), and the recovery ends;
+/// - otherwise the join, one version above both lists, is published, and the
+///   listing is confirmed on a verified served list that shows this key alone
+///   under its id ([`Profile::listing_confirmable`]).
+///
+/// A `STALE` or a further `CONFLICT` to the merge is believed only as far as a
+/// newer verified served list shows. **The publication budget is shared**:
+/// `published` lists of this device left already (the rounds of
+/// [`publish_listing`] before the `CONFLICT`), and all of them together stay
+/// within [`MAX_LISTING_ATTEMPTS`] (ADR 0025 LV15); the merge never restarts
+/// the count.
+///
+/// Returns the version of the verified served list that confirmed the listing.
+///
+/// # Errors
+/// [`RecoveryError::DeviceIdTaken`] when the merge shows the key revoked,
+/// whether the served list already did or the merge revoked it because another
+/// active key holds its id: the profile stays, marked unconfirmed, and the
+/// next start removes it ([`RecoveryCandidate::finish`](super::RecoveryCandidate::finish),
+/// case 1);
+/// [`RecoveryError::DeviceListConflict`] when the node answers `CONFLICT`
+/// again and serves no newer list that explains it (the revocation it holds is
+/// in a list this device has not received);
+/// [`RecoveryError::StaleNotConfirmed`] as in [`publish_listing`];
+/// [`RecoveryError::VersionFloorNotReached`] when the budget is spent and the
+/// join still has to be published; [`RecoveryError::DeviceListMissing`] and
+/// [`RecoveryError::DeviceList`] for a served list that is missing or does not
+/// verify under the account's keys (it is fetched and verified before anything
+/// is signed above it); [`RecoveryError::Sdk`] for the profile and the
+/// transport.
+async fn merge_after_conflict<N: DirectoryNode>(
+    directory: &mut DirectoryClient<N>,
+    context: &ListingContext<'_>,
+    published: usize,
+) -> Result<u64, RecoveryError> {
+    match settle(directory, context, Intent::Finish, published).await? {
+        Settled::Confirmed { list_version } => Ok(list_version),
+        Settled::KeyRevoked => Err(RecoveryError::DeviceIdTaken),
+    }
 }
 
 /// Keeps the signed bytes in the profile before they leave: the first keep of

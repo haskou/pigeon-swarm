@@ -20,7 +20,7 @@ use std::path::Path;
 
 use pigeon_crypto::{clock::Clock, error::RecordError};
 
-use self::rounds::{Intent, Settled, Unfinished, ensure_leftover_unlisted, settle};
+use self::rounds::{Unfinished, ensure_leftover_unlisted};
 use super::{
     activate::{Recovered, publish_device_keys},
     candidate::RecoveryCandidate,
@@ -34,6 +34,9 @@ use crate::{
 };
 
 mod rounds;
+
+// The recovery that meets `CONFLICT` settles with the same rounds (card PS-400).
+pub(super) use self::rounds::{Intent, Settled, settle};
 
 /// Why a profile of a recovery was removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +121,7 @@ impl RecoveryCandidate {
             &mut directory,
             &unfinished.context(&profile),
             Intent::Finish,
+            0,
         )
         .await?;
         match settled {
@@ -175,6 +179,7 @@ impl RecoveryCandidate {
             &mut directory,
             &unfinished.context(&profile),
             Intent::GiveUp,
+            0,
         )
         .await?
         {

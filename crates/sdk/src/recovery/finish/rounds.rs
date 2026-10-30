@@ -27,6 +27,7 @@ use super::super::{
 use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
+    identity::Refusal,
     peer::verify_device_list,
     port::{DirectoryConnector, DirectoryNode},
     profile::{
@@ -36,7 +37,7 @@ use crate::{
 };
 
 /// What the rounds of the decision ended with.
-pub(super) enum Settled {
+pub(in crate::recovery) enum Settled {
     /// A verified served list shows the key listed alone under its id; the
     /// mark is cleared. Carries the version of that list.
     Confirmed { list_version: u64 },
@@ -46,7 +47,7 @@ pub(super) enum Settled {
 
 /// Whether the rounds end in a listed device or a revoked key.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Intent {
+pub(in crate::recovery) enum Intent {
     Finish,
     GiveUp,
 }
@@ -117,16 +118,32 @@ impl Unfinished {
 
 /// The rounds of ADR 0025 2.8.4 point 2: read the served list, decide, publish,
 /// read again, until a verified served list settles the key.
-pub(super) async fn settle<N: DirectoryNode>(
+///
+/// `already_published` is the number of lists of this device that left before
+/// the call and count against [`MAX_LISTING_ATTEMPTS`] (LV15): the finishing
+/// and the giving up pass `0`; the recovery that meets `CONFLICT` passes the
+/// lists it sent already, so one publication of the own list signs at most
+/// [`MAX_LISTING_ATTEMPTS`] versions in all. With none left, the rounds still
+/// settle on what the node serves, but a decision to publish ends with
+/// [`RecoveryError::VersionFloorNotReached`] before anything is signed.
+///
+/// # Errors
+/// [`RecoveryError::VersionFloorNotReached`] as described;
+/// [`RecoveryError::StaleNotConfirmed`] and [`RecoveryError::DeviceListConflict`]
+/// when a refusal is not explained by a newer verified served list;
+/// [`RecoveryError::DeviceListMissing`] and [`RecoveryError::DeviceList`] for
+/// the served list; [`RecoveryError::Sdk`] for the profile and the transport.
+pub(in crate::recovery) async fn settle<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,
     intent: Intent,
+    already_published: usize,
 ) -> Result<Settled, RecoveryError> {
     let profile = context.profile;
     let own_key = context.device_key.public_key().map_err(SdkError::from)?;
     let device_id = profile.device_id();
     let mut served = fetch_served(directory, context).await?;
-    let mut publishes = 0;
+    let mut publishes = already_published;
     loop {
         let base = profile.next_list_base(context.account_id, &[&served])?;
         match decide(intent, &base.devices, &served, device_id, &own_key)? {
@@ -138,7 +155,7 @@ pub(super) async fn settle<N: DirectoryNode>(
                 });
             }
             Decision::Publish(devices) => {
-                if publishes == MAX_LISTING_ATTEMPTS {
+                if publishes >= MAX_LISTING_ATTEMPTS {
                     return Err(RecoveryError::VersionFloorNotReached);
                 }
                 publishes += 1;
@@ -166,10 +183,19 @@ pub(super) async fn settle<N: DirectoryNode>(
                         )
                         .await?
                     }
+                    // The node holds a revocation the join lacks: the rounds
+                    // go on, as after `STALE`, on the list it then serves, which
+                    // `decide` joins to the kept list. A served list that is no
+                    // newer explains nothing and ends the rounds (the same rule
+                    // as `DeviceIdentity::reconcile_device_list`, card PS-400).
                     Err(TransportError::DirectoryRefused {
                         code: ErrorCode::Conflict,
                         ..
-                    }) => return Err(RecoveryError::DeviceListConflict),
+                    }) => {
+                        let fresh = fetch_served(directory, context).await?;
+                        Refusal::Conflict.confirmed_by(&fresh, &served)?;
+                        fresh
+                    }
                     Err(error) => return Err(error.into()),
                 };
             }

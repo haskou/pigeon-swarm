@@ -11,8 +11,11 @@
 
 use pigeon_crypto::error::{RecordError, SeedError};
 
+use pigeon_store::error::StoreError;
+
 use crate::{
     error::{SdkError, TransportError},
+    identity::ReconcileError,
     profile::ProfileError,
 };
 
@@ -44,24 +47,35 @@ pub enum RecoveryError {
     #[error("the device list the node served does not verify: {0}")]
     DeviceList(RecordError),
     /// Another device took the device id this one had chosen while the
-    /// recovery ran (ADR 0025 A9). The profile stays when a list of the
-    /// recovery was kept before this (it was refused as `STALE` and the list the
-    /// node then served holds the id), marked unconfirmed: finish it or give it
-    /// up, and the next recovery chooses the lowest free id anew.
+    /// recovery ran (ADR 0025 A9), or the key was revoked: the list the node
+    /// served after `STALE` holds the id, or the merge after `CONFLICT` found
+    /// another active key under the id (it signs the join with this key
+    /// revoked, ADR 0025 2.8.4 point 2, case 3) or a served list that already
+    /// revokes it. The profile stays when a list of the recovery was kept
+    /// before this, marked unconfirmed: finish it or give it up, and the next
+    /// recovery chooses the lowest free id anew.
     #[error("another device took the device id this device chose; recover again")]
     DeviceIdTaken,
     /// The node refused the new `DeviceList` as a conflict: it holds a
-    /// revocation this device has not seen (ADR 0014 section 2.4). The refusal
-    /// came after the list was kept, and a node may keep validly signed bytes it
-    /// refuses, so the profile stays, marked unconfirmed: finish it or give it
-    /// up.
+    /// revocation this device has not seen (ADR 0014 section 2.4), and the
+    /// merge did not settle it. The recovery merges after a `CONFLICT` (the
+    /// rounds of the finishing, with the reconcile rules of `DeviceIdentity`,
+    /// card PS-400: the join of the served list and the kept one, published one
+    /// version above), so this error means the node answered `CONFLICT` again
+    /// and serves no newer list that explains it: the revocation sits in a list
+    /// no device has published yet. The refusal came after the list was kept,
+    /// and a node may keep validly signed bytes it refuses, so the profile
+    /// stays, marked unconfirmed: finish it or give it up, once a device has
+    /// published the merged list.
     #[error("the node refused the device list as a conflict with a revocation it holds")]
     DeviceListConflict,
-    /// The node answered `STALE` to each of the [`MAX_LISTING_ATTEMPTS`]
-    /// `DeviceList` versions this device signed, so other devices publish
-    /// faster than this one can follow. The recovery raises its floor to the
-    /// version of the verified list the node serves after each `STALE`, signs
-    /// above it, and stops after the bound.
+    /// The node refused each of the [`MAX_LISTING_ATTEMPTS`] `DeviceList`
+    /// versions this device signed (`STALE` and `CONFLICT` rounds count
+    /// together, ADR 0025 LV15), so other devices publish faster than this one
+    /// can follow, or the bound was spent when a `CONFLICT` still asked for a
+    /// merge. The recovery raises its floor to the version of the verified list
+    /// the node serves after each refusal, signs above it, and stops after the
+    /// bound.
     /// The profile stays, marked unconfirmed: finish it or give it up.
     ///
     /// [`MAX_LISTING_ATTEMPTS`]: super::MAX_LISTING_ATTEMPTS
@@ -131,6 +145,27 @@ pub enum RecoveryError {
     /// is confirmed and the bundle is missing.
     #[error(transparent)]
     Sdk(#[from] SdkError),
+}
+
+impl From<ReconcileError> for RecoveryError {
+    /// The rule that believes a refusal only as far as a newer verified served
+    /// list shows (`Refusal::confirmed_by`), used by the rounds of the
+    /// finishing and of the merge after `CONFLICT`, ends with the recovery's
+    /// own variants: an unexplained `CONFLICT` is
+    /// [`RecoveryError::DeviceListConflict`].
+    fn from(error: ReconcileError) -> Self {
+        match error {
+            ReconcileError::StaleNotConfirmed => Self::StaleNotConfirmed,
+            ReconcileError::ConflictNotResolved => Self::DeviceListConflict,
+            ReconcileError::VersionFloorNotReached => Self::VersionFloorNotReached,
+            // The recovery keeps its list before any request, so a profile
+            // with none to merge is a damaged record.
+            ReconcileError::NoPublishedRecords => {
+                Self::Sdk(SdkError::Store(StoreError::OwnRecordsMalformed))
+            }
+            ReconcileError::Sdk(error) => Self::Sdk(error),
+        }
+    }
 }
 
 impl From<TransportError> for RecoveryError {

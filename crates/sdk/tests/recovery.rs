@@ -1061,6 +1061,8 @@ async fn a_bundle_the_node_refuses_after_the_list_keeps_the_profile() {
     assert_profile_is_kept_and_listed(&address, &first.seed, &directory).await;
 }
 
+#[path = "recovery/conflict_merge.rs"]
+mod conflict_merge;
 #[path = "recovery/device_list_reconcile.rs"]
 mod device_list_reconcile;
 #[path = "recovery/finish.rs"]

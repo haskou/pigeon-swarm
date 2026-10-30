@@ -324,7 +324,7 @@ printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send -
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send` or `receive`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`), a profile that already exists (`create-identity`, `recover`), a recovery whose new device list the node refuses (the profile stays unconfirmed and must be removed), a bad seed, a network id that is not 1 to 255 bytes, a contact whose write key this device does not hold, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send` or `receive`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`), a profile that already exists (`create-identity`, `recover`), a recovery whose new device list the node refuses (the profile stays, unconfirmed, and is not to be removed), a bad seed, a network id that is not 1 to 255 bytes, a contact whose write key this device does not hold, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 
 ## What is not implemented yet
@@ -340,12 +340,13 @@ printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send -
 - If the node refuses the records after the profile was created, the profile
   stays and belongs to the new account. Run `create-identity` again with a new
   profile path; there is no command yet to publish an existing profile.
-- Resuming an unconfirmed profile is not implemented yet. If `recover`
-  writes the profile and the node then refuses the new device list (another
-  device took the device id, or the node holds a revocation this device has not
-  seen), the profile file stays, unconfirmed, and a second `recover` on the same
-  path is refused. `recover` says so and names the file: remove it, then run
-  `recover` again.
+- Finishing or giving up an unconfirmed profile is not a command yet. If
+  `recover` writes the profile and the node then refuses the new device list
+  (another device took the device id, or the node holds a revocation this
+  device has not seen), the profile file stays, unconfirmed, and a second
+  `recover` on the same path is refused. `recover` says so and names the file:
+  leave it where it is. It is not removed by hand, because its key may already
+  be listed and only a list that revokes the key removes it safely.
 - Linking a device by QR code (flow F06) is in the SDK and tested end to end
   (`e2e/flows/f06_link_device`), not yet a CLI command. Publishing a profile
   (display name and pictures) is not in the CLI yet.

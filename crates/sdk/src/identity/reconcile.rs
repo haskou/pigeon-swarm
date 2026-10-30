@@ -101,9 +101,11 @@ impl From<TransportError> for ReconcileError {
     }
 }
 
-/// A refusal of the node that asks for a merge (`STALE` or `CONFLICT`).
+/// A refusal of the node that asks for a merge (`STALE` or `CONFLICT`). The
+/// rounds of the recovery's finishing follow a `CONFLICT` by the same rule
+/// (`recovery::finish`, card PS-400).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Refusal {
+pub(crate) enum Refusal {
     Stale { reported: Option<u64> },
     Conflict,
 }
@@ -129,7 +131,7 @@ impl Refusal {
     /// `CONFLICT` holds a version at or above the one just sent, which is
     /// above the served list the join was built from, so a list that is not
     /// newer shows the answer unexplained.
-    fn confirmed_by(
+    pub(crate) fn confirmed_by(
         self,
         fresh: &VerifiedDeviceList,
         before: &VerifiedDeviceList,

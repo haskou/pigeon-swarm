@@ -89,13 +89,17 @@ pub enum CommandError {
     /// The seed line is not text.
     #[error("the recovery seed must be text")]
     SeedNotText,
-    /// The node refused the new device list after the profile was written, so
-    /// the profile at `profile` is kept but unconfirmed. Resuming it is not
-    /// implemented yet (PS-693), and a second `recover` on the same path is
-    /// refused, so the file must be removed first.
+    /// The recovery stopped after the profile was written, so the profile at
+    /// `profile` is kept but unconfirmed. It is never removed by hand: ADR 0025
+    /// 2.8.4 point 3 removes an unconfirmed profile only through a list that
+    /// revokes its key, which `RecoveryCandidate::finish` or `give_up` signs
+    /// behind the gate, and a key that stays listed without a holder is what
+    /// that rule avoids. A second `recover` on the same path is refused. This
+    /// command has no finishing or giving up yet (a follow-up of PS-693).
     #[error(
-        "{reason}; the profile at {profile} is unconfirmed and must be removed \
-         before the recovery is tried again"
+        "{reason}; the profile at {profile} is unconfirmed and is kept: leave the file \
+         where it is, a recovery that is not finished cannot be tried again on this \
+         path yet"
     )]
     UnconfirmedProfile {
         /// Why the node refused, in words.
@@ -281,8 +285,8 @@ pub async fn recover(
 }
 
 /// Turns the refusals that leave a written but unconfirmed profile into
-/// [`CommandError::UnconfirmedProfile`], which tells the user to remove the
-/// file; any other recovery error is passed on as it is.
+/// [`CommandError::UnconfirmedProfile`], which tells the user to keep the file
+/// (ADR 0025 2.8.4 point 3); any other recovery error is passed on as it is.
 fn unconfirmed_profile(error: RecoveryError, profile: &Path) -> CommandError {
     let reason = match error {
         RecoveryError::DeviceIdTaken => "another device took the device id this device chose",
@@ -370,18 +374,29 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_that_leaves_an_unconfirmed_profile_names_the_file_and_asks_to_remove_it() {
-        for refusal in [
-            RecoveryError::DeviceIdTaken,
-            RecoveryError::DeviceListConflict,
+    fn a_refusal_that_leaves_an_unconfirmed_profile_names_the_file_and_asks_to_keep_it() {
+        for (refusal, reason) in [
+            (
+                RecoveryError::DeviceIdTaken,
+                "another device took the device id this device chose",
+            ),
+            (
+                RecoveryError::DeviceListConflict,
+                "the node refused the device list as a conflict with a revocation it holds",
+            ),
         ] {
             let error = unconfirmed_profile(refusal, Path::new("/data/phone.db"));
 
             let text = error.to_string();
-            assert!(text.contains("/data/phone.db"), "{text}");
-            assert!(text.contains("unconfirmed"), "{text}");
-            assert!(text.contains("must be removed"), "{text}");
-            assert!(!text.contains("recover again"), "{text}");
+            assert_eq!(
+                text,
+                format!(
+                    "{reason}; the profile at /data/phone.db is unconfirmed and is kept: \
+                     leave the file where it is, a recovery that is not finished cannot \
+                     be tried again on this path yet"
+                )
+            );
+            assert!(!text.contains("remove"), "{text}");
         }
     }
 

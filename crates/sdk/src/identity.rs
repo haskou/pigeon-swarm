@@ -62,6 +62,7 @@ use crate::{
 
 mod reconcile;
 
+pub(crate) use reconcile::Refusal;
 pub use reconcile::{ReconcileError, Reconciled};
 
 /// A seed that was made and not yet confirmed by the user.

@@ -357,21 +357,28 @@ Cheap before expensive, counters and lookups before any signature, the same orde
     back whole and answers `QUOTA_EXCEEDED`: the reserve filled between step 11 and now), and
     `open_linking_queue(&verified)` binds the queue. The answer is `PublishLinkingBundleResponse`.
 
-A request with several faults gets the first refusal of this order. A peer without the temporary identity key
-fails at the first verification (the bundle signature covers the other two); a peer with its own fresh key can force
-all three. Either way the refusal is paid for by one token of its own prefix.
+A request with several faults gets the first refusal of this order. A peer without the temporary identity key fails at
+the first verification (the bundle signature covers the other two); a peer with its own fresh key can force all three.
+Either way the refusal is paid for by one token of its own prefix. What a refused publish costs the node is therefore
+at most three canonical-key (torsion) checks (step 7) plus three `XEdDSA` verifications (step 12); steps 9 to 11 run
+before step 12, so a retry, a refusal by lookup or a refusal by cap costs no signature verification.
 
 #### 2.6.2 The witness `VerifiedLinkingBundle`
 
-`pigeon-crypto` returns a `VerifiedLinkingBundle` only after steps 2, 3, 7, 8 and 12 have passed on the same bytes. Its
-constructor is private to the verifying module and its fields are private: the derived `account_id`, the identity
+`pigeon-crypto` returns a `VerifiedLinkingBundle` only after steps 2, 3, 7, 8 and 12 have passed on the same bytes.
+Its constructor is private to the verifying module and its fields are private: the derived `account_id`, the identity
 key, the device key, the registration id, the signed prekey and the Kyber prekey (ids, keys and signatures),
-`created_at_ms` and the 1 881 bytes. The node uses the account, the device key and the bytes; the existing device
-also needs the identity key, the registration id and the prekeys to build the verified linking target (2.8.1), so the
-same witness serves both. **`IntroService::open_linking_queue` takes a `&VerifiedLinkingBundle` and nothing
-else** (no raw account, device id or key), and the temporary device id is `LINKING_DEVICE_ID` inside it. So the
-obligation that PS-582 wrote on the caller becomes a type: no code path can bind a temporary queue without a verified
-bundle. The same `verify` function serves the node and the existing device (2.7).
+`created_at_ms` and the 1 881 bytes. The node uses the account, the device key and the bytes; the existing device also
+needs the identity key, the registration id and the prekeys to build the verified linking target (2.8.1), so the same
+witness serves both. **`IntroService::open_linking_queue` takes a `&VerifiedLinkingBundle` and nothing else** (no raw
+account, device id or key), and the temporary device id is `LINKING_DEVICE_ID` inside it. So the obligation that
+PS-582 wrote on the caller becomes a type: no code path can bind a temporary queue without a verified bundle.
+`VerifiedLinkingBundle::verify` is **staged**, in the order of 2.6.1: `LinkingBundle::parse` (steps 2 and 3),
+`LinkingBundle::check_keys` (steps 7 and 8), which returns a `CanonicalLinkingBundle` that gives the node the derived
+`account_id` and is not a witness of anything, and `CanonicalLinkingBundle::verify` (step 12), the only constructor of
+the witness. The node calls the stages itself, so it runs steps 9 to 11 (retry, lookups, caps) on the canonical bundle
+before it pays for the three signatures of step 12; the existing device calls `VerifiedLinkingBundle::verify`, which
+runs the three stages in a row (2.7, E5).
 
 #### 2.6.3 Lifetime and deletion
 
@@ -474,6 +481,10 @@ In this order, before anything is shown as "ready to send":
   stale bundle.
 - **E7. Single use on the sender side**: the device refuses a temporary `AccountId` that it already provisioned, kept in
   memory for `120 s + grace + W`.
+- **E7a. The linking can finish** (ADR 0026 §4.3). At least one network of the account's `IdentityDoc` must be one
+  where this device holds its own write grant and that is the public network or is listed with at least one address in
+  the trailer of 2.8.2; otherwise stop before E8, with the message of ADR 0026 §4.3. No seed is sent for a linking
+  that cannot finish.
 - **E8. Ask.** The check code is computed from the `AccountId` derived in E5; the device asks "Send your account to
   this device?", shows the check code, and requires the user to confirm that the new device shows the same code
   (required on the paste path, shown on the QR path, spec §3.2); then the password or user-presence gate in the
@@ -567,25 +578,36 @@ Each entry:
 | 32 | `sender_device_key_hash` | `SHA-256("pigeon.device-address.v1" \|\| sender device key)`, the device part of that address |
 | 75 to 329 | `grant` | the write-grant record of ADR 0021 §2.5 (`u8 version \|\| u8 len(network_id) \|\| network_id \|\| mailbox_id (32) \|\| write_private_key (32) \|\| u64 registration_version`), read with `WriteGrant::parse_prefix` |
 
-- **One encoding**: the payload is exactly `87 + sum of entry lengths` bytes (no trailing byte; the zero run belongs to
-  the padding layer), and the entries are in strictly ascending byte order of `sender_account_id ||
-  sender_device_key_hash || network_id`, which also forbids two grants for one (sender, network).
+After the last entry comes the **trailer of client-endpoint hints** (ADR 0026 §4.2): `hint_network_count (1) ||
+[network_id_length (1) || network_id || address_count (1) || [address_length (1) || address] x address_count] x
+hint_network_count`. The payload is exactly `87 + sum of entry lengths + trailer length` bytes. The trailer is planned
+before the grants.
+
+- **One encoding**: the payload is exactly `87 + sum of entry lengths + trailer length` bytes (ADR 0026 §4.2) (no
+  trailing byte; the zero run belongs to the padding layer), and the entries are in strictly ascending byte order of
+  `sender_account_id || sender_device_key_hash || network_id`, which also forbids two grants for one (sender,
+  network).
 - The existing device's **own** write grants (one per network: its own mailbox) are entries whose sender is itself; the
   others are the received grants of the account (ADR 0021 §2.5 "Received grants are account-wide"). The new device
   stores each under the store rules of ADR 0021 §2.5, under the record name `grant.v1.<sender device address>.<network
   id>`.
-- **Room**: 258 048 − 5 (padding header) − 73 (frame) − the two records − 87. With an `IdentityDoc` of about 2.1 KB and
-  a `DeviceList` of a few devices, about 255 000 bytes remain: about 650 entries at the longest network id (393 bytes)
-  and about 1 500 at a 32-byte network id (170 bytes), in line with ADR 0021 §2.5 ("about 700"). The entries that do not
-  fit follow after linking step 4, as own-device messages into the new device's intro queue, in the overflow batches
-  of 2.8.6; `total_grant_count > grant_count` tells the new device to expect them.
-- **Which entries the message takes (amendment, 2.8.6).** The existing device's own grants (the entries whose sender is
-  itself, at most one per network) are always in the message, because the new device needs one of them to send the
+- **Room**: 258 048 − 5 (padding header) − 73 (frame) − the two records − 87. With an `IdentityDoc` of about 2.1 KB
+  and a `DeviceList` of a few devices, about 255 000 bytes remain: about 650 entries at the longest network id (393
+  bytes) and about 1 500 at a 32-byte network id (170 bytes), in line with ADR 0021 §2.5 ("about 700"). The entries
+  that do not fit follow after linking step 4, as own-device messages into the new device's intro queue, in the
+  overflow batches of 2.8.6; `total_grant_count > grant_count` tells the new device to expect them. The trailer of
+  client-endpoint hints (ADR 0026 §4.2) is planned first and comes out of this room: at the worst case about 172 000
+  bytes remain for grants (about 440 entries at the longest network id), and at the typical case the room shrinks by
+  under 1 % (ADR 0026 §4.2, "Room"); the figures above are the room before the trailer.
+- **Which entries the message takes (amendment, 2.8.6).** The existing device's own grants (the entries whose sender
+  is itself, at most one per network) are always in the message, because the new device needs one of them to send the
   step-3 reply (2.8.4). The remaining room takes the longest prefix of the other grants in the canonical order, and
   the message's entries are written in the canonical order above, so the layout and its reader do not change. The own
-  grants always fit: an `IdentityDoc` lists at most 64 networks (ADR 0011 §2.6, "Caps"), so they take at most
-  64 x 393 = 25 152 bytes, and with both records at their caps (the frame without its payload is then about 65.7 KiB,
-  ADR 0011 §2.6, "Size") about 190 000 bytes of room remain.
+  grants always fit: an `IdentityDoc` lists at most 64 networks (ADR 0011 §2.6, "Caps"), so they take at most 64 x 393
+  = 25 152 bytes, and with both records at their caps (the frame without its payload is then about 65.7 KiB, ADR 0011
+  §2.6, "Size") about 190 000 bytes of room remain, which the entries and the trailer share. The trailer takes at most
+  82 497 bytes (ADR 0026 §4.2, "Size") and is written first ("Room" above), and the own grants and that largest
+  trailer together stay inside the 190 000 bytes, so the own grants still always fit.
 - **Only the networks of the `IdentityDoc` (amendment, 2.8.6).** The plan, and so the provisioning, its
   `total_grant_count` and the overflow, carries only grants whose network the `IdentityDoc` in the frame lists. The
   new device refuses a grant for any other network (2.8.3, the receiving-account check of N2), and the store has no
@@ -613,7 +635,10 @@ For each blob read, in this order:
   sender's `IdentityDoc` verifies and its `AccountId` is the hash of the message's identity key; its `DeviceList`
   verifies and lists the sender device key as the active holder of the sender device id; CB1 verifies with the
   responder fields (temporary `AccountId`, 1, temporary device key).
-- **N3.** The payload parses strictly (2.8.2): version, exact length, counts, entry order, every grant record.
+- **N3.** The payload parses strictly (2.8.2): version, exact length, counts, entry order, every grant record and the
+  trailer of ADR 0026 §4.2 (counts of at most the networks of the frame's `IdentityDoc` other than the public network,
+  order, each network in the `IdentityDoc` and not the public network id (a byte value that spec §4.2 must still
+  define before PS-024 is Ready), each address under ADR 0010 §2.3.1).
 - **N4.** `linking_nonce` equals the nonce of this invitation (compared in constant time). This is what a node or any
   other party that did not see the code cannot produce: the temporary bundle is public at the node, so without the
   nonce the node itself could provision the new device with an account of its own.
@@ -633,6 +658,9 @@ Then, over the blobs:
 - **N7.** The device closes the invitation (2.6.5), so no later blob can arrive.
 - **N8.** Before activation, the ADR 0022 §2.6 "Restore/link" rule: refuse to activate a sealed account. Then step 3
   (the safety numbers, spec §3.2) and the reply of 2.8.4.
+- **N9.** Reach the account's networks through the trailer, keeping up to two distinct nodes per network (class N to
+  the first, class U to the second; one node only when only one is reachable), and send the reply on a reached network
+  (ADR 0026 §4.4).
 
 **Which ADR 0021 §2.5 accept checks apply to the carried grants.** The grants arrive inside a provisioning that passed
 N1 to N6, which is the "linking checks" carrier of ADR 0021 §2.5, not a correspondent's session, so:
@@ -683,8 +711,9 @@ byte.
 permanent device key (ADR 0013 row 9, hedged with the new `HK`), registered its mailboxes (ADR 0021 §2.3, class U) and
 passed R3 on the temporary session (2.8.1). Kind `0x02` when the user says the numbers differ; the new device then
 wipes everything it received (spec §3.2 step 3). It sends the reply once, by `Put` into the existing device's mailbox
-with the grant whose sender is the existing device (provisioned, 2.8.2; ADR 0021 §2.7 step 3), and then wipes the
-temporary session and every temporary value.
+of a network that the new device reached (ADR 0026 §4.4, N9), with the grant whose sender is the existing device for
+that network (provisioned, 2.8.2; ADR 0021 §2.7 step 3), and then wipes the temporary session and every temporary
+value.
 
 **Acceptance on the existing device**, in order:
 
@@ -800,9 +829,23 @@ is added as revoked and changes no holder). Each key is read back from the profi
 of a device key (ADR 0001 §2.9); an entry that fails it is local corruption and stops the signing of the next list
 (as an own record that does not verify).
 
-Residuals R12 and R13 (section 4). Implemented by card PS-710 (the code today signs the next list above `max(held, fetched)` only), with the tests: the
-linking fails at publish, the user links again, the second linking succeeds with a version above the kept one and K
-stays revoked; a lost answer where the node stored the list ends the same way.
+Residuals R12 and R13 (section 4). Implemented by card PS-710 (built): the profile keeps the offered-key record
+described above (`crates/sdk/src/profile/own_records/offered_keys.rs`), and the next list this device signs, for any
+purpose, is signed above `max(kept, held, fetched)` and revokes K. Tests: the linking fails at publish, the user links
+again, the second linking succeeds with a version above the kept one and K stays revoked; a lost answer where the node
+stored the list ends the same way.
+
+**Recovery needs a `DeviceList` and takes its device id from the join (A9 applied to recovery; amendment PS-606,
+follow-up of review SL-PS026Q).** The recovery (spec §3.5, flow F08) refuses an account whose node serves its
+`IdentityDoc` but no `DeviceList` (`RecoveryError::DeviceListMissing`, `begin_recovery` in
+`crates/sdk/src/recovery/candidate.rs`). ADR 0014 §2.4 writes the `DeviceList` second, so a node that holds the first
+and not the second is behind or withholds it, and starting from an empty list would pick device id 1 and list a device
+that the real list does not know (ADR 0011 §2.6 point 4). The recovery stops before it creates anything, and the user
+tries another node. The device id is the lowest free id in the join of the lists the recovery fetched, joined with the
+kept list when a profile of this recovery exists (A9, "the lowest **free** device id in the account's join"), never
+the id of an empty list. Today the join holds the list of the one node the recovery was given; asking every node of
+the `DeviceList` swarm and joining each answer is card PS-694, and the number of nodes, the quorum and the timeout are
+not fixed in the spec or here.
 
 **The recovery from the seed after a publication that may have reached a node (amendment PS-727).** The recovery
 (spec §3.5, flow F08, `crates/sdk/src/recovery/`) makes a new profile, signs `DeviceList` v+1 that lists that
@@ -1308,30 +1351,34 @@ records the rows in ADR 0011 and ADR 0012 outside the tested table (section 8). 
 ### 2.13 Requirements this ADR places on other cards
 
 - **PS-594 (crypto-engineer; node side).** `TemporaryIdentity` and `sign_linking_bundle`; `LinkingBundle` parse and
-  `VerifiedLinkingBundle::verify` (2.2, 2.3, 2.6.2) with the fingerprint and the close proof; the verified linking
-  target, buildable only from a `VerifiedLinkingBundle` (2.8.1, ADR 0011 §2.6 as amended); the wire of 2.5 with its
-  caps; the node order of 2.6.1, lifetime 2.6.3, fetch 2.6.4, close 2.6.5, limits 2.6.6 (two node settings), storage
-  2.6.7; `open_linking_queue(&VerifiedLinkingBundle)`; the registry rows of 2.12 (ADR 0001 [A4], the lists, the ADR 0011
-  table row); the zeroize test bound to field types (2.1); the tests of section 6 item 12.
+  the staged `VerifiedLinkingBundle::verify` (`parse`, `check_keys`, `CanonicalLinkingBundle::verify`; 2.2, 2.3,
+  2.6.2), so that the node runs steps 9 to 11 of 2.6.1 before step 12, with the fingerprint and the close proof; the
+  verified linking target, buildable only from a `VerifiedLinkingBundle` (2.8.1, ADR 0011 §2.6 as amended); the wire
+  of 2.5 with its caps; the node order of 2.6.1, lifetime 2.6.3, fetch 2.6.4, close 2.6.5, limits 2.6.6 (two node
+  settings), storage 2.6.7; `open_linking_queue(&VerifiedLinkingBundle)`; the registry rows of 2.12 (ADR 0001 [A4],
+  the lists, the ADR 0011 table row); the zeroize test bound to field types (2.1); the tests of section 6 item 12.
 - **PS-024 (sdk-engineer; the flow).** The new device of 2.1, N0 to N8 (2.8.3) and the reply of 2.8.4; the existing
   device of 2.7, 2.8.1 and A1 to A9 (2.8.4); the code and parser of 2.4; the payload of 2.8.2 and the reply built in a
   `SecretPayload`; the provisioning unpad with the 258 048-byte floor (new production code, 2.8.1); the tests of 2.8.4;
   the e2e test of F06 with the attacks of section 3 that a test can drive (T1, T5, T8, T9, T10, T11, T12, T19), on
   native and, under flow F24, on the web (2.14).
 - **Node intro card (PS-601).** Earmarks 256 KiB of the linking reserve per live invitation (R8, 2.10) and refuses an invitation the reserve cannot hold at publish.
-- **F-R2a (decided in ADR 0026; LV11 chose option (a) on 2026-10-25, which left the gap that ADR 0026 closes).** Under option (a) of 2.14, an account that lives only in private networks
-  cannot finish linking as 2.8 stands: the step-3 `Put` into the existing device's mailbox and the R3 `DeviceList` fetch go to a
-  private network, and the new device has no `pnet` key and no membership certificate.
-  **Decided in ADR 0026 (Accepted: security-lead approval, round 2, 2026-10-25; the user chose its option H with M as the fallback on 2026-10-25, decision D1).** A client never holds the `pnet` key or a
-  certificate and a client endpoint admits any `PeerId`, so the gap is reachability, not a credential. ADR 0026 decides:
-  a trailer of client-endpoint addresses after the grant entries of the provisioning payload (2.8.2; up to 8 addresses per
-  private network of the account's `IdentityDoc`, never the public network, no credential of any kind); a check E7a before
-  the gate (2.7); parsing of the trailer in N3 and a new step N9 that decides where the new device sends (2.8.3), and the
-  network that carries the reply (2.8.4); and, as the fallback (option M), the user pastes or scans a node address
-  while the pending linking lasts, when the new device reaches no network for which the payload carries the existing device's own grant (ADR 0026 §4.4). It changes nothing PS-594 builds. **What is not
-  yet in this ADR:** the exact text that ADR 0026 section 9 gives for 2.7, 2.8.2, 2.8.3, 2.8.4 and 2.14 is not applied
-  here (card PS-606), so 2.8 above still describes the provisioning without the trailer; and ADR 0026 leaves the byte value of the public
-  network id open (spec §4.2 does not define it; card PS-605), which it requires before code.
+- **F-R2a (decided in ADR 0026; LV11 chose option (a) on 2026-10-25, which left the gap that ADR 0026 closes).** Under
+  option (a) of 2.14, an account that lives only in private networks cannot finish linking without the hints of ADR
+  0026: the step-3 `Put` into the existing device's mailbox and the R3 `DeviceList` fetch go to a private network, and
+  the new device has no `pnet` key and no membership certificate. **Decided in ADR 0026 (Accepted: security-lead
+  approval, round 2, 2026-10-25; the user chose its option H with M as the fallback on 2026-10-25, decision D1).** A
+  client never holds the `pnet` key or a certificate and a client endpoint admits any `PeerId`, so the gap is
+  reachability, not a credential. ADR 0026 decides: a trailer of client-endpoint addresses after the grant entries of
+  the provisioning payload (2.8.2; up to 8 addresses per private network of the account's `IdentityDoc`, never the
+  public network, no credential of any kind); a check E7a before the gate (2.7); parsing of the trailer in N3 and a
+  new step N9 that decides where the new device sends (2.8.3), and the network that carries the reply (2.8.4); and, as
+  the fallback (option M), the user pastes or scans a node address while the pending linking lasts, when the new
+  device reaches no network for which the payload carries the existing device's own grant (ADR 0026 §4.4). It changes
+  nothing PS-594 builds. **Applied by card PS-606:** the exact text that ADR 0026 section 9 gives for 2.7 (E7a), 2.8.2
+  (the trailer and the payload length), 2.8.3 (N3 and N9), 2.8.4 (the target network of the reply) and 2.14 is in this
+  ADR. **What is still open:** ADR 0026 leaves the byte value of the public network id open (spec §4.2 does not define
+  it; card PS-605), which it requires before code, so N3 names the public network id without a value. **Status of the code:** the trailer, E7a, N3 and N9 are built by card PS-608, so the shipped SDK has no E7a yet and a private-only account still cannot link a device.
 - **F-R2b (decided, LV12; 2.8.5).** The new device waits for a `DeviceList` that lists its permanent key until 12
   minutes after it accepted the provisioning, then wipes everything and the user starts a new linking.
 - **SDK follow-up (the overflow delivery, 2.8.6; amendment of card PS-708).** `plan_grants`
@@ -1380,15 +1427,9 @@ without the private-gate design and may come later as `psw2`. Caveats that come 
 
 - **R7 metadata goes to a public node.** The node of the code is a public node, so its operator learns that the
   account adds a device and both devices' addresses (2.11), also for an account that chose private networks only.
-- **Private-only accounts cannot finish linking as 2.8 stands (F-R2a, 2.13).** The step-3 `Put` into the existing device's
-  mailbox and the R3 `DeviceList` fetch go to the account's networks; for an account that lives only in private
-  networks the new device has no `pnet` key and no membership certificate, so it cannot do either. **ADR 0026
-  (Accepted; option H chosen by the user on 2026-10-25) decides how this is closed:** no client holds those
-  credentials, and what the new device lacks is the client-endpoint address of a node of each private network, which ADR 0026 carries in a
-  trailer of the provisioning (up to 8 addresses per private network; no secret and nothing to revoke), checks with E7a on the
-  existing device and N3 and N9 on the new device, with a pasted node address (option M) as the fallback. Until the SDK part of
-  ADR 0026 is built (card PS-606 applies the text of its section 9 to this ADR; card PS-605 fixes the byte value of the public network id in
-  spec §4.2), such an account cannot link a device.
+- **Private networks are reached through hints (ADR 0026).** The provisioning carries client-endpoint addresses of the
+  account's private-network nodes; the new device uses them for R3, the reply and its mailboxes. No credential is
+  involved: a client never holds the `pnet` key and a client endpoint admits any `PeerId`.
 
 **What does not depend on the choice:** the bundle (2.2, 2.3), the fingerprint, the wire (2.5), the node's checks and
 lifetime (2.6), the existing device's checks E3 to E9, the provisioning (2.8) and the reply (2.8.4). Only the code
@@ -1669,3 +1710,4 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-10-29 | PS-736 | Status words and a summary only: 2.13 F-R2a and the 2.14 caveat say that ADR 0026 is Accepted (security-lead approval, round 2, and the user's decision D1 = H with M as the fallback, both 2026-10-25) instead of Proposed, and state what it decides (trailer of client-endpoint hints in the provisioning, check E7a, N3 and N9, fallback M). They say what is not yet here: the exact text of ADR 0026 section 9 for 2.7, 2.8.2, 2.8.3, 2.8.4 and 2.14 (card PS-606) and the byte value of the public network id (card PS-605). No rule or value changed |
 | 2026-10-30 | PS-712 (security-lead review SL-PS712, finding 3) | 2.8.1, new device: R3 runs before the confirmed reply (kind `0x01`) only. The refused reply (kind `0x02`) carries no key and no grant, so it runs no R3 and fetches no `DeviceList`; it is sealed against the `DeviceList` the provisioning carried. Wording only; the code did this since PS-712. No other value or rule changed |
 | 2026-10-30 | PS-601 (node card; R8) | 2.6.1 steps 11 and 13, 2.6.6 (LV7 row), 2.10, 2.13, T20, R8, LV7: every live invitation earmarks 256 KiB of the linking reserve at publish; an invitation the reserve cannot hold (256 KiB not free of stored bytes and earmarks) is refused at step 11, and again at step 13 with the entry taken back; a queue is counted for the larger of its stored bytes and 256 KiB. `IntroService::earmark_linking_queue(&VerifiedLinkingBundle)` is new and binds nothing; the signature of `open_linking_queue` (2.6.2) is unchanged. Memory only, nothing on disk or in a log; the earmark goes with the invitation. |
+| 2026-10-30 | PS-606 (applies ADR 0026 section 9, Accepted; reviews SL-PS594 F3 and SL-PS026Q; follow-up of card PS-710) | ADR 0026 section 9 option H, exact text: 2.7 gets E7a (the linking can finish, before E8); 2.8.2 gets the trailer of client-endpoint hints after the entry table and the payload length `87 + sum of entry lengths + trailer length`; 2.8.3 N3 also parses the trailer and a new step N9 reaches the account's networks through it (up to two distinct nodes per network, class N to the first and class U to the second); 2.8.4 sends the reply on a network that the new device reached; the 2.14 bullet on private-only accounts is replaced by "Private networks are reached through hints (ADR 0026)". The 2.13 F-R2a bullet says the text is applied; the byte value of the public network id stays open (card PS-605). The old 2.14 bullet that section 9 quotes ("follow-up F-R2a, 2.13") had been reworded by PS-736, so the whole current bullet is replaced. 2.6.1: a refused publish costs at most three canonical-key (torsion) checks plus three `XEdDSA` verifications. 2.6.2 and 2.13: `VerifiedLinkingBundle::verify` is staged (`parse`, `check_keys`, `CanonicalLinkingBundle::verify`), so the node runs steps 9 to 11 before step 12 (the code did this since PS-594). The paragraph "Residuals R12 and R13" states the built state of PS-710 (offered-key record, next list above `max(kept, held, fetched)`). New paragraph in 2.8.4 "Recovery needs a `DeviceList` and takes its device id from the join" (A9 applied to recovery; spec §3.5 and the decision log). 2.8.2 "Room" and "Which entries the message takes": the trailer comes out of the room (about 172 000 bytes remain for grants at the worst case, under 1 % lost at the typical case, figures of ADR 0026 §4.2; the 82 497-byte trailer maximum is the figure of ADR 0026 §4.2); the 190 000-byte bound is kept as the room that entries and trailer share, and the own grants still fit. Spec §3.2 step 1: the private-network refusal now reads as ADR 0025 2.14 "Refusals under (a)" (PS-616). No other value changed |

@@ -19,8 +19,8 @@ impl LinkingService {
         if !self.serves_linking() {
             return None;
         }
-        let now_ms = self.now_ms();
-        self.expire(now_ms);
-        lock(&self.state).fetchable(account_id, now_ms)
+        let now_ms = self.lifetimes.now_ms();
+        self.lifetimes.expire(now_ms);
+        lock(&self.lifetimes.state).fetchable(account_id, now_ms)
     }
 }

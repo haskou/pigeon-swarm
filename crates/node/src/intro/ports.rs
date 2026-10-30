@@ -62,3 +62,18 @@ pub trait IntroReadVerifier: Send + Sync {
         proof: &[u8; SIGNATURE_BYTES],
     ) -> bool;
 }
+
+/// Port: what else the periodic expiry sweep of the intro queues deletes
+/// (`IntroService::expire`, which the node runs on a timer).
+///
+/// The temporary linking queues end by the node's clock, not by the 30-day blob
+/// expiry, and the linking service knows when (ADR 0025 section 2.6.3, "Expiry
+/// is swept periodically"). It registers itself here so that the one periodic
+/// task of the node reaches the end of a grace with no request at all. The
+/// intro service holds the registration weakly: the owner of the registered
+/// object decides how long it lives.
+pub trait PeriodicExpiry: Send + Sync {
+    /// Deletes what has expired by the node's clock. It runs with no lock of the
+    /// intro service held, and may call back into the service.
+    fn expire_due(&self);
+}

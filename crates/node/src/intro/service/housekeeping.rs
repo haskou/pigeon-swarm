@@ -5,25 +5,49 @@
 //! [`super::reserve`] for the ticket and [`super::data_path`] for `PutIntro`,
 //! `ReadIntro` and the confirm.
 
+use std::sync::{Arc, Weak};
+
 use pigeon_crypto::identity_records::linking_bundle::verified::LINKING_DEVICE_ID;
 use pigeon_crypto::identity_records::linking_bundle::verified::VerifiedLinkingBundle;
 use pigeon_proto::mailbox_v1::limits::ACCOUNT_ID_BYTES;
 
 use super::IntroService;
-use crate::{intro::store::IntroStoreError, store::lock};
+use crate::{
+    intro::{ports::PeriodicExpiry, store::IntroStoreError},
+    store::lock,
+};
 
 impl IntroService {
     /// Deletes the blobs that have waited for the expiry (30 days by default)
-    /// and returns how many went. The node calls it periodically; every
-    /// `PutIntro` and `ReadIntro` also calls it, so an expired blob never holds
-    /// budget.
+    /// and returns how many went, after every registered [`PeriodicExpiry`] ran
+    /// (the end of the grace of a temporary linking queue, ADR 0025 section
+    /// 2.6.3). The node calls it periodically; every `PutIntro` and `ReadIntro`
+    /// also expires the blobs, so an expired blob never holds budget.
     ///
     /// # Errors
     /// [`IntroStoreError`] when the delete fails.
     pub fn expire(&self) -> Result<usize, IntroStoreError> {
+        // Before the state lock: the registered expiry deletes through this
+        // service (`close_linking_queue`) and takes that lock itself.
+        for expiry in self.registered_expiry() {
+            expiry.expire_due();
+        }
         let now = self.now();
         let mut state = lock(&self.state);
         self.expire_locked(&mut state, now)
+    }
+
+    /// Registers `expiry` to run at every periodic [`Self::expire`]. The service
+    /// keeps it weakly: when its owner drops it, it is forgotten.
+    pub(crate) fn register_periodic_expiry(&self, expiry: Weak<dyn PeriodicExpiry>) {
+        lock(&self.periodic).push(expiry);
+    }
+
+    /// The registered expiries that are still alive; the dead ones are dropped.
+    fn registered_expiry(&self) -> Vec<Arc<dyn PeriodicExpiry>> {
+        let mut registered = lock(&self.periodic);
+        registered.retain(|expiry| expiry.strong_count() > 0);
+        registered.iter().filter_map(Weak::upgrade).collect()
     }
 
     /// Deletes the whole queue of a device whose key changed (ADR 0021 section

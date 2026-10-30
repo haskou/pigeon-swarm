@@ -8,10 +8,16 @@
 //!   a linking verify;
 //! - **E3** only `open_linking_queue`, `close_linking_queue` and
 //!   `IntroService::new` touch the intro state's `linking` map, and
-//!   `queue_owner` only reads it;
-//! - **E4** `close_linking_queue` is `pub(crate)` and called only through the
-//!   private `delete_queue`, which only the `CloseLinking` handler (after its
-//!   proof check) and the linking expiry call;
+//!   `queue_owner` only reads it. The grace sweep of PS-617 reaches the map
+//!   through `close_linking_queue` and nothing else, so it needs no entry of its
+//!   own: the list is unchanged and the rule still holds it closed;
+//! - **E4** `close_linking_queue` is `pub(crate)` and called only through
+//!   `Lifetimes::delete_queue` (`pub(super)`, in the `linking` module only),
+//!   which only the `CloseLinking` handler (after its proof check) and the end
+//!   of a grace (`Lifetimes::expire`: the lazy expiry of every linking request
+//!   and the periodic sweep of the node) call; and the hook that puts code into
+//!   that periodic sweep, `register_periodic_expiry`, is called only by
+//!   `LinkingService::new`;
 //! - **E5** nothing in `crates/node/src` names `TemporaryIdentity`,
 //!   `sign_linking_bundle`, `sign_linking_close` or `sign_intro_read` (the node
 //!   never signs), but the reviewed `#[cfg(test)]` unit-test file;
@@ -275,19 +281,19 @@ fn e8_fires_on_a_rebind_spliced_into_the_real_close_expiry_and_fetch_paths() {
     for (file, anchor, insertion, unit) in [
         (
             "src/linking/close.rs",
-            "self.delete_queue(&close.account_id);",
+            "self.lifetimes.delete_queue(&close.account_id);",
             rebind,
             "LinkingService::close",
         ),
         (
-            "src/linking.rs",
+            "src/linking/lifetimes.rs",
             "self.delete_queue(&account);",
             " self.intro.open_linking_queue(&bundle); ",
-            "LinkingService::expire",
+            "Lifetimes::expire",
         ),
         (
             "src/linking/fetch.rs",
-            "self.expire(now_ms);",
+            "self.lifetimes.expire(now_ms);",
             " self.intro.open_linking_queue(&bundle); ",
             "LinkingService::fetch",
         ),

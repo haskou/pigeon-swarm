@@ -38,10 +38,7 @@
 //!
 //! [`VerifiedLinkingBundle`]: pigeon_crypto::identity_records::linking_bundle::verified::VerifiedLinkingBundle
 
-use std::{
-    sync::{Arc, Mutex},
-    time::UNIX_EPOCH,
-};
+use std::sync::Arc;
 
 use pigeon_crypto::{
     clock::Clock, identity_records::linking_bundle::verified::LINKING_DEVICE_ID,
@@ -50,12 +47,16 @@ use pigeon_crypto::{
 use pigeon_proto::mailbox_v1::IntroQueueKey;
 
 use crate::{
-    challenge::ChallengeBook, intro::IntroService, mailbox_v1::replay::ReplayWindow, store::lock,
+    challenge::ChallengeBook,
+    intro::{IntroService, ports::PeriodicExpiry},
+    mailbox_v1::replay::ReplayWindow,
+    store::lock,
 };
 
 mod accounts;
 mod close;
 mod fetch;
+mod lifetimes;
 mod limits;
 mod publish;
 mod rate;
@@ -65,11 +66,12 @@ mod registry;
 
 pub use accounts::{DirectoryStoredAccounts, StoredAccounts, StoredAccountsError};
 pub use close::CloseOutcome;
+use lifetimes::Lifetimes;
 pub use limits::LinkingLimits;
 pub use publish::PublishOutcome;
 use rate::PublishRates;
 pub use rate::{PublishRate, PublishRateError};
-use registry::{AccountKey, Registry};
+use registry::AccountKey;
 
 /// Whether this node serves the linking requests of ADR 0025 §2.5.
 ///
@@ -120,33 +122,36 @@ pub struct LinkingParts {
 /// The live linking bundles of one node (ADR 0025 §2.6). See the module
 /// documentation.
 pub struct LinkingService {
-    clock: Arc<dyn Clock>,
+    /// What ends an invitation, shared with the periodic sweep of the node.
+    lifetimes: Arc<Lifetimes>,
     window: ReplayWindow,
     challenges: Arc<ChallengeBook>,
     intro: Arc<IntroService>,
     mode: LinkingMode,
     accounts: Arc<dyn StoredAccounts>,
-    /// The publish buckets of step 6. Never held together with `state`.
-    rates: Mutex<PublishRates>,
-    state: Mutex<Registry>,
 }
 
 impl LinkingService {
-    /// A service with no live bundle.
+    /// A service with no live bundle. It registers the end of its invitations
+    /// with the periodic expiry of the intro service, so the node's timer
+    /// reaches the end of a grace with no request (ADR 0025 §2.6.3).
     #[must_use]
     pub fn new(parts: LinkingParts) -> Self {
+        let lifetimes = Arc::new(Lifetimes::new(
+            parts.clock,
+            Arc::clone(&parts.intro),
+            PublishRates::new(parts.limits.publish_rate, parts.limits.max_tracked_prefixes),
+            parts.limits.live_cap(),
+        ));
+        let sweep: Arc<dyn PeriodicExpiry> = lifetimes.clone();
+        parts.intro.register_periodic_expiry(Arc::downgrade(&sweep));
         Self {
-            clock: parts.clock,
+            lifetimes,
             window: parts.window,
             challenges: parts.challenges,
             intro: parts.intro,
             mode: parts.mode,
             accounts: parts.accounts,
-            rates: Mutex::new(PublishRates::new(
-                parts.limits.publish_rate,
-                parts.limits.max_tracked_prefixes,
-            )),
-            state: Mutex::new(Registry::new(parts.limits.live_cap())),
         }
     }
 
@@ -154,7 +159,15 @@ impl LinkingService {
     /// more than `max_tracked_prefixes` (ND5).
     #[must_use]
     pub fn tracked_publish_buckets(&self) -> usize {
-        lock(&self.rates).tracked()
+        lock(&self.lifetimes.rates).tracked()
+    }
+
+    /// How many invitations are live right now, expired ones included until a
+    /// request or the periodic sweep deletes them. A count and nothing else: it
+    /// names no account and no prefix (ADR 0025 §2.6.7).
+    #[must_use]
+    pub fn live_invitations(&self) -> usize {
+        lock(&self.lifetimes.state).live_count()
     }
 
     /// Whether this node answers the linking requests of ADR 0025 §2.5.
@@ -163,49 +176,13 @@ impl LinkingService {
         self.mode.serves()
     }
 
-    /// The node's clock in milliseconds since the Unix epoch, `0` before 1970
-    /// and never above `u64::MAX` (a clock far outside the representable range
-    /// only makes every `created_at_ms` fall outside the window, which refuses
-    /// the request).
-    fn now_ms(&self) -> u64 {
-        let since_epoch = self
-            .clock
-            .now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
-    }
-
-    /// Deletes every invitation whose grace ended, with its prefix slot, its
-    /// queue binding and the queue's blobs (ADR 0025 §2.6.3), in one step under
-    /// the registry lock: a racing publish or close sees the invitation either
-    /// whole or gone, never an entry without its binding. Lock order is always
-    /// registry, then intro.
-    fn expire(&self, now_ms: u64) {
-        lock(&self.rates).sweep(now_ms);
-        let mut state = lock(&self.state);
-        for account in state.take_expired(now_ms) {
-            self.delete_queue(&account);
-        }
-    }
-
     /// Deletes what expired by the node's clock. The intro requests
     /// (`ReserveIntro`, `PutIntro`, `ReadIntro`) call it first, and every
     /// linking request does the same, so an expired invitation is never served
     /// and its binding never answers even between periodic sweeps (ADR 0025
     /// §2.6.3, "checked lazily on every linking and intro request").
     pub fn expire_due(&self) {
-        self.expire(self.now_ms());
-    }
-
-    /// Deletes the blobs of the temporary queue of `account` and gives every
-    /// writer's share back (ADR 0021 §2.7). A store failure is logged without
-    /// the account or the prefix; the binding is already gone, so the queue is
-    /// unreadable until the restart deletes the rows (ADR 0025 §2.6.7).
-    fn delete_queue(&self, account: &AccountKey) {
-        if let Err(error) = self.intro.close_linking_queue(account, LINKING_DEVICE_ID) {
-            tracing::error!(%error, "cannot delete the blobs of a linking queue");
-        }
+        self.lifetimes.expire(self.lifetimes.now_ms());
     }
 }
 

@@ -51,6 +51,11 @@ impl ExpirySweepInterval {
 /// asked, so an immediate sweep adds nothing). Spawn it and abort the task at
 /// shutdown.
 ///
+/// [`IntroService::expire`] first runs every registered
+/// [`PeriodicExpiry`](super::ports::PeriodicExpiry), so the same task ends the
+/// grace of a temporary linking queue with no request (ADR 0025 section 2.6.3,
+/// card PS-617).
+///
 /// The delete is a blocking `SQLite` call under the service's lock, so it runs
 /// on the blocking pool, not on a runtime worker. A failure is logged without
 /// detail beyond the error text of the store (which never holds blob bytes) and

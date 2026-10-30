@@ -26,7 +26,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -42,7 +42,7 @@ use super::{
     ledger::{Ledger, QueueKind},
     limiter::IntroLimiter,
     limits::IntroLimits,
-    ports::{IntroDevices, IntroQueueKeys, IntroReadVerifier},
+    ports::{IntroDevices, IntroQueueKeys, IntroReadVerifier, PeriodicExpiry},
     store::{IntroStore, IntroStoreError, Removed, StoredIntroBlob},
 };
 use crate::{challenge::ChallengeBook, connection_gate::SourcePrefix, store::lock};
@@ -134,6 +134,9 @@ pub struct IntroService {
     /// 0021 sections 2.4 and 2.7, no disclosure of custodianship). Its private
     /// half was dropped at creation, so nothing can ever sign for it.
     stand_in_key: DeviceAuthPublicKey,
+    /// What the periodic sweep also expires (the linking registry). Weak, and
+    /// never locked together with `state`.
+    periodic: Mutex<Vec<Weak<dyn PeriodicExpiry>>>,
     state: Mutex<State>,
 }
 
@@ -187,6 +190,7 @@ impl IntroService {
             queue_keys: ports.queue_keys,
             verifier: ports.verifier,
             stand_in_key,
+            periodic: Mutex::new(Vec::new()),
             state: Mutex::new(State {
                 store,
                 ledger,

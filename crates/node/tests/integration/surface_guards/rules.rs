@@ -21,8 +21,11 @@ use super::scanner::{Kind, Scan, Unit};
 
 /// The raw-id close of a temporary queue (SL-T610 E4).
 pub const CLOSE: &str = "close_linking_queue";
-/// The private wrapper the linking service closes through.
+/// The wrapper the linking module closes through; visible to the module only.
 pub const DELETE: &str = "delete_queue";
+/// The registration of a hook in the periodic sweep of the intro queues
+/// (SL-T610 E3 and E4 "the grace sweep", card PS-617).
+pub const REGISTER: &str = "register_periodic_expiry";
 
 /// One reviewed unit: the file, the name of the unit and the exact tokens
 /// allowed right before and after the guarded identifier (empty: anything).
@@ -344,43 +347,54 @@ pub const CLOSE_REVIEWED: [Reviewed; 2] = [
         after: &["("],
     },
     Reviewed {
-        file: "src/linking.rs",
-        unit: "LinkingService::delete_queue",
+        file: "src/linking/lifetimes.rs",
+        unit: "Lifetimes::delete_queue",
         before: &["intro", "."],
         after: &["("],
     },
 ];
 
-/// The callers of the wrapper: its definition, the linking expiry and the
-/// `CloseLinking` handler.
+/// The callers of the wrapper: its definition, the end of a grace (the lazy
+/// expiry of every linking request and the periodic sweep both run
+/// `Lifetimes::expire`) and the `CloseLinking` handler.
 pub const DELETE_REVIEWED: [Reviewed; 3] = [
     Reviewed {
-        file: "src/linking.rs",
-        unit: "LinkingService::delete_queue",
+        file: "src/linking/lifetimes.rs",
+        unit: "Lifetimes::delete_queue",
         before: &["fn"],
         after: &["("],
     },
     Reviewed {
-        file: "src/linking.rs",
-        unit: "LinkingService::expire",
+        file: "src/linking/lifetimes.rs",
+        unit: "Lifetimes::expire",
         before: &["self", "."],
         after: &["("],
     },
     Reviewed {
         file: "src/linking/close.rs",
         unit: "LinkingService::close",
-        before: &["self", "."],
+        before: &["lifetimes", "."],
         after: &["("],
     },
 ];
 
-/// The token right before `fn name` in `unit`: the end of its visibility
-/// (`pub`, or the `)` of `pub(crate)`), or something else when it is private.
-fn token_before_fn<'a>(unit: &'a Unit, name: &str) -> Option<&'a str> {
-    let wanted = strings(&["fn", name]);
-    let at = unit.tokens.windows(2).position(|window| window == wanted)?;
-    at.checked_sub(1).map(|before| unit.tokens[before].as_str())
-}
+/// Who may hook code into the periodic sweep of the intro queues, which runs on
+/// the node's timer with no request: the definition, and `LinkingService::new`
+/// registering its lifetimes.
+pub const REGISTER_REVIEWED: [Reviewed; 2] = [
+    Reviewed {
+        file: "src/intro/service/housekeeping.rs",
+        unit: "IntroService::register_periodic_expiry",
+        before: &["fn"],
+        after: &["("],
+    },
+    Reviewed {
+        file: "src/linking.rs",
+        unit: "LinkingService::new",
+        before: &["intro", "."],
+        after: &["("],
+    },
+];
 
 fn defined_with(unit: &Unit, visibility: &[&str], name: &str) -> bool {
     let mut wanted = strings(visibility);
@@ -412,10 +426,27 @@ pub fn close_gate(scan: &Scan) -> Vec<String> {
     if close.is_some_and(|unit| !defined_with(unit, &["pub", "(", "crate", ")"], CLOSE)) {
         findings.push("E4: close_linking_queue is not exactly `pub(crate)`".to_owned());
     }
-    let delete = find(scan, "src/linking.rs", "LinkingService::delete_queue");
-    if delete.is_some_and(|unit| matches!(token_before_fn(unit, DELETE), Some("pub" | ")"))) {
-        findings.push("E4: delete_queue is not private".to_owned());
+    let register = find(
+        scan,
+        "src/intro/service/housekeeping.rs",
+        "IntroService::register_periodic_expiry",
+    );
+    if register.is_some_and(|unit| !defined_with(unit, &["pub", "(", "crate", ")"], REGISTER)) {
+        findings.push("E4: register_periodic_expiry is not exactly `pub(crate)`".to_owned());
     }
+    // Visible to the linking module and nowhere else: `pub(super)` from the
+    // `lifetimes` submodule, which the close handler and the expiry share.
+    let delete = find(scan, "src/linking/lifetimes.rs", "Lifetimes::delete_queue");
+    if delete.is_some_and(|unit| !defined_with(unit, &["pub", "(", "super", ")"], DELETE)) {
+        findings.push("E4: delete_queue is not exactly `pub(super)`".to_owned());
+    }
+    findings.extend(occurrences(
+        "E4",
+        scan,
+        &everywhere,
+        REGISTER,
+        &REGISTER_REVIEWED,
+    ));
     findings.extend(close_handler_order(scan));
     findings
 }

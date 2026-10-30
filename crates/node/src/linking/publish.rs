@@ -80,8 +80,8 @@ impl LinkingService {
         if !self.serves_linking() {
             return PublishOutcome::Denied;
         }
-        let now_ms = self.now_ms();
-        self.expire(now_ms);
+        let now_ms = self.lifetimes.now_ms();
+        self.lifetimes.expire(now_ms);
 
         // Steps 2 and 3: length, version, type bytes, registration id.
         let Ok(parsed) = LinkingBundle::parse(bundle.as_bytes()) else {
@@ -102,7 +102,7 @@ impl LinkingService {
             return PublishOutcome::Denied;
         };
         // Step 6: the token, spent from here on whatever the answer.
-        if !lock(&self.rates).take(prefix, now_ms) {
+        if !lock(&self.lifetimes.rates).take(prefix, now_ms) {
             return PublishOutcome::QuotaExceeded;
         }
         // Steps 7 and 8: canonical key forms, then the derived account.
@@ -112,7 +112,7 @@ impl LinkingService {
         let account = *canonical.account_id().as_bytes();
         // Steps 9 and 10, read only, before any signature: a retry changes
         // nothing, other bytes for a live account are refused.
-        match lock(&self.state).duplicate(&account, canonical.as_bytes()) {
+        match lock(&self.lifetimes.state).duplicate(&account, canonical.as_bytes()) {
             Duplicate::SameBytes => return PublishOutcome::Applied,
             Duplicate::OtherBytes => return PublishOutcome::Denied,
             Duplicate::None => {}
@@ -124,7 +124,7 @@ impl LinkingService {
         }
         // Step 11, read only: the prefix cap and the global cap.
         {
-            let state = lock(&self.state);
+            let state = lock(&self.lifetimes.state);
             if state.at_prefix_cap(&prefix) || state.at_global_cap() {
                 return PublishOutcome::QuotaExceeded;
             }
@@ -134,7 +134,7 @@ impl LinkingService {
             return PublishOutcome::Denied;
         };
         // Step 13: steps 9 to 11 again, then store and bind in one step.
-        let mut state = lock(&self.state);
+        let mut state = lock(&self.lifetimes.state);
         match state.commit(verified.clone(), now_ms, prefix) {
             Commit::Inserted => {
                 self.intro.open_linking_queue(&verified);

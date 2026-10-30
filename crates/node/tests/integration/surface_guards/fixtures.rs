@@ -20,6 +20,9 @@ pub struct Fixture {
 }
 
 const PLANTED: &str = "src/planted.rs";
+/// The file of the lifetimes of the temporary bundles (the only home of the
+/// wrapper the close handler and the grace end delete through).
+const LIFETIMES: &str = "src/linking/lifetimes.rs";
 
 const fn one(shape: &'static str, files: &'static [(&'static str, &'static str)]) -> Fixture {
     Fixture {
@@ -367,6 +370,24 @@ pub const LINKING_FIELD: &[Fixture] = &[
             "impl State { fn planted(&mut self) { self.linking.clear(); } }",
         )],
     ),
+    // The grace sweep (card PS-617) reaches the map through `close_linking_queue`
+    // only; the periodic expiry and the hook registration must not touch it.
+    expecting(
+        "the periodic expiry clears the map",
+        &[(
+            "src/intro/service/housekeeping.rs",
+            "impl IntroService { pub fn expire(&self) { lock(&self.state).linking.clear(); } }",
+        )],
+        "src/intro/service/housekeeping.rs `IntroService::expire` names `linking`",
+    ),
+    expecting(
+        "the hook registration writes the map",
+        &[(
+            "src/intro/service/housekeeping.rs",
+            "impl IntroService { pub fn register_periodic_expiry(&self, w: W) { lock(&self.state).linking.insert(q, k); } }",
+        )],
+        "src/intro/service/housekeeping.rs `IntroService::register_periodic_expiry` names `linking`",
+    ),
     intro(
         "through an alias",
         &[(
@@ -590,18 +611,42 @@ pub const CLOSE: &[Fixture] = &[
     expecting(
         "delete_queue made pub",
         &[(
-            "src/linking.rs",
-            "impl LinkingService { pub fn delete_queue(&self) { self.intro.close_linking_queue(a, 1); } }",
+            LIFETIMES,
+            "impl Lifetimes { pub fn delete_queue(&self) { self.intro.close_linking_queue(a, 1); } }",
         )],
-        "delete_queue is not private",
+        "delete_queue is not exactly `pub(super)`",
     ),
     expecting(
         "delete_queue made pub(crate)",
         &[(
-            "src/linking.rs",
-            "impl LinkingService { pub(crate) fn delete_queue(&self) { self.intro.close_linking_queue(a, 1); } }",
+            LIFETIMES,
+            "impl Lifetimes { pub(crate) fn delete_queue(&self) { self.intro.close_linking_queue(a, 1); } }",
         )],
-        "delete_queue is not private",
+        "delete_queue is not exactly `pub(super)`",
+    ),
+    expecting(
+        "delete_queue made private (the close handler could not reach it)",
+        &[(
+            LIFETIMES,
+            "impl Lifetimes { fn delete_queue(&self) { self.intro.close_linking_queue(a, 1); } }",
+        )],
+        "delete_queue is not exactly `pub(super)`",
+    ),
+    expecting(
+        "delete_queue made pub(in path)",
+        &[(
+            LIFETIMES,
+            "impl Lifetimes { pub(in crate::linking) fn delete_queue(&self) { self.intro.close_linking_queue(a, 1); } }",
+        )],
+        "delete_queue is not exactly `pub(super)`",
+    ),
+    expecting(
+        "delete_queue from the expiry shape of another type",
+        &[(
+            LIFETIMES,
+            "impl Other { fn expire(&self) { self.delete_queue(&a); } }",
+        )],
+        "src/linking/lifetimes.rs `Other::expire` names `delete_queue`",
     ),
     expecting(
         "the close handler deletes before it verifies",
@@ -631,6 +676,111 @@ pub const CLOSE: &[Fixture] = &[
         "the close handler is gone",
         &[(PLANTED, "fn unrelated() {}")],
         "the CloseLinking handler is not in src/linking/close.rs",
+    ),
+    // The hook of the periodic sweep (card PS-617): one planted fixture per
+    // naming shape of `register_periodic_expiry`.
+    one(
+        "register: method call",
+        &[(
+            PLANTED,
+            "fn planted(s: &S) { s.register_periodic_expiry(w); }",
+        )],
+    ),
+    one(
+        "register: path call",
+        &[(
+            PLANTED,
+            "fn planted(s: &S) { IntroService::register_periodic_expiry(s, w); }",
+        )],
+    ),
+    one(
+        "register: <T>:: call",
+        &[(
+            PLANTED,
+            "fn planted(s: &S) { <IntroService>::register_periodic_expiry(s, w); }",
+        )],
+    ),
+    one(
+        "register: <T as Trait>:: call",
+        &[(
+            PLANTED,
+            "fn planted(s: &S) { <IntroService as T>::register_periodic_expiry(s, w); }",
+        )],
+    ),
+    one(
+        "register: use rename",
+        &[(
+            PLANTED,
+            "use crate::intro::IntroService as I; fn planted(s: &S) { I::register_periodic_expiry(s, w); }",
+        )],
+    ),
+    one(
+        "register: function value",
+        &[(
+            PLANTED,
+            "fn planted(v: Vec<W>) { let _ = v.into_iter().map(IntroService::register_periodic_expiry); }",
+        )],
+    ),
+    one(
+        "register: Self inside an impl",
+        &[(
+            PLANTED,
+            "impl IntroService { fn planted(&self) { Self::register_periodic_expiry(self, w); } }",
+        )],
+    ),
+    one(
+        "register: self method inside an impl",
+        &[(
+            PLANTED,
+            "impl IntroService { fn planted(&self) { self.register_periodic_expiry(w); } }",
+        )],
+    ),
+    one(
+        "register: in a macro body",
+        &[(
+            PLANTED,
+            "fn planted(s: &S) { assert!(s.register_periodic_expiry(w).is_none()); }",
+        )],
+    ),
+    expecting(
+        "register: made pub",
+        &[(
+            "src/intro/service/housekeeping.rs",
+            "impl IntroService { pub fn register_periodic_expiry(&self, w: W) {} }",
+        )],
+        "register_periodic_expiry is not exactly `pub(crate)`",
+    ),
+    expecting(
+        "register: made pub(super)",
+        &[(
+            "src/intro/service/housekeeping.rs",
+            "impl IntroService { pub(super) fn register_periodic_expiry(&self, w: W) {} }",
+        )],
+        "register_periodic_expiry is not exactly `pub(crate)`",
+    ),
+    expecting(
+        "register: made private",
+        &[(
+            "src/intro/service/housekeeping.rs",
+            "impl IntroService { fn register_periodic_expiry(&self, w: W) {} }",
+        )],
+        "register_periodic_expiry is not exactly `pub(crate)`",
+    ),
+    expecting(
+        "register: from another function of the linking service",
+        &[(
+            "src/linking.rs",
+            "impl LinkingService { fn planted(&self) { self.intro.register_periodic_expiry(w); } }",
+        )],
+        "src/linking.rs `LinkingService::planted` names `register_periodic_expiry`",
+    ),
+    expecting(
+        "register: in a shape of LinkingService::new that was not reviewed",
+        &[(
+            "src/linking.rs",
+            "impl LinkingService { fn new(p: P) -> Self { register_periodic_expiry(w); } }",
+        )],
+        "src/linking.rs `LinkingService::new` uses `register_periodic_expiry` in a shape that was not reviewed",
     ),
 ];
 

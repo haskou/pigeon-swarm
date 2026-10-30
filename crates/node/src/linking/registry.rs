@@ -134,7 +134,6 @@ impl Registry {
     }
 
     /// How many invitations this node holds.
-    #[cfg(test)]
     pub(super) fn live_count(&self) -> usize {
         self.live.len()
     }

@@ -68,6 +68,9 @@ pub struct IntroNode {
     pub directory: DirectoryStores,
     pub intro: Arc<IntroService>,
     pub mailbox: MailboxV1Service,
+    /// Checks at the drop of the node that nothing it logged at `info` or above
+    /// holds a value a test planted (SL-T610 A36).
+    _log_watch: super::log_watch::Watch,
 }
 
 impl IntroNode {
@@ -79,6 +82,7 @@ impl IntroNode {
 
     /// Like [`IntroNode::new`] on the data directory `dir` (a restart reuses it).
     pub fn in_dir(dir: tempfile::TempDir, extra: &[&str]) -> Self {
+        let log_watch = super::log_watch::Watch::start();
         let mut args = vec!["pigeon-node".to_owned()];
         args.extend(node_flags());
         args.extend(extra.iter().map(|flag| (*flag).to_owned()));
@@ -107,6 +111,7 @@ impl IntroNode {
             directory,
             intro: parts.intro,
             mailbox: parts.service,
+            _log_watch: log_watch,
         }
     }
 

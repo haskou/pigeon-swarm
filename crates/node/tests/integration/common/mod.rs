@@ -29,6 +29,7 @@ use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId, mailbox_v1 as 
 
 pub mod intro_node;
 pub mod linking;
+pub mod log_watch;
 pub mod mailbox_owner;
 pub mod raw_v1;
 pub mod records;

@@ -19,8 +19,6 @@
 
 use crate::common;
 
-use std::fmt::Write as _;
-
 use common::{
     NodeProcess, TestClient,
     intro_node::{queue_key_of, read_challenge_request, read_request, reserve_request},
@@ -50,47 +48,10 @@ const PUT_MARKER: &[u8] = b"PLANTED-PUT-BLOB-5c0e8d12a7b3";
 /// A line of the node's log names its target right after the level.
 const CAPPED_TARGETS: [&str; 1] = ["quinn_proto"];
 
-/// How many leading bytes of a secret must match for it to count as printed:
-/// long enough that two random values never collide, short enough that a
-/// value truncated by a `Debug` impl is still caught.
-const MATCH_PREFIX: usize = 12;
-
 /// A value that must not reach the output, with a label for the failure.
 struct Planted {
     label: &'static str,
     bytes: Vec<u8>,
-}
-
-/// Every way a log call could render `bytes`, all derived from the leading
-/// [`MATCH_PREFIX`] bytes (the whole value if shorter).
-fn renderings(bytes: &[u8]) -> Vec<String> {
-    let head = &bytes[..bytes.len().min(MATCH_PREFIX)];
-    let hex = |upper: bool| {
-        head.iter()
-            .map(|byte| {
-                if upper {
-                    format!("{byte:02X}")
-                } else {
-                    format!("{byte:02x}")
-                }
-            })
-            .collect::<String>()
-    };
-    let decimal = |separator: &str| {
-        head.iter()
-            .map(u8::to_string)
-            .collect::<Vec<_>>()
-            .join(separator)
-    };
-    let escaped = head.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "\\x{byte:02x}");
-        text
-    });
-    let mut forms = vec![hex(false), hex(true), decimal(", "), decimal(","), escaped];
-    if head.iter().all(u8::is_ascii_graphic) {
-        forms.push(String::from_utf8_lossy(head).into_owned());
-    }
-    forms
 }
 
 /// The labels of the planted values found in `output`, in any rendering.
@@ -98,7 +59,7 @@ fn leaked(output: &str, planted: &[Planted]) -> Vec<String> {
     planted
         .iter()
         .flat_map(|value| {
-            renderings(&value.bytes)
+            common::log_watch::renderings(&value.bytes)
                 .into_iter()
                 .filter(|form| output.contains(form.as_str()))
                 .map(|form| format!("{} as {form}", value.label))
@@ -451,7 +412,7 @@ fn the_detector_finds_a_value_in_every_rendering_and_ignores_others() {
         label: "secret",
         bytes: secret.clone(),
     }];
-    for form in renderings(&secret) {
+    for form in common::log_watch::renderings(&secret) {
         let line = format!("TRACE x: got {form} end");
         assert_eq!(leaked(&line, &planted).len(), 1, "missed rendering {form}");
     }

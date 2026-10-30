@@ -59,8 +59,8 @@ impl LinkingService {
         if !self.serves_linking() {
             return CloseOutcome::Denied;
         }
-        let now_ms = self.now_ms();
-        self.expire(now_ms);
+        let now_ms = self.lifetimes.now_ms();
+        self.lifetimes.expire(now_ms);
 
         // Step 2: the nonce first. It is spent by this try, whatever follows.
         let queue = linking_queue_key(&close.account_id);
@@ -74,7 +74,7 @@ impl LinkingService {
         }
         // Step 3: a live bundle, and its proof, verified outside the lock.
         let bundle = {
-            let state = lock(&self.state);
+            let state = lock(&self.lifetimes.state);
             let Some(live) = state.get(&close.account_id) else {
                 return CloseOutcome::Denied;
             };
@@ -93,11 +93,11 @@ impl LinkingService {
         // Step 4: the delete, one step under the registry lock with the prefix
         // count, the binding and the blobs. A racing close that deleted the
         // entry first wins; this one answers `DENIED`.
-        let mut state = lock(&self.state);
+        let mut state = lock(&self.lifetimes.state);
         if state.remove(&close.account_id).is_none() {
             return CloseOutcome::Denied;
         }
-        self.delete_queue(&close.account_id);
+        self.lifetimes.delete_queue(&close.account_id);
         CloseOutcome::Closed
     }
 }

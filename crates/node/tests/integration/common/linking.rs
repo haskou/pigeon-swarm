@@ -103,7 +103,34 @@ impl Invitation {
     pub fn at(clock: &ManualClock, created_at_ms: u64) -> Self {
         let temporary = TemporaryIdentity::generate(clock).unwrap();
         let bundle = sign_linking_bundle(&temporary, created_at_ms).unwrap();
-        Self { temporary, bundle }
+        Self::planted(temporary, bundle)
+    }
+
+    /// The invitation, with every value that must never be logged registered
+    /// with the log watch (SL-T610 A36): the account, the queue key, the
+    /// identity key, the device key and the signed fields of the bundle.
+    fn planted(temporary: TemporaryIdentity, bundle: VerifiedLinkingBundle) -> Self {
+        let invitation = Self { temporary, bundle };
+        let bytes = invitation.bytes();
+        let watch = super::log_watch::plant_bytes;
+        watch("temporary account id", &invitation.account_id());
+        watch("temporary queue key", invitation.queue_key().as_bytes());
+        watch("bundle head", bytes);
+        watch("temporary identity key", &bytes[IDENTITY_AT..DEVICE_AT]);
+        watch(
+            "temporary device key",
+            &bytes[DEVICE_AT..REGISTRATION_ID_AT],
+        );
+        watch(
+            "signed prekey",
+            &bytes[SIGNED_PREKEY_AT..SIGNED_PREKEY_SIGNATURE_AT],
+        );
+        watch(
+            "kyber prekey",
+            &bytes[KYBER_PREKEY_AT..KYBER_PREKEY_SIGNATURE_AT],
+        );
+        watch("bundle signature", &bytes[BUNDLE_SIGNATURE_AT..]);
+        invitation
     }
 
     /// An invitation stamped with the node's own time.
@@ -119,7 +146,7 @@ impl Invitation {
             TemporaryIdentity::generate_with_registration_id(node.clock.as_ref(), registration_id)
                 .unwrap();
         let bundle = sign_linking_bundle(&temporary, now_ms(node)).unwrap();
-        Self { temporary, bundle }
+        Self::planted(temporary, bundle)
     }
 
     /// The same temporary identity signing again at `created_at_ms`: other
@@ -579,4 +606,85 @@ pub fn linking_service_in(
         accounts,
         limits,
     })
+}
+
+// --- the life of the temporary queue (PS-617) ---
+
+/// The node settings that lift the publish rate to its ceiling, so a test that
+/// counts live slots is never refused for a spent token instead.
+pub const ROOMY_RATE: [&str; 4] = [
+    "--linking-publish-per-hour",
+    "60",
+    "--linking-publish-burst",
+    "20",
+];
+
+/// A fresh invitation published from `prefix`; panics unless the node applied
+/// it.
+pub fn published_from(node: &IntroNode, prefix: u32) -> Invitation {
+    let invitation = Invitation::now(node);
+    assert_eq!(
+        publish_as(node, prefix, invitation.bytes()),
+        Response::PublishLinkingBundle
+    );
+    invitation
+}
+
+/// Whether `prefix` can still publish one more live bundle (and does, taking a
+/// slot). Run it on a node with [`ROOMY_RATE`], or a spent token answers like a
+/// full prefix.
+pub fn takes_a_slot(node: &IntroNode, prefix: u32) -> bool {
+    let invitation = Invitation::now(node);
+    match publish_as(node, prefix, invitation.bytes()) {
+        Response::PublishLinkingBundle => true,
+        other => {
+            assert_eq!(
+                other,
+                Response::Error(pigeon_proto::mailbox_v1::ErrorCode::QuotaExceeded)
+            );
+            false
+        }
+    }
+}
+
+/// How many more live bundles `prefix` can take right now, up to `most`.
+pub fn free_slots(node: &IntroNode, prefix: u32, most: usize) -> usize {
+    (0..most).take_while(|_| takes_a_slot(node, prefix)).count()
+}
+
+/// One blob of the real flow (`ReserveIntro`, then `PutIntro` with its ticket)
+/// into the temporary queue of `account_id`, written from the source prefix
+/// `writer`.
+pub fn deliver_from(
+    node: &IntroNode,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+    writer: u32,
+    blob: Vec<u8>,
+) -> Response {
+    let peer = PeerId::random();
+    let source = Some(SourcePrefix::V4(writer));
+    let reserve = Request::ReserveIntro(ReserveIntro {
+        account_id: *account_id,
+        device_id: LINKING_DEVICE_ID,
+    });
+    let Response::ReserveIntro { ticket } = node.handle_from(&peer, source, &reserve) else {
+        return denied();
+    };
+    let put = Request::PutIntro(PutIntro {
+        account_id: *account_id,
+        device_id: LINKING_DEVICE_ID,
+        ticket,
+        blob,
+    });
+    node.handle_from(&peer, source, &put)
+}
+
+/// The rows `intro.db` holds, read through a second connection to the file on
+/// disk (not through the service): the evidence that a delete reached the file.
+pub fn stored_intro_rows(node: &IntroNode) -> usize {
+    pigeon_node::intro::store::IntroStore::open(&node.data_dir().join("intro.db"))
+        .unwrap()
+        .usage()
+        .unwrap()
+        .len()
 }

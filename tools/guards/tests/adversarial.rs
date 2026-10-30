@@ -35,6 +35,7 @@ const FIXTURES: &[&str] = &[
     "draw-site-escapes",
     "shebang-comment",
     "cfg-invisible-space",
+    "cfg-select-escapes",
     "lint-renamed-names",
     "lint-hyphenated-flags",
     "lint-inline-tables",
@@ -638,6 +639,29 @@ fn an_invisible_space_inside_a_platform_cfg_does_not_hide_it() {
             "pigeon-node: src/lib.rs:4: platform cfg",
             "pigeon-node: src/lib.rs:7: platform cfg",
             "pigeon-node: src/lib.rs:11: platform cfg",
+        ],
+    );
+}
+
+#[test]
+fn cfg_select_escapes_are_refused() {
+    // PS-802 review: the renamed import (9), the expression arm with a bare
+    // `unix` (13), the `$p:meta` predicate (19), the macro forwarding the
+    // call (27), the unclosed body (32), the re-export (34), the renamed
+    // prelude-path import (35) and the macro argument (36) are all platform
+    // hits.
+    assert_reports(
+        "cfg-select-escapes",
+        &[(Rule::PlatformCfg, "pigeon-node"); 8],
+        &[
+            "pigeon-node: src/lib.rs:9: platform cfg",
+            "pigeon-node: src/lib.rs:13: platform cfg",
+            "pigeon-node: src/lib.rs:19: platform cfg",
+            "pigeon-node: src/lib.rs:27: platform cfg",
+            "pigeon-node: src/lib.rs:32: platform cfg",
+            "pigeon-node: src/lib.rs:34: platform cfg",
+            "pigeon-node: src/lib.rs:35: platform cfg",
+            "pigeon-node: src/lib.rs:36: platform cfg",
         ],
     );
 }

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (PS-802): `cfg_select!` escapes a review found. The
+# macro expands to code the lexical scan cannot read; a non-platform member
+# must still be refused for the expression arm, the rename, the macro that
+# forwards the call, the metavariable predicate and the unclosed body.
+[workspace]
+resolver = "3"
+members = ["crates/node"]

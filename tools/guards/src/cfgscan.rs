@@ -31,7 +31,20 @@
 //!   suffix while walking the environment (`key.ends_with("TARGET_OS")`).
 //!   The adversarial fixture `assembled-build-probe` pins this down.
 //!
+//! `cfg_select!` (PS-802) fails closed. Its arms write the predicate before
+//! `=>` instead of inside `cfg(…)`, so the predicate is checked directly and
+//! a bare `unix` or `windows` arm is reported. Every `cfg_select` identifier
+//! is a platform hit unless it is a fully parsed invocation (`cfg_select` `!`
+//! a delimited body, every arm parsed) whose predicates contain no `$` and
+//! name no platform key. A rename (`use std::cfg_select as pick`), a
+//! re-export, a macro forwarding `cfg_select!{ $($t)* }`, a `$p:meta`
+//! predicate, an unclosed body or an arm that does not parse could expand to
+//! code this lexical scan cannot read, so each of them is reported. The
+//! workspace uses `cfg_select` nowhere, so nothing current is flagged.
+//!
 //! Review catches these; the guard covers the direct forms.
+
+mod select;
 
 use crate::lexer::{
     is_ident_char, matching_paren, rustc_whitespace, strip_comments, strip_comments_and_literals,
@@ -127,10 +140,31 @@ pub fn platform_cfgs(src: &str) -> Vec<CfgHit> {
             index = end + 1;
             continue;
         }
+        if ident == "cfg_select" {
+            match select::scan(&code, index) {
+                select::ScanResult::Clean => {}
+                select::ScanResult::Platform(arm_starts) => {
+                    // The arm bodies stay in the scan: they may hold a nested
+                    // `cfg` or a `target_*` key of their own.
+                    for arm_start in arm_starts {
+                        let newlines = code[index..arm_start]
+                            .iter()
+                            .filter(|&&k| k == '\n')
+                            .count();
+                        hit_lines.push(line + newlines);
+                    }
+                }
+                select::ScanResult::Unparsed => hit_lines.push(line),
+            }
+        }
         if TARGET_KEYS.contains(&ident.as_str()) && hit_lines.last() != Some(&line) {
             hit_lines.push(line);
         }
     }
+    // Arm predicates are recorded when the macro name is seen, before the
+    // rest of the invocation, so the lines are not necessarily in order yet.
+    hit_lines.sort_unstable();
+    hit_lines.dedup();
     hits(src, hit_lines)
 }
 
@@ -289,6 +323,162 @@ fn g<'a>(x: &'a str) -> &'a str { x }
         let src = "const Q: char = '\"';\n#[cfg(unix)]\nfn h() {}\n";
         assert_eq!(lines(src), vec![2]);
         let src = "let s = r#\"x\"#; #[cfg(windows)] fn i() {}\n";
+        assert_eq!(lines(src), vec![1]);
+    }
+
+    #[test]
+    fn a_cfg_select_arm_with_bare_unix_is_a_platform_cfg() {
+        let src = "\
+cfg_select! {
+    unix => { fn f() {} }
+    _ => { fn f() {} }
+}
+";
+        assert_eq!(lines(src), vec![2]);
+    }
+
+    #[test]
+    fn a_cfg_select_arm_with_bare_windows_is_a_platform_cfg() {
+        let src = "cfg_select! { windows => { fn f() {} } _ => { fn f() {} } }\n";
+        assert_eq!(lines(src), vec![1]);
+    }
+
+    #[test]
+    fn a_cfg_select_arm_with_unix_nested_in_any_is_a_platform_cfg() {
+        let src = "\
+std::cfg_select! {
+    any(unix, feature = \"x\") => { fn f() {} }
+    all(windows, not(target_os = \"linux\")) => { fn f() {} }
+    _ => { fn f() {} }
+}
+";
+        assert_eq!(lines(src), vec![2, 3]);
+    }
+
+    #[test]
+    fn a_path_qualified_std_cfg_select_is_scanned() {
+        let src = "\
+fn f() {
+    std::cfg_select! {
+        unix => { fn g() {} }
+        _ => { fn g() {} }
+    }
+    core::cfg_select! {
+        windows => { fn g() {} }
+        _ => { fn g() {} }
+    }
+}
+";
+        assert_eq!(lines(src), vec![3, 7]);
+    }
+
+    #[test]
+    fn a_cfg_select_with_parenthesis_or_bracket_delimiters_is_scanned() {
+        let src = "\
+core::cfg_select!( windows => { fn f() {} } _ => { fn f() {} } );
+cfg_select![ unix => { fn f() {} } _ => { fn f() {} } ];
+";
+        assert_eq!(lines(src), vec![1, 2]);
+    }
+
+    #[test]
+    fn a_cfg_select_with_only_feature_arms_is_not_a_platform_cfg() {
+        let src = "\
+cfg_select! {
+    feature = \"x\" => { fn f() {} }
+    test => { fn f() {} }
+    _ => { fn f() {} }
+}
+";
+        assert!(lines(src).is_empty(), "{:?}", platform_cfgs(src));
+    }
+
+    #[test]
+    fn a_cfg_select_arm_body_naming_unix_in_a_string_or_ident_does_not_count_as_a_predicate() {
+        let src = "\
+cfg_select! {
+    feature = \"x\" => { let unix = 1; let s = \"windows\"; }
+    _ => { fn f() {} }
+}
+";
+        assert!(lines(src).is_empty(), "{:?}", platform_cfgs(src));
+    }
+
+    #[test]
+    fn a_cfg_select_target_os_arm_stays_reported() {
+        let src = "\
+cfg_select! {
+    target_os = \"linux\" => { fn f() {} }
+    _ => { fn f() {} }
+}
+";
+        assert_eq!(lines(src), vec![2]);
+    }
+
+    #[test]
+    fn an_expression_arm_with_bare_unix_is_a_platform_cfg() {
+        // PS-802 review: the body is an expression, not a delimited group.
+        let src = "cfg_select! { unix => 2, _ => 3 }\n";
+        assert_eq!(lines(src), vec![1]);
+    }
+
+    #[test]
+    fn a_first_expression_arm_with_unix_is_a_platform_cfg() {
+        let src = "\
+cfg_select! {
+    unix => if cfg!(feature = \"x\") { 1 } else { 2 },
+    _ => 3,
+}
+";
+        assert_eq!(lines(src), vec![2]);
+    }
+
+    #[test]
+    fn a_renamed_cfg_select_import_is_a_platform_cfg() {
+        let src = "use std::cfg_select as pick;\n";
+        assert_eq!(lines(src), vec![1]);
+    }
+
+    #[test]
+    fn a_reexported_cfg_select_is_a_platform_cfg() {
+        let src = "pub use core::cfg_select;\n";
+        assert_eq!(lines(src), vec![1]);
+    }
+
+    #[test]
+    fn a_cfg_select_forwarded_by_macro_rules_is_a_platform_cfg() {
+        let src = "\
+macro_rules! forward {
+    ($($token:tt)*) => { cfg_select! { $($token)* } };
+}
+";
+        // Fail closed: the hit is the `cfg_select` token, on line 2.
+        assert_eq!(lines(src), vec![2]);
+    }
+
+    #[test]
+    fn a_cfg_select_passed_as_a_macro_argument_is_a_platform_cfg() {
+        let src = "call!(cfg_select);\n";
+        assert_eq!(lines(src), vec![1]);
+    }
+
+    #[test]
+    fn a_dollar_predicate_in_cfg_select_is_a_platform_cfg() {
+        let src = "\
+cfg_select! {
+    $p:meta => { fn f() {} }
+    _ => { fn f() {} }
+}
+";
+        assert_eq!(lines(src), vec![1]);
+    }
+
+    #[test]
+    fn an_unclosed_cfg_select_is_a_platform_cfg() {
+        let src = "\
+cfg_select! {
+    unix => { fn f() {} }
+";
         assert_eq!(lines(src), vec![1]);
     }
 

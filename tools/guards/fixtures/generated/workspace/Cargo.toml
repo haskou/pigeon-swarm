@@ -6,4 +6,4 @@
 # one clippy.toml per member rendered from the blocks that member loads.
 [workspace]
 resolver = "3"
-members = ["digest010", "digest011", "rand09", "rand010", "randcore06", "tokio"]
+members = ["digest010", "digest011", "rand09", "rand010", "randcore06", "tokio", "tokioweb"]

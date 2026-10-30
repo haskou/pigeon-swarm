@@ -200,9 +200,17 @@ fn closure_problems(
     }
 }
 
-/// The recorded `dependents` of a closure table against the lock.
+/// The recorded `dependents` of a closure table against the lock, and its
+/// `unread` list against both. A closure of a workspace member read from the
+/// readers store has no dependents; its unread crates are among its own.
 fn dependent_problems(closure: &Closure, graph: &Graph<'_>, label: &str, out: &mut Vec<String>) {
-    let Ok(now) = dependents::of_package(graph, closure) else {
+    let from_readers = closure.store.as_deref() == Some("readers");
+    let now = if from_readers {
+        Ok(Vec::new())
+    } else {
+        dependents::of_package(graph, closure)
+    };
+    let Ok(now) = now else {
         return;
     };
     let Some(recorded) = &closure.dependents else {
@@ -219,6 +227,49 @@ fn dependent_problems(closure: &Closure, graph: &Graph<'_>, label: &str, out: &m
             "{label}: `{gone}` is in `dependents` but no longer depends on `{}`; regenerate",
             closure.docs_package
         ));
+    }
+    let candidates: Vec<&String> = if from_readers {
+        closure
+            .crates
+            .iter()
+            .flatten()
+            .filter(|line| !line.ends_with(" path"))
+            .collect()
+    } else {
+        recorded.iter().collect()
+    };
+    let Some(unread) = &closure.unread else {
+        out.push(format!(
+            "{label}: no `unread` list: which crates the generator could not read is not recorded; run just clippy-sets-regenerate"
+        ));
+        return;
+    };
+    for line in unread.iter().filter(|line| !candidates.contains(line)) {
+        out.push(format!(
+            "{label}: `unread` lists `{line}`, which is neither a dependent nor a crate of the closure; regenerate"
+        ));
+    }
+}
+
+fn reach_problems(closures: &[&Closure], blocks: &[&Block], out: &mut Vec<String>) {
+    for block in blocks {
+        let Some(closure) = closures
+            .iter()
+            .find(|closure| closure.member == block.spec.member)
+        else {
+            continue;
+        };
+        let from_readers = closure.store.as_deref() == Some("readers");
+        if block.spec.selector.reads_closure() != from_readers {
+            out.push(format!(
+                "{}: block `{}` ({}) reads the closure table `{}`, which {} (the selectors `returning` and `taking-bound` read a closure table with `store = \"readers\"`, the others one with a documentation package)",
+                at(block.line),
+                block.spec.id,
+                block.spec.selector.name(),
+                closure.member,
+                if from_readers { "is a member closure" } else { "is a package closure" }
+            ));
+        }
     }
 }
 
@@ -288,10 +339,30 @@ pub(crate) fn check(
     }
     package_problems(&blocks, locked, pins, &mut outcome.problems);
     closure_problems(&closures, &blocks, graph, &mut outcome.problems);
+    reach_problems(&closures, &blocks, &mut outcome.problems);
     outcome
         .problems
         .extend(inventory.problems(&blocks, &closures));
-    dependents::gate_problems(&blocks, &closures, graph, inventory, &mut outcome.problems);
+    let std_unread: Vec<String> = tables
+        .iter()
+        .find_map(|table| match table {
+            Table::Stamp(stamp) => stamp
+                .fields
+                .as_ref()
+                .map(|fields| fields.std_unread.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    outcome
+        .problems
+        .extend(inventory.std_unread_problem(&std_unread));
+    dependents::gate_problems(
+        &blocks,
+        &closures,
+        &std_unread,
+        inventory,
+        &mut outcome.problems,
+    );
     outcome
         .problems
         .extend(stamp::check(tables, graph, &files.stamp));

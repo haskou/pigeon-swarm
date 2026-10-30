@@ -156,6 +156,99 @@ pub const EXCLUDED_TRAITS: &[Row] = &[
     ),
 ];
 
+/// The functions a `returning` or `taking-bound` block matches and no clippy path
+/// can name, each reviewed (`Trait::method` for a trait impl that returns the
+/// type only through the impl's `Self` or an associated type, a ban on the trait
+/// item would reach every implementor; `Owner::method` for a method whose owner
+/// has no public path in its document). A hit with no row stops the
+/// regeneration, and so does a row no block hits.
+pub const INDIRECT_RETURNS: &[Row] = &[
+    (
+        "core::future::future::Future::poll for async_io::Timer",
+        "awaiting an `async_io::Timer` yields the std Instant of the tick (`type Output = Instant`); the trait item returns Poll<Self::Output> for every future, so no path bans one future. The timer is made by `Timer::after`, `at` or `interval`, which return a Timer and not an Instant; keeping it out of product code is the job of the clock port boundary (PS-765), not of this block",
+    ),
+    (
+        "futures_core::stream::Stream::poll_next for async_io::Timer",
+        "the Stream impl of an `async_io::Timer` yields the std Instant of each tick through Self::Item; the trait item returns Poll<Option<Self::Item>> for every stream, so no path bans one stream; the timer is made by `Timer::interval`, which the clock port of PS-765 must keep behind its own boundary",
+    ),
+    (
+        "core::borrow::Borrow::borrow for time::instant::Instant",
+        "`time::Instant` hands out a reference to the std Instant it already holds: no new clock reading (the wrapper's own `now()` does not return a std Instant, see the hand-back of PS-793)",
+    ),
+    (
+        "core::convert::AsRef::as_ref for time::instant::Instant",
+        "`time::Instant` hands out a reference to the std Instant it already holds: no new clock reading",
+    ),
+    (
+        "core::clone::Clone::clone for std::time::Instant",
+        "copies an Instant that already exists (a returning block: no new clock reading); the trait item returns Self for every type",
+    ),
+    (
+        "core::convert::From::from for std::time::Instant",
+        "converts an Instant that already exists (tokio or time to std); the new reading is banned at its source by the block of `Instant::now`, and the trait item returns Self for every type",
+    ),
+    (
+        "core::ops::arith::Add::add for std::time::Instant",
+        "an Instant plus a Duration: derived from an Instant that already exists; the trait item returns Self::Output for every type",
+    ),
+    (
+        "core::ops::arith::Sub::sub for std::time::Instant",
+        "an Instant minus a Duration: derived from an Instant that already exists; the trait item returns Self::Output for every type",
+    ),
+    (
+        "proptest::arbitrary::traits::Arbitrary::arbitrary_with for std::time::Instant",
+        "proptest is a dev-dependency of crates/crypto and crates/image only: its strategies feed tests and no product code links it",
+    ),
+    (
+        "time::ext::instant::InstantExt::checked_add_signed for std::time::Instant",
+        "an Instant moved by a signed Duration: derived from an Instant that already exists",
+    ),
+    (
+        "time::ext::instant::InstantExt::checked_sub_signed for std::time::Instant",
+        "an Instant moved by a signed Duration: derived from an Instant that already exists",
+    ),
+    (
+        "core::clone::Clone::clone for tokio::time::instant::Instant",
+        "copies an Instant that already exists (a returning block: no new clock reading); the trait item returns Self for every type",
+    ),
+    (
+        "core::convert::From::from for tokio::time::instant::Instant",
+        "converts an Instant that already exists (std to tokio); the std instant is banned at its source by its own block, and the trait item returns Self for every type",
+    ),
+    (
+        "core::ops::arith::Add::add for tokio::time::instant::Instant",
+        "an Instant plus a Duration: derived from an Instant that already exists; the trait item returns Self::Output for every type",
+    ),
+    (
+        "core::ops::arith::Sub::sub for tokio::time::instant::Instant",
+        "an Instant minus a Duration: derived from an Instant that already exists; the trait item returns Self::Output for every type",
+    ),
+    (
+        "futures_core::stream::Stream::poll_next for libp2p_mdns::behaviour::timer::Timer<tokio::time::interval::Interval>",
+        "the mDNS tick timer of libp2p yields a tokio Instant through Self::Item; the trait item returns Poll<Option<Self::Item>> for every stream, so no path bans one stream; the interval itself is made by `tokio::time::interval` inside libp2p-mdns, which the clock port of PS-765 must keep behind its own boundary",
+    ),
+    (
+        "libsignal_protocol::handshake::Handshake::initiate for libsignal_protocol::pqxdh::Pqxdh",
+        "`Handshake` and `Pqxdh` are `pub(crate)` in libsignal-protocol b2a5c30, so no workspace code can reach `Handshake::initiate`; its public faces are already entries of the block",
+    ),
+    (
+        "libsignal_protocol::kem::DynParameters::encapsulate for generic T",
+        "`DynParameters` and `parameters()` are private in libsignal-protocol b2a5c30, so this blanket `encapsulate` over every `Parameters` cannot be called from workspace code; its public faces are already entries of the block",
+    ),
+    (
+        "libsignal_protocol::kem::DynParameters::generate for generic T",
+        "`DynParameters` and `parameters()` are private in libsignal-protocol b2a5c30, so this blanket `generate` over every `Parameters` cannot be called from workspace code; its public faces are already entries of the block",
+    ),
+    (
+        "libsignal_protocol::kem::Parameters::encapsulate for libsignal_protocol::kem::kyber1024::Parameters",
+        "`Parameters` and `parameters()` are private in libsignal-protocol b2a5c30, so no workspace code can call `encapsulate` on `kyber1024::Parameters`; its public faces are already entries of the block",
+    ),
+    (
+        "libsignal_protocol::kem::Parameters::generate for libsignal_protocol::kem::kyber1024::Parameters",
+        "`Parameters` and `parameters()` are private in libsignal-protocol b2a5c30, so no workspace code can call `generate` on `kyber1024::Parameters`; its public faces are already entries of the block",
+    ),
+];
+
 /// The reason `definition_path` is excluded by `rows`, if it is.
 #[must_use]
 pub fn exclusion_reason(rows: &[Row], definition_path: &str) -> Option<&'static str> {

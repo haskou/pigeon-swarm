@@ -45,6 +45,11 @@ pub struct Fields {
     /// `<count> sha256:<hex>` of the locked registry and git crates: the
     /// crates that could add a method to a `std` type, none of them read.
     pub std_dependents: String,
+    /// The locked registry and git crates of `std-dependents` that no
+    /// document of the readers store holds on a triple where cargo builds them
+    /// (see [`super::block::Closure::unread`]): their extension traits for a
+    /// `std` type are unread. Written by the generator.
+    pub std_unread: Vec<String>,
     /// `name version: feature,feature` for every crate read, sorted.
     pub features: Vec<String>,
 }
@@ -56,6 +61,8 @@ pub struct Inputs<'a> {
     /// The lock entries of every crate a `std` type could get a method from
     /// (see [`super::dependents::of_std`]), sorted.
     pub std_dependents: &'a [String],
+    /// The ones of them the generator did not read (see [`Fields::std_unread`]).
+    pub std_unread: &'a [String],
     /// The channel of `rust-toolchain.toml`.
     pub toolchain: &'a str,
     /// The nightly date.
@@ -84,6 +91,11 @@ impl Stamp {
         text += &quoted("tool-sha", &fields.tool_sha);
         text += &quoted("locked", &fields.locked);
         text += &quoted("std-dependents", &fields.std_dependents);
+        text += "std-unread = [\n";
+        for entry in &fields.std_unread {
+            let _ = writeln!(text, "    \"{entry}\",");
+        }
+        text += "]\n";
         text += "features = [\n";
         for entry in &fields.features {
             let _ = writeln!(text, "    \"{entry}\",");
@@ -105,6 +117,7 @@ pub fn compute(inputs: &Inputs<'_>) -> Result<Fields, String> {
         tool_sha: tool_sha(inputs.tool_files)?,
         locked: locked_digest(inputs.crates_read)?,
         std_dependents: locked_digest(inputs.std_dependents)?,
+        std_unread: inputs.std_unread.to_vec(),
         features: features(inputs.metadata, inputs.crates_read)?,
     })
 }
@@ -181,7 +194,9 @@ pub struct Sources<'a> {
     pub metadata: Result<String, String>,
 }
 
-pub use read::{features, locked_digest, resolved_metadata, tool_files, tool_sha};
+pub use read::{
+    features, locked_digest, resolved_metadata, resolved_metadata_for, tool_files, tool_sha,
+};
 
 /// The stable-side check of the stamp: recompute every field from the
 /// committed files and report each that differs. One stamp table is required
@@ -234,6 +249,7 @@ pub(crate) fn check(tables: &[Table], graph: &Graph<'_>, sources: &Sources<'_>) 
         compute(&Inputs {
             crates_read: &crates_read,
             std_dependents: &std_dependents,
+            std_unread: &recorded.std_unread,
             toolchain: &toolchain,
             nightly: &nightly,
             tool_files,
@@ -241,10 +257,24 @@ pub(crate) fn check(tables: &[Table], graph: &Graph<'_>, sources: &Sources<'_>) 
         })
     });
     match fresh {
-        Ok(fresh) => problems(recorded, &fresh)
-            .into_iter()
-            .map(|message| format!("{label}: {message}"))
-            .collect(),
+        Ok(fresh) => {
+            let mut found = problems(recorded, &fresh);
+            // What was not read can only be one of the crates that could add a
+            // method to a std type; the rest of the list is the generator's.
+            for line in recorded
+                .std_unread
+                .iter()
+                .filter(|line| !std_dependents.contains(line))
+            {
+                found.push(format!(
+                    "`std-unread` lists `{line}`, which is not a locked registry or git crate: regenerate"
+                ));
+            }
+            found
+                .into_iter()
+                .map(|message| format!("{label}: {message}"))
+                .collect()
+        }
         Err(reason) => vec![format!("{label}: the stamp cannot be recomputed: {reason}")],
     }
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::Inventory;
+use super::{Inventory, unread_digest};
 use crate::clippybans::parse_list;
 use crate::generated::block::{Block, Closure, Table};
 
@@ -22,7 +22,7 @@ fn list() -> String {
 fn inventory() -> Inventory {
     Inventory::parse(
         "dig-hash|methods-of|dig::Hash|dig|1.0.0|docs-dig|all|none\ndig-update|methods-of|dig::Update|dig|1.0.0|docs-dig|all|none",
-        "docs-dig|dig|1.0.0|-|all",
+        "docs-dig|dig|1.0.0|-|all|-|-",
         "",
     )
     .expect("the planted inventory reads")
@@ -180,19 +180,19 @@ fn a_malformed_inventory_does_not_read() {
     assert!(Inventory::parse("", "", "owner|item").is_err());
     let twice = "a|methods-of|x::Y|x|1|m|all|none\na|methods-of|x::Z|x|1|m|all|none";
     assert!(Inventory::parse(twice, "", "").is_err());
-    let twice = "m|p|1|-|all\nm|q|1|-|all";
+    let twice = "m|p|1|-|all|-|-\nm|q|1|-|all|-|-";
     assert!(Inventory::parse("", twice, "").is_err());
 }
 
 #[test]
 fn the_committed_inventory_reads_and_every_block_has_its_closure_row() {
     let committed = Inventory::committed().expect("reads");
-    assert_eq!(committed.blocks.len(), 44);
-    assert_eq!(committed.closures.len(), 12);
+    assert_eq!(committed.blocks.len(), 51);
+    assert_eq!(committed.closures.len(), 14);
     for block in committed
         .blocks
         .iter()
-        .filter(|block| block.package != "std")
+        .filter(|block| block.member != "none")
     {
         assert!(
             committed
@@ -210,5 +210,79 @@ fn the_committed_inventory_reads_and_every_block_has_its_closure_row() {
     assert!(
         committed.unread.is_empty(),
         "a row of the unread list is a reviewed decision, added with its reason"
+    );
+}
+
+fn closure_with_unread(lines: &[&str]) -> String {
+    let rendered: String = lines
+        .iter()
+        .map(|line| {
+            [
+                "    \"", line, "\",
+",
+            ]
+            .concat()
+        })
+        .collect();
+    format!("{CLOSURE}unread = [\n{rendered}]\n\n")
+}
+
+#[test]
+fn an_empty_unread_list_digests_to_a_dash_and_the_order_of_lines_does_not_matter() {
+    assert_eq!(unread_digest(&[]), "-");
+    let a = unread_digest(&[
+        "x 1.0.0 crates.io".to_owned(),
+        "y 1.0.0 crates.io".to_owned(),
+    ]);
+    let b = unread_digest(&[
+        "y 1.0.0 crates.io".to_owned(),
+        "x 1.0.0 crates.io".to_owned(),
+    ]);
+    assert_eq!(a, b);
+    assert!(a.starts_with("sha256:"), "{a}");
+    assert_ne!(a, unread_digest(&["x 1.0.0 crates.io".to_owned()]));
+}
+
+#[test]
+fn an_unread_list_the_inventory_did_not_review_fails() {
+    let text = format!(
+        "{}{}{}",
+        closure_with_unread(&["x 1.0.0 crates.io"]),
+        block_table("dig-hash", "dig::Hash", "1.0.0"),
+        block_table("dig-update", "dig::Update", "1.0.0")
+    );
+    let found = problems(&inventory(), &text);
+    assert!(
+        mentions(&found, "the `unread` list digests to `sha256:"),
+        "{found:?}"
+    );
+    let digest = unread_digest(&["x 1.0.0 crates.io".to_owned()]);
+    let reviewed = Inventory::parse(
+        "dig-hash|methods-of|dig::Hash|dig|1.0.0|docs-dig|all|none\ndig-update|methods-of|dig::Update|dig|1.0.0|docs-dig|all|none",
+        &format!("docs-dig|dig|1.0.0|-|all|-|{digest}"),
+        "",
+    )
+    .expect("reads");
+    assert_eq!(problems(&reviewed, &text), Vec::<String>::new());
+}
+
+#[test]
+fn a_reviewed_list_that_a_table_no_longer_has_fails() {
+    let reviewed = Inventory::parse(
+        "dig-hash|methods-of|dig::Hash|dig|1.0.0|docs-dig|all|none\ndig-update|methods-of|dig::Update|dig|1.0.0|docs-dig|all|none",
+        "docs-dig|dig|1.0.0|-|all|-|sha256:abc",
+        "",
+    )
+    .expect("reads");
+    let text = format!(
+        "{}{}{}",
+        closure_with_unread(&[]),
+        block_table("dig-hash", "dig::Hash", "1.0.0"),
+        block_table("dig-update", "dig::Update", "1.0.0")
+    );
+    let found = problems(&reviewed, &text);
+    assert!(
+        mentions(&found, "the `unread` list digests to `-`"),
+        "{found:?}"
     );
 }

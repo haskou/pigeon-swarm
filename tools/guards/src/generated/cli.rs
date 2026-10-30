@@ -7,9 +7,9 @@
 use super::block::Table;
 use super::docs;
 use super::error::GenError;
-use super::exclusions::EXCLUDED_TRAITS;
+use super::exclusions::{EXCLUDED_TRAITS, INDIRECT_RETURNS};
 use super::regen::{Inputs, differences, regenerate};
-use super::{stamp, triples};
+use super::{readers, stamp, triples};
 use std::path::{Path, PathBuf};
 
 /// What the command did.
@@ -61,6 +61,29 @@ pub fn run(args: &[String]) -> Result<Outcome, GenError> {
         let manifest = docs::manifest(&root, &package, &version, &extra)?;
         return Ok(Outcome::Plan(vec![manifest]));
     }
+    if mode == "triples" {
+        return Ok(Outcome::Plan(
+            triples::MATRIX
+                .iter()
+                .map(|&triple| triple.to_owned())
+                .collect(),
+        ));
+    }
+    if mode == "readers-manifest" {
+        let root = option(args, "--root")?;
+        let triple = option(args, "--triple")?.to_string_lossy().into_owned();
+        let metadata = stamp::resolved_metadata_for(&root, &triple).map_err(GenError::malformed)?;
+        return Ok(Outcome::Plan(vec![readers::manifest(&metadata)?]));
+    }
+    if mode == "readers-missing" {
+        let root = option(args, "--root")?;
+        let triple = option(args, "--triple")?.to_string_lossy().into_owned();
+        let metadata = stamp::resolved_metadata_for(&root, &triple).map_err(GenError::malformed)?;
+        return Ok(Outcome::Plan(readers::missing(
+            &metadata,
+            &option(args, "--store")?,
+        )?));
+    }
     if mode == "docs-lock" {
         docs::check_lock(&option(args, "--root")?, &option(args, "--scratch")?)?;
         return Ok(Outcome::Plan(Vec::new()));
@@ -80,6 +103,14 @@ pub fn run(args: &[String]) -> Result<Outcome, GenError> {
     let toolchain = read(&root.join("rust-toolchain.toml"))?;
     let tool_files = stamp::tool_files(&root).map_err(GenError::malformed)?;
     let metadata = stamp::resolved_metadata(&root).map_err(GenError::malformed)?;
+    let mut triple_metadata = std::collections::BTreeMap::new();
+    for triple in triples::MATRIX {
+        triple_metadata.insert(
+            triple.to_owned(),
+            stamp::resolved_metadata_for(&root, triple).map_err(GenError::malformed)?,
+        );
+    }
+    let readers = option(args, "--readers").ok().filter(|path| path.is_dir());
     let regenerated = regenerate(&Inputs {
         list: &list,
         lock: &lock,
@@ -87,9 +118,12 @@ pub fn run(args: &[String]) -> Result<Outcome, GenError> {
         nightly: &nightly,
         stores: &stores,
         sysroot: &sysroot,
+        readers: readers.as_deref(),
+        triple_metadata: &triple_metadata,
         metadata: &metadata,
         tool_files: &tool_files,
         exclusions: EXCLUDED_TRAITS,
+        indirect: INDIRECT_RETURNS,
     })?;
     if mode == "write" {
         std::fs::write(&list_path, regenerated).map_err(|source| GenError::Io {
@@ -121,6 +155,10 @@ fn plan(root: &Path) -> Result<Outcome, GenError> {
         let Table::Closure(closure) = segment.table else {
             continue;
         };
+        // A closure of a workspace member is read from the readers store.
+        if closure.store.as_deref() == Some("readers") {
+            continue;
+        }
         let built = triples::expand(closure.triples.as_deref().unwrap_or("all"))
             .map_err(GenError::malformed)?;
         lines.push(format!(

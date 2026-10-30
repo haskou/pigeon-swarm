@@ -84,10 +84,20 @@ fn every_registry_and_git_crate_could_extend_a_std_type() {
     );
 }
 
-fn gate(applies: &str, inventory: &Inventory) -> Vec<String> {
-    let list = parse_list(&LIST.replace("APPLIES", applies)).expect("reads");
-    let packages = packages();
-    let graph = Graph::build(Path::new("Cargo.lock"), &packages, &[]).expect("graph");
+fn gate(applies: &str, unread: Option<&[&str]>, inventory: &Inventory) -> Vec<String> {
+    let mut text = LIST.replace("APPLIES", applies);
+    if let Some(unread) = unread {
+        let lines: String = unread
+            .iter()
+            .map(|line| ["    \"", line, "\",\n"].concat())
+            .collect();
+        text = text.replacen(
+            "docs-version = \"1.0.0\"\n",
+            &format!("docs-version = \"1.0.0\"\nunread = [\n{lines}]\n"),
+            1,
+        );
+    }
+    let list = parse_list(&text).expect("reads");
     let blocks: Vec<&Block> = list
         .tables
         .iter()
@@ -105,7 +115,7 @@ fn gate(applies: &str, inventory: &Inventory) -> Vec<String> {
         })
         .collect();
     let mut out = Vec::new();
-    gate_problems(&blocks, &closures, &graph, inventory, &mut out);
+    gate_problems(&blocks, &closures, &[], inventory, &mut out);
     out
 }
 
@@ -117,29 +127,56 @@ fn reading(rows: &[&str]) -> Inventory {
     Inventory::parse("", "", &unread.join("\n")).expect("reads")
 }
 
+const THREE: [&str; 3] = [
+    "gitlib 0.1.0 git+https://example.invalid/gitlib#abc",
+    "mid 1.0.0 crates.io",
+    "top 1.0.0 crates.io",
+];
+
 #[test]
 fn a_staged_block_with_unread_dependents_passes() {
-    assert_eq!(gate("none", &Inventory::empty()), Vec::<String>::new());
+    assert_eq!(
+        gate("none", Some(&THREE), &Inventory::empty()),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
 fn an_applied_block_with_unread_dependents_fails_and_names_them() {
-    let found = gate("all", &Inventory::empty());
+    let found = gate("all", Some(&THREE), &Inventory::empty());
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("3 locked crates"), "{found:?}");
     assert!(found[0].contains("gitlib 0.1.0"), "{found:?}");
-    assert!(found[0].contains("PS-793"), "{found:?}");
 }
 
 #[test]
-fn an_applied_block_passes_when_a_reviewed_row_covers_every_dependent() {
+fn an_applied_block_whose_dependents_were_all_read_passes() {
+    assert_eq!(
+        gate("all", Some(&[]), &Inventory::empty()),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn an_applied_block_without_a_recorded_unread_list_is_refused() {
+    let found = gate("all", None, &Inventory::empty());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("no `unread` list"), "{found:?}");
+}
+
+#[test]
+fn an_applied_block_passes_when_a_reviewed_row_covers_every_unread_crate() {
     let all = reading(&["gitlib 0.1.0", "mid 1.0.0", "top 1.0.0"]);
-    assert_eq!(gate("all", &all), Vec::<String>::new());
+    assert_eq!(gate("all", Some(&THREE), &all), Vec::<String>::new());
 }
 
 #[test]
-fn one_dependent_without_a_reviewed_row_keeps_the_block_refused() {
-    let found = gate("all", &reading(&["gitlib 0.1.0", "mid 1.0.0"]));
+fn one_unread_crate_without_a_reviewed_row_keeps_the_block_refused() {
+    let found = gate(
+        "all",
+        Some(&THREE),
+        &reading(&["gitlib 0.1.0", "mid 1.0.0"]),
+    );
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("1 locked crates"), "{found:?}");
     assert!(found[0].contains("top 1.0.0"), "{found:?}");
@@ -153,7 +190,7 @@ fn a_reviewed_row_of_another_closure_does_not_count() {
         "docs-other|mid 1.0.0|x\ndocs-other|top 1.0.0|x\ndocs-other|gitlib 0.1.0|x",
     )
     .expect("reads");
-    assert_eq!(gate("all", &other).len(), 1);
+    assert_eq!(gate("all", Some(&THREE), &other).len(), 1);
 }
 
 fn std_block(applies: &str, unsourced: &str) -> String {
@@ -162,10 +199,8 @@ fn std_block(applies: &str, unsourced: &str) -> String {
     )
 }
 
-fn std_gate(text: &str, inventory: &Inventory) -> Vec<String> {
+fn std_gate(text: &str, unread: &[String], inventory: &Inventory) -> Vec<String> {
     let list = parse_list(text).expect("reads");
-    let packages = packages();
-    let graph = Graph::build(Path::new("Cargo.lock"), &packages, &[]).expect("graph");
     let blocks: Vec<&Block> = list
         .tables
         .iter()
@@ -175,27 +210,35 @@ fn std_gate(text: &str, inventory: &Inventory) -> Vec<String> {
         })
         .collect();
     let mut out = Vec::new();
-    gate_problems(&blocks, &[], &graph, inventory, &mut out);
+    gate_problems(&blocks, &[], unread, inventory, &mut out);
     out
+}
+
+fn five() -> Vec<String> {
+    let graph_packages = packages();
+    let graph = Graph::build(Path::new("Cargo.lock"), &graph_packages, &[]).expect("graph");
+    of_std(&graph)
 }
 
 #[test]
 fn an_applied_std_block_is_refused_while_any_locked_crate_is_unread() {
-    let found = std_gate(&std_block("all", "none"), &Inventory::empty());
+    let found = std_gate(&std_block("all", "none"), &five(), &Inventory::empty());
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("5 locked crates"), "{found:?}");
 }
 
 #[test]
+fn an_applied_std_block_passes_when_every_locked_crate_was_read() {
+    assert_eq!(
+        std_gate(&std_block("all", "none"), &[], &Inventory::empty()),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
 fn an_applied_std_block_with_a_platform_module_without_source_is_refused() {
-    let every_crate = Inventory::parse(
-        "",
-        "",
-        "std|base 1.0.0|x\nstd|mid 1.0.0|x\nstd|top 1.0.0|x\nstd|loner 1.0.0|x\nstd|gitlib 0.1.0|x",
-    )
-    .expect("reads");
     let text = std_block("all", "std::os::android [aarch64-linux-android]");
-    let found = std_gate(&text, &every_crate);
+    let found = std_gate(&text, &[], &Inventory::empty());
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("std::os::android"), "{found:?}");
     assert!(found[0].contains("no source"), "{found:?}");
@@ -206,15 +249,18 @@ fn a_reviewed_row_accepts_a_platform_module_without_source() {
     let reviewed = Inventory::parse(
         "",
         "",
-        "std|base 1.0.0|x\nstd|mid 1.0.0|x\nstd|top 1.0.0|x\nstd|loner 1.0.0|x\nstd|gitlib 0.1.0|x\nstd|std::os::android|read std/src/os/android of the pinned toolchain: no impl for a File",
+        "std|std::os::android|read std/src/os/android of the pinned toolchain: no impl for a File",
     )
     .expect("reads");
     let text = std_block("all", "std::os::android [aarch64-linux-android]");
-    assert_eq!(std_gate(&text, &reviewed), Vec::<String>::new());
+    assert_eq!(std_gate(&text, &[], &reviewed), Vec::<String>::new());
 }
 
 #[test]
 fn a_staged_std_block_with_a_platform_module_without_source_passes() {
     let text = std_block("none", "std::os::android [aarch64-linux-android]");
-    assert_eq!(std_gate(&text, &Inventory::empty()), Vec::<String>::new());
+    assert_eq!(
+        std_gate(&text, &five(), &Inventory::empty()),
+        Vec::<String>::new()
+    );
 }

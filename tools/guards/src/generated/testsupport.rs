@@ -122,6 +122,22 @@ impl Builder {
         self
     }
 
+    /// Any item, with its body written out (a function with a signature, an
+    /// impl with generics, an alias, an associated type).
+    #[must_use]
+    pub fn raw_item(
+        mut self,
+        id: u64,
+        name: Option<&str>,
+        visibility: &str,
+        kind: &str,
+        body: Value,
+    ) -> Builder {
+        self.items
+            .push(item(id, name, visibility, kind, body, Value::Null));
+        self
+    }
+
     /// An impl block. `trait_id` names a trait through `paths`; `for_id` the type.
     #[must_use]
     pub fn impl_block(
@@ -257,8 +273,8 @@ impl Builder {
         let stem = dir.join(format!("{}-{hash}", self.name));
         std::fs::write(stem.with_extension("json"), self.json().to_string()).expect("write json");
         let mut unit = format!(
-            "crate={}\nversion={}\nfeatures={features}\ntarget=host\nhash={hash}\nroot={root}\n",
-            self.name, self.version
+            "crate={}\npackage={}\nversion={}\nfeatures={features}\ntarget=host\nhash={hash}\nroot={root}\n",
+            self.name, self.name, self.version
         );
         for (rmeta_hash, dependency_root) in externs {
             unit.push_str(&["extern=", rmeta_hash, "=", dependency_root, "\n"].concat());

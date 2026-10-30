@@ -12,6 +12,12 @@ pub struct Selection {
     pub entries: BTreeSet<Entry>,
     /// Definition paths of the exclusion-list traits some impl hit.
     pub excluded: BTreeSet<String>,
+    /// Functions the selector matches and no clippy path names: `Trait::method`
+    /// of trait impls that return the type of a `returning` selector only through
+    /// the impl's `Self` or associated types while the trait's own item does not
+    /// (see [`super::Selector::returning`]), and methods of an owner with no
+    /// public path.
+    pub indirect: BTreeSet<String>,
     /// For a sysroot entry that exists on some platforms only: the
     /// alternatives, each a conjunction of `doc(cfg)` predicates (C3). An
     /// entry that is not here exists on every triple.
@@ -42,6 +48,7 @@ impl Selection {
     pub fn restrict_to(&self, triple: &str) -> Result<Selection, String> {
         let mut kept = Selection {
             excluded: self.excluded.clone(),
+            indirect: self.indirect.clone(),
             ..Selection::default()
         };
         for entry in &self.entries {

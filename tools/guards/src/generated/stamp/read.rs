@@ -26,10 +26,10 @@ const TOOL_ROOTS: [&str; 4] = [
 ];
 
 /// A file whose edits do not change what a regeneration writes: the files
-/// that only tests use, and the reviewed inventory, which the stable rule
+/// and the `tests` folders that only tests use, and the reviewed inventory, which the stable rule
 /// reads and the regeneration never does (its edits are reviewed rows).
 fn is_test_file(name: &str) -> bool {
-    name == "tests.rs" || name == "testsupport.rs" || name == "inventory.rs"
+    name == "tests.rs" || name == "tests" || name == "testsupport.rs" || name == "inventory.rs"
 }
 
 fn collect(root: &Path, relative: &str, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), String> {
@@ -112,9 +112,26 @@ fn sha256(data: &[u8]) -> Result<String, String> {
 /// # Errors
 /// If cargo cannot run or fails.
 pub fn resolved_metadata(root: &Path) -> Result<String, String> {
+    metadata_command(root, None)
+}
+
+/// [`resolved_metadata`] for the packages a build for `triple` resolves
+/// (`--filter-platform`).
+///
+/// # Errors
+/// If cargo cannot run or fails.
+pub fn resolved_metadata_for(root: &Path, triple: &str) -> Result<String, String> {
+    metadata_command(root, Some(triple))
+}
+
+fn metadata_command(root: &Path, triple: Option<&str>) -> Result<String, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let output = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
+    let mut command = Command::new(cargo);
+    command.args(["metadata", "--format-version", "1", "--locked", "--offline"]);
+    if let Some(triple) = triple {
+        command.args(["--filter-platform", triple]);
+    }
+    let output = command
         .arg("--manifest-path")
         .arg(root.join("Cargo.toml"))
         .output()

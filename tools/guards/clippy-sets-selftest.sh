@@ -47,13 +47,14 @@ run_wrapper() { # run_wrapper <hash> <features...>
   shift
   local cfg=()
   for argument in "$@"; do cfg+=(--cfg "feature=\"$argument\""); done
-  PATH="$scratch/bin:$PATH" CLIPPY_SETS_STORE="$scratch/store" CARGO_PKG_VERSION=1.2.3 \
+  PATH="$scratch/bin:$PATH" CLIPPY_SETS_STORE="$scratch/store" CARGO_PKG_NAME=digest-pkg CARGO_PKG_VERSION=1.2.3 \
     sh "$here/clippy-sets-rustdoc.sh" --crate-name digest "$scratch/src/digest/lib.rs" -o "$scratch/out" \
     --extern "dep=$scratch/target/dep/libdep-aaaa.rmeta" "${cfg[@]}" -C "metadata=$hash"
 }
 run_wrapper h1 std alloc
 unit=$(cat "$scratch/store/digest-h1.unit")
 check "unit record" "crate=digest
+package=digest-pkg
 version=1.2.3
 features=alloc,std
 target=host

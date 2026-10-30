@@ -843,7 +843,7 @@ fn a_list_without_generated_tables_fails_when_the_inventory_expects_them() {
     }];
     let inventory = Inventory::parse(
         "digest-011-mac|methods-of|digest::Mac|digest|0.11.3|docs-digest-0-11-3|all|none",
-        "docs-digest-0-11-3|digest|0.11.3|-|all",
+        "docs-digest-0-11-3|digest|0.11.3|-|all|-|-",
         "",
     )
     .unwrap();

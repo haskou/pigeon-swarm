@@ -8,15 +8,16 @@
 //! The stores are `<stores>/<member>/<triple>/`, one per `cargo doc` run of
 //! the matrix (condition C3); `std` blocks read the sysroot JSON.
 
-use super::block::{Block, Closure, Generated, Spec, Table, checksum};
+use super::block::{Block, Closure, Generated, SelectorKind, Spec, Table, checksum};
 use super::corpus::Corpus;
 use super::dependents;
 use super::error::GenError;
-use super::exclusions::{Row, unused_rows};
+use super::exclusions::{Row, exclusion_reason, unused_rows};
 use super::parse::{Segment, split};
 use super::platform;
+use super::readers::Reading;
 use super::rustdoc::FORMAT_VERSION;
-use super::select::{Selection, Selector, Version};
+use super::select::{Scope, Selection, Selector, Version};
 use super::stable::{channel, closure_lines};
 use super::stamp::{self, Stamp};
 use super::triples;
@@ -24,6 +25,9 @@ use crate::closure::Graph;
 use crate::lockfile;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+mod open;
+use open::{Corpora, Folders, corpus};
 
 /// What a regeneration reads.
 pub struct Inputs<'a> {
@@ -39,6 +43,12 @@ pub struct Inputs<'a> {
     pub stores: &'a Path,
     /// The folder with `std.json`, `core.json` and `alloc.json`.
     pub sysroot: &'a Path,
+    /// The readers store, `<readers>/<triple>/` (see [`super::readers`]), if
+    /// the run documented one.
+    pub readers: Option<&'a Path>,
+    /// `cargo metadata --format-version 1 --locked --offline --filter-platform
+    /// <triple>` for each triple of the matrix: what a build for it resolves.
+    pub triple_metadata: &'a BTreeMap<String, String>,
     /// The output of `cargo metadata --format-version 1 --locked --offline`.
     pub metadata: &'a str,
     /// The generator files, as [`stamp::tool_files`] returns them.
@@ -46,37 +56,15 @@ pub struct Inputs<'a> {
     /// The traits whose impls become no entry; production passes
     /// [`super::exclusions::EXCLUDED_TRAITS`]. A row that no block hits stops the run.
     pub exclusions: &'a [Row],
+    /// `Trait::method` of the trait impls a `returning` block reads as returning
+    /// its type only through `Self` or an associated type (see
+    /// [`super::exclusions::INDIRECT_RETURNS`]). A row that no block hits stops the
+    /// run, and so does a hit that has no row.
+    pub indirect: &'a [Row],
 }
-
-/// The corpora opened so far, by (member, triple).
-type Corpora = BTreeMap<(String, String), Corpus>;
 
 fn malformed(spec: &Spec, message: impl std::fmt::Display) -> GenError {
     GenError::malformed(format!("block `{}`: {message}", spec.id))
-}
-
-fn corpus<'c>(
-    corpora: &'c mut Corpora,
-    inputs: &Inputs<'_>,
-    member: &str,
-    triple: &str,
-) -> Result<&'c Corpus, GenError> {
-    let key = (member.to_owned(), triple.to_owned());
-    // Blocks of one member sit together, and the parsed documents of a member
-    // are large: keep the corpora of the member being generated only.
-    corpora.retain(|(held, _), _| held == member);
-    if !corpora.contains_key(&key) {
-        let opened = if member == "none" {
-            Corpus::open(None, inputs.sysroot)?
-        } else {
-            Corpus::open(
-                Some(&inputs.stores.join(member).join(triple)),
-                inputs.sysroot,
-            )?
-        };
-        corpora.insert(key.clone(), opened);
-    }
-    Ok(&corpora[&key])
 }
 
 /// The selection of `spec` in the corpus of one triple, with the features of
@@ -85,9 +73,11 @@ fn select_in(
     spec: &Spec,
     corpus: &Corpus,
     bound: Version,
-    exclusions: &[Row],
+    rows: (&[Row], &[Row]),
+    scope: &Scope,
 ) -> Result<(Selection, String), GenError> {
-    let version = if spec.member == "none" {
+    let (exclusions, indirect) = rows;
+    let version = if spec.package == "std" {
         ""
     } else {
         &spec.version
@@ -118,11 +108,33 @@ fn select_in(
         bound,
         exclusions,
     };
-    let selection = match spec.selector.depth() {
-        None => selector.methods_of(index, &item),
-        Some(depth) => selector.module_surface(index, &item, depth),
+    let selection = match (spec.selector, spec.selector.depth()) {
+        (SelectorKind::Returning, _) => selector.returning(index, &item, scope),
+        (SelectorKind::TakingBound, _) => selector.taking_bound(index, &item, scope),
+        (_, None) => selector.methods_of(index, &item),
+        (_, Some(depth)) => selector.module_surface(index, &item, depth),
     }
     .map_err(|error| malformed(spec, error))?;
+    let mut selection = selection;
+    let unreviewed: Vec<String> = selection
+        .indirect
+        .iter()
+        .filter(|item| exclusion_reason(indirect, item).is_none())
+        .cloned()
+        .collect();
+    if !unreviewed.is_empty() {
+        return Err(malformed(
+            spec,
+            format!(
+                "{} functions match, but no clippy path can name them (a method of a trait impl that reaches the type only through the impl's `Self` or an associated type, or a generator bound the trait item does not have: a ban on the trait item would reach every implementor; or an owner no path names), and they have no reviewed row in INDIRECT_RETURNS (tools/guards/src/generated/exclusions.rs): review each and add a row with the reason:\n{}",
+                unreviewed.len(),
+                unreviewed.join("\n")
+            ),
+        ));
+    }
+    selection
+        .excluded
+        .extend(std::mem::take(&mut selection.indirect));
     let features = corpus
         .unit(index)
         .map_or_else(|| "sysroot".to_owned(), |unit| unit.features.clone());
@@ -154,7 +166,9 @@ fn generate(
 ) -> Result<(Block, BTreeSet<String>), GenError> {
     let spec = &block.spec;
     let wanted = triples::expand(&spec.triples).map_err(|problem| malformed(spec, problem))?;
-    if spec.member != "none" {
+    let closure: Option<&Closure> = if spec.member == "none" {
+        None
+    } else {
         let closure = closures.get(spec.member.as_str()).ok_or_else(|| {
             malformed(
                 spec,
@@ -175,25 +189,29 @@ fn generate(
                 ),
             ));
         }
-    }
+        Some(closure)
+    };
+    let folders = Folders {
+        stores: inputs.stores,
+        readers: inputs.readers,
+        sysroot: inputs.sysroot,
+    };
+    let scope = Scope::from_lines(
+        closure
+            .and_then(|found| found.crates.as_deref())
+            .unwrap_or_default(),
+    );
     let mut selections = Vec::new();
     let mut features = Vec::new();
-    // The sysroot JSON is the host's, with the `cfg(doc)` surface of every
-    // platform module: one document stands for all the block's triples, and
-    // loading it once per triple would hold nine copies of `std.json`.
-    let mut sysroot_read: Option<(Selection, String)> = None;
     for triple in &wanted {
-        let (selection, unit_features) = match (&sysroot_read, spec.member == "none") {
-            (Some(read), _) => read.clone(),
-            (None, is_sysroot) => {
-                let corpus = corpus(corpora, inputs, &spec.member, triple)?;
-                let read = select_in(spec, corpus, bound, inputs.exclusions)?;
-                if is_sysroot {
-                    sysroot_read = Some(read.clone());
-                }
-                read
-            }
-        };
+        let corpus = corpus(corpora, &folders, &spec.member, closure, triple)?;
+        let (selection, unit_features) = select_in(
+            spec,
+            corpus,
+            bound,
+            (inputs.exclusions, inputs.indirect),
+            &scope,
+        )?;
         // The one sysroot document shows every platform: keep what exists on this triple.
         let selection = if spec.member == "none" {
             selection
@@ -210,7 +228,11 @@ fn generate(
     let first = wanted
         .first()
         .ok_or_else(|| malformed(spec, "the block names no triple"))?;
-    let unsourced = unsourced_for(spec, corpus(corpora, inputs, &spec.member, first)?, &wanted)?;
+    let unsourced = unsourced_for(
+        spec,
+        corpus(corpora, &folders, &spec.member, closure, first)?,
+        &wanted,
+    )?;
     let generated_block = Block {
         line: block.line,
         spec: spec.clone(),
@@ -233,27 +255,52 @@ fn generate(
     Ok((generated_block, hit))
 }
 
-/// The `unsourced` key: for a `std` block the platform modules of `wanted`
-/// the sysroot JSON does not show; `none` for a package block, whose
-/// documents are built per triple.
+/// The `unsourced` key: for a `std` block (also one that reads a member closure,
+/// whose `std` functions come from the same sysroot JSON) the platform modules
+/// of `wanted` the sysroot JSON does not show; `none` for a package block,
+/// whose documents are built per triple.
 fn unsourced_for(spec: &Spec, corpus: &Corpus, wanted: &[String]) -> Result<String, GenError> {
-    if spec.member != "none" {
+    if spec.package != "std" {
         return Ok("none".to_owned());
     }
     let doc = corpus.doc(corpus.find(&spec.package, "")?)?;
-    platform::unsourced(wanted, |module| {
+    let has_module = |module: &str| {
         let path: Vec<String> = module.split("::").map(str::to_owned).collect();
         doc.names().by_path.contains_key(&path)
-    })
-    .map_err(|problem| malformed(spec, problem))
+    };
+    platform::shown_matches(has_module).map_err(|problem| malformed(spec, problem))?;
+    platform::unsourced(wanted, has_module).map_err(|problem| malformed(spec, problem))
 }
 
-fn regenerate_closure(closure: &Closure, graph: &Graph<'_>) -> Result<Closure, GenError> {
+fn regenerate_closure(
+    closure: &Closure,
+    graph: &Graph<'_>,
+    reading: &Reading,
+) -> Result<Closure, GenError> {
     let crates = closure_lines(graph, closure).map_err(GenError::malformed)?;
-    let unread = dependents::of_package(graph, closure).map_err(GenError::malformed)?;
+    let from_readers = closure.store.as_deref() == Some("readers");
+    // A closure of a workspace member has no dependents to read: its own
+    // crates are what the selectors read.
+    let dependents = if from_readers {
+        Vec::new()
+    } else {
+        dependents::of_package(graph, closure).map_err(GenError::malformed)?
+    };
+    let candidates: Vec<String> = if from_readers {
+        crates
+            .iter()
+            .filter(|line| !line.ends_with(" path"))
+            .cloned()
+            .collect()
+    } else {
+        dependents.clone()
+    };
+    let built = triples::expand(closure.triples.as_deref().unwrap_or("all"))
+        .map_err(GenError::malformed)?;
     Ok(Closure {
+        unread: Some(reading.unread(&candidates, &built)),
         crates: Some(crates),
-        dependents: Some(unread),
+        dependents: Some(dependents),
         ..closure.clone()
     })
 }
@@ -263,6 +310,7 @@ fn regenerate_stamp(
     closures: &BTreeMap<&str, &Closure>,
     graph: &Graph<'_>,
     inputs: &Inputs<'_>,
+    reading: &Reading,
     toolchain: &str,
 ) -> Result<Stamp, GenError> {
     let read: BTreeSet<&String> = closures
@@ -271,9 +319,15 @@ fn regenerate_stamp(
         .flatten()
         .collect();
     let crates_read: Vec<String> = read.into_iter().cloned().collect();
+    let std_dependents = dependents::of_std(graph);
+    let matrix: Vec<String> = triples::MATRIX
+        .iter()
+        .map(|&triple| triple.to_owned())
+        .collect();
     let fields = stamp::compute(&stamp::Inputs {
         crates_read: &crates_read,
-        std_dependents: &dependents::of_std(graph),
+        std_unread: &reading.unread(&std_dependents, &matrix),
+        std_dependents: &std_dependents,
         toolchain,
         nightly: inputs.nightly,
         tool_files: inputs.tool_files,
@@ -305,10 +359,11 @@ pub fn regenerate(inputs: &Inputs<'_>) -> Result<String, GenError> {
     })?;
     let graph = Graph::build(Path::new("Cargo.lock"), &packages, &[])
         .map_err(|error| GenError::malformed(error.to_string()))?;
+    let reading = Reading::load(inputs.readers, inputs.triple_metadata)?;
     let closures: Vec<Closure> = segments
         .iter()
         .filter_map(|segment| match &segment.table {
-            Table::Closure(closure) => Some(regenerate_closure(closure, &graph)),
+            Table::Closure(closure) => Some(regenerate_closure(closure, &graph, &reading)),
             _ => None,
         })
         .collect::<Result<_, _>>()?;
@@ -328,16 +383,17 @@ pub fn regenerate(inputs: &Inputs<'_>) -> Result<String, GenError> {
             }
             Table::Closure(closure) => by_member[closure.member.as_str()].render(),
             Table::Stamp(old) => {
-                regenerate_stamp(old, &by_member, &graph, inputs, &channel)?.render()
+                regenerate_stamp(old, &by_member, &graph, inputs, &reading, &channel)?.render()
             }
         };
         let replacement: Vec<String> = rebuilt.lines().map(str::to_owned).collect();
         lines.splice(start..end, replacement);
     }
-    let unused = unused_rows(inputs.exclusions, &hit);
+    let rows = [inputs.exclusions, inputs.indirect].concat();
+    let unused = unused_rows(&rows, &hit);
     if !unused.is_empty() {
         return Err(GenError::malformed(format!(
-            "exclusion row(s) hit by no block: {}. A row that names nothing excuses nothing (the path may be spelled as std 1.99 does not print it): fix the path or remove the row in tools/guards/src/generated/exclusions.rs",
+            "exclusion or indirect-return row(s) hit by no block: {}. A row that names nothing excuses nothing (the path may be spelled as std 1.99 does not print it): fix the path or remove the row in tools/guards/src/generated/exclusions.rs",
             unused.join(", ")
         )));
     }

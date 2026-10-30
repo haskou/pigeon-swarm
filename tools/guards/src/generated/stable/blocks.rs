@@ -45,9 +45,10 @@ pub(super) fn block_problems(
             spec.consumer
         ));
     }
-    if (spec.package == "std") != (spec.member == "none") {
+    let reads_sysroot_only = spec.package == "std" && !spec.selector.reads_closure();
+    if reads_sysroot_only != (spec.member == "none") {
         out.push(format!(
-            "{label}: `member = \"none\"` belongs to `std` blocks only (they read the sysroot)"
+            "{label}: `member = \"none\"` belongs to the `std` blocks that read the sysroot only (a `returning` or `taking-bound` block names the closure table of a member)"
         ));
     }
     let Some(generated) = &block.generated else {
@@ -86,6 +87,12 @@ pub(super) fn block_problems(
     }
     triple_problems(block, generated, &label, out);
     if let Err(problem) = platform::check_unsourced(
+        &spec.package,
+        &generated.unsourced,
+        &triples::expand(&spec.triples).unwrap_or_default(),
+    ) {
+        out.push(format!("{label}: unsourced: {problem}"));
+    } else if let Err(problem) = platform::recompute_unsourced(
         &spec.package,
         &generated.unsourced,
         &triples::expand(&spec.triples).unwrap_or_default(),

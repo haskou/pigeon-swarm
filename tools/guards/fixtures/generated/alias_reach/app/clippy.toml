@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The entries a `returning` block writes for `dep`: definition paths, not the path of the alias.
+disallowed-methods = [
+    { path = "dep::imp::Clock::now", reason = "reachable through `dep::Alias` and `<dep::Public as dep::Source>::Assoc`" },
+    { path = "dep::hidden::Hidden::open", reason = "reachable through `dep::HiddenAlias`" },
+]

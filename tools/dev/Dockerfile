@@ -123,15 +123,26 @@ RUN set -eu; \
     rm -rf "/tmp/${name}.tar.gz" "/tmp/${name}"; \
     sccache --version | grep -qx "sccache ${SCCACHE_VERSION}"
 
-# Standard library of the two other release targets of the client (Windows and
-# macOS on Apple silicon), at the toolchain the base image pins. With them
-# `cargo clippy` and `cargo check --target <triple>` run offline in this image
-# (docs/dev.md, "Per-target checks"); a run needed `rustup target add` and a
-# network before. A late layer on purpose: the layers above stay in the build
-# cache. `rustup target add` installs the component of the active toolchain;
-# the image has exactly one (RUSTUP_AUTO_INSTALL=0).
-RUN rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin \
- && rustup target list --installed | sort | tr '\n' ' ' | grep -q 'aarch64-apple-darwin .*x86_64-pc-windows-msvc'
+# Standard library of every triple of the nine-triple matrix of the generated clippy
+# sets (tools/guards/src/generated/triples.rs; the wasm32 one is added above), at the
+# toolchain the base image pins. With them `cargo clippy` and `cargo check --target
+# <triple>` run offline in this image (docs/dev.md, "Per-target checks"), and the
+# stable-clippy proof of the generated blocks (tools/guards/tests/generated_clippy.rs,
+# SL-PS771H condition C7) covers every triple instead of leaving a target tag to the
+# nightly JSON alone (PS-793). A late layer on purpose: the layers above stay in the
+# build cache. `rustup target add` installs the component of the active toolchain; the
+# image has exactly one (RUSTUP_AUTO_INSTALL=0).
+RUN rustup target add \
+      x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu \
+      x86_64-pc-windows-msvc aarch64-pc-windows-msvc \
+      x86_64-apple-darwin aarch64-apple-darwin \
+      aarch64-linux-android aarch64-apple-ios \
+ && installed="$(rustup target list --installed | sort | tr '\n' ' ')" \
+ && for triple in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc \
+      aarch64-pc-windows-msvc x86_64-apple-darwin aarch64-apple-darwin aarch64-linux-android \
+      aarch64-apple-ios wasm32-unknown-unknown; do \
+      case " ${installed}" in *" ${triple} "*) ;; *) echo "rust-std of ${triple} is missing" >&2; exit 1 ;; esac; \
+    done
 
 # ./dev starts the container as root only to fix volume ownership, then drops
 # to the caller's uid/gid (files created in the project are not root-owned).

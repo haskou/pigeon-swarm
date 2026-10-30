@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # RUSTDOC wrapper of tools/guards/clippy-sets.sh (PS-771, SL-PS771H condition C5). cargo calls it
 # in place of rustdoc: it runs the real rustdoc, then files the unit's JSON in $CLIPPY_SETS_STORE
-# as <crate>-<hash>.json with a <crate>-<hash>.unit record (crate, version, features, target, the
+# as <crate>-<hash>.json with a <crate>-<hash>.unit record (crate, package, version, features, target, the
 # crate root file, and the root file of every --extern crate). `cargo doc` writes one
 # <crate>.json per crate name, so two versions of a crate (digest 0.10 and 0.11) would overwrite
 # each other; keyed by the unit's metadata hash nothing is lost, and the reader fails on a crate and
@@ -70,8 +70,8 @@ features=$(printf '%s\n' "$features" | sed '/^$/d' | LC_ALL=C sort -u | paste -s
 mkdir -p "$CLIPPY_SETS_STORE"
 unit="$CLIPPY_SETS_STORE/$crate-$hash"
 {
-  printf 'crate=%s\nversion=%s\nfeatures=%s\ntarget=%s\nhash=%s\nroot=%s\n' \
-    "$crate" "$CARGO_PKG_VERSION" "$features" "$target" "$hash" "$root"
+  printf 'crate=%s\npackage=%s\nversion=%s\nfeatures=%s\ntarget=%s\nhash=%s\nroot=%s\n' \
+    "$crate" "$CARGO_PKG_NAME" "$CARGO_PKG_VERSION" "$features" "$target" "$hash" "$root"
   printf '%s\n' "$externs" | sed '/^$/d' | while read -r path; do
     if dependency_root=$(root_of "$path"); then
       stem=$(basename "$path")

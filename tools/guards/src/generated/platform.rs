@@ -13,7 +13,71 @@
 //! needs none.
 
 use super::cfgs::os_and_family;
-use std::collections::BTreeMap;
+use super::triples::MATRIX;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The platform modules of `std::os` that the sysroot JSON of the pinned
+/// nightly shows (PS-793, criterion 6). The stable side has no sysroot JSON, so
+/// it recomputes the `unsourced` key of a `std` block from this list; the
+/// regeneration checks the list against the real `std.json` and stops when
+/// the two differ, so a nightly bump cannot leave it stale.
+pub const SHOWN: &[&str] = &["std::os::linux", "std::os::unix", "std::os::windows"];
+
+/// Every platform module a triple of the matrix can use, sorted and unique.
+///
+/// # Errors
+/// If a triple of the matrix is unknown to [`os_and_family`].
+pub fn universe() -> Result<Vec<&'static str>, String> {
+    let mut all = BTreeSet::new();
+    for triple in MATRIX {
+        all.extend(modules_of(triple)?);
+    }
+    Ok(all.into_iter().collect())
+}
+
+/// What is wrong when the modules `has_module` shows differ from [`SHOWN`].
+///
+/// # Errors
+/// The modules on which the two disagree.
+pub fn shown_matches(has_module: impl Fn(&str) -> bool) -> Result<(), String> {
+    let mut wrong = Vec::new();
+    for module in universe()? {
+        let listed = SHOWN.contains(&module);
+        if has_module(module) != listed {
+            wrong.push(format!(
+                "`{module}` is {} in the sysroot JSON but {} in platform::SHOWN",
+                if listed { "absent" } else { "present" },
+                if listed { "listed" } else { "not listed" }
+            ));
+        }
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(wrong.join("; "))
+    }
+}
+
+/// Recomputes the `unsourced` value of a block from its package and triples
+/// and compares it with `value`: a hand edit to `none` is refused here, not
+/// only at the regeneration compare.
+///
+/// # Errors
+/// What differs.
+pub fn recompute_unsourced(package: &str, value: &str, triples: &[String]) -> Result<(), String> {
+    let expected = if package == "std" {
+        unsourced(triples, |module| SHOWN.contains(&module))?
+    } else {
+        "none".to_owned()
+    };
+    if value == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{value}` is not what the triples of the block need (`{expected}`): the platform modules the sysroot JSON does not show stay open until a source exists"
+        ))
+    }
+}
 
 /// The module of `std::os` for an operating system (`target_os`), if `std`
 /// has one.

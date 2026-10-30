@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The web triple cannot build tokio with `net` (mio has no wasm support), so the nine-triple proof of
+# tests/generated_clippy.rs lints this member on `wasm32-unknown-unknown` where `tokio` is used elsewhere.
+[package]
+name = "tokioweb"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tokio = { version = "=1.54.1", default-features = false, features = ["time", "rt", "macros", "sync"] }

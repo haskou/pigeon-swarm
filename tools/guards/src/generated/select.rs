@@ -14,9 +14,11 @@ use super::exclusions::{Row, exclusion_reason};
 use super::rustdoc::{Doc, Item, Stability, ids};
 use serde_json::Value;
 
+mod reach;
 mod selection;
 mod surface;
 
+pub use reach::Scope;
 pub use selection::Selection;
 
 /// What a list entry names; the spelling is the `kind` of `[[ban]]`.
@@ -242,9 +244,13 @@ impl Selector<'_> {
             return Ok(());
         };
         let Some(trait_path) = doc.names().shortest.get(&id) else {
-            // A trait that is not `pub` (std's `AsInner`) cannot be named or imported downstream. A `pub`
-            // trait without a public path stops the run if a glob of another crate might name it.
-            if !item.public || doc.external_globs.is_empty() {
+            // A trait that is not `pub` (std's `AsInner`) cannot be named or imported downstream. A trait with
+            // no method has nothing to ban (a sealed marker). A `pub` trait with methods and without a public
+            // path stops the run if a glob of another crate might name it.
+            let has_methods = ids(&item.inner, "items", "trait")?
+                .into_iter()
+                .any(|function| doc.item(function).and_then(function_name).is_some());
+            if !item.public || !has_methods || doc.external_globs.is_empty() {
                 return Ok(());
             }
             return doc.public_path(id).map(|_| ());

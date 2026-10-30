@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Fixture of tests/generated_clippy.rs (PS-793 r2): a type in a private module is reachable through a
+# public type alias and through an associated-type projection, and clippy resolves the definition path
+# of its associated functions there but not the path of the alias. Its own workspace, so it needs no
+# lock entry of the repository.
+[workspace]
+resolver = "3"
+members = ["dep", "app"]

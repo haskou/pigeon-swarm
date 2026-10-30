@@ -7,7 +7,7 @@
 use super::block::Closure;
 use super::corpus::Corpus;
 use super::exclusions::Row;
-use super::inventory::Inventory;
+use super::inventory::{Inventory, unread_digest};
 use super::regen::{Inputs, differences, regenerate};
 use super::rustdoc::Doc;
 use super::select::{Depth, Selector, Version};
@@ -19,6 +19,8 @@ use crate::clippybans::parse_list;
 use crate::closure::Graph;
 use crate::lockfile::{self, PinRow, PinSource};
 use std::path::Path;
+
+mod reach;
 
 const BOUND: Version = Version(1, 99, 1);
 /// The exclusion rows of the planted documents: the `dig` crate meets `Clone` only.
@@ -427,6 +429,9 @@ fn regenerated(scratch: &Scratch) -> String {
         metadata: METADATA,
         tool_files: &tool_files("x"),
         exclusions: ROWS,
+        indirect: &[],
+        readers: None,
+        triple_metadata: &std::collections::BTreeMap::new(),
     })
     .expect("regenerates")
 }
@@ -446,6 +451,9 @@ fn regeneration_is_stable_and_a_second_pass_changes_nothing() {
         metadata: METADATA,
         tool_files: &tool_files("x"),
         exclusions: ROWS,
+        indirect: &[],
+        readers: None,
+        triple_metadata: &std::collections::BTreeMap::new(),
     })
     .expect("again");
     assert_eq!(first, second);
@@ -469,15 +477,21 @@ fn a_hand_deleted_line_of_a_block_differs_from_its_regeneration() {
 /// a person's reading of `other`, the one dependent of `dig` in the lock.
 fn inventory() -> Inventory {
     let triples = format!("{HOST},{WEB}");
-    Inventory::parse(
+    let unread = unread_digest(&["other 2.0.0 crates.io".to_owned()]);
+    let mut inventory = Inventory::parse(
         &format!(
             "dig-hash|methods-of|dig::Hash|dig|1.0.0|member|{triples}|none\ndig-update|methods-of|dig::Update|dig|1.0.0|member|{triples}|all"
         ),
-        &format!("member|dig|1.0.0|-|{triples}"),
+        &format!("member|dig|1.0.0|-|{triples}|-|{unread}"),
         "member|other 2.0.0|read the source: no impl for a dig type",
     )
-    .expect("the planted inventory reads")
+    .expect("the planted inventory reads");
+    inventory.std_unread = unread_digest(&STD_UNREAD.map(str::to_owned));
+    inventory
 }
+
+/// The crates the planted `std` blocks leave unread: no readers store here.
+const STD_UNREAD: [&str; 2] = ["dig 1.0.0 crates.io", "other 2.0.0 crates.io"];
 
 fn pins() -> Vec<PinRow> {
     vec![PinRow {
@@ -842,6 +856,9 @@ fn an_exclusion_row_that_no_block_hits_stops_the_regeneration() {
         metadata: METADATA,
         tool_files: &tool_files("x"),
         exclusions: rows,
+        indirect: &[],
+        readers: None,
+        triple_metadata: &std::collections::BTreeMap::new(),
     })
     .expect_err("a row that names nothing")
     .to_string();
@@ -969,6 +986,9 @@ fn a_block_asking_for_a_triple_the_closure_is_not_documented_for_stops_the_run()
         metadata: METADATA,
         tool_files: &tool_files("x"),
         exclusions: ROWS,
+        indirect: &[],
+        readers: None,
+        triple_metadata: &std::collections::BTreeMap::new(),
     })
     .expect_err("stops")
     .to_string();
@@ -991,6 +1011,9 @@ fn a_missing_store_for_a_triple_stops_the_run() {
         metadata: METADATA,
         tool_files: &tool_files("x"),
         exclusions: ROWS,
+        indirect: &[],
+        readers: None,
+        triple_metadata: &std::collections::BTreeMap::new(),
     });
     assert!(
         result.is_err(),
@@ -1075,7 +1098,7 @@ fn a_list_with_blocks_but_no_stamp_fails_the_stable_rule() {
     let scratch = Scratch::new("no-stamp");
     let text = regenerated(&scratch);
     let start = text.find("[[generated-stamp]]").expect("stamp");
-    let end = start + text[start..].find("\n]\n").expect("end") + 3;
+    let end = start + text[start..].rfind("\n]\n").expect("end") + 3;
     let (problems, _, _) = problems_for(
         &format!("{}{}", &text[..start], &text[end..]),
         LOCK,

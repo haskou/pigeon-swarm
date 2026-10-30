@@ -22,25 +22,40 @@ pub enum SelectorKind {
     ModuleItems,
     /// As `ModuleItems`, and all submodules.
     ModuleSurface,
+    /// Every function of a member's locked closure that returns the type at
+    /// `item` (PS-793).
+    Returning,
+    /// Every function of a member's locked closure that takes a parameter
+    /// bounded by the trait at `item` or by one of its subtraits (PS-793).
+    TakingBound,
 }
 
 impl SelectorKind {
-    pub(super) const ALL: [(&'static str, SelectorKind); 4] = [
+    pub(super) const ALL: [(&'static str, SelectorKind); 6] = [
         ("methods-of", SelectorKind::MethodsOf),
         ("module-functions", SelectorKind::ModuleFunctions),
         ("module-items", SelectorKind::ModuleItems),
         ("module-surface", SelectorKind::ModuleSurface),
+        ("returning", SelectorKind::Returning),
+        ("taking-bound", SelectorKind::TakingBound),
     ];
 
-    /// The depth of a module selector, `None` for `methods-of`.
+    /// The depth of a module selector, `None` for the other selectors.
     #[must_use]
     pub fn depth(self) -> Option<Depth> {
         match self {
-            SelectorKind::MethodsOf => None,
+            SelectorKind::MethodsOf | SelectorKind::Returning | SelectorKind::TakingBound => None,
             SelectorKind::ModuleFunctions => Some(Depth::Functions),
             SelectorKind::ModuleItems => Some(Depth::Items),
             SelectorKind::ModuleSurface => Some(Depth::Recursive),
         }
+    }
+
+    /// Whether the selector reads the signatures of a whole member closure
+    /// (`returning`, `taking-bound`) instead of one item.
+    #[must_use]
+    pub fn reads_closure(self) -> bool {
+        matches!(self, SelectorKind::Returning | SelectorKind::TakingBound)
     }
 
     /// The word of the `selector` key.
@@ -164,9 +179,17 @@ pub struct Closure {
     pub crates: Option<Vec<String>>,
     /// `name version source` per locked registry or git crate whose closure holds the
     /// documentation package: by the orphan rule only such a crate can add a
-    /// method of a foreign trait to a type of the package, and none of them
-    /// is read by the generator (SL-R-PS771 item 2).
+    /// method of a foreign trait to a type of the package (SL-R-PS771 item 2).
     pub dependents: Option<Vec<String>>,
+    /// Where the documents come from: `None` for the scratch crate of the
+    /// package, `readers` for a workspace member whose closure is read from
+    /// the readers store (PS-793).
+    pub store: Option<String>,
+    /// The crates of `dependents` (of `crates`, for a closure of a member)
+    /// that no document of the readers store holds on a triple of the table
+    /// where cargo builds them: their impls and signatures are unread. Written
+    /// by the generator; empty when every one was read.
+    pub unread: Option<Vec<String>>,
 }
 
 /// A table of the file, with the lines it spans (0-based, end exclusive).
@@ -264,7 +287,14 @@ impl Closure {
         if let Some(reason) = &self.triples_reason {
             text += &quoted("triples-reason", reason);
         }
-        for (key, list) in [("crates", &self.crates), ("dependents", &self.dependents)] {
+        if let Some(store) = &self.store {
+            text += &quoted("store", store);
+        }
+        for (key, list) in [
+            ("crates", &self.crates),
+            ("dependents", &self.dependents),
+            ("unread", &self.unread),
+        ] {
             if let Some(entries) = list {
                 text += key;
                 text += " = [\n";

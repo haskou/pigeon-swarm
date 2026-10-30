@@ -73,18 +73,47 @@ document() (
   rm -rf "$target"
 )
 
+# The readers store (PS-793): one scratch crate per triple that pins every locked registry and git crate
+# the triple resolves (`cargo metadata --filter-platform`), with the features cargo resolved for it.
+# `--keep-going` documents what builds; a crate that does not build stays out of the store and the
+# generator lists it as unread. `cargo doc` leaves out an older version of a crate name that another
+# version took the output folder of, so each missing (package, version) is documented on its own with
+# `cargo rustdoc -p name@version`. A subshell, like `document`.
+readers_docs() (
+  local date=$1 triple=$2 bin=$3 store=$4/$2
+  local dir=/w/clippy-sets-docs-readers-$triple target=/target/clippy-sets-doc-readers-$triple
+  local spec
+  echo "clippy-sets: readers store, cargo doc of every crate for --target $triple" >&2
+  mkdir -p "$dir" "$store"
+  env -u RUSTUP_TOOLCHAIN "$bin" clippy-sets readers-manifest --root /w --triple "$triple" > "$dir/Cargo.toml"
+  : > "$dir/lib.rs"
+  cp /w/Cargo.lock "$dir/Cargo.lock"
+  (cd "$dir" && env -u RUSTUP_TOOLCHAIN cargo metadata --offline --format-version 1 > /dev/null)
+  env -u RUSTUP_TOOLCHAIN "$bin" clippy-sets docs-lock --root /w --scratch "$dir/Cargo.lock"
+  rm -rf "$target"
+  doc_env "$date" "$store" "$target"
+  # A crate that fails to build is not an error here: it is not in the store, and the generator lists it as unread.
+  (cd "$dir" && cargo doc --offline --keep-going --target "$triple" -p clippy-sets-docs-readers) || echo "clippy-sets: some crates did not document for $triple (listed as unread)" >&2
+  for spec in $(env -u RUSTUP_TOOLCHAIN "$bin" clippy-sets readers-missing --root /w --triple "$triple" --store "$store"); do
+    (cd "$dir" && cargo rustdoc --offline --lib --target "$triple" -p "$spec") > /dev/null 2>&1 || echo "clippy-sets: $spec did not document for $triple (listed as unread)" >&2
+  done
+  rm -rf "$target"
+)
+
 # Inside the container: documents each package for each triple, copies the sysroot JSON, runs the generator.
 inside() {
   local mode=$1 date=$2
-  local stores=/target/clippy-sets-stores sysroot=/target/clippy-sets-sysroot
+  local stores=/target/clippy-sets-stores sysroot=/target/clippy-sets-sysroot readers=/target/clippy-sets-readers
   local guards=/target/clippy-sets-guards bin member extra triples package version triple scratch
-  rm -rf "$stores" "$sysroot"
-  mkdir -p "$stores" "$sysroot"
+  rm -rf "$stores" "$sysroot" "$readers"
+  mkdir -p "$stores" "$sysroot" "$readers"
   # The guard binary is built on the stable toolchain and plans the runs from the list.
   CARGO_TARGET_DIR=$guards cargo build --quiet --release --locked --manifest-path /w/tools/guards/Cargo.toml
   bin=$guards/release/pigeon-guards
   # Up to CLIPPY_SETS_JOBS runs at a time (each has its own target folder and store).
-  local limit=${CLIPPY_SETS_JOBS:-3} failed=0
+  local limit=${CLIPPY_SETS_JOBS:-3} failed=0 plan
+  # Captured first: a failing `plan` inside `< <(...)` would leave an empty loop and no store at all.
+  plan=$(env -u RUSTUP_TOOLCHAIN "$bin" clippy-sets plan --root /w) || die "clippy-sets plan failed (see above)"
   while IFS='|' read -r member extra triples package version; do
     [ -n "$member" ] || continue
     docs_crate "$bin" "$member" "$extra" "$package" "$version"
@@ -92,7 +121,11 @@ inside() {
       while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do wait -n || failed=1; done
       document "$date" "$member" "$triple" "$stores/$member/$triple" &
     done
-  done < <(env -u RUSTUP_TOOLCHAIN "$bin" clippy-sets plan --root /w)
+  done <<< "$plan"
+  for triple in $(env -u RUSTUP_TOOLCHAIN "$bin" clippy-sets triples); do
+    while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do wait -n || failed=1; done
+    readers_docs "$date" "$triple" "$bin" "$readers" &
+  done
   while [ "$(jobs -rp | wc -l)" -gt 0 ]; do wait -n || failed=1; done
   [ "$failed" = 0 ] || die "a documenting run failed (see the output above)"
   # Every scratch crate must still hold the locked versions after the runs.
@@ -106,7 +139,7 @@ inside() {
     [ -f "$json/$crate.json" ] || die "the sysroot JSON $json/$crate.json is missing: the image lacks the rust-docs-json component"
     cp "$json/$crate.json" "$sysroot/$crate.json"
   done
-  "$bin" clippy-sets "$mode" --root /w --stores "$stores" --sysroot "$sysroot" --nightly "$date"
+  "$bin" clippy-sets "$mode" --root /w --stores "$stores" --readers "$readers" --sysroot "$sysroot" --nightly "$date"
 }
 
 # The refactor image (nightly + rust-docs-json + cargo-public-api), tagged by the hash of its Dockerfile.

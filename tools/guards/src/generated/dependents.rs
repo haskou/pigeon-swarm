@@ -20,8 +20,9 @@
 //! A block with `applies-to = "all"` bans the listed methods in every member:
 //! while a dependent is unread the ban would give the impression that the
 //! items are closed, so the stable rule refuses to apply it. The way out is
-//! the generator reading the dependents (PS-793, member-closure documents) or
-//! a reviewed row of [`super::inventory::Inventory::unread`].
+//! the generator reading the dependents (the readers store, PS-793, which
+//! leaves only the crates that cannot be built on a triple where cargo
+//! builds them) or a reviewed row of [`super::inventory::Inventory::unread`].
 //!
 //! The same gate covers the platform modules of `std::os` that the host
 //! sysroot JSON does not show (`std::os::android`, `macos`, `ios`): a
@@ -121,28 +122,32 @@ fn unsourced_modules(value: &str) -> Vec<&str> {
         .collect()
 }
 
-/// One message for each applied block that still has an unread dependent or
-/// platform module that no reviewed row accepts.
+/// One message for each applied block that still has an unread crate or
+/// platform module that no reviewed row accepts. The unread crates are the
+/// ones the generator recorded: the readers store holds no document of them
+/// on a triple where cargo builds them ([`super::readers`]).
 pub(crate) fn gate_problems(
     blocks: &[&Block],
     closures: &[&Closure],
-    graph: &Graph<'_>,
+    std_unread: &[String],
     inventory: &Inventory,
     out: &mut Vec<String>,
 ) {
     for block in blocks.iter().filter(|b| b.spec.applies == Applies::All) {
         let label = format!("{LIST_PATH}:{}: block `{}`", block.line, block.spec.id);
-        let (owner, found) = if block.spec.package == "std" {
-            ("std", Ok(of_std(graph)))
+        let (owner, recorded): (&str, Option<&[String]>) = if block.spec.member == "none" {
+            ("std", Some(std_unread))
         } else {
-            let found = closures
+            let closure = closures
                 .iter()
-                .find(|closure| closure.member == block.spec.member)
-                .map_or_else(|| Ok(Vec::new()), |closure| of_package(graph, closure));
-            (block.spec.member.as_str(), found)
+                .find(|closure| closure.member == block.spec.member);
+            (
+                block.spec.member.as_str(),
+                closure.and_then(|closure| closure.unread.as_deref()),
+            )
         };
-        match found {
-            Ok(lines) => {
+        match recorded {
+            Some(lines) => {
                 let open: Vec<String> = lines
                     .iter()
                     .map(|line| identity(line))
@@ -150,14 +155,15 @@ pub(crate) fn gate_problems(
                     .collect();
                 if !open.is_empty() {
                     out.push(format!(
-                        "{label}: `applies-to = \"all\"` while {} locked crates that could add a method to its items are unread ({}); the generator reads the closure of `{}` only. Apply it after PS-793 reads them, or add a reviewed row for each to the unread list of the inventory",
+                        "{label}: `applies-to = \"all\"` while {} locked crates that could add a method or a signature to its items are unread ({}): the readers store holds no document of them on a triple where cargo builds them. Make them build there, or add a reviewed row for each to the unread list of the inventory",
                         open.len(),
                         sample(&open),
-                        block.spec.package
                     ));
                 }
             }
-            Err(problem) => out.push(format!("{label}: {problem}")),
+            None => out.push(format!(
+                "{label}: no `unread` list for `{owner}`: the table is not generated; run just clippy-sets-regenerate"
+            )),
         }
         let modules: Vec<String> = block
             .generated

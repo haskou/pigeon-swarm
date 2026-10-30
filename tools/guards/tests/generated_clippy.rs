@@ -180,7 +180,7 @@ fn prepare(workspace: &Path, triple: &str, members: &[&str]) {
         let mut methods = BTreeMap::new();
         let mut types = BTreeMap::new();
         for (path, kind, reason, package, version) in &entries {
-            let reaches = (package == "std" && *member == "tokio")
+            let reaches = (package == "std" && member.starts_with("tokio"))
                 || loaded.contains(&(package.as_str(), version.as_str()));
             if reaches {
                 let target = if kind.lint() == Lint::Methods {
@@ -220,22 +220,26 @@ fn clippy(workspace: &Path, target: Option<(&str, &str)>) -> Run {
     read_clippy_json(&String::from_utf8_lossy(&output.stdout)).expect("clippy output")
 }
 
-/// The matrix triples, with `tokio` support, whose `rust-std` the stable
-/// toolchain here holds: clippy can run for them with `--target`.
-fn installed_tokio_triples() -> Vec<String> {
+/// The triples whose `rust-std` the stable toolchain here holds.
+fn installed_triples() -> BTreeSet<String> {
     let output = Command::new("rustup")
         .args(["target", "list", "--installed"])
         .output()
         .expect("rustup lists the targets");
-    let installed = String::from_utf8_lossy(&output.stdout).into_owned();
-    installed
+    String::from_utf8_lossy(&output.stdout)
         .lines()
-        .map(str::trim)
-        .filter(|triple| {
-            pigeon_guards::generated::triples::MATRIX.contains(triple)
-                && !triple.starts_with("wasm32")
-        })
-        .map(str::to_owned)
+        .map(|line| line.trim().to_owned())
+        .collect()
+}
+
+/// The triples of the matrix whose `rust-std` is not installed: the C7 proof
+/// runs clippy for every one of the nine, so a missing one is a failure, not
+/// a skipped triple (PS-793; the targets come from `tools/dev/Dockerfile`).
+fn missing_matrix_triples(installed: &BTreeSet<String>) -> Vec<&'static str> {
+    pigeon_guards::generated::triples::MATRIX
+        .iter()
+        .copied()
+        .filter(|triple| !installed.contains(*triple))
         .collect()
 }
 
@@ -280,24 +284,76 @@ fn every_generated_entry_resolves_on_stable_clippy_and_the_planted_uses_fire() {
     }
 }
 
-/// C3: an entry tagged or generated for a triple resolves in clippy run for
-/// that triple, so the target tags are proven where the toolchain holds the
-/// `rust-std` of the triple and are not taken on trust from the nightly JSON.
+/// PS-793 r2 (F1): a `returning` block names the associated functions of a
+/// type that no public path reaches by their definition path, because the type
+/// is still reachable through a public alias or an associated-type projection.
+/// The real clippy resolves that path through a private or `pub(crate)` module
+/// and fires on both routes.
 #[test]
-fn the_entries_of_each_installed_triple_resolve_when_clippy_runs_for_it() {
-    let host = host_triple();
-    let triples: Vec<String> = installed_tokio_triples()
-        .into_iter()
-        .filter(|triple| *triple != host)
-        .collect();
+fn the_definition_path_of_a_private_owner_fires_through_an_alias_and_a_projection() {
+    let (_scratch, workspace) = scratch_workspace("alias-reach");
+    let run = clippy(&workspace.with_file_name("alias_reach"), None);
     assert!(
-        !triples.is_empty(),
-        "the dev image holds a second tokio triple: {triples:?}"
+        run.config_warnings.is_empty(),
+        "a definition path does not resolve through a private module:\n{:#?}",
+        run.config_warnings
     );
-    for triple in triples {
-        let (_scratch, workspace) = scratch_workspace(&triple);
-        prepare(&workspace, &triple, &["tokio"]);
-        let run = clippy(&workspace, Some((&triple, "tokio@0.0.0")));
+    let lines_of = |path: &str| -> BTreeSet<usize> {
+        run.hits
+            .iter()
+            .filter(|hit| hit.package == "app" && hit.path == path)
+            .map(|hit| hit.line)
+            .collect()
+    };
+    assert_eq!(
+        lines_of("dep::imp::Clock::now"),
+        BTreeSet::from([6, 11]),
+        "the alias and the projection both reach the private clock: {:#?}",
+        run.hits
+    );
+    assert_eq!(lines_of("dep::hidden::Hidden::open"), BTreeSet::from([16]));
+}
+
+/// C7: the dev image holds the `rust-std` of all nine triples of the matrix.
+#[test]
+fn the_toolchain_holds_the_rust_std_of_every_matrix_triple() {
+    let missing = missing_matrix_triples(&installed_triples());
+    assert!(
+        missing.is_empty(),
+        "tools/dev/Dockerfile must install the rust-std of every matrix triple; missing: {missing:?}"
+    );
+}
+
+#[test]
+fn a_toolchain_without_one_matrix_triple_is_reported_by_name() {
+    let mut installed = installed_triples();
+    installed.remove("wasm32-unknown-unknown");
+    assert_eq!(
+        missing_matrix_triples(&installed),
+        ["wasm32-unknown-unknown"]
+    );
+}
+
+/// C3 and C7: an entry tagged or generated for a triple resolves in clippy
+/// run for that triple, for all nine triples of the matrix, so the target tags
+/// are proven by the stable compiler and not taken on trust from the nightly
+/// JSON.
+#[test]
+fn the_entries_of_each_matrix_triple_resolve_when_clippy_runs_for_it() {
+    let host = host_triple();
+    for triple in pigeon_guards::generated::triples::MATRIX
+        .iter()
+        .filter(|triple| **triple != host)
+    {
+        // The web triple cannot build tokio with `net`: its member loads the subset that builds there.
+        let member = if triple.starts_with("wasm32") {
+            "tokioweb"
+        } else {
+            "tokio"
+        };
+        let (_scratch, workspace) = scratch_workspace(triple);
+        prepare(&workspace, triple, &[member]);
+        let run = clippy(&workspace, Some((triple, &format!("{member}@0.0.0"))));
         assert!(
             run.config_warnings.is_empty(),
             "{triple}: an entry that exists there does not resolve:\n{:#?}",
@@ -306,11 +362,11 @@ fn the_entries_of_each_installed_triple_resolve_when_clippy_runs_for_it() {
         let fired = run
             .hits
             .iter()
-            .filter(|hit| hit.path == "std::fs::read")
+            .filter(|hit| hit.path == "std::time::Instant::now")
             .count();
         assert!(
             fired >= 1,
-            "{triple}: the planted `std::fs::read` did not fire"
+            "{triple}: the planted `std::time::Instant::now` did not fire"
         );
     }
 }

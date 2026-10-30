@@ -12,8 +12,9 @@
 
 use super::error::GenError;
 use super::rustdoc::Doc;
+use super::scan::{DocFacts, Facts, scan_document};
 use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -25,6 +26,9 @@ pub const SYSROOT_CRATES: &[&str] = &["std", "core", "alloc"];
 pub struct Unit {
     /// Crate name as rustc spells it.
     pub crate_name: String,
+    /// `CARGO_PKG_NAME`: the Cargo package, which differs from the crate name
+    /// when the package sets another `[lib] name` (`rustls-webpki` is `webpki`).
+    pub package: String,
     /// `CARGO_PKG_VERSION`.
     pub version: String,
     /// The `--cfg feature=...` values, sorted, comma separated; `none` if empty.
@@ -62,10 +66,41 @@ pub struct ImplFact {
     pub trait_path: Vec<String>,
 }
 
+/// The unit records of a store folder, without reading any document.
+///
+/// # Errors
+/// If the folder or a `.unit` record cannot be read.
+pub fn units_of(store: &Path) -> Result<Vec<Unit>, GenError> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(store)
+        .map_err(|source| GenError::Io {
+            path: store.to_owned(),
+            source,
+        })?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "unit")
+        })
+        .collect();
+    paths.sort();
+    paths.iter().map(|path| read_unit(path)).collect()
+}
+
+/// A store folder and the units of it a corpus takes.
+pub struct Store<'a> {
+    /// The folder the wrapper filled.
+    pub path: &'a Path,
+    /// Which units to take; the first store of a corpus is taken whole.
+    pub admit: &'a dyn Fn(&Unit) -> bool,
+}
+
 /// The documents of a store.
 pub struct Corpus {
     slots: Vec<Slot>,
-    facts: OnceCell<Vec<ImplFact>>,
+    keep_functions: bool,
+    facts: OnceCell<Facts>,
+    sysroot_facts: RefCell<BTreeMap<usize, Rc<DocFacts>>>,
 }
 
 thread_local! {
@@ -115,6 +150,7 @@ fn read_unit(path: &Path) -> Result<Unit, GenError> {
     };
     let unit = Unit {
         crate_name: take("crate")?,
+        package: take("package")?,
         version: take("version")?,
         features: take("features")?,
         target: take("target")?,
@@ -139,11 +175,31 @@ impl Corpus {
     /// If a `.unit` file is malformed, has no `.json` beside it, or two units
     /// share a crate and a version.
     pub fn open(store: Option<&Path>, sysroot: &Path) -> Result<Corpus, GenError> {
+        let stores: Vec<Store<'_>> = store
+            .map(|path| Store {
+                path,
+                admit: &|_| true,
+            })
+            .into_iter()
+            .collect();
+        Corpus::open_stores(&stores, sysroot)
+    }
+
+    /// Opens several stores as one corpus: every unit of the first, and the
+    /// units of each later store that its `admit` accepts and no earlier store
+    /// holds (the crate and version name a unit once, C5). References between
+    /// units resolve by crate root file, so a unit of one store finds its
+    /// dependencies in another.
+    ///
+    /// # Errors
+    /// As [`Corpus::open`].
+    pub fn open_stores(stores: &[Store<'_>], sysroot: &Path) -> Result<Corpus, GenError> {
         let mut slots = Vec::new();
-        let mut names: Vec<PathBuf> = match store {
-            Some(store) => std::fs::read_dir(store)
+        let mut seen: BTreeMap<(String, String), String> = BTreeMap::new();
+        for (position, store) in stores.iter().enumerate() {
+            let mut names: Vec<PathBuf> = std::fs::read_dir(store.path)
                 .map_err(|source| GenError::Io {
-                    path: store.to_owned(),
+                    path: store.path.to_owned(),
                     source,
                 })?
                 .filter_map(Result::ok)
@@ -152,34 +208,36 @@ impl Corpus {
                     path.extension()
                         .is_some_and(|extension| extension == "unit")
                 })
-                .collect(),
-            None => Vec::new(),
-        };
-        names.sort();
-        let mut seen: BTreeMap<(String, String), String> = BTreeMap::new();
-        for unit_path in names {
-            let unit = read_unit(&unit_path)?;
-            let json = unit_path.with_extension("json");
-            if !json.is_file() {
-                return Err(GenError::malformed(format!(
-                    "{} has no rustdoc JSON beside it",
-                    unit_path.display()
-                )));
+                .collect();
+            names.sort();
+            let earlier: BTreeSet<(String, String)> = seen.keys().cloned().collect();
+            for unit_path in names {
+                let unit = read_unit(&unit_path)?;
+                let key = (unit.crate_name.clone(), unit.version.clone());
+                if position > 0 && (earlier.contains(&key) || !(store.admit)(&unit)) {
+                    continue;
+                }
+                let json = unit_path.with_extension("json");
+                if !json.is_file() {
+                    return Err(GenError::malformed(format!(
+                        "{} has no rustdoc JSON beside it",
+                        unit_path.display()
+                    )));
+                }
+                let description = format!("features [{}] target {}", unit.features, unit.target);
+                if let Some(first) = seen.insert(key, description.clone()) {
+                    return Err(GenError::malformed(format!(
+                        "crate `{}` {} was documented as two units ({first}; {description}): the store cannot say which one a block was read from",
+                        unit.crate_name, unit.version
+                    )));
+                }
+                slots.push(Slot {
+                    path: json,
+                    unit: Some(unit),
+                    sysroot: false,
+                    doc: Rc::new(OnceCell::new()),
+                });
             }
-            let key = (unit.crate_name.clone(), unit.version.clone());
-            let description = format!("features [{}] target {}", unit.features, unit.target);
-            if let Some(first) = seen.insert(key, description.clone()) {
-                return Err(GenError::malformed(format!(
-                    "crate `{}` {} was documented as two units ({first}; {description}): the store cannot say which one a block was read from",
-                    unit.crate_name, unit.version
-                )));
-            }
-            slots.push(Slot {
-                path: json,
-                unit: Some(unit),
-                sysroot: false,
-                doc: Rc::new(OnceCell::new()),
-            });
         }
         for name in SYSROOT_CRATES {
             let path_of_sysroot = sysroot.join(format!("{name}.json"));
@@ -192,8 +250,17 @@ impl Corpus {
         }
         Ok(Corpus {
             slots,
+            keep_functions: false,
             facts: OnceCell::new(),
+            sysroot_facts: RefCell::new(BTreeMap::new()),
         })
+    }
+
+    /// Makes [`Corpus::facts`] keep the functions of the documents, which the
+    /// selectors `returning` and `taking-bound` read and the others do not
+    /// (they would only cost memory).
+    pub fn keep_functions(&mut self) {
+        self.keep_functions = true;
     }
 
     /// The indices of the documents of dependency units (not the sysroot).
@@ -253,10 +320,10 @@ impl Corpus {
     /// # Errors
     /// If `from` fails to load.
     pub fn resolve(&self, from: usize, crate_id: u64) -> Result<Option<usize>, GenError> {
-        Ok(self.resolve_in(from, self.doc(from)?, crate_id))
+        Ok(self.resolve_from(from, self.doc(from)?, crate_id))
     }
 
-    fn resolve_in(&self, from: usize, doc: &Doc, crate_id: u64) -> Option<usize> {
+    pub(super) fn resolve_from(&self, from: usize, doc: &Doc, crate_id: u64) -> Option<usize> {
         if crate_id == 0 {
             return Some(from);
         }
@@ -284,55 +351,48 @@ impl Corpus {
             .position(|slot| slot.unit.as_ref().is_some_and(|unit| unit.root == *root))
     }
 
-    /// Every trait impl a dependency document writes for a type of another
-    /// document. Each document is read once and dropped, so memory stays at
-    /// one document.
+    /// What a pass over every dependency document found (see [`super::scan`]).
+    /// Each document is read once and dropped, so memory stays at one document.
     ///
     /// # Errors
-    /// If a document fails to load.
-    pub fn impl_facts(&self) -> Result<&[ImplFact], GenError> {
+    /// If a document fails to load or has a shape the pass does not know.
+    pub fn facts(&self) -> Result<&Facts, GenError> {
         if let Some(facts) = self.facts.get() {
             return Ok(facts);
         }
-        let mut facts = Vec::new();
+        let mut facts = Facts::default();
         for source in self.unit_indices() {
             let doc = Doc::load(&self.slots[source].path)?;
-            for item in doc.items.values().filter(|item| item.kind == "impl") {
-                let Some(trait_id) = item
-                    .inner
-                    .get("trait")
-                    .and_then(|value| value.get("id"))
-                    .and_then(serde_json::Value::as_u64)
-                else {
-                    continue;
-                };
-                let target = item
-                    .inner
-                    .get("for")
-                    .and_then(|value| value.get("resolved_path"))
-                    .and_then(|path| path.get("id"))
-                    .and_then(serde_json::Value::as_u64);
-                let (Some(type_info), Some(trait_info)) = (
-                    target.and_then(|id| doc.paths.get(&id)),
-                    doc.paths.get(&trait_id),
-                ) else {
-                    continue;
-                };
-                let Some(type_home) = self
-                    .resolve_in(source, &doc, type_info.crate_id)
-                    .filter(|home| *home != source)
-                else {
-                    continue;
-                };
-                facts.push(ImplFact {
-                    source,
-                    type_home,
-                    type_path: type_info.path.clone(),
-                    trait_home: self.resolve_in(source, &doc, trait_info.crate_id),
-                    trait_path: trait_info.path.clone(),
-                });
+            let mut found = scan_document(self, source, &doc)?;
+            if !self.keep_functions {
+                found.functions.clear();
             }
+            facts.merge(found);
         }
         Ok(self.facts.get_or_init(|| facts))
+    }
+
+    /// The facts of one sysroot document, read once per corpus.
+    ///
+    /// # Errors
+    /// If the document fails to load or has a shape the pass does not know.
+    pub fn sysroot_facts(&self, index: usize) -> Result<Rc<DocFacts>, GenError> {
+        if let Some(found) = self.sysroot_facts.borrow().get(&index) {
+            return Ok(Rc::clone(found));
+        }
+        let found = Rc::new(scan_document(self, index, self.doc(index)?)?);
+        self.sysroot_facts
+            .borrow_mut()
+            .insert(index, Rc::clone(&found));
+        Ok(found)
+    }
+
+    /// Every trait impl a dependency document writes for a type of another
+    /// document (N11).
+    ///
+    /// # Errors
+    /// As [`Corpus::facts`].
+    pub fn impl_facts(&self) -> Result<&[ImplFact], GenError> {
+        Ok(&self.facts()?.impls)
     }
 }

@@ -46,9 +46,12 @@ pub mod inventory;
 mod names;
 pub mod parse;
 pub mod platform;
+pub mod readers;
 pub mod regen;
 pub mod rustdoc;
+pub mod scan;
 pub mod select;
+pub mod signature;
 pub mod stable;
 pub mod stamp;
 #[cfg(test)]

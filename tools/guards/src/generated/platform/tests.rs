@@ -91,3 +91,45 @@ fn a_value_that_names_another_module_or_triple_than_the_block_needs_is_refused()
         assert!(check_unsourced("std", &value, &triples).is_err(), "{value}");
     }
 }
+
+#[test]
+fn the_shown_list_covers_exactly_the_modules_the_pinned_json_has() {
+    use super::{SHOWN, shown_matches, universe};
+    assert!(shown_matches(|module| SHOWN.contains(&module)).is_ok());
+    assert!(universe().expect("known").len() > SHOWN.len());
+}
+
+#[test]
+fn a_module_the_json_gained_or_lost_makes_the_shown_list_stale() {
+    use super::shown_matches;
+    let gained = shown_matches(|_| true).expect_err("android is not listed");
+    assert!(gained.contains("`std::os::android` is present"), "{gained}");
+    let lost = shown_matches(|module| module != "std::os::linux").expect_err("linux is listed");
+    assert!(lost.contains("`std::os::linux` is absent"), "{lost}");
+}
+
+#[test]
+fn a_std_value_edited_to_none_is_refused_when_a_triple_needs_an_unshown_module() {
+    use super::recompute_unsourced;
+    let triples = owned(&[LINUX, ANDROID]);
+    let honest = format!("std::os::android [{ANDROID}]");
+    assert!(recompute_unsourced("std", &honest, &triples).is_ok());
+    let edited = recompute_unsourced("std", "none", &triples).expect_err("hand edit");
+    assert!(edited.contains("std::os::android"), "{edited}");
+}
+
+#[test]
+fn a_value_that_hides_or_invents_a_triple_is_refused() {
+    use super::recompute_unsourced;
+    let triples = owned(&[LINUX, ANDROID, MACOS_ARM]);
+    let fewer = format!("std::os::android [{ANDROID}]");
+    assert!(recompute_unsourced("std", &fewer, &triples).is_err());
+    assert!(recompute_unsourced("std", "none", &owned(&[LINUX, WINDOWS, WEB])).is_ok());
+}
+
+#[test]
+fn a_package_block_recomputes_to_none() {
+    use super::recompute_unsourced;
+    assert!(recompute_unsourced("tokio", "none", &owned(&[ANDROID])).is_ok());
+    assert!(recompute_unsourced("tokio", "std::os::linux [x]", &owned(&[LINUX])).is_err());
+}

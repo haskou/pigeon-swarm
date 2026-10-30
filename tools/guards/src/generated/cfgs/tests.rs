@@ -89,11 +89,13 @@ fn a_conjunction_needs_every_condition() {
 }
 
 /// `std::os::windows` (module condition), `std::os::unix_only` (function
-/// condition) and `std::os::everywhere`, all stable.
+/// condition) and `std::os::everywhere`, all stable. The empty modules `linux`
+/// and `unix` stand for the ones the pinned sysroot JSON shows
+/// (`platform::SHOWN`); `macos` is not there, as in the real JSON.
 fn platform_std(scratch: &Scratch) {
     let built = Builder::new("std", "1.101.0-nightly")
         .root(&[1])
-        .module(1, "os", true, &[2, 4, 5])
+        .module(1, "os", true, &[2, 4, 5, 6, 7])
         .define(1, 0, &["os"])
         .module(2, "windows", true, &[3])
         .define(2, 0, &["os", "windows"])
@@ -104,7 +106,11 @@ fn platform_std(scratch: &Scratch) {
         .define(4, 0, &["os", "only_unix"])
         .doc_cfg(4, "unix")
         .function(5, "everywhere", "public", stable("1.8.0"))
-        .define(5, 0, &["os", "everywhere"]);
+        .define(5, 0, &["os", "everywhere"])
+        .module(6, "linux", true, &[])
+        .define(6, 0, &["os", "linux"])
+        .module(7, "unix", true, &[])
+        .define(7, 0, &["os", "unix"]);
     std::fs::create_dir_all(scratch.0.join("sysroot")).expect("sysroot");
     std::fs::write(scratch.0.join("sysroot/std.json"), built.json().to_string()).expect("write");
 }
@@ -200,12 +206,12 @@ fn an_entry_reached_by_a_route_with_no_condition_exists_everywhere() {
     );
 }
 
-fn regenerated_platform_block(name: &str) -> String {
+fn regenerated_platform_block(name: &str, triples: &str) -> String {
     use crate::generated::regen::{Inputs, regenerate};
     let scratch = Scratch::new(name);
     platform_std(&scratch);
     let list = format!(
-        "[[generated]]\nid = \"std-os\"\nselector = \"module-surface\"\nitem = \"std::os\"\npackage = \"std\"\nversion = \"1.99.1\"\nmember = \"none\"\ntriples = \"{LINUX},{WINDOWS}\"\napplies-to = \"none\"\nconsumer = \"PS-773\"\nreason = \"test\"\nsource = \"test\"\n\n[[generated-stamp]]\n"
+        "[[generated]]\nid = \"std-os\"\nselector = \"module-surface\"\nitem = \"std::os\"\npackage = \"std\"\nversion = \"1.99.1\"\nmember = \"none\"\ntriples = \"{triples}\"\napplies-to = \"none\"\nconsumer = \"PS-773\"\nreason = \"test\"\nsource = \"test\"\n\n[[generated-stamp]]\n"
     );
     regenerate(&Inputs {
         list: &list,
@@ -217,13 +223,16 @@ fn regenerated_platform_block(name: &str) -> String {
         metadata: r#"{"packages": [], "resolve": {"nodes": []}}"#,
         tool_files: &[("generator.rs".to_owned(), b"x".to_vec())],
         exclusions: &[],
+        indirect: &[],
+        readers: None,
+        triple_metadata: &std::collections::BTreeMap::new(),
     })
     .expect("regenerates")
 }
 
 #[test]
 fn a_sysroot_block_lists_platform_items_only_on_the_triples_they_exist_on() {
-    let text = regenerated_platform_block("cfg-regen");
+    let text = regenerated_platform_block("cfg-regen", &format!("{LINUX},{WINDOWS}"));
     assert!(text.contains("\"function std::os::everywhere\","), "{text}");
     assert!(
         text.contains(&format!("\"function std::os::only_unix @{LINUX}\",")),
@@ -239,11 +248,9 @@ fn a_sysroot_block_lists_platform_items_only_on_the_triples_they_exist_on() {
 
 #[test]
 fn a_std_block_records_the_platform_modules_the_sysroot_json_does_not_show() {
-    let text = regenerated_platform_block("cfg-unsourced");
+    let text = regenerated_platform_block("cfg-unsourced", &format!("{LINUX},{WINDOWS},{DARWIN}"));
     assert!(
-        text.contains(&format!(
-            "unsourced = \"std::os::linux [{LINUX}]; std::os::unix [{LINUX}]\""
-        )),
-        "linux and unix are not in the planted sysroot, windows is: {text}"
+        text.contains(&format!("unsourced = \"std::os::macos [{DARWIN}]\"")),
+        "macos is not in the planted sysroot, linux, unix and windows are: {text}"
     );
 }

@@ -12,6 +12,7 @@ fn selection(paths: &[&str]) -> Selection {
             })
             .collect(),
         excluded: std::collections::BTreeSet::new(),
+        indirect: std::collections::BTreeSet::new(),
         conditions: std::collections::BTreeMap::new(),
     }
 }

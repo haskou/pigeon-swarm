@@ -24,6 +24,7 @@ fn fields(metadata: &str, nightly: &str, files: &[(String, Vec<u8>)]) -> Fields 
     compute(&Inputs {
         crates_read: &crates(),
         std_dependents: &[],
+        std_unread: &[],
         toolchain: "1.99.1",
         nightly,
         tool_files: files,
@@ -111,6 +112,7 @@ fn a_crate_missing_from_the_metadata_is_an_error_not_a_skip() {
     let error = compute(&Inputs {
         crates_read: &["ghost 1.0.0 crates.io".to_owned()],
         std_dependents: &[],
+        std_unread: &[],
         toolchain: "1.99.1",
         nightly: "2026-10-01",
         tool_files: &files("a"),
@@ -128,6 +130,7 @@ fn metadata_without_the_resolved_graph_is_refused() {
     let error = compute(&Inputs {
         crates_read: &crates(),
         std_dependents: &[],
+        std_unread: &[],
         toolchain: "1.99.1",
         nightly: "2026-10-01",
         tool_files: &files("a"),
@@ -151,6 +154,10 @@ fn the_generator_files_skip_test_files_and_include_the_wrapper() {
         names
             .iter()
             .all(|name| !name.ends_with("tests.rs") && !name.ends_with("testsupport.rs"))
+    );
+    assert!(
+        names.iter().all(|name| !name.contains("/tests/")),
+        "a folder of test modules is no generator file: editing a test must not force a regeneration"
     );
     assert!(
         names.iter().all(|name| !name.ends_with("/inventory.rs")),

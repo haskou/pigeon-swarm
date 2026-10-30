@@ -220,8 +220,10 @@ pub fn table(lines: &[&str], first_line: usize) -> Result<Table, FormatError> {
             extra_features: reader.optional_text("extra-features")?,
             triples: reader.optional_text("triples")?,
             triples_reason: reader.optional_text("triples-reason")?,
+            store: reader.optional_text("store")?,
             crates: reader.list("crates")?,
             dependents: reader.list("dependents")?,
+            unread: reader.list("unread")?,
         };
         reader.finish()?;
         return Ok(Table::Closure(closure));
@@ -258,6 +260,7 @@ fn stamp(reader: &mut Reader) -> Result<Table, FormatError> {
     let tool_sha = reader.optional_text("tool-sha")?;
     let locked = reader.optional_text("locked")?;
     let std_dependents = reader.optional_text("std-dependents")?;
+    let std_unread = reader.list("std-unread")?;
     let features = reader.list("features")?;
     let none_given = [
         toolchain.is_none(),
@@ -266,6 +269,7 @@ fn stamp(reader: &mut Reader) -> Result<Table, FormatError> {
         tool_sha.is_none(),
         locked.is_none(),
         std_dependents.is_none(),
+        std_unread.is_none(),
         features.is_none(),
     ]
     .iter()
@@ -277,6 +281,7 @@ fn stamp(reader: &mut Reader) -> Result<Table, FormatError> {
         tool_sha,
         locked,
         std_dependents,
+        std_unread,
         features,
     ) {
         (
@@ -286,6 +291,7 @@ fn stamp(reader: &mut Reader) -> Result<Table, FormatError> {
             Some(tool_sha),
             Some(locked),
             Some(std_dependents),
+            Some(std_unread),
             Some(features),
         ) => Some(Fields {
             toolchain,
@@ -294,6 +300,7 @@ fn stamp(reader: &mut Reader) -> Result<Table, FormatError> {
             tool_sha,
             locked,
             std_dependents,
+            std_unread,
             features,
         }),
         _ if none_given => None,
@@ -313,7 +320,7 @@ fn selector(text: &str, line: usize) -> Result<SelectorKind, FormatError> {
         .iter()
         .find(|(name, _)| *name == text)
         .map(|(_, kind)| *kind)
-        .ok_or_else(|| fail(line, format!("unknown selector `{text}` (known: methods-of, module-functions, module-items, module-surface)")))
+        .ok_or_else(|| fail(line, format!("unknown selector `{text}` (known: methods-of, module-functions, module-items, module-surface, returning, taking-bound)")))
 }
 
 fn applies(text: &str, line: usize) -> Result<Applies, FormatError> {

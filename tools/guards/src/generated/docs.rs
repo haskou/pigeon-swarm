@@ -48,6 +48,8 @@ pub fn manifest_text(
         triples_reason: None,
         crates: None,
         dependents: None,
+        store: None,
+        unread: None,
     };
     let lines = closure_lines(&graph, &closure).map_err(GenError::malformed)?;
     if let Some(other) = lines.iter().find(|line| !line.ends_with(" crates.io")) {

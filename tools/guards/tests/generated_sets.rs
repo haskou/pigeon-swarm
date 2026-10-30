@@ -279,9 +279,10 @@ fn a_generator_change_without_regeneration_fails() {
 fn a_missing_stamp_fails() {
     let mut files = files();
     let start = files.list.find("[[generated-stamp]]").expect("the stamp");
+    // The stamp is the last table and ends with its `features` array.
     let end = start
         + files.list[start..]
-            .find("\n]\n")
+            .rfind("\n]\n")
             .expect("end of the features")
         + 3;
     files.list.replace_range(start..end, "");
@@ -454,7 +455,7 @@ fn deleting_every_generated_table_fails() {
         .iter()
         .filter(|problem| problem.contains("is missing from the list"))
         .count();
-    assert_eq!(missing, 44 + 12, "{:?}", outcome.problems);
+    assert_eq!(missing, 51 + 14, "{:?}", outcome.problems);
     assert!(
         has_problem(&outcome, "exactly one [[generated-stamp]]"),
         "{:?}",
@@ -528,7 +529,11 @@ fn an_applied_block_with_unread_dependents_fails() {
         "{:?}",
         outcome.problems
     );
-    assert!(has_problem(&outcome, "PS-793"), "{:?}", outcome.problems);
+    assert!(
+        has_problem(&outcome, "the readers store holds no document of them"),
+        "{:?}",
+        outcome.problems
+    );
 }
 
 #[test]
@@ -680,6 +685,162 @@ fn replacing_an_entry_by_another_valid_line_fails_the_checksum() {
     assert!(
         !has_problem(&outcome, "malformed entry"),
         "the replacement is a valid entry line: {:?}",
+        outcome.problems
+    );
+}
+
+/// The reach selectors (PS-793): `returning` and `taking-bound` blocks that
+/// read the closure of a workspace member through the readers store.
+const REACH_BLOCKS: [&str; 7] = [
+    "sdk-returning-std-instant",
+    "sdk-returning-tokio-instant",
+    "node-taking-rand-core-06-rngcore",
+    "node-taking-rand-core-09-rngcore",
+    "node-taking-rand-core-09-tryrngcore",
+    "node-taking-rand-core-010-rng",
+    "node-taking-rand-core-010-tryrng",
+];
+
+fn set_applies_to_all(list: &mut String, id: &str) {
+    let start = list.find(&format!("id = \"{id}\"")).expect("the block");
+    let applies = start + list[start..].find("applies-to = \"none\"").expect("staged");
+    list.replace_range(
+        applies..applies + "applies-to = \"none\"".len(),
+        "applies-to = \"all\"",
+    );
+}
+
+#[test]
+fn the_reach_blocks_list_what_the_closure_of_the_member_holds() {
+    let list = files().list;
+    let instant = entries_of(&list, "sdk-returning-std-instant");
+    assert!(
+        instant.contains(&"method std::time::Instant::now".to_owned()),
+        "{instant:?}"
+    );
+    assert!(
+        entries_of(&list, "sdk-returning-tokio-instant")
+            .contains(&"method tokio::time::Sleep::deadline".to_owned()),
+        "a function of tokio that hands out an Instant it did not take"
+    );
+    assert!(
+        entries_of(&list, "node-taking-rand-core-06-rngcore")
+            .contains(&"method password_hash::SaltString::generate".to_owned()),
+        "a dependency function that takes a generator"
+    );
+}
+
+#[test]
+fn a_hand_deleted_line_of_a_reach_block_fails_the_checksum() {
+    for id in REACH_BLOCKS {
+        let mut files = files();
+        let start = files.list.find(&format!("id = \"{id}\"")).expect("block");
+        let line = start + files.list[start..].find("\n    \"").expect("an entry") + 1;
+        let end = line + files.list[line..].find('\n').expect("line end") + 1;
+        files.list.replace_range(line..end, "");
+        assert!(
+            has_problem(&outcome(&files), "edited by hand"),
+            "{id}: a deleted line must be caught"
+        );
+    }
+}
+
+#[test]
+fn a_deleted_reach_block_fails_the_inventory() {
+    for id in REACH_BLOCKS {
+        let mut files = files();
+        files.list = without_tables(&files.list, |table| is_block(table, id));
+        assert!(
+            has_problem(&outcome(&files), &format!("reviewed block `{id}`")),
+            "{id}: a deleted block bans nothing"
+        );
+    }
+}
+
+#[test]
+fn an_applied_reach_block_is_refused_while_a_crate_of_its_closure_is_unread() {
+    // The two rand_core 0.10 blocks also list paths the hand-written bans name (the generator-taking
+    // functions of the D5 (c) list): applying them is refused until the consumer card removes those
+    // hand lines, which is what `check_unique_paths` guards.
+    let overlapping = [
+        "node-taking-rand-core-010-rng",
+        "node-taking-rand-core-010-tryrng",
+    ];
+    for id in REACH_BLOCKS.iter().filter(|id| !overlapping.contains(id)) {
+        let mut files = files();
+        set_applies_to_all(&mut files.list, id);
+        let outcome = outcome(&files);
+        assert!(
+            has_problem(
+                &outcome,
+                &format!("block `{id}`: `applies-to = \"all\"` while ")
+            ) && has_problem(&outcome, "the readers store holds no document of them"),
+            "{id}: {:?}",
+            outcome.problems
+        );
+    }
+    for id in overlapping {
+        let mut files = files();
+        set_applies_to_all(&mut files.list, id);
+        let refused = check_text(
+            &files.list,
+            &files.lock,
+            &files.toolchain,
+            &files.dockerfile,
+            Sources {
+                toolchain: &files.toolchain,
+                dockerfile: &files.dockerfile,
+                tool_files: Ok(files.generator.clone()),
+                metadata: Ok(files.metadata.clone()),
+            },
+        )
+        .expect_err("a path listed by a hand ban and by an applied block is refused");
+        assert!(refused.contains("is listed twice"), "{id}: {refused}");
+    }
+}
+
+#[test]
+fn a_std_reach_block_edited_to_unsourced_none_fails_without_a_regeneration() {
+    let mut files = files();
+    let start = files
+        .list
+        .find("id = \"sdk-returning-std-instant\"")
+        .expect("block");
+    let key = start + files.list[start..].find("unsourced = \"").expect("key");
+    let end = key + files.list[key..].find('\n').expect("end of line");
+    assert!(
+        !files.list[key..end].contains("\"none\""),
+        "the committed block records the platform modules the sysroot JSON lacks"
+    );
+    files.list.replace_range(key..end, "unsourced = \"none\"");
+    let outcome = outcome(&files);
+    assert!(
+        has_problem(&outcome, "block `sdk-returning-std-instant`")
+            && has_problem(&outcome, "unsourced"),
+        "{:?}",
+        outcome.problems
+    );
+}
+
+#[test]
+fn a_reach_block_over_the_wrong_closure_table_fails() {
+    let mut files = files();
+    let start = files
+        .list
+        .find("id = \"sdk-returning-tokio-instant\"")
+        .expect("block");
+    let member = start
+        + files.list[start..]
+            .find("member = \"closure-pigeon-sdk\"")
+            .expect("member");
+    files.list.replace_range(
+        member..member + "member = \"closure-pigeon-sdk\"".len(),
+        "member = \"docs-tokio-1-54-1\"",
+    );
+    let outcome = outcome(&files);
+    assert!(
+        has_problem(&outcome, "reads the closure table `docs-tokio-1-54-1`"),
+        "{:?}",
         outcome.problems
     );
 }

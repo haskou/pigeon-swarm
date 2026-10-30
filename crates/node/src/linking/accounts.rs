@@ -6,15 +6,12 @@
 //! A temporary account is a throwaway key, so a bundle whose derived account
 //! already has a stored `IdentityDoc` is an attempt to bind a queue under a
 //! real account, and is refused before any cap or signature. The lookup is a
-//! port so the linking code stays free of the directory; the adapter reads
-//! through [`DirectoryService`], the same door a client's `FetchRecord` uses.
+//! port so the linking code stays free of the directory; the adapter asks
+//! [`DirectoryService`] whether the document exists and never reads it.
 
-use std::time::Instant;
-
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_proto::mailbox_v1::limits::ACCOUNT_ID_BYTES;
 
-use crate::directory::{DirectoryService, Requester};
+use crate::directory::DirectoryService;
 
 /// The lookup could not answer. Step 10 fails closed on it: the publish is
 /// `DENIED`, never read as "no stored account". It carries no account id.
@@ -36,10 +33,10 @@ pub trait StoredAccounts: Send + Sync {
 
 /// [`StoredAccounts`] over the directory of this node.
 ///
-/// The lookup is a `FetchRecord` of kind `IdentityDoc`, so a stored account
-/// costs one copy of its record (at most 64 KiB) and an absent one costs
-/// nothing; a request reaches it only after the publish rate of step 6 and
-/// the cheap checks before it.
+/// The lookup is the existence-only query of the `IdentityDoc` store
+/// (`SELECT EXISTS`, PS-632): it copies, decodes and verifies no record, so a
+/// stored account costs no more than an absent one, whatever the size of its
+/// document.
 pub struct DirectoryStoredAccounts {
     directory: DirectoryService,
 }
@@ -57,25 +54,12 @@ impl StoredAccounts for DirectoryStoredAccounts {
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
     ) -> Result<bool, StoredAccountsError> {
-        let requester = Requester {
-            source: None,
-            at: Instant::now(),
-        };
-        let request = DirectoryRequest::FetchRecord {
-            kind: RecordKind::IdentityDoc,
-            account_id: *account_id,
-        };
-        match self.directory.handle(&requester, request) {
-            DirectoryResponse::FetchRecord { .. } => Ok(true),
-            DirectoryResponse::Error {
-                code: ErrorCode::NotFound,
-                ..
-            } => Ok(false),
-            _ => {
-                // The response is not logged: it could carry a record.
-                tracing::error!("the stored-account lookup got no answer");
-                Err(StoredAccountsError)
-            }
-        }
+        // The store's own answer, not a `FetchRecord`: no record is copied.
+        self.directory.has_identity_doc(account_id).map_err(|_| {
+            // The error is not logged with the account: it names no secret, and
+            // the lookup fails closed (the publish is DENIED).
+            tracing::error!("the stored-account lookup failed");
+            StoredAccountsError
+        })
     }
 }

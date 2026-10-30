@@ -20,6 +20,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use libp2p::PeerId;
+use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::service::{ClientIdentityDocs, DirectoryService};
 use crate::config::{Config, IdentityAdmissionError};
@@ -27,7 +28,9 @@ use crate::intro::{CombinedPurge, IntroPurgeAlreadyBound, IntroService};
 use crate::records::RecordStoreError;
 use crate::records::bundle::SqliteBundleStore;
 use crate::records::device_list::SqliteDeviceListStore;
-use crate::records::identity_doc::{IdentityAdmission, SqliteIdentityDocStore};
+use crate::records::identity_doc::{
+    IdentityAdmission, IdentityDocStore as _, SqliteIdentityDocStore,
+};
 use crate::records::prekeys::{PrekeyLimits, PrekeyLimitsError};
 use crate::records::profile::SqliteProfileStore;
 
@@ -117,6 +120,18 @@ impl DirectoryStores {
     #[must_use]
     pub fn bundles(&self) -> Arc<SqliteBundleStore> {
         self.bundles.clone()
+    }
+
+    /// Whether an `IdentityDoc` of `account_id` is stored: an existence-only
+    /// query that copies no record (PS-632).
+    ///
+    /// # Errors
+    /// [`RecordStoreError`] when the database fails.
+    pub fn has_identity_doc(
+        &self,
+        account_id: &[u8; ACCOUNT_ID_BYTES],
+    ) -> Result<bool, RecordStoreError> {
+        self.identity_docs.has_document(account_id)
     }
 
     /// Adds the intro queues of `service` to the one purge hook of the

@@ -214,6 +214,12 @@ impl IdentityDocStore for SqliteIdentityDocStore {
         )
     }
 
+    fn has_document(&self, account_id: &[u8; ACCOUNT_ID_BYTES]) -> Result<bool, RecordStoreError> {
+        // `SELECT EXISTS`: the record column is never read, so a stored
+        // document is neither copied nor decoded.
+        admitted::has_document(&self.database.reader(), account_id)
+    }
+
     fn remove_account(
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],

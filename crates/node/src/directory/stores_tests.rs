@@ -150,3 +150,26 @@ fn a_database_file_that_cannot_be_used_stops_the_start() {
         DirectoryStores::open_for(&config(data.path(), &[]), &PeerId::random()).unwrap_err();
     assert!(matches!(error, DirectoryOpenError::Store(_)));
 }
+
+#[test]
+fn the_existence_query_tells_a_stored_identity_from_an_unknown_one() {
+    let data = tempfile::tempdir().unwrap();
+    let flags = [
+        "--allow-new-identities",
+        "--max-identities",
+        "5",
+        "--served-network",
+        SERVED_HEX,
+    ];
+    let stores =
+        DirectoryStores::open_for(&config(data.path(), &flags), &PeerId::random()).unwrap();
+    let alice = Account::alice();
+    let _ = stores.service().handle(
+        &requester(),
+        publish(RecordKind::IdentityDoc, alice.doc(1, &["public"])),
+    );
+
+    assert!(stores.has_identity_doc(&alice.id()).unwrap());
+    assert!(!stores.has_identity_doc(&Account::bob().id()).unwrap());
+    assert!(stores.service().has_identity_doc(&alice.id()).unwrap());
+}

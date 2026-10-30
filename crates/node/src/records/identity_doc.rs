@@ -49,6 +49,8 @@ mod admission_race_tests;
 mod admission_tests;
 
 #[cfg(test)]
+mod existence_tests;
+#[cfg(test)]
 mod key_check_tests;
 #[cfg(test)]
 mod pinning_tests;
@@ -101,6 +103,16 @@ pub trait IdentityDocStore: Send + Sync {
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
     ) -> Result<Option<Vec<u8>>, RecordStoreError>;
+
+    /// Whether an `IdentityDoc` of `account_id` is stored, whoever brought it
+    /// in. An existence test only: no record is copied out, decoded or
+    /// verified, so its cost does not depend on the size of the stored
+    /// document (PS-632; the stored-account check of the linking publish).
+    ///
+    /// # Errors
+    /// [`RecordStoreError`] when the database fails. The caller must treat it
+    /// as "unknown", never as "absent".
+    fn has_document(&self, account_id: &[u8; ACCOUNT_ID_BYTES]) -> Result<bool, RecordStoreError>;
 
     /// Removes an account: its `IdentityDoc`, its `Profile`, its `DeviceList`
     /// row with the join and the floor, and its device bundles and one-time

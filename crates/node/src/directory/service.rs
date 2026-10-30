@@ -67,6 +67,10 @@ impl ClientIdentityDocs {
     ) -> Result<Option<Vec<u8>>, RecordStoreError> {
         self.0.fetch(account_id)
     }
+
+    fn has_document(&self, account_id: &[u8; ACCOUNT_ID_BYTES]) -> Result<bool, RecordStoreError> {
+        self.0.has_document(account_id)
+    }
 }
 
 /// The directory logic of one node: the four record stores.
@@ -93,6 +97,19 @@ impl DirectoryService {
             profiles,
             bundles,
         }
+    }
+
+    /// Whether an `IdentityDoc` of `account_id` is stored: an existence test
+    /// that copies no record (PS-632). It is not a wire request; the node's own
+    /// code asks it, for example the stored-account check of a linking publish.
+    ///
+    /// # Errors
+    /// [`RecordStoreError`] when the store fails; the caller fails closed.
+    pub fn has_identity_doc(
+        &self,
+        account_id: &[u8; ACCOUNT_ID_BYTES],
+    ) -> Result<bool, RecordStoreError> {
+        self.identity_docs.has_document(account_id)
     }
 
     /// Answers `request` from `requester`. A request the stores cannot answer

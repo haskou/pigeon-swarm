@@ -27,6 +27,8 @@ pub mod stores;
 #[cfg(test)]
 mod answer_tests;
 #[cfg(test)]
+mod existence_tests;
+#[cfg(test)]
 mod service_tests;
 #[cfg(test)]
 mod stores_tests;

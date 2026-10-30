@@ -37,6 +37,7 @@ use super::{
 use crate::{
     error::TransportError,
     linking_code::LinkingCode,
+    messenger::MIN_RECEIVE_POLL_INTERVAL,
     port::{LinkingConnector, LinkingNode},
 };
 
@@ -242,10 +243,19 @@ impl<C: LinkingConnector> Invitation<C> {
 
     /// Polls every `interval` until something other than "nothing new" comes.
     ///
+    /// An `interval` below [`MIN_RECEIVE_POLL_INTERVAL`] is refused before the
+    /// node is asked anything.
+    ///
     /// # Errors
     ///
-    /// Those of [`Invitation::poll`].
+    /// [`LinkingError::PollIntervalBelowFloor`] when `interval` is below the
+    /// floor; those of [`Invitation::poll`].
     pub async fn next_event(&mut self, interval: Duration) -> Result<PollOutcome, LinkingError> {
+        if interval < MIN_RECEIVE_POLL_INTERVAL {
+            return Err(LinkingError::PollIntervalBelowFloor {
+                minimum: MIN_RECEIVE_POLL_INTERVAL,
+            });
+        }
         loop {
             match self.poll().await? {
                 PollOutcome::Empty => tokio::time::sleep(interval).await,

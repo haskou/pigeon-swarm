@@ -35,6 +35,15 @@ use crate::{
     registration::ensure_registered,
 };
 
+/// The shortest wait between two reads of the own mailbox that
+/// [`Receiver::receive`] accepts: 500 ms.
+///
+/// A protocol floor, not a setting (spec section 4.5, "Reading the own
+/// mailbox", and the decision log in section 1; user decision 2026-10-29, card
+/// PS-731): a zero or tiny interval makes back-to-back fetches that load the
+/// node, so no caller can lower it and no configuration file holds it.
+pub const MIN_RECEIVE_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
 /// A device with its identity, a way to reach nodes, its mailbox keys and a
 /// clock.
 pub struct Messenger<C: NodeConnector> {
@@ -220,7 +229,11 @@ impl<N: OwnMailboxNode> Receiver<N> {
     /// Polls every `interval` until a message opens, the linking handler takes
     /// a blob, or `timeout` passes. See [`Receiver::poll`] for `linking`.
     ///
+    /// An `interval` below [`MIN_RECEIVE_POLL_INTERVAL`] is refused before the
+    /// node is asked anything.
+    ///
     /// # Errors
+    /// [`SdkError::PollIntervalBelowFloor`] when `interval` is below the floor;
     /// [`SdkError::NothingReceived`] at the timeout; the errors of
     /// [`Receiver::poll`].
     pub async fn receive(
@@ -229,6 +242,11 @@ impl<N: OwnMailboxNode> Receiver<N> {
         interval: Duration,
         linking: &mut ExistingDevice,
     ) -> Result<InboxOutcome, SdkError> {
+        if interval < MIN_RECEIVE_POLL_INTERVAL {
+            return Err(SdkError::PollIntervalBelowFloor {
+                minimum: MIN_RECEIVE_POLL_INTERVAL,
+            });
+        }
         let attempt = async {
             loop {
                 if let Some(outcome) = self.poll(linking).await? {

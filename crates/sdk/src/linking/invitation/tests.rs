@@ -4,6 +4,9 @@
 //! have more behind it, and one with fewer cannot.
 
 use super::*;
+use crate::linking::test_support::{
+    NewDevice, ScriptedConnector, manual_clock, millis_now, node_address,
+};
 
 fn read_of(total: usize) -> ReadRound {
     ReadRound {
@@ -44,4 +47,69 @@ fn fresh_blobs_are_handed_out_and_an_empty_read_is_empty() {
 fn an_expired_or_restarted_round_is_never_full() {
     assert!(!PolledRound::of(PollOutcome::Expired).full);
     assert!(!PolledRound::of(PollOutcome::Restarted).full);
+}
+
+/// A published invitation over a scripted node, and a handle on that node's
+/// counters.
+async fn published_invitation() -> (Invitation<ScriptedConnector>, ScriptedConnector) {
+    let clock = manual_clock();
+    let placeholder = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
+    let (address, peer) = node_address();
+    let connector = ScriptedConnector::serving(&peer, &placeholder.bundle);
+    let node = connector.sibling();
+    let invitation = Invitation::publish(connector, &[address], clock)
+        .await
+        .expect("published");
+    (invitation, node)
+}
+
+fn floor_error() -> LinkingError {
+    LinkingError::PollIntervalBelowFloor {
+        minimum: MIN_RECEIVE_POLL_INTERVAL,
+    }
+}
+
+#[tokio::test]
+async fn next_event_refuses_a_zero_interval_before_reading_the_node() {
+    let (mut invitation, node) = published_invitation().await;
+    // A blob waits, so a missing check would read it and return it instead of
+    // looping forever.
+    node.puts.lock().expect("puts").push(b"blob".to_vec());
+
+    let outcome = invitation.next_event(Duration::ZERO).await;
+
+    assert_eq!(outcome, Err(floor_error()));
+    assert_eq!(node.read_count(), 0, "the refusal comes before any read");
+}
+
+#[tokio::test]
+async fn next_event_refuses_an_interval_one_millisecond_below_the_floor_before_reading_the_node() {
+    let (mut invitation, node) = published_invitation().await;
+    // A blob waits, so a missing check would read it and return it instead of
+    // looping forever.
+    node.puts.lock().expect("puts").push(b"blob".to_vec());
+
+    let outcome = invitation.next_event(Duration::from_millis(499)).await;
+
+    assert_eq!(outcome, Err(floor_error()));
+    assert_eq!(node.read_count(), 0, "the refusal comes before any read");
+}
+
+#[tokio::test]
+async fn next_event_accepts_an_interval_exactly_at_the_floor() {
+    let (mut invitation, node) = published_invitation().await;
+    node.puts.lock().expect("puts").push(b"blob".to_vec());
+
+    let outcome = invitation.next_event(Duration::from_millis(500)).await;
+
+    assert_eq!(outcome, Ok(PollOutcome::Blobs(vec![b"blob".to_vec()])));
+    assert_eq!(node.read_count(), 1);
+}
+
+#[test]
+fn the_linking_floor_error_names_only_the_floor() {
+    assert_eq!(
+        floor_error().to_string(),
+        "the poll interval is below the floor of 500 ms"
+    );
 }

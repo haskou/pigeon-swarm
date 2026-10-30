@@ -32,7 +32,7 @@ use crate::{
         test_support::SEED,
     },
     mailbox_vault::MailboxVault as _,
-    messenger::{NormalHandler, Receiver},
+    messenger::{MIN_RECEIVE_POLL_INTERVAL, NormalHandler, Receiver},
     port::OwnMailboxNode,
 };
 
@@ -199,7 +199,7 @@ async fn receive_returns_the_linking_outcome_of_the_blob_it_found() {
     let outcome = receiver
         .receive(
             Duration::from_secs(5),
-            Duration::from_millis(1),
+            MIN_RECEIVE_POLL_INTERVAL,
             &mut scene.device,
         )
         .await
@@ -216,12 +216,96 @@ async fn receive_times_out_when_the_mailbox_holds_nothing_for_anybody() {
     let outcome = receiver
         .receive(
             Duration::from_millis(30),
-            Duration::from_millis(1),
+            MIN_RECEIVE_POLL_INTERVAL,
             &mut scene.device,
         )
         .await;
 
     assert!(matches!(outcome, Err(SdkError::NothingReceived)));
+}
+
+/// A node that counts the reads it is asked for and serves nothing.
+struct CountedReads(Arc<AtomicUsize>);
+
+impl OwnMailboxNode for CountedReads {
+    fn register(
+        &mut self,
+        _record: &MailboxRegistration,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Ok(()))
+    }
+
+    fn fetch(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(Ok(Vec::new()))
+    }
+}
+
+/// Calls `receive` with `interval` on a mailbox that holds nothing and returns
+/// the outcome and how many reads reached the node.
+async fn receive_with_interval(interval: Duration) -> (Result<InboxOutcome, SdkError>, usize) {
+    let mut scene = Scene::linking(Vec::new()).await;
+    let (inbox, account) = real_inbox(&scene);
+    let clock = Arc::clone(&scene.clock) as Arc<dyn Clock>;
+    let network = NetworkId::new(b"public".to_vec()).expect("network");
+    let mailbox = scene
+        .profile
+        .create(&network, clock.as_ref())
+        .expect("mailbox");
+    let reads = Arc::new(AtomicUsize::new(0));
+    let mut receiver = Receiver::from_parts(
+        CountedReads(Arc::clone(&reads)),
+        account,
+        Box::new(inbox),
+        mailbox,
+    );
+
+    let outcome = receiver
+        .receive(Duration::from_millis(30), interval, &mut scene.device)
+        .await;
+
+    (outcome, reads.load(Ordering::SeqCst))
+}
+
+fn floor_error() -> SdkError {
+    SdkError::PollIntervalBelowFloor {
+        minimum: MIN_RECEIVE_POLL_INTERVAL,
+    }
+}
+
+#[tokio::test]
+async fn receive_refuses_a_zero_interval_before_reading_the_node() {
+    let (outcome, reads) = receive_with_interval(Duration::ZERO).await;
+
+    assert_eq!(outcome.err(), Some(floor_error()));
+    assert_eq!(reads, 0, "the refusal comes before any read");
+}
+
+#[tokio::test]
+async fn receive_refuses_an_interval_one_millisecond_below_the_floor_before_reading_the_node() {
+    let (outcome, reads) = receive_with_interval(Duration::from_millis(499)).await;
+
+    assert_eq!(outcome.err(), Some(floor_error()));
+    assert_eq!(reads, 0, "the refusal comes before any read");
+}
+
+#[tokio::test]
+async fn receive_accepts_an_interval_exactly_at_the_floor() {
+    let (outcome, reads) = receive_with_interval(Duration::from_millis(500)).await;
+
+    assert!(matches!(outcome, Err(SdkError::NothingReceived)));
+    assert_eq!(reads, 1, "the first read happens at once, then the wait");
+}
+
+#[test]
+fn the_floor_error_names_only_the_floor() {
+    assert_eq!(
+        floor_error().to_string(),
+        "the receive poll interval is below the floor of 500 ms"
+    );
 }
 
 #[tokio::test]

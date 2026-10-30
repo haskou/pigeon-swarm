@@ -7,6 +7,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     ContactCard, DeviceIdentity, InboxOutcome, Libp2pConnector, Messenger, NetworkId, NodeRoles,
     ProfileError, PublishRequest, error::SdkError, linking::ExistingDevice,
+    messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 
 use crate::{
@@ -16,8 +17,9 @@ use crate::{
     profile::OpenedProfile,
 };
 
-/// How often `receive` asks the node for new blobs.
-const POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// How often `receive` asks the node for new blobs: the shortest the SDK
+/// accepts (spec section 4.5, "Reading the own mailbox").
+const POLL_INTERVAL: Duration = MIN_RECEIVE_POLL_INTERVAL;
 
 /// Why a command failed. No variant carries the password, the seed or the
 /// message.

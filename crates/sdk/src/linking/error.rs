@@ -2,6 +2,8 @@
 //! Why a linking invitation failed. No variant carries a key, a nonce, a
 //! bundle or a blob.
 
+use std::time::Duration;
+
 use pigeon_crypto::{
     error::CryptoError, identity_records::linking_bundle::error::LinkingBundleError,
     session::linking::error::ProvisioningError,
@@ -36,6 +38,13 @@ pub enum LinkingError {
     /// A node refused a request or could not be reached.
     #[error(transparent)]
     Transport(#[from] TransportError),
+    /// The wait between two reads of the temporary queue is below the protocol
+    /// floor (spec section 4.5, "Reading the own mailbox"); nothing was read.
+    #[error("the poll interval is below the floor of {} ms", minimum.as_millis())]
+    PollIntervalBelowFloor {
+        /// The floor, [`crate::messenger::MIN_RECEIVE_POLL_INTERVAL`].
+        minimum: Duration,
+    },
     /// The invitation is over (closed, cancelled, expired, or a restart
     /// failed); its values are wiped and it cannot be used again.
     #[error("the linking invitation is over")]

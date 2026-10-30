@@ -25,6 +25,7 @@ use pigeon_sdk::{
     Account, Libp2pConnector, MailboxVault, Messenger, NodeRoles, SharedVault,
     error::{SdkError, TransportError},
     libp2p_node::{ClassN, ClassU, Libp2pNode},
+    messenger::MIN_RECEIVE_POLL_INTERVAL,
     port::{OutboundNode as _, OwnMailboxNode as _},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
@@ -153,7 +154,7 @@ async fn a_message_crosses_two_real_nodes_and_the_second_never_holds_the_mailbox
     let received = bob_inbox
         .receive(
             Duration::from_secs(20),
-            Duration::from_millis(100),
+            MIN_RECEIVE_POLL_INTERVAL,
             &mut no_linking(),
         )
         .await
@@ -365,7 +366,7 @@ async fn a_version_the_node_holds_with_other_bytes_makes_the_owner_rotate_and_th
     let received = inbox
         .receive(
             Duration::from_secs(20),
-            Duration::from_millis(100),
+            MIN_RECEIVE_POLL_INTERVAL,
             &mut no_linking(),
         )
         .await

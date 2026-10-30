@@ -2,6 +2,8 @@
 //! The error of the `sdk`. No variant carries a key, a seed, a plaintext or a
 //! blob.
 
+use std::time::Duration;
+
 use pigeon_core::{contact::ContactError, error::CoreError};
 use pigeon_crypto::{
     error::{
@@ -132,6 +134,13 @@ pub enum SdkError {
     /// The node accepted the first records but does not serve them back.
     #[error("the node does not serve back the records that were published")]
     NotServedBack,
+    /// The wait between two reads of the own mailbox is below the protocol
+    /// floor (spec section 4.5, "Reading the own mailbox"); nothing was read.
+    #[error("the receive poll interval is below the floor of {} ms", minimum.as_millis())]
+    PollIntervalBelowFloor {
+        /// The floor, [`crate::messenger::MIN_RECEIVE_POLL_INTERVAL`].
+        minimum: Duration,
+    },
     /// No message arrived within the time limit.
     #[error("no message arrived in time")]
     NothingReceived,

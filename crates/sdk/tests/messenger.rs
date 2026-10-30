@@ -24,6 +24,7 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
     Account, ContactCard, MailboxVault, Messenger, NodeRoles, SharedVault,
     error::{SdkError, TransportError},
+    messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
 
@@ -128,7 +129,7 @@ async fn a_message_crosses_from_a_sender_on_one_node_to_a_receiver_on_another() 
     let received = bob_inbox
         .receive(
             Duration::from_secs(5),
-            Duration::from_millis(10),
+            MIN_RECEIVE_POLL_INTERVAL,
             &mut no_linking(),
         )
         .await
@@ -224,7 +225,7 @@ async fn receiving_with_nothing_sent_times_out() {
     let result = bob_inbox
         .receive(
             Duration::from_millis(100),
-            Duration::from_millis(10),
+            MIN_RECEIVE_POLL_INTERVAL,
             &mut no_linking(),
         )
         .await;

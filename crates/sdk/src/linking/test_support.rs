@@ -274,6 +274,8 @@ pub(super) struct ScriptedConnector {
     pub(super) reserves: Arc<Mutex<usize>>,
     /// How many `CloseLinking` requests the node received.
     closes: Arc<Mutex<usize>>,
+    /// How many `ReadIntro` requests the node received.
+    reads: Arc<Mutex<usize>>,
     /// When set, every `Put` of a blob fails with this error after the ticket
     /// was reserved (the blob is not stored).
     pub(super) put_error: Option<TransportError>,
@@ -287,6 +289,7 @@ pub(super) struct ScriptedNode {
     puts: Arc<Mutex<Vec<Vec<u8>>>>,
     reserves: Arc<Mutex<usize>>,
     closes: Arc<Mutex<usize>>,
+    reads: Arc<Mutex<usize>>,
     put_error: Option<TransportError>,
 }
 
@@ -300,6 +303,7 @@ impl ScriptedConnector {
             puts: Arc::new(Mutex::new(Vec::new())),
             reserves: Arc::new(Mutex::new(0)),
             closes: Arc::new(Mutex::new(0)),
+            reads: Arc::new(Mutex::new(0)),
             put_error: None,
         }
     }
@@ -314,6 +318,7 @@ impl ScriptedConnector {
             puts: Arc::clone(&self.puts),
             reserves: Arc::clone(&self.reserves),
             closes: Arc::clone(&self.closes),
+            reads: Arc::clone(&self.reads),
             put_error: self.put_error.clone(),
         }
     }
@@ -321,6 +326,11 @@ impl ScriptedConnector {
     /// How many `CloseLinking` requests the node received.
     pub(super) fn closed(&self) -> usize {
         *self.closes.lock().expect("closes")
+    }
+
+    /// How many `ReadIntro` requests the node received.
+    pub(super) fn read_count(&self) -> usize {
+        *self.reads.lock().expect("reads")
     }
 
     pub(super) fn put_blobs(&self) -> Vec<Vec<u8>> {
@@ -343,6 +353,7 @@ impl LinkingConnector for ScriptedConnector {
             puts: Arc::clone(&self.puts),
             reserves: Arc::clone(&self.reserves),
             closes: Arc::clone(&self.closes),
+            reads: Arc::clone(&self.reads),
             put_error: self.put_error.clone(),
         })
     }
@@ -401,6 +412,7 @@ impl LinkingNode for ScriptedNode {
         &mut self,
         _identity: &TemporaryIdentity,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
+        *self.reads.lock().expect("reads") += 1;
         Ok(self.puts.lock().expect("puts").clone())
     }
 }

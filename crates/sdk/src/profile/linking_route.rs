@@ -12,6 +12,35 @@
 use super::{ProfileInbox, ReceiveError};
 use crate::linking::{ExistingDevice, InboxOutcome, LinkingError};
 use pigeon_core::account::Account;
+use zeroize::Zeroizing;
+
+/// Opens one blob of the own mailbox as a message: the normal handler behind
+/// [`ProfileInbox::open_or_link`].
+///
+/// The same seam as `NormalHandler` of the messenger's receiver, with the
+/// profile inbox's error type. It exists so that a test can count how many
+/// blobs reach the handler: the blob that matters, a first message from the
+/// temporary identity, can only be sealed with that identity's private key,
+/// which only the new device holds, so the real profile inbox cannot show that
+/// it was reached (PS-735). Any `FnMut` of this shape is a handler, so a test
+/// double is a closure that counts; the production handler is
+/// `ProfileInbox::open`.
+pub(crate) trait ProfileNormalHandler {
+    /// The plaintext of `blob` for `account`, with the padding removed.
+    ///
+    /// # Errors
+    /// [`ReceiveError`] for a blob that does not open.
+    fn open(&mut self, account: &Account, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, ReceiveError>;
+}
+
+impl<F> ProfileNormalHandler for F
+where
+    F: FnMut(&Account, &[u8]) -> Result<Zeroizing<Vec<u8>>, ReceiveError>,
+{
+    fn open(&mut self, account: &Account, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, ReceiveError> {
+        self(account, blob)
+    }
+}
 
 /// Why a blob of the own mailbox could not be taken. No variant carries a key,
 /// a plaintext or a blob.
@@ -40,9 +69,32 @@ impl ProfileInbox<'_> {
         account: &Account,
         blob: &[u8],
     ) -> Result<InboxOutcome, InboxError> {
+        Self::open_or_link_with(
+            linking,
+            &mut |account: &Account, blob: &[u8]| self.open(account, blob),
+            account,
+            blob,
+        )
+    }
+
+    /// Rule A1 over a normal handler given by the caller: asks `linking`
+    /// first, and gives the blob to `handler` only when the linking state did
+    /// not take it. [`ProfileInbox::open_or_link`] is this with
+    /// `ProfileInbox::open` as the handler; the seam lets a test count the
+    /// blobs that reach the handler (PS-735).
+    ///
+    /// # Errors
+    /// [`InboxError::Linking`] for a reply that decrypted and then failed the
+    /// strict reader; [`InboxError::Receive`] with the error of `handler`.
+    pub(crate) fn open_or_link_with(
+        linking: &mut ExistingDevice,
+        handler: &mut impl ProfileNormalHandler,
+        account: &Account,
+        blob: &[u8],
+    ) -> Result<InboxOutcome, InboxError> {
         if let Some(event) = linking.route_inbox_blob(blob)? {
             return Ok(InboxOutcome::Linking(event));
         }
-        Ok(InboxOutcome::Message(self.open(account, blob)?))
+        Ok(InboxOutcome::Message(handler.open(account, blob)?))
     }
 }

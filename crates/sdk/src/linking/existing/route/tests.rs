@@ -4,6 +4,7 @@
 //! normal inbox (review SL-PS024, I2 and I4). Real signed records, a real
 //! profile and real libsignal sessions.
 
+mod profile_inbox;
 mod receiver;
 
 use pigeon_core::{envelope::Envelope, padding::PADDED_PLAINTEXT_BYTES};
@@ -125,12 +126,15 @@ const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqpo
 /// header names the temporary identity, but the message was sealed by another
 /// account, so the profile inbox refuses it before it reads any record.
 ///
-/// This does not prove the order of `ProfileInbox::open_or_link` (PS-725
-/// review SL-PS725, mutant M3: normal handler first, linking state on failure;
-/// it survives the tests, accepted as LOW, follow-up PS-735). A blob that the
-/// normal handler could open needs the temporary identity's private key, which
-/// only the new device holds, and that device already holds the seed (E9); this
-/// test covers the stranger case only.
+/// This test does not prove the order of `ProfileInbox::open_or_link`; the
+/// counting double in `profile_inbox` does. The real argument for why no test
+/// can hand the real profile inbox a blob that passes A2 is this: a blob that
+/// names the pending identity and passes the handler's checks has to be sealed
+/// with the temporary identity's private key, and only the new device (the
+/// temporary-key holder) has that key. That device already holds the seed
+/// (E9), so a blob it seals gives it nothing it lacks. A stranger can seal
+/// only what this test builds, a session start the profile inbox refuses, and
+/// that is the case covered here.
 #[tokio::test]
 async fn the_profile_inbox_itself_refuses_a_session_start_that_names_the_pending_identity() {
     let mut scene = Scene::linking(Vec::new()).await;

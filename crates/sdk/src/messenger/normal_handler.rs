@@ -7,7 +7,8 @@
 //! reached at all: the blob that matters, a first message from the temporary
 //! identity, can only be sealed with that identity's private key, which no
 //! caller of the SDK holds, so the order cannot be proven with a message the
-//! real `Inbox` would open.
+//! real `Inbox` would open. The profile's `open_or_link` has the same seam,
+//! `ProfileNormalHandler`, with the profile inbox's error type (PS-735).
 
 use pigeon_core::{account::Account, error::CoreError, inbox::Inbox};
 use zeroize::Zeroizing;

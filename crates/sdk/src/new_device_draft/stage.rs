@@ -18,8 +18,17 @@ use pigeon_store::{
     own_mailboxes::{self, OwnMailbox},
 };
 
-use super::secrets::{SealedMailbox, Secrets};
-use crate::profile::device_id::{RECORD_NAME, STAGING_SUFFIX};
+use super::{
+    carried,
+    secrets::{SealedMailbox, Secrets},
+};
+use crate::{
+    linking::CarriedGrant,
+    profile::{
+        activation_records::ActivationRecords,
+        device_id::{RECORD_NAME, STAGING_SUFFIX},
+    },
+};
 
 /// `SQLite` leaves this next to a database while a transaction is open.
 const JOURNAL_SUFFIX: &str = "-journal";
@@ -29,10 +38,11 @@ pub(super) fn build(
     secrets: &Secrets,
     database_path: &Path,
     device_id: DeviceId,
+    (grants, records): (&[CarriedGrant], &ActivationRecords),
     key_files: &KeyFiles<'_>,
 ) -> Result<(), StoreError> {
     let staging = staging_path(database_path);
-    stage_database(secrets, &staging, device_id)?;
+    stage_database(secrets, &staging, device_id, grants, records)?;
     let key_file = KeyFile {
         root_key: secrets
             .wrapped_root_key
@@ -53,6 +63,8 @@ fn stage_database(
     secrets: &Secrets,
     staging: &Path,
     device_id: DeviceId,
+    grants: &[CarriedGrant],
+    records: &ActivationRecords,
 ) -> Result<(), StoreError> {
     let root_key = secrets.root_key()?;
     let database_key = secrets.database_key.as_ref().ok_or(StoreError::NoProfile)?;
@@ -65,6 +77,7 @@ fn stage_database(
         let loaded = store_mailbox(&database, secrets, network, sealed)?;
         record_registrations(&database, secrets, &loaded)?;
     }
+    carried::store(&database, root_key, grants, records)?;
     Ok(())
 }
 

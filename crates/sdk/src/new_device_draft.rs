@@ -27,7 +27,9 @@
 //! this call removes again.
 
 mod activate;
+mod carried;
 mod drafter;
+mod publish;
 mod secrets;
 mod stage;
 mod vault;
@@ -35,6 +37,7 @@ mod vault;
 pub use self::{
     activate::ActivationError,
     drafter::{MemoryDraft, MemoryDrafter},
+    publish::{PublishKeysError, PublishedKeys, publish_new_device_keys, resume_new_device_keys},
 };
 pub use crate::profile::environment::DraftEnvironment;
 

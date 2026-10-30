@@ -13,8 +13,13 @@
 //! Before anything is read or written it also refuses, with nothing changed
 //! and the draft intact, unless the live draft is the one `Linked` holds
 //! ([`ActivationError::NotTheLinkedDraft`]) and the verified `DeviceList` lists
-//! that draft's device key as active at that id ([`ActivationError::NotListed`]).
-//! It is the single entry that PS-699 (N8) hooks into.
+//! that draft's device key as active at that id ([`ActivationError::NotListed`]),
+//! and unless every grant the provisioning carried names a network of the
+//! account ([`ActivationError::GrantNetworkNotListed`]).
+//! It is the single entry that PS-699 (N8) hooks into. The device publishes its
+//! bundle and one-time prekeys afterwards, with
+//! [`publish_new_device_keys`](super::publish_new_device_keys): listing first,
+//! bundle after (ADR 0025 section 2.8.5).
 //!
 //! # Order, and what a failure leaves
 //!
@@ -32,9 +37,15 @@
 //!    same device key the reply offered), then for each mailbox `create`,
 //!    `load` and, for each node that accepted the version, `mark_registered`
 //!    with the **loaded** value (an in-memory mailbox is refused by the
-//!    store, `OwnMailboxNotStored`). `store_new` and `create` have no
-//!    transaction form, so the staging database is the unit of atomicity: a
-//!    failure in any of these steps leaves a staging file and nothing else.
+//!    store, `OwnMailboxNotStored`); last, in one transaction, the two records
+//!    of the linking (the version of the listing that listed the device, and,
+//!    when the provisioning announced more grants than it carried, the count
+//!    of the overflow, ADR 0025 section 2.8.6) and the grants the
+//!    provisioning carried under the store rules of ADR 0021 section 2.5 (the
+//!    `carried` module and `profile::activation_records`). `store_new` and
+//!    `create` have no transaction form, so the staging database is the unit
+//!    of atomicity: a failure in any of these steps leaves a staging file and
+//!    nothing else.
 //! 3. The key file is created exclusively. A failure leaves the staging file;
 //!    losing the race to another creator is [`ActivationError::AlreadyExists`]
 //!    and leaves that creator's key file alone.
@@ -65,21 +76,26 @@
 use std::{fs, io, path::Path};
 
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey, seed::Seed,
+    account::AccountId,
+    device::DeviceId,
+    device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey},
+    seed::Seed,
 };
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::StoreError,
     key_files::{FileSystem, KeyFiles, PlatformFiles},
 };
 
 use super::{
+    carried,
     drafter::MemoryDrafter,
     secrets::{Secrets, locked},
     stage::{build, clear_incomplete, remove_staging},
 };
 use crate::{
-    linking::Linked,
-    profile::{Profile, ProfileError},
+    linking::{CarriedGrant, Linked},
+    profile::{Profile, ProfileError, activation_records::ActivationRecords},
 };
 
 /// Why a draft was not activated. No variant carries a key, the password or
@@ -102,6 +118,12 @@ pub enum ActivationError {
     /// The seed is not the one of the account the draft was made for.
     #[error("the seed is not the account of the draft")]
     SeedMismatch,
+    /// A grant the provisioning carried names a network the account's
+    /// `IdentityDoc` does not list (ADR 0021 section 2.5, "its network must be
+    /// one that the receiver is in"). Nothing was written and the draft is
+    /// intact.
+    #[error("a carried grant names a network the account does not list")]
+    GrantNetworkNotListed,
     /// Something is already at this path (or another creator took it first).
     /// Nothing of it was changed.
     #[error("a profile already exists at this path")]
@@ -131,6 +153,18 @@ pub(crate) struct LinkedFacts<'a> {
     pub(crate) offered_key: DeviceAuthPublicKey,
     /// The key the verified listing has active at `device_id`, if any.
     pub(crate) listed_key: Option<DeviceAuthPublicKey>,
+    /// The grants the provisioning carried.
+    pub(crate) grants: &'a [CarriedGrant],
+    /// The networks of the account's `IdentityDoc` of the provisioning.
+    pub(crate) networks: &'a [NetworkId],
+    /// The version of the `DeviceList` that listed the device.
+    pub(crate) listed_version: u64,
+    /// The sender device key hash of the device that sent the provisioning
+    /// (ADR 0025 section 2.8.2): the only device whose overflow batches count.
+    pub(crate) initiator: [u8; DEVICE_ADDRESS_HASH_LEN],
+    /// Every grant the account held when the provisioning was sent
+    /// (`total_grant_count`); more than `grants` means an overflow follows.
+    pub(crate) total_grants: u32,
 }
 
 impl<'a> LinkedFacts<'a> {
@@ -144,7 +178,26 @@ impl<'a> LinkedFacts<'a> {
                 .device_list()
                 .active_device(device_id)
                 .map(|device| *device.key()),
+            grants: linked.provisioning().grants(),
+            networks: linked.provisioning().identity_doc().network_ids(),
+            listed_version: linked.device_list().version(),
+            initiator: linked
+                .provisioning()
+                .initiator()
+                .key()
+                .device_address_hash(),
+            total_grants: linked.provisioning().total_grants(),
         }
+    }
+
+    /// The records the activation writes next to the grants.
+    fn records(&self) -> ActivationRecords {
+        ActivationRecords::of(
+            self.listed_version,
+            self.initiator,
+            self.total_grants,
+            self.grants.len(),
+        )
     }
 }
 
@@ -202,7 +255,8 @@ impl MemoryDrafter {
             let password = secrets.password.clone().ok_or(ActivationError::Erased)?;
             check_listing(&secrets, facts)?;
             check_seed(&secrets, facts.seed)?;
-            write_profile(&secrets, database_path, facts.device_id, ports)?;
+            carried::check_networks(facts.grants, facts.networks)?;
+            write_profile(&secrets, database_path, facts, ports)?;
             // Every key is on disk: the memory copies go.
             secrets.erase();
             password
@@ -274,14 +328,20 @@ fn refuse_anything_at(
 fn write_profile(
     secrets: &Secrets,
     database_path: &Path,
-    device_id: DeviceId,
+    facts: &LinkedFacts<'_>,
     ports: &Ports<'_>,
 ) -> Result<(), ActivationError> {
     let files = ports.files;
     refuse_anything_at(database_path, ports.stat)?;
     let key_files = KeyFiles::new(database_path, files).map_err(ActivationError::Step)?;
     clear_incomplete(database_path, &key_files, files).map_err(ActivationError::Leftover)?;
-    match build(secrets, database_path, device_id, &key_files) {
+    match build(
+        secrets,
+        database_path,
+        facts.device_id,
+        (facts.grants, &facts.records()),
+        &key_files,
+    ) {
         Ok(()) => Ok(()),
         // Another creator's key file is theirs; only the staging file is ours.
         Err(StoreError::AlreadyExists) => {

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The write grants the provisioning carried, stored by the activation (ADR
+//! 0025 section 2.8.3, "Which ADR 0021 section 2.5 accept checks apply to the
+//! carried grants", and section 2.8.5: the device writes "the carried grants to
+//! its store" on activation).
+//!
+//! The carrier is the provisioning that passed N1 to N6, which is the "linking
+//! checks" carrier of ADR 0021 section 2.5 (an own device, authenticated by the
+//! seed and the CB1 binding), so no session rule is asked again here. Two
+//! things are:
+//!
+//! - the **network** of every grant must be one the account's `IdentityDoc` of
+//!   the provisioning lists (the receiving account's networks). N2 refused a
+//!   foreign network when the provisioning was read; it is asked again here,
+//!   before anything is written, because the activation is the single entry
+//!   that writes the grants and must not rely on a caller having built its
+//!   facts from a checked provisioning. One grant that fails refuses the
+//!   whole set, as N2 refuses the whole provisioning.
+//! - the **store rules 1 to 5** of ADR 0021 section 2.5 decide each grant under
+//!   the record name `grant.v1.<sender device address>.<network id>`
+//!   ([`pigeon_store::received_grants::store_in`]). All grants are written in
+//!   one transaction of the staging database, so they reach the disk with the
+//!   rest of the profile at the rename, or not at all.
+//!
+//! The check of the original sender's `IdentityDoc` is deferred to the first
+//! write with the grant (ADR 0025 section 2.8.3, table row 4).
+//!
+//! The two records of the activation (the listing version and, when the
+//! provisioning announced more grants than it carried, the overflow count of
+//! ADR 0025 section 2.8.6) are written in the same transaction, before the
+//! grants: a refusal of either leaves neither.
+
+use pigeon_crypto::local_protection::RootKey;
+use pigeon_proto::identity_records::NetworkId;
+use pigeon_store::{
+    database::Database,
+    error::StoreError,
+    received_grants::{self, SenderDeviceAddress},
+};
+
+use super::activate::ActivationError;
+use crate::{linking::CarriedGrant, profile::activation_records::ActivationRecords};
+
+/// Every grant names a network of `account_networks`.
+pub(super) fn check_networks(
+    grants: &[CarriedGrant],
+    account_networks: &[NetworkId],
+) -> Result<(), ActivationError> {
+    let all_listed = grants
+        .iter()
+        .all(|carried| account_networks.contains(carried.grant().network_id()));
+    if all_listed {
+        Ok(())
+    } else {
+        Err(ActivationError::GrantNetworkNotListed)
+    }
+}
+
+/// Stores `records` and `grants` in the staging database, the grants under the
+/// store rules, in one transaction: a refusal of the store leaves none of
+/// them.
+pub(super) fn store(
+    database: &Database,
+    root_key: &RootKey,
+    grants: &[CarriedGrant],
+    records: &ActivationRecords,
+) -> Result<(), StoreError> {
+    database.transaction(|transaction| {
+        records.write(transaction)?;
+        for carried in grants {
+            let sender = SenderDeviceAddress::parse(&carried.sender().to_address())?;
+            received_grants::store_in(transaction, root_key, &sender, carried.grant())?;
+        }
+        Ok(())
+    })
+}

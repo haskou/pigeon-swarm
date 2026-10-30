@@ -56,6 +56,16 @@ pub enum ProfileError {
     /// the SDK writes: local corruption, nothing is rewritten over it.
     #[error("the record that marks a profile made by a recovery is malformed")]
     RecoveryMarkMalformed,
+    /// The record of a publication that was started (card PS-817) is not
+    /// exactly what the SDK writes: local corruption. It is never read as "no
+    /// record", and nothing is rewritten over it.
+    #[error("the record of the publication in progress is malformed")]
+    PendingPublicationMalformed,
+    /// The record of the `DeviceList` version that listed this device (card
+    /// PS-817) is not exactly what the activation writes: local corruption.
+    /// The publication after a restart refuses to go on without its floor.
+    #[error("the record of the listing that listed this device is malformed")]
+    ListingVersionMalformed,
     /// Another handle, in this process or in another one, has this profile
     /// open (card PS-730): a profile file has exactly one open `Profile` at a
     /// time, because that object owns the one linking state of the profile.

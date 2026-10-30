@@ -87,6 +87,8 @@ filter = """
     | test(/^profile::first_message::tests::/) | test(/^profile::own_records::tests::/)
     | test(/^profile::received_grants::tests::/)
     | test(/^profile::linked_grants::tests::/)
+    | test(/^profile::pending_publication::tests::/)
+    | test(/^profile::activation_records::tests::/)
     | test(/^linking::existing::step_four::tests::/)
     | test(/^linking::existing::route::tests::/)
     | test(/^linking::existing::tests::clock::/)

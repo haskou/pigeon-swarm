@@ -5,8 +5,10 @@
 
 mod activation;
 mod binding;
+mod carried_grants;
 mod erase;
 mod holders;
+mod publish;
 mod root_key_hedge;
 mod vault;
 

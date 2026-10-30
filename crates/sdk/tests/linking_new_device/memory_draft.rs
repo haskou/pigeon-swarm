@@ -18,7 +18,7 @@ use pigeon_store::error::StoreError;
 
 use super::*;
 
-const PASSWORD: &str = "linking new device memory password";
+pub(super) const PASSWORD: &str = "linking new device memory password";
 
 /// Memory that is unknown: the key derivation never tries a raise.
 struct UnknownMemory;
@@ -32,14 +32,14 @@ impl MemoryProbe for UnknownMemory {
 /// The real drafter, which also keeps what the test needs to look at after
 /// the linking took the draft: a clone of its vault (it outlives the erase)
 /// and the public device key.
-struct Capturing {
-    inner: MemoryDrafter,
+pub(super) struct Capturing {
+    pub(super) inner: MemoryDrafter,
     vault: Mutex<Option<SharedVault>>,
     device_key: Mutex<Option<DeviceAuthPublicKey>>,
 }
 
 impl Capturing {
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         let environment = DraftEnvironment::with_ports(
             Box::new(UnknownMemory),
             Box::new(SuspendCountingClock::start()),
@@ -51,11 +51,11 @@ impl Capturing {
         })
     }
 
-    fn vault(&self) -> SharedVault {
+    pub(super) fn vault(&self) -> SharedVault {
         self.vault.lock().unwrap().clone().expect("a draft")
     }
 
-    fn device_key(&self) -> DeviceAuthPublicKey {
+    pub(super) fn device_key(&self) -> DeviceAuthPublicKey {
         self.device_key.lock().unwrap().expect("a draft")
     }
 }
@@ -75,7 +75,7 @@ fn seed() -> Seed {
 
 /// The reply sent from a spawned task: the scene goes into the task and comes
 /// back, so the future of `send_reply` must be `Send`.
-async fn replied_in_a_task(scene: Scene, drafter: &Arc<Capturing>) -> Scene {
+pub(super) async fn replied_in_a_task(scene: Scene, drafter: &Arc<Capturing>) -> Scene {
     let drafter = Arc::clone(drafter);
     let (scene, outcome) = tokio::spawn(async move {
         let mut scene = scene;
@@ -178,7 +178,7 @@ const MIN_TICKS_DURING_DRAFT: usize = 5;
 
 /// The existing device applies the reply: `DeviceList` v2 lists the new key
 /// and every node serves it. Returns the list as served.
-async fn the_existing_device_lists_the_new_key(
+pub(super) async fn the_existing_device_lists_the_new_key(
     scene: &mut Scene,
     expected: &DeviceAuthPublicKey,
 ) -> Vec<u8> {

@@ -31,7 +31,13 @@ use crate::{
 const PASSWORD: &str = "a password for the new device";
 
 /// A profile of the account of [`seed`], on a device that is not the first.
-const DEVICE: u8 = 3;
+pub(super) const DEVICE: u8 = 3;
+
+/// The version of the listing that listed the device in these tests.
+pub(super) const LISTED_VERSION: u64 = 4;
+
+/// The sender device key hash of the device that sent the provisioning.
+pub(super) const INITIATOR: [u8; 32] = [0x5A; 32];
 
 pub(super) fn device(value: u8) -> DeviceId {
     DeviceId::new(value).unwrap()
@@ -82,7 +88,29 @@ pub(super) fn listed<'a>(
         device_id,
         offered_key: key,
         listed_key: Some(key),
+        grants: &[],
+        networks: &[],
+        listed_version: LISTED_VERSION,
+        initiator: INITIATOR,
+        total_grants: 0,
     }
+}
+
+/// Activates `drafted` over the given facts, with the real file system.
+pub(super) fn activate_facts(
+    drafted: &Drafted,
+    facts: &LinkedFacts<'_>,
+    database: &Path,
+) -> Result<Profile, ActivationError> {
+    let _slot = exclusive_memory_lock();
+    drafted.drafter.activate_in(
+        facts,
+        database,
+        &Ports {
+            files: &PlatformFiles,
+            stat: &real_stat,
+        },
+    )
 }
 
 /// Activates `drafted` as the linking listed it, over the given ports.
@@ -339,6 +367,11 @@ fn a_drafter_with_no_draft_has_nothing_to_activate() {
         device_id: device(DEVICE),
         offered_key: key,
         listed_key: Some(key),
+        grants: &[],
+        networks: &[],
+        listed_version: LISTED_VERSION,
+        initiator: INITIATOR,
+        total_grants: 0,
     };
 
     let result = drafter.activate_in(

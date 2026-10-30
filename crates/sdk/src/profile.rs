@@ -56,6 +56,7 @@ use pigeon_store::{
     prekey_ids::UsedPrekeyIds,
 };
 
+pub use self::activation_records::GrantsPending;
 pub use self::error::ProfileError;
 pub use self::first_message::{ProfileInbox, ReceiveError};
 pub use self::linking_route::InboxError;
@@ -300,6 +301,26 @@ impl Profile {
     }
 }
 
+impl Profile {
+    /// Checks that `account_id` is the account this profile is bound to.
+    ///
+    /// The binding always exists: the one place that builds a `Profile`
+    /// (`open_in_as`) calls `bind_account` before it returns, so the
+    /// bind-if-absent step of the store never binds anything here. Keep that
+    /// true for every new way to build a profile, or this call would bind the
+    /// account it is asked about instead of refusing it.
+    ///
+    /// # Errors
+    /// [`ProfileError::AccountMismatch`] for another account;
+    /// [`ProfileError::Store`] when the binding cannot be read.
+    pub(crate) fn check_account(&self, account_id: &AccountId) -> Result<(), ProfileError> {
+        account_binding::bind_or_check(&self.database, account_id).map_err(|error| match error {
+            StoreError::AccountMismatch => ProfileError::AccountMismatch,
+            other => other.into(),
+        })
+    }
+}
+
 /// Binds the profile to the account of `seed`, or checks the binding it has.
 fn bind_account(database: &Database, seed: &Seed) -> Result<(), ProfileError> {
     let account_id = AccountId::of(&seed.identity()?.public_key()?);
@@ -349,6 +370,7 @@ fn create(
     Ok((root_key, database))
 }
 
+pub(crate) mod activation_records;
 mod claims;
 pub(crate) mod device_id;
 pub(crate) mod environment;
@@ -360,6 +382,7 @@ mod linked_grants;
 mod linking_route;
 mod open_mode;
 pub mod own_records;
+pub(crate) mod pending_publication;
 mod received_grants;
 mod recovery_mark;
 #[cfg(test)]

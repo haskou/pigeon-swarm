@@ -5,6 +5,7 @@
 //! - [`limits`]: the validated budget, reserve, caps, expiry and rates.
 //! - [`limiter`]: the three buckets that gate `ReserveIntro`.
 //! - [`ledger`]: the in-memory accounting, with the per-prefix share.
+//! - `earmark`: the 256 KiB of the linking reserve each live temporary queue holds.
 //! - [`store`]: the blobs on disk, without any source prefix.
 //! - [`service`]: the handlers of `ReserveIntro`, `PutIntro` and `ReadIntro`, the
 //!   confirm, the expiry and the purge.
@@ -24,6 +25,7 @@
 //! it alone closes one (`close_linking_queue` is crate-private).
 
 pub mod adapters;
+mod earmark;
 pub mod ledger;
 pub mod limiter;
 pub mod limits;
@@ -35,6 +37,8 @@ pub mod sweep;
 pub mod wiring;
 
 #[cfg(test)]
+mod earmark_tests;
+#[cfg(test)]
 mod ledger_tests;
 #[cfg(test)]
 mod limiter_tests;
@@ -43,10 +47,12 @@ mod limits_tests;
 #[cfg(test)]
 mod store_policy_tests;
 
+pub use earmark::EARMARK_BYTES;
 pub use ledger::QueueKind;
 pub use limits::{IntroLimits, IntroLimitsError, IntroSettings};
 pub use purge::{CombinedPurge, IntroPurge, IntroPurgeAlreadyBound};
 pub use service::{
-    IntroPorts, IntroService, IntroSetupError, PutOutcome, ReadOutcome, Requester, ReserveOutcome,
+    IntroPorts, IntroService, IntroSetupError, LinkingReserveFull, PutOutcome, ReadOutcome,
+    Requester, ReserveOutcome,
 };
 pub use store::{IntroBlobId, IntroStore, IntroStoreError, StoredIntroBlob};

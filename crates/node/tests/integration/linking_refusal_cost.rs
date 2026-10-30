@@ -75,14 +75,15 @@ const AT_FIRST_SIGNATURE_WORK: WorkCounts = WorkCounts {
     hashed_bytes: 53,
 };
 /// The work of an accepted publish: the work of the first-signature refusal,
-/// two more signature checks, and the queue key of `open_linking_queue`: 111 =
-/// 53 + 58, where 58 = 25 (prefix `pigeon.intro-queue-key.v1`) + 32 (account id)
-/// + 1 (device id).
+/// two more signature checks, and the queue key twice, once for the earmark of
+/// the reserve (`earmark_linking_queue`, PS-601) and once for the binding
+/// (`open_linking_queue`): 169 = 53 + 2 x 58, where 58 = 25 (prefix
+/// `pigeon.intro-queue-key.v1`) + 32 (account id) + 1 (device id).
 const ACCEPTED_WORK: WorkCounts = WorkCounts {
     classical_signature_checks: 3,
     post_quantum_signature_checks: 0,
     canonical_key_checks: 3,
-    hashed_bytes: 111,
+    hashed_bytes: 169,
 };
 
 fn service(node: &IntroNode) -> LinkingService {

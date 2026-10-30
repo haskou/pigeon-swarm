@@ -11,7 +11,7 @@ use pigeon_crypto::identity_records::linking_bundle::verified::LINKING_DEVICE_ID
 use pigeon_crypto::identity_records::linking_bundle::verified::VerifiedLinkingBundle;
 use pigeon_proto::mailbox_v1::limits::ACCOUNT_ID_BYTES;
 
-use super::IntroService;
+use super::{IntroService, LinkingReserveFull};
 use crate::{
     intro::{ports::PeriodicExpiry, store::IntroStoreError},
     store::lock,
@@ -94,8 +94,40 @@ impl IntroService {
             .insert(queue, *witness.device_auth_public_key());
     }
 
-    /// Closes a temporary linking queue with its bundle: the binding and every
-    /// blob go.
+    /// Earmarks 256 KiB of the linking reserve for the temporary queue of a
+    /// verified bundle (ADR 0021 section 2.7, ADR 0025 section 2.6.1 step 13
+    /// and R8): whatever other queues write afterwards, this one can still take
+    /// its provisioning. The publish handler calls it once, before
+    /// [`Self::open_linking_queue`], under its registry lock; the earmark goes
+    /// with the queue when it is closed (`close_linking_queue`). It binds nothing.
+    ///
+    /// # Errors
+    /// [`LinkingReserveFull`] when the reserve does not have 256 KiB free of
+    /// stored bytes and other earmarks; the caller refuses the invitation as
+    /// `QUOTA_EXCEEDED` and binds nothing.
+    pub fn earmark_linking_queue(
+        &self,
+        witness: &VerifiedLinkingBundle,
+    ) -> Result<(), LinkingReserveFull> {
+        let queue = self
+            .queue_keys
+            .queue_key(witness.account_id().as_bytes(), LINKING_DEVICE_ID);
+        lock(&self.state)
+            .ledger
+            .earmark(&queue)
+            .map_err(|_| LinkingReserveFull)
+    }
+
+    /// Whether the linking reserve has 256 KiB free for one more invitation
+    /// (ADR 0025 section 2.6.1 step 11): the read-only check before any
+    /// signature. [`Self::earmark_linking_queue`] decides again under the lock.
+    #[must_use]
+    pub fn has_linking_room(&self) -> bool {
+        lock(&self.state).ledger.has_room_for_earmark()
+    }
+
+    /// Closes a temporary linking queue with its bundle: the binding, every
+    /// blob and the earmark go.
     ///
     /// Crate-private on purpose (PS-615): a close is reachable only from the
     /// `CloseLinking` handler after the proof check and from the linking
@@ -112,7 +144,11 @@ impl IntroService {
         let queue = self.queue_keys.queue_key(account_id, device_id);
         let mut state = lock(&self.state);
         state.linking.remove(&queue);
-        let removed = state.store.delete_queue(&queue)?;
-        Ok(Self::release(&mut state, &removed))
+        let removed = state.store.delete_queue(&queue);
+        // The earmark goes with the binding even when the store failed: the
+        // queue is unreadable and its blobs wait for the restart.
+        let released = removed.map(|removed| Self::release(&mut state, &removed));
+        state.ledger.unearmark(&queue);
+        released
     }
 }

@@ -101,6 +101,12 @@ pub enum ReadOutcome {
     Denied,
 }
 
+/// The linking reserve has no 256 KiB free for one more invitation (ADR 0025
+/// R8): the invitation is refused, as `QUOTA_EXCEEDED`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the linking reserve has no 256 KiB free")]
+pub struct LinkingReserveFull;
+
 /// The intro service could not be built.
 #[derive(Debug, thiserror::Error)]
 pub enum IntroSetupError {
@@ -268,6 +274,13 @@ impl IntroService {
     #[must_use]
     pub fn prefix_bytes(&self, prefix: SourcePrefix) -> u64 {
         lock(&self.state).ledger.prefix_bytes(prefix)
+    }
+
+    /// Bytes of the linking reserve given out: the stored linking blobs plus
+    /// the earmarks of the live invitations, for the tests and the status.
+    #[must_use]
+    pub fn linking_committed_bytes(&self) -> u64 {
+        lock(&self.state).ledger.linking_committed_bytes()
     }
 
     /// Bytes held in a slice of the budget, for the tests and the status.

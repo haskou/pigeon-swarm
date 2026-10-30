@@ -20,7 +20,9 @@
 //! (10 an hour, burst 5, `--linking-publish-per-hour` and
 //! `--linking-publish-burst`), spent at step 6 whatever the later steps answer;
 //! at most 2 live bundles per prefix; and at most
-//! `floor(linking reserve / 256 KiB)` live bundles on the node. A bundle whose
+//! `floor(linking reserve / 256 KiB)` live bundles on the node; each live
+//! bundle also earmarks 256 KiB of the reserve (ADR 0025 R8, PS-601), so a
+//! bundle the reserve cannot hold is `QUOTA_EXCEEDED` at publish. A bundle whose
 //! derived account already has a stored `IdentityDoc` is `DENIED` at step 10.
 //! The tracked buckets are bounded by `--max-incoming-connections` (ND5).
 //!

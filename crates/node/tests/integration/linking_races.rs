@@ -27,7 +27,7 @@ use std::{
 
 use common::{
     intro_node::{IntroNode, denied},
-    linking::{Invitation, advance_ms, linking_service, now_ms, read},
+    linking::{Invitation, advance_ms, deliver_from, linking_service, now_ms, read},
 };
 use pigeon_node::{
     connection_gate::SourcePrefix,
@@ -36,7 +36,7 @@ use pigeon_node::{
         StoredAccountsError,
     },
 };
-use pigeon_proto::mailbox_v1::{LinkingBundleBytes, limits::ACCOUNT_ID_BYTES};
+use pigeon_proto::mailbox_v1::{LinkingBundleBytes, Response, limits::ACCOUNT_ID_BYTES};
 
 /// The stored-account lookup of step 10 that holds the first caller until the
 /// second one arrives, while it is armed.
@@ -76,7 +76,11 @@ struct Rig {
 
 impl Rig {
     fn new(linking_reserve_bytes: u64) -> Self {
-        let node = IntroNode::new(&[]);
+        // The intro queues get the same reserve, which the earmark reads.
+        let node = IntroNode::new(&[
+            "--intro-linking-reserve-bytes",
+            &linking_reserve_bytes.to_string(),
+        ]);
         let meeting = MeetAtStepTen::new();
         let service = linking_service(
             &node,
@@ -257,4 +261,53 @@ fn a_race_that_ends_in_a_refusal_frees_nothing_a_grace_end_would_free_twice() {
     let _ = rig.race((invitation.bytes(), ONE), (&other, ONE));
     advance_ms(&rig.node, common::linking::LIFETIME_MS);
     assert_eq!(rig.free_slots(ONE, 5), 2);
+}
+
+#[test]
+fn the_last_earmark_of_the_reserve_raced_gives_one_stored_and_one_quota_exceeded() {
+    // Reserve 1 MiB: two live invitations earmark 512 KiB and a second blob in
+    // the first queue takes 256 KiB more, so room for exactly one earmark is
+    // left while the count (2 of 4) refuses nothing. Both publishes pass step
+    // 11; the earmark of step 13 admits one. The refused entry is taken back
+    // whole: no binding, no place of its prefix.
+    let rig = Rig::new(1024 * 1024);
+    let first = Invitation::now(&rig.node);
+    let second = Invitation::now(&rig.node);
+    assert_eq!(rig.publish(first.bytes(), 200), PublishOutcome::Applied);
+    assert_eq!(rig.publish(second.bytes(), 201), PublishOutcome::Applied);
+    for writer in [210, 211] {
+        let blob = vec![0xA5; 256 * 1024];
+        assert_eq!(
+            deliver_from(&rig.node, &first.account_id(), writer, blob),
+            Response::PutIntro
+        );
+    }
+    let (left, right) = (Invitation::now(&rig.node), Invitation::now(&rig.node));
+
+    let answers = rig.race((left.bytes(), ONE), (right.bytes(), TWO));
+
+    assert_eq!(count(&answers, PublishOutcome::Applied), 1, "{answers:?}");
+    assert_eq!(
+        count(&answers, PublishOutcome::QuotaExceeded),
+        1,
+        "{answers:?}"
+    );
+    let (stored, refused, refused_prefix) = if answers[0] == PublishOutcome::Applied {
+        (&left, &right, TWO)
+    } else {
+        (&right, &left, ONE)
+    };
+    assert!(rig.fetched(stored).is_some());
+    assert_eq!(rig.fetched(refused), None);
+    assert_eq!(read(&rig.node, refused), denied(), "and binds nothing");
+    assert_eq!(rig.service.live_invitations(), 3);
+    assert_eq!(
+        rig.free_slots(refused_prefix, 5),
+        0,
+        "the reserve is full, and the refused prefix holds no place"
+    );
+    // The refused invitation left no earmark behind: when every invitation has
+    // ended, the whole reserve is free and the prefix publishes again.
+    advance_ms(&rig.node, common::linking::LIFETIME_MS);
+    assert_eq!(rig.free_slots(refused_prefix, 5), 2);
 }

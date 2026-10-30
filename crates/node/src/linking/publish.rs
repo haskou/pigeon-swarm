@@ -17,11 +17,16 @@
 //!   (`LinkingBundle::check_keys`);
 //! - 9 to 11, read only: a byte-identical retry, another bundle for a live
 //!   account or an `IdentityDoc` stored for the account (`DENIED`), the
-//!   per-prefix cap and the global cap (`QUOTA_EXCEEDED`);
+//!   per-prefix cap, the global cap and the earmark (`QUOTA_EXCEEDED`). The
+//!   earmark is the 256 KiB of the linking reserve each live invitation holds
+//!   (ADR 0025 R8): an invitation the reserve cannot hold is refused here, not
+//!   at `PutIntro` after the user typed the password;
 //! - 12: the three signatures, outside every lock
 //!   ([`CanonicalLinkingBundle::verify`]);
 //! - 13: the commit under the lock: steps 9 to 11 checked again, the entry
-//!   stored, the temporary queue bound with the witness.
+//!   stored, the temporary queue earmarked and bound with the witness. When the
+//!   earmark no longer fits (another queue filled the reserve meanwhile) the
+//!   entry is taken back and the answer is `QUOTA_EXCEEDED`.
 //!
 //! The stored-account lookup of step 10 runs outside the registry lock, and
 //! step 13 does not repeat it: an `IdentityDoc` stored while a bundle is live
@@ -55,7 +60,8 @@ pub enum PublishOutcome {
     /// not verify.
     Denied,
     /// `QUOTA_EXCEEDED`: the publish rate of the prefix is spent, the prefix
-    /// already holds its live bundles, or the node holds its global cap.
+    /// already holds its live bundles, the node holds its global cap or the
+    /// linking reserve has no 256 KiB free to earmark for the invitation.
     QuotaExceeded,
     /// `TimestampRefusedResponse`: `created_at_ms` outside `W`, with the node's
     /// time so the new device can sign again.
@@ -122,10 +128,13 @@ impl LinkingService {
         if self.accounts.has_identity_doc(&account).unwrap_or(true) {
             return PublishOutcome::Denied;
         }
-        // Step 11, read only: the prefix cap and the global cap.
+        // Step 11, read only: the prefix cap, the global cap and the earmark.
         {
             let state = lock(&self.lifetimes.state);
             if state.at_prefix_cap(&prefix) || state.at_global_cap() {
+                return PublishOutcome::QuotaExceeded;
+            }
+            if !self.intro.has_linking_room() {
                 return PublishOutcome::QuotaExceeded;
             }
         }
@@ -137,6 +146,12 @@ impl LinkingService {
         let mut state = lock(&self.lifetimes.state);
         match state.commit(verified.clone(), now_ms, prefix) {
             Commit::Inserted => {
+                if self.intro.earmark_linking_queue(&verified).is_err() {
+                    // The reserve filled between step 11 and now: nothing is
+                    // bound, so the entry must not outlive the refusal.
+                    state.remove(verified.account_id().as_bytes());
+                    return PublishOutcome::QuotaExceeded;
+                }
                 self.intro.open_linking_queue(&verified);
                 PublishOutcome::Applied
             }

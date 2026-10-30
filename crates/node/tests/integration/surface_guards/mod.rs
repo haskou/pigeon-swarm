@@ -21,10 +21,11 @@
 //! - **E5** nothing in `crates/node/src` names `TemporaryIdentity`,
 //!   `sign_linking_bundle`, `sign_linking_close` or `sign_intro_read` (the node
 //!   never signs), but the reviewed `#[cfg(test)]` unit-test file;
-//! - **E8** `open_linking_queue` is defined once and called once, by
-//!   `LinkingService::publish` after the registry accepted the bundle, so no
-//!   close, fetch or expiry path can bind a queue again from the live bundle
-//!   (ADR 0025 §2.6.3);
+//! - **E8** `open_linking_queue` and `earmark_linking_queue` (PS-601) are each
+//!   defined once and called once, by `LinkingService::publish` after the
+//!   registry accepted the bundle, so no close, fetch or expiry path can bind a
+//!   queue again, or earmark 256 KiB of the reserve for a closed one, from the
+//!   live bundle (ADR 0025 §2.6.3, R8);
 //! - **E6** the `PS-594` `linking_witness_guard` of `pigeon-crypto` is its own
 //!   test, re-run by this card (`cargo test -p pigeon-crypto --test
 //!   linking_witness_guard`);
@@ -149,6 +150,10 @@ fn the_scan_reads_the_whole_source() {
             "src/intro/service/housekeeping.rs",
             "IntroService::open_linking_queue",
         ),
+        (
+            "src/intro/service/housekeeping.rs",
+            "IntroService::earmark_linking_queue",
+        ),
     ] {
         assert!(
             scan.units.iter().any(|u| u.file == file && u.name == unit),
@@ -214,6 +219,11 @@ fn e5_fires_on_every_planted_way_to_name_a_signing_surface() {
 #[test]
 fn e8_fires_on_every_planted_way_to_open_a_queue_outside_the_publish_handler() {
     assert_each_fires("E8", rules::open_gate, fixtures::OPEN);
+}
+
+#[test]
+fn e8_fires_on_every_planted_way_to_earmark_a_queue_outside_the_publish_handler() {
+    assert_each_fires("E8", rules::open_gate, fixtures::EARMARK);
 }
 
 #[test]
@@ -303,6 +313,36 @@ fn e8_fires_on_a_rebind_spliced_into_the_real_close_expiry_and_fetch_paths() {
         assert!(
             findings.iter().any(|finding| finding.contains(&wanted)),
             "E8 did not fire on a rebind in {unit}:\n{}",
+            findings.join("\n")
+        );
+    }
+}
+
+#[test]
+fn e8_fires_on_an_earmark_spliced_into_the_real_close_expiry_and_fetch_paths() {
+    let regrab = " let _ = self.intro.earmark_linking_queue(&bundle); ";
+    for (file, anchor, unit) in [
+        (
+            "src/linking/close.rs",
+            "self.lifetimes.delete_queue(&close.account_id);",
+            "LinkingService::close",
+        ),
+        (
+            "src/linking/lifetimes.rs",
+            "self.delete_queue(&account);",
+            "Lifetimes::expire",
+        ),
+        (
+            "src/linking/fetch.rs",
+            "self.lifetimes.expire(now_ms);",
+            "LinkingService::fetch",
+        ),
+    ] {
+        let findings = rules::open_gate(&real_scan_with(file, anchor, regrab));
+        let wanted = format!("{file} `{unit}` names `earmark_linking_queue`");
+        assert!(
+            findings.iter().any(|finding| finding.contains(&wanted)),
+            "E8 did not fire on an earmark in {unit}:\n{}",
             findings.join("\n")
         );
     }

@@ -234,12 +234,14 @@ fn touches_witness(unit: &Unit) -> bool {
 const LINKING_BUNDLE_HINTS: [&str; 3] = ["LinkingBundle", "linking_bundle", "check_keys"];
 
 /// SL-T610 E1. The reviewed items:
-/// - `open_linking_queue`: takes the witness (and its import);
+/// - `open_linking_queue` and `earmark_linking_queue`: take the witness (and its
+///   import); the second holds 256 KiB of the reserve for the invitation and
+///   binds nothing (ADR 0025 R8);
 /// - `LinkingService::publish`: the one caller of the checks;
 /// - the registry: it **stores** the witness (a live invitation is the verified
 ///   bundle, ADR 0025 §2.6.3), so its type, its constructor-free commit and its
 ///   accessor name the type. Listed, not waved through: a new item there fails.
-pub const WITNESS_ALLOWED: [(&str, &str); 7] = [
+pub const WITNESS_ALLOWED: [(&str, &str); 8] = [
     (
         "src/intro/service/housekeeping.rs",
         "use pigeon_crypto::identity_records::linking_bundle::verified::VerifiedLinkingBundle",
@@ -247,6 +249,10 @@ pub const WITNESS_ALLOWED: [(&str, &str); 7] = [
     (
         "src/intro/service/housekeeping.rs",
         "IntroService::open_linking_queue",
+    ),
+    (
+        "src/intro/service/housekeeping.rs",
+        "IntroService::earmark_linking_queue",
     ),
     ("src/linking/publish.rs", "LinkingService::publish"),
     (
@@ -659,17 +665,45 @@ pub const OPEN_REVIEWED: [Reviewed; 2] = [
     },
 ];
 
-/// E8 over the whole source: every unit that names `open_linking_queue` is on
-/// the list in the reviewed shape, and the publish handler names it once.
+/// The call that holds 256 KiB of the linking reserve for a queue (ADR 0025
+/// R8, PS-601).
+pub const EARMARK: &str = "earmark_linking_queue";
+
+/// SL-PS601: the definition, and the one call, in the publish handler. An
+/// earmark is given back only when the queue closes, so a second caller (a
+/// rebind from the live bundle in the close, fetch or expiry path) could
+/// earmark a closed queue again and hold 256 KiB of the reserve until the
+/// restart.
+pub const EARMARK_REVIEWED: [Reviewed; 2] = [
+    Reviewed {
+        file: "src/intro/service/housekeeping.rs",
+        unit: "IntroService::earmark_linking_queue",
+        before: &["fn"],
+        after: &["("],
+    },
+    Reviewed {
+        file: "src/linking/publish.rs",
+        unit: "LinkingService::publish",
+        before: &["intro", "."],
+        after: &["("],
+    },
+];
+
+/// E8 over the whole source: every unit that names `open_linking_queue` or
+/// `earmark_linking_queue` is on its list in the reviewed shape, and the
+/// publish handler names each once.
 pub fn open_gate(scan: &Scan) -> Vec<String> {
     let everywhere = |_: &Unit| true;
-    let mut findings = occurrences("E8", scan, &everywhere, OPEN, &OPEN_REVIEWED);
-    if let Some(publish) = find(scan, "src/linking/publish.rs", "LinkingService::publish") {
-        let calls = positions(&publish.tokens, OPEN).count();
-        if calls > 1 {
-            findings.push(format!(
-                "E8: src/linking/publish.rs `LinkingService::publish` calls `{OPEN}` {calls} times"
-            ));
+    let mut findings = Vec::new();
+    for (ident, reviewed) in [(OPEN, &OPEN_REVIEWED), (EARMARK, &EARMARK_REVIEWED)] {
+        findings.extend(occurrences("E8", scan, &everywhere, ident, reviewed));
+        if let Some(publish) = find(scan, "src/linking/publish.rs", "LinkingService::publish") {
+            let calls = positions(&publish.tokens, ident).count();
+            if calls > 1 {
+                findings.push(format!(
+                    "E8: src/linking/publish.rs `LinkingService::publish` calls `{ident}` {calls} times"
+                ));
+            }
         }
     }
     findings

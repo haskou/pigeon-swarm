@@ -1280,6 +1280,80 @@ pub const OPEN: &[Fixture] = &[
     ),
 ];
 
+// --------------------------------------------------------- E8, the earmark --
+
+pub const EARMARK: &[Fixture] = &[
+    one(
+        "method call",
+        &[(
+            PLANTED,
+            "fn planted(s: &S, w: &W) { s.intro.earmark_linking_queue(w); }",
+        )],
+    ),
+    one(
+        "path call (UFCS)",
+        &[(
+            PLANTED,
+            "fn planted(s: &S, w: &W) { IntroService::earmark_linking_queue(s, w); }",
+        )],
+    ),
+    one(
+        "in a closure",
+        &[(
+            PLANTED,
+            "fn planted(s: &S) { let hold = |w: &W| s.earmark_linking_queue(w); drop(hold); }",
+        )],
+    ),
+    expecting(
+        "a re-earmark from live.bundle() in the close handler",
+        &[(
+            "src/linking/close.rs",
+            "impl LinkingService { fn close(&self) { let bundle = live.bundle().clone(); let _ = self.intro.earmark_linking_queue(&bundle); } }",
+        )],
+        "src/linking/close.rs `LinkingService::close` names `earmark_linking_queue`",
+    ),
+    expecting(
+        "a re-earmark from live.bundle() in the fetch path",
+        &[(
+            "src/linking/fetch.rs",
+            "impl LinkingService { fn fetch(&self) { let bundle = live.bundle(); let _ = self.intro.earmark_linking_queue(bundle); } }",
+        )],
+        "src/linking/fetch.rs `LinkingService::fetch` names `earmark_linking_queue`",
+    ),
+    expecting(
+        "a re-earmark from live.bundle() in the expiry",
+        &[(
+            "src/linking.rs",
+            "impl LinkingService { fn expire(&self) { let bundle = live.bundle(); let _ = self.intro.earmark_linking_queue(bundle); } }",
+        )],
+        "src/linking.rs `LinkingService::expire` names `earmark_linking_queue`",
+    ),
+    expecting(
+        "a second call in the publish handler",
+        &[(
+            "src/linking/publish.rs",
+            "impl LinkingService { fn publish(&self) { let _ = self.intro.earmark_linking_queue(&a); let _ = self.intro.earmark_linking_queue(&b); } }",
+        )],
+        "src/linking/publish.rs `LinkingService::publish` calls `earmark_linking_queue` 2 times",
+    ),
+    expecting(
+        "the publish handler calls it through a path",
+        &[(
+            "src/linking/publish.rs",
+            "impl LinkingService { fn publish(&self) { let _ = IntroService::earmark_linking_queue(&self.intro, &a); } }",
+        )],
+        "src/linking/publish.rs `LinkingService::publish` uses `earmark_linking_queue` in a shape that was not reviewed",
+    ),
+    expecting(
+        "the publish handler no longer earmarks",
+        &[(
+            "src/linking/publish.rs",
+            "impl LinkingService { fn publish(&self) { let _ = 1; } }",
+        )],
+        "stale reviewed entry src/linking/publish.rs `LinkingService::publish` for `earmark_linking_queue`",
+    ),
+];
+
 // --------------------------------------------------------------- the scan --
 
 /// Trees the scanner must refuse: a module tree that does not follow the

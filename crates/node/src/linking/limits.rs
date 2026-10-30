@@ -54,6 +54,9 @@ impl LinkingLimits {
     /// `floor(linking_reserve_bytes / 256 KiB)`, 16 at the default 4 MiB and 4 at
     /// the 1 MiB floor. A reserve below one provisioning gives `0`: nothing is
     /// admitted.
+    /// The count alone does not protect the reserve: every live invitation also
+    /// earmarks 256 KiB of it at publish, and a publish the reserve cannot hold
+    /// is refused whatever this count says (ADR 0025 R8, card PS-601).
     #[must_use]
     pub fn live_cap(&self) -> usize {
         usize::try_from(self.linking_reserve_bytes / PROVISIONING_BYTES).unwrap_or(usize::MAX)

@@ -41,6 +41,7 @@ mod intro_wire;
 mod limits;
 mod linking_a4;
 mod linking_caps;
+mod linking_earmark;
 mod linking_housekeeping;
 mod linking_hygiene;
 mod linking_lifecycle;

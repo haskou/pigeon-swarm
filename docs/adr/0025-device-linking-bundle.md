@@ -977,6 +977,8 @@ with nobody at the screen. The mailboxes it registered stay at their class U nod
 R10). A restart of the app during the wait ends it, as in 2.1. If the existing device then applies the reply,
 `DeviceList` v+1 lists a key that no device holds; the user removes it from the device list (residual R11).
 
+*Own-device notice (ADR 0027, Proposed, card PS-798):* A9, the failure rule and the recovery pass their intended change to the keep (ADR 0027 §2.3), and the new device takes the `DeviceList` of the provisioning frame as its first observed set and observes the activation list (ADR 0027 §2.6).
+
 #### 2.8.6 The grants that did not fit: the overflow batches (amendment)
 
 **What is given.** At E9 the existing device splits every grant the account holds into the entries the provisioning

@@ -191,6 +191,9 @@ mod tests {
             &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
         )
         .unwrap();
+        let typed_ids = (typed.account.registration_id(), typed.account.device_id());
+        // One handle per profile file: the first is closed before the second.
+        drop(typed);
         let from_file = open_profile(
             &args(&directory, Some(password_file)),
             &mut from_stdin(&format!("{SEED}\nm"), false),
@@ -198,10 +201,35 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            typed.account.registration_id(),
-            from_file.account.registration_id()
+            typed_ids,
+            (
+                from_file.account.registration_id(),
+                from_file.account.device_id()
+            )
         );
-        assert_eq!(typed.account.device_id(), from_file.account.device_id());
+    }
+
+    #[test]
+    fn a_profile_that_another_handle_holds_open_is_refused_as_already_open() {
+        let _lock = exclusive_memory_lock();
+        let directory = tempfile::tempdir().unwrap();
+        let _held = open_profile(
+            &args(&directory, None),
+            &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
+        )
+        .unwrap();
+
+        let error = open_profile(
+            &args(&directory, None),
+            &mut from_stdin(&format!("{PASSWORD}\n{SEED}\nm"), true),
+        )
+        .err()
+        .unwrap();
+
+        assert!(matches!(
+            error,
+            CommandError::Profile(pigeon_sdk::ProfileError::AlreadyOpen)
+        ));
     }
 
     #[test]

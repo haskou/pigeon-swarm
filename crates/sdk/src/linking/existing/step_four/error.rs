@@ -32,9 +32,12 @@ pub enum StepFourError {
     /// `DeviceList` publish request could start, so none was sent (A9).
     #[error("the pending linking timed out before the device list was published")]
     DeadlineOver,
-    /// The node answered `CONFLICT` to the `DeviceList` (ADR 0014 section 2.9):
-    /// it holds other bytes at that version.
-    #[error("the node holds another device list at that version")]
+    /// The node answered `CONFLICT` to the `DeviceList` and serves no list
+    /// newer than the ones this device knows, so there is nothing to merge
+    /// (ADR 0014 section 2.4 and follow-up F6): the revocation it holds is in
+    /// a list this device has not received. A `CONFLICT` with a newer served
+    /// list is merged and published again, not an error.
+    #[error("the node refused the device list as conflicting and serves nothing to merge")]
     DeviceListConflict,
     /// The node refused the `DeviceList` with another answer than `STALE`.
     #[error("the node refused the device list")]

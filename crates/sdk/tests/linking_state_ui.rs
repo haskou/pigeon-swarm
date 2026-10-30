@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Compile-fail tests of the one linking state per profile and of the sealing
+//! of the reply (card PS-730; review SL-PS725 and SL-PS712; ADR 0025 sections
+//! 2.8.4 and 2.8.5, rules A1 and R3).
+//!
+//! `tests/ui/fail/*.rs` each try one forbidden shape and must **not compile**:
+//!
+//! - a reader of the own mailbox (`Receiver::poll`, `Receiver::receive`,
+//!   `ProfileInbox::open_or_link`) or a `Messenger` that takes a linking state
+//!   from the caller, and a caller that makes a state of its own
+//!   (`ExistingDevice`, `OwnLinking`), so a fresh state with nothing pending
+//!   cannot be put in front of the reader (rule A1);
+//! - the reply of kind "confirmed" sealed without the `FreshDeviceList` token
+//!   that only the R3 fetch makes, on a plain `VerifiedDeviceList`, with a
+//!   token made by hand, and the reply of kind "refused" given a list.
+//!
+//! The expected compiler output sits in the `.stderr` next to each file, so a
+//! file that stops compiling for another reason (a typo, a missing import) is
+//! also caught. `tests/ui/pass/*.rs` is the negative control: the same imports
+//! and the permitted call shapes compile, so the failures above cannot be the
+//! harness.
+//!
+//! To regenerate the `.stderr` files after a toolchain bump:
+//! `./dev env TRYBUILD=overwrite cargo test -p pigeon-sdk --test linking_state_ui`
+//! and review the diff: every file must still complain about the shape named by
+//! its file name.
+
+#[test]
+fn no_caller_supplies_a_linking_state_and_no_confirmed_reply_is_sealed_without_r3() {
+    let ui = trybuild::TestCases::new();
+    ui.pass("tests/ui/pass/*.rs");
+    ui.compile_fail("tests/ui/fail/*.rs");
+}

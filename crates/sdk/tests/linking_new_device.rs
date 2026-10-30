@@ -70,14 +70,13 @@ use pigeon_sdk::{
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
         CancelHandle, CarriedGrant, CodeOrigin, DeviceDraft, DeviceDrafter, DraftError,
-        ExistingDevice, GrantSender, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking,
-        NodeAddresses, OwnDevice, REPLY_DEADLINE, ReplyEvent, ReplyOutcome, StepFour, WaitEnd,
-        WaitStep, Watch, WipeReason,
+        GrantSender, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, OwnDevice,
+        REPLY_DEADLINE, ReplyEvent, ReplyOutcome, StepFour, WaitEnd, WaitStep, Watch, WipeReason,
     },
     port::{DirectoryConnector, LinkingConnector, LinkingNode, NodeConnector, OwnMailboxNode as _},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
-use support::{TestProfile, node_process::NodeProcess};
+use support::{LinkingHolder, TestProfile, node_process::NodeProcess};
 
 const NETWORK: &[u8] = b"public";
 /// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
@@ -484,7 +483,7 @@ struct Scene {
     /// The new device's monotonic clock, moved by hand.
     monotonic: Arc<ManualMonotonic>,
     existing_monotonic: Arc<ManualMonotonic>,
-    existing_device: ExistingDevice,
+    existing_device: LinkingHolder,
     linking: NewDeviceLinking<Libp2pConnector>,
     code: String,
     wiped: Arc<Wiped>,
@@ -508,11 +507,13 @@ impl Scene {
         .await
         .expect("N0 against the real node");
         let code = linking.code().unwrap().to_text();
-        let mut existing_device = ExistingDevice::new(
+        let existing_device = LinkingHolder::new(
             Arc::clone(&clock),
             Arc::clone(&existing_monotonic) as Arc<dyn MonotonicClock>,
         );
         let offer = existing_device
+            .lock()
+            .await
             .offer(&Libp2pConnector, &code, CodeOrigin::Scanned)
             .await
             .expect("E1 to E7");
@@ -545,6 +546,8 @@ impl Scene {
             world.mailbox.registration_version(),
         );
         existing_device
+            .lock()
+            .await
             .send(
                 confirmed,
                 &world.existing.own(),
@@ -603,11 +606,13 @@ impl Scene {
 
     /// Whether the invitation is closed at the node: the same code is refused.
     async fn invitation_is_closed(&self) -> bool {
-        let mut other = ExistingDevice::new(
+        let other = LinkingHolder::new(
             Arc::clone(&self.clock),
             Arc::clone(&self.existing_monotonic) as Arc<dyn MonotonicClock>,
         );
         let refused = other
+            .lock()
+            .await
             .offer(&Libp2pConnector, &self.code, CodeOrigin::Scanned)
             .await;
         matches!(
@@ -651,7 +656,12 @@ async fn existing_holds_the_reply(scene: &mut Scene) {
     let [blob] = blobs.as_slice() else {
         panic!("one reply expected, got {}", blobs.len());
     };
-    let event = scene.existing_device.handle_reply_blob(blob).unwrap();
+    let event = scene
+        .existing_device
+        .lock()
+        .await
+        .handle_reply_blob(blob)
+        .unwrap();
     assert!(matches!(event, ReplyEvent::Held));
 }
 
@@ -665,6 +675,8 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
     existing_holds_the_reply(&mut scene).await;
     scene
         .existing_device
+        .lock()
+        .await
         .pending()
         .expect("pending")
         .confirm_safety_number();
@@ -690,6 +702,8 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
     );
     let listed = scene
         .existing_device
+        .lock()
+        .await
         .apply_reply(StepFour {
             directory: &mut directory,
             profile: &profile,
@@ -706,7 +720,7 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
     assert_eq!(listed.list_version(), 2);
     let stored = profile.received_grants().unwrap();
     assert_eq!(stored.len(), 1, "one mailbox grant per network");
-    assert!(scene.existing_device.pending().is_none());
+    assert!(scene.existing_device.lock().await.pending().is_none());
 
     let served = directory
         .fetch_record(
@@ -773,7 +787,7 @@ async fn the_existing_device_timing_out_after_the_reply_ends_in_the_deadline_wip
     existing_holds_the_reply(&mut scene).await;
     // The existing device lets its pending state time out (LV10).
     scene.existing_monotonic.advance(REPLY_DEADLINE);
-    assert!(scene.existing_device.pending().is_none());
+    assert!(scene.existing_device.lock().await.pending().is_none());
     // No pending linking, so no confirmed reply and no new list.
 
     // The new device sees only the old list for the whole wait.
@@ -799,8 +813,8 @@ async fn the_existing_device_timing_out_after_the_reply_ends_in_the_deadline_wip
 async fn the_existing_device_cancelling_after_the_reply_ends_in_the_deadline_wipe() {
     let mut scene = Scene::replied().await;
     existing_holds_the_reply(&mut scene).await;
-    scene.existing_device.cancel_pending();
-    assert!(scene.existing_device.pending().is_none());
+    scene.existing_device.lock().await.cancel_pending();
+    assert!(scene.existing_device.lock().await.pending().is_none());
 
     // Nothing tells the new device: it waits, then the cap wipes it.
     scene.monotonic.advance(Duration::from_mins(5));
@@ -1035,11 +1049,13 @@ async fn a_reply_that_becomes_late_while_it_is_prepared_is_not_sent() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_offer_after_the_acceptance_is_refused_at_the_node() {
     let scene = Scene::accepted().await;
-    let mut other = ExistingDevice::new(
+    let other = LinkingHolder::new(
         Arc::clone(&scene.clock),
         Arc::clone(&scene.existing_monotonic) as Arc<dyn MonotonicClock>,
     );
     let refused = other
+        .lock()
+        .await
         .offer(&Libp2pConnector, &scene.code, CodeOrigin::Scanned)
         .await;
     assert_eq!(refused.err(), Some(LinkingError::CodeUnknownOrExpired));
@@ -1216,11 +1232,13 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
     .unwrap();
     *handle.lock().unwrap() = Some(linking.cancel_handle());
     let code = linking.code().unwrap().to_text();
-    let mut existing_device = ExistingDevice::new(
+    let existing_device = LinkingHolder::new(
         Arc::clone(&clock),
         existing_monotonic as Arc<dyn MonotonicClock>,
     );
     let offer = existing_device
+        .lock()
+        .await
         .offer(&Libp2pConnector, &code, CodeOrigin::Scanned)
         .await
         .expect("E1 to E7");
@@ -1236,6 +1254,8 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
         world.mailbox.registration_version(),
     );
     existing_device
+        .lock()
+        .await
         .send(
             confirmed,
             &world.existing.own(),
@@ -1264,9 +1284,10 @@ async fn a_cancel_during_the_poll_wipes_and_withdraws_the_invitation() {
     linking.cancel_handle().cancel();
     assert_eq!(linking.poll().await, Ok(Watch::Cancelled));
     assert_eq!(linking.state(), LinkingState::Over);
-    let mut existing =
-        ExistingDevice::new(clock, ManualMonotonic::new() as Arc<dyn MonotonicClock>);
+    let existing = LinkingHolder::new(clock, ManualMonotonic::new() as Arc<dyn MonotonicClock>);
     let refused = existing
+        .lock()
+        .await
         .offer(&Libp2pConnector, &code, CodeOrigin::Scanned)
         .await;
     assert_eq!(refused.err(), Some(LinkingError::CodeUnknownOrExpired));

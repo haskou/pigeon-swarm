@@ -257,10 +257,15 @@ impl Receiver {
         self.directory.path().join("profile.db")
     }
 
-    /// The profile opened again from disk, the way the next run does.
+    /// The profile opened again from disk, the way the next run does. The
+    /// receiver's own profile may still be open, so this handle plays another
+    /// process on the file and skips the single-open lock (card PS-730).
     fn restarted(&self) -> Profile {
         let _lock = exclusive_memory_lock();
-        Profile::open_or_create(&self.database_path(), PASSWORD.as_bytes(), &self.seed).unwrap()
+        Profile::sharing_the_file(|| {
+            Profile::open_or_create(&self.database_path(), PASSWORD.as_bytes(), &self.seed)
+        })
+        .unwrap()
     }
 
     fn held_ids(&self) -> Vec<u32> {

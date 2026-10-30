@@ -43,8 +43,14 @@ impl Disk {
     }
 
     /// Opens the profile from its file: a start of the application.
+    ///
+    /// The handle that made the disk may still be open, so this one plays
+    /// another process on the file and skips the single-open lock (card PS-730).
     fn open(&self) -> Profile {
-        Profile::open_or_create(&self.path, PASSWORD.as_bytes(), OWNER_SEED).unwrap()
+        Profile::sharing_the_file(|| {
+            Profile::open_or_create(&self.path, PASSWORD.as_bytes(), OWNER_SEED)
+        })
+        .unwrap()
     }
 }
 

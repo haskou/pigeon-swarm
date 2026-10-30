@@ -35,27 +35,20 @@ use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
     identity_records::{
-        device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
-        linking_bundle::verified::LINKING_DEVICE_ID,
+        identity_doc::VerifiedIdentityDoc, linking_bundle::verified::LINKING_DEVICE_ID,
     },
     write_grant::WriteGrant,
 };
 use pigeon_proto::mailbox::MailboxId;
 
 use super::{
-    DeviceDraft, DeviceDrafter, Held, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses,
-    REPLY_DEADLINE, ReplyContext, Stage, WipeReason, draft::draft_off_the_worker,
+    DeviceDraft, DeviceDrafter, FreshDeviceList, Held, NEW_DEVICE_WAIT, NewDeviceLinking,
+    NodeAddresses, REPLY_DEADLINE, ReplyContext, Stage, WipeReason, draft::draft_off_the_worker,
     listing::fetch_verified, rotation::NodeRotation, wait::Waiting,
 };
 use crate::{
     error::SdkError,
-    linking::{
-        LinkingError,
-        payload::GrantSender,
-        publish::now_ms,
-        receive::AcceptedProvisioning,
-        reply::{ReplyBody, write_reply},
-    },
+    linking::{LinkingError, payload::GrantSender, publish::now_ms, receive::AcceptedProvisioning},
     mailbox_vault::MailboxVault,
     peer::HeldDeviceList,
     port::{DirectoryConnector, LinkingConnector, NodeConnector, OutboundNode},
@@ -84,7 +77,7 @@ pub(super) enum PutOutcome {
 /// What the steps of the reply decided.
 enum Step {
     Sent {
-        list: VerifiedDeviceList,
+        list: FreshDeviceList,
         list_bytes: Vec<u8>,
         rotation: NodeRotation,
     },
@@ -141,7 +134,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
                     self.stage = Stage::Accepted(held);
                     return Err(LinkingError::NewDeviceKeys);
                 };
-                let waiting = Waiting::new(*held, draft, list, list_bytes, rotation);
+                let waiting = Waiting::new(*held, draft, list.into_list(), list_bytes, rotation);
                 self.stage = Stage::Waiting(Box::new(waiting));
                 Ok(ReplyOutcome::Sent)
             }
@@ -190,7 +183,7 @@ impl ReplyContext {
         )
         .await?;
         let initiator = *held.provisioning.initiator();
-        if list.active_device(initiator.device_id()) != Some(initiator) {
+        if list.list().active_device(initiator.device_id()) != Some(initiator) {
             return Ok(Step::Wipe(WipeReason::InitiatorNotActive));
         }
         if self.cancel.is_cancelled() {
@@ -214,12 +207,9 @@ impl ReplyContext {
         let blob = if let Some(blob) = held.unsent.take() {
             blob
         } else {
-            let body = ReplyBody::Confirmed {
-                device_key: draft.device_key(),
-                grants: &grants,
-            };
-            let payload = write_reply(&body).map_err(LinkingError::ReplyNotWritable)?;
-            let ciphertext = held.provisioning.seal_reply(&list, &payload)?;
+            let ciphertext =
+                held.provisioning
+                    .seal_confirmed_reply(&list, draft.device_key(), &grants)?;
             reply_envelope(held, ciphertext)?
         };
         // The authoritative cut-off check is inside `put_reply`, after the dial.

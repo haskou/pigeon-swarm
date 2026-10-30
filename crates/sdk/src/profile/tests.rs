@@ -16,7 +16,9 @@ use std::{
 };
 
 use pigeon_crypto::{
-    error::LocalProtectionError, local_protection::MonotonicClock, prekeys::MAX_PREKEY_ID,
+    error::{LocalProtectionError, PasswordError},
+    local_protection::MonotonicClock,
+    prekeys::MAX_PREKEY_ID,
 };
 use pigeon_platform::{
     key_files::{ReadError, permission_bits, widen_permission_bits},
@@ -26,6 +28,7 @@ use tracing::{Event, Level, Metadata, field::Field, field::Visit, span};
 
 mod device_id;
 mod root_key_hedge;
+mod single_open;
 
 use super::test_environment::UnknownMemory;
 use super::*;
@@ -38,10 +41,14 @@ fn database_path(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().join("profile.db")
 }
 
+/// The names in `directory`, without the lock sidecar `<db>.lock` that every
+/// open of a profile leaves (card PS-730; it holds no data and is never
+/// deleted). The lock tests check the sidecar on their own.
 fn file_names(directory: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(directory)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.rsplit('.').next() != Some("lock"))
         .collect();
     names.sort();
     names
@@ -77,13 +84,13 @@ fn reopening_gives_the_same_registration_id_and_auth_key() {
     let path = database_path(&directory);
 
     let first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
+    let (first_registration_id, first_key) =
+        (first.device().registration_id(), public_key_of(&first));
+    drop(first);
     let second = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
 
-    assert_eq!(
-        first.device().registration_id(),
-        second.device().registration_id()
-    );
-    assert_eq!(public_key_of(&first), public_key_of(&second));
+    assert_eq!(first_registration_id, second.device().registration_id());
+    assert_eq!(first_key, public_key_of(&second));
 }
 
 #[test]
@@ -306,9 +313,13 @@ fn a_seed_of_another_account_is_refused_before_any_device_state_is_written() {
     bound.database.delete(DEVICE_STATE_RECORD).unwrap();
     assert!(bound.database.get(DEVICE_STATE_RECORD).unwrap().is_none());
 
-    let error = Profile::open_or_create(&path, PASSWORD.as_bytes(), OTHER_SEED)
-        .err()
-        .unwrap();
+    // `bound` stays open to read the database after the refused open, so the
+    // second handle is played as another process (the lock is skipped).
+    let error = Profile::sharing_the_file(|| {
+        Profile::open_or_create(&path, PASSWORD.as_bytes(), OTHER_SEED)
+    })
+    .err()
+    .unwrap();
 
     assert!(matches!(error, ProfileError::AccountMismatch));
     assert!(
@@ -316,7 +327,8 @@ fn a_seed_of_another_account_is_refused_before_any_device_state_is_written() {
         "the refused open drew and stored a device state"
     );
     // The right seed still opens it and draws the state then.
-    Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
+    Profile::sharing_the_file(|| Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED))
+        .unwrap();
     assert!(bound.database.get(DEVICE_STATE_RECORD).unwrap().is_some());
 }
 
@@ -328,7 +340,9 @@ fn of_two_open_handles_only_the_first_to_claim_an_id_keeps_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    let second = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
+    let second =
+        Profile::sharing_the_file(|| Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED))
+            .unwrap();
     // Both read the used set while it was empty, like two live processes.
     let first_claims = first.prekey_id_claims().unwrap();
     let second_claims = second.prekey_id_claims().unwrap();
@@ -552,8 +566,10 @@ fn a_failed_write_of_the_raised_wrap_only_warns_and_the_unlock_succeeds() {
     assert!(warnings[0].contains("file system error"), "{warnings:?}");
     assert!(!warnings[0].contains(PASSWORD), "{warnings:?}");
     // The old wrap still opens, and the profile is the same one.
+    let expected = public_key_of(&profile);
+    drop(profile);
     let again = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    assert_eq!(public_key_of(&again), public_key_of(&profile));
+    assert_eq!(public_key_of(&again), expected);
 }
 
 // ---- PS-248: the mode of the key files and of the database ----------------------
@@ -733,8 +749,10 @@ fn a_key_file_mode_that_cannot_be_read_is_reported_and_the_unlock_succeeds() {
     assert!(warnings[0].contains("could not be read"), "{warnings:?}");
     assert!(!warnings[0].contains(PASSWORD), "{warnings:?}");
     // The same profile: the skipped check changed nothing.
+    let expected = public_key_of(&profile);
+    drop(profile);
     let again = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    assert_eq!(public_key_of(&again), public_key_of(&profile));
+    assert_eq!(public_key_of(&again), expected);
 }
 
 /// Review PS-248 finding 2 (ADR 0008 section 2.10): a widened mode whose
@@ -778,7 +796,9 @@ fn a_mode_that_cannot_be_set_back_is_reported_once_and_the_unlock_succeeds() {
     );
     assert!(!warnings.iter().any(|warning| warning.contains(PASSWORD)));
     // The wide file still opens: the mode is not a lock.
+    let expected = public_key_of(&profile);
+    drop(profile);
     let again = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    assert_eq!(public_key_of(&again), public_key_of(&profile));
+    assert_eq!(public_key_of(&again), expected);
     assert_eq!(permission_bits(&key_file).unwrap(), 0o600);
 }

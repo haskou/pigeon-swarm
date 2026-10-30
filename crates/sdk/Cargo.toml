@@ -44,3 +44,5 @@ zeroize = { workspace = true }
 pigeon-platform = { workspace = true, features = ["test-support"] }
 rand = { workspace = true }
 tempfile = { workspace = true }
+# The compile-fail tests of the linking state and of the reply seal (PS-730).
+trybuild = { workspace = true }

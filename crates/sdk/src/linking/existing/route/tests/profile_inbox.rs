@@ -46,16 +46,14 @@ fn dropped_blob(scene: &mut Scene) -> Vec<u8> {
 #[tokio::test]
 async fn a_dropped_blob_that_names_the_pending_identity_never_reaches_the_normal_handler() {
     let mut scene = Scene::linking(Vec::new()).await;
+    let linking = scene.share_device();
     let blob = dropped_blob(&mut scene);
     let (reached, mut handler) = counting_handler();
 
-    let outcome = ProfileInbox::open_or_link_with(
-        &mut scene.device,
-        &mut handler,
-        &scene.existing.account,
-        &blob,
-    )
-    .expect("routed");
+    let outcome =
+        ProfileInbox::open_or_link_with(&linking, &mut handler, &scene.existing.account, &blob)
+            .await
+            .expect("routed");
 
     assert!(matches!(
         outcome,
@@ -71,16 +69,14 @@ async fn a_dropped_blob_that_names_the_pending_identity_never_reaches_the_normal
 #[tokio::test]
 async fn a_held_blob_that_names_the_pending_identity_never_reaches_the_normal_handler() {
     let mut scene = Scene::linking(Vec::new()).await;
+    let linking = scene.share_device();
     let blob = scene.confirmed_blob(&permanent_key(), &[]);
     let (reached, mut handler) = counting_handler();
 
-    let outcome = ProfileInbox::open_or_link_with(
-        &mut scene.device,
-        &mut handler,
-        &scene.existing.account,
-        &blob,
-    )
-    .expect("routed");
+    let outcome =
+        ProfileInbox::open_or_link_with(&linking, &mut handler, &scene.existing.account, &blob)
+            .await
+            .expect("routed");
 
     assert!(matches!(outcome, InboxOutcome::Linking(ReplyEvent::Held)));
     assert_eq!(reached.load(Ordering::SeqCst), 0);
@@ -89,17 +85,15 @@ async fn a_held_blob_that_names_the_pending_identity_never_reaches_the_normal_ha
 #[tokio::test]
 async fn the_same_dropped_blob_with_no_linking_pending_reaches_the_normal_handler_once() {
     let mut scene = Scene::linking(Vec::new()).await;
+    let linking = scene.share_device();
     let blob = dropped_blob(&mut scene);
-    scene.device.cancel_pending();
+    linking.lock().await.cancel_pending();
     let (reached, mut handler) = counting_handler();
 
-    let outcome = ProfileInbox::open_or_link_with(
-        &mut scene.device,
-        &mut handler,
-        &scene.existing.account,
-        &blob,
-    )
-    .expect("routed");
+    let outcome =
+        ProfileInbox::open_or_link_with(&linking, &mut handler, &scene.existing.account, &blob)
+            .await
+            .expect("routed");
 
     assert!(matches!(outcome, InboxOutcome::Message(_)));
     assert_eq!(
@@ -112,17 +106,15 @@ async fn the_same_dropped_blob_with_no_linking_pending_reaches_the_normal_handle
 #[tokio::test]
 async fn the_same_held_blob_with_no_linking_pending_reaches_the_normal_handler_once() {
     let mut scene = Scene::linking(Vec::new()).await;
+    let linking = scene.share_device();
     let blob = scene.confirmed_blob(&permanent_key(), &[]);
-    scene.device.cancel_pending();
+    linking.lock().await.cancel_pending();
     let (reached, mut handler) = counting_handler();
 
-    let outcome = ProfileInbox::open_or_link_with(
-        &mut scene.device,
-        &mut handler,
-        &scene.existing.account,
-        &blob,
-    )
-    .expect("routed");
+    let outcome =
+        ProfileInbox::open_or_link_with(&linking, &mut handler, &scene.existing.account, &blob)
+            .await
+            .expect("routed");
 
     assert!(matches!(outcome, InboxOutcome::Message(_)));
     assert_eq!(reached.load(Ordering::SeqCst), 1);

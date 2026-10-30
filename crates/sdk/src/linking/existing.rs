@@ -62,7 +62,7 @@ impl ExistingDevice {
     /// times the wait for the reply (ADR 0025 section 2.8.4, value LV10), so
     /// that a wall clock set forward or back neither ends it nor extends it.
     #[must_use]
-    pub fn new(clock: Arc<dyn Clock>, monotonic: Arc<dyn MonotonicClock>) -> Self {
+    pub(crate) fn new(clock: Arc<dyn Clock>, monotonic: Arc<dyn MonotonicClock>) -> Self {
         Self {
             clock,
             monotonic,
@@ -78,7 +78,7 @@ impl ExistingDevice {
     /// does not count a suspend on Linux, Android, macOS and iOS and is never
     /// used for this deadline.
     #[must_use]
-    pub fn with_platform_clock(clock: Arc<dyn Clock>) -> Self {
+    pub(crate) fn with_platform_clock(clock: Arc<dyn Clock>) -> Self {
         Self::new(clock, Arc::new(SuspendCountingClock::start()))
     }
 

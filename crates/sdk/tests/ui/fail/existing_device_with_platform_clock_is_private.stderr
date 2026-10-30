@@ -1,0 +1,10 @@
+error[E0624]: associated function `with_platform_clock` is private
+  --> tests/ui/fail/existing_device_with_platform_clock_is_private.rs:10:29
+   |
+10 |     let _ = ExistingDevice::with_platform_clock(Arc::new(SystemClock));
+   |                             ^^^^^^^^^^^^^^^^^^^ private associated function
+   |
+  ::: src/linking/existing.rs
+   |
+   |     pub(crate) fn with_platform_clock(clock: Arc<dyn Clock>) -> Self {
+   |     ---------------------------------------------------------------- private associated function defined here

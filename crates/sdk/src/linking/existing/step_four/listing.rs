@@ -8,8 +8,10 @@
 //!   from the monotonic clock before every publish request and bounds that
 //!   request.
 //! - **No request is retried after the deadline, and none after an unknown
-//!   outcome.** A `STALE` is a refusal, so a new request above the version of
-//!   the verified list the node serves is the only repeat, and only while time
+//!   outcome.** A `STALE` or a `CONFLICT` is a refusal that asks for a merge
+//!   (ADR 0014 section 2.4 and follow-up F6), so a new request above the
+//!   version of the verified list the node serves, over the join of that list
+//!   and the devices already known, is the only repeat, and only while time
 //!   is left. A request whose
 //!   answer is missing is never sent again: the list is fetched to learn what
 //!   the node holds.
@@ -146,7 +148,7 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
             Ok(Err(TransportError::DirectoryRefused {
                 code: ErrorCode::Conflict,
                 ..
-            })) => return Err(StepFourError::DeviceListConflict),
+            })) => learn_after_conflict(directory, context, &mut known).await?,
             Ok(Err(error @ TransportError::DirectoryRefused { .. })) => {
                 return Err(StepFourError::Refused(error));
             }
@@ -193,6 +195,32 @@ async fn learn_floor<N: DirectoryNode>(
         .map_err(SdkError::from)?;
     known.version_floor = served.version();
     Ok(())
+}
+
+/// After `CONFLICT`: the node holds a revocation of a key the list just sent
+/// listed, and a `CONFLICT` carries no `current` (ADR 0014 section 2.4,
+/// "Revocations carried by a list refused as `CONFLICT`"). The publisher
+/// fetches, merges and publishes the next version (follow-up F6): the list the
+/// node serves now, joined to the devices known so far, becomes the base of the
+/// next list, which lists the new key again above it.
+///
+/// The merge is the one of `learn_floor`, with the same proof asked of the
+/// node: a served list newer than the floor already known. A node that answers
+/// `CONFLICT` and serves nothing newer holds a revocation this device has not
+/// received, and signing the same join again cannot satisfy it, so the linking
+/// ends with [`StepFourError::DeviceListConflict`] and nothing more is signed
+/// (the rule of `DeviceIdentity::reconcile_device_list`, which ends with
+/// `ConflictNotResolved`; it is not called here because it signs a list that
+/// revokes the offered key, and this list must keep listing it).
+async fn learn_after_conflict<N: DirectoryNode>(
+    directory: &mut DirectoryClient<N>,
+    context: &PublishContext<'_>,
+    known: &mut Known,
+) -> Result<(), StepFourError> {
+    match learn_floor(directory, context, known, None).await {
+        Err(StepFourError::StaleNotConfirmed) => Err(StepFourError::DeviceListConflict),
+        other => other,
+    }
 }
 
 /// A publish request went out and no answer came: fetch the list and read the

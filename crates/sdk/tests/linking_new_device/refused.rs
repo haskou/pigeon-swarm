@@ -36,15 +36,25 @@ async fn the_refused_reply_reaches_the_existing_device_which_ends_the_linking() 
     let [blob] = blobs.as_slice() else {
         panic!("one reply expected, got {}", blobs.len());
     };
-    assert!(scene.existing_device.pending().is_some());
-    let event = scene.existing_device.handle_reply_blob(blob).unwrap();
+    assert!(scene.existing_device.lock().await.pending().is_some());
+    let event = scene
+        .existing_device
+        .lock()
+        .await
+        .handle_reply_blob(blob)
+        .unwrap();
     assert!(matches!(event, ReplyEvent::Cancelled), "A5: cancelled");
     assert!(
-        scene.existing_device.pending().is_none(),
+        scene.existing_device.lock().await.pending().is_none(),
         "the state is wiped"
     );
     // The linking handler is gone: the same blob is no longer its blob.
-    let again = scene.existing_device.handle_reply_blob(blob).unwrap();
+    let again = scene
+        .existing_device
+        .lock()
+        .await
+        .handle_reply_blob(blob)
+        .unwrap();
     assert!(matches!(again, ReplyEvent::Dropped));
     assert_eq!(scene.world.reply_mailbox().await.len(), 1, "sent once");
 }
@@ -147,7 +157,7 @@ async fn dropping_the_linking_sends_nothing_and_the_existing_device_ends_at_its_
     let Scene {
         world,
         linking,
-        mut existing_device,
+        existing_device,
         existing_monotonic,
         ..
     } = scene;
@@ -155,12 +165,12 @@ async fn dropping_the_linking_sends_nothing_and_the_existing_device_ends_at_its_
     drop(linking);
     assert_eq!(world.reply_mailbox().await.len(), 0, "a drop sends nothing");
     assert!(
-        existing_device.pending().is_some(),
+        existing_device.lock().await.pending().is_some(),
         "nothing told the existing device"
     );
     existing_monotonic.advance(PENDING_LINKING_TIMEOUT);
     assert!(
-        existing_device.pending().is_none(),
+        existing_device.lock().await.pending().is_none(),
         "it ends the linking at LV10 on its own"
     );
     assert_eq!(world.reply_mailbox().await.len(), 0);

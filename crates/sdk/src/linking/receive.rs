@@ -49,7 +49,6 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
         linking_bundle::temporary::TemporaryIdentity,
     },
-    secret_payload::SecretPayload,
     seed::Seed,
     session::linking::{
         error::ProvisioningError,
@@ -57,6 +56,7 @@ use pigeon_crypto::{
     },
 };
 
+pub use self::seal::SealReplyError;
 use super::{
     LinkingError,
     payload::{CarriedGrant, PayloadError, parse_payload},
@@ -199,32 +199,6 @@ impl AcceptedProvisioning {
     #[must_use]
     pub const fn session_is_held(&self) -> bool {
         self.bound.is_some()
-    }
-
-    /// Encrypts `reply` as the one reply of the linking (ADR 0025 sections
-    /// 2.8.1 and 2.8.4). The initiator must be the active holder of its device
-    /// id in `initiator_devices`.
-    ///
-    /// For the confirmed reply (kind `0x01`, which carries the device key and
-    /// the grants) this is R3: `initiator_devices` is the account's
-    /// `DeviceList` as the new device just fetched and verified it. The refused
-    /// reply (kind `0x02`) carries no key and no grant and runs no R3: it is
-    /// sealed on the `DeviceList` the provisioning carried.
-    ///
-    /// # Errors
-    ///
-    /// [`ProvisioningError::AlreadySealed`] when the session was already used or
-    /// ended; those of `BoundProvisioning::seal_reply` otherwise (R3 failed:
-    /// [`ProvisioningError::InitiatorNotActive`]).
-    pub(super) fn seal_reply(
-        &mut self,
-        initiator_devices: &VerifiedDeviceList,
-        reply: &SecretPayload,
-    ) -> Result<Vec<u8>, ProvisioningError> {
-        self.bound
-            .as_mut()
-            .ok_or(ProvisioningError::AlreadySealed)?
-            .seal_reply(initiator_devices, reply)
     }
 
     /// Wipes the temporary session and the plaintext it holds. The seed and
@@ -402,5 +376,6 @@ impl ProvisioningRounds {
     }
 }
 
+mod seal;
 #[cfg(test)]
 mod tests;

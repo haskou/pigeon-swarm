@@ -20,9 +20,9 @@
 //! - [`profile`]: the profile of a device on disk, opened with the local password
 //!   (spec §3.3), which yields its `DeviceState`;
 //!   `Profile::inbox` yields a `ProfileInbox`, whose `open_or_link` and
-//!   [`Receiver::poll`] (which takes the linking state too, PS-725) are the
-//!   only public ways to read the own mailbox: they ask the linking handler
-//!   first (PS-697) and then the crate-private `open` (PS-482, replacing
+//!   [`Receiver::poll`] (which ask the one linking state of the profile, PS-725
+//!   and PS-730) are the only public ways to read the own mailbox: they ask the
+//!   linking handler first (PS-697) and then the crate-private `open` (PS-482, replacing
 //!   `open_from_device`; crate-private since PS-716). A first message carries
 //!   the sender's signed records and its session binding, `open` verifies them
 //!   with no node lookup, stores the sender as a contact and spends the
@@ -99,7 +99,7 @@ pub use identity::{
 pub use libp2p_node::Libp2pConnector;
 pub use linking::{Invitation, LinkingError, PollOutcome, connect_to_node};
 pub use linking_code::{LinkingCode, LinkingCodeError};
-pub use mailbox_vault::{MailboxVault, SharedVault};
+pub use mailbox_vault::{DatabaseVault, MailboxVault, SharedVault};
 pub use messenger::{Messenger, Receiver};
 pub use node_roles::NodeRoles;
 pub use peer::{HeldDeviceList, HeldIdentityDoc, PeerPins, ResolvedPeer, resolve_peer};

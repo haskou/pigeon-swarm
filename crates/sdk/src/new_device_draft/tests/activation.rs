@@ -53,10 +53,14 @@ fn staging_path(database: &Path) -> PathBuf {
     name.into()
 }
 
+/// The entries of `directory` without the lock sidecar `<db>.lock` that every
+/// open of a profile leaves (card PS-730): it holds no data and is never
+/// deleted.
 pub(super) fn names(directory: &tempfile::TempDir) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(directory.path())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.rsplit('.').next() != Some("lock"))
         .collect();
     names.sort();
     names
@@ -258,6 +262,8 @@ fn the_device_id_is_stored_where_the_profile_reads_it() {
         device(DEVICE),
     )
     .unwrap();
+    let kept_id = same.device_id();
+    drop(same);
     let other = Profile::open_or_create_as_device(
         &database,
         PASSWORD.as_bytes(),
@@ -265,7 +271,7 @@ fn the_device_id_is_stored_where_the_profile_reads_it() {
         device(DEVICE - 1),
     );
 
-    assert_eq!(same.device_id(), device(DEVICE));
+    assert_eq!(kept_id, device(DEVICE));
     assert!(matches!(other, Err(ProfileError::DeviceIdMismatch)));
 }
 

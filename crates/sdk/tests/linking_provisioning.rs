@@ -47,13 +47,12 @@ use pigeon_sdk::{
     Libp2pConnector, LinkingCode, LinkingError,
     error::TransportError,
     linking::{
-        CarriedGrant, CodeOrigin, ExistingDevice, GrantSender, OwnDevice, PENDING_LINKING_TIMEOUT,
-        parse_payload,
+        CarriedGrant, CodeOrigin, GrantSender, OwnDevice, PENDING_LINKING_TIMEOUT, parse_payload,
     },
     linking_code::CheckCode,
     port::{LinkingConnector, LinkingNode},
 };
-use support::node_process::NodeProcess;
+use support::{LinkingHolder, node_process::NodeProcess};
 
 const SEED_TEXT: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
@@ -176,12 +175,12 @@ impl MonotonicClock for ManualMonotonic {
     }
 }
 
-fn device(clock: &Arc<ManualClock>) -> ExistingDevice {
+fn device(clock: &Arc<ManualClock>) -> LinkingHolder {
     device_timed_by(clock, &ManualMonotonic::new())
 }
 
-fn device_timed_by(clock: &Arc<ManualClock>, monotonic: &Arc<ManualMonotonic>) -> ExistingDevice {
-    ExistingDevice::new(
+fn device_timed_by(clock: &Arc<ManualClock>, monotonic: &Arc<ManualMonotonic>) -> LinkingHolder {
+    LinkingHolder::new(
         Arc::clone(clock) as Arc<dyn Clock>,
         Arc::clone(monotonic) as Arc<dyn MonotonicClock>,
     )
@@ -204,7 +203,8 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
     let new = new_device_publishing(&address).await;
     let existing = Existing::new();
     let clock = manual_clock();
-    let mut linking = device(&clock);
+    let holder = device(&clock);
+    let mut linking = holder.lock().await;
 
     let offer = linking
         .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
@@ -275,7 +275,8 @@ async fn a_code_for_a_bundle_the_node_does_not_hold_is_unknown_or_expired() {
         .unwrap()
         .to_text()
     });
-    let mut linking = device(&manual_clock());
+    let holder = device(&manual_clock());
+    let mut linking = holder.lock().await;
     let refused = linking
         .offer(&Libp2pConnector, &code, CodeOrigin::Pasted)
         .await;
@@ -299,7 +300,8 @@ async fn a_code_that_names_another_node_than_the_one_reached_is_refused() {
         .unwrap()
         .to_text()
     });
-    let mut linking = device(&manual_clock());
+    let holder = device(&manual_clock());
+    let mut linking = holder.lock().await;
     let refused = linking
         .offer(&Libp2pConnector, &code, CodeOrigin::Pasted)
         .await;
@@ -321,7 +323,8 @@ async fn a_code_with_the_fingerprint_of_another_bundle_is_refused_at_e4() {
         .unwrap()
         .to_text()
     });
-    let mut linking = device(&manual_clock());
+    let holder = device(&manual_clock());
+    let mut linking = holder.lock().await;
     let refused = linking
         .offer(&Libp2pConnector, &code, CodeOrigin::Pasted)
         .await;
@@ -332,7 +335,8 @@ async fn a_code_with_the_fingerprint_of_another_bundle_is_refused_at_e4() {
 async fn a_pasted_code_is_not_confirmed_by_eye_and_a_scanned_one_is() {
     let (_node, address) = node();
     let new = new_device_publishing(&address).await;
-    let mut linking = device(&manual_clock());
+    let holder = device(&manual_clock());
+    let mut linking = holder.lock().await;
     let pasted = linking
         .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
         .await
@@ -353,7 +357,8 @@ async fn a_typed_check_code_of_another_device_is_refused_and_nothing_is_put() {
     let (_node, address) = node();
     let new = new_device_publishing(&address).await;
     let attacker = new_device_publishing(&address).await;
-    let mut linking = device(&manual_clock());
+    let holder = device(&manual_clock());
+    let mut linking = holder.lock().await;
     let offer = linking
         .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
         .await
@@ -376,7 +381,8 @@ async fn the_same_code_cannot_be_provisioned_twice() {
     let new = new_device_publishing(&address).await;
     let existing = Existing::new();
     let clock = manual_clock();
-    let mut linking = device(&clock);
+    let holder = device(&clock);
+    let mut linking = holder.lock().await;
     let offer = linking
         .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
         .await
@@ -407,7 +413,8 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
     let existing = Existing::new();
     let clock = manual_clock();
     let monotonic = ManualMonotonic::new();
-    let mut linking = device_timed_by(&clock, &monotonic);
+    let holder = device_timed_by(&clock, &monotonic);
+    let mut linking = holder.lock().await;
     let offer = linking
         .offer(&Libp2pConnector, &first.code, CodeOrigin::Pasted)
         .await
@@ -439,7 +446,8 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
 async fn a_node_that_refuses_the_ticket_leaves_no_state_and_the_code_usable() {
     let (_node, address) = node();
     let new = new_device_publishing(&address).await;
-    let mut linking = device(&manual_clock());
+    let holder = device(&manual_clock());
+    let mut linking = holder.lock().await;
     let offer = linking
         .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
         .await

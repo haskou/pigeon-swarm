@@ -1,0 +1,12 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/ui/fail/fresh_device_list_made_by_hand.rs:8:13
+  |
+8 |     let _ = FreshDeviceList(list);
+  |             ^^^^^^^^^^^^^^^
+  |
+  = note: a struct named `FreshDeviceList` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> src/linking/new_device/listing.rs
+  |
+  | pub struct FreshDeviceList(VerifiedDeviceList);
+  |                            ^^^^^^^^^^^^^^^^^^ private field

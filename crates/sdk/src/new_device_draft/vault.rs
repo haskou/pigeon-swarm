@@ -15,7 +15,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
 
 use super::secrets::{Registration, SealedMailbox, Secrets, Shared, locked};
-use crate::mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault};
+use crate::mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault, sealed};
 
 /// The mailbox keys of one draft.
 pub(super) struct MemoryVault {
@@ -46,6 +46,8 @@ fn current<'a>(
         .filter(|sealed| sealed.is(mailbox))
         .ok_or(StoreError::OwnMailboxChanged)
 }
+
+impl sealed::Sealed for MemoryVault {}
 
 impl MailboxVault for MemoryVault {
     fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {

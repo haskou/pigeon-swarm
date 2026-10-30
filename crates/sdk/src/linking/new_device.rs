@@ -59,6 +59,7 @@ use pigeon_crypto::{clock::Clock, identity::IdentityPublicKey, local_protection:
 
 pub use self::{
     draft::{DeviceDraft, DeviceDrafter, DraftError, NodeAddresses},
+    listing::FreshDeviceList,
     refusal::{NotSent, RefusalOutcome},
     reply_step::ReplyOutcome,
     wait::{CancelHandle, Linked, WaitEnd, WaitStep},

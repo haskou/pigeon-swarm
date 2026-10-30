@@ -30,7 +30,7 @@ use crate::{
     error::TransportError,
     kdf_slots::{KdfSlot, exclusive_memory_lock},
     linking::{
-        CarriedGrant, CodeOrigin,
+        CarriedGrant, CodeOrigin, OwnLinking,
         existing::{
             ExistingDevice, LinkedDevice, ProvisioningReceipt, ReplyEvent, StepFour, StepFourError,
         },
@@ -45,7 +45,7 @@ use crate::{
 };
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
-const PASSWORD: &str = "linking step four test password";
+pub(crate) const PASSWORD: &str = "linking step four test password";
 /// The file name of the profile in the scene's directory.
 const PROFILE_FILE: &str = "profile.db";
 
@@ -56,7 +56,8 @@ pub(crate) enum Publish {
     Accept,
     /// Refuses with `STALE` and the given floor; stores nothing.
     Stale(u64),
-    /// Refuses with `CONFLICT`; stores nothing.
+    /// Refuses with `CONFLICT`; stores nothing. Like `Stale`, it also makes
+    /// the node serve the next list of `serve_when_stale`, if any.
     Conflict,
     /// Refuses with another code than `STALE` and `CONFLICT`; stores nothing.
     Refuse(ErrorCode),
@@ -151,9 +152,9 @@ impl ListNode {
         self.state().list.clone()
     }
 
-    /// A sibling device publishes meanwhile: each `STALE` answer also makes the
-    /// node serve the next of these lists, in order, as a real node that holds
-    /// the version it reports does.
+    /// A sibling device publishes meanwhile: each `STALE` or `CONFLICT` answer
+    /// also makes the node serve the next of these lists, in order, as a real
+    /// node that holds the version it reports does.
     pub(crate) fn serve_when_stale(&self, lists: Vec<Vec<u8>>) {
         self.state().served_on_stale = lists.into();
     }
@@ -212,6 +213,9 @@ impl DirectoryNode for ListNode {
                             return Ok(DirectoryResponse::stale(floor));
                         }
                         Publish::Conflict => {
+                            if let Some(list) = state.served_on_stale.pop_front() {
+                                state.list = Some(list);
+                            }
                             return Ok(DirectoryResponse::error(ErrorCode::Conflict));
                         }
                         Publish::Refuse(code) => return Ok(DirectoryResponse::error(code)),
@@ -255,6 +259,20 @@ pub(crate) struct Scene {
     pub(crate) node: ListNode,
     profile_dir: tempfile::TempDir,
     _lock: KdfSlot,
+}
+
+/// What keeps the profile of a [`Scene`] usable after it left the scene: the
+/// folder that holds its files and the slot of the Argon2 memory budget.
+pub(crate) struct ProfileHold {
+    profile_dir: tempfile::TempDir,
+    _lock: KdfSlot,
+}
+
+impl ProfileHold {
+    /// The database path of the profile that was handed out of the scene.
+    pub(crate) fn database_path(&self) -> std::path::PathBuf {
+        self.profile_dir.path().join(PROFILE_FILE)
+    }
 }
 
 /// One linking from the offer to the provisioning the new device opened.
@@ -350,6 +368,41 @@ impl Scene {
         }
     }
 
+    /// Moves the device that holds the pending linking into the profile as its
+    /// one linking state, the way a real profile holds it, and returns the
+    /// handle. `device` is left an unrelated fresh device. Use it for the tests
+    /// of the readers of the mailbox (`Receiver`, `ProfileInbox`), which reach
+    /// the state only through the profile's handle; the state-level tests keep
+    /// using `device`.
+    pub(crate) fn share_device(&mut self) -> OwnLinking {
+        let spare = ExistingDevice::new(
+            Arc::clone(&self.clock) as Arc<dyn Clock>,
+            Arc::clone(&self.monotonic) as Arc<dyn MonotonicClock>,
+        );
+        let pending = std::mem::replace(&mut self.device, spare);
+        self.profile.install_linking(OwnLinking::of_device(pending));
+        self.profile.linking().clone()
+    }
+
+    /// Gives the profile up, with what must outlive it: its folder and its
+    /// Argon2 slot. A test that hands the profile to a messenger keeps the
+    /// second value until the end.
+    pub(crate) fn into_profile(self) -> (Profile, ProfileHold) {
+        let Self {
+            profile,
+            profile_dir,
+            _lock: slot,
+            ..
+        } = self;
+        (
+            profile,
+            ProfileHold {
+                profile_dir,
+                _lock: slot,
+            },
+        )
+    }
+
     /// A second linking of the same account: a new existing-device state and a
     /// new device, on the same profile and at the same node. The previous
     /// linking is over (it failed, or its device was dropped).
@@ -364,11 +417,17 @@ impl Scene {
     /// Opens the profile again from its file: the application was killed and
     /// started again, so nothing but the file remains.
     pub(crate) fn restart_profile(&mut self) {
-        self.profile = Profile::open_or_create(
-            &self.profile_dir.path().join(PROFILE_FILE),
-            PASSWORD.as_bytes(),
-            crate::linking::test_support::SEED,
-        )
+        // The old handle is dropped by the assignment, after the new one is
+        // open, so the new one is made without the single-open lock (card
+        // PS-730); the old state goes with it, as it does in a killed process.
+        let path = self.profile_dir.path().join(PROFILE_FILE);
+        self.profile = Profile::sharing_the_file(|| {
+            Profile::open_or_create(
+                &path,
+                PASSWORD.as_bytes(),
+                crate::linking::test_support::SEED,
+            )
+        })
         .expect("profile reopened");
     }
 

@@ -20,6 +20,16 @@ fn path(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().join("profile.db")
 }
 
+/// How many entries `directory` holds besides the lock sidecar `<db>.lock`
+/// that every open leaves (card PS-730).
+fn files_without_the_lock(directory: &tempfile::TempDir) -> usize {
+    std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.rsplit('.').next() != Some("lock"))
+        .count()
+}
+
 fn open_as(path: &std::path::Path, device_id: DeviceId) -> Result<Profile, ProfileError> {
     let _lock = exclusive_memory_lock();
     Profile::open_or_create_as_device(path, PASSWORD, SEED, device_id)
@@ -84,8 +94,12 @@ fn a_profile_that_predates_the_record_is_device_one_and_refuses_another_id() {
     let profile = open(&path(&directory));
     profile.database.delete(RECORD_NAME).unwrap();
 
-    let refused = open_as(&path(&directory), id(2)).err().unwrap();
-    let reopened = open(&path(&directory));
+    // The first handle stays open to edit the record; the others are played as
+    // other processes (card PS-730).
+    let refused = Profile::sharing_the_file(|| open_as(&path(&directory), id(2)))
+        .err()
+        .unwrap();
+    let reopened = Profile::sharing_the_file(|| open(&path(&directory)));
 
     assert!(matches!(refused, ProfileError::DeviceIdMismatch));
     assert_eq!(reopened.device_id(), id(1));
@@ -99,9 +113,11 @@ fn a_stored_record_that_is_not_one_valid_id_is_refused_and_left_alone() {
         profile.database.put(RECORD_NAME, malformed).unwrap();
 
         let _lock = exclusive_memory_lock();
-        let refused = Profile::open_or_create(&path(&directory), PASSWORD, SEED)
-            .err()
-            .unwrap();
+        let refused = Profile::sharing_the_file(|| {
+            Profile::open_or_create(&path(&directory), PASSWORD, SEED)
+        })
+        .err()
+        .unwrap();
 
         assert!(matches!(refused, ProfileError::DeviceIdMalformed));
         assert_eq!(
@@ -261,7 +277,7 @@ fn opening_an_existing_profile_where_there_is_none_creates_no_file() {
         refused,
         ProfileError::Store(StoreError::NoProfile)
     ));
-    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    assert_eq!(files_without_the_lock(&directory), 0);
 }
 
 /// A file system on which the key file of another caller appears between the
@@ -315,5 +331,5 @@ fn a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and
     };
 
     assert!(matches!(refused, ProfileError::AlreadyExists));
-    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    assert_eq!(files_without_the_lock(&directory), 0);
 }

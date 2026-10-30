@@ -160,6 +160,13 @@ fn contention(error: impl Into<ReceiveError>) -> ReceiveError {
     }
 }
 
+impl<'profile> ProfileInbox<'profile> {
+    /// The profile this inbox reads for: the owner of its one linking state.
+    pub(super) const fn profile(&self) -> &'profile Profile {
+        self.profile
+    }
+}
+
 impl ProfileInbox<'_> {
     /// Opens one mailbox blob and returns the plaintext once the profile's
     /// records no longer hold anything the blob spent and the sender is stored

@@ -15,6 +15,7 @@ mod off_the_worker;
 mod refusal;
 mod rotation;
 mod scripted;
+mod seal;
 mod send;
 
 use std::{sync::Arc, time::Duration};

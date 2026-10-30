@@ -478,14 +478,20 @@ fn two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing()
     let refused = outcomes
         .iter()
         .filter(|outcome| {
+            // Late enough, the winner already holds the profile open and the
+            // single-open lock refuses the loser first (card PS-730).
             matches!(
                 outcome,
-                Err(RecoveryError::Profile(ProfileError::AlreadyExists))
+                Err(RecoveryError::Profile(
+                    ProfileError::AlreadyExists | ProfileError::AlreadyOpen
+                ))
             )
         })
         .count();
     assert_eq!((winners, refused), (1, 1));
     assert!(path.exists());
+    // The winner's handle is closed before the profile is opened again.
+    drop(outcomes);
     let reopened =
         Profile::open_or_create_as_device(&path, PASSWORD.as_bytes(), first.seed.as_bytes(), id(2))
             .unwrap();

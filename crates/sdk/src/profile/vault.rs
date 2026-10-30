@@ -7,9 +7,18 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
 
 use super::Profile;
-use crate::mailbox_vault::{self, MailboxVault};
+use crate::{
+    linking::OwnLinking,
+    mailbox_vault::{self, MailboxVault, sealed},
+};
+
+impl sealed::Sealed for Profile {}
 
 impl MailboxVault for Profile {
+    fn linking(&self) -> Option<OwnLinking> {
+        Some(self.linking.clone())
+    }
+
     fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {
         mailbox_vault::load_mailbox(&self.database, &self.root_key, network)
     }

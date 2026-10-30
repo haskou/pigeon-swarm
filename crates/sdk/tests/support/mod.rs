@@ -16,7 +16,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -31,17 +31,12 @@ use pigeon_crypto::{
     },
     password::Password,
 };
-use pigeon_platform::clock::SystemClock;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    DeviceState, InboxOutcome, MailboxVault,
-    linking::ExistingDevice,
-    mailbox_vault::{
-        create_mailbox, load_mailbox, mark_registered, registered_version, rotate_mailbox,
-    },
+    Account, DatabaseVault, DeviceState, InboxOutcome, Libp2pConnector, Messenger, RegistrationId,
+    SharedVault, linking::LinkingGuard,
 };
-use pigeon_store::{database::Database, error::StoreError, own_mailboxes::OwnMailbox};
+use pigeon_store::database::Database;
 
 struct UnknownMemory;
 
@@ -137,63 +132,50 @@ impl TestProfile {
     /// The mailbox keys of this profile: a vault over a real database and the
     /// real root key, with no double in the key path.
     pub fn vault(&self) -> TestVault {
-        TestVault {
-            database: self.open_database(),
-            remembers: Arc::new(AtomicBool::new(true)),
+        DatabaseVault::new(self.open_database(), root_key())
+    }
+}
+
+/// The [`MailboxVault`] of a test profile: the vault of the SDK over a test
+/// database and the shared test root key.
+pub type TestVault = DatabaseVault<&'static RootKey>;
+
+/// The seed of the account behind a [`LinkingHolder`]. The linking state does
+/// not read the messenger's account, so any valid seed will do.
+const HOLDER_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+
+/// A device that holds a linking state timed by the clocks of the test: the
+/// one a [`Messenger`] over a vault that is not a profile makes for itself
+/// (card PS-730). The tests of the existing device's side use it where they
+/// need a linking state with a clock they move by hand; there is no other way
+/// to make a state, so each holder has exactly one.
+pub struct LinkingHolder {
+    messenger: Messenger<Libp2pConnector>,
+    _profile: TestProfile,
+}
+
+impl LinkingHolder {
+    /// A holder whose state reads `clock` and times the wait on `monotonic`.
+    pub fn new(clock: Arc<dyn Clock>, monotonic: Arc<dyn MonotonicClock>) -> Self {
+        let profile = TestProfile::new();
+        let account = Account::from_seed_bytes(HOLDER_SEED, RegistrationId::generate()).unwrap();
+        let messenger = Messenger::with_monotonic_clock(
+            Libp2pConnector,
+            account,
+            SharedVault::new(profile.vault()),
+            clock,
+            monotonic,
+        );
+        Self {
+            messenger,
+            _profile: profile,
         }
     }
-}
 
-/// The [`MailboxVault`] of a test profile: the functions the product profile
-/// uses, over the test database and root key.
-pub struct TestVault {
-    database: Database,
-    /// Whether the record of an accepted registration is written; a test turns
-    /// it off to play the crash between the node's answer and that record.
-    remembers: Arc<AtomicBool>,
-}
-
-impl TestVault {
-    /// The switch of the record of accepted registrations; it stays usable
-    /// after the vault was handed to a messenger.
-    pub fn registration_record_switch(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.remembers)
+    /// The state, for the duration of the guard.
+    pub async fn lock(&self) -> LinkingGuard<'_> {
+        self.messenger.linking().lock().await
     }
-}
-
-impl MailboxVault for TestVault {
-    fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {
-        load_mailbox(&self.database, root_key(), network)
-    }
-
-    fn create(&self, network: &NetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
-        create_mailbox(&self.database, root_key(), network, clock)
-    }
-
-    fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
-        rotate_mailbox(&self.database, root_key(), mailbox, clock)
-    }
-
-    fn registered_version(
-        &self,
-        mailbox: &OwnMailbox,
-        node_address: &str,
-    ) -> Result<Option<u64>, StoreError> {
-        registered_version(&self.database, mailbox, node_address)
-    }
-
-    fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError> {
-        if !self.remembers.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        mark_registered(&self.database, mailbox, node_address)
-    }
-}
-
-/// The linking state of a device that links nothing: no linking is pending, so
-/// the receiver never finds a blob that is the linking handler's.
-pub fn no_linking() -> ExistingDevice {
-    ExistingDevice::with_platform_clock(Arc::new(SystemClock))
 }
 
 /// The plaintext of an outcome that must be a message.

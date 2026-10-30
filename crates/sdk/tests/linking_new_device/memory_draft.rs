@@ -185,6 +185,8 @@ async fn the_existing_device_lists_the_new_key(
     existing_holds_the_reply(scene).await;
     scene
         .existing_device
+        .lock()
+        .await
         .pending()
         .expect("pending")
         .confirm_safety_number();
@@ -203,6 +205,8 @@ async fn the_existing_device_lists_the_new_key(
     );
     let listed = scene
         .existing_device
+        .lock()
+        .await
         .apply_reply(StepFour {
             directory: &mut directory,
             profile: &profile,

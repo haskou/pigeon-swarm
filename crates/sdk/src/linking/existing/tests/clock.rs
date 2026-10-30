@@ -24,11 +24,15 @@ const MAY_START_THE_PLATFORM_CLOCK: [&str; 2] = ["profile/environment.rs", "link
 /// LOW). A file that is not here and names the trait fails, so a new
 /// implementation cannot hide behind a rename or a line break; a file added
 /// here is reviewed for `impl MonotonicClock`, which the scan also refuses.
-const MAY_NAME_THE_MONOTONIC_CLOCK: [&str; 4] = [
+const MAY_NAME_THE_MONOTONIC_CLOCK: [&str; 6] = [
     "profile/environment.rs",
     "linking/existing.rs",
     "linking/existing/step_four/listing.rs",
     "linking/new_device.rs",
+    // The handle on the one linking state and the messenger that makes it for a
+    // vault that is no profile: both pass on the clock they are given (PS-730).
+    "linking/own.rs",
+    "messenger.rs",
 ];
 
 /// A file name that is test code.

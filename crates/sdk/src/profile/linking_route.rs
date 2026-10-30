@@ -3,14 +3,15 @@
 //! 0025 section 2.8.4; card PS-697).
 //!
 //! The device that links another device reads its own mailbox through a
-//! [`ProfileInbox`]. [`ProfileInbox::open_or_link`] asks the
-//! [`ExistingDevice`] first: a blob that names the pending temporary identity
-//! is the linking handler's, and whatever the handler does with it, it is never
-//! given to the normal handler (`ProfileInbox::open`, which is crate-private;
-//! review SL-PS024, I2 and I4).
+//! [`ProfileInbox`]. [`ProfileInbox::open_or_link`] asks the linking state of
+//! the profile first ([`Profile::linking`]): a blob that names the pending
+//! temporary identity is the linking handler's, and whatever the handler does
+//! with it, it is never given to the normal handler (`ProfileInbox::open`,
+//! which is crate-private; review SL-PS024, I2 and I4). The caller passes no
+//! linking state: the profile has exactly one (card PS-730).
 
-use super::{ProfileInbox, ReceiveError};
-use crate::linking::{ExistingDevice, InboxOutcome, LinkingError};
+use super::{Profile, ProfileInbox, ReceiveError};
+use crate::linking::{InboxOutcome, LinkingError, OwnLinking};
 use pigeon_core::account::Account;
 use zeroize::Zeroizing;
 
@@ -57,24 +58,30 @@ pub enum InboxError {
 }
 
 impl ProfileInbox<'_> {
-    /// Opens one blob of the own mailbox, the linking handler first (A1).
+    /// Opens one blob of the own mailbox, the linking handler first (A1), on
+    /// the linking state of the profile ([`Profile::linking`]).
+    ///
+    /// Waits while another task holds the guard of that state (an `offer`, a
+    /// `send` or an `apply_reply` in progress); do not hold the guard of
+    /// [`OwnLinking::lock`] across this call.
     ///
     /// # Errors
     /// [`InboxError::Linking`] for a reply that decrypted and then failed the
     /// strict reader; [`InboxError::Receive`] with the errors of
     /// `ProfileInbox::open` (crate-private) for any other blob.
-    pub fn open_or_link(
+    pub async fn open_or_link(
         &mut self,
-        linking: &mut ExistingDevice,
         account: &Account,
         blob: &[u8],
     ) -> Result<InboxOutcome, InboxError> {
+        let profile: &Profile = self.profile();
         Self::open_or_link_with(
-            linking,
+            profile.linking(),
             &mut |account: &Account, blob: &[u8]| self.open(account, blob),
             account,
             blob,
         )
+        .await
     }
 
     /// Rule A1 over a normal handler given by the caller: asks `linking`
@@ -86,13 +93,14 @@ impl ProfileInbox<'_> {
     /// # Errors
     /// [`InboxError::Linking`] for a reply that decrypted and then failed the
     /// strict reader; [`InboxError::Receive`] with the error of `handler`.
-    pub(crate) fn open_or_link_with(
-        linking: &mut ExistingDevice,
+    pub(crate) async fn open_or_link_with(
+        linking: &OwnLinking,
         handler: &mut impl ProfileNormalHandler,
         account: &Account,
         blob: &[u8],
     ) -> Result<InboxOutcome, InboxError> {
-        if let Some(event) = linking.route_inbox_blob(blob)? {
+        let routed = linking.lock().await.route_inbox_blob(blob)?;
+        if let Some(event) = routed {
             return Ok(InboxOutcome::Linking(event));
         }
         Ok(InboxOutcome::Message(handler.open(account, blob)?))

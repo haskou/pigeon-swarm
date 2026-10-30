@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+  --> tests/ui/fail/own_linking_new_is_private.rs:10:25
+   |
+10 |     let _ = OwnLinking::new(clock, monotonic);
+   |                         ^^^ private associated function
+   |
+  ::: src/linking/own.rs
+   |
+   |     pub(crate) fn new(clock: Arc<dyn Clock>, monotonic: Arc<dyn MonotonicClock>) -> Self {
+   |     ------------------------------------------------------------------------------------ private associated function defined here

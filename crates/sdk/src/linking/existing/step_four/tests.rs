@@ -115,7 +115,11 @@ async fn a_publication_the_node_refuses_drops_the_grants_and_ends_the_linking() 
         "a failed publication leaves no grant"
     );
     assert!(scene.device.pending().is_none());
-    assert_eq!(publishes(&scene), 1, "a refusal is not retried");
+    assert_eq!(
+        publishes(&scene),
+        1,
+        "a conflict the served list does not explain is not retried"
+    );
 }
 
 /// Lists a sibling device signed at `versions`, each with the devices this
@@ -141,6 +145,76 @@ async fn a_stale_answer_signs_again_above_the_version_of_the_list_the_node_serve
     assert_eq!(verified(&scene, &published[0]).version(), 2);
     assert_eq!(verified(&scene, &published[1]).version(), 6);
     assert_eq!(grants_held(&scene), 1);
+}
+
+/// A list a sibling device signed at `version` that revokes `revoked` under
+/// device id 2, on top of the devices this account already lists: the
+/// revocation the node holds and the first list of this device lacked.
+fn sibling_list_revoking(scene: &Scene, version: u64, revoked: &DeviceAuthPublicKey) -> Vec<u8> {
+    let mut devices = scene.existing.verified_list.devices().clone();
+    devices.add(device(2), *revoked).expect("added");
+    devices.revoke(revoked).expect("revoked");
+    scene.existing.signed_list(version, &devices)
+}
+
+#[tokio::test]
+async fn a_conflict_with_a_newer_served_list_is_merged_and_the_key_is_listed_above_it() {
+    // ADR 0014 section 2.4 and follow-up F6: the node holds a revocation the
+    // list just sent lacked. It answers `CONFLICT`; the publisher fetches, merges
+    // and publishes the next version, which still lists the key the user confirmed.
+    let key = permanent_key();
+    let hidden = permanent_key();
+    let mut scene = confirmed(&key).await;
+    scene.node.script(&[Publish::Conflict]);
+    let sibling = sibling_list_revoking(&scene, 5, &hidden);
+    scene.node.serve_when_stale(vec![sibling]);
+
+    let linked = scene.apply().await.expect("applied").expect("linked");
+
+    let published = scene.node.published();
+    assert_eq!(published.len(), 2, "the refused list and the merge");
+    assert_eq!(verified(&scene, &published[0]).version(), 2);
+    let merged = verified(&scene, &published[1]);
+    assert_eq!(merged.version(), 6, "above the list the node serves");
+    assert_eq!(
+        merged.devices().status(&hidden),
+        Some(DeviceStatus::Revoked(device(2))),
+        "the revocation of the served list is in the merge"
+    );
+    assert_eq!(
+        merged.devices().status(&key),
+        Some(DeviceStatus::Active(device(2))),
+        "the key the user confirmed is listed, under the id the revocation freed"
+    );
+    assert_eq!(
+        merged.devices().status(&own_key(&scene)),
+        Some(DeviceStatus::Active(device(1)))
+    );
+    assert_eq!(linked.list_version(), 6);
+    assert_eq!(grants_held(&scene), 1, "the grants follow the publication");
+    assert!(scene.device.pending().is_none());
+}
+
+#[tokio::test]
+async fn a_node_that_keeps_answering_conflict_ends_the_linking_after_a_few_lists() {
+    let key = permanent_key();
+    let hidden = permanent_key();
+    let mut scene = confirmed(&key).await;
+    scene
+        .node
+        .script(&[Publish::Conflict, Publish::Conflict, Publish::Conflict]);
+    scene.node.serve_when_stale(
+        [5, 6, 7]
+            .map(|version| sibling_list_revoking(&scene, version, &hidden))
+            .to_vec(),
+    );
+
+    let ended = scene.apply().await;
+
+    assert!(matches!(ended, Err(StepFourError::VersionFloorNotReached)));
+    assert_eq!(publishes(&scene), MAX_LISTING_ATTEMPTS);
+    assert_eq!(grants_held(&scene), 0);
+    assert!(scene.device.pending().is_none());
 }
 
 #[tokio::test]

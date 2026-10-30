@@ -13,7 +13,8 @@
 //! - [`crate::linking_code`] holds the `psw1` text of the code, written and read
 //!   in one place.
 //!
-//! - [`ExistingDevice`]: what the **existing device** runs (card PS-682, ADR
+//! - [`ExistingDevice`]: what the **existing device** runs, reached through
+//!   [`OwnLinking::lock`] (card PS-682, ADR
 //!   0025 sections 2.7, 2.8.1, 2.8.2 and 2.8.4, ADR 0021 section 2.7 writer
 //!   side). `offer` runs E1 to E7 on the text of a code and gives a
 //!   [`LinkingOffer`] with the check code; the user's comparison (E8) gives a
@@ -32,7 +33,12 @@
 //!   handler every blob that names the pending temporary identity, a dropped
 //!   one included, so it never reaches the normal inbox ([`InboxOutcome`] says
 //!   which handler took a blob; no public path reads the own mailbox without the
-//!   linking state, PS-725). [`ExistingDevice::apply_reply`] fetches the
+//!   linking state, PS-725). The state is [`OwnLinking`], the one
+//!   [`ExistingDevice`] of a device: a [`crate::Profile`] makes it
+//!   ([`crate::Profile::linking`]), a [`crate::Messenger`] over that profile
+//!   shares it, and a messenger over any other vault makes its own. The readers
+//!   take no state argument and nothing public makes another (PS-730), so a
+//!   fresh state with nothing pending cannot be put in front of the reader. [`ExistingDevice::apply_reply`] fetches the
 //!   `DeviceList`, checks the reply against it, signs `DeviceList` v+1 under
 //!   the lowest free device id, publishes it inside the LV10 window and only
 //!   then stores the reply's grants under the new device's sender address. The
@@ -55,6 +61,7 @@ mod grants;
 mod invitation;
 mod new_device;
 mod offer;
+mod own;
 pub mod payload;
 mod pending;
 mod provisioning;
@@ -79,16 +86,17 @@ pub use existing::{
 pub use grants::{GrantError, GrantPlan, plan_grants};
 pub use invitation::{Invitation, Phase, PollOutcome};
 pub use new_device::{
-    CancelHandle, DeviceDraft, DeviceDrafter, DraftError, LISTING_FETCH_INTERVAL, Linked,
-    LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, NotSent, REPLY_DEADLINE,
-    RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch, WipeReason,
+    CancelHandle, DeviceDraft, DeviceDrafter, DraftError, FreshDeviceList, LISTING_FETCH_INTERVAL,
+    Linked, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, NotSent,
+    REPLY_DEADLINE, RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch, WipeReason,
 };
 pub use offer::{CodeOrigin, ConfirmedOffer, LinkingOffer, check_bundle_age};
+pub use own::{LinkingGuard, OwnLinking};
 pub use payload::{CarriedGrant, GrantSender, PayloadError, ProvisioningPayload, parse_payload};
 pub use pending::{PENDING_LINKING_TIMEOUT, PendingLinking};
 pub use provisioning::OwnDevice;
 pub use receive::{
-    AcceptedProvisioning, BlobRefusal, ProvisioningRounds, RoundOutcome, judge_blob,
+    AcceptedProvisioning, BlobRefusal, ProvisioningRounds, RoundOutcome, SealReplyError, judge_blob,
 };
 pub use reply::{
     ConfirmedReply, ParsedReply, REPLY_VERSION, ReplyBody, ReplyError, parse_reply,

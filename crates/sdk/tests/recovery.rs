@@ -390,14 +390,22 @@ impl DirectoryNode for FaultNode {
 }
 
 /// Nothing of a profile is at the path `recovered_path(directory)`, the one the
-/// recovery under test was given: no database, no key file, no other entry.
+/// recovery under test was given: no database, no key file, no other entry
+/// except the empty lock sidecar.
 fn assert_no_profile_at(directory: &tempfile::TempDir) {
     let database = recovered_path(directory);
     let mut key_file = database.clone().into_os_string();
     key_file.push(".rootkey");
     assert!(!database.exists());
     assert!(!Path::new(&key_file).exists());
-    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    // The lock sidecar `<db>.lock` of the single-open lock stays (card PS-730):
+    // it holds no data, and deleting it would let two openers lock two files.
+    let others: Vec<_> = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.rsplit('.').next() != Some("lock"))
+        .collect();
+    assert!(others.is_empty(), "other entries: {others:?}");
 }
 
 /// After a failure before the node stored the list: the path is free, and a

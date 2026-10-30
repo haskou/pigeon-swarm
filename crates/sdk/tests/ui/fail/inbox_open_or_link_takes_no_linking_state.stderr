@@ -1,0 +1,16 @@
+error[E0061]: this method takes 2 arguments but 3 arguments were supplied
+  --> tests/ui/fail/inbox_open_or_link_takes_no_linking_state.rs:12:19
+   |
+12 |     let _ = inbox.open_or_link(device, account, blob).await;
+   |                   ^^^^^^^^^^^^ ------ unexpected argument #1 of type `&mut ExistingDevice`
+   |
+note: method defined here
+  --> src/profile/linking_route.rs
+   |
+   |     pub async fn open_or_link(
+   |                  ^^^^^^^^^^^^
+help: remove the extra argument
+   |
+12 -     let _ = inbox.open_or_link(device, account, blob).await;
+12 +     let _ = inbox.open_or_link(account, blob).await;
+   |

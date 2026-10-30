@@ -6,8 +6,7 @@ use std::{fs, io::Write as _, path::Path, sync::Arc, time::Duration};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     ContactCard, DeviceIdentity, InboxOutcome, Libp2pConnector, Messenger, NetworkId, NodeRoles,
-    ProfileError, PublishRequest, error::SdkError, linking::ExistingDevice,
-    messenger::MIN_RECEIVE_POLL_INTERVAL,
+    ProfileError, PublishRequest, error::SdkError, messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 
 use crate::{
@@ -170,16 +169,12 @@ pub async fn receive(
         .await?;
     write_card(&args.card_out, &card)?;
     tracing::info!("inbox registered, contact card written, waiting for a message");
-    // This command links nothing, so its linking state has nothing pending and
-    // asks nobody's blob to be the linking handler's; the Receiver still asks
-    // it first (rule A1 of ADR 0025 section 2.8.4).
-    let mut linking = ExistingDevice::with_platform_clock(Arc::new(SystemClock));
+    // This command links nothing, so the linking state of the profile has
+    // nothing pending and asks nobody's blob to be the linking handler's; the
+    // Receiver still asks it first (rule A1 of ADR 0025 section 2.8.4). The
+    // state is the profile's own: the command cannot pass another (card PS-730).
     let outcome = receiver
-        .receive(
-            Duration::from_secs(args.timeout_secs),
-            POLL_INTERVAL,
-            &mut linking,
-        )
+        .receive(Duration::from_secs(args.timeout_secs), POLL_INTERVAL)
         .await?;
     let InboxOutcome::Message(plaintext) = outcome else {
         return Err(CommandError::UnexpectedLinkingBlob);

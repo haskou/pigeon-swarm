@@ -35,10 +35,7 @@ use super::{
     reply_step::{self, PutOutcome},
 };
 use crate::{
-    linking::{
-        LinkingError,
-        reply::{ReplyBody, write_reply},
-    },
+    linking::LinkingError,
     port::{LinkingConnector, NodeConnector},
 };
 
@@ -116,12 +113,9 @@ impl ReplyContext {
         if let Some(reason) = self.cut_off(held.accepted_at) {
             return Err(NotSent::CutOff(reason));
         }
-        let payload = write_reply(&ReplyBody::Refused)
-            .map_err(|error| NotSent::Failed(LinkingError::ReplyNotWritable(error)))?;
-        let carried_list = held.provisioning.device_list().clone();
         let ciphertext = held
             .provisioning
-            .seal_reply(&carried_list, &payload)
+            .seal_refused_reply()
             .map_err(|error| NotSent::Failed(error.into()))?;
         let blob = reply_step::reply_envelope(held, ciphertext).map_err(NotSent::Failed)?;
         match self

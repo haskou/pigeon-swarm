@@ -37,17 +37,16 @@
 
 use std::{path::Path, sync::Arc};
 
-use pigeon_core::error::CoreError;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
-    error::{CryptoError, LocalProtectionError, PasswordError, SeedError},
     local_protection::{
         RootKey, create_password_only_with_seed, database_key::create_database_key,
     },
     password::Password,
     seed::Seed,
 };
+use pigeon_platform::{clock::SystemClock, profile_lock::ProfileLock};
 use pigeon_store::{
     account_binding,
     database::Database,
@@ -57,6 +56,7 @@ use pigeon_store::{
     prekey_ids::UsedPrekeyIds,
 };
 
+pub use self::error::ProfileError;
 pub use self::first_message::{ProfileInbox, ReceiveError};
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
@@ -65,63 +65,7 @@ use self::{
     key_unlock::unlock,
 };
 pub use crate::linking::InboxOutcome;
-
-/// Why a profile could not be opened or created. No variant carries the
-/// password, the seed or a key.
-#[derive(Debug, thiserror::Error)]
-pub enum ProfileError {
-    /// The password bytes are not UTF-8 text.
-    #[error("the password is not valid UTF-8 text")]
-    PasswordEncoding,
-    /// The password cannot be used (empty, too long, or, for a new profile, a
-    /// code point that is not assigned).
-    #[error(transparent)]
-    Password(#[from] PasswordError),
-    /// The seed is not canonical.
-    #[error(transparent)]
-    Seed(#[from] SeedError),
-    /// The key wraps refused: a wrong password, or an edited key file.
-    #[error(transparent)]
-    Protection(#[from] LocalProtectionError),
-    /// The profile belongs to another account than the seed derives (PS-411).
-    /// Neither the seed nor either account id is in the error.
-    #[error("the profile belongs to another account than this seed")]
-    AccountMismatch,
-    /// The profile holds another device id than the one asked for (ADR 0025
-    /// A9): a device keeps the id it was created with.
-    #[error("the profile holds another device id")]
-    DeviceIdMismatch,
-    /// The stored device id is not one id of `1..=127`; nothing is rewritten
-    /// over it.
-    #[error("the stored device id is malformed")]
-    DeviceIdMalformed,
-    /// A profile already exists at this path: a new one is not made over it.
-    #[error("a profile already exists at this path")]
-    AlreadyExists,
-    /// The profile is the one a recovery from the seed made and kept after a
-    /// `DeviceList` of its own may have reached a node, and no verified list a
-    /// node serves has shown the device listed yet (ADR 0025 section 2.8.4, the
-    /// recovery paragraph, point 1). It is not a usable identity: no send,
-    /// receive, linking or revocation. Finish the recovery with
-    /// [`RecoveryCandidate::finish`](crate::recovery::RecoveryCandidate::finish)
-    /// or give it up with
-    /// [`RecoveryCandidate::give_up`](crate::recovery::RecoveryCandidate::give_up).
-    #[error("the recovery of this profile is not finished; its device list is unconfirmed")]
-    ListingUnconfirmed,
-    /// The record that says a recovery made this profile is not exactly what
-    /// the SDK writes: local corruption, nothing is rewritten over it.
-    #[error("the record that marks a profile made by a recovery is malformed")]
-    RecoveryMarkMalformed,
-    /// The account of the seed could not be derived.
-    #[error(transparent)]
-    Crypto(#[from] CryptoError),
-    /// The account could not be opened on the device.
-    #[error(transparent)]
-    Core(#[from] CoreError),
-    /// The key file or the database could not be used.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-}
+use crate::linking::OwnLinking;
 
 /// A device's profile, open: what the device keeps between runs.
 ///
@@ -129,11 +73,21 @@ pub enum ProfileError {
 /// `Clone` or `Serialize`.
 pub struct Profile {
     device: Arc<DeviceState>,
+    /// The one linking state of this profile file (rule A1 of ADR 0025 section
+    /// 2.8.4; card PS-730). Made when the profile opens; handed out only as
+    /// clones of this handle. It is one per file, not only per object, because
+    /// `_lock` keeps every other open of the file out.
+    linking: OwnLinking,
     /// The id of this device in its account, fixed when the profile was made.
     device_id: DeviceId,
     database: Database,
     /// Seals the private prekeys the profile keeps (PS-421). Zeroizes on drop.
     root_key: RootKey,
+    /// The single-open lock of the profile file. Declared last so it is
+    /// released after the database is closed. Always `Some` in the product;
+    /// only a unit test that plays a second process may open without it
+    /// (`Profile::sharing_the_file`).
+    _lock: Option<ProfileLock>,
 }
 
 impl Profile {
@@ -156,7 +110,9 @@ impl Profile {
     /// that is not canonical; [`ProfileError::AccountMismatch`] when the
     /// profile belongs to the account of another seed;
     /// [`ProfileError::Store`] for a missing or damaged database or key file,
-    /// or a database file without a key file.
+    /// or a database file without a key file; [`ProfileError::AlreadyOpen`]
+    /// when another `Profile` on the same file is alive, in this process or
+    /// another one.
     pub fn open_or_create(
         database_path: &Path,
         password: &[u8],
@@ -216,6 +172,9 @@ impl Profile {
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
         let (requested, mode) = request;
+        // First of all, before any file of the profile is read or written: two
+        // handles on one profile would hold two linking states (card PS-730).
+        let lock = error::take_the_lock(database_path)?;
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
         let files = KeyFiles::new(database_path, file_system)?;
         let (root_key, database) = match files.read_for_unlock() {
@@ -257,9 +216,11 @@ impl Profile {
         mark_held_ids_used(&database, &root_key, device.registration_id(), device_id)?;
         Ok(Self {
             device: Arc::new(device),
+            linking: OwnLinking::with_platform_clock(Arc::new(SystemClock)),
             device_id,
             database,
             root_key,
+            _lock: lock,
         })
     }
 
@@ -312,6 +273,30 @@ impl Profile {
     #[must_use]
     pub const fn device(&self) -> &Arc<DeviceState> {
         &self.device
+    }
+
+    /// Replaces the linking state of this profile with `linking`, for the unit
+    /// tests that build a scene around a device with manual clocks and a
+    /// linking already pending. The product has no such call: a profile keeps
+    /// the state it made when it opened.
+    #[cfg(test)]
+    pub(crate) fn install_linking(&mut self, linking: OwnLinking) {
+        self.linking = linking;
+    }
+
+    /// The one linking state of this profile: what `offer`, `send` and
+    /// `apply_reply` run on, and what every reader of the own mailbox asks
+    /// first (rule A1 of ADR 0025 section 2.8.4).
+    ///
+    /// A profile file has exactly one, for as long as the profile is open: the
+    /// single-open lock refuses any second `Profile` on the file
+    /// ([`ProfileError::AlreadyOpen`]). This handle, its clones, the
+    /// [`ProfileInbox`] of [`Profile::inbox`] and the [`Receiver`](crate::Receiver)
+    /// of a [`Messenger`](crate::Messenger) built over this profile as its vault
+    /// all share it. There is no way to give a reader another one.
+    #[must_use]
+    pub const fn linking(&self) -> &OwnLinking {
+        &self.linking
     }
 }
 
@@ -367,6 +352,7 @@ fn create(
 mod claims;
 pub(crate) mod device_id;
 pub(crate) mod environment;
+mod error;
 mod first_message;
 mod held_prekeys;
 mod key_unlock;
@@ -376,6 +362,8 @@ mod open_mode;
 pub mod own_records;
 mod received_grants;
 mod recovery_mark;
+#[cfg(test)]
+mod sharing;
 mod stored_contacts;
 #[cfg(test)]
 mod test_environment;

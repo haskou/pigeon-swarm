@@ -9,7 +9,8 @@
 //! platform capabilities of the key protection ([`capability`], ADR 0008
 //! section 2.9 rule 1) and the unbuffered, optionally echo-free reading of
 //! secret lines from standard input ([`terminal`], PS-408) and the
-//! suspend-counting monotonic clock of deadlines ([`monotonic`], PS-233). Real logic for the other adapters
+//! suspend-counting monotonic clock of deadlines ([`monotonic`], PS-233) and the
+//! single-open lock of a profile file ([`profile_lock`], PS-730). Real logic for the other adapters
 //! lands in later cards.
 
 pub mod capability;
@@ -19,6 +20,7 @@ pub mod key_files;
 mod key_log;
 pub mod memory;
 pub mod monotonic;
+pub mod profile_lock;
 pub mod terminal;
 
 pub use hardening::{HardenError, Hardening, harden_process};

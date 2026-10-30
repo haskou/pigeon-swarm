@@ -54,9 +54,15 @@ impl Disk {
     }
 
     /// Opens the profile from its file: a start of the application.
+    ///
+    /// The handle that made the disk may still be open, so this one plays
+    /// another process on the file and skips the single-open lock (card PS-730).
     fn open(&self) -> Profile {
         let _lock = exclusive_memory_lock();
-        Profile::open_or_create(&self.path, PASSWORD.as_bytes(), self.seed).unwrap()
+        Profile::sharing_the_file(|| {
+            Profile::open_or_create(&self.path, PASSWORD.as_bytes(), self.seed)
+        })
+        .unwrap()
     }
 
     /// Opens the profile as the recovery that made it does, whatever its

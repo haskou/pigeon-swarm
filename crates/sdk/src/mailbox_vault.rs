@@ -11,8 +11,9 @@
 //! no parameter for it (the rule of PS-392 is reversed, ADR 0021 section 2.12).
 //!
 //! [`MailboxVault`] is the port the messenger uses; [`Profile`](crate::Profile)
-//! implements it over its database and root key, and a test implements it over
-//! a real database with the functions of this module.
+//! implements it over its database and root key, and [`DatabaseVault`] is the
+//! vault of a caller with a database and root key of its own (the trait is
+//! sealed, so no other type can implement it: card PS-730).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -27,6 +28,19 @@ use pigeon_store::{
     own_mailboxes::{self, OwnMailbox},
 };
 
+use crate::linking::OwnLinking;
+
+mod database_vault;
+
+pub use database_vault::DatabaseVault;
+
+/// The seal of [`MailboxVault`]: a trait of a module no other crate can name,
+/// so no other crate can implement the vault (card PS-730).
+pub(crate) mod sealed {
+    /// Implemented by the vaults of this crate only.
+    pub trait Sealed {}
+}
+
 /// The registration version of a new mailbox. The node accepts any version for
 /// an id it holds no floor for (ADR 0021 section 2.3), so the first one is the
 /// smallest that is not zero; a rotation adds one.
@@ -36,7 +50,26 @@ pub const FIRST_REGISTRATION_VERSION: u64 = 1;
 ///
 /// A secret holder: what it returns carries `MK` and `WK`, which zeroize on
 /// drop and have no `Debug`, `Clone` or `Serialize`.
-pub trait MailboxVault {
+///
+/// Sealed: only [`Profile`](crate::Profile), [`SharedVault`], [`DatabaseVault`]
+/// and the draft of a new device implement it. A vault a caller wrote that
+/// delegated to a profile would not hand out the profile's linking state, and a
+/// [`Messenger`](crate::Messenger) over it would make a second one, which
+/// reopens the bypass of rule A1 of ADR 0025 section 2.8.4 (card PS-730). A
+/// caller with its own database and root key uses [`DatabaseVault`].
+pub trait MailboxVault: sealed::Sealed {
+    /// The linking state of the profile this vault is, if it is one.
+    ///
+    /// A [`Messenger`](crate::Messenger) over a vault that returns `Some` reads
+    /// the mailbox with that state, so a device has exactly one state however
+    /// many messengers it builds (rule A1 of ADR 0025 section 2.8.4; card
+    /// PS-730). Only [`Profile`](crate::Profile) can return it: [`OwnLinking`]
+    /// has no public constructor. A vault that is not a profile keeps the
+    /// default, `None`, and the messenger then owns the state itself.
+    fn linking(&self) -> Option<OwnLinking> {
+        None
+    }
+
     /// The mailbox this device has in `network`, with its keys opened, or `None`
     /// when it has none.
     ///
@@ -115,7 +148,13 @@ impl SharedVault {
     }
 }
 
+impl sealed::Sealed for SharedVault {}
+
 impl MailboxVault for SharedVault {
+    fn linking(&self) -> Option<OwnLinking> {
+        self.locked().linking()
+    }
+
     fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {
         self.locked().load(network)
     }

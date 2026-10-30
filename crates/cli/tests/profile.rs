@@ -88,7 +88,12 @@ fn the_first_run_creates_the_profile_and_the_second_run_opens_it() {
         .map(|entry| entry.unwrap().file_name())
         .collect();
     names.sort();
-    assert_eq!(names, ["profile.db", "profile.db.rootkey"]);
+    // `profile.db.lock` is the empty sidecar of the single-open lock; it stays
+    // after the run (card PS-730).
+    assert_eq!(
+        names,
+        ["profile.db", "profile.db.lock", "profile.db.rootkey"]
+    );
 
     assert_reached_the_card(&send(&profile, None, &stdin));
 }

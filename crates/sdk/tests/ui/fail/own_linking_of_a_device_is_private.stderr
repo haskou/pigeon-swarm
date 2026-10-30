@@ -1,0 +1,10 @@
+error[E0624]: associated function `of_device` is private
+ --> tests/ui/fail/own_linking_of_a_device_is_private.rs:7:25
+  |
+7 |     let _ = OwnLinking::of_device(device);
+  |                         ^^^^^^^^^ private associated function
+  |
+ ::: src/linking/own.rs
+  |
+  |     pub(crate) fn of_device(device: ExistingDevice) -> Self {
+  |     ------------------------------------------------------- private associated function defined here

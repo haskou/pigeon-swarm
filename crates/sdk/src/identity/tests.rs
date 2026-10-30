@@ -315,15 +315,7 @@ async fn the_ids_of_the_published_batch_are_used_ids_of_the_profile_after_a_rest
     assert_eq!(published.len(), 25);
 
     // The profile is opened again from disk, the way the next run does.
-    let reopened = {
-        let _lock = exclusive_memory_lock();
-        Profile::open_or_create(
-            &created.database_path(),
-            PASSWORD.as_bytes(),
-            created.seed.as_bytes(),
-        )
-        .unwrap()
-    };
+    let reopened = reopened_profile(&created).unwrap();
     let used = reopened.used_prekey_ids().unwrap();
     assert_eq!(used.len(), 25);
     assert!(published.iter().all(|id| used.contains(*id)));
@@ -353,13 +345,17 @@ async fn the_ids_are_used_even_when_the_node_refuses_the_batch() {
 }
 
 /// The profile of `created`, opened again from disk the way the next run does.
+/// The identity of `created` still holds its profile, so this handle plays
+/// another process on the file and skips the single-open lock (card PS-730).
 fn reopened_profile(created: &Created) -> Result<Profile, ProfileError> {
     let _lock = exclusive_memory_lock();
-    Profile::open_or_create(
-        &created.database_path(),
-        PASSWORD.as_bytes(),
-        created.seed.as_bytes(),
-    )
+    Profile::sharing_the_file(|| {
+        Profile::open_or_create(
+            &created.database_path(),
+            PASSWORD.as_bytes(),
+            created.seed.as_bytes(),
+        )
+    })
 }
 
 async fn publish_once(identity: &DeviceIdentity, prekeys: usize) -> Published {

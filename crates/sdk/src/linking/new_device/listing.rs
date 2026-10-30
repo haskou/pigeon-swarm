@@ -29,6 +29,37 @@ use crate::{
     port::DirectoryConnector,
 };
 
+/// The `DeviceList` of the account as the new device fetched and verified it
+/// just now: the proof that R3 ran (ADR 0011 section 2.6; ADR 0025 section
+/// 2.8.4, "The reply").
+///
+/// The reply of kind "confirmed" hands over a device key and write grants, so
+/// it may be sealed only after the sending device was seen as the active holder
+/// in a list fetched for this reply. [`AcceptedProvisioning::seal_confirmed_reply`]
+/// takes this token and nothing else for the list, so a list the provisioning
+/// carried, a cached one, or any other [`VerifiedDeviceList`] cannot stand in:
+/// the only way to make a token is the fresh fetch of this module, and the field and the
+/// constructor are private to this module (card PS-730, review SL-PS712).
+///
+/// No `Clone`: one token per fetch.
+///
+/// [`AcceptedProvisioning::seal_confirmed_reply`]: crate::linking::AcceptedProvisioning::seal_confirmed_reply
+pub struct FreshDeviceList(VerifiedDeviceList);
+
+impl FreshDeviceList {
+    /// The fetched and verified list.
+    #[must_use]
+    pub const fn list(&self) -> &VerifiedDeviceList {
+        &self.0
+    }
+
+    /// The list, given up: the new device keeps it as the held list while it
+    /// waits for its listing.
+    pub(super) fn into_list(self) -> VerifiedDeviceList {
+        self.0
+    }
+}
+
 /// What a served `DeviceList` means for the waiting device.
 pub(super) enum Verdict {
     /// Nothing usable or nothing new: keep waiting.
@@ -114,7 +145,8 @@ pub(super) async fn fetch_from_rotation<D: DirectoryConnector>(
 
 /// R3: the newest `DeviceList` of the account that verifies under its keys and
 /// is not older than `held`, from the first node of the rotation that serves
-/// one. A node that serves a list that does not verify is skipped like one
+/// one, as the [`FreshDeviceList`] token that the reply of kind "confirmed"
+/// needs. A node that serves a list that does not verify is skipped like one
 /// that does not answer.
 ///
 /// # Errors
@@ -126,7 +158,7 @@ pub(super) async fn fetch_verified<D: DirectoryConnector>(
     keys: &AccountKeys,
     account_id: [u8; 32],
     held: HeldDeviceList<'_>,
-) -> Result<(VerifiedDeviceList, Vec<u8>), LinkingError> {
+) -> Result<(FreshDeviceList, Vec<u8>), LinkingError> {
     for index in rotation.cycle() {
         let Some(address) = rotation.address(index).map(str::to_owned) else {
             break;
@@ -137,7 +169,7 @@ pub(super) async fn fetch_verified<D: DirectoryConnector>(
         };
         if let Ok(list) = verify_device_list(&bytes, keys, Some(held)) {
             rotation.answered_by(index);
-            return Ok((list, bytes));
+            return Ok((FreshDeviceList(list), bytes));
         }
     }
     Err(LinkingError::DeviceListUnavailable)

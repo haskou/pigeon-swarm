@@ -31,7 +31,7 @@ use pigeon_sdk::{
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 mod support;
-use support::{TestProfile, message, no_linking, node_process::NodeProcess};
+use support::{TestProfile, message, node_process::NodeProcess};
 
 const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
@@ -152,11 +152,7 @@ async fn a_message_crosses_two_real_nodes_and_the_second_never_holds_the_mailbox
         .await
         .unwrap();
     let received = bob_inbox
-        .receive(
-            Duration::from_secs(20),
-            MIN_RECEIVE_POLL_INTERVAL,
-            &mut no_linking(),
-        )
+        .receive(Duration::from_secs(20), MIN_RECEIVE_POLL_INTERVAL)
         .await
         .map(message)
         .unwrap();
@@ -320,7 +316,7 @@ async fn a_restart_finds_the_mailbox_registered_and_the_node_still_serves_it_wit
 
     assert_eq!(first_card.mailbox_id(), second_card.mailbox_id());
     assert_eq!(bob.mailbox().registration_version(), 1);
-    assert!(inbox.poll(&mut no_linking()).await.unwrap().is_none());
+    assert!(inbox.poll().await.unwrap().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -364,11 +360,7 @@ async fn a_version_the_node_holds_with_other_bytes_makes_the_owner_rotate_and_th
         )))
     );
     let received = inbox
-        .receive(
-            Duration::from_secs(20),
-            MIN_RECEIVE_POLL_INTERVAL,
-            &mut no_linking(),
-        )
+        .receive(Duration::from_secs(20), MIN_RECEIVE_POLL_INTERVAL)
         .await
         .map(message)
         .unwrap();

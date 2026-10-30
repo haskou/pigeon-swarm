@@ -15,10 +15,7 @@
 
 mod support;
 
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, SystemTime},
-};
+use std::{sync::Arc, time::SystemTime};
 
 use pigeon_core::{account::Account, envelope::Envelope, frame};
 use pigeon_crypto::{
@@ -34,7 +31,6 @@ use pigeon_crypto::{
             verified::LINKING_DEVICE_ID,
         },
     },
-    local_protection::MonotonicClock,
     mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
     session::linking::responder::{BoundProvisioning, UnboundProvisioning},
@@ -49,7 +45,7 @@ use pigeon_sdk::{
     directory::DirectoryClient,
     error::TransportError,
     linking::{
-        CodeOrigin, ExistingDevice, GrantSender, OwnDevice, ReplyBody, ReplyEvent, StepFour,
+        CodeOrigin, GrantSender, OwnDevice, OwnLinking, ReplyBody, ReplyEvent, StepFour,
         write_reply,
     },
     linking_code::CheckCode,
@@ -200,15 +196,6 @@ async fn new_device_publishing(address: &str) -> NewDevice {
     NewDevice { identity, code }
 }
 
-/// A monotonic clock the test moves by hand.
-struct ManualMonotonic(Mutex<Duration>);
-
-impl MonotonicClock for ManualMonotonic {
-    fn now(&self) -> Duration {
-        *self.0.lock().unwrap()
-    }
-}
-
 fn write_grant(network: &[u8]) -> WriteGrant {
     let key = MailboxWriteKey::generate(None, &SystemClock).unwrap();
     WriteGrant::new(
@@ -223,16 +210,20 @@ fn write_grant(network: &[u8]) -> WriteGrant {
 async fn provisioned(
     address: &str,
     existing: &Existing,
-    linking: &mut ExistingDevice,
+    linking: &OwnLinking,
     new: &NewDevice,
 ) -> BoundProvisioning {
     let offer = linking
+        .lock()
+        .await
         .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
         .await
         .unwrap();
     let shown = CheckCode::of(&new.identity.account_id()).to_display_text();
     let confirmed = offer.confirm_typed(&shown).unwrap();
     linking
+        .lock()
+        .await
         .send(confirmed, &existing.own(), Vec::new())
         .await
         .unwrap();
@@ -281,21 +272,14 @@ fn reply_blob(
     .encode()
 }
 
-fn linking_device(clock: &Arc<ManualClock>) -> ExistingDevice {
-    ExistingDevice::new(
-        Arc::clone(clock) as Arc<dyn Clock>,
-        Arc::new(ManualMonotonic(Mutex::new(Duration::ZERO))) as Arc<dyn MonotonicClock>,
-    )
-}
-
 #[tokio::test]
 async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_before_the_new_bundle() {
     let (_node, address) = node();
     let existing = Existing::published_at(&address).await;
     let new = new_device_publishing(&address).await;
     let clock = Arc::new(ManualClock::at(SystemTime::now()));
-    let mut linking = linking_device(&clock);
-    let mut bound = provisioned(&address, &existing, &mut linking, &new).await;
+    let linking = existing.profile.linking().clone();
+    let mut bound = provisioned(&address, &existing, &linking, &new).await;
 
     // A1: the reply arrives in the own mailbox; the hook routes it to the
     // linking handler and not to the normal inbox.
@@ -309,16 +293,21 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
         std::slice::from_ref(&granted),
     );
     let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
-    let outcome = inbox
-        .open_or_link(&mut linking, &existing.account, &blob)
-        .unwrap();
+    let outcome = inbox.open_or_link(&existing.account, &blob).await.unwrap();
     assert!(matches!(outcome, InboxOutcome::Linking(ReplyEvent::Held)));
-    linking.pending().unwrap().confirm_safety_number();
+    linking
+        .lock()
+        .await
+        .pending()
+        .unwrap()
+        .confirm_safety_number();
 
     // A9: the list is signed and published first; the grants are stored after.
     assert!(existing.profile.received_grants().unwrap().is_empty());
     let mut directory = directory_of(&address).await;
     let linked = linking
+        .lock()
+        .await
         .apply_reply(StepFour {
             directory: &mut directory,
             profile: &existing.profile,
@@ -372,7 +361,10 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
         &GrantSender::of_device(&existing.account_id, &permanent_key)
     );
     assert_eq!(stored.grant().network_id(), granted.network_id());
-    assert!(linking.pending().is_none(), "the pending state is wiped");
+    assert!(
+        linking.lock().await.pending().is_none(),
+        "the pending state is wiped"
+    );
 }
 
 #[tokio::test]
@@ -381,21 +373,19 @@ async fn a_blob_that_names_the_pending_identity_and_is_dropped_never_reaches_the
     let existing = Existing::published_at(&address).await;
     let new = new_device_publishing(&address).await;
     let clock = Arc::new(ManualClock::at(SystemTime::now()));
-    let mut linking = linking_device(&clock);
-    let mut bound = provisioned(&address, &existing, &mut linking, &new).await;
+    let linking = existing.profile.linking().clone();
+    let mut bound = provisioned(&address, &existing, &linking, &new).await;
     let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
     let mut blob = reply_blob(&existing, &new, &mut bound, &key, &[]);
     let last = blob.len() - 1;
     blob[last] ^= 0x01;
     let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
-    let outcome = inbox
-        .open_or_link(&mut linking, &existing.account, &blob)
-        .unwrap();
+    let outcome = inbox.open_or_link(&existing.account, &blob).await.unwrap();
     assert!(matches!(
         outcome,
         InboxOutcome::Linking(ReplyEvent::Dropped)
     ));
-    assert!(linking.pending().is_some(), "the wait goes on");
+    assert!(linking.lock().await.pending().is_some(), "the wait goes on");
 }
 
 /// A connection to the real node that loses the answer to the first `DeviceList`
@@ -456,8 +446,8 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
     // First linking: the node takes the list that offers `first_key`, the
     // answer is lost and the network is gone, so the outcome stays unknown.
     let new = new_device_publishing(&address).await;
-    let mut linking = linking_device(&clock);
-    let mut bound = provisioned(&address, &existing, &mut linking, &new).await;
+    let linking = existing.profile.linking().clone();
+    let mut bound = provisioned(&address, &existing, &linking, &new).await;
     let first_key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
     let blob = reply_blob(
         &existing,
@@ -467,10 +457,13 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         &[write_grant(NETWORK)],
     );
     let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
-    inbox
-        .open_or_link(&mut linking, &existing.account, &blob)
-        .unwrap();
-    linking.pending().unwrap().confirm_safety_number();
+    inbox.open_or_link(&existing.account, &blob).await.unwrap();
+    linking
+        .lock()
+        .await
+        .pending()
+        .unwrap()
+        .confirm_safety_number();
     let mut lossy = DirectoryClient::new(LosesTheAnswer {
         inner: Libp2pConnector.connect_directory(&address).await.unwrap(),
         network_down: false,
@@ -478,6 +471,8 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
     // The fresh list is fetched before the publication, so the loss starts
     // with the publish request.
     let ended = linking
+        .lock()
+        .await
         .apply_reply(StepFour {
             directory: &mut lossy,
             profile: &existing.profile,
@@ -503,8 +498,8 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
 
     // Second linking, with the network back.
     let new = new_device_publishing(&address).await;
-    let mut linking = linking_device(&clock);
-    let mut bound = provisioned(&address, &existing, &mut linking, &new).await;
+    let linking = existing.profile.linking().clone();
+    let mut bound = provisioned(&address, &existing, &linking, &new).await;
     let second_key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
     let blob = reply_blob(
         &existing,
@@ -514,11 +509,16 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         &[write_grant(NETWORK)],
     );
     let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
-    inbox
-        .open_or_link(&mut linking, &existing.account, &blob)
-        .unwrap();
-    linking.pending().unwrap().confirm_safety_number();
+    inbox.open_or_link(&existing.account, &blob).await.unwrap();
+    linking
+        .lock()
+        .await
+        .pending()
+        .unwrap()
+        .confirm_safety_number();
     let linked = linking
+        .lock()
+        .await
         .apply_reply(StepFour {
             directory: &mut directory,
             profile: &existing.profile,

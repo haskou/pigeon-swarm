@@ -21,14 +21,16 @@ use std::{
 use pigeon_core::{
     account::Account, contact::ContactCard, inbox::Inbox, outbound::OutboundConversation,
 };
-use pigeon_crypto::{clock::Clock, mailbox_write_key::MailboxWriteKey};
+use pigeon_crypto::{
+    clock::Clock, local_protection::MonotonicClock, mailbox_write_key::MailboxWriteKey,
+};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub(crate) use self::normal_handler::NormalHandler;
 use crate::{
     error::SdkError,
-    linking::{ExistingDevice, InboxOutcome},
+    linking::{InboxOutcome, OwnLinking},
     mailbox_vault::{MailboxVault as _, SharedVault},
     node_roles::NodeRoles,
     port::{NodeConnector, OutboundNode, OwnMailboxNode},
@@ -51,6 +53,10 @@ pub struct Messenger<C: NodeConnector> {
     account: Arc<Account>,
     clock: Arc<dyn Clock>,
     vault: SharedVault,
+    /// The one linking state of this device: the profile's when the vault is
+    /// a profile, else made here. Every [`Receiver`] of this messenger shares
+    /// it (rule A1 of ADR 0025 section 2.8.4; card PS-730).
+    linking: OwnLinking,
 }
 
 impl<C: NodeConnector> Messenger<C> {
@@ -60,13 +66,61 @@ impl<C: NodeConnector> Messenger<C> {
     /// profile, so that the bundles carry its device id and registration id. There is no way to pass a key: every mailbox key comes
     /// from `vault`, made fresh for its mailbox and never the device key
     /// (ADR 0021 section 2.12).
+    ///
+    /// The linking state is the profile's when `vault` is a
+    /// [`Profile`](crate::Profile), so the device has one; for any other vault
+    /// the messenger makes it, timed on `clock` and the suspend-counting clock
+    /// of the platform. Nothing here takes a linking state from the caller.
     pub fn new(connector: C, account: Account, vault: SharedVault, clock: Arc<dyn Clock>) -> Self {
+        let linking = vault
+            .linking()
+            .unwrap_or_else(|| OwnLinking::with_platform_clock(Arc::clone(&clock)));
+        Self::over(connector, account, vault, clock, linking)
+    }
+
+    /// As [`Messenger::new`], timing the wait for a reply (value LV10 of ADR
+    /// 0025) on `monotonic` instead of the platform clock: for a host that has
+    /// its own monotonic source, and for a test that moves time by hand.
+    ///
+    /// `monotonic` times only a linking state that the messenger makes itself.
+    /// When `vault` is a profile, the state is the profile's and keeps the
+    /// clocks it was opened with.
+    pub fn with_monotonic_clock(
+        connector: C,
+        account: Account,
+        vault: SharedVault,
+        clock: Arc<dyn Clock>,
+        monotonic: Arc<dyn MonotonicClock>,
+    ) -> Self {
+        let linking = vault
+            .linking()
+            .unwrap_or_else(|| OwnLinking::new(Arc::clone(&clock), monotonic));
+        Self::over(connector, account, vault, clock, linking)
+    }
+
+    /// The messenger over the linking state it was given by `new` or
+    /// `with_monotonic_clock`, which are the only callers.
+    fn over(
+        connector: C,
+        account: Account,
+        vault: SharedVault,
+        clock: Arc<dyn Clock>,
+        linking: OwnLinking,
+    ) -> Self {
         Self {
             connector,
             account: Arc::new(account),
             clock,
             vault,
+            linking,
         }
+    }
+
+    /// The one linking state of this device. `offer`, `send` and `apply_reply`
+    /// run on it, and every [`Receiver`] of this messenger asks it first.
+    #[must_use]
+    pub const fn linking(&self) -> &OwnLinking {
+        &self.linking
     }
 
     /// Opens the own mailbox of this device in `network` on the class U node of
@@ -108,6 +162,8 @@ impl<C: NodeConnector> Messenger<C> {
             account: Arc::clone(&self.account),
             inbox: Box::new(inbox),
             mailbox,
+            linking: self.linking.clone(),
+            _vault: Some(self.vault.clone()),
             seen: 0,
         };
         Ok((receiver, card))
@@ -163,6 +219,14 @@ pub struct Receiver<N: OwnMailboxNode> {
     /// The normal handler: reached only by blobs the linking state left alone.
     inbox: Box<dyn NormalHandler>,
     mailbox: OwnMailbox,
+    /// The linking state of the device, asked first about every blob.
+    linking: OwnLinking,
+    /// The vault of the messenger that made this receiver, kept so that a
+    /// profile used as the vault stays open, and its file locked, for as long as
+    /// this receiver lives: the receiver holds the profile's one linking state,
+    /// and a reopened profile would carry a fresh one (card PS-730, review
+    /// SL-PS730). `None` only for the receivers the tests build from parts.
+    _vault: Option<SharedVault>,
     /// How many blobs of the mailbox were already looked at. The node returns
     /// the whole mailbox, oldest first, and does not drop what it returned.
     seen: usize,
@@ -177,12 +241,15 @@ impl<N: OwnMailboxNode> Receiver<N> {
         account: Arc<Account>,
         inbox: Box<dyn NormalHandler>,
         mailbox: OwnMailbox,
+        linking: OwnLinking,
     ) -> Self {
         Self {
             node,
             account,
             inbox,
             mailbox,
+            linking,
+            _vault: None,
             seen: 0,
         }
     }
@@ -190,13 +257,15 @@ impl<N: OwnMailboxNode> Receiver<N> {
     /// Reads the mailbox once and returns the first new blob that the linking
     /// handler takes or that opens as a message.
     ///
-    /// `linking` must be the one [`ExistingDevice`] of this device, the
-    /// instance that ran `offer` and `send`: it alone knows the pending
-    /// temporary identity. A fresh instance has nothing pending, so it takes
-    /// no blob and voids rule A1 (a caller that links nothing, like the cli,
-    /// may pass a fresh one).
+    /// The linking state is the one of this device ([`Messenger::linking`]),
+    /// the instance that ran `offer` and `send`: it alone knows the pending
+    /// temporary identity. The caller does not pass one, so a fresh state with
+    /// nothing pending cannot void rule A1 (card PS-730). A task that holds the
+    /// guard of [`OwnLinking::lock`] makes this wait, so release the guard
+    /// before polling from the same task.
     ///
-    /// Every blob goes to `linking` first (rule A1 of ADR 0025 section 2.8.4,
+    /// Every blob goes to the linking state first (rule A1 of ADR 0025 section
+    /// 2.8.4,
     /// review SL-PS024): one that names the pending temporary identity is the
     /// linking handler's and is never given to the normal handler, whatever the
     /// handler does with it, so this is [`InboxOutcome::Linking`] even for a
@@ -208,11 +277,12 @@ impl<N: OwnMailboxNode> Receiver<N> {
     /// [`SdkError::Transport`] when the node cannot be read;
     /// [`SdkError::Linking`] when the linking handler took a reply that broke
     /// the strict reader (the linking is over and the blob is not handed on).
-    pub async fn poll(
-        &mut self,
-        linking: &mut ExistingDevice,
-    ) -> Result<Option<InboxOutcome>, SdkError> {
+    pub async fn poll(&mut self) -> Result<Option<InboxOutcome>, SdkError> {
         let blobs = self.node.fetch(self.mailbox.mailbox_key()).await?;
+        // Taken before any blob is counted as seen: a poll that is dropped while
+        // it waits for the state (an `offer` holds it across a dial) must not
+        // lose the blob it never routed.
+        let mut linking = self.linking.lock().await;
         while let Some(blob) = blobs.get(self.seen) {
             self.seen += 1;
             if let Some(event) = linking.route_inbox_blob(blob)? {
@@ -227,7 +297,8 @@ impl<N: OwnMailboxNode> Receiver<N> {
     }
 
     /// Polls every `interval` until a message opens, the linking handler takes
-    /// a blob, or `timeout` passes. See [`Receiver::poll`] for `linking`.
+    /// a blob, or `timeout` passes. See [`Receiver::poll`] for the linking
+    /// state.
     ///
     /// An `interval` below [`MIN_RECEIVE_POLL_INTERVAL`] is refused before the
     /// node is asked anything.
@@ -240,7 +311,6 @@ impl<N: OwnMailboxNode> Receiver<N> {
         &mut self,
         timeout: Duration,
         interval: Duration,
-        linking: &mut ExistingDevice,
     ) -> Result<InboxOutcome, SdkError> {
         if interval < MIN_RECEIVE_POLL_INTERVAL {
             return Err(SdkError::PollIntervalBelowFloor {
@@ -249,7 +319,7 @@ impl<N: OwnMailboxNode> Receiver<N> {
         }
         let attempt = async {
             loop {
-                if let Some(outcome) = self.poll(linking).await? {
+                if let Some(outcome) = self.poll().await? {
                     return Ok(outcome);
                 }
                 tokio::time::sleep(interval).await;

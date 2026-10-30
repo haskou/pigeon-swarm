@@ -11,6 +11,7 @@
 )]
 
 mod judge;
+mod off_the_worker;
 mod refusal;
 mod rotation;
 mod scripted;

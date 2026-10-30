@@ -156,8 +156,10 @@ impl MemoryDrafter {
 impl DeviceDrafter for MemoryDrafter {
     /// Derives and holds, in memory, the root key, the database key, the device
     /// key and the registration id of the account of `seed`. Runs Argon2id for
-    /// about a second and uses 256 MiB, so a caller on an async runtime calls
-    /// it from a blocking task.
+    /// about a second and uses 256 MiB, and blocks the thread that calls it.
+    /// The linking calls it through `draft_off_the_worker` (a multi-thread
+    /// runtime keeps its other tasks running); any other caller on an async
+    /// runtime does the same or calls it from a blocking task.
     fn draft(&self, seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
         let secrets = self.make(seed)?;
         let device_key = secrets

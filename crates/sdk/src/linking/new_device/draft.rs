@@ -11,6 +11,7 @@
 //! is the explicit statement of the rule, the drop is the safety net.
 
 use pigeon_crypto::{device_auth::DeviceAuthPublicKey, seed::Seed};
+use tokio::runtime::{Handle, RuntimeFlavor};
 
 use crate::mailbox_vault::SharedVault;
 
@@ -47,10 +48,48 @@ pub trait DeviceDrafter: Send + Sync {
     /// Derives and holds, in memory, the profile, the root key and the device
     /// key of the account of `seed`.
     ///
+    /// **Blocking.** An implementation may run a password hash for about a
+    /// second ([`MemoryDrafter`](crate::new_device_draft::MemoryDrafter) runs
+    /// Argon2id at 256 MiB), so it is a plain function and does not ask the
+    /// caller for an async runtime. The linking calls it through
+    /// `draft_off_the_worker`, so the worker thread that runs the reply does
+    /// not stall its other tasks while it runs; any other caller on an async
+    /// runtime does the same or calls it from a blocking task.
+    ///
     /// # Errors
     ///
     /// [`DraftError`] when any of them cannot be made.
     fn draft(&self, seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError>;
+}
+
+/// Runs `drafter.draft(seed)` without stalling the other tasks of the runtime
+/// worker that polls the caller (card PS-740, review SL-PS711 F7).
+///
+/// On a multi-thread runtime the call goes through
+/// [`tokio::task::block_in_place`]: the worker hands its queued tasks to
+/// another worker before it blocks, so a second task keeps running during the
+/// derivation. `spawn_blocking` would need `'static` inputs, and the seed lives
+/// borrowed inside the provisioning and has no `Clone` (a copy of it would
+/// be a second place that holds the account's secret), so the borrowed call is
+/// the one that keeps the seed where it is.
+///
+/// **Two limits.** On a current-thread runtime there is no other worker to
+/// hand tasks to, so the call runs inline and the runtime does nothing else
+/// for the second the derivation takes; a caller that needs more runs the
+/// linking on a multi-thread runtime. And the other branches of a `join!` or
+/// `select!` that polls the same future share its task and wait with it, so the
+/// reply is better spawned as a task of its own.
+pub(super) fn draft_off_the_worker(
+    drafter: &dyn DeviceDrafter,
+    seed: &Seed,
+) -> Result<Box<dyn DeviceDraft>, DraftError> {
+    let multi_thread = Handle::try_current()
+        .is_ok_and(|handle| handle.runtime_flavor() == RuntimeFlavor::MultiThread);
+    if multi_thread {
+        tokio::task::block_in_place(|| drafter.draft(seed))
+    } else {
+        drafter.draft(seed)
+    }
 }
 
 /// The nodes the new device talks to after the provisioning.

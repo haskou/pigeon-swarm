@@ -29,8 +29,9 @@ use crate::error::SdkError;
 pub(crate) const RECORD_NAME: &str = "device.id.v1";
 
 /// Suffix of the database file while its record is written (see
-/// [`create_database`]).
-pub(super) const STAGING_SUFFIX: &str = ".creating";
+/// [`create_database`]). The new device's draft stages its database under the
+/// same suffix when it activates (`new_device_draft`), so there is one name.
+pub(crate) const STAGING_SUFFIX: &str = ".creating";
 
 impl Profile {
     /// As [`Profile::open_or_create`], for a device that is not necessarily the

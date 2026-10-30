@@ -19,10 +19,7 @@ use pigeon_store::{
 };
 
 use super::secrets::{SealedMailbox, Secrets};
-use crate::profile::device_id::RECORD_NAME;
-
-/// Suffix of the staging database, the one `profile::device_id` uses.
-const STAGING_SUFFIX: &str = ".creating";
+use crate::profile::device_id::{RECORD_NAME, STAGING_SUFFIX};
 
 /// `SQLite` leaves this next to a database while a transaction is open.
 const JOURNAL_SUFFIX: &str = "-journal";

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The platform side of opening a profile: memory reading, a monotonic clock
-//! and the one raise attempt of this process (ADR 0002 section 2.5). Moved out
-//! of `profile.rs` unchanged (PS-685) to keep that file under the size limit.
+//! and the one raise attempt of this process (ADR 0002 section 2.5). Kept out
+//! of `profile.rs` (PS-685) to keep that file under the size limit.
+//! [`DraftEnvironment`], the public name under which a new device's draft takes
+//! the same environment (PS-711, review SL-PS711 F9), lives here too.
 //!
 //! The monotonic clock is `pigeon_platform::monotonic::SuspendCountingClock`,
 //! which counts the time the device is suspended (card PS-233); the `Instant`
@@ -89,6 +91,11 @@ impl Environment {
         self.wall_clock.as_ref()
     }
 
+    /// Runs `operation` with the [`UnlockEnvironment`] of this environment: the
+    /// mandatory password rule, the memory reading and the clock it holds, the
+    /// default Argon2id budget and its one raise attempt. The environment lives
+    /// only for the call, so the key derivation inside it cannot keep a borrow
+    /// of the ports.
     pub(crate) fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
         operation(&UnlockEnvironment {
             password_rule: PasswordRule::Mandatory,

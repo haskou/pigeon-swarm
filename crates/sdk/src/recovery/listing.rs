@@ -24,9 +24,8 @@ use super::{
 use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
-    peer::verify_device_list,
     port::DirectoryNode,
-    profile::{Profile, own_records::MAX_LISTING_ATTEMPTS},
+    profile::{Profile, own_records::MAX_LISTING_ATTEMPTS, own_records::ServedOwnList},
 };
 
 /// What the recovery knows of the account's `DeviceList` while it publishes.
@@ -82,6 +81,8 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
     context: &ListingContext<'_>,
     mut listing: Listing,
 ) -> Result<u64, RecoveryError> {
+    // A removed device publishes nothing (ADR 0027 section 2.4).
+    context.profile.refuse_sending_when_removed()?;
     for round in 0..MAX_LISTING_ATTEMPTS {
         let (bytes, version) = sign(context, &listing)?;
         keep(context, &bytes, round == 0)?;
@@ -215,7 +216,7 @@ async fn learn_floor<N: DirectoryNode>(
     listing: &mut Listing,
     reported: Option<u64>,
 ) -> Result<(), RecoveryError> {
-    let list = served_after_stale(
+    let served = served_after_stale(
         directory,
         context.account_id,
         context.keys,
@@ -223,14 +224,15 @@ async fn learn_floor<N: DirectoryNode>(
         reported,
     )
     .await?;
-    listing.devices = joined(&listing.devices, &list)?;
-    listing.version_floor = list.version();
+    listing.devices = joined(&listing.devices, served.list())?;
+    listing.version_floor = served.list().version();
     Ok(())
 }
 
 /// The verified list a node serves after it answered `STALE`, believed only as
 /// far as it shows (see [`learn_floor`]): it must be newer than `floor` and
-/// not older than the version the refusal `reported`.
+/// not older than the version the refusal `reported`. It comes with its bytes:
+/// a served list that later confirms the listing is observed from them.
 ///
 /// # Errors
 /// [`RecoveryError::StaleNotConfirmed`] as described;
@@ -242,17 +244,17 @@ pub(super) async fn served_after_stale<N: DirectoryNode>(
     keys: &AccountKeys,
     floor: u64,
     reported: Option<u64>,
-) -> Result<VerifiedDeviceList, RecoveryError> {
-    let served = fetch_if_held(directory, RecordKind::DeviceList, *account_id.as_bytes())
+) -> Result<ServedOwnList, RecoveryError> {
+    let bytes = fetch_if_held(directory, RecordKind::DeviceList, *account_id.as_bytes())
         .await?
         .ok_or(RecoveryError::StaleNotConfirmed)?;
-    let list: VerifiedDeviceList =
-        verify_device_list(&served, keys, None).map_err(device_list_error)?;
-    let beyond_served = reported.is_some_and(|current| current > list.version());
-    if beyond_served || list.version() <= floor {
+    let served = ServedOwnList::verify(bytes, keys).map_err(device_list_error)?;
+    let version = served.list().version();
+    let beyond_served = reported.is_some_and(|current| current > version);
+    if beyond_served || version <= floor {
         return Err(RecoveryError::StaleNotConfirmed);
     }
-    Ok(list)
+    Ok(served)
 }
 
 /// Joins the devices a served list names into the ones known: no revocation of
@@ -285,9 +287,9 @@ async fn read_back<N: DirectoryNode>(
     if served != published {
         return Err(SdkError::NotServedBack.into());
     }
-    let list = verify_device_list(&served, context.keys, None).map_err(device_list_error)?;
+    let served = ServedOwnList::verify(served, context.keys).map_err(device_list_error)?;
     context
         .profile
-        .confirm_listing(context.account_id, &list)
+        .confirm_listing(context.account_id, context.keys, &served)
         .map_err(RecoveryError::from)
 }

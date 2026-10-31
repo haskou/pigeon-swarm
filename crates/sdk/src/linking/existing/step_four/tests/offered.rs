@@ -553,7 +553,13 @@ async fn a_publication_that_cannot_start_signs_and_records_nothing() {
     )
     .expect("known");
 
-    let failed = publish_listing(&mut scene.directory, &context, &key, known).await;
+    let failed = publish_listing(
+        &mut scene.directory,
+        &context,
+        &super::super::OfferedListing::for_test(key),
+        known,
+    )
+    .await;
 
     assert!(matches!(failed, Err(StepFourError::DeadlineOver)));
     assert!(offered(&scene).is_empty());

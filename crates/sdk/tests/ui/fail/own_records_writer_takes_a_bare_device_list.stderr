@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/own_records_writer_takes_a_bare_device_list.rs:11:59
+   |
+11 |     let _ = own_records::replace(database, None, records, list);
+   |             --------------------                          ^^^^ expected `Observed<'_>`, found `&VerifiedDeviceList`
+   |             |
+   |             arguments to this function are incorrect
+   |
+note: function defined here
+  --> $WORKSPACE/crates/store/src/own_records.rs
+   |
+   | pub fn replace(
+   |        ^^^^^^^

@@ -33,14 +33,13 @@ use pigeon_store::{
     own_records::{self, OwnRecords},
 };
 
-use self::offered_keys::Mark;
-use super::Profile;
-use crate::error::SdkError;
+use super::{Profile, own_observation::Keep};
+use crate::{error::SdkError, identity::AccountCreation};
 
 pub(super) mod listing;
 mod offered_keys;
 
-pub(crate) use listing::{Standing, standing_of};
+pub(crate) use listing::{ServedOwnList, Standing, standing_of};
 
 /// How many versions of the `DeviceList` one own publication signs, and so
 /// keeps here: the first list and at most two more after a `STALE` that a
@@ -233,7 +232,25 @@ impl Profile {
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, device_list, None, Mark::Carry)
+        self.keep_records(account_id, identity_doc, device_list, &Keep::Plain)
+    }
+
+    /// As [`Profile::keep_published_records`], for the first list of a new
+    /// account: the same compare-and-swap also writes the baseline of the
+    /// observed set with the anchor (ADR 0027 section 2.6, account creation),
+    /// which raises no notice. Only account creation can pass the witness.
+    ///
+    /// # Errors
+    /// As [`Profile::keep_published_records`]; [`SdkError::OwnRecordInvalid`]
+    /// when the list does not list this device's key.
+    pub(crate) fn keep_created_records(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        device_list: &[u8],
+        _creation: &AccountCreation,
+    ) -> Result<(), SdkError> {
+        self.keep_records(account_id, identity_doc, device_list, &Keep::Creation)
     }
 }
 

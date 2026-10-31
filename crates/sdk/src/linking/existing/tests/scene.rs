@@ -289,6 +289,7 @@ impl Linking {
         clock: &Arc<ManualClock>,
         monotonic: &Arc<ManualMonotonic>,
         existing: &Existing,
+        profile: &Profile,
         grants: Vec<CarriedGrant>,
     ) -> Self {
         let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
@@ -309,6 +310,7 @@ impl Linking {
             .send(
                 confirmed,
                 UserAuthorization::for_test(&existing.account),
+                profile,
                 &existing.own(),
                 grants,
             )
@@ -342,7 +344,6 @@ impl Scene {
         let clock = manual_clock();
         let monotonic = ManualMonotonic::new();
         let existing = Existing::listing_networks(SEED, listed, clock.as_ref());
-        let linking = Linking::begin(&clock, &monotonic, &existing, grants).await;
         let directory_dir = tempfile::tempdir().expect("directory");
         let profile = Profile::open_or_create(
             &directory_dir.path().join(PROFILE_FILE),
@@ -350,6 +351,7 @@ impl Scene {
             crate::linking::test_support::SEED,
         )
         .expect("profile");
+        let linking = Linking::begin(&clock, &monotonic, &existing, &profile, grants).await;
         profile
             .keep_published_records(
                 &existing.account.account_id().expect("account id"),
@@ -413,7 +415,14 @@ impl Scene {
     /// new device, on the same profile and at the same node. The previous
     /// linking is over (it failed, or its device was dropped).
     pub(crate) async fn link_again(&mut self, grants: Vec<CarriedGrant>) {
-        let linking = Linking::begin(&self.clock, &self.monotonic, &self.existing, grants).await;
+        let linking = Linking::begin(
+            &self.clock,
+            &self.monotonic,
+            &self.existing,
+            &self.profile,
+            grants,
+        )
+        .await;
         self.new = linking.new;
         self.device = linking.device;
         self.bound = linking.bound;

@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The own-device notice in a real profile (ADR 0027, card PS-804): a
+//! `SQLCipher` file in a temporary directory at its production Argon2id cost,
+//! accounts and lists really signed (`XEdDSA` and ML-DSA-65). A restart is the
+//! profile dropped and opened again from its file. Only the transport is
+//! absent: the lists are handed to the observation functions the paths call.
+
+use std::path::PathBuf;
+
+use pigeon_core::registration::network_ids;
+use pigeon_crypto::{
+    account::AccountId,
+    device::DeviceId,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    identity::IdentityPrivateKey,
+    identity_pq::IdentityPqKey,
+    identity_records::{AccountKeys, RecordSigner, device_list::DeviceSet},
+    seed::Seed,
+};
+use pigeon_store::own_device_notices::StoredNotice;
+
+use super::OwnDeviceEvent;
+use crate::{
+    error::SdkError, identity::AccountCreation, kdf_slots::exclusive_memory_lock, profile::Profile,
+};
+
+mod answers;
+mod cap;
+mod exemption;
+mod fetch_paths;
+mod keep;
+mod rotation;
+mod send_paths;
+mod source;
+mod stored_state;
+
+const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+
+/// The seed of every scene's account.
+pub(crate) fn seed() -> Seed {
+    Seed::from_provisioning(SEED).unwrap()
+}
+const PASSWORD: &str = "own observation test password";
+
+/// A profile of one account on disk, with the account's real signing keys.
+pub(crate) struct Scene {
+    pub(crate) directory: tempfile::TempDir,
+    pub(crate) path: PathBuf,
+    pub(crate) profile: Profile,
+    identity: IdentityPrivateKey,
+    identity_pq: IdentityPqKey,
+    /// The signed `IdentityDoc`, made once: a second signature at one version
+    /// is a fork the keep refuses.
+    identity_doc: Vec<u8>,
+}
+
+pub(crate) fn device(value: u8) -> DeviceId {
+    DeviceId::new(value).unwrap()
+}
+
+pub(crate) fn new_key() -> DeviceAuthPublicKey {
+    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+}
+
+impl Scene {
+    /// A new profile, with no baseline yet.
+    pub(crate) fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("profile.db");
+        let seed = Seed::from_provisioning(SEED).unwrap();
+        let profile = Self::open_at(&path);
+        let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+        let identity_doc = RecordSigner::new(&identity, &identity_pq)
+            .unwrap()
+            .identity_doc(1, network_ids(&[b"public".to_vec()]).unwrap())
+            .unwrap();
+        Self {
+            directory,
+            path,
+            profile,
+            identity,
+            identity_pq,
+            identity_doc,
+        }
+    }
+
+    fn open_at(path: &std::path::Path) -> Profile {
+        let _lock = exclusive_memory_lock();
+        Profile::open_or_create(path, PASSWORD.as_bytes(), SEED).unwrap()
+    }
+
+    /// A start of the application: the profile is dropped and opened again
+    /// from its file.
+    pub(crate) fn restart(self) -> Self {
+        let Self {
+            directory,
+            path,
+            profile,
+            identity,
+            identity_pq,
+            identity_doc,
+        } = self;
+        drop(profile);
+        let profile = Self::open_at(&path);
+        Self {
+            directory,
+            path,
+            profile,
+            identity,
+            identity_pq,
+            identity_doc,
+        }
+    }
+
+    pub(crate) fn signer(&self) -> RecordSigner<'_> {
+        RecordSigner::new(&self.identity, &self.identity_pq).unwrap()
+    }
+
+    pub(crate) fn keys(&self) -> AccountKeys {
+        self.signer().keys().clone()
+    }
+
+    pub(crate) fn account_id(&self) -> AccountId {
+        AccountId::of(&self.identity.public_key().unwrap())
+    }
+
+    pub(crate) fn own_key(&self) -> DeviceAuthPublicKey {
+        self.profile.device().auth_key().public_key().unwrap()
+    }
+
+    pub(crate) fn own_id(&self) -> DeviceId {
+        self.profile.device_id()
+    }
+
+    /// The signed bytes of a `DeviceList` at `version` with `devices`.
+    pub(crate) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
+        crate::test_signing::device_list(&self.signer(), version, devices).unwrap()
+    }
+
+    pub(crate) fn identity_doc(&self) -> Vec<u8> {
+        self.identity_doc.clone()
+    }
+
+    /// The devices of the first list: this device alone.
+    pub(crate) fn first_devices(&self) -> DeviceSet {
+        let mut devices = DeviceSet::new();
+        devices.add(self.own_id(), self.own_key()).unwrap();
+        devices
+    }
+
+    /// Account creation: keeps the first list, which writes the baseline.
+    pub(crate) fn baseline(&self) {
+        let list = self.list(1, &self.first_devices());
+        self.profile
+            .keep_created_records(
+                &self.account_id(),
+                &self.identity_doc(),
+                &list,
+                &AccountCreation::for_tests(),
+            )
+            .unwrap();
+    }
+
+    /// Hands the bytes of a list to the observation step of the received paths.
+    pub(crate) fn receive(&self, bytes: &[u8]) -> Result<(), SdkError> {
+        self.profile
+            .observe_received_own_list(&self.account_id(), &self.keys(), bytes)
+    }
+
+    /// Keeps `bytes` as a list this device signed, as reconcile does.
+    pub(crate) fn keep_plain(&self, bytes: &[u8]) -> Result<(), SdkError> {
+        self.profile
+            .keep_published_records(&self.account_id(), &self.identity_doc(), bytes)
+    }
+
+    /// Makes this device a removed one: after the baseline, a received list
+    /// revokes its own key and lists another device (ADR 0027 section 2.4).
+    pub(crate) fn remove_this_device(&self) {
+        self.baseline();
+        let mut devices = self.first_devices();
+        devices.add(device(2), new_key()).unwrap();
+        devices.revoke(&self.own_key()).unwrap();
+        self.receive(&self.list(2, &devices)).unwrap();
+        assert_eq!(
+            self.profile.refuse_sending_when_removed(),
+            Err(SdkError::OwnDeviceRemoved)
+        );
+    }
+
+    pub(crate) fn pending(&self) -> Vec<StoredNotice> {
+        self.profile.pending_own_device_notices().unwrap()
+    }
+
+    pub(crate) fn kinds(
+        &self,
+    ) -> Vec<pigeon_crypto::identity_records::device_list::observation::notice::OwnDeviceNoticeKind>
+    {
+        self.pending()
+            .iter()
+            .map(|stored| stored.notice().kind())
+            .collect()
+    }
+}
+
+#[test]
+fn a_key_another_device_added_raises_device_added_and_an_event_after_the_commit() {
+    let scene = Scene::new();
+    scene.baseline();
+    let mut events = scene.profile.own_device_events().unwrap();
+    let mut devices = scene.first_devices();
+    let other = new_key();
+    devices.add(device(2), other).unwrap();
+
+    scene.receive(&scene.list(2, &devices)).unwrap();
+
+    let pending = scene.pending();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        pending[0].notice().kind(),
+        pigeon_crypto::identity_records::device_list::observation::notice::OwnDeviceNoticeKind::DeviceAdded
+    );
+    assert_eq!(pending[0].notice().key(), Some((device(2), other)));
+    match events.try_next() {
+        Some(OwnDeviceEvent::OwnDeviceListNotice { change_id, notices }) => {
+            assert_eq!(change_id, pending[0].change_id());
+            assert_eq!(notices, pending);
+        }
+        other => panic!("expected the change event, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_replayed_list_raises_nothing_and_queues_no_second_event() {
+    let scene = Scene::new();
+    scene.baseline();
+    let mut events = scene.profile.own_device_events().unwrap();
+    let mut devices = scene.first_devices();
+    devices.add(device(2), new_key()).unwrap();
+    let bytes = scene.list(2, &devices);
+    scene.receive(&bytes).unwrap();
+    assert!(events.try_next().is_some());
+
+    scene.receive(&bytes).unwrap();
+
+    assert_eq!(scene.pending().len(), 1);
+    assert!(events.try_next().is_none());
+}
+
+#[test]
+fn a_list_that_does_not_verify_teaches_nothing_and_is_not_an_error_of_this_step() {
+    let scene = Scene::new();
+    scene.baseline();
+    let mut devices = scene.first_devices();
+    devices.add(device(2), new_key()).unwrap();
+    let mut bytes = scene.list(2, &devices);
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0x01;
+
+    scene.receive(&bytes).unwrap();
+
+    assert_eq!(scene.pending(), []);
+}
+
+#[test]
+fn a_profile_with_no_baseline_observes_nothing() {
+    let scene = Scene::new();
+    let mut devices = scene.first_devices();
+    devices.add(device(2), new_key()).unwrap();
+
+    scene.receive(&scene.list(2, &devices)).unwrap();
+
+    assert_eq!(scene.pending(), []);
+    assert!(
+        scene
+            .profile
+            .observed_device_set(&scene.account_id())
+            .unwrap()
+            .is_empty()
+    );
+}

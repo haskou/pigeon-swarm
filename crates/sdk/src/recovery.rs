@@ -45,7 +45,7 @@
 
 mod activate;
 mod candidate;
-mod discard;
+pub(crate) mod discard;
 mod error;
 mod fetch;
 mod finish;

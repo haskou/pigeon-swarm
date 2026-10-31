@@ -34,7 +34,7 @@ use super::{
 };
 use crate::{
     port::{LinkingConnector, LinkingNode},
-    profile::UserAuthorization,
+    profile::{Profile, UserAuthorization},
 };
 
 /// What a sent provisioning carried.
@@ -142,6 +142,11 @@ impl ExistingDevice {
     /// pending linking that this call starts, so one confirmation covers the
     /// whole linking.
     ///
+    /// `profile` is the profile of this device (the account and device id of
+    /// `own`). A device that its account removed sends nothing (ADR 0027
+    /// section 2.4): right after the authorization is spent, the profile's one
+    /// removed-state refusal runs, before any ticket is reserved or blob put.
+    ///
     /// `grants` are every grant the account holds (its own and the received
     /// ones). Those for a network the `IdentityDoc` of `own` does not list are
     /// dropped (the new device refuses them, N2). The others go in the
@@ -157,7 +162,10 @@ impl ExistingDevice {
     /// # Errors
     ///
     /// [`LinkingError::Authorization`] first, when `authorization` was made for
-    /// another account or device; then [`LinkingError::LinkingInProgress`] and
+    /// another account or device; then [`LinkingError::ProfileOfAnotherDevice`]
+    /// when `profile` is not the one of `own`, [`LinkingError::OwnDeviceRemoved`]
+    /// and [`LinkingError::OwnStandingUnreadable`]; then
+    /// [`LinkingError::LinkingInProgress`] and
     /// [`LinkingError::AlreadyProvisioned`] (the state may have changed since the
     /// offer), the age errors of E6, the errors of building the payload and of
     /// the node. The authorization is spent on every path.
@@ -165,11 +173,18 @@ impl ExistingDevice {
         &mut self,
         offer: ConfirmedOffer<N>,
         authorization: UserAuthorization,
+        profile: &Profile,
         own: &OwnDevice<'_>,
         grants: Vec<CarriedGrant>,
     ) -> Result<ProvisioningReceipt, LinkingError> {
         authorization.spend_for(own.account)?;
         let own_account = own.account.account_id()?;
+        if profile.account_id() != &own_account || profile.device_id() != own.account.device_id() {
+            return Err(LinkingError::ProfileOfAnotherDevice);
+        }
+        profile
+            .refuse_sending_when_removed()
+            .map_err(LinkingError::of_standing_refusal)?;
         self.refuse_while_pending()?;
         let now = self.clock.now();
         let ConfirmedOffer {
@@ -233,7 +248,7 @@ mod step_four;
 
 pub use accept::{AcceptedReply, ReplyEvent};
 pub use route::InboxOutcome;
-pub use step_four::{LinkedDevice, StepFour, StepFourError};
+pub use step_four::{LinkedDevice, OfferedListing, StepFour, StepFourError};
 
 #[cfg(test)]
 mod tests;

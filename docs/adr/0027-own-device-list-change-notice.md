@@ -23,6 +23,11 @@
   soundness argument now holds whatever T contains; T only decides which honest lists raise no notice (2.4).
 - Editorial PS-811 (2026-10-31, review SL-PS811): the short fingerprint of 2.4 cites its definition, ADR 0001 §2.10
   (80 bits, all 16 symbols shown); its canonical input stays ADR 0001 §2.9. No rule of this ADR changes.
+- Amendment PS-804 (review SL-PS804 I2, on SL-PS803-r4 C2-A): section 2.2 step 3 no longer promises that nothing is
+  verified twice. A received list goes through the observation step from its bytes, before the path verifies it, so
+  that the additions `verify` would drop at the cap raise `ObservationFull`; a list with evidence is then verified by
+  the step and again by the path. Both checks are bounded by the evidence test of step 2; a list without evidence is
+  still verified only by its path.
 
 ## 1. Context
 
@@ -127,8 +132,11 @@ There is no second writer of the observed set except the keep of section 2.3. Th
    is free to replay, and a forged one costs one `XEdDSA` check that fails, as for any forged evidence (T6).
 3. **Signatures.** Otherwise both signatures are verified under the account keys (the seed's `AccountKeys` or the
    verified `IdentityDoc`, ADR 0011 §2.6 "Which keys verify"), `XEdDSA` first and ML-DSA-65 only if it passed, for any
-   version, the stale and the equal-version-fork cases included. If the list already went through `verify` or the
-   stale step on the same path, their result is reused and nothing is verified twice. A failure teaches nothing.
+   version, the stale and the equal-version-fork cases included. A failure teaches nothing. A received list is
+   observed from its bytes before the path verifies it (amendment PS-804): `verify` joins with the held list and, at
+   the cap, drops the additions this step must see, so a list with evidence may be verified twice, once here and once
+   by the path, both bounded by the evidence test. A list a gated operation keeps is joined through its verified form
+   and verified once.
 4. **Classify and commit.** Each evidence entry is classified (section 2.4; a displacing entry against the own key's
    listing id and the baseline tombstone set, on this list alone, never on the joined set), the observed set is joined with the list,
    and the resulting notices are written, in the same transaction as the update of the held list that the same list

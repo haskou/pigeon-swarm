@@ -272,6 +272,24 @@ pub enum StoreError {
     /// observation step cannot reach. Nothing was written.
     #[error("the own-device notices are full")]
     OwnDeviceNoticesFull,
+    /// A write of the own records did not show the observation of its list
+    /// (ADR 0027 section 2.2): the stored observed set is not the one the
+    /// transition committed, a baseline-less write found an anchor, or a
+    /// mark-only write changed the list. Nothing was written.
+    #[error("the own records were written without their observation")]
+    OwnRecordsUnobserved,
+    /// The stored rotation mark (the keys a revocation asks the mailbox write
+    /// keys to be rotated for, ADR 0027 section 2.8, ADR 0021 section 2.6) is
+    /// not in its canonical form. Nothing is written over it.
+    #[error("the stored rotation mark is malformed")]
+    RotationMarkMalformed,
+    /// The stored rotation mark changed between the read and the write.
+    /// Nothing was written; read again.
+    #[error("the rotation mark changed since it was read")]
+    RotationMarkChanged,
+    /// The rotation mark would hold more keys than a `DeviceList` names.
+    #[error("the rotation mark would exceed what a device list names")]
+    RotationMarkFull,
     /// An answer names a change that has no notice.
     #[error("no own-device notice has this change id")]
     NoticeChangeUnknown,

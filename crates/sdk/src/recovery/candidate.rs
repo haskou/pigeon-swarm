@@ -5,10 +5,7 @@
 
 use pigeon_crypto::{
     account::AccountId,
-    identity_records::{
-        device_list::{DeviceSet, VerifiedDeviceList},
-        identity_doc::VerifiedIdentityDoc,
-    },
+    identity_records::{device_list::DeviceSet, identity_doc::VerifiedIdentityDoc},
     seed::Seed,
 };
 use pigeon_net::directory::RecordKind;
@@ -19,10 +16,8 @@ use super::{
     fetch::{device_list_error, fetch_if_held},
 };
 use crate::{
-    directory::DirectoryClient,
-    error::SdkError,
-    peer::{verify_device_list, verify_identity_doc},
-    port::DirectoryConnector,
+    directory::DirectoryClient, error::SdkError, peer::verify_identity_doc,
+    port::DirectoryConnector, profile::own_records::ServedOwnList,
 };
 
 /// An account found on a node for a typed seed, before it is activated. Holds
@@ -34,8 +29,9 @@ pub struct RecoveryCandidate {
     pub(super) node_address: String,
     pub(super) identity_doc: VerifiedIdentityDoc,
     pub(super) identity_doc_bytes: Vec<u8>,
-    /// The `DeviceList` the node served and the verifier accepted.
-    pub(super) list: VerifiedDeviceList,
+    /// The `DeviceList` the node served and the verifier accepted, with its
+    /// bytes (a resume confirms the listing on it and observes them).
+    pub(super) list: ServedOwnList,
 }
 
 impl RecoveryCandidate {
@@ -54,12 +50,12 @@ impl RecoveryCandidate {
 
     /// Every device the fetched list names, revoked ones included.
     pub(super) fn listed(&self) -> &DeviceSet {
-        self.list.devices()
+        self.list.list().devices()
     }
 
     /// The version of the fetched list.
     pub(super) fn list_version(&self) -> u64 {
-        self.list.version()
+        self.list.list().version()
     }
 
     /// The node the account was found on and the recovery publishes to.
@@ -118,7 +114,7 @@ pub async fn begin_recovery<C: DirectoryConnector>(
     let served = fetch_if_held(&mut directory, RecordKind::DeviceList, account)
         .await?
         .ok_or(RecoveryError::DeviceListMissing)?;
-    let list = verify_device_list(&served, identity_doc.keys(), None).map_err(device_list_error)?;
+    let list = ServedOwnList::verify(served, identity_doc.keys()).map_err(device_list_error)?;
     Ok(RecoveryCandidate {
         seed,
         account_id,

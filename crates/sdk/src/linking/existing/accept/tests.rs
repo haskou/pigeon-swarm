@@ -66,10 +66,12 @@ async fn linking() -> Scene {
         .expect("offer");
     let shown = offer.check_code().to_display_text();
     let confirmed = offer.confirm_typed(&shown).expect("confirmed");
+    let (_profile_directory, profile) = existing.profile();
     device
         .send(
             confirmed,
             UserAuthorization::for_test(&existing.account),
+            &profile,
             &existing.own(),
             Vec::new(),
         )

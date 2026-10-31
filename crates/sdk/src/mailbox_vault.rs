@@ -28,7 +28,7 @@ use pigeon_store::{
     own_mailboxes::{self, OwnMailbox},
 };
 
-use crate::linking::OwnLinking;
+use crate::{error::SdkError, linking::OwnLinking};
 
 mod database_vault;
 
@@ -68,6 +68,17 @@ pub trait MailboxVault: sealed::Sealed {
     /// default, `None`, and the messenger then owns the state itself.
     fn linking(&self) -> Option<OwnLinking> {
         None
+    }
+
+    /// Refuses with [`SdkError::OwnDeviceRemoved`] when this device was removed
+    /// from its account (ADR 0027 section 2.4): a removed device sends nothing
+    /// for the account. Only a [`Profile`](crate::Profile) knows; the other
+    /// vaults keep the default and never refuse.
+    ///
+    /// # Errors
+    /// [`SdkError::OwnDeviceRemoved`]; the errors of reading the observed set.
+    fn refuse_when_removed(&self) -> Result<(), SdkError> {
+        Ok(())
     }
 
     /// The mailbox this device has in `network`, with its keys opened, or `None`
@@ -153,6 +164,10 @@ impl sealed::Sealed for SharedVault {}
 impl MailboxVault for SharedVault {
     fn linking(&self) -> Option<OwnLinking> {
         self.locked().linking()
+    }
+
+    fn refuse_when_removed(&self) -> Result<(), SdkError> {
+        self.locked().refuse_when_removed()
     }
 
     fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {

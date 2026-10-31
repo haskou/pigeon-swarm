@@ -38,11 +38,15 @@ use pigeon_crypto::{
 use pigeon_store::{
     error::StoreError,
     offered_keys::{self, OfferedKeys},
-    own_records::{self, OwnRecords},
+    own_records::{self, Observed, OwnRecords},
 };
 
 use super::PublishedRecords;
-use crate::{error::SdkError, profile::Profile};
+use crate::{
+    error::SdkError,
+    linking::OfferedListing,
+    profile::{Profile, own_observation::Keep},
+};
 
 /// What a keep does with the unconfirmed mark of the records (ADR 0025 2.8.4,
 /// the recovery paragraph; `own_records::listing`).
@@ -65,6 +69,16 @@ pub(crate) struct ListBase {
     /// The highest version among the kept list and the lists given: the new
     /// list is one above it.
     pub(crate) version_floor: u64,
+}
+
+impl Keep<'_> {
+    /// What this keep does with the unconfirmed mark.
+    const fn mark(&self) -> Mark {
+        match self {
+            Keep::RecoveryFirst => Mark::SetWithFirstKeep,
+            Keep::Plain | Keep::Creation | Keep::Offering(_) => Mark::Carry,
+        }
+    }
 }
 
 impl Profile {
@@ -119,9 +133,12 @@ impl Profile {
         })
     }
 
-    /// As [`Profile::keep_published_records`], and records `offered` as a key
-    /// whose linking is not settled, in the same transaction and so before the
-    /// first request that carries the list leaves.
+    /// As [`Profile::keep_published_records`], and records the key of
+    /// `offered` as a key whose linking is not settled, in the same
+    /// transaction and so before the first request that carries the list
+    /// leaves. `offered` is the witness only step four makes (ADR 0027 section
+    /// 2.3 and card C2): the listing of its key is the one change of the keep
+    /// that raises no notice, so a bare key is not accepted.
     ///
     /// # Errors
     /// As [`Profile::keep_published_records`]; [`SdkError::OwnRecordInvalid`]
@@ -133,14 +150,13 @@ impl Profile {
         account_id: &AccountId,
         identity_doc: &[u8],
         device_list: &[u8],
-        offered: &DeviceAuthPublicKey,
+        offered: &OfferedListing,
     ) -> Result<(), SdkError> {
         self.keep_records(
             account_id,
             identity_doc,
             device_list,
-            Some(offered),
-            Mark::Carry,
+            &Keep::Offering(offered),
         )
     }
 
@@ -173,9 +189,9 @@ impl Profile {
         account_id: &AccountId,
         identity_doc: &[u8],
         device_list: &[u8],
-        offered: Option<&DeviceAuthPublicKey>,
-        mark: Mark,
+        keep: &Keep<'_>,
     ) -> Result<(), SdkError> {
+        let offered = keep.offered();
         crate::profile::stored_seed::check_bound(&self.database, account_id)?;
         let held = own_records::load(&self.database)?;
         let pin = held
@@ -200,7 +216,7 @@ impl Profile {
             Some(before) => *before != after,
             None => !after.is_empty(),
         };
-        let record = match mark {
+        let record = match keep.mark() {
             Mark::Carry => {
                 let unconfirmed = held.as_ref().is_some_and(OwnRecords::listing_unconfirmed);
                 if unconfirmed {
@@ -212,13 +228,28 @@ impl Profile {
             Mark::SetWithFirstKeep if held.is_none() => new.to_record()?.with_unconfirmed_listing(),
             Mark::SetWithFirstKeep => return Err(StoreError::OwnRecordsChanged.into()),
         };
-        self.database.transaction(|transaction| {
-            own_records::replace_in(transaction, held.as_ref(), &record)?;
+        // The observed set is joined with the kept list in the same
+        // transaction (ADR 0027 section 2.3), so a crash cannot leave the list
+        // kept and its changes unobserved, or the other way round. The event
+        // is queued after the commit.
+        let change = self.transact(|transaction| {
+            let kept = self.observe_kept(
+                transaction,
+                account_id,
+                &new.device_list,
+                (keep, before.as_ref()),
+            )?;
+            let observed = kept
+                .transition
+                .as_ref()
+                .map_or(Observed::NoBaseline, Observed::List);
+            own_records::replace_in(transaction, held.as_ref(), &record, observed)?;
             if changes_the_set {
                 offered_keys::replace_in(transaction, before.as_ref(), &after)?;
             }
-            Ok(())
+            Ok(kept.change)
         })?;
+        self.report(change);
         Ok(())
     }
 }

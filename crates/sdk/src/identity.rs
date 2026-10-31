@@ -65,6 +65,22 @@ mod reconcile;
 pub(crate) use reconcile::Refusal;
 pub use reconcile::{ReconcileError, Reconciled};
 
+/// The witness that the list being kept is the first one of a new account:
+/// the one operation whose list may start the observed set of the profile
+/// (ADR 0027 section 2.6, "Account creation") and list this device's own key
+/// without a notice. Only [`DeviceIdentity::publish_through`] makes one, and
+/// nothing outside this module can: the field is private.
+pub struct AccountCreation(());
+
+#[cfg(test)]
+impl AccountCreation {
+    /// The witness for the tests of the keep, which stand in for account
+    /// creation.
+    pub(crate) const fn for_tests() -> Self {
+        Self(())
+    }
+}
+
 /// A seed that was made and not yet confirmed by the user.
 pub struct PendingIdentity {
     seed: PendingSeed,
@@ -263,6 +279,8 @@ impl DeviceIdentity {
         request: &PublishRequest,
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
+        // A removed device publishes nothing (ADR 0027 section 2.4).
+        self.profile.refuse_sending_when_removed()?;
         let networks = network_ids(&request.networks)?;
         // Before an id is drawn, so a refused publication burns none.
         self.profile
@@ -302,8 +320,12 @@ impl DeviceIdentity {
         // randomized, so records signed again at this version would be a fork
         // that every receiver reports. What is handed out later is read back
         // from the profile, never signed again.
-        self.profile
-            .keep_published_records(&account, &identity_doc, &device_list)?;
+        self.profile.keep_created_records(
+            &account,
+            &identity_doc,
+            &device_list,
+            &AccountCreation(()),
+        )?;
 
         // The order of ADR 0014 section 2.4: the bundle and the prekeys are
         // accepted only after a `DeviceList` that lists the device.

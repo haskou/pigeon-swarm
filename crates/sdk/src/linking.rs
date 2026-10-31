@@ -81,8 +81,8 @@ use std::time::Duration;
 pub use connect::connect_to_node;
 pub use error::LinkingError;
 pub use existing::{
-    AcceptedReply, ExistingDevice, InboxOutcome, LinkedDevice, ProvisioningReceipt, ReplyEvent,
-    StepFour, StepFourError,
+    AcceptedReply, ExistingDevice, InboxOutcome, LinkedDevice, OfferedListing, ProvisioningReceipt,
+    ReplyEvent, StepFour, StepFourError,
 };
 pub use grants::{GrantError, GrantPlan, plan_grants};
 pub use invitation::{Invitation, Phase, PollOutcome};

@@ -44,6 +44,7 @@ use std::{
 };
 
 use pigeon_crypto::{
+    account::AccountId,
     device::DeviceId,
     local_protection::{
         RootKey, create_password_only_with_seed, database_key::create_database_key,
@@ -68,7 +69,7 @@ pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
 use self::{
     claims::PrekeyIdClaims, environment::Environment, held_prekeys::mark_held_ids_used,
-    key_unlock::unlock, stored_seed::SeedSource,
+    key_unlock::unlock, own_observation::EventHub, stored_seed::SeedSource,
 };
 pub use crate::linking::InboxOutcome;
 use crate::linking::OwnLinking;
@@ -86,10 +87,19 @@ pub struct Profile {
     linking: OwnLinking,
     /// The id of this device in its account, fixed when the profile was made.
     device_id: DeviceId,
+    /// The account this profile is bound to, derived once from the seed at
+    /// open: the removed-state check before every send reads the observed set
+    /// under it without unsealing the seed again (ADR 0027 section 2.4; review
+    /// SL-PS804 L4).
+    account_id: AccountId,
     /// Where the database and its key file are, for the confirmation by
     /// password ([`Profile::authorize`]), which reads the key file again.
     database_path: PathBuf,
     database: Database,
+    /// The events of the own-device notice (ADR 0027 section 2.5): queued
+    /// after each commit that raised notices, and with the pending ones at
+    /// every unlock.
+    events: EventHub,
     /// Seals the private prekeys the profile keeps (PS-421). Zeroizes on drop.
     root_key: RootKey,
     /// The single-open lock of the profile file. Declared last so it is
@@ -234,7 +244,7 @@ impl Profile {
         // Bound before the device state is drawn, so a seed of another account
         // is refused with nothing written for it (PS-417); the stored seed is
         // opened and checked against the binding here too (PS-826).
-        stored_seed::check_open_account(&database, &root_key, source)?;
+        let account_id = stored_seed::check_open_account(&database, &root_key, source)?;
         // Before anything else is read or drawn: a profile that is not yet a
         // usable identity opens for the recovery that made it and for nobody
         // else.
@@ -246,12 +256,17 @@ impl Profile {
         // After the device state: it proves the root key, so a held set that
         // does not open is a mismatch of ids, not a wrong password (PS-421).
         mark_held_ids_used(&database, &root_key, device.registration_id(), device_id)?;
+        // The pending notices are reported at every unlock, before any network
+        // request (ADR 0027 section 2.4); read from the store only.
+        let events = EventHub::at_unlock(&database)?;
         Ok(Self {
             device: Arc::new(device),
             linking: OwnLinking::with_platform_clock(Arc::new(SystemClock)),
             device_id,
+            account_id,
             database_path: database_path.to_path_buf(),
             database,
+            events,
             root_key,
             _lock: lock,
         })
@@ -389,7 +404,10 @@ mod key_unlock;
 mod linked_grants;
 mod linking_route;
 mod open_mode;
+pub mod own_exit;
+pub mod own_observation;
 pub mod own_records;
+pub(crate) mod own_standing;
 pub(crate) mod pending_publication;
 mod received_grants;
 mod recovery_mark;

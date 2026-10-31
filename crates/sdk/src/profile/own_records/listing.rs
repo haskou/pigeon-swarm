@@ -31,12 +31,50 @@ use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
-    identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
+    identity_records::{
+        AccountKeys,
+        device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
+    },
 };
-use pigeon_store::own_records;
+use pigeon_store::own_records::{self, Observed};
 
-use super::offered_keys::Mark;
-use crate::{error::SdkError, profile::Profile};
+use super::PublishedRecords;
+use crate::{
+    error::SdkError,
+    peer::verify_device_list,
+    profile::{Profile, own_observation::Keep},
+};
+
+/// A `DeviceList` of the profile's own account exactly as a node served it,
+/// with the list its bytes verify to (no held list joined). The confirmation
+/// of a recovery's listing takes one, so the served list that confirms is
+/// observed from its bytes after the baseline (ADR 0027 section 2.2; review
+/// SL-PS804 M1).
+pub(crate) struct ServedOwnList {
+    bytes: Vec<u8>,
+    list: VerifiedDeviceList,
+}
+
+impl ServedOwnList {
+    /// Verifies `bytes` under `keys`, the account's keys.
+    ///
+    /// # Errors
+    /// [`SdkError::PeerRecord`] for a list that does not verify.
+    pub(crate) fn verify(bytes: Vec<u8>, keys: &AccountKeys) -> Result<Self, SdkError> {
+        let list = verify_device_list(&bytes, keys, None)?;
+        Ok(Self { bytes, list })
+    }
+
+    /// The verified list.
+    pub(crate) const fn list(&self) -> &VerifiedDeviceList {
+        &self.list
+    }
+
+    /// The bytes as served, for the observation step.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
 
 /// Where a device key stands in a `DeviceList` or a join of lists, for the
 /// decisions of the recovery (ADR 0025 2.8.4, point 2).
@@ -125,13 +163,7 @@ impl Profile {
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<(), SdkError> {
-        self.keep_records(
-            account_id,
-            identity_doc,
-            device_list,
-            None,
-            Mark::SetWithFirstKeep,
-        )
+        self.keep_records(account_id, identity_doc, device_list, &Keep::RecoveryFirst)
     }
 
     /// Whether `served`, a verified `DeviceList` that a node serves, shows this
@@ -173,33 +205,51 @@ impl Profile {
     /// device signs later is signed above the kept version as well).
     ///
     /// Only a list for which [`Profile::listing_confirmable`] holds confirms
-    /// the listing. Nothing is written when the mark is already clear.
+    /// the listing. In the transaction that writes the baseline the served
+    /// list is then observed from its bytes under `keys` (ADR 0027 section
+    /// 2.2: it may carry more than the kept list the baseline comes from);
+    /// when the mark is already clear only that observation runs.
     ///
     /// # Errors
     /// [`SdkError::OwnRecordInvalid`] with `UnknownDevice` when the listing is
-    /// not confirmable; the errors of [`Profile::listing_confirmable`];
-    /// [`SdkError::Store`] with `OwnRecordsChanged` when another handle wrote
-    /// the records in between.
+    /// not confirmable; the errors of [`Profile::listing_confirmable`] and of
+    /// [`Profile::observe_received_own_list`]; [`SdkError::Store`] with
+    /// `OwnRecordsChanged` when another handle wrote the records in between.
     pub(crate) fn confirm_listing(
         &self,
         account_id: &AccountId,
-        served: &VerifiedDeviceList,
+        keys: &AccountKeys,
+        served: &ServedOwnList,
     ) -> Result<(), SdkError> {
-        if !self.listing_confirmable(account_id, served)? {
+        if !self.listing_confirmable(account_id, served.list())? {
             return Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice));
         }
         crate::profile::stored_seed::check_bound(&self.database, account_id)?;
-        let Some(held) = own_records::load(&self.database)? else {
-            return Ok(());
+        let held = own_records::load(&self.database)?;
+        let Some(held) = held.filter(own_records::OwnRecords::listing_unconfirmed) else {
+            return self.observe_received_own_list(account_id, keys, served.bytes());
         };
-        if !held.listing_unconfirmed() {
-            return Ok(());
-        }
-        own_records::replace(
-            &self.database,
-            Some(&held),
-            &held.clone().with_confirmed_listing(),
-        )?;
+        // The baseline of the observed set is the last list the recovery kept
+        // (ADR 0027 section 2.6, "Recovery from the seed"); it is written in
+        // the transaction that confirms the listing, so a confirmed profile
+        // always has its anchor. The served list is observed after the own
+        // records are replaced: their writer checks the baseline transition
+        // against the stored set.
+        let kept = PublishedRecords::from_record(account_id, &held)?;
+        let change = self.transact(|transaction| {
+            let baseline =
+                self.write_recovery_baseline(transaction, account_id, kept.device_list())?;
+            // The list stays as it is: only the mark clears.
+            let observed = baseline.as_ref().map_or(Observed::SameList, Observed::List);
+            own_records::replace_in(
+                transaction,
+                Some(&held),
+                &held.clone().with_confirmed_listing(),
+                observed,
+            )?;
+            self.observe_received_own_list_in(transaction, account_id, keys, served.bytes())
+        })?;
+        self.report(change);
         Ok(())
     }
 

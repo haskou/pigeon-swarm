@@ -4,6 +4,7 @@
 //! activation. No doubles for crypto.
 
 mod activation;
+mod baseline;
 mod binding;
 mod carried_grants;
 mod erase;

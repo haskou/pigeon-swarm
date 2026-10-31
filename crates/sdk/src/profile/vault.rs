@@ -8,6 +8,7 @@ use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
 
 use super::Profile;
 use crate::{
+    error::SdkError,
     linking::OwnLinking,
     mailbox_vault::{self, MailboxVault, sealed},
 };
@@ -17,6 +18,10 @@ impl sealed::Sealed for Profile {}
 impl MailboxVault for Profile {
     fn linking(&self) -> Option<OwnLinking> {
         Some(self.linking.clone())
+    }
+
+    fn refuse_when_removed(&self) -> Result<(), SdkError> {
+        self.refuse_sending_when_removed()
     }
 
     fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {

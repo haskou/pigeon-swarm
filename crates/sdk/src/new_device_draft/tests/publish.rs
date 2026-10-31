@@ -179,3 +179,44 @@ async fn a_second_publication_is_refused_after_the_node_took_the_first() {
     assert!(matches!(outcome, Err(PublishKeysError::AlreadyPublished)));
     assert_eq!(scene.node.kinds(), [Kind::FetchListing]);
 }
+
+#[tokio::test]
+async fn a_removed_device_publishes_no_bundle_and_no_prekeys() {
+    use crate::{
+        directory::DirectoryClient,
+        new_device_draft::publish::{KeyFacts, publish_through},
+        profile::own_observation::tests::{Scene as Removed, seed},
+        scripted::ScriptedNode,
+    };
+    let removed = Removed::new();
+    removed.remove_this_device();
+    let (seed, account_id, keys) = (seed(), removed.account_id(), removed.keys());
+    let facts = KeyFacts {
+        seed: &seed,
+        account_id: &account_id,
+        keys: &keys,
+        device_id: removed.own_id(),
+        device_key: removed.own_key(),
+        listed_version: 1,
+    };
+    let mut directory = DirectoryClient::new(ScriptedNode::answering(Vec::new()));
+
+    let published = publish_through(
+        &mut directory,
+        "/node",
+        &facts,
+        &removed.profile,
+        1,
+        &SystemClock,
+    )
+    .await;
+
+    assert!(matches!(
+        published,
+        Err(PublishKeysError::Sdk(SdkError::OwnDeviceRemoved))
+    ));
+    assert!(
+        directory.into_node().requests.is_empty(),
+        "nothing was sent"
+    );
+}

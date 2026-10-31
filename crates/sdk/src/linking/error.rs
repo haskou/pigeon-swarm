@@ -10,7 +10,11 @@ use pigeon_crypto::{
 };
 
 use super::{grants::GrantError, payload::PayloadWriteError, reply::ReplyError};
-use crate::{error::TransportError, linking_code::LinkingCodeError, profile::AuthorizationError};
+use crate::{
+    error::{SdkError, TransportError},
+    linking_code::LinkingCodeError,
+    profile::AuthorizationError,
+};
 
 /// Everything device linking can fail with, on the new device's invitation and
 /// on the existing device's checks E1 to E9.
@@ -95,6 +99,20 @@ pub enum LinkingError {
     /// valid record of the device's own account.
     #[error("an own record does not fit the provisioning frame")]
     OwnRecordUnusable,
+    /// The profile given to the send is not the profile of the sending device:
+    /// another account or another device id than its `OwnDevice`, so its
+    /// removed state would say nothing about that device.
+    #[error("the profile is not the one of the sending device")]
+    ProfileOfAnotherDevice,
+    /// This device was removed from its account (ADR 0027 section 2.4): it
+    /// sends no provisioning, nothing is put.
+    #[error("this device was removed from its account")]
+    OwnDeviceRemoved,
+    /// The removed state of this device could not be read from its profile
+    /// (the stored observed set does not verify or the store failed): nothing
+    /// is put.
+    #[error("the standing of this device cannot be read: {0}")]
+    OwnStandingUnreadable(Box<SdkError>),
     /// The grants cannot be put in a provisioning.
     #[error(transparent)]
     Grants(#[from] GrantError),
@@ -152,4 +170,15 @@ pub enum LinkingError {
     /// that sent it, so the reply has nowhere to go.
     #[error("the provisioning carries no grant for the sending device")]
     NoGrantForTheInitiator,
+}
+
+impl LinkingError {
+    /// The linking error of a removed-state refusal of the profile
+    /// ([`crate::Profile`]'s one refusal, ADR 0027 section 2.4).
+    pub(crate) fn of_standing_refusal(refusal: SdkError) -> Self {
+        match refusal {
+            SdkError::OwnDeviceRemoved => Self::OwnDeviceRemoved,
+            other => Self::OwnStandingUnreadable(Box::new(other)),
+        }
+    }
 }

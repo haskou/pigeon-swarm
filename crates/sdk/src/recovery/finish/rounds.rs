@@ -27,11 +27,10 @@ use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
     identity::Refusal,
-    peer::verify_device_list,
     port::{DirectoryConnector, DirectoryNode},
     profile::{
         Profile,
-        own_records::{MAX_LISTING_ATTEMPTS, Standing, standing_of},
+        own_records::{MAX_LISTING_ATTEMPTS, ServedOwnList, Standing, standing_of},
     },
 };
 
@@ -139,18 +138,20 @@ pub(in crate::recovery) async fn settle<N: DirectoryNode>(
     already_published: usize,
 ) -> Result<Settled, RecoveryError> {
     let profile = context.profile;
+    // A removed device publishes nothing (ADR 0027 section 2.4).
+    profile.refuse_sending_when_removed()?;
     let own_key = context.device_key.public_key().map_err(SdkError::from)?;
     let device_id = profile.device_id();
     let mut served = fetch_served(directory, context).await?;
     let mut publishes = already_published;
     loop {
-        let base = profile.next_list_base(context.account_id, &[&served])?;
-        match decide(intent, &base.devices, &served, device_id, &own_key)? {
+        let base = profile.next_list_base(context.account_id, &[served.list()])?;
+        match decide(intent, &base.devices, served.list(), device_id, &own_key)? {
             Decision::KeyRevoked => return Ok(Settled::KeyRevoked),
             Decision::Confirm => {
-                profile.confirm_listing(context.account_id, &served)?;
+                profile.confirm_listing(context.account_id, context.keys, &served)?;
                 return Ok(Settled::Confirmed {
-                    list_version: served.version(),
+                    list_version: served.list().version(),
                 });
             }
             Decision::Publish(devices) => {
@@ -197,7 +198,7 @@ pub(in crate::recovery) async fn settle<N: DirectoryNode>(
                         ..
                     }) => {
                         let fresh = fetch_served(directory, context).await?;
-                        Refusal::Conflict.confirmed_by(&fresh, &served)?;
+                        Refusal::Conflict.confirmed_by(fresh.list(), served.list())?;
                         fresh
                     }
                     Err(error) => return Err(error.into()),
@@ -219,7 +220,11 @@ pub(super) async fn ensure_leftover_unlisted<N: DirectoryNode>(
 ) -> Result<(), RecoveryError> {
     let own_key = context.device_key.public_key().map_err(SdkError::from)?;
     let served = fetch_served(directory, context).await?;
-    match standing_of(served.devices(), context.profile.device_id(), &own_key) {
+    match standing_of(
+        served.list().devices(),
+        context.profile.device_id(),
+        &own_key,
+    ) {
         Standing::Absent => Ok(()),
         Standing::Revoked | Standing::Shared | Standing::Alone => {
             Err(RecoveryError::LeftoverIsListed)
@@ -227,7 +232,9 @@ pub(super) async fn ensure_leftover_unlisted<N: DirectoryNode>(
     }
 }
 
-/// The verified list a node serves for the account.
+/// The verified list a node serves for the account, with its bytes: the list
+/// that confirms the listing is observed from them
+/// ([`Profile::confirm_listing`]).
 ///
 /// # Errors
 /// [`RecoveryError::DeviceListMissing`] when the node serves none;
@@ -235,7 +242,7 @@ pub(super) async fn ensure_leftover_unlisted<N: DirectoryNode>(
 async fn fetch_served<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,
-) -> Result<VerifiedDeviceList, RecoveryError> {
+) -> Result<ServedOwnList, RecoveryError> {
     let bytes = fetch_if_held(
         directory,
         RecordKind::DeviceList,
@@ -243,7 +250,7 @@ async fn fetch_served<N: DirectoryNode>(
     )
     .await?
     .ok_or(RecoveryError::DeviceListMissing)?;
-    verify_device_list(&bytes, context.keys, None).map_err(device_list_error)
+    ServedOwnList::verify(bytes, context.keys).map_err(device_list_error)
 }
 
 /// The decision of ADR 0025 2.8.4, point 2, in its order, on `join` (the kept

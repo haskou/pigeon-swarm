@@ -2,7 +2,7 @@
 //! Removing a profile that a recovery made and then could not use, when the node
 //! never stored a `DeviceList` that names it.
 
-use std::{ffi::OsString, path::Path};
+use std::{ffi::OsString, io, path::Path};
 
 use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 
@@ -28,27 +28,53 @@ pub(super) fn discard_new_profile(profile: Profile, database_path: &Path) {
 /// Removes the files of the profile at `database_path` through `files`, the
 /// store's file-system port (a missing file is not a failure there).
 fn discard_files(database_path: &Path, files: &dyn FileSystem) {
+    for failure in remove_files(database_path, files) {
+        tracing::warn!(
+            error = %failure,
+            "a file of a profile that was discarded could not be removed"
+        );
+    }
+}
+
+/// Removes every file of the profile at `database_path` through `files` and
+/// returns the failures, in order. The key file goes last, and only when every
+/// other file went: while it is there the profile can still be opened, so a
+/// removal that stops half way never leaves a database that nothing can
+/// unlock next to a path that looks free (review SL-PS804 L3).
+///
+/// # Errors
+/// The first failure to remove a file or to place the key file; every other
+/// database file was still tried, and the key file is kept after any failure.
+pub(crate) fn remove_profile_files(
+    database_path: &Path,
+    files: &dyn FileSystem,
+) -> Result<(), io::ErrorKind> {
+    match remove_files(database_path, files).first() {
+        Some(failure) => Err(failure.kind()),
+        None => Ok(()),
+    }
+}
+
+fn remove_files(database_path: &Path, files: &dyn FileSystem) -> Vec<io::Error> {
     let Ok(key_files) = KeyFiles::new(database_path, files) else {
-        return;
+        return vec![io::Error::from(io::ErrorKind::InvalidInput)];
     };
-    // The key file goes last: while it is there the profile can still be
-    // opened, so a removal that stops half way never leaves a database that
-    // nothing can unlock next to a path that looks free.
-    let mut leftovers = vec![database_path.to_path_buf()];
+    let mut database_files = vec![database_path.to_path_buf()];
     for suffix in DATABASE_SIDECARS {
         let mut name: OsString = database_path.as_os_str().to_owned();
         name.push(suffix);
-        leftovers.push(name.into());
+        database_files.push(name.into());
     }
-    leftovers.push(key_files.key_file_path());
-    for path in leftovers {
-        if let Err(error) = files.remove(&path) {
-            tracing::warn!(
-                %error,
-                "a file of a profile that was discarded could not be removed"
-            );
-        }
+    let mut failures: Vec<io::Error> = database_files
+        .iter()
+        .filter_map(|path| files.remove(path).err())
+        .collect();
+    if failures.is_empty()
+        && let Err(failure) = files.remove(&key_files.key_file_path())
+    {
+        failures.push(failure);
     }
+    failures
 }
 
 #[cfg(test)]
@@ -133,9 +159,38 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_cannot_be_removed_does_not_stop_the_removal_of_the_others() {
-        let removed = removed_through(".db");
+    fn a_database_file_that_cannot_be_removed_does_not_stop_the_removal_of_the_other_database_files()
+     {
+        let removed = removed_through(".db-wal");
 
-        assert_eq!(removed.len(), 2 + DATABASE_SIDECARS.len());
+        assert_eq!(removed.len(), 1 + DATABASE_SIDECARS.len());
+        assert!(removed.contains(&"/profiles/recovered.db".to_owned()));
+        assert!(removed.contains(&"/profiles/recovered.db-journal".to_owned()));
+    }
+
+    #[test]
+    fn a_failed_database_removal_keeps_the_key_file() {
+        let removed = removed_through("recovered.db");
+
+        assert!(!removed.contains(&"/profiles/recovered.db.rootkey".to_owned()));
+    }
+
+    #[test]
+    fn the_profile_removal_reports_the_database_failure_and_keeps_the_key_file() {
+        let files = RecordingFiles {
+            removed: RefCell::new(Vec::new()),
+            fails: "recovered.db",
+        };
+
+        let outcome = remove_profile_files(Path::new("/profiles/recovered.db"), &files);
+
+        assert_eq!(outcome, Err(io::ErrorKind::Other));
+        assert!(
+            !files
+                .removed
+                .into_inner()
+                .iter()
+                .any(|path| path.to_string_lossy().ends_with(".rootkey"))
+        );
     }
 }

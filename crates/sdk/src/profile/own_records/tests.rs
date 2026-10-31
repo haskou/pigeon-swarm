@@ -19,7 +19,7 @@ use pigeon_net::directory::RecordKind;
 use pigeon_store::{
     contacts::SignedRecord,
     error::StoreError,
-    own_records::{self, OwnRecords},
+    own_records::{self, Observed, OwnRecords},
 };
 
 use super::PublishedRecords;
@@ -380,7 +380,7 @@ fn a_newer_identity_doc_with_another_post_quantum_key_is_refused() {
 /// Replaces the stored value with `record`, as an edit of the file would.
 fn plant(profile: &Profile, record: &OwnRecords) {
     profile.database.delete(RECORD_NAME).unwrap();
-    own_records::replace(&profile.database, None, record).unwrap();
+    own_records::replace(&profile.database, None, record, Observed::NoBaseline).unwrap();
 }
 
 fn signed(version: u64, bytes: &[u8]) -> SignedRecord {

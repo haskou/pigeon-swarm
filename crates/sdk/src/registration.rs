@@ -71,19 +71,25 @@ async fn register<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
     clock: &dyn Clock,
     mailbox: OwnMailbox,
 ) -> Result<OwnMailbox, SdkError> {
-    if submit(node, &mailbox).await? {
+    if submit(node, vault, &mailbox).await? {
         return Ok(mailbox);
     }
     let rotated = vault.rotate(&mailbox, clock)?;
-    if submit(node, &rotated).await? {
+    if submit(node, vault, &rotated).await? {
         return Ok(rotated);
     }
     Err(SdkError::RegistrationRefused)
 }
 
 /// Signs and sends the record of the mailbox at its stored version. `Ok(true)`
-/// when the node accepted it, `Ok(false)` when it answered `DENIED`.
-async fn submit<N: OwnMailboxNode>(node: &mut N, mailbox: &OwnMailbox) -> Result<bool, SdkError> {
+/// when the node accepted it, `Ok(false)` when it answered `DENIED`. A removed
+/// device sends nothing (ADR 0027 section 2.4): `vault` refuses first.
+async fn submit<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
+    node: &mut N,
+    vault: &V,
+    mailbox: &OwnMailbox,
+) -> Result<bool, SdkError> {
+    vault.refuse_when_removed()?;
     let write_public_key = MailboxWriteKey::public_key(mailbox.write_key())?;
     let record = MailboxRegistration::sign(
         mailbox.mailbox_key(),

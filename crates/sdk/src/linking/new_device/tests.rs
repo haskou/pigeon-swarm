@@ -92,10 +92,12 @@ impl Scene {
             sender,
             write_grant(b"public", self.clock.as_ref()),
         )];
+        let (_profile_directory, profile) = existing.profile();
         device
             .send(
                 confirmed,
                 UserAuthorization::for_test(&existing.account),
+                &profile,
                 &existing.own(),
                 grants,
             )

@@ -26,6 +26,8 @@ use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
 use crate::scripted::{MemoryDirectory, ScriptedNode};
 
+mod observation;
+
 struct TestClock;
 
 impl Clock for TestClock {

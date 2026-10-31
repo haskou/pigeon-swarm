@@ -24,10 +24,11 @@ use crate::linking::{
         full_account_networks, grant, manual_clock, millis_now, node_address, payload_of,
     },
 };
-use crate::profile::UserAuthorization;
+use crate::profile::{Profile, UserAuthorization};
 
 mod authorization;
 mod clock;
+mod removed;
 pub(super) mod scene;
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
@@ -40,6 +41,10 @@ struct Scene {
     code: String,
     connector: ScriptedConnector,
     device: ExistingDevice,
+    /// The profile of the existing device (the account of `SEED`, device 1):
+    /// `send` runs its removed-state refusal (ADR 0027 section 2.4).
+    profile: Profile,
+    _profile_dir: tempfile::TempDir,
 }
 
 fn scene() -> Scene {
@@ -59,6 +64,7 @@ fn scene_listing(listed: &[Vec<u8>]) -> Scene {
         Arc::clone(&clock) as Arc<dyn Clock>,
         Arc::clone(&monotonic) as Arc<dyn MonotonicClock>,
     );
+    let (profile_dir, profile) = existing.profile();
     Scene {
         clock,
         monotonic,
@@ -67,6 +73,8 @@ fn scene_listing(listed: &[Vec<u8>]) -> Scene {
         code,
         connector,
         device,
+        profile,
+        _profile_dir: profile_dir,
     }
 }
 
@@ -90,6 +98,7 @@ impl Scene {
             .send(
                 offer,
                 UserAuthorization::for_test(&self.existing.account),
+                &self.profile,
                 &self.existing.own(),
                 grants,
             )
@@ -185,6 +194,7 @@ async fn an_offer_made_before_another_linking_began_cannot_send_after_it() {
         .send(
             first,
             UserAuthorization::for_test(&scene.existing.account),
+            &scene.profile,
             &scene.existing.own(),
             Vec::new(),
         )
@@ -195,6 +205,7 @@ async fn an_offer_made_before_another_linking_began_cannot_send_after_it() {
         .send(
             second,
             UserAuthorization::for_test(&scene.existing.account),
+            &scene.profile,
             &scene.existing.own(),
             Vec::new(),
         )
@@ -283,6 +294,7 @@ async fn a_code_confirmed_twice_before_sending_is_provisioned_once() {
         .send(
             first,
             UserAuthorization::for_test(&scene.existing.account),
+            &scene.profile,
             &scene.existing.own(),
             Vec::new(),
         )
@@ -294,6 +306,7 @@ async fn a_code_confirmed_twice_before_sending_is_provisioned_once() {
         .send(
             second,
             UserAuthorization::for_test(&scene.existing.account),
+            &scene.profile,
             &scene.existing.own(),
             Vec::new(),
         )
@@ -312,6 +325,7 @@ async fn a_confirmed_offer_that_waited_past_the_bundle_age_is_refused_at_the_sen
         .send(
             offer,
             UserAuthorization::for_test(&scene.existing.account),
+            &scene.profile,
             &scene.existing.own(),
             Vec::new(),
         )

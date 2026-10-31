@@ -145,6 +145,9 @@ impl<C: NodeConnector> Messenger<C> {
         network: &NetworkId,
         roles: &NodeRoles,
     ) -> Result<(Receiver<C::Own>, ContactCard), SdkError> {
+        // A removed device registers nothing and publishes no bundle (ADR 0027
+        // section 2.4).
+        self.vault.refuse_when_removed()?;
         let mailbox = self.stored_or_new_mailbox(network)?;
         let mut node = self.connector.connect_own(roles.own()).await?;
         let mailbox = ensure_registered(
@@ -191,6 +194,9 @@ impl<C: NodeConnector> Messenger<C> {
         plaintext: &[u8],
         write_key: &MailboxWriteKey,
     ) -> Result<(), SdkError> {
+        // A removed device sends nothing for the account and keeps its data
+        // (ADR 0027 section 2.4).
+        self.vault.refuse_when_removed()?;
         let mut conversation =
             OutboundConversation::start(&self.account, card, Arc::clone(&self.clock))?;
         let blob = conversation.seal(plaintext)?;

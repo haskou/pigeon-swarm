@@ -52,6 +52,8 @@
 use crate::contacts::{MAX_SIGNED_RECORD_BYTES, SignedRecord};
 use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::StoreError;
+use crate::own_device_notices;
+use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "own.records.v1";
@@ -262,8 +264,33 @@ pub fn load(database: &Database) -> Result<Option<OwnRecords>, StoreError> {
         .transpose()
 }
 
+/// What the observation step of ADR 0027 did for the list that a write of the
+/// own records stores. **Every writer of the own records takes one**, so a path
+/// that writes a list without observing it has nothing to pass (ADR 0027
+/// section 2.2, "A path that skips the step does not compile"): there is no
+/// constructor from a bare list, and the write checks inside its own
+/// transaction that the observation really is committed.
+#[derive(Clone, Copy, Debug)]
+pub enum Observed<'a> {
+    /// The list changes and `transition`, the observation of that list, was
+    /// committed in the same transaction ([`crate::own_device_notices::commit_in`]):
+    /// the stored observed set and anchor must be the transition's, and the
+    /// transition must be of a list at the version of the list written, so a
+    /// transition of another list proves nothing (review SL-PS804 L1).
+    List(&'a ObservedTransition),
+    /// The profile has no baseline yet (an unconfirmed recovery signs rounds
+    /// before its baseline exists, ADR 0027 section 2.6): no anchor may be
+    /// stored.
+    NoBaseline,
+    /// The list bytes do not change, only the mark does (the confirmation of
+    /// a recovery's listing): the new list must be the stored one.
+    SameList,
+}
+
 /// Writes `new` as the records of the profile, if the stored ones are still
-/// `expected` (`None`: still none), in one statement.
+/// `expected` (`None`: still none), in one statement. `observed` says how the
+/// list was observed (see [`Observed`]); the write is refused when the store
+/// does not show it.
 ///
 /// # Errors
 ///
@@ -272,13 +299,15 @@ pub fn load(database: &Database) -> Result<Option<OwnRecords>, StoreError> {
 /// version, which receivers report as a fork);
 /// [`StoreError::OwnRecordsChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
-/// [`StoreError::Sqlite`].
+/// [`StoreError::OwnRecordsUnobserved`] when the stored observation does not
+/// match `observed`; [`StoreError::Sqlite`].
 pub fn replace(
     database: &Database,
     expected: Option<&OwnRecords>,
     new: &OwnRecords,
+    observed: Observed<'_>,
 ) -> Result<(), StoreError> {
-    replace_with(database, expected, new)
+    replace_with(database, expected, new, observed)
 }
 
 /// As [`replace`], inside a [`Transaction`]: the write is stored with the other
@@ -294,15 +323,30 @@ pub fn replace_in(
     transaction: &Transaction<'_>,
     expected: Option<&OwnRecords>,
     new: &OwnRecords,
+    observed: Observed<'_>,
 ) -> Result<(), StoreError> {
-    replace_with(transaction, expected, new)
+    replace_with(transaction, expected, new, observed)
 }
 
 fn replace_with(
     writer: &impl RecordWriter,
     expected: Option<&OwnRecords>,
     new: &OwnRecords,
+    observed: Observed<'_>,
 ) -> Result<(), StoreError> {
+    let same_list =
+        expected.is_some_and(|held| held.device_list().bytes() == new.device_list().bytes());
+    let proven = match observed {
+        Observed::List(transition) => {
+            transition.list_version() == new.device_list().version()
+                && own_device_notices::shows_observed(writer, transition)?
+        }
+        Observed::NoBaseline => own_device_notices::has_no_anchor(writer)?,
+        Observed::SameList => same_list,
+    };
+    if !proven {
+        return Err(StoreError::OwnRecordsUnobserved);
+    }
     let written = match expected {
         None => writer.put_if_absent(RECORD_NAME, &new.encode())?,
         Some(expected) => {

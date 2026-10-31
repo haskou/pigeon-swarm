@@ -25,6 +25,7 @@ use pigeon_crypto::{
 use pigeon_net::directory::{DirectoryResponse, ErrorCode};
 
 mod leftover;
+mod removed;
 
 use super::*;
 use crate::{error::TransportError, port::DirectoryConnector, scripted::ScriptedNode};

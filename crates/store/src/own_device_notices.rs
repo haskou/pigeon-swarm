@@ -296,6 +296,27 @@ pub fn answer(
     })
 }
 
+/// Whether the stored observed set and anchor are exactly those `transition`
+/// produced: the proof, inside the writer of the own records, that the list
+/// it stores was observed in this transaction.
+pub(crate) fn shows_observed(
+    reader: &impl RecordWriter,
+    transition: &ObservedTransition,
+) -> Result<bool, StoreError> {
+    let set = reader.get(OBSERVED_SET_RECORD)?;
+    let anchor = reader.get(ANCHOR_RECORD)?;
+    Ok(
+        set.as_deref().map(Vec::as_slice) == Some(transition.observed().to_bytes().as_slice())
+            && anchor.as_deref().map(Vec::as_slice)
+                == Some(transition.anchor().to_bytes().as_slice()),
+    )
+}
+
+/// Whether no anchor is stored (the profile has no baseline yet).
+pub(crate) fn has_no_anchor(reader: &impl RecordWriter) -> Result<bool, StoreError> {
+    Ok(reader.get(ANCHOR_RECORD)?.is_none())
+}
+
 /// Appends the notices of `transition` under the next change id; the
 /// `ObservationFull` notice resets the one record instead of adding one.
 fn append(

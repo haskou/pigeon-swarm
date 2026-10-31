@@ -16,7 +16,7 @@ use pigeon_store::{
     contacts::SignedRecord,
     error::StoreError,
     offered_keys::{self, OfferedKeys},
-    own_records::{self, OwnRecords},
+    own_records::{self, Observed, OwnRecords},
 };
 
 use super::{Disk, Person, alice, held, keep};
@@ -81,7 +81,12 @@ fn keep_offering(
     list: &[u8],
     key: &DeviceAuthPublicKey,
 ) -> Result<(), SdkError> {
-    profile.keep_offered_records(&person.account_id(), doc, list, key)
+    profile.keep_offered_records(
+        &person.account_id(),
+        doc,
+        list,
+        &crate::linking::OfferedListing::for_test(*key),
+    )
 }
 
 /// The state of a signer that skipped `next_list_base`: two keys offered and
@@ -100,7 +105,13 @@ fn plant_two_unsettled_keys(
         SignedRecord::new(1, doc.to_vec()).unwrap(),
         SignedRecord::new(3, list).unwrap(),
     );
-    own_records::replace(&profile.database, Some(&before), &planted).unwrap();
+    own_records::replace(
+        &profile.database,
+        Some(&before),
+        &planted,
+        Observed::NoBaseline,
+    )
+    .unwrap();
     let held_set = offered_keys::load(&profile.database).unwrap();
     let both = OfferedKeys::new()
         .with(*keys.0)

@@ -82,6 +82,7 @@ pub mod mailbox_vault;
 pub mod messenger;
 pub mod new_device_draft;
 pub mod node_roles;
+pub mod own_recheck;
 pub mod peer;
 pub mod port;
 pub mod profile;
@@ -96,8 +97,8 @@ pub(crate) mod transport;
 
 pub use contacts::StoredContact;
 pub use identity::{
-    Confirmation, ConfirmedIdentity, DeviceIdentity, PendingIdentity, PublishRequest, Published,
-    ReconcileError, Reconciled, begin_identity,
+    AccountCreation, Confirmation, ConfirmedIdentity, DeviceIdentity, PendingIdentity,
+    PublishRequest, Published, ReconcileError, Reconciled, begin_identity,
 };
 pub use libp2p_node::Libp2pConnector;
 pub use linking::{Invitation, LinkingError, PollOutcome, connect_to_node};
@@ -108,13 +109,19 @@ pub use node_roles::NodeRoles;
 pub use peer::{HeldDeviceList, HeldIdentityDoc, PeerPins, ResolvedPeer, resolve_peer};
 pub use pigeon_core::{account::Account, contact::ContactCard};
 pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
+pub use pigeon_crypto::identity_records::device_list::observation::notice::{
+    NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,
+};
 pub use pigeon_crypto::{device::DeviceId, registration_id::RegistrationId};
 pub use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 pub use pigeon_proto::identity_records::NetworkId;
 pub use pigeon_store::device_state::DeviceState;
+pub use pigeon_store::own_device_notices::{ChangeId, NoticeId, StoredNotice};
 pub use profile::{
     AuthorizationError, AuthorizationMethod, InboxError, InboxOutcome, Profile, ProfileError,
     UserAuthorization,
+    own_exit::OwnExitError,
+    own_observation::{AnswerError, OwnDeviceEvent, OwnDeviceEvents},
 };
 pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};
 pub use revocation::{RevocationError, RevokedDeviceList, sign_revocation};

@@ -213,13 +213,10 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
     assert_eq!(offer.temporary_account(), &new.identity.account_id());
     let confirmed = offer.confirm_typed(&shown_by(&new)).expect("E8");
     let grants = vec![grant(1, b"public"), grant(2, b"public")];
+    let (_profile_directory, profile, authorization) =
+        support::confirmed_profile_for_seed(SEED_TEXT);
     let receipt = linking
-        .send(
-            confirmed,
-            support::authorization_for_seed(SEED_TEXT),
-            &existing.own(),
-            grants,
-        )
+        .send(confirmed, authorization, &profile, &existing.own(), grants)
         .await
         .expect("E9 against the real node");
     assert_eq!((receipt.grants_sent, receipt.grants_pending), (2, 0));
@@ -393,10 +390,13 @@ async fn the_same_code_cannot_be_provisioned_twice() {
         .await
         .unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
+    let (_profile_directory, profile, authorization) =
+        support::confirmed_profile_for_seed(SEED_TEXT);
     linking
         .send(
             confirmed,
-            support::authorization_for_seed(SEED_TEXT),
+            authorization,
+            &profile,
             &existing.own(),
             Vec::new(),
         )
@@ -430,10 +430,13 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
         .await
         .unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&first)).unwrap();
+    let (_profile_directory, profile, authorization) =
+        support::confirmed_profile_for_seed(SEED_TEXT);
     linking
         .send(
             confirmed,
-            support::authorization_for_seed(SEED_TEXT),
+            authorization,
+            &profile,
             &existing.own(),
             Vec::new(),
         )
@@ -471,10 +474,13 @@ async fn a_node_that_refuses_the_ticket_leaves_no_state_and_the_code_usable() {
     let mut owner = Libp2pConnector.connect_linking(&address).await.unwrap();
     owner.close_linking(&new.identity).await.unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
+    let (_profile_directory, profile, authorization) =
+        support::confirmed_profile_for_seed(SEED_TEXT);
     let refused = linking
         .send(
             confirmed,
-            support::authorization_for_seed(SEED_TEXT),
+            authorization,
+            &profile,
             &Existing::new().own(),
             Vec::new(),
         )

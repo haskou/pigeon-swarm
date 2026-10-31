@@ -60,6 +60,8 @@ pub(super) fn manual_clock() -> Arc<ManualClock> {
 
 /// The existing device: account (which holds the seed), device key and the records it signed.
 pub(super) struct Existing {
+    /// The seed text of the account, for [`Existing::profile`]; test data only.
+    seed_text: [u8; 64],
     pub(super) account: Account,
     pub(super) device_key: DeviceAuthKey,
     pub(super) identity_doc: Vec<u8>,
@@ -101,6 +103,7 @@ impl Existing {
         let verified_list =
             VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).expect("list");
         Self {
+            seed_text: *seed_bytes,
             account,
             device_key,
             identity_doc: records.identity_doc,
@@ -108,6 +111,23 @@ impl Existing {
             verified_list,
             doc,
         }
+    }
+
+    /// A real profile of this device's account (device id 1), made with
+    /// Argon2id at its production cost inside the slot of the memory budget:
+    /// the profile `send` runs its removed-state refusal on (ADR 0027 section
+    /// 2.4). Keep the folder for as long as the profile is used.
+    pub(super) fn profile(&self) -> (tempfile::TempDir, crate::profile::Profile) {
+        const PASSWORD: &[u8] = b"linking unit test profile password";
+        let directory = tempfile::tempdir().expect("profile directory");
+        let _slot = crate::kdf_slots::exclusive_memory_lock();
+        let profile = crate::profile::Profile::open_or_create(
+            &directory.path().join("profile.db"),
+            PASSWORD,
+            &self.seed_text,
+        )
+        .expect("profile");
+        (directory, profile)
     }
 
     /// A `DeviceList` of this account, signed by its keys, that lists

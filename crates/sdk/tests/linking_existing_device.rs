@@ -227,6 +227,7 @@ async fn provisioned(
         .send(
             confirmed,
             existing.profile.authorize(PASSWORD.as_bytes()).unwrap(),
+            &existing.profile,
             &existing.own(),
             Vec::new(),
         )

@@ -74,10 +74,10 @@ impl RecoveryCandidate {
         clock: &dyn Clock,
     ) -> Result<Recovered, RecoveryError> {
         let profile = Profile::open_unconfirmed_with_seed(database_path, password, &self.seed)?;
-        if !profile.listing_confirmable(&self.account_id, &self.list)? {
+        if !profile.listing_confirmable(&self.account_id, self.list.list())? {
             return Err(RecoveryError::ListingNotConfirmed);
         }
-        profile.confirm_listing(&self.account_id, &self.list)?;
+        profile.confirm_listing(&self.account_id, self.identity_doc.keys(), &self.list)?;
         let device_list_version = self.list_version();
         profile
             .check_room_for_publication(one_time_prekeys)

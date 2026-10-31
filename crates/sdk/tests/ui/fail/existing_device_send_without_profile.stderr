@@ -1,0 +1,15 @@
+error[E0061]: this method takes 5 arguments but 4 arguments were supplied
+  --> tests/ui/fail/existing_device_send_without_profile.rs:17:20
+   |
+17 |     let _ = device.send(offer, authorization, own, Vec::new()).await;
+   |                    ^^^^                       --- argument #3 of type `&pigeon_sdk::Profile` is missing
+   |
+note: method defined here
+  --> src/linking/existing.rs
+   |
+   |     pub async fn send<N: LinkingNode>(
+   |                  ^^^^
+help: provide the argument
+   |
+17 |     let _ = device.send(offer, authorization, /* &Profile */, own, Vec::new()).await;
+   |                                               +++++++++++++++

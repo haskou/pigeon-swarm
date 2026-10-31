@@ -450,6 +450,7 @@ impl Flow {
                     .profile
                     .authorize(EXISTING_PASSWORD.as_bytes())
                     .unwrap(),
+                &existing.profile,
                 &OwnDevice {
                     account: &existing.account,
                     device_key: existing.profile.device().auth_key(),

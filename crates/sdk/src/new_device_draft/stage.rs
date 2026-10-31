@@ -8,7 +8,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pigeon_crypto::{device::DeviceId, seed::Seed};
+use pigeon_crypto::{
+    device::DeviceId, identity_records::device_list::VerifiedDeviceList, seed::Seed,
+};
 use pigeon_store::{
     database::Database,
     device_state::DeviceState,
@@ -22,10 +24,12 @@ use super::{
     secrets::{SealedMailbox, Secrets},
 };
 use crate::{
+    error::SdkError,
     linking::CarriedGrant,
     profile::{
         activation_records::ActivationRecords,
         device_id::{RECORD_NAME, STAGING_SUFFIX},
+        own_observation::write_activation_baseline,
         stored_seed,
     },
 };
@@ -42,10 +46,17 @@ pub(super) fn build(
     database_path: &Path,
     (device_id, seed): (DeviceId, &Seed),
     (grants, records): (&[CarriedGrant], &ActivationRecords),
+    lists: (&VerifiedDeviceList, &VerifiedDeviceList),
     key_files: &KeyFiles<'_>,
 ) -> Result<(), StoreError> {
     let staging = staging_path(database_path);
-    stage_database(secrets, &staging, (device_id, seed), grants, records)?;
+    stage_database(
+        secrets,
+        &staging,
+        (device_id, seed),
+        (grants, records),
+        lists,
+    )?;
     let key_file = KeyFile {
         root_key: secrets
             .wrapped_root_key
@@ -66,8 +77,8 @@ fn stage_database(
     secrets: &Secrets,
     staging: &Path,
     (device_id, seed): (DeviceId, &Seed),
-    grants: &[CarriedGrant],
-    records: &ActivationRecords,
+    (grants, records): (&[CarriedGrant], &ActivationRecords),
+    (provisioning, activation): (&VerifiedDeviceList, &VerifiedDeviceList),
 ) -> Result<(), StoreError> {
     let root_key = secrets.root_key()?;
     let database_key = secrets.database_key.as_ref().ok_or(StoreError::NoProfile)?;
@@ -84,7 +95,23 @@ fn stage_database(
         record_registrations(&database, secrets, &loaded)?;
     }
     carried::store(&database, root_key, grants, records)?;
+    // The first observed set of the profile, with L and T, written with the
+    // rest of the profile so the staging database stays the unit of atomicity
+    // (ADR 0027 section 2.6, "A newly linked device").
+    let own_key = device_key.public_key().map_err(|_| StoreError::NoProfile)?;
+    write_activation_baseline(&database, provisioning, activation, &own_key)
+        .map_err(|error| baseline_failure(&error))?;
     Ok(())
+}
+
+/// The store error an activation reports for a baseline that could not be
+/// written: the activation fails and leaves nothing (the staging database is
+/// removed), so the lists that do not make a baseline never produce a profile.
+fn baseline_failure(error: &SdkError) -> StoreError {
+    match *error {
+        SdkError::Store(store) => store,
+        _ => StoreError::ObservedSetMalformed,
+    }
 }
 
 /// Stores the mailbox of `network` and returns it as the store holds it.

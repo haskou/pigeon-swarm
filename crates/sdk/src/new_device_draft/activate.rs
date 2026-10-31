@@ -82,6 +82,7 @@ use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey},
+    identity_records::device_list::VerifiedDeviceList,
     seed::Seed,
 };
 use pigeon_proto::identity_records::NetworkId;
@@ -162,6 +163,12 @@ pub(crate) struct LinkedFacts<'a> {
     pub(crate) networks: &'a [NetworkId],
     /// The version of the `DeviceList` that listed the device.
     pub(crate) listed_version: u64,
+    /// The `DeviceList` of the provisioning frame, verified at N2: the first
+    /// observed set of the profile (ADR 0027 section 2.6).
+    pub(crate) provisioning_list: &'a VerifiedDeviceList,
+    /// The `DeviceList` that lists the device, observed at activation with the
+    /// device's own key as the exempt listing.
+    pub(crate) activation_list: &'a VerifiedDeviceList,
     /// The sender device key hash of the device that sent the provisioning
     /// (ADR 0025 section 2.8.2): the only device whose overflow batches count.
     pub(crate) initiator: [u8; DEVICE_ADDRESS_HASH_LEN],
@@ -184,6 +191,8 @@ impl<'a> LinkedFacts<'a> {
             grants: linked.provisioning().grants(),
             networks: linked.provisioning().identity_doc().network_ids(),
             listed_version: linked.device_list().version(),
+            provisioning_list: linked.provisioning().device_list(),
+            activation_list: linked.device_list(),
             initiator: linked
                 .provisioning()
                 .initiator()
@@ -353,6 +362,7 @@ fn write_profile(
         database_path,
         (facts.device_id, facts.seed),
         (facts.grants, &facts.records()),
+        (facts.provisioning_list, facts.activation_list),
         &key_files,
     ) {
         Ok(()) => Ok(()),

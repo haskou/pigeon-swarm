@@ -541,12 +541,15 @@ impl Scene {
             &wrong_write_key,
             world.mailbox.registration_version(),
         );
+        let (_profile_directory, profile, authorization) =
+            support::confirmed_profile_for_seed(SEED_TEXT);
         existing_device
             .lock()
             .await
             .send(
                 confirmed,
-                support::authorization_for_seed(SEED_TEXT),
+                authorization,
+                &profile,
                 &world.existing.own(),
                 vec![
                     CarriedGrant::new(decoy_sender, decoy_grant),
@@ -1250,12 +1253,15 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
         world.mailbox.write_key(),
         world.mailbox.registration_version(),
     );
+    let (_profile_directory, profile, authorization) =
+        support::confirmed_profile_for_seed(SEED_TEXT);
     existing_device
         .lock()
         .await
         .send(
             confirmed,
-            support::authorization_for_seed(SEED_TEXT),
+            authorization,
+            &profile,
             &world.existing.own(),
             vec![CarriedGrant::new(sender, grant)],
         )

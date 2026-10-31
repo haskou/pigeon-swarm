@@ -53,6 +53,39 @@ pub struct StepFour<'step, N: DirectoryNode> {
     pub held_device_list: &'step VerifiedDeviceList,
 }
 
+/// The witness of linking step A9 (ADR 0025 section 2.8.4; ADR 0027 section
+/// 2.3 and card C2): the permanent key of a confirmed reply that step four is
+/// about to list. It is the only way to make the keep exempt a listed key from
+/// the own-device notice, and only step four makes one, after the
+/// password-confirmed linking was checked for this account and device and the
+/// reply was accepted ([`ExistingDevice::apply_reply`]). Its field is private
+/// and it has no public constructor, so no received path and no other code can
+/// pass one (trybuild `offered_listing_made_by_hand`). Public data.
+pub struct OfferedListing {
+    key: DeviceAuthPublicKey,
+}
+
+impl OfferedListing {
+    /// The witness for `key`, the device key of the reply step four accepted.
+    /// Private to step four on purpose (see the type).
+    const fn of_accepted_reply(key: DeviceAuthPublicKey) -> Self {
+        Self { key }
+    }
+
+    /// The key step four lists.
+    #[must_use]
+    pub const fn key(&self) -> &DeviceAuthPublicKey {
+        &self.key
+    }
+
+    /// A witness for `key`, for the unit tests of the keep: the product makes
+    /// one only in step four.
+    #[cfg(test)]
+    pub(crate) const fn for_test(key: DeviceAuthPublicKey) -> Self {
+        Self { key }
+    }
+}
+
 /// A device that step four listed. It holds the grants that still wait for
 /// their `Put`, which are private write keys: no `Debug`, `Clone` or `Display`.
 pub struct LinkedDevice {
@@ -131,13 +164,24 @@ impl ExistingDevice {
         let account_id = step.account.account_id().map_err(SdkError::from)?;
         check_authorized_account(pending, &account_id, &step)?;
         let keys = step.identity_doc.keys();
-        let fresh = fetch_list(step.directory, &account_id, keys)
+        let fresh = fetch_list(step.directory, step.profile, &account_id, keys)
             .await
             .map_err(StepFourError::Fetch)?;
+        // A standby device links nothing and a removed one signs nothing (ADR
+        // 0011 section 2.6 point 4, ADR 0027 section 2.3): refused before the
+        // reply is read, with the pending state ended like any refusal.
+        if let Err(refusal) = step
+            .profile
+            .refuse_linking_unless_active(&account_id, &[&fresh, step.held_device_list])
+        {
+            self.finish_pending();
+            return Err(refusal.into());
+        }
         let Some(accepted) = self.accept_reply(&fresh, step.identity_doc)? else {
             return Ok(None);
         };
         let (device_key, grants) = accepted.into_parts();
+        let offered = OfferedListing::of_accepted_reply(device_key);
         let context = PublishContext {
             account: step.account,
             account_id: &account_id,
@@ -152,7 +196,7 @@ impl ExistingDevice {
             &context,
             &fresh,
             step.held_device_list,
-            &device_key,
+            &offered,
             &grants,
         )
         .await;
@@ -203,11 +247,12 @@ async fn list_and_store<N: DirectoryNode>(
     context: &PublishContext<'_>,
     fetched: &VerifiedDeviceList,
     held: &VerifiedDeviceList,
-    device_key: &DeviceAuthPublicKey,
+    offered: &OfferedListing,
     grants: &[WriteGrant],
 ) -> Result<Listed, StepFourError> {
+    let device_key = offered.key();
     let known = Known::of(context.profile, context.account_id, fetched, held)?;
-    let listed = publish_listing(directory, context, device_key, known).await?;
+    let listed = publish_listing(directory, context, offered, known).await?;
     let sender = GrantSender::of_device(context.account_id, device_key);
     context
         .profile

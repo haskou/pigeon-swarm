@@ -233,7 +233,11 @@ pub(crate) async fn publish_through<N: DirectoryNode>(
     clock: &dyn Clock,
 ) -> Result<PublishedKeys, PublishKeysError> {
     check_profile(facts, profile)?;
-    let device_list_version = verify_listing(directory, facts).await?;
+    // A removed device publishes no bundle (ADR 0027 section 2.4): refused
+    // before the listing is fetched; `send` refuses again before the bytes
+    // leave, for a resumed publication too.
+    profile.refuse_sending_when_removed()?;
+    let device_list_version = verify_listing(directory, facts, profile).await?;
     let (pending, resumed) = match profile.publication_state()? {
         PublicationState::Published => return Err(PublishKeysError::AlreadyPublished),
         PublicationState::Interrupted(pending) => {
@@ -282,10 +286,13 @@ fn check_profile(facts: &KeyFacts<'_>, profile: &Profile) -> Result<(), PublishK
 }
 
 /// Step 2: the node's `DeviceList`, verified, still lists the device. Returns
-/// its version.
+/// its version. The served bytes are observed first (ADR 0027 section 2.2:
+/// after the activation the profile has its anchor, and this fetch is one of
+/// the paths of an own list; review SL-PS804 M1).
 async fn verify_listing<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     facts: &KeyFacts<'_>,
+    profile: &Profile,
 ) -> Result<u64, PublishKeysError> {
     let served = match directory
         .fetch_record(RecordKind::DeviceList, *facts.account_id.as_bytes())
@@ -298,6 +305,7 @@ async fn verify_listing<N: DirectoryNode>(
         }) => return Err(PublishKeysError::ListingNotServed),
         Err(error) => return Err(SdkError::from(error).into()),
     };
+    profile.observe_received_own_list(facts.account_id, facts.keys, &served)?;
     let list = VerifiedDeviceList::verify(&served, facts.keys, None).map_err(SdkError::from)?;
     if list.version() < facts.listed_version {
         return Err(PublishKeysError::ListingBehind);
@@ -340,6 +348,9 @@ async fn send<N: DirectoryNode>(
     profile: &Profile,
     pending: PendingPublication,
 ) -> Result<crate::directory::PrekeyReceipt, PublishKeysError> {
+    // A removed device publishes no bundle, a resumed publication included
+    // (ADR 0027 section 2.4).
+    profile.refuse_sending_when_removed()?;
     let (bundle, batch) = pending.into_messages();
     directory
         .publish_bundle(bundle)

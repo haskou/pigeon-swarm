@@ -16,7 +16,13 @@ async fn refused_with(scene: &mut Scene, authorization: UserAuthorization) {
     let offer = scene.confirmed().await;
     let refused = scene
         .device
-        .send(offer, authorization, &scene.existing.own(), Vec::new())
+        .send(
+            offer,
+            authorization,
+            &scene.profile,
+            &scene.existing.own(),
+            Vec::new(),
+        )
         .await;
     assert!(matches!(
         refused,

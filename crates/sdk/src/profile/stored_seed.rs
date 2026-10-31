@@ -123,7 +123,8 @@ impl Profile {
 }
 
 /// The account step of every open, before the device state is read (PS-411,
-/// PS-417): see the module documentation.
+/// PS-417): see the module documentation. Returns the account id of the
+/// profile, which the profile keeps for as long as it is open.
 ///
 /// # Errors
 /// [`ProfileError::AccountMismatch`] for a caller seed of another account;
@@ -132,10 +133,13 @@ pub(super) fn check_open_account(
     database: &Database,
     root_key: &RootKey,
     source: SeedSource<'_>,
-) -> Result<(), ProfileError> {
+) -> Result<AccountId, ProfileError> {
     match source {
-        SeedSource::Caller(seed) => check_or_store(database, root_key, seed),
-        SeedSource::Stored => open_stored(database, root_key).map(drop),
+        SeedSource::Caller(seed) => {
+            check_or_store(database, root_key, seed)?;
+            Ok(account_of(seed)?)
+        }
+        SeedSource::Stored => Ok(account_of(&open_stored(database, root_key)?)?),
     }
 }
 

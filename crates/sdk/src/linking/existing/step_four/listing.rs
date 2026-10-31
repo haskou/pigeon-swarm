@@ -42,7 +42,7 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::{ErrorCode, RecordKind};
 
-use super::error::StepFourError;
+use super::{OfferedListing, error::StepFourError};
 use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
@@ -100,7 +100,7 @@ pub(super) struct Listed {
     pub(super) device_id: DeviceId,
 }
 
-/// Signs `DeviceList` v+1 listing `new_key` and publishes it, as the module
+/// Signs `DeviceList` v+1 listing the key of `offered` and publishes it, as the module
 /// documentation orders.
 ///
 /// # Errors
@@ -113,9 +113,12 @@ pub(super) struct Listed {
 pub(super) async fn publish_listing<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &PublishContext<'_>,
-    new_key: &DeviceAuthPublicKey,
+    offered: &OfferedListing,
     mut known: Known,
 ) -> Result<Listed, StepFourError> {
+    // A removed device signs and publishes nothing (ADR 0027 section 2.4).
+    context.profile.refuse_sending_when_removed()?;
+    let new_key = offered.key();
     for _ in 0..MAX_LISTING_ATTEMPTS {
         let remaining = remaining_time(context)?;
         #[expect(
@@ -133,7 +136,7 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
             context.account_id,
             context.identity_doc_bytes,
             &linked.bytes,
-            new_key,
+            offered,
         )?;
         let listed = Listed {
             version: linked.version,
@@ -189,7 +192,7 @@ async fn learn_floor<N: DirectoryNode>(
     known: &mut Known,
     reported: Option<u64>,
 ) -> Result<(), StepFourError> {
-    let served = fetch_list(directory, context.account_id, context.keys).await?;
+    let served = fetch_list(directory, context.profile, context.account_id, context.keys).await?;
     let beyond_served = reported.is_some_and(|current| current > served.version());
     if beyond_served || served.version() <= known.version_floor {
         return Err(StepFourError::StaleNotConfirmed);
@@ -236,7 +239,7 @@ async fn learn_result<N: DirectoryNode>(
     context: &PublishContext<'_>,
     new_key: &DeviceAuthPublicKey,
 ) -> Result<Listed, StepFourError> {
-    let served = fetch_list(directory, context.account_id, context.keys)
+    let served = fetch_list(directory, context.profile, context.account_id, context.keys)
         .await
         .map_err(|_| StepFourError::OutcomeUnknown)?;
     match served.devices().status(new_key) {
@@ -248,19 +251,25 @@ async fn learn_result<N: DirectoryNode>(
     }
 }
 
-/// Fetches and verifies the account's `DeviceList` as the node serves it now.
+/// Fetches the account's `DeviceList` as the node serves it now, observes it
+/// (ADR 0027 section 2.2: the bytes, before the list is verified or joined)
+/// and verifies it.
 ///
 /// # Errors
 /// [`SdkError::Transport`] when the node refuses or fails;
-/// [`SdkError::PeerRecord`] for a list that does not verify.
+/// [`SdkError::PeerRecord`] for a list that does not verify;
+/// [`SdkError::OwnRecordInvalid`] for a stored observation record that does
+/// not decode.
 pub(super) async fn fetch_list<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
+    profile: &Profile,
     account_id: &AccountId,
     keys: &AccountKeys,
 ) -> Result<VerifiedDeviceList, SdkError> {
     let bytes = directory
         .fetch_record(RecordKind::DeviceList, *account_id.as_bytes())
         .await?;
+    profile.observe_received_own_list(account_id, keys, &bytes)?;
     verify_device_list(&bytes, keys, None)
 }
 

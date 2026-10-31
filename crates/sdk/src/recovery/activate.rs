@@ -208,6 +208,8 @@ pub(super) async fn publish_device_keys<N: DirectoryNode>(
     one_time_prekeys: usize,
     clock: &dyn Clock,
 ) -> Result<Published, RecoveryError> {
+    // A removed device publishes no bundle (ADR 0027 section 2.4).
+    profile.refuse_sending_when_removed()?;
     let mut bundle = recovery_bundle(account, device_key, clock).map_err(SdkError::from)?;
     let claims = profile.prekey_id_claims().map_err(SdkError::from)?;
     let batch = one_time_prekey_batch(

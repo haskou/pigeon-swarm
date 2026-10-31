@@ -68,11 +68,15 @@ fn exclusive_memory_lock() -> File {
     file
 }
 
-/// The password confirmation of the account of `seed_text`, made the way the
-/// product makes it: a real profile of that account, and its password typed
-/// again (`Profile::authorize`, Argon2id at its production cost, twice). The
-/// account is the one `Account::from_seed_bytes` gives, device id 1.
-pub fn authorization_for_seed(seed_text: &[u8]) -> UserAuthorization {
+/// A real profile of the account of `seed_text` and its password
+/// confirmation, made the way the product makes them: the password typed again
+/// (`Profile::authorize`, Argon2id at its production cost, twice). The account
+/// is the one `Account::from_seed_bytes` gives, device id 1. The profile is
+/// what `ExistingDevice::send` runs the removed-state refusal on (ADR 0027
+/// section 2.4); keep the folder for as long as the profile is used.
+pub fn confirmed_profile_for_seed(
+    seed_text: &[u8],
+) -> (tempfile::TempDir, Profile, UserAuthorization) {
     const PASSWORD: &[u8] = b"sdk test confirmation password";
     let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
@@ -82,7 +86,8 @@ pub fn authorization_for_seed(seed_text: &[u8]) -> UserAuthorization {
         seed_text,
     )
     .unwrap();
-    profile.authorize(PASSWORD).unwrap()
+    let authorization = profile.authorize(PASSWORD).unwrap();
+    (directory, profile, authorization)
 }
 
 /// The profile root key, derived once per test process: every test device

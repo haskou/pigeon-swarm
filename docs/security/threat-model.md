@@ -309,9 +309,15 @@ history writes against a revoked device. No history object is sent to a node bef
     rotates only when it opens: until then the revoked device can still write into its mailbox.
   - A **stolen device that was unlocked, or whose password is known,** holds the seed. A revoked key never becomes active
     again ([spec §3.1](../architecture/v1-design.md#31-identity)), so the holder signs a `DeviceList` that lists a **new**
-    key of its own (first bullet above). The account's other devices are told when a key is added that they did not
-    sign (the own-device change notice, decided on 2026-10-30 and not yet designed or built), but nothing in the rotation stops that holder: the only remedy is
-    a new account ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+    key of its own (first bullet above). **Detection:** every own `DeviceList` that reaches a device goes through one
+    observation step, and a key added, a sibling or this device removed, or this device's place taken by a change that
+    the device did not make through its own gated operation raises an own-device notice that stays pending, with no
+    dismiss, until the user answers it, is reported again at every unlock and reaches the CLI and a bot as an event
+    ([ADR 0027](../adr/0027-own-device-list-change-notice.md), `pigeon-sdk` `Profile::own_device_events`; while
+    unlocked the own list is also re-checked at a random interval of 15 to 45 minutes: the schedule and the check exist
+    in the SDK, and the production random draw that runs them is not wired yet). It is detection, not prevention:
+    the holder acts first, a device that is offline or eclipsed notices late (ADR 0027 R2), and nothing in the rotation
+    stops that holder. The only remedy is a new account ([spec §3.5](../architecture/v1-design.md#35-recovery)).
 
   What revocation also does: contacts stop encrypting to the revoked device (F07), so its mailbox holds only what contacts
   sent before they learned the revocation; the revoked device receives no new write key from anyone, its own devices

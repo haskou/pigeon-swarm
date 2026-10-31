@@ -1,0 +1,5 @@
+error[E0451]: field `key` of struct `OfferedListing` is private
+  --> tests/ui/fail/offered_listing_made_by_hand.rs:11:22
+   |
+11 |     OfferedListing { key }
+   |                      ^^^ private field

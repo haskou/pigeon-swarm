@@ -24,6 +24,7 @@ use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
 
 mod authorization;
 mod offered;
+mod standby;
 
 fn device(id: u8) -> DeviceId {
     DeviceId::new(id).expect("device id")
@@ -307,7 +308,13 @@ async fn no_publish_request_starts_at_the_deadline() {
         devices: scene.existing.verified_list.devices().clone(),
         version_floor: 1,
     };
-    let refused = publish_listing(&mut scene.directory, &context, &key, known).await;
+    let refused = publish_listing(
+        &mut scene.directory,
+        &context,
+        &super::OfferedListing::for_test(key),
+        known,
+    )
+    .await;
     assert!(matches!(refused, Err(StepFourError::DeadlineOver)));
     assert_eq!(scene.node.requests(), Vec::<Request>::new());
 }

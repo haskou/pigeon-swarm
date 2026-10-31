@@ -16,14 +16,17 @@ use pigeon_crypto::{
 };
 use pigeon_store::{
     error::StoreError,
-    own_records::{self, OwnRecords},
+    own_records::{self, Observed, OwnRecords},
 };
 
 use super::{Disk, Person, RECORD_NAME, alice, held, keep, signed};
 use crate::{
     error::SdkError,
     identity::DeviceIdentity,
-    profile::{Profile, ProfileError, own_records::Standing, own_records::standing_of},
+    profile::{
+        Profile, ProfileError,
+        own_records::{ServedOwnList, Standing, standing_of},
+    },
 };
 
 fn id(value: u8) -> DeviceId {
@@ -74,6 +77,21 @@ fn list_of(person: &Person, version: u64, entries: &[(u8, DeviceAuthPublicKey, b
 /// The list verified as a node would serve it to the account.
 fn served(person: &Person, profile: &Profile, bytes: &[u8]) -> VerifiedDeviceList {
     VerifiedDeviceList::verify(bytes, held(profile, person).identity_doc().keys(), None).unwrap()
+}
+
+/// `bytes` as a node serves them, for the confirmation of the listing.
+fn served_own(person: &Person, profile: &Profile, bytes: &[u8]) -> ServedOwnList {
+    ServedOwnList::verify(bytes.to_vec(), held(profile, person).identity_doc().keys()).unwrap()
+}
+
+/// Confirms the listing of `profile` on `bytes` as served.
+fn confirm(person: &Person, profile: &Profile, bytes: &[u8]) -> Result<(), SdkError> {
+    let keys = held(profile, person).identity_doc().keys().clone();
+    profile.confirm_listing(
+        &person.account_id(),
+        &keys,
+        &served_own(person, profile, bytes),
+    )
 }
 
 /// A profile that kept, with the mark, a list that lists its own key under the
@@ -183,9 +201,7 @@ fn a_profile_with_the_mark_does_not_open_as_an_identity() {
 fn a_profile_whose_mark_was_cleared_opens_as_an_identity_again() {
     let (disk, profile, alice) = marked();
     let list = list_of(&alice, 2, &[(1, own_key(&profile), false)]);
-    profile
-        .confirm_listing(&alice.account_id(), &served(&alice, &profile, &list))
-        .unwrap();
+    confirm(&alice, &profile, &list).unwrap();
     drop(profile);
 
     let reopened = disk.open();
@@ -199,9 +215,7 @@ fn confirming_on_a_served_list_below_the_kept_version_clears_the_mark_and_keeps_
     // The node serves v1, below the kept v2, and lists the key.
     let below = list_of(&alice, 1, &[(1, own_key(&profile), false)]);
 
-    profile
-        .confirm_listing(&alice.account_id(), &served(&alice, &profile, &below))
-        .unwrap();
+    confirm(&alice, &profile, &below).unwrap();
 
     assert!(!profile.listing_unconfirmed().unwrap());
     assert_eq!(held(&profile, &alice).device_list().version(), 2);
@@ -227,7 +241,7 @@ fn a_served_list_that_does_not_list_the_key_alone_does_not_confirm() {
     ] {
         let list = list_of(&alice, 3, &entries);
 
-        let result = profile.confirm_listing(&alice.account_id(), &served(&alice, &profile, &list));
+        let result = confirm(&alice, &profile, &list);
 
         assert_eq!(
             result.err(),
@@ -256,7 +270,7 @@ fn a_kept_list_that_revokes_the_key_stops_a_served_list_that_still_lists_it_from
             .listing_confirmable(&alice.account_id(), &served)
             .unwrap()
     );
-    let result = profile.confirm_listing(&alice.account_id(), &served);
+    let result = confirm(&alice, &profile, &listing);
 
     assert_eq!(
         result.err(),
@@ -400,6 +414,7 @@ fn a_marked_record_planted_over_a_confirmed_one_is_a_store_level_change_the_swap
         &profile.database,
         Some(&confirmed),
         &OwnRecords::new(signed(1, &doc), signed(1, &list)).with_unconfirmed_listing(),
+        Observed::NoBaseline,
     );
 
     assert_eq!(result.err(), Some(StoreError::OwnRecordsNotNewer));
@@ -409,14 +424,9 @@ fn a_marked_record_planted_over_a_confirmed_one_is_a_store_level_change_the_swap
 #[test]
 fn the_next_list_after_a_confirmation_below_the_kept_version_is_above_the_kept_version() {
     let (_disk, profile, alice) = marked();
-    let below = served(
-        &alice,
-        &profile,
-        &list_of(&alice, 1, &[(1, own_key(&profile), false)]),
-    );
-    profile
-        .confirm_listing(&alice.account_id(), &below)
-        .unwrap();
+    let below_bytes = list_of(&alice, 1, &[(1, own_key(&profile), false)]);
+    let below = served(&alice, &profile, &below_bytes);
+    confirm(&alice, &profile, &below_bytes).unwrap();
 
     let base = profile
         .next_list_base(&alice.account_id(), &[&below])

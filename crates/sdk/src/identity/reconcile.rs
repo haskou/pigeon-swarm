@@ -51,7 +51,7 @@ use crate::{
     error::{SdkError, TransportError},
     peer::verify_device_list,
     port::DirectoryNode,
-    profile::own_records::MAX_LISTING_ATTEMPTS,
+    profile::{Profile, own_records::MAX_LISTING_ATTEMPTS},
 };
 
 /// What [`DeviceIdentity::reconcile_device_list`] did. Public data.
@@ -182,8 +182,16 @@ impl DeviceIdentity {
             .ok_or(ReconcileError::NoPublishedRecords)?;
         let keys = kept.identity_doc().keys();
         let identity_doc_bytes = kept.identity_doc_bytes();
+        // Every input and every served list is observed before it is joined or
+        // signed over (ADR 0027 section 2.2): a change another device made and
+        // this join would re-sign raises its notice here, once, and is never
+        // absorbed silently.
+        for bytes in received {
+            self.profile
+                .observe_received_own_list(&account_id, keys, bytes)?;
+        }
         let (verified, ignored_lists) = verify_received(received, keys);
-        let mut served = fetch_served(directory, &account_id, keys).await?;
+        let mut served = fetch_served(directory, &self.profile, &account_id, keys).await?;
         for publications in 0..=MAX_LISTING_ATTEMPTS {
             let lists = verified
                 .iter()
@@ -200,6 +208,9 @@ impl DeviceIdentity {
             if publications == MAX_LISTING_ATTEMPTS {
                 break;
             }
+            // Observed above, refused here: a removed device signs nothing
+            // (ADR 0027 section 2.4).
+            self.profile.refuse_sending_when_removed()?;
             #[expect(
                 clippy::disallowed_methods,
                 reason = "reviewed site (PS-401): the join of lists the account signed itself (received lists verified under the kept account keys), signed again; reconcile_device_list is pub but its join is built here from `base`, never from the caller"
@@ -221,7 +232,7 @@ impl DeviceIdentity {
                 }
                 Err(error) => Refusal::of(&error).ok_or(error)?,
             };
-            let fresh = fetch_served(directory, &account_id, keys).await?;
+            let fresh = fetch_served(directory, &self.profile, &account_id, keys).await?;
             refusal.confirmed_by(&fresh, &served)?;
             served = fresh;
         }
@@ -241,14 +252,18 @@ fn verify_received(received: &[&[u8]], keys: &AccountKeys) -> (Vec<VerifiedDevic
     (verified, ignored)
 }
 
-/// Fetches and verifies the list the node serves for the account.
+/// Fetches the list the node serves for the account, observes it (ADR 0027
+/// section 2.2: before it is verified against the held list or joined) and
+/// verifies it.
 async fn fetch_served<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
+    profile: &Profile,
     account_id: &AccountId,
     keys: &AccountKeys,
 ) -> Result<VerifiedDeviceList, SdkError> {
     let bytes = directory
         .fetch_record(RecordKind::DeviceList, *account_id.as_bytes())
         .await?;
+    profile.observe_received_own_list(account_id, keys, &bytes)?;
     verify_device_list(&bytes, keys, None)
 }

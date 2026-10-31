@@ -68,6 +68,7 @@ filter = """
 (package(pigeon-crypto) & (binary(clippy_disallowed) | binary(secret_types_ui)))
 | (package(pigeon-node) & binary(linking_gate_ui))
 | (package(pigeon-sdk) & (binary(messenger) | binary(mailbox_vault) | binary(node_wire) | binary(linking_invitation) | binary(linking_provisioning) | binary(linking_new_device) | binary(linking_existing_device) | binary(linking_state_ui) | binary(recovery) | binary(f06_link_device)))
+| (package(pigeon-sdk) & (test(/^profile::own_observation::tests::exemption::/) | test(/^profile::own_observation::tests::source::/)))
 """
 test-group = "nested-cargo"
 slow-timeout = { period = "60s", terminate-after = 12 }
@@ -91,8 +92,14 @@ filter = """
     | test(/^profile::activation_records::tests::/)
     | test(/^linking::existing::step_four::tests::/)
     | test(/^linking::existing::route::tests::/)
-    | test(/^linking::existing::tests::clock::/)
-    | test(/^linking::existing::tests::scene::/)
+    | test(/^linking::existing::tests::/)
+    | test(/^linking::existing::accept::tests::/)
+    | test(/^linking::new_device::tests::/)
+    | test(/^linking::test_support::/)
+    | test(/^profile::own_observation::tests::/)
+    | test(/^profile::own_exit::tests::/)
+    | test(/^profile::own_standing::tests::/)
+    | test(/^recovery::tests::removed::/)
     | test(/^profile::stored_contacts::tests::/)
     | test(/^new_device_draft::tests::/)
   ))

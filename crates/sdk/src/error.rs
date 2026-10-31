@@ -131,6 +131,22 @@ pub enum SdkError {
     /// The seed cannot be confirmed before it was displayed.
     #[error(transparent)]
     SeedConfirmation(#[from] ConfirmError),
+    /// This device's own key is on standby (a larger key holds its device id,
+    /// ADR 0011 section 2.6 point 4): it links no device and revokes no other
+    /// device; it may revoke its own key and link again.
+    #[error("this device is on standby: it may only revoke its own key")]
+    OwnKeyStandby,
+    /// The seed sealed in this profile could not be opened to name its
+    /// account (a key file that is not the profile's, or a database that does
+    /// not decode). No detail: it could name a secret path of the unlock.
+    #[error("the seed of this profile could not be opened")]
+    SeedUnreadable,
+    /// This device was removed from the account (the own key is revoked in
+    /// the observed set, ADR 0027 section 2.4): it signs no `DeviceList` and
+    /// sends nothing for the account. It keeps its data and can link again
+    /// from a remaining device.
+    #[error("this device was removed from the account")]
+    OwnDeviceRemoved,
     /// The node accepted the first records but does not serve them back.
     #[error("the node does not serve back the records that were published")]
     NotServedBack,

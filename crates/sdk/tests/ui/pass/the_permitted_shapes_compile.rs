@@ -50,7 +50,7 @@ async fn gated<N: pigeon_sdk::port::LinkingNode>(
     own: &pigeon_sdk::linking::OwnDevice<'_>,
 ) {
     if let Ok(authorization) = profile.authorize(b"password") {
-        let _ = device.send(offer, authorization, own, Vec::new()).await;
+        let _ = device.send(offer, authorization, profile, own, Vec::new()).await;
     }
 }
 

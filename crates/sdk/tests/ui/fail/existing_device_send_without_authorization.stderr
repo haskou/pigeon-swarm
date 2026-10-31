@@ -1,8 +1,8 @@
-error[E0061]: this method takes 4 arguments but 3 arguments were supplied
-  --> tests/ui/fail/existing_device_send_without_authorization.rs:15:20
+error[E0061]: this method takes 5 arguments but 4 arguments were supplied
+  --> tests/ui/fail/existing_device_send_without_authorization.rs:17:20
    |
-15 |     let _ = device.send(offer, own, Vec::new()).await;
-   |                    ^^^^        --- argument #2 of type `UserAuthorization` is missing
+17 |     let _ = device.send(offer, profile, own, Vec::new()).await;
+   |                    ^^^^        ------- argument #2 of type `UserAuthorization` is missing
    |
 note: method defined here
   --> src/linking/existing.rs
@@ -11,5 +11,5 @@ note: method defined here
    |                  ^^^^
 help: provide the argument
    |
-15 |     let _ = device.send(offer, /* UserAuthorization */, own, Vec::new()).await;
+17 |     let _ = device.send(offer, /* UserAuthorization */, profile, own, Vec::new()).await;
    |                                ++++++++++++++++++++++++

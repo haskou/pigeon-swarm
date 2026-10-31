@@ -9,7 +9,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pigeon_crypto::{account::AccountId, device::DeviceId, device_auth::DeviceAuthKey, seed::Seed};
+use pigeon_crypto::{
+    account::AccountId,
+    device::DeviceId,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    identity_records::{
+        RecordSigner,
+        device_list::{DeviceSet, VerifiedDeviceList},
+    },
+    seed::Seed,
+};
 use pigeon_platform::clock::SystemClock;
 use pigeon_store::{
     error::StoreError,
@@ -76,6 +85,34 @@ pub(super) fn real_stat(path: &Path) -> io::Result<fs::Metadata> {
     fs::symlink_metadata(path)
 }
 
+/// The provisioning list (one existing device, listed under id 100) and the
+/// activation list (that device and `key` listed at `device_id`) of the account
+/// of `seed`, really signed. Leaked on purpose: the facts of a test borrow
+/// them for the whole test and a few kilobytes are cheaper than a new owner
+/// for every call site.
+pub(super) fn baseline_lists(
+    seed: &Seed,
+    key: &DeviceAuthPublicKey,
+    device_id: DeviceId,
+) -> (&'static VerifiedDeviceList, &'static VerifiedDeviceList) {
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let existing = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let mut provisioned = DeviceSet::new();
+    provisioned.add(device(100), existing).unwrap();
+    let mut activated = provisioned.clone();
+    activated.add(device_id, *key).unwrap();
+    let verified = |version: u64, devices: &DeviceSet| {
+        let bytes = crate::test_signing::device_list(&signer, version, devices).unwrap();
+        let list = VerifiedDeviceList::verify(&bytes, signer.keys(), None).unwrap();
+        &*Box::leak(Box::new(list))
+    };
+    (
+        verified(LISTED_VERSION - 1, &provisioned),
+        verified(LISTED_VERSION, &activated),
+    )
+}
+
 /// The facts of a linking that listed the key of `drafted` at `device_id`.
 pub(super) fn listed<'a>(
     drafted: &Drafted,
@@ -83,6 +120,7 @@ pub(super) fn listed<'a>(
     device_id: DeviceId,
 ) -> LinkedFacts<'a> {
     let key = *drafted.draft.device_key();
+    let (provisioning_list, activation_list) = baseline_lists(seed, &key, device_id);
     LinkedFacts {
         seed,
         device_id,
@@ -91,6 +129,8 @@ pub(super) fn listed<'a>(
         grants: &[],
         networks: &[],
         listed_version: LISTED_VERSION,
+        provisioning_list,
+        activation_list,
         initiator: INITIATOR,
         total_grants: 0,
     }
@@ -273,6 +313,7 @@ fn a_crash_after_the_rename_leaves_a_profile_that_opens_with_the_password_alone(
             &database,
             (facts.device_id, facts.seed),
             (facts.grants, &records),
+            (facts.provisioning_list, facts.activation_list),
             &key_files,
         )
         .unwrap();
@@ -417,6 +458,7 @@ fn a_drafter_with_no_draft_has_nothing_to_activate() {
     let drafter = super::drafter();
     let seed = seed();
     let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let (provisioning_list, activation_list) = baseline_lists(&seed, &key, device(DEVICE));
     let facts = LinkedFacts {
         seed: &seed,
         device_id: device(DEVICE),
@@ -425,6 +467,8 @@ fn a_drafter_with_no_draft_has_nothing_to_activate() {
         grants: &[],
         networks: &[],
         listed_version: LISTED_VERSION,
+        provisioning_list,
+        activation_list,
         initiator: INITIATOR,
         total_grants: 0,
     };

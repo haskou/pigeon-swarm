@@ -25,6 +25,7 @@ use common::{
 };
 use libp2p::{Multiaddr, PeerId};
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_node::intro::blob_name::intro_blob_name;
 use pigeon_proto::mailbox_v1::Response;
 
 fn spawn(dir: &std::path::Path) -> NodeProcess {
@@ -124,7 +125,8 @@ async fn a_first_message_left_with_one_process_is_read_from_the_file_by_the_next
     assert_eq!(
         read_blobs(&mut owner, node_peer, &account, &device).await,
         Response::ReadIntro {
-            blobs: vec![vec![0x5A; INTRO_BLOB_BYTES]]
+            blobs: vec![vec![0x5A; INTRO_BLOB_BYTES]],
+            names: vec![intro_blob_name(&[0x5A; INTRO_BLOB_BYTES])],
         }
     );
     drop(node);

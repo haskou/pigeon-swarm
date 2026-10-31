@@ -7,24 +7,30 @@
 //! - [`ledger`]: the in-memory accounting, with the per-prefix share.
 //! - `earmark`: the 256 KiB of the linking reserve each live temporary queue holds.
 //! - [`store`]: the blobs on disk, without any source prefix.
-//! - [`service`]: the handlers of `ReserveIntro`, `PutIntro` and `ReadIntro`, the
-//!   confirm, the expiry and the purge.
+//! - [`service`]: the handlers of `ReserveIntro`, `PutIntro`, `ReadIntro` and
+//!   `ConfirmLinkingIntro`, the expiry and the purge.
+//! - [`blob_name`]: the name a read gives each blob and a confirm takes back
+//!   (ADR 0025 section 2.8.3).
 //! - [`ports`]: what the service needs.
-//! - [`adapters`]: the production implementations of the three ports.
+//! - [`adapters`]: the production implementations of the four ports.
 //! - [`purge`]: the purge of a revoked key's queue, and the one hook that joins it
 //!   with the bundle purge.
 //! - [`sweep`]: the periodic expiry task and its validated interval.
 //! - [`wiring`]: opens the service with the production adapters; `main` and the
 //!   end-to-end tests both call it.
 //!
-//! The requests reach the service through `crate::mailbox_v1`. The confirm waits
-//! for the wire message of PS-162: [`IntroService::confirm`] is not called from
-//! the protocol yet. The linking service (`crate::linking`) gets the service from
+//! The requests reach the service through `crate::mailbox_v1`. The temporary
+//! queue of device linking is confirmed by `ConfirmLinkingIntro`
+//! ([`IntroService::confirm_linking`], ADR 0025 section 2.8.3); the confirm of
+//! a device's own intro queue waits for the wire message of PS-162:
+//! [`IntroService::confirm`] is not called from the protocol yet. The linking
+//! service (`crate::linking`) gets the service from
 //! [`wiring::IntroWiring::open`]: it opens a temporary queue with
 //! `open_linking_queue`, which takes only the witness of a verified bundle, and
 //! it alone closes one (`close_linking_queue` is crate-private).
 
 pub mod adapters;
+pub mod blob_name;
 mod earmark;
 pub mod ledger;
 pub mod limiter;
@@ -46,13 +52,15 @@ mod limiter_tests;
 mod limits_tests;
 #[cfg(test)]
 mod store_policy_tests;
+#[cfg(test)]
+mod store_tests;
 
 pub use earmark::EARMARK_BYTES;
 pub use ledger::QueueKind;
 pub use limits::{IntroLimits, IntroLimitsError, IntroSettings};
 pub use purge::{CombinedPurge, IntroPurge, IntroPurgeAlreadyBound};
 pub use service::{
-    IntroPorts, IntroService, IntroSetupError, LinkingReserveFull, PutOutcome, ReadOutcome,
-    Requester, ReserveOutcome,
+    ConfirmOutcome, IntroBlob, IntroPorts, IntroService, IntroSetupError, LinkingReserveFull,
+    PutOutcome, ReadOutcome, Requester, ReserveOutcome,
 };
 pub use store::{IntroBlobId, IntroStore, IntroStoreError, StoredIntroBlob};

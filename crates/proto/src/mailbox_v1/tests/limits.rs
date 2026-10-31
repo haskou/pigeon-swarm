@@ -178,6 +178,7 @@ fn four_maximum_blobs_fit_a_blob_response_exactly() {
         },
         Response::ReadIntro {
             blobs: vec![vec![1; MAX_BLOB_BYTES]; 4],
+            names: vec![IntroBlobName::new([2; INTRO_BLOB_NAME_BYTES]); 4],
         },
     ] {
         let bytes = response.encode().unwrap();
@@ -231,7 +232,10 @@ fn an_empty_blob_on_the_wire_is_refused_on_decode() {
 fn a_blob_response_is_limited_in_count_and_total_size() {
     for make in [
         |blobs| Response::Get { blobs },
-        |blobs| Response::ReadIntro { blobs },
+        |blobs: Vec<Vec<u8>>| Response::ReadIntro {
+            names: vec![IntroBlobName::new([2; INTRO_BLOB_NAME_BYTES]); blobs.len()],
+            blobs,
+        },
     ] {
         assert_eq!(
             make(vec![vec![1_u8]; MAX_GET_BLOBS + 1]).encode(),
@@ -249,6 +253,7 @@ fn a_blob_response_with_too_many_blobs_on_the_wire_is_refused_on_decode() {
     let bytes = response_envelope(wire::mailbox_response::Body::ReadIntro(
         wire::ReadIntroResponse {
             blobs: vec![vec![1_u8]; MAX_GET_BLOBS + 1],
+            names: vec![vec![2_u8; INTRO_BLOB_NAME_BYTES]; MAX_GET_BLOBS + 1],
         },
     ));
     assert_eq!(

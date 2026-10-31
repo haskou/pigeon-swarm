@@ -59,7 +59,7 @@ const KINDS: [&str; 14] = [
 /// how a new way to build a witness, to read the temporary identity's secrets,
 /// or to convert out of it enters the crate: the lines that exist are the
 /// checks (`check_keys`, `verify`, `verify_for_code`, `from_verified_bundle`,
-/// `sign_linking_bundle`, `generate`), the accessors of public data, the two
+/// `sign_linking_bundle`, `generate`), the accessors of public data, the three
 /// proofs signed inside `TemporaryIdentity`, the nonce borrow, and the derives
 /// and impls `Clone`, `Debug` and `ZeroizeOnDrop`. None hands out a key.
 ///
@@ -75,7 +75,12 @@ const KINDS: [&str; 14] = [
 /// `generate`: same body, the chosen id instead of a drawn one. It exists only
 /// when the `test-support` feature is on, a product edge that enables that
 /// feature fails `tools/guards` (`crypto-test-support`), and it hands out no key.
-const REVIEWED_LINES: [&str; 47] = [
+///
+/// `sign_linking_confirm` (PS-827, ADR 0025 sections 2.1 and 2.6.8) is the
+/// third proof: it returns the 64-byte `LinkingConfirmProof` over the confirm
+/// bytes `pigeon-proto` builds, for the queue the temporary identity derives
+/// itself, and hands out no key.
+const REVIEWED_LINES: [&str; 48] = [
     "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::account_id(&self)->&AccountId",
     "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_id(&self)->DeviceId",
     "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_key(&self)->&DeviceAuthPublicKey",
@@ -103,6 +108,7 @@ const REVIEWED_LINES: [&str; 47] = [
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::nonce_matches(&self,candidate:&[u8])->bool",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_intro_read(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce)->Result<IntroReadProof,MailboxProofError>",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_linking_close(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce)->Result<LinkingCloseProof,MailboxProofError>",
+    "fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_linking_confirm(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<LinkingConfirmProof,MailboxProofError>",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::signed_prekey_id(&self)->u32",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::with_nonce<R>(&self,show:impl FnOnce(&[u8;LINKING_NONCE_BYTES])->R)->R",
     "fn identity_records::linking_bundle::temporary::sign_linking_bundle(identity:&TemporaryIdentity,created_at_ms:u64)->Result<VerifiedLinkingBundle,LinkingBundleError>",

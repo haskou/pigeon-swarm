@@ -11,7 +11,10 @@ use pigeon_crypto::clock::Clock;
 use super::{
     IntroLimits, IntroPorts, IntroPurgeAlreadyBound, IntroService, IntroSetupError, IntroStore,
     IntroStoreError,
-    adapters::{CryptoIntroQueueKeys, CryptoIntroReadVerifier, StoredIntroDevices},
+    adapters::{
+        CryptoIntroQueueKeys, CryptoIntroReadVerifier, CryptoLinkingConfirmVerifier,
+        StoredIntroDevices,
+    },
 };
 use crate::{challenge::ChallengeBook, directory::DirectoryStores};
 
@@ -43,7 +46,8 @@ pub struct IntroWiring<'node> {
     /// The directory stores: they say which devices this node is the custodian
     /// of, whose key checks a read, and run the purge when a key changes.
     pub directory: &'node DirectoryStores,
-    /// This node's identity, which an intro read proof is bound to.
+    /// This node's identity, which an intro read proof and a linking confirm
+    /// are bound to.
     pub node_peer_id: &'node PeerId,
     /// The challenge book of the node: tickets and read challenges live in it.
     pub challenges: Arc<ChallengeBook>,
@@ -70,6 +74,7 @@ impl IntroWiring<'_> {
                 devices: Arc::new(StoredIntroDevices::new(self.directory.bundles())),
                 queue_keys: Arc::new(CryptoIntroQueueKeys),
                 verifier: Arc::new(CryptoIntroReadVerifier::new(self.node_peer_id)),
+                confirm_verifier: Arc::new(CryptoLinkingConfirmVerifier::new(self.node_peer_id)),
                 clock: self.clock,
             },
         )?);

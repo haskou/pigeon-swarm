@@ -49,7 +49,7 @@ fn quota() -> Response {
 
 fn blobs(response: Response) -> Vec<Vec<u8>> {
     match response {
-        Response::ReadIntro { blobs } => blobs,
+        Response::ReadIntro { blobs, .. } => blobs,
         other => panic!("not a read: {other:?}"),
     }
 }

@@ -39,6 +39,11 @@ pub const INTRO_TICKET_BYTES: usize = CHALLENGE_NONCE_BYTES;
 /// fields out and checks the sum against this value at compile time.
 pub const LINKING_BUNDLE_BYTES: usize = 1881;
 
+/// The name of an intro blob in `ReadIntroResponse` and `ConfirmLinkingIntro`:
+/// the `SHA-256` of the blob bytes, which `pigeon-crypto` computes (ADR 0025
+/// §2.8.3, "The confirm"). Fixed length, so a list of names has one encoding.
+pub const INTRO_BLOB_NAME_BYTES: usize = 32;
+
 /// One field's tag (one byte, every field number is below 16) and its varint
 /// length prefix (at most 3 bytes for anything below 2 MiB) or a varint value
 /// (at most 10 bytes for a `uint64`): 12 bounds both.
@@ -97,6 +102,22 @@ pub const MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES: usize =
 /// 32 + 64 + 32 + 4 x 12 = 176).
 pub const MAX_CLOSE_LINKING_REQUEST_BYTES: usize =
     ACCOUNT_ID_BYTES + SIGNATURE_BYTES + CHALLENGE_NONCE_BYTES + 4 * FIELD_OVERHEAD;
+/// Largest encoded `ConfirmLinkingIntroRequest`: account id, at most
+/// [`MAX_GET_BLOBS`] names, proof and nonce, and the framing of the envelope,
+/// of each name and of the three other fields (ADR 0025 §2.5,
+/// 32 + 64 x (32 + 12) + 64 + 32 + 4 x 12 = 2 992).
+pub const MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES: usize = ACCOUNT_ID_BYTES
+    + MAX_GET_BLOBS * (INTRO_BLOB_NAME_BYTES + FIELD_OVERHEAD)
+    + SIGNATURE_BYTES
+    + CHALLENGE_NONCE_BYTES
+    + 4 * FIELD_OVERHEAD;
+/// Largest encoded `ReadIntroResponse`: at most [`MAX_GET_RESPONSE_BLOB_BYTES`]
+/// of blobs, one name per blob, the framing of each blob and each name, and of
+/// the envelope and its one field. It must stay within [`MAX_RESPONSE_BYTES`],
+/// the cap every response is read under, checked below.
+pub const MAX_READ_INTRO_RESPONSE_BYTES: usize = MAX_GET_RESPONSE_BLOB_BYTES
+    + MAX_GET_BLOBS * (FIELD_OVERHEAD + INTRO_BLOB_NAME_BYTES + FIELD_OVERHEAD)
+    + 2 * FIELD_OVERHEAD;
 /// Largest encoded response that carries no blob: a 32-byte nonce or ticket,
 /// an error code or a node time, and the framing of the envelope and its one
 /// field.
@@ -113,6 +134,7 @@ pub const MAX_REQUEST_BYTES: usize = max_of(&[
     MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES,
     MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES,
     MAX_CLOSE_LINKING_REQUEST_BYTES,
+    MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES,
 ]);
 
 const fn max_of(values: &[usize]) -> usize {
@@ -141,7 +163,15 @@ const _: () = assert!(MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES == 1905);
 const _: () = assert!(MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES == 56);
 const _: () = assert!(MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES == 1905);
 const _: () = assert!(MAX_CLOSE_LINKING_REQUEST_BYTES == 176);
+// The confirm of ADR 0025 §2.8.3, as the ADR states it.
+const _: () = assert!(INTRO_BLOB_NAME_BYTES == 32);
+const _: () = assert!(MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES == 2992);
+// The names fit the response cap next to a full answer of blobs: a
+// `ReadIntroResponse` of 64 blobs and 1 MiB of blob bytes, with its names, is
+// never refused by the cap it is read under.
+const _: () = assert!(MAX_READ_INTRO_RESPONSE_BYTES <= MAX_RESPONSE_BYTES);
 // No linking message raises the overall caps (the `Put` messages stay the
 // largest, ADR 0025 §2.5).
 const _: () = assert!(MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES < MAX_RESPONSE_BYTES);
 const _: () = assert!(MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES < MAX_REQUEST_BYTES);
+const _: () = assert!(MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES < MAX_REQUEST_BYTES);

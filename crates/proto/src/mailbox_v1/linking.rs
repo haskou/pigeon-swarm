@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The device-linking messages of `/pigeon/mailbox/1` (ADR 0025 §2.5): the
-//! linking bundle as carried bytes, the fetch request and the close request.
+//! linking bundle as carried bytes, the fetch request, the close request and
+//! the confirm of the temporary intro queue.
 //!
 //! No cryptography here (ADR 0004). The bundle is 1 881 bytes whose layout,
 //! key forms and signatures `pigeon-crypto` checks
@@ -11,7 +12,7 @@
 use std::fmt;
 
 use super::{
-    MailboxField, MailboxV1Error, exact,
+    IntroBlobNames, MailboxField, MailboxV1Error, exact,
     limits::{ACCOUNT_ID_BYTES, LINKING_BUNDLE_BYTES, SIGNATURE_BYTES},
 };
 use crate::challenge::ChallengeNonce;
@@ -82,6 +83,32 @@ pub struct CloseLinking {
 impl fmt::Debug for CloseLinking {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CloseLinking")
+            .field("challenge_nonce", &self.challenge_nonce)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Delete processed blobs of the temporary intro queue, proven by the
+/// temporary device key (ADR 0025 §2.8.3, "The confirm"). The queue is the
+/// intro queue of (temporary account, device 1).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ConfirmLinkingIntro {
+    /// The temporary account, 32 bytes.
+    pub account_id: [u8; ACCOUNT_ID_BYTES],
+    /// The names of the blobs to delete, canonical by type.
+    pub names: IntroBlobNames,
+    /// `XEdDSA` signature by the temporary device key over the
+    /// `pigeon.linking-confirm.v1` message.
+    pub auth_proof: [u8; SIGNATURE_BYTES],
+    /// The nonce of an `INTRO_READ` challenge for the temporary queue, which
+    /// `auth_proof` signs.
+    pub challenge_nonce: ChallengeNonce,
+}
+
+impl fmt::Debug for ConfirmLinkingIntro {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConfirmLinkingIntro")
+            .field("names", &self.names)
             .field("challenge_nonce", &self.challenge_nonce)
             .finish_non_exhaustive()
     }

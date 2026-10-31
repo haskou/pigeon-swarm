@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The intro queues of the node: the handlers of `ReserveIntro`, `PutIntro` and
-//! `ReadIntro`, the confirm, the expiry and the purge (ADR 0021 section 2.7).
+//! The intro queues of the node: the handlers of `ReserveIntro`, `PutIntro`,
+//! `ReadIntro` and `ConfirmLinkingIntro`, the expiry and the purge (ADR 0021
+//! section 2.7, ADR 0025 section 2.8.3).
 //!
 //! **Answers.** Every refusal of `ReserveIntro` (limiter, not the custodian,
 //! unknown or revoked device) is [`ReserveOutcome::Denied`], the same shape.
@@ -12,17 +13,19 @@
 //! caller of the book's `issue_intro_ticket`, and it calls it only after
 //! [`IntroLimiter::allows`](super::limiter::IntroLimiter::allows) said yes.
 //!
-//! **No signature check under the state lock.** `ReadIntro` takes the owner key
-//! under the lock, verifies the proof with the lock released, and re-checks the
-//! owner after locking again (SL-PS584 F1), so a slow verify cannot stall the
-//! other handlers.
+//! **No signature check under the state lock.** `ReadIntro` and
+//! `ConfirmLinkingIntro` take the owner key under the lock, verify the proof
+//! with the lock released, and re-check the owner after locking again
+//! (SL-PS584 F1), so a slow verify cannot stall the other handlers.
 //!
 //! This module holds the shared state and the helpers every handler needs
 //! (construction, time, who owns a queue, giving a released share back); the
 //! handlers themselves are split by what they do: `reserve` issues the
 //! ticket, `data_path` stores and serves the blobs (`PutIntro`, `ReadIntro`,
-//! the confirm), `housekeeping` deletes what expired, what a key change or a
-//! bundle close orphaned, and what a linking queue opens or closes.
+//! the confirm by row id), `linking_confirm` deletes named blobs of a
+//! temporary queue (`ConfirmLinkingIntro`), `housekeeping` deletes what
+//! expired, what a key change or a bundle close orphaned, and what a linking
+//! queue opens or closes.
 
 use std::{
     collections::HashMap,
@@ -36,19 +39,24 @@ use pigeon_crypto::{
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     error::CryptoError,
 };
-use pigeon_proto::mailbox_v1::{IntroQueueKey, IntroTicket, limits::ACCOUNT_ID_BYTES};
+use pigeon_proto::mailbox_v1::{
+    IntroBlobName, IntroQueueKey, IntroTicket, limits::ACCOUNT_ID_BYTES,
+};
 
 use super::{
     ledger::{Ledger, QueueKind},
     limiter::IntroLimiter,
     limits::IntroLimits,
-    ports::{IntroDevices, IntroQueueKeys, IntroReadVerifier, PeriodicExpiry},
-    store::{IntroStore, IntroStoreError, Removed, StoredIntroBlob},
+    ports::{
+        IntroDevices, IntroQueueKeys, IntroReadVerifier, LinkingConfirmVerifier, PeriodicExpiry,
+    },
+    store::{IntroBlobId, IntroStore, IntroStoreError, Removed},
 };
 use crate::{challenge::ChallengeBook, connection_gate::SourcePrefix, store::lock};
 
 mod data_path;
 mod housekeeping;
+mod linking_confirm;
 mod reserve;
 
 /// Who is asking: the source prefix of the connection (the limiter's and the
@@ -90,14 +98,51 @@ pub enum PutOutcome {
     QuotaExceeded,
 }
 
+/// One blob of a `ReadIntro` answer, with the name a confirm gives it back by
+/// on the wire (ADR 0025 section 2.8.3).
+#[derive(Clone, PartialEq, Eq)]
+pub struct IntroBlob {
+    /// The row of the store, for [`IntroService::confirm`]. Never sent: the row
+    /// ids are one counter over every queue, so they would tell a reader how
+    /// many blobs others wrote.
+    pub id: IntroBlobId,
+    /// The `SHA-256` of `bytes`, the name the wire carries.
+    pub name: IntroBlobName,
+    /// The ciphertext, as it was written.
+    pub bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for IntroBlob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IntroBlob")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("len", &self.bytes.len())
+            .finish()
+    }
+}
+
 /// The answer to `ReadIntro`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[must_use = "every outcome is an answer to the requester"]
 pub enum ReadOutcome {
-    /// The unexpired blobs, oldest first. Nothing was deleted: only a confirm
-    /// deletes a blob.
-    Blobs(Vec<StoredIntroBlob>),
+    /// The unexpired blobs, oldest first, each with its name. Nothing was
+    /// deleted: only a confirm deletes a blob.
+    Blobs(Vec<IntroBlob>),
     /// `DENIED`: a bad challenge, an unknown or revoked device, or a bad proof.
+    Denied,
+}
+
+/// The answer to `ConfirmLinkingIntro` (ADR 0025 section 2.8.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "every outcome is an answer to the requester"]
+pub enum ConfirmOutcome {
+    /// The named blobs that were still in the queue are deleted and their
+    /// writers' shares released. The answer does not say how many there were.
+    Confirmed,
+    /// `DENIED`: a foreign, spent or expired nonce, a queue with no linking
+    /// binding (closed, expired, never opened, or a device's queue), or a
+    /// proof that does not verify. Nothing was deleted.
     Denied,
 }
 
@@ -134,11 +179,14 @@ pub struct IntroService {
     devices: Arc<dyn IntroDevices>,
     queue_keys: Arc<dyn IntroQueueKeys>,
     verifier: Arc<dyn IntroReadVerifier>,
+    confirm_verifier: Arc<dyn LinkingConfirmVerifier>,
     /// Verified against when a `ReadIntro` names a queue this node has no
-    /// owner key for (no linking binding and no custodian key), so that case
-    /// costs the same signature check as a bound queue with a bad proof (ADR
-    /// 0021 sections 2.4 and 2.7, no disclosure of custodianship). Its private
-    /// half was dropped at creation, so nothing can ever sign for it.
+    /// owner key for (no linking binding and no custodian key), or a
+    /// `ConfirmLinkingIntro` names a queue with no linking binding, so that
+    /// case costs the same signature check as a bound queue with a bad proof
+    /// (ADR 0021 sections 2.4 and 2.7, no disclosure of custodianship;
+    /// SL-PS584 F3). Its private half was dropped at creation, so nothing can
+    /// ever sign for it.
     stand_in_key: DeviceAuthPublicKey,
     /// What the periodic sweep also expires (the linking registry). Weak, and
     /// never locked together with `state`.
@@ -156,6 +204,8 @@ pub struct IntroPorts {
     pub queue_keys: Arc<dyn IntroQueueKeys>,
     /// The intro read proof check.
     pub verifier: Arc<dyn IntroReadVerifier>,
+    /// The linking confirm proof check (ADR 0025 section 2.8.3).
+    pub confirm_verifier: Arc<dyn LinkingConfirmVerifier>,
     /// The time source.
     pub clock: Arc<dyn Clock>,
 }
@@ -195,6 +245,7 @@ impl IntroService {
             devices: ports.devices,
             queue_keys: ports.queue_keys,
             verifier: ports.verifier,
+            confirm_verifier: ports.confirm_verifier,
             stand_in_key,
             periodic: Mutex::new(Vec::new()),
             state: Mutex::new(State {

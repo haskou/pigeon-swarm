@@ -28,6 +28,7 @@ use common::{
 };
 use libp2p::Multiaddr;
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_node::intro::blob_name::intro_blob_name;
 use pigeon_node::store::{SqliteMailboxStore, StoreLimits};
 use pigeon_proto::{challenge::ChallengeNonce, mailbox_v1 as v1};
 
@@ -281,7 +282,10 @@ async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
             .request_v1(node, read_request(account, 1, proof, nonce))
             .await
             .unwrap(),
-        v1::Response::ReadIntro { blobs: vec![blob] }
+        v1::Response::ReadIntro {
+            names: vec![intro_blob_name(&blob)],
+            blobs: vec![blob],
+        }
     );
     // A refused ticket and a refused proof are not printed either.
     let refused_proof = planted_proof(0x29);

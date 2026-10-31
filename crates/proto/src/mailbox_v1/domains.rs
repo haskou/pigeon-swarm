@@ -29,3 +29,9 @@ pub const LINKING_BUNDLE_DOMAIN: &[u8] = b"pigeon.linking-bundle.v1";
 /// temporary device authentication key and bound to one node (ADR 0025
 /// §2.6.5; ADR 0001 \[A4\]).
 pub const LINKING_CLOSE_DOMAIN: &[u8] = b"pigeon.linking-close.v1";
+
+/// Signing domain of the confirm of `ConfirmLinkingIntro`, signed by the
+/// temporary device authentication key and bound to one node (ADR 0025
+/// §2.8.3; ADR 0001 \[A4\]). The signed bytes are
+/// [`linking_confirm_signed_bytes`](super::linking_confirm_signed_bytes).
+pub const LINKING_CONFIRM_DOMAIN: &[u8] = b"pigeon.linking-confirm.v1";

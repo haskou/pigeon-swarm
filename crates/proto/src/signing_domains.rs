@@ -47,8 +47,8 @@ use crate::challenge::{GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN};
 use crate::directory::{DEVICE_BUNDLE_DOMAIN, PREKEY_BATCH_DOMAIN};
 use crate::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
 use crate::mailbox_v1::{
-    INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN, MAILBOX_KEYS_DOMAIN,
-    MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
+    INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN, LINKING_CONFIRM_DOMAIN,
+    MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
 };
 use crate::session_binding::SESSION_BINDING_DOMAIN;
 
@@ -61,10 +61,11 @@ use crate::session_binding::SESSION_BINDING_DOMAIN;
 /// PS-488), defined in `crate::session_binding` (PS-481). [A21] The first two
 /// are retired (ADR 0021 §2.10): they stay registered because old signatures
 /// exist, and nothing signs them any more (PS-501 removed the last message
-/// builders, in `crate::challenge`). The last is the intro-queue read proof (ADR 0021
-/// §2.7), defined in `crate::mailbox_v1` (PS-494). The second to last is the
+/// builders, in `crate::challenge`). The sixth is the intro-queue read proof
+/// (ADR 0021 §2.7), defined in `crate::mailbox_v1` (PS-494). The seventh is the
 /// close proof of a device-linking invitation, signed by the temporary device
-/// key (ADR 0025 §2.6.5, PS-594).
+/// key (ADR 0025 §2.6.5, PS-594). [A29] The eighth is the confirm of the
+/// temporary intro queue, signed by the same key (ADR 0025 §2.8.3, PS-827).
 const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     GET_PROOF_DOMAIN,
     REGISTER_PROOF_DOMAIN,
@@ -73,6 +74,7 @@ const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     SESSION_BINDING_DOMAIN,
     INTRO_READ_DOMAIN,
     LINKING_CLOSE_DOMAIN,
+    LINKING_CONFIRM_DOMAIN,
 ];
 
 /// [A21] Every domain prefix signed with a mailbox key `MK` (a per-mailbox

@@ -239,15 +239,21 @@ impl IntroStore {
     }
 
     /// Deletes the blobs of `queue` that are in `ids` and returns them. An id
-    /// of another queue is left alone.
+    /// of another queue is left alone. One transaction: a failure part way
+    /// rolls back every delete of the call, so the caller, which gives the
+    /// writers' shares back only on success, never keeps counting a blob that
+    /// is gone (SL-PS827 item 4; `intro/store_tests.rs`).
     ///
     /// # Errors
-    /// [`IntroStoreError`] when the delete fails.
+    /// [`IntroStoreError`] when the delete fails; nothing is deleted then.
     pub fn delete_blobs(
         &self,
         queue: &IntroQueueKey,
         ids: &[IntroBlobId],
     ) -> Result<Vec<Removed>, IntroStoreError> {
+        // `unchecked_transaction` because the store holds `&self`; nothing else
+        // runs on this connection meanwhile, the service's state lock is held.
+        let transaction = self.connection.unchecked_transaction()?;
         let mut removed = Vec::new();
         for id in ids {
             let rows = self.removed_rows(
@@ -261,6 +267,7 @@ impl IntroStore {
             )?;
             removed.extend(rows);
         }
+        transaction.commit()?;
         Ok(removed)
     }
 

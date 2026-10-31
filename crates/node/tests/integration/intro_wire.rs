@@ -23,6 +23,7 @@ use common::{
     peer_of,
     records::{Account, Device},
 };
+use pigeon_node::intro::blob_name::intro_blob_name;
 use pigeon_node::store::MailboxStore as _;
 use pigeon_proto::{
     mailbox::MailboxId,
@@ -86,7 +87,8 @@ async fn a_stranger_on_one_connection_leaves_a_message_the_device_reads_on_anoth
             .await
             .unwrap(),
         Response::ReadIntro {
-            blobs: vec![vec![0x77; INTRO_BLOB_BYTES]]
+            blobs: vec![vec![0x77; INTRO_BLOB_BYTES]],
+            names: vec![intro_blob_name(&[0x77; INTRO_BLOB_BYTES])],
         }
     );
     // The stranger cannot read it, with a proof of its own key or none.

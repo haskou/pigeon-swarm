@@ -49,7 +49,8 @@ use pigeon_node::{
     intro::{
         IntroBlobId, IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore,
         IntroStoreError, PutOutcome, ReadOutcome, Requester, ReserveOutcome,
-        adapters::{CryptoIntroQueueKeys, CryptoIntroReadVerifier},
+        adapters::{CryptoIntroQueueKeys, CryptoIntroReadVerifier, CryptoLinkingConfirmVerifier},
+        blob_name::intro_blob_name,
         ports::{IntroDevices, IntroPortError, IntroReadVerifier},
     },
     linking::{
@@ -194,7 +195,7 @@ fn read_honest(node: &IntroNode, temporary: &Temporary) -> Response {
 
 fn blob_count(response: &Response) -> usize {
     match response {
-        Response::ReadIntro { blobs } => blobs.len(),
+        Response::ReadIntro { blobs, .. } => blobs.len(),
         other => panic!("no blobs: {other:?}"),
     }
 }
@@ -208,7 +209,8 @@ fn a_linking_queue_is_read_with_a_valid_proof_of_the_temporary_device_key() {
     assert_eq!(
         read_honest(&node, &linking),
         Response::ReadIntro {
-            blobs: vec![vec![0x5A; INTRO_BLOB_BYTES]]
+            blobs: vec![vec![0x5A; INTRO_BLOB_BYTES]],
+            names: vec![intro_blob_name(&[0x5A; INTRO_BLOB_BYTES])],
         }
     );
 }
@@ -540,6 +542,7 @@ fn a_failing_custodian_lookup_denies_a_read_whose_proof_is_valid() {
             devices: Arc::new(FailingDevices),
             queue_keys: Arc::new(CryptoIntroQueueKeys),
             verifier: Arc::new(CryptoIntroReadVerifier::new(&peer)),
+            confirm_verifier: Arc::new(CryptoLinkingConfirmVerifier::new(&peer)),
             clock,
         },
     )
@@ -675,6 +678,7 @@ fn service_on_clock(
             devices,
             queue_keys: Arc::new(CryptoIntroQueueKeys),
             verifier,
+            confirm_verifier: Arc::new(CryptoLinkingConfirmVerifier::new(&PeerId::random())),
             clock: clock.clone(),
         },
     )

@@ -18,7 +18,7 @@ enum ChallengePurpose {
   // Subject: the mailbox id. Issued by `ChallengeRequest`, redeemed by `Get`.
   CHALLENGE_PURPOSE_MAILBOX_READ = 1;
   // Subject: the intro queue key. Issued by `ChallengeRequest`, redeemed by
-  // `ReadIntro`.
+  // `ReadIntro` and `ConfirmLinkingIntro`.
   CHALLENGE_PURPOSE_INTRO_READ = 2;
   // Subject: the intro queue key. Issued only by `ReserveIntro`, redeemed only
   // by `PutIntro`. A `ChallengeRequest` that names it is refused.
@@ -141,6 +141,10 @@ message ReadIntroRequest {
 message ReadIntroResponse {
   // Oldest first, at most `MAX_GET_BLOBS` blobs.
   repeated bytes blobs = 1;
+  // One name per blob, in the order of `blobs`, each exactly 32 bytes: the
+  // `SHA-256` of the blob bytes (ADR 0025 section 2.8.3, "The confirm"). Two
+  // identical blobs have the same name.
+  repeated bytes names = 2;
 }
 
 // Device linking (ADR 0025 section 2.5), additive inside version 1 (ADR 0012
@@ -177,6 +181,28 @@ message CloseLinkingRequest {
 }
 
 message CloseLinkingResponse {}
+
+// The new device deletes blobs of its temporary intro queue that it has
+// processed, so a read capped at `MAX_GET_BLOBS` blobs or 1 MiB can page past
+// them (ADR 0025 section 2.8.3, "The confirm"). The queue is the intro queue of
+// (temporary account, device 1), so no device id is carried.
+message ConfirmLinkingIntroRequest {
+  // The temporary account, exactly 32 bytes.
+  bytes account_id = 1;
+  // 1 to `MAX_GET_BLOBS` names from `ReadIntroResponse.names`, each exactly
+  // 32 bytes, in strictly ascending byte order (so no name twice).
+  repeated bytes names = 2;
+  // `XEdDSA` signature by the temporary device key over the
+  // `pigeon.linking-confirm.v1` message, exactly 64 bytes.
+  bytes auth_proof = 3;
+  // The nonce of an `INTRO_READ` challenge for the temporary queue, exactly 32
+  // bytes.
+  bytes challenge_nonce = 4;
+}
+
+// Answered whether or not any named blob was still stored: the answer tells
+// nothing about how many blobs were deleted.
+message ConfirmLinkingIntroResponse {}
 
 enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0;
@@ -221,6 +247,7 @@ message MailboxRequest {
     PublishLinkingBundleRequest publish_linking_bundle = 8;
     FetchLinkingBundleRequest fetch_linking_bundle = 9;
     CloseLinkingRequest close_linking = 10;
+    ConfirmLinkingIntroRequest confirm_linking_intro = 11;
   }
 }
 
@@ -238,5 +265,6 @@ message MailboxResponse {
     PublishLinkingBundleResponse publish_linking_bundle = 10;
     FetchLinkingBundleResponse fetch_linking_bundle = 11;
     CloseLinkingResponse close_linking = 12;
+    ConfirmLinkingIntroResponse confirm_linking_intro = 13;
   }
 }

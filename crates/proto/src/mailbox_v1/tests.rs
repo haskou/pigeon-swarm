@@ -10,21 +10,25 @@
 use prost::Message as _;
 
 use super::{
-    ChallengeRequest, CloseLinking, FetchLinkingBundle, Get, IntroQueueKey, IntroTicket,
-    LinkingBundleBytes, MailboxV1Error, Put, PutIntro, ReadIntro, RegistrationRecord, Request,
-    ReserveIntro, Response, WriteProof,
+    ChallengeRequest, CloseLinking, ConfirmLinkingIntro, FetchLinkingBundle, Get, IntroBlobName,
+    IntroBlobNames, IntroQueueKey, IntroTicket, LinkingBundleBytes, MailboxV1Error, Put, PutIntro,
+    ReadIntro, RegistrationRecord, Request, ReserveIntro, Response, WriteProof,
     limits::{
-        ACCOUNT_ID_BYTES, CHALLENGE_NONCE_BYTES, INTRO_QUEUE_KEY_BYTES, INTRO_TICKET_BYTES,
-        LINKING_BUNDLE_BYTES, MAILBOX_ID_BYTES, MAILBOX_PUBLIC_KEY_BYTES, SIGNATURE_BYTES,
+        ACCOUNT_ID_BYTES, CHALLENGE_NONCE_BYTES, INTRO_BLOB_NAME_BYTES, INTRO_QUEUE_KEY_BYTES,
+        INTRO_TICKET_BYTES, LINKING_BUNDLE_BYTES, MAILBOX_ID_BYTES, MAILBOX_PUBLIC_KEY_BYTES,
+        SIGNATURE_BYTES,
     },
     wire,
 };
 use crate::{challenge::ChallengeNonce, mailbox_id::MailboxId};
 
 mod canonical;
+mod confirm;
 mod fields;
+mod first_byte;
 mod limits;
 mod linking;
+mod one_body;
 mod roundtrip;
 
 fn mailbox_id() -> MailboxId {
@@ -113,6 +117,26 @@ fn close_linking() -> CloseLinking {
     }
 }
 
+/// The names `1, 2, ..., count` (first byte), strictly ascending.
+fn ascending_names(count: usize) -> Vec<IntroBlobName> {
+    (1..=count)
+        .map(|index| {
+            let mut name = [0_u8; INTRO_BLOB_NAME_BYTES];
+            name[0] = u8::try_from(index).expect("at most 255 names in a test");
+            IntroBlobName::new(name)
+        })
+        .collect()
+}
+
+fn confirm_linking_intro() -> ConfirmLinkingIntro {
+    ConfirmLinkingIntro {
+        account_id: [0xB0; ACCOUNT_ID_BYTES],
+        names: IntroBlobNames::new(ascending_names(2)).expect("two ascending names"),
+        auth_proof: [0x99; SIGNATURE_BYTES],
+        challenge_nonce: nonce(),
+    }
+}
+
 fn intro_queue_key() -> IntroQueueKey {
     IntroQueueKey::new([9; INTRO_QUEUE_KEY_BYTES])
 }
@@ -132,6 +156,7 @@ fn all_requests() -> Vec<Request> {
         Request::PublishLinkingBundle(linking_bundle()),
         Request::FetchLinkingBundle(fetch_linking_bundle()),
         Request::CloseLinking(close_linking()),
+        Request::ConfirmLinkingIntro(confirm_linking_intro()),
     ]
 }
 
@@ -150,7 +175,9 @@ fn all_responses() -> Vec<Response> {
         Response::PutIntro,
         Response::ReadIntro {
             blobs: vec![vec![3; 5]],
+            names: vec![IntroBlobName::new([0x77; INTRO_BLOB_NAME_BYTES])],
         },
+        Response::ConfirmLinkingIntro,
         Response::TimestampRefused {
             node_time_ms: 1_761_300_000_123,
         },

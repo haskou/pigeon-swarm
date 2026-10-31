@@ -242,21 +242,16 @@ fn a_close_request_padded_with_a_small_unknown_field_is_not_canonical() {
 #[test]
 fn a_second_body_after_a_linking_request_is_refused() {
     // A close request is 137 bytes, inside its cap of 176; a fetch request
-    // appended makes 173 bytes with two bodies. The last body wins in
-    // protobuf, and the cap of that variant (56) stops it.
+    // appended makes 173 bytes with two bodies. The last body would win in
+    // protobuf; the check that the body is the one field of the envelope
+    // refuses it before protobuf runs (SL-PS827 approval item 1).
     let mut bytes = Request::CloseLinking(close_linking()).encode().unwrap();
     bytes.extend(
         Request::FetchLinkingBundle(fetch_linking_bundle())
             .encode()
             .unwrap(),
     );
-    assert_eq!(
-        decode_request_error(&bytes),
-        MailboxV1Error::TooLarge {
-            len: bytes.len(),
-            max: MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES
-        }
-    );
+    assert_eq!(decode_request_error(&bytes), MailboxV1Error::NotCanonical);
 }
 
 #[test]

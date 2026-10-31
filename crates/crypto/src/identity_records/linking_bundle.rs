@@ -35,13 +35,22 @@
 //! [`verified::VerifiedLinkingBundle::verify_for_code`] compares the code's fingerprint
 //! and account). A `VerifiedLinkingBundle` is built only inside `verified.rs`.
 //!
+//! **The proofs of the temporary queue.** The temporary device key signs the
+//! read proof (`crate::intro_read_proof`), the close proof
+//! ([`close_proof::LinkingCloseProof`], §2.6.5) and the confirm
+//! ([`confirm_proof::LinkingConfirmProof`], §2.6.8, over the bytes
+//! `pigeon-proto` builds), each only through a method of
+//! [`temporary::TemporaryIdentity`].
+//!
 //! **Custom construction** (flagged for security review, ADR 0025 §6): the
-//! bundle layout and signature scope, the fingerprint and the close proof.
+//! bundle layout and signature scope, the fingerprint, the close proof and the
+//! confirm proof.
 //! Primitives: libsignal `XEdDSA`, SHA-256 and libsignal's prekey generation;
 //! nothing is hand-rolled.
 
 pub mod bundle;
 pub mod close_proof;
+pub mod confirm_proof;
 pub mod error;
 pub mod fingerprint;
 pub mod target;
@@ -50,6 +59,8 @@ pub mod verified;
 
 #[cfg(test)]
 mod close_tests;
+#[cfg(test)]
+mod confirm_tests;
 #[cfg(test)]
 mod keys_tests;
 #[cfg(test)]

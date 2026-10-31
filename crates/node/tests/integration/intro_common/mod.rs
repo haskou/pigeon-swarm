@@ -18,6 +18,7 @@ use pigeon_node::{
     intro::{
         IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore, PutOutcome, Requester,
         ReserveOutcome,
+        adapters::CryptoLinkingConfirmVerifier,
         ports::{IntroDevices, IntroPortError, IntroQueueKeys, IntroReadVerifier},
     },
 };
@@ -189,6 +190,7 @@ impl Harness {
                 devices: directory.clone(),
                 queue_keys: Arc::new(NamedQueueKeys),
                 verifier: verifier.clone(),
+                confirm_verifier: Arc::new(CryptoLinkingConfirmVerifier::new(&PeerId::random())),
                 clock: clock.clone(),
             },
         )

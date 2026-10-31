@@ -326,7 +326,7 @@ pub fn read_with(
 /// The blobs a `ReadIntro` returned; panics on anything else.
 pub fn blobs_of(response: &Response) -> usize {
     match response {
-        Response::ReadIntro { blobs } => blobs.len(),
+        Response::ReadIntro { blobs, .. } => blobs.len(),
         other => panic!("not a read: {other:?}"),
     }
 }

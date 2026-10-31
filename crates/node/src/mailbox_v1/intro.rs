@@ -10,18 +10,19 @@
 //! of `pigeon_proto::mailbox_v1`). An intro write never has replica treatment
 //! because the message cannot say it has.
 //!
-//! **One answer shape.** `ReserveIntro` and `ReadIntro` refuse as `DENIED`;
+//! **One answer shape.** `ReserveIntro`, `ReadIntro` and `ConfirmLinkingIntro`
+//! refuse as `DENIED`;
 //! `PutIntro` refuses as `DENIED` and, for a blob that does not fit after its
 //! ticket was spent, as `QUOTA_EXCEEDED` (section 2.7 step 2). A store failure
 //! is `INTERNAL`; it is logged without the request.
 
 use libp2p::PeerId;
 use pigeon_proto::mailbox_v1::{
-    ErrorCode, IntroQueueKey, PutIntro, ReadIntro, ReserveIntro, Response,
+    ConfirmLinkingIntro, ErrorCode, IntroQueueKey, PutIntro, ReadIntro, ReserveIntro, Response,
 };
 
 use super::{MailboxV1Service, Peers, denied};
-use crate::intro::{PutOutcome, ReadOutcome, Requester, ReserveOutcome};
+use crate::intro::{ConfirmOutcome, PutOutcome, ReadOutcome, Requester, ReserveOutcome};
 
 impl MailboxV1Service {
     /// The nonce of an "intro read" challenge for `queue`, for any queue key.
@@ -65,11 +66,35 @@ impl MailboxV1Service {
             return denied();
         };
         match intro.read(read, peers.remote) {
-            Ok(ReadOutcome::Blobs(blobs)) => Response::ReadIntro {
-                blobs: blobs.into_iter().map(|blob| blob.bytes).collect(),
-            },
+            Ok(ReadOutcome::Blobs(blobs)) => {
+                let (names, blobs) = blobs
+                    .into_iter()
+                    .map(|blob| (blob.name, blob.bytes))
+                    .unzip();
+                Response::ReadIntro { blobs, names }
+            }
             Ok(ReadOutcome::Denied) => denied(),
             Err(error) => internal(&error, "read_intro failed"),
+        }
+    }
+
+    /// `ConfirmLinkingIntro`: the named blobs of the temporary queue deleted,
+    /// or `DENIED` (ADR 0025 section 2.8.3). Expired invitations are closed
+    /// first, so a confirm after the end of the grace finds no binding even
+    /// before the periodic sweep has run.
+    pub(super) fn confirm_linking_intro(
+        &self,
+        peers: Peers<'_>,
+        confirm: &ConfirmLinkingIntro,
+    ) -> Response {
+        self.expire_linking();
+        let Some(intro) = &self.intro else {
+            return denied();
+        };
+        match intro.confirm_linking(confirm, peers.remote) {
+            Ok(ConfirmOutcome::Confirmed) => Response::ConfirmLinkingIntro,
+            Ok(ConfirmOutcome::Denied) => denied(),
+            Err(error) => internal(&error, "confirm_linking_intro failed"),
         }
     }
 }

@@ -144,7 +144,10 @@ restart of the app ends the invitation; the user starts again.
   linking bundle under the account key (which would name the real `AccountId`). `TemporaryIdentity` is never built
   from a seed. Its zeroize-on-drop is proven by a compile-time test bound to the **types of its fields** (each field
   type must implement `ZeroizeOnDrop`, as for the CB1 secret types, ADR 0011 §2.6), never by a hand-written marker
-  implementation on the outer type.
+  implementation on the outer type. **Amendment PS-827:** besides the bundle, the temporary device key signs the
+  read proof and the close proof of the temporary queue (2.6), and the confirm of 2.6.8; in `pigeon-crypto`
+  `TemporaryIdentity` has a third exit for it, `sign_linking_confirm`, over the bytes of 2.6.8 for the queue key it
+  derives itself, (temporary account, 1), and nothing else; the node verifies through `DeviceAuthPublicKey`.
 - **The temporary session record** (2.8.1) is memory only on both devices, a secret type under the same rules, and is
   never written to the session store, SQLCipher or a log.
 - **Residual (ADR 0001 §3, [A1] and [A15]).** libsignal's own prekey and session records at `b2a5c30`, and its internal
@@ -295,15 +298,43 @@ message CloseLinkingRequest {
 }
 message CloseLinkingResponse {}
 
+// Amendment PS-827 (2.6.8, 2.8.3 "The confirm"): one name per blob of a read
+// answer, and the confirm of the temporary queue.
+message ReadIntroResponse {
+  repeated bytes blobs = 1;    // unchanged: oldest first, at most 64 blobs and 1 MiB
+  repeated bytes names = 2;    // one per blob, in the order of blobs: SHA-256 of the blob, exactly 32 bytes
+}
+message ConfirmLinkingIntroRequest {
+  bytes account_id = 1;        // the temporary account, exactly 32 bytes
+  repeated bytes names = 2;    // 1 to 64 names, each exactly 32 bytes, strictly ascending
+  bytes auth_proof = 3;        // XEdDSA by the temporary device key over pigeon.linking-confirm.v1, exactly 64 bytes
+  bytes challenge_nonce = 4;   // the nonce of an INTRO_READ challenge for the temporary queue, exactly 32 bytes
+}
+message ConfirmLinkingIntroResponse {}
+
 // MailboxRequest.body:  publish_linking_bundle = 8; fetch_linking_bundle = 9; close_linking = 10;
+//                       confirm_linking_intro = 11;
 // MailboxResponse.body: publish_linking_bundle = 10; fetch_linking_bundle = 11; close_linking = 12;
+//                       confirm_linking_intro = 13;
 ```
 
 - **Caps**, with the `FIELD_OVERHEAD` bound of `crates/proto/src/mailbox_v1/limits.rs` (12 bytes per field and per
   envelope): `PublishLinkingBundleRequest` 1 881 + 2 x 12 = **1 905**; `FetchLinkingBundleRequest` 32 + 2 x 12 = **56**;
   `FetchLinkingBundleResponse` **1 905**; `CloseLinkingRequest` 32 + 64 + 32 + 4 x 12 = **176**; the empty responses fit
   `MAX_SMALL_RESPONSE_BYTES`. PS-594 adds them with compile-time checks; `MAX_REQUEST_BYTES` and `MAX_RESPONSE_BYTES`
-  do not change (the `Put` messages stay the largest).
+  do not change (the `Put` messages stay the largest). **Amendment PS-827:** `ConfirmLinkingIntroRequest`
+  32 + 64 x (32 + 12) + 64 + 32 + 4 x 12 = **2 992**, enforced by the `pigeon-proto` decoder from the first byte of
+  the envelope (the `pigeon-net` stream read keeps `MAX_REQUEST_BYTES` for field 11 until it gains a per-field cap;
+  the decoder refuses the excess before protobuf reads it). The canonical envelope holds only its body, so its first
+  byte is the tag of a body field (1 to 11, wire type 2); the decoder takes the cap of that variant from it for every
+  request, and refuses any other first byte before protobuf runs: a one-byte tag of another field (a leading unknown
+  field) as not canonical, any other byte as malformed. Protobuf would otherwise skip the leading field and parse a
+  confirm of about 131 000 empty names under the overall cap (SL-PS827 item 1). Also before protobuf runs, the body
+  must be the one field of the envelope: its length varint is minimal and ends exactly at the end of the request,
+  bytes after it are not canonical and a body cut short is malformed, because a protobuf `oneof` keeps the last body
+  and a short put followed by a confirm body would pass the cap of a put (SL-PS827 approval item 1);
+  `ReadIntroResponse` with its names 1 MiB + 64 x (12 + 32 + 12) + 2 x 12 = **1 052 184** bytes at most, which
+  stays within `MAX_RESPONSE_BYTES` (1 MiB + 4 096), checked at compile time; neither overall cap changes.
 - **Answers** reuse the existing codes: `INVALID` for a size, structure or key-form failure; `DENIED` for every
   authenticity failure, an unknown or expired temporary account, a refused close and a refused fetch (one answer, as
   elsewhere on this protocol); `QUOTA_EXCEEDED` for the publish rate and the live caps, which concern only the
@@ -314,8 +345,8 @@ message CloseLinkingResponse {}
   version floor, is never replicated, lives for minutes and exists only to open the temporary intro queue, which is
   part of the mailbox protocol's intro service (ADR 0021 §2.12 puts intro requests on the mailbox protocol). Putting it
   in the directory would add a record kind with none of the directory's rules.
-- **Connection class** (ADR 0021 §2.13): all three requests and the `LINKING_CLOSE` challenge are **class N** (they
-  name an account). The existing device's fetch, `ReserveIntro` and `PutIntro` therefore never share a connection with
+- **Connection class** (ADR 0021 §2.13): all three requests, the `LINKING_CLOSE` challenge and (amendment PS-827)
+  `ConfirmLinkingIntro` are **class N** (they name an account). The existing device's fetch, `ReserveIntro` and `PutIntro` therefore never share a connection with
   its own-mailbox requests. The new device has no account yet, so nothing it sends is class U.
 
 ### 2.6 The node
@@ -457,6 +488,58 @@ dropped when full again, as in PS-128.
 
 The node never stores the linking nonce (it never sees it), the seed or any grant in clear. An `AccountId`, a queue key
 or a prefix is never written to a log line at info level or above (ADR 0014 §2.10, ADR 0021 §2.1).
+
+#### 2.6.8 `ConfirmLinkingIntro` (amendment PS-827)
+
+The new device deletes blobs of its temporary intro queue that it has processed, so a read capped at 64 blobs or
+1 MiB can page past them (2.8.3, "Paging a capped answer"). The confirm is a deletion under the temporary device key,
+not an answer to a writer.
+
+**Blob names.** `ReadIntroResponse` names each blob it returns by `SHA-256(blob)`, 32 bytes, in the order of the
+blobs. The name is the plain digest, so the new device can recompute it from the bytes it holds. It is not the row id
+of the node's store: those ids are one counter over every queue, and their gaps would tell the reader how many intro
+blobs others wrote. The name needs no storage and no schema change (it is computed from the stored bytes), is the same
+on every read and after a restart, and tells the reader nothing it does not already hold. Two identical blobs of one
+queue share a name, and a confirm of that name deletes both; the reader processed that content either way.
+
+**The signed bytes**, by the **temporary device key** (a device-auth-key domain), node-bound like the close proof:
+
+```text
+pigeon.linking-confirm.v1 || u8 len(node_peer_id) || node_peer_id || queue_key (32) || nonce (32) || u8 n || name_1 (32) || ... || name_n (32)
+```
+
+Domain `pigeon.linking-confirm.v1`, 25 ASCII bytes; prefix-free against every registered domain (it differs from
+`pigeon.linking-close.v1` at byte 16 and from `pigeon.intro-read.v1` at byte 7, counting from 0). `queue_key` is
+`intro_queue_key(account_id, 1)`, the subject of the challenge. `node_peer_id` is the peer id the authenticated
+connection proved, never a value from a message. `1 <= n <= 64` (`MAX_GET_BLOBS`) and the names are in strictly
+ascending byte order, so one set of names has one encoding and no name appears twice; the request carries the names
+in that order, and a request that breaks it is refused at decode. The bytes are built by
+`pigeon_proto::mailbox_v1::linking_confirm_signed_bytes` and are never parsed back.
+
+1. Size (2 992, from the first byte); decode; exact lengths; 1 to 64 names, strictly ascending (`INVALID`).
+2. Expired invitations are closed first (2.6.3), so a confirm after the end of the grace finds no binding even before
+   the periodic sweep.
+3. The nonce: a challenge entry with the purpose `INTRO_READ` (ADR 0021 §2.4: the intro confirm redeems the intro
+   read purpose), the subject `queue_key`, the same authenticated `PeerId`, not expired; it is consumed whatever the
+   rest answers (`DENIED` otherwise). A replayed confirm finds its nonce spent.
+4. The owner, under the state lock: the temporary device key the queue is bound to. A device's own intro queue has no
+   linking binding and is never confirmed here.
+5. The proof, verified with the lock released, against the owner, or against the service's stand-in key when there is
+   no binding, so a closed, expired or foreign queue costs the same signature check as a bound queue with a bad proof
+   (SL-PS584 F3); a canonical scalar is required (`DENIED` otherwise).
+6. The owner again under the lock (the invitation may have closed during the verify; `DENIED`), then the oldest window
+   of the queue that `ReadIntro` would answer (64 blobs, 1 MiB). The names of that window are hashed with the lock
+   released; the owner is checked a third time under the lock, and the blobs of the window whose name the request
+   lists are deleted and their writers' shares released (ADR 0021 §2.7). Answer `ConfirmLinkingIntroResponse`,
+   whatever the number deleted.
+
+**Why the window is enough.** A device names only blobs a read returned, and a read returns the oldest blobs up to the
+caps. Later writes come after them, and deletes only remove blobs, so every named blob still stored is inside the
+oldest window: the confirm never reads or hashes more than a read returns. A name outside the window (deleted,
+expired, never served) deletes nothing and is not an error, so the answer does not count.
+
+**What it stores.** Nothing: a confirm deletes rows and releases shares, and a refused confirm deletes nothing. The
+only state it changes besides the deletion is the spent challenge.
 
 ### 2.7 The existing device: fetch, authentication and refusals
 
@@ -678,15 +761,14 @@ Then, over the blobs:
     with the rest when a second account appears), and a blob that failed N1 to N5 stays out of the one-account
     decision exactly as above. Confirming the processed blobs also releases the writers' share of the intro budget
     (ADR 0021 §2.7), so the caps cannot pin the reader to the first page.
-  - **The confirm does not exist yet.** Today `ReadIntroResponse` names no blob, no confirm request is wired for the
-    temporary queue (`IntroService::confirm` is not called), and PS-162 covers the intro queues of account devices,
-    not the temporary bundle key. The confirm is delivered by two cards: **PS-827** (node) puts a fixed-length name
-    in `ReadIntroResponse` for each blob and adds a confirm of the temporary queue that is signed by the temporary
-    device key over a canonical, domain-separated input (node peer id, queue, nonce, strictly ordered fixed-length
-    names, at most `MAX_GET_BLOBS`) and checked in constant work as for `ReadIntro` (SL-PS584 F3); the domain
-    string and the encoding are fixed by PS-827 and are not set here. **PS-828** (SDK) judges, then confirms what it
-    judged, dedupes by name instead of the positional skip, pages by both caps with the full-answer rule above, and
-    pins the R2 bound with a test. Until both land, the code still applies the count-only rule: after a
+  - **The confirm on the wire (PS-827).** `ReadIntroResponse` names each blob by `SHA-256(blob)`, and
+    `ConfirmLinkingIntro` deletes named blobs of the temporary queue under a proof by the temporary device key over
+    the domain `pigeon.linking-confirm.v1` (node peer id, queue key, the nonce of an intro read challenge, 1 to
+    `MAX_GET_BLOBS` names in strictly ascending order), checked in constant work as for `ReadIntro` (SL-PS584 F3):
+    wire, limits and order of checks in 2.5 and 2.6.8. PS-162 still covers the intro queues of account devices.
+    **PS-828** (SDK) judges, then confirms what it judged, dedupes by name instead of the positional skip, pages by
+    both caps with the full-answer rule above, and pins the R2 bound with a test; it needs the temporary bundle to
+    sign the confirm, as it signs the read and the close proofs (2.1). Until both land, the code still applies the count-only rule: after a
     64-blob answer the reader keeps waiting to the end of the grace and accepts nothing (it fails closed), and the
     byte-truncation escape above exists in code but cannot occur at the default 1 GiB quota, where the 1 MiB queue
     cap leaves no answer truncated by bytes.
@@ -1378,6 +1460,7 @@ seed, the grants or their number | Not protected in v1".
 | `pigeon.linking-bundle.v1` | 24 | signing domain (identity key) | `XEdDSA` by a temporary identity key | the linking bundle (2.3) |
 | `pigeon.linking-fingerprint.v1` | 29 | hash prefix | SHA-256 of a 1 881-byte linking bundle | the fingerprint of the code (2.4) |
 | `pigeon.linking-close.v1` | 23 | signing domain (device auth key) | `XEdDSA` by a temporary device key, node-bound | the close proof (2.6.5) |
+| `pigeon.linking-confirm.v1` | 25 | signing domain (device auth key) | `XEdDSA` by a temporary device key, node-bound | the confirm of the temporary queue (2.6.8; amendment PS-827, ADR 0001 [A29]) |
 
 The three are prefix-free against each other and against every registered string (no registered string starts with
 `pigeon.l`), follow `pigeon.<purpose>.v<N>`, and start with `p`. They are rows of the ADR 0001 [A4] table and lines in
@@ -1751,3 +1834,4 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-10-30 | PS-606 (applies ADR 0026 section 9, Accepted; reviews SL-PS594 F3 and SL-PS026Q; follow-up of card PS-710) | ADR 0026 section 9 option H, exact text: 2.7 gets E7a (the linking can finish, before E8); 2.8.2 gets the trailer of client-endpoint hints after the entry table and the payload length `87 + sum of entry lengths + trailer length`; 2.8.3 N3 also parses the trailer and a new step N9 reaches the account's networks through it (up to two distinct nodes per network, class N to the first and class U to the second); 2.8.4 sends the reply on a network that the new device reached; the 2.14 bullet on private-only accounts is replaced by "Private networks are reached through hints (ADR 0026)". The 2.13 F-R2a bullet says the text is applied; the byte value of the public network id stays open (card PS-605). The old 2.14 bullet that section 9 quotes ("follow-up F-R2a, 2.13") had been reworded by PS-736, so the whole current bullet is replaced. 2.6.1: a refused publish costs at most three canonical-key (torsion) checks plus three `XEdDSA` verifications. 2.6.2 and 2.13: `VerifiedLinkingBundle::verify` is staged (`parse`, `check_keys`, `CanonicalLinkingBundle::verify`), so the node runs steps 9 to 11 before step 12 (the code did this since PS-594). The paragraph "Residuals R12 and R13" states the built state of PS-710 (offered-key record, next list above `max(kept, held, fetched)`). New paragraph in 2.8.4 "Recovery needs a `DeviceList` and takes its device id from the join" (A9 applied to recovery; spec §3.5 and the decision log). 2.8.2 "Room" and "Which entries the message takes": the trailer comes out of the room (about 172 000 bytes remain for grants at the worst case, under 1 % lost at the typical case, figures of ADR 0026 §4.2; the 82 497-byte trailer maximum is the figure of ADR 0026 §4.2); the 190 000-byte bound is kept as the room that entries and trailer share, and the own grants still fit. Spec §3.2 step 1: the private-network refusal now reads as ADR 0025 2.14 "Refusals under (a)" (PS-616). No other value changed |
 | 2026-10-31 | PS-815 (AUD-NOD M4) | Reverses the ND5 eviction recorded on 2026-10-27: the tracked publish buckets stay bounded by `--max-incoming-connections`, but at the bound a new source prefix is refused with `QUOTA_EXCEEDED` (after the buckets that are full again were dropped) instead of evicting the oldest bucket, because eviction let an attacker that rotates prefixes reset a victim's limit. The residual of PS-128 is gone; the cost is the lockout of new prefixes counted in T4 and R2 |
 | 2026-10-31 | PS-700 | 2.8.3 N6: a capped `ReadIntro` answer (64 blobs or 1 MiB) is paged by confirming every processed blob, including the blobs dropped at N1 to N5, and an answer is full at 64 blobs or at more than 768 KiB of blob bytes; N6 accepts only after a not-full answer, which closes the escape of a count-only rule above a 1 GiB quota. The confirm is a read-side deletion under the temporary device key, not an acceptance; the one-account rule and the treatment of junk are unchanged. The confirm does not exist yet: the wire changes (blob names in `ReadIntroResponse`, a signed confirm of the temporary queue) come with card PS-827, and the SDK reader with PS-828. R2 gets the queue-full residual with its cost (one source prefix, 4 tickets at the default quota), accepted pending user sign-off, cross-referenced to R8. No primitive or node value changed. |
+| 2026-10-31 | PS-827 (node; security-lead reviews the construction) | 2.1 (the temporary device key signs the confirm, `TemporaryIdentity::sign_linking_confirm`), 2.5, new 2.6.8, 2.8.3 N6 "The confirm", 2.12: `ReadIntroResponse` carries one 32-byte name per blob, `SHA-256(blob)` (not the store's row id, whose gaps would count other writers); new `ConfirmLinkingIntro` (request 11, response 13, cap 2 992 bytes) deletes named blobs of the temporary queue under an `XEdDSA` proof by the temporary device key over `pigeon.linking-confirm.v1 \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| queue_key \|\| nonce \|\| u8 n \|\| names`, 1 to 64 names strictly ascending; the nonce is an `INTRO_READ` challenge (ADR 0021 §2.4); constant-work verify against the stand-in key for an unbound queue (SL-PS584 F3); `DENIED` and nothing deleted after close or expiry. New registry row `pigeon.linking-confirm.v1` (ADR 0001 [A29]) |

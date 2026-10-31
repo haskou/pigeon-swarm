@@ -11,7 +11,9 @@
 //! ([`Response::TimestampRefused`], §2.5 step 4). `KEY_CONFLICT` is gone.
 //! ADR 0025 §2.5 adds the device-linking messages (`PublishLinkingBundle`,
 //! `FetchLinkingBundle`, `CloseLinking`, and the `LinkingClose` challenge
-//! purpose), additive inside version 1 (ADR 0012 V10).
+//! purpose), additive inside version 1 (ADR 0012 V10). ADR 0025 §2.8.3 adds
+//! the blob names of `ReadIntroResponse` ([`IntroBlobName`]) and
+//! `ConfirmLinkingIntro`, which deletes named blobs of the temporary queue.
 //!
 //! What this module guarantees, before any other code sees a message:
 //!
@@ -34,6 +36,8 @@
 //! replay window and the replica treatment. The signing bytes are built by
 //! `pigeon-crypto`.
 
+mod blob_names;
+mod confirm_statement;
 mod domains;
 mod error;
 mod identifiers;
@@ -46,13 +50,15 @@ mod response;
 #[cfg(test)]
 mod tests;
 
+pub use blob_names::{IntroBlobName, IntroBlobNames};
+pub use confirm_statement::{ConfirmStatementError, linking_confirm_signed_bytes};
 pub use domains::{
-    INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN, MAILBOX_KEYS_DOMAIN,
-    MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
+    INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN, LINKING_CONFIRM_DOMAIN,
+    MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
 };
 pub use error::{MailboxField, MailboxV1Error};
 pub use identifiers::{ChallengePurpose, IntroQueueKey, IntroTicket};
-pub use linking::{CloseLinking, FetchLinkingBundle, LinkingBundleBytes};
+pub use linking::{CloseLinking, ConfirmLinkingIntro, FetchLinkingBundle, LinkingBundleBytes};
 pub use messages::{
     ChallengeRequest, Get, Put, PutIntro, ReadIntro, Request, ReserveIntro, Response, WriteProof,
 };
@@ -127,6 +133,19 @@ fn check_blob(blob: &[u8]) -> Result<(), MailboxV1Error> {
     }
     if blob.len() > MAX_BLOB_BYTES {
         return Err(MailboxV1Error::BlobTooLarge(blob.len()));
+    }
+    Ok(())
+}
+
+/// The blobs of an intro read answer and their names: the blob limits, and one
+/// name per blob (ADR 0025 §2.8.3). Each name's length is fixed by its type.
+fn check_named_blobs(blobs: &[Vec<u8>], names: &[IntroBlobName]) -> Result<(), MailboxV1Error> {
+    check_blobs(blobs)?;
+    if names.len() != blobs.len() {
+        return Err(MailboxV1Error::NameCountMismatch {
+            blobs: blobs.len(),
+            names: names.len(),
+        });
     }
     Ok(())
 }

@@ -161,7 +161,7 @@ impl LinkingNode for Libp2pNode<ClassN> {
             challenge_nonce: nonce,
         });
         match self.connection.request(request.into()).await? {
-            Response::ReadIntro { blobs } => Ok(blobs),
+            Response::ReadIntro { blobs, .. } => Ok(blobs),
             other => Err(unexpected(&other)),
         }
     }

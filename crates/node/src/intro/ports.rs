@@ -6,7 +6,7 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        IntroQueueKey,
+        IntroBlobNames, IntroQueueKey,
         limits::{ACCOUNT_ID_BYTES, SIGNATURE_BYTES},
     },
 };
@@ -59,6 +59,27 @@ pub trait IntroReadVerifier: Send + Sync {
         account_id: &[u8; ACCOUNT_ID_BYTES],
         device_id: u8,
         nonce: &ChallengeNonce,
+        proof: &[u8; SIGNATURE_BYTES],
+    ) -> bool;
+}
+
+/// Port: the authorization of a `ConfirmLinkingIntro` (ADR 0025 section
+/// 2.8.3): whether `proof` is the signature of the temporary device key `key`
+/// over the confirm of `names` in `queue`, at this node, under the challenge
+/// `nonce`. The signed bytes are
+/// [`pigeon_proto::mailbox_v1::linking_confirm_signed_bytes`]; the node peer id
+/// is the implementation's own, never a value from the request. The service
+/// decides which key is asked (the linking binding, or the stand-in key) and
+/// what a refusal answers.
+pub trait LinkingConfirmVerifier: Send + Sync {
+    /// Whether `proof` authorizes deleting `names` from `queue` under `nonce`,
+    /// as a signature of `key`.
+    fn verifies(
+        &self,
+        key: &DeviceAuthPublicKey,
+        queue: &IntroQueueKey,
+        nonce: &ChallengeNonce,
+        names: &IntroBlobNames,
         proof: &[u8; SIGNATURE_BYTES],
     ) -> bool;
 }

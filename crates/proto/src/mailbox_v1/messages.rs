@@ -10,8 +10,8 @@
 use std::fmt;
 
 use super::{
-    ChallengePurpose, CloseLinking, FetchLinkingBundle, IntroQueueKey, IntroTicket,
-    LinkingBundleBytes, RegistrationRecord,
+    ChallengePurpose, CloseLinking, ConfirmLinkingIntro, FetchLinkingBundle, IntroBlobName,
+    IntroQueueKey, IntroTicket, LinkingBundleBytes, RegistrationRecord,
     limits::{ACCOUNT_ID_BYTES, SIGNATURE_BYTES},
     wire::ErrorCode,
 };
@@ -202,6 +202,9 @@ pub enum Request {
     FetchLinkingBundle(FetchLinkingBundle),
     /// `CloseLinkingRequest`: the new device withdraws the invitation (§2.6.5).
     CloseLinking(CloseLinking),
+    /// `ConfirmLinkingIntroRequest`: the new device deletes blobs of its
+    /// temporary intro queue that it has processed (§2.8.3).
+    ConfirmLinkingIntro(ConfirmLinkingIntro),
 }
 
 /// A validated response.
@@ -230,10 +233,13 @@ pub enum Response {
     },
     /// `PutIntroResponse`: the blob is stored in the intro queue.
     PutIntro,
-    /// `ReadIntroResponse`: the intro blobs, oldest first.
+    /// `ReadIntroResponse`: the intro blobs, oldest first, and their names.
     ReadIntro {
         /// The queue contents returned.
         blobs: Vec<Vec<u8>>,
+        /// One name per blob, in the order of `blobs`: the `SHA-256` of the
+        /// blob (ADR 0025 §2.8.3). Identical blobs share a name.
+        names: Vec<IntroBlobName>,
     },
     /// `PublishLinkingBundleResponse`: the bundle is stored (or already was,
     /// a byte-identical retry).
@@ -245,6 +251,9 @@ pub enum Response {
     },
     /// `CloseLinkingResponse`: the invitation is gone.
     CloseLinking,
+    /// `ConfirmLinkingIntroResponse`: the named blobs that were still stored
+    /// are gone. It does not say how many there were.
+    ConfirmLinkingIntro,
     /// `TimestampRefusedResponse`: the `Put` timestamp is outside the replay
     /// window. Carries the node's clock so the client can correct its offset
     /// (ADR 0021 §2.5 step 4).
@@ -270,12 +279,13 @@ impl fmt::Debug for Response {
             Self::PutIntro => f.write_str("PutIntro"),
             Self::PublishLinkingBundle => f.write_str("PublishLinkingBundle"),
             Self::CloseLinking => f.write_str("CloseLinking"),
+            Self::ConfirmLinkingIntro => f.write_str("ConfirmLinkingIntro"),
             Self::FetchLinkingBundle { bundle } => f
                 .debug_struct("FetchLinkingBundle")
                 .field("bundle", bundle)
                 .finish(),
             Self::Get { blobs: list } => blobs(f, "Get", list),
-            Self::ReadIntro { blobs: list } => blobs(f, "ReadIntro", list),
+            Self::ReadIntro { blobs: list, .. } => blobs(f, "ReadIntro", list),
             Self::Challenge { nonce } => f.debug_struct("Challenge").field("nonce", nonce).finish(),
             Self::ReserveIntro { ticket } => f
                 .debug_struct("ReserveIntro")

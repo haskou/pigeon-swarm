@@ -17,10 +17,13 @@
 //!   replica flag, the timestamp, the registration, the digest and the write
 //!   signature, the replay checks and then the quota, in that order, with
 //!   nothing stored before the proof verified.
-//! - **`ReserveIntro`**, **`PutIntro`**, **`ReadIntro`** and the `Challenge`
-//!   with the purpose "intro read" are handed to the [`IntroService`] when the
-//!   node serves intro queues (ADR 0021 section 2.7). Without one they are
-//!   answered `DENIED`.
+//! - **`ReserveIntro`**, **`PutIntro`**, **`ReadIntro`**,
+//!   **`ConfirmLinkingIntro`** and the `Challenge` with the purpose "intro
+//!   read" are handed to the [`IntroService`] when the node serves intro queues
+//!   (ADR 0021 section 2.7, ADR 0025 section 2.8.3). Without one they are
+//!   answered `DENIED`. A confirm finds a binding only for a temporary queue the
+//!   [`LinkingService`] opened, so on a node that does not serve device linking
+//!   it is always `DENIED`.
 //! - **`PublishLinkingBundle`**, **`FetchLinkingBundle`**, **`CloseLinking`**
 //!   and the `Challenge` with the purpose "linking close" are handed to the
 //!   [`LinkingService`] when the node serves
@@ -125,8 +128,9 @@ impl MailboxV1Service {
         }
     }
 
-    /// Serves the intro requests (`ReserveIntro`, `PutIntro`, `ReadIntro` and
-    /// the intro read challenge) with `intro`. Without this they are `DENIED`.
+    /// Serves the intro requests (`ReserveIntro`, `PutIntro`, `ReadIntro`,
+    /// `ConfirmLinkingIntro` and the intro read challenge) with `intro`.
+    /// Without this they are `DENIED`.
     #[must_use]
     pub fn serving_intro(mut self, intro: Arc<IntroService>) -> Self {
         self.intro = Some(intro);
@@ -168,6 +172,8 @@ impl MailboxV1Service {
             Request::PublishLinkingBundle(bundle) => self.publish_linking(peers, bundle),
             Request::FetchLinkingBundle(fetch) => self.fetch_linking(fetch),
             Request::CloseLinking(close) => self.close_linking(peers, close),
+            // ADR 0025 §2.8.3: the confirm of the temporary intro queue (PS-827).
+            Request::ConfirmLinkingIntro(confirm) => self.confirm_linking_intro(peers, confirm),
             Request::Challenge(ChallengeRequest::LinkingClose(queue)) => {
                 self.close_linking_challenge(queue, peers.remote)
             }

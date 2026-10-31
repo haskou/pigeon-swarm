@@ -134,7 +134,8 @@ fn debug_forms_never_show_blob_signature_or_key_bytes() {
         format!(
             "{:?}",
             Response::ReadIntro {
-                blobs: vec![vec![0xEE; 16]]
+                blobs: vec![vec![0xEE; 16]],
+                names: vec![IntroBlobName::new([0xEE; INTRO_BLOB_NAME_BYTES])],
             }
         ),
     ];

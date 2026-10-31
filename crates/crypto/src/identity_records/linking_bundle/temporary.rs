@@ -12,12 +12,16 @@
 //! drawn by the OS generator through the aborting draw path, ADR 0013 row 14),
 //! the temporary device authentication key (row 9, OS only), the private halves
 //! of the signed prekey and the Kyber prekey (rows 13 and 14; no one-time
-//! prekey) as the prekey set of device [`LINKING_DEVICE_ID`](super::verified::LINKING_DEVICE_ID),
+//! prekey) as the prekey set of device [`LINKING_DEVICE_ID`],
 //! and the 16-byte linking nonce (row 16, OS only, no domain). The registration
 //! id and the public halves are public data. The identity key and the prekey
 //! set are held in the types a first message is opened with, so the
 //! provisioning open (`session::linking`, ADR 0025 §2.8.1) borrows them and
 //! never copies a secret out.
+//!
+//! Besides the bundle, the temporary device key signs exactly three proofs of
+//! the temporary intro queue (ADR 0025 §2.1, amendment PS-827): the read proof,
+//! the close proof and the confirm, each through its own method here.
 //!
 //! No `Clone`, `Debug`, `Display`, `Serialize`, bytes getter, wrap or store.
 //! The libsignal `PrivateKey` and `KeyPair` values that exist for the length of
@@ -31,13 +35,15 @@ use zeroize::ZeroizeOnDrop;
 
 use super::bundle::{Fields, LinkingBundle};
 use super::close_proof::LinkingCloseProof;
+use super::confirm_proof::LinkingConfirmProof;
 use super::error::{LinkingBundleError, internal};
-use super::verified::{LINKING_DEVICE, VerifiedLinkingBundle, signed_message};
+use super::verified::{LINKING_DEVICE, LINKING_DEVICE_ID, VerifiedLinkingBundle, signed_message};
 use crate::account::AccountId;
 use crate::clock::{Clock, epoch_millis};
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::intro_queue_key::intro_queue_key;
 use crate::intro_read_proof::IntroReadProof;
 use crate::keys::{
     CurvePrivateKey, CurvePublicKey, KemPublicKey, SIGNATURE_LEN, generate_kem_pair, generate_pair,
@@ -49,6 +55,7 @@ use crate::registration_id::RegistrationId;
 use crate::secret::Secret;
 use crate::session::first_message::ReceiverDevice;
 use pigeon_proto::challenge::ChallengeNonce;
+use pigeon_proto::mailbox_v1::IntroBlobNames;
 
 /// Length of the linking nonce (ADR 0025 §2.1, value LV4): 128 random bits.
 pub const LINKING_NONCE_BYTES: usize = 16;
@@ -221,12 +228,12 @@ impl TemporaryIdentity {
     }
 
     /// Signs the read proof of the temporary intro queue (device id
-    /// [`LINKING_DEVICE_ID`](super::verified::LINKING_DEVICE_ID)) at the node
+    /// [`LINKING_DEVICE_ID`]) at the node
     /// that issued `challenge_nonce`, with the temporary device key (ADR 0025
     /// §2.6.4 and ADR 0021 §2.7). The key itself stays inside this type: it
-    /// signs only this proof and the close proof, and has no wrap, store or
-    /// other signing exit (ADR 0025 §2.1). `node_peer_id` is the peer id the
-    /// authenticated connection proved.
+    /// signs only this proof, the close proof and the confirm, and has no
+    /// wrap, store or other signing exit (ADR 0025 §2.1). `node_peer_id` is
+    /// the peer id the authenticated connection proved.
     ///
     /// # Errors
     ///
@@ -243,6 +250,35 @@ impl TemporaryIdentity {
             &self.account_id(),
             LINKING_DEVICE,
             challenge_nonce,
+        )
+    }
+
+    /// Signs the confirm that deletes `names` from the temporary intro queue
+    /// at the node that issued `challenge_nonce` (an `INTRO_READ` challenge),
+    /// with the temporary device key (ADR 0025 §2.6.8 and §2.8.3). The queue is not a
+    /// parameter: the signed queue key is always the one of (temporary
+    /// account, device [`LINKING_DEVICE_ID`]),
+    /// the queue this key reads, so it can confirm no other queue.
+    /// `node_peer_id` is the peer id the authenticated connection proved;
+    /// `names` are canonical by type (1 to 64, strictly ascending).
+    ///
+    /// # Errors
+    ///
+    /// [`MailboxProofError::NodePeerId`] for an empty or over-long peer id;
+    /// [`MailboxProofError::Internal`] if signing fails.
+    pub fn sign_linking_confirm(
+        &self,
+        node_peer_id: &[u8],
+        challenge_nonce: &ChallengeNonce,
+        names: &IntroBlobNames,
+    ) -> Result<LinkingConfirmProof, MailboxProofError> {
+        let queue = intro_queue_key(self.account_id().as_bytes(), LINKING_DEVICE_ID);
+        LinkingConfirmProof::sign(
+            &self.device_key,
+            node_peer_id,
+            &queue,
+            challenge_nonce,
+            names,
         )
     }
 

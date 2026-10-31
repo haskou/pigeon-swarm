@@ -192,6 +192,7 @@ derive Clone for identity_records::device_list::observation::observed_set::Obser
 derive Clone for identity_records::identity_doc::VerifiedIdentityDoc
 derive Clone for identity_records::linking_bundle::bundle::LinkingBundle
 derive Clone for identity_records::linking_bundle::close_proof::LinkingCloseProof
+derive Clone for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 derive Clone for identity_records::linking_bundle::error::LinkingBundleError
 derive Clone for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Clone for identity_records::linking_bundle::target::VerifiedLinkingTarget
@@ -259,6 +260,7 @@ derive Copy for identity_records::device_list::observation::notice::OwnDeviceNot
 derive Copy for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 derive Copy for identity_records::device_list::observation::observed_set::ObservedKeyState
 derive Copy for identity_records::linking_bundle::close_proof::LinkingCloseProof
+derive Copy for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 derive Copy for identity_records::linking_bundle::error::LinkingBundleError
 derive Copy for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Copy for intro_read_proof::IntroReadProof
@@ -324,6 +326,7 @@ derive Debug for identity_records::device_list::observation::observed_set::Obser
 derive Debug for identity_records::device_list::observation::transition::ObservedTransition
 derive Debug for identity_records::identity_doc::VerifiedIdentityDoc
 derive Debug for identity_records::linking_bundle::close_proof::LinkingCloseProof
+derive Debug for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 derive Debug for identity_records::linking_bundle::error::LinkingBundleError
 derive Debug for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Debug for identity_records::profile::ProfileContent
@@ -395,6 +398,7 @@ derive Eq for identity_records::device_list::observation::observed_set::Observed
 derive Eq for identity_records::device_list::observation::transition::ObservedTransition
 derive Eq for identity_records::identity_doc::VerifiedIdentityDoc
 derive Eq for identity_records::linking_bundle::close_proof::LinkingCloseProof
+derive Eq for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 derive Eq for identity_records::linking_bundle::error::LinkingBundleError
 derive Eq for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Eq for identity_records::profile::ProfileContent
@@ -503,6 +507,7 @@ derive PartialEq for identity_records::device_list::observation::observed_set::O
 derive PartialEq for identity_records::device_list::observation::transition::ObservedTransition
 derive PartialEq for identity_records::identity_doc::VerifiedIdentityDoc
 derive PartialEq for identity_records::linking_bundle::close_proof::LinkingCloseProof
+derive PartialEq for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 derive PartialEq for identity_records::linking_bundle::error::LinkingBundleError
 derive PartialEq for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive PartialEq for identity_records::profile::ProfileContent
@@ -678,6 +683,7 @@ fn identity_records::linking_bundle::bundle::LinkingBundle::parse(bytes:&[u8])->
 fn identity_records::linking_bundle::close_proof::LinkingCloseProof::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 fn identity_records::linking_bundle::close_proof::LinkingCloseProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn identity_records::linking_bundle::close_proof::LinkingCloseProof::verify(&self,bundle:&VerifiedLinkingBundle,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<(),MailboxProofError>
+fn identity_records::linking_bundle::confirm_proof::LinkingConfirmProof::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 fn identity_records::linking_bundle::fingerprint::LinkingFingerprint::from_bytes(bytes:&[u8])->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::target::VerifiedLinkingTarget::from_verified_bundle(bundle:&VerifiedLinkingBundle)->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::account_id(&self)->AccountId
@@ -687,6 +693,7 @@ fn identity_records::linking_bundle::temporary::TemporaryIdentity::kyber_prekey_
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::nonce_matches(&self,candidate:&[u8])->bool
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_intro_read(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce)->Result<IntroReadProof,MailboxProofError>
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_linking_close(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce)->Result<LinkingCloseProof,MailboxProofError>
+fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_linking_confirm(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<LinkingConfirmProof,MailboxProofError>
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::signed_prekey_id(&self)->u32
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::with_nonce<R>(&self,show:impl FnOnce(&[u8;LINKING_NONCE_BYTES])->R)->R
 fn identity_records::linking_bundle::temporary::sign_linking_bundle(identity:&TemporaryIdentity,created_at_ms:u64)->Result<VerifiedLinkingBundle,LinkingBundleError>
@@ -905,6 +912,7 @@ mod identity_records::identity_doc
 mod identity_records::linking_bundle
 mod identity_records::linking_bundle::bundle
 mod identity_records::linking_bundle::close_proof
+mod identity_records::linking_bundle::confirm_proof
 mod identity_records::linking_bundle::error
 mod identity_records::linking_bundle::fingerprint
 mod identity_records::linking_bundle::target
@@ -975,6 +983,7 @@ struct identity_records::device_list::observation::transition::ObservedTransitio
 struct identity_records::identity_doc::VerifiedIdentityDoc
 struct identity_records::linking_bundle::bundle::LinkingBundle
 struct identity_records::linking_bundle::close_proof::LinkingCloseProof
+struct identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 struct identity_records::linking_bundle::fingerprint::LinkingFingerprint
 struct identity_records::linking_bundle::target::VerifiedLinkingTarget
 struct identity_records::linking_bundle::temporary::TemporaryIdentity

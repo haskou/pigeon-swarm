@@ -38,7 +38,10 @@ use pigeon_node::{
     connection_gate::SourcePrefix,
     intro::{
         IntroPorts, IntroService, IntroStore, PutOutcome, QueueKind, Requester, ReserveOutcome,
-        adapters::{CryptoIntroQueueKeys, CryptoIntroReadVerifier, StoredIntroDevices},
+        adapters::{
+            CryptoIntroQueueKeys, CryptoIntroReadVerifier, CryptoLinkingConfirmVerifier,
+            StoredIntroDevices,
+        },
         purge::CombinedPurge,
         sweep::run_expiry_sweep,
     },
@@ -103,7 +106,7 @@ fn read_as(
 
 fn blobs_of(response: Response) -> Vec<Vec<u8>> {
     match response {
-        Response::ReadIntro { blobs } => blobs,
+        Response::ReadIntro { blobs, .. } => blobs,
         other => panic!("no blobs: {other:?}"),
     }
 }
@@ -387,6 +390,7 @@ impl RacingNode {
                     devices: Arc::new(StoredIntroDevices::new(bundles.clone())),
                     queue_keys: Arc::new(CryptoIntroQueueKeys),
                     verifier: Arc::new(CryptoIntroReadVerifier::new(&peer)),
+                    confirm_verifier: Arc::new(CryptoLinkingConfirmVerifier::new(&peer)),
                     clock,
                 },
             )

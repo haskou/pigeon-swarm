@@ -209,4 +209,10 @@ impl Device {
     pub fn public_key(&self) -> DeviceAuthPublicKey {
         self.public
     }
+
+    /// The device key's `XEdDSA` signature over `message`, for a test that
+    /// builds a signed statement itself (the linking confirm of PS-827).
+    pub fn sign(&self, message: &[u8]) -> [u8; 64] {
+        *self.key.sign(message).unwrap().as_bytes()
+    }
 }

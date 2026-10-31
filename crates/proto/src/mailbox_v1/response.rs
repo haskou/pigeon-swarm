@@ -7,10 +7,11 @@
 use prost::Message as _;
 
 use super::{
-    IntroTicket, LinkingBundleBytes, MailboxField, MailboxV1Error, Response, check_blobs,
-    check_len, decode_canonical, exact,
+    IntroBlobName, IntroTicket, LinkingBundleBytes, MailboxField, MailboxV1Error, Response,
+    check_blobs, check_len, check_named_blobs, decode_canonical, exact,
     limits::{
-        MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES, MAX_RESPONSE_BYTES, MAX_SMALL_RESPONSE_BYTES,
+        MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES, MAX_READ_INTRO_RESPONSE_BYTES, MAX_RESPONSE_BYTES,
+        MAX_SMALL_RESPONSE_BYTES,
     },
     wire::{self, ErrorCode},
 };
@@ -18,13 +19,14 @@ use crate::challenge::ChallengeNonce;
 
 impl Response {
     /// Checks the content limits the types do not carry: blob count and size,
-    /// and that an error code is a real one.
+    /// one name per intro blob, and that an error code is a real one.
     ///
     /// # Errors
     /// The first violated limit.
     pub fn validate(&self) -> Result<(), MailboxV1Error> {
         match self {
-            Self::Get { blobs } | Self::ReadIntro { blobs } => check_blobs(blobs),
+            Self::Get { blobs } => check_blobs(blobs),
+            Self::ReadIntro { blobs, names } => check_named_blobs(blobs, names),
             Self::Error(ErrorCode::Unspecified) => Err(MailboxV1Error::UnknownErrorCode(
                 ErrorCode::Unspecified as i32,
             )),
@@ -34,6 +36,7 @@ impl Response {
             | Self::PublishLinkingBundle
             | Self::FetchLinkingBundle { .. }
             | Self::CloseLinking
+            | Self::ConfirmLinkingIntro
             | Self::Challenge { .. }
             | Self::ReserveIntro { .. }
             | Self::TimestampRefused { .. }
@@ -45,13 +48,15 @@ impl Response {
     /// variants may approach [`MAX_RESPONSE_BYTES`].
     const fn max_encoded_bytes(&self) -> usize {
         match self {
-            Self::Get { .. } | Self::ReadIntro { .. } => MAX_RESPONSE_BYTES,
+            Self::Get { .. } => MAX_RESPONSE_BYTES,
+            Self::ReadIntro { .. } => MAX_READ_INTRO_RESPONSE_BYTES,
             Self::FetchLinkingBundle { .. } => MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES,
             Self::Put
             | Self::Register
             | Self::PutIntro
             | Self::PublishLinkingBundle
             | Self::CloseLinking
+            | Self::ConfirmLinkingIntro
             | Self::Challenge { .. }
             | Self::ReserveIntro { .. }
             | Self::TimestampRefused { .. }
@@ -74,6 +79,9 @@ impl Response {
                 Body::PublishLinkingBundle(wire::PublishLinkingBundleResponse {})
             }
             Self::CloseLinking => Body::CloseLinking(wire::CloseLinkingResponse {}),
+            Self::ConfirmLinkingIntro => {
+                Body::ConfirmLinkingIntro(wire::ConfirmLinkingIntroResponse {})
+            }
             Self::FetchLinkingBundle { bundle } => {
                 Body::FetchLinkingBundle(wire::FetchLinkingBundleResponse {
                     bundle: bundle.as_bytes().to_vec(),
@@ -82,8 +90,9 @@ impl Response {
             Self::Get { blobs } => Body::Get(wire::GetResponse {
                 blobs: blobs.clone(),
             }),
-            Self::ReadIntro { blobs } => Body::ReadIntro(wire::ReadIntroResponse {
+            Self::ReadIntro { blobs, names } => Body::ReadIntro(wire::ReadIntroResponse {
                 blobs: blobs.clone(),
+                names: names.iter().map(|name| name.as_bytes().to_vec()).collect(),
             }),
             Self::Challenge { nonce } => Body::Challenge(wire::ChallengeResponse {
                 nonce: nonce.as_bytes().to_vec(),
@@ -125,11 +134,19 @@ impl Response {
             Body::PutIntro(_) => Self::PutIntro,
             Body::PublishLinkingBundle(_) => Self::PublishLinkingBundle,
             Body::CloseLinking(_) => Self::CloseLinking,
+            Body::ConfirmLinkingIntro(_) => Self::ConfirmLinkingIntro,
             Body::FetchLinkingBundle(fetch) => Self::FetchLinkingBundle {
                 bundle: LinkingBundleBytes::from_wire(&fetch.bundle)?,
             },
             Body::Get(get) => Self::Get { blobs: get.blobs },
-            Body::ReadIntro(read) => Self::ReadIntro { blobs: read.blobs },
+            Body::ReadIntro(read) => Self::ReadIntro {
+                names: read
+                    .names
+                    .iter()
+                    .map(|name| IntroBlobName::from_wire(name))
+                    .collect::<Result<_, _>>()?,
+                blobs: read.blobs,
+            },
             Body::Challenge(challenge) => Self::Challenge {
                 nonce: ChallengeNonce::new(exact(&challenge.nonce, MailboxField::ChallengeNonce)?),
             },

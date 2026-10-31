@@ -283,7 +283,7 @@ pub fn witness_surface(scan: &Scan) -> Vec<String> {
 /// SL-T610 E3: the intro state's `linking` map, as the identifier `linking`
 /// with the exact next tokens each reviewed unit may use. Only the files of
 /// `src/intro/service` can reach the private `State`.
-pub const LINKING_FIELD: [Reviewed; 6] = [
+pub const LINKING_FIELD: [Reviewed; 7] = [
     Reviewed {
         file: "src/intro/service.rs",
         unit: "struct State",
@@ -299,6 +299,14 @@ pub const LINKING_FIELD: [Reviewed; 6] = [
     Reviewed {
         file: "src/intro/service.rs",
         unit: "IntroService::queue_owner",
+        before: &["state", "."],
+        after: &[".", "get", "("],
+    },
+    // Read only: the confirm of a temporary queue takes its bound device key
+    // and nothing else (ADR 0025 section 2.8.3, PS-827).
+    Reviewed {
+        file: "src/intro/service/linking_confirm.rs",
+        unit: "IntroService::linking_owner",
         before: &["state", "."],
         after: &[".", "get", "("],
     },

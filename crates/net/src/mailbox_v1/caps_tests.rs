@@ -233,8 +233,9 @@ async fn a_put_at_the_overall_cap_is_still_read_whole() {
 #[tokio::test]
 async fn an_unknown_field_before_a_publish_body_falls_back_to_the_overall_cap() {
     // C3: the first byte is not a linking tag, so the reader takes the overall
-    // cap; the whole message is read (it is shorter) and the per-variant cap and
-    // the canonical check refuse it, as `Refused`, never as a stream error.
+    // cap; the whole message is read (it is shorter) and the decoder refuses
+    // it from its first byte, a field before the body, before protobuf reads
+    // it (SL-PS827 item 1), as `Refused`, never as a stream error.
     let publish_bytes = publish().encode().unwrap();
     let unknown_field = |length: usize| {
         let mut field = vec![0x7A, 0x80 | u8::try_from(length & 0x7F).unwrap()];
@@ -258,14 +259,8 @@ async fn an_unknown_field_before_a_publish_body_falls_back_to_the_overall_cap() 
     assert!(large.len() < MAX_REQUEST_BYTES);
     let total = large.len() as u64;
     let (read, taken) = node_reads(large).await;
-    assert_eq!(taken, total, "the reader did not stop at the publish cap");
-    assert!(
-        matches!(
-            read,
-            WireRequest::Refused(MailboxV1Error::TooLarge { max: 1905, .. })
-        ),
-        "{read:?}"
-    );
+    assert_eq!(taken, total, "the reader did not stop at the overall cap");
+    assert_eq!(read, WireRequest::Refused(MailboxV1Error::NotCanonical));
 }
 
 #[tokio::test]

@@ -13,9 +13,10 @@ use pigeon_proto::{
     },
 };
 
-use super::{IntroService, PutOutcome, QueueKind, ReadOutcome, Requester};
+use super::{IntroBlob, IntroService, PutOutcome, QueueKind, ReadOutcome, Requester};
 use crate::{
     intro::{
+        blob_name::intro_blob_name,
         limits::MIN_INTRO_BLOB_BYTES,
         store::{IntroBlobId, IntroStoreError},
     },
@@ -94,9 +95,10 @@ impl IntroService {
         Ok(PutOutcome::Stored)
     }
 
-    /// `ReadIntro`: the unexpired blobs of the queue, after the challenge of
-    /// the purpose "intro read" and the device key's proof. Deletes nothing
-    /// and releases no share.
+    /// `ReadIntro`: the unexpired blobs of the queue, each with its name (ADR
+    /// 0025 section 2.8.3), after the challenge of the purpose "intro read"
+    /// and the device key's proof. Deletes nothing and releases no share. The
+    /// names are hashed after the state lock is released.
     ///
     /// **The signature check runs outside the state lock** (SL-PS584 F1): the
     /// owner key is taken under the lock, the lock is dropped, the proof is
@@ -156,18 +158,29 @@ impl IntroService {
             return Ok(ReadOutcome::Denied);
         }
         self.expire_locked(&mut state, now)?;
-        let blobs = state.store.read(
+        let stored = state.store.read(
             &queue,
             self.oldest_unexpired(now),
             MAX_GET_BLOBS,
             MAX_GET_RESPONSE_BLOB_BYTES,
         )?;
+        drop(state);
+        let blobs = stored
+            .into_iter()
+            .map(|blob| IntroBlob {
+                id: blob.id,
+                name: intro_blob_name(&blob.bytes),
+                bytes: blob.bytes,
+            })
+            .collect();
         Ok(ReadOutcome::Blobs(blobs))
     }
 
     /// Deletes the blobs `ids` of the queue and gives their bytes and their
     /// writers' shares back. The caller has verified the device key's signed
-    /// confirm (PS-162, ADR 0021 section 2.11) before calling.
+    /// confirm (PS-162, ADR 0021 section 2.11) before calling. The temporary
+    /// queue of device linking has its own wired confirm,
+    /// [`Self::confirm_linking`], which does not go through this function.
     ///
     /// **When the confirm is wired** (PS-162), that verification must be the
     /// same constant-work check as [`Self::read`]: the owner key comes from

@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Validation and protobuf mapping of the `/pigeon/mailbox/1` requests.
 //!
-//! Decoding checks, in this order: the overall size cap, the protobuf and
-//! every field (exact lengths, device id as received, challenge purpose), the
-//! per-variant size cap, then that the message re-encodes to exactly the
-//! received bytes. Encoding validates first.
+//! Decoding checks, in this order: the overall size cap, the first byte (the
+//! tag of a body field, which names the variant and so its size cap, before
+//! protobuf reads anything), the protobuf and every field (exact lengths,
+//! device id as received, challenge purpose), the per-variant size cap again
+//! for the body protobuf kept, then that the message re-encodes to exactly
+//! the received bytes. Encoding validates first.
 
 use prost::Message as _;
 
 use super::{
-    ChallengePurpose, ChallengeRequest, CloseLinking, FetchLinkingBundle, Get, IntroQueueKey,
-    IntroTicket, LinkingBundleBytes, MailboxField, MailboxV1Error, Put, PutIntro, ReadIntro,
-    RegistrationRecord, Request, ReserveIntro, WriteProof, check_blob, check_len, decode_canonical,
-    device_id_from_wire, exact,
+    ChallengePurpose, ChallengeRequest, CloseLinking, ConfirmLinkingIntro, FetchLinkingBundle, Get,
+    IntroBlobNames, IntroQueueKey, IntroTicket, LinkingBundleBytes, MailboxField, MailboxV1Error,
+    Put, PutIntro, ReadIntro, RegistrationRecord, Request, ReserveIntro, WriteProof, check_blob,
+    check_len, decode_canonical, device_id_from_wire, exact,
     limits::{
         MAX_CHALLENGE_REQUEST_BYTES, MAX_CLOSE_LINKING_REQUEST_BYTES,
-        MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES, MAX_GET_REQUEST_BYTES,
-        MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES, MAX_PUT_INTRO_REQUEST_BYTES,
-        MAX_PUT_REQUEST_BYTES, MAX_READ_INTRO_REQUEST_BYTES, MAX_REGISTER_REQUEST_BYTES,
-        MAX_REQUEST_BYTES, MAX_RESERVE_INTRO_REQUEST_BYTES,
+        MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES, MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES,
+        MAX_GET_REQUEST_BYTES, MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES,
+        MAX_PUT_INTRO_REQUEST_BYTES, MAX_PUT_REQUEST_BYTES, MAX_READ_INTRO_REQUEST_BYTES,
+        MAX_REGISTER_REQUEST_BYTES, MAX_REQUEST_BYTES, MAX_RESERVE_INTRO_REQUEST_BYTES,
     },
     wire,
 };
@@ -33,7 +35,8 @@ fn nonce(bytes: &[u8]) -> Result<ChallengeNonce, MailboxV1Error> {
 }
 
 impl Request {
-    /// Checks the content limits the types do not carry: the blob size.
+    /// Checks the content limits the types do not carry: the blob size. The
+    /// names of a confirm are checked by their type, [`IntroBlobNames`].
     ///
     /// # Errors
     /// The first violated limit.
@@ -48,7 +51,8 @@ impl Request {
             | Self::ReadIntro(_)
             | Self::PublishLinkingBundle(_)
             | Self::FetchLinkingBundle(_)
-            | Self::CloseLinking(_) => Ok(()),
+            | Self::CloseLinking(_)
+            | Self::ConfirmLinkingIntro(_) => Ok(()),
         }
     }
 
@@ -67,6 +71,7 @@ impl Request {
             Self::PublishLinkingBundle(_) => MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES,
             Self::FetchLinkingBundle(_) => MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES,
             Self::CloseLinking(_) => MAX_CLOSE_LINKING_REQUEST_BYTES,
+            Self::ConfirmLinkingIntro(_) => MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES,
         }
     }
 
@@ -135,21 +140,46 @@ impl Request {
                 auth_proof: close.auth_proof.to_vec(),
                 challenge_nonce: close.challenge_nonce.as_bytes().to_vec(),
             }),
+            Self::ConfirmLinkingIntro(confirm) => {
+                Body::ConfirmLinkingIntro(wire::ConfirmLinkingIntroRequest {
+                    account_id: confirm.account_id.to_vec(),
+                    names: confirm
+                        .names
+                        .as_slice()
+                        .iter()
+                        .map(|name| name.as_bytes().to_vec())
+                        .collect(),
+                    auth_proof: confirm.auth_proof.to_vec(),
+                    challenge_nonce: confirm.challenge_nonce.as_bytes().to_vec(),
+                })
+            }
         }
     }
 
-    /// Decodes untrusted bytes: size first, then protobuf and fields, then the
-    /// per-variant cap, then the canonical re-encode check.
+    /// Decodes untrusted bytes: the overall cap, then the cap of the variant
+    /// the first byte names, then protobuf and fields, then the per-variant
+    /// cap of the body kept, then the canonical re-encode check.
     ///
     /// # Errors
-    /// The first violated limit or rule.
+    /// The first violated limit or rule. Before protobuf runs, a first byte
+    /// that is not the tag of a body field is refused as
+    /// [`MailboxV1Error::NotCanonical`] when it is a one-byte tag of another
+    /// field and as [`MailboxV1Error::Malformed`] otherwise, and the body
+    /// must be the one field of the envelope: bytes after it are
+    /// [`MailboxV1Error::NotCanonical`], a body cut short is
+    /// [`MailboxV1Error::Malformed`].
     pub fn decode(bytes: &[u8]) -> Result<Self, MailboxV1Error> {
-        decode_canonical(
-            bytes,
-            linking_cap_by_first_tag(bytes).unwrap_or(MAX_REQUEST_BYTES),
-            Self::parse,
-            Self::encode,
-        )
+        check_len(bytes, MAX_REQUEST_BYTES)?;
+        let max = match bytes.first() {
+            // An empty envelope has no body; the parse refuses it as such.
+            None => MAX_REQUEST_BYTES,
+            Some(&first) => body_cap_by_first_byte(first).ok_or(first_byte_error(first))?,
+        };
+        check_len(bytes, max)?;
+        if !bytes.is_empty() {
+            check_one_body_field(bytes)?;
+        }
+        decode_canonical(bytes, max, Self::parse, Self::encode)
     }
 
     fn parse(bytes: &[u8]) -> Result<Self, MailboxV1Error> {
@@ -213,27 +243,129 @@ impl Request {
                 auth_proof: exact(&close.auth_proof, MailboxField::Signature)?,
                 challenge_nonce: nonce(&close.challenge_nonce)?,
             }),
+            Body::ConfirmLinkingIntro(confirm) => Self::ConfirmLinkingIntro(ConfirmLinkingIntro {
+                account_id: exact(&confirm.account_id, MailboxField::AccountId)?,
+                names: IntroBlobNames::from_wire(&confirm.names)?,
+                auth_proof: exact(&confirm.auth_proof, MailboxField::Signature)?,
+                challenge_nonce: nonce(&confirm.challenge_nonce)?,
+            }),
         })
     }
 }
 
-/// The first byte of an envelope whose body is a linking request is the tag of
-/// that field (field number 8, 9 or 10, wire type 2), and the encoder writes
-/// the one body first. So the cap of a linking request is known from one byte,
-/// before protobuf reads a field: a linking request above its cap (ADR 0025
-/// §2.6.1 step 1: 1 905 bytes for a publish) is refused while it is read.
-/// `None` for any other first byte, which keeps the overall cap until the
-/// variant is known.
-const fn linking_cap_by_first_tag(bytes: &[u8]) -> Option<usize> {
-    const PUBLISH_TAG: u8 = (8 << 3) | 2;
-    const FETCH_TAG: u8 = (9 << 3) | 2;
-    const CLOSE_TAG: u8 = (10 << 3) | 2;
-    match bytes.first() {
-        Some(&PUBLISH_TAG) => Some(MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES),
-        Some(&FETCH_TAG) => Some(MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES),
-        Some(&CLOSE_TAG) => Some(MAX_CLOSE_LINKING_REQUEST_BYTES),
+/// The size cap of the request whose envelope starts with `first_byte`, or
+/// `None` when that byte is not the tag of a body field.
+///
+/// The envelope has one field, the body (fields 1 to 11, all length-delimited,
+/// wire type 2), and the encoder writes nothing else, so the canonical bytes
+/// of every request start with the tag of its body, one byte. That byte names
+/// the variant, so its cap (ADR 0021 §2.3; ADR 0025 §2.6.1 step 1: 1 905 bytes
+/// for a publish; §2.5 and §2.8.3: 2 992 bytes for a confirm) is applied while
+/// the request is read, before protobuf allocates for any field. Any other
+/// first byte (a leading unknown field, a tag of another wire type) is refused
+/// before protobuf runs (SL-PS827 item 1, [`first_byte_error`]): protobuf
+/// would skip a leading
+/// unknown field and then parse a body under the overall cap, for a confirm
+/// up to about 131 000 empty names, before the field checks refuse it.
+pub(super) const fn body_cap_by_first_byte(first_byte: u8) -> Option<usize> {
+    const fn tag(field: u8) -> u8 {
+        (field << 3) | 2
+    }
+    const PUT: u8 = tag(1);
+    const GET: u8 = tag(2);
+    const CHALLENGE: u8 = tag(3);
+    const REGISTER: u8 = tag(4);
+    const RESERVE_INTRO: u8 = tag(5);
+    const PUT_INTRO: u8 = tag(6);
+    const READ_INTRO: u8 = tag(7);
+    const PUBLISH: u8 = tag(8);
+    const FETCH: u8 = tag(9);
+    const CLOSE: u8 = tag(10);
+    const CONFIRM: u8 = tag(11);
+    match first_byte {
+        PUT => Some(MAX_PUT_REQUEST_BYTES),
+        GET => Some(MAX_GET_REQUEST_BYTES),
+        CHALLENGE => Some(MAX_CHALLENGE_REQUEST_BYTES),
+        REGISTER => Some(MAX_REGISTER_REQUEST_BYTES),
+        RESERVE_INTRO => Some(MAX_RESERVE_INTRO_REQUEST_BYTES),
+        PUT_INTRO => Some(MAX_PUT_INTRO_REQUEST_BYTES),
+        READ_INTRO => Some(MAX_READ_INTRO_REQUEST_BYTES),
+        PUBLISH => Some(MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES),
+        FETCH => Some(MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES),
+        CLOSE => Some(MAX_CLOSE_LINKING_REQUEST_BYTES),
+        CONFIRM => Some(MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES),
         _ => None,
     }
+}
+
+/// Why a first byte that is not the tag of a body field is refused, without
+/// protobuf reading anything: a complete one-byte tag of another field (field
+/// number 1 to 15, wire type 0, 1, 2 or 5) starts a protobuf message the
+/// encoder never writes, a field before the body
+/// ([`MailboxV1Error::NotCanonical`]); any other byte starts no protobuf
+/// message of this protocol ([`MailboxV1Error::Malformed`]).
+pub(super) const fn first_byte_error(first_byte: u8) -> MailboxV1Error {
+    let field_number = first_byte >> 3;
+    let wire_type = first_byte & 0x07;
+    let one_byte_tag = first_byte < 0x80 && field_number != 0;
+    if one_byte_tag && matches!(wire_type, 0 | 1 | 2 | 5) {
+        MailboxV1Error::NotCanonical
+    } else {
+        MailboxV1Error::Malformed
+    }
+}
+
+/// Checks, before protobuf runs, that the body whose tag is `bytes[0]` is the
+/// only field of the envelope: its length varint is minimal and the body ends
+/// exactly at the end of the bytes (SL-PS827 approval item 1).
+///
+/// Why: a protobuf `oneof` keeps the last body it reads. A put tag with a
+/// short body followed by a confirm body of about 130 000 empty names passes
+/// the cap of a put, and protobuf would allocate every name of the trailing
+/// confirm before the field checks refuse it. The canonical envelope has one
+/// field, so nothing it accepts is refused here.
+///
+/// # Errors
+/// [`MailboxV1Error::Malformed`] for a length varint that does not end or a
+/// body longer than the bytes; [`MailboxV1Error::NotCanonical`] for an
+/// overlong varint or bytes after the body.
+pub(super) fn check_one_body_field(bytes: &[u8]) -> Result<(), MailboxV1Error> {
+    let after_tag = bytes.get(1..).unwrap_or_default();
+    let (body_len, varint_len) = read_length_varint(after_tag)?;
+    let declared_end = 1_usize
+        .checked_add(varint_len)
+        .and_then(|header| header.checked_add(body_len))
+        .ok_or(MailboxV1Error::Malformed)?;
+    match declared_end.cmp(&bytes.len()) {
+        std::cmp::Ordering::Equal => Ok(()),
+        std::cmp::Ordering::Greater => Err(MailboxV1Error::Malformed),
+        std::cmp::Ordering::Less => Err(MailboxV1Error::NotCanonical),
+    }
+}
+
+/// The value and the encoded length of the length varint at the start of
+/// `bytes`. A varint has at most 10 bytes; one whose last byte is zero after a
+/// first byte has a shorter encoding and is not canonical.
+fn read_length_varint(bytes: &[u8]) -> Result<(usize, usize), MailboxV1Error> {
+    const MAX_VARINT_BYTES: usize = 10;
+    let mut value: u64 = 0;
+    for (index, byte) in bytes.iter().take(MAX_VARINT_BYTES).enumerate() {
+        let payload = u64::from(byte & 0x7F);
+        // The tenth byte holds bit 63 only; more would not fit 64 bits.
+        if index == MAX_VARINT_BYTES - 1 && payload > 1 {
+            return Err(MailboxV1Error::Malformed);
+        }
+        let shift = 7 * u32::try_from(index).map_err(|_| MailboxV1Error::Malformed)?;
+        value |= payload << shift;
+        if byte & 0x80 == 0 {
+            if index > 0 && *byte == 0 {
+                return Err(MailboxV1Error::NotCanonical);
+            }
+            let value = usize::try_from(value).map_err(|_| MailboxV1Error::Malformed)?;
+            return Ok((value, index + 1));
+        }
+    }
+    Err(MailboxV1Error::Malformed)
 }
 
 /// A requestable purpose and its subject. Any other purpose is refused here,

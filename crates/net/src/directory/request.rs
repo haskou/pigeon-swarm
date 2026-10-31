@@ -3,11 +3,15 @@
 //! built from untrusted bytes in the order of section 2.5 steps 1 and 2.
 //!
 //! 1. **Size, before protobuf.** The stream cap and the cap of the kind of
-//!    request, chosen from the first byte ([`caps`]).
-//! 2. **Protobuf, then the canonical re-encode check:** a request is accepted
+//!    request, chosen from the first byte ([`caps`]); a first byte that is no
+//!    request tag is refused here, before protobuf reads anything.
+//! 2. **One body field, before protobuf.** The body named by that first byte
+//!    must be the only field of the envelope: it spans the whole message
+//!    (SL-PS827 round 2).
+//! 3. **Protobuf, then the canonical re-encode check:** a request is accepted
 //!    only if it re-encodes to exactly the received bytes (no unknown field, no
 //!    explicit default, no padded varint; ADR 0011 section 2.6).
-//! 3. **Fields:** exact lengths, a `device_id` outside 1 to 127 refused as
+//! 4. **Fields:** exact lengths, a `device_id` outside 1 to 127 refused as
 //!    the `uint32` it arrived as, a record kind of the closed list, the bundle
 //!    and the batch by `pigeon-proto`.
 //!
@@ -66,9 +70,14 @@ impl DirectoryRequest {
     ///
     /// # Errors
     /// [`DirectoryWireError`] for the first check that fails; nothing past the
-    /// failed check was read.
+    /// failed check was read. Before protobuf runs, a first byte that is no
+    /// request tag is [`DirectoryWireError::UnknownBody`], a body cut short or
+    /// a length varint that does not end is [`DirectoryWireError::Malformed`],
+    /// and bytes after the body or a padded length varint are
+    /// [`DirectoryWireError::NotCanonical`].
     pub fn decode(bytes: &[u8]) -> Result<Self, DirectoryWireError> {
         caps::check(bytes, caps::request_cap)?;
+        check_one_body_field(bytes)?;
         let message =
             wire::DirectoryRequest::decode(bytes).map_err(|_| DirectoryWireError::Malformed)?;
         if message.encode_to_vec() != bytes {
@@ -134,6 +143,64 @@ impl DirectoryRequest {
         caps::check(&bytes, caps::request_cap)?;
         Ok(bytes)
     }
+}
+
+/// Checks, before protobuf runs, that the body whose tag is `bytes[0]` is the
+/// only field of the envelope: its length varint is minimal and the body ends
+/// exactly at the end of the bytes (ADR 0014 section 2.8; SL-PS827 round 2).
+///
+/// Why: a protobuf `oneof` keeps the last body it reads, so the first byte
+/// alone does not fix the variant. A small-cap body (a fetch, 128 bytes)
+/// followed by a second body (a batch with many empty `one_time_prekeys`)
+/// passes the cap of the first, and protobuf would allocate every entry of
+/// the second before the field checks refuse it. The canonical envelope has
+/// one field, so nothing the re-encode check accepts is refused here.
+///
+/// The caller has run [`caps::check`], so `bytes` is not empty and
+/// `bytes[0]` is a request tag.
+///
+/// # Errors
+/// [`DirectoryWireError::Malformed`] for a length varint that does not end or
+/// does not fit 64 bits, or a body longer than the bytes;
+/// [`DirectoryWireError::NotCanonical`] for a padded varint or bytes after
+/// the body.
+pub(super) fn check_one_body_field(bytes: &[u8]) -> Result<(), DirectoryWireError> {
+    let after_tag = bytes.get(1..).unwrap_or_default();
+    let (body_len, varint_len) = read_length_varint(after_tag)?;
+    let declared_end = 1_usize
+        .checked_add(varint_len)
+        .and_then(|header| header.checked_add(body_len))
+        .ok_or(DirectoryWireError::Malformed)?;
+    match declared_end.cmp(&bytes.len()) {
+        std::cmp::Ordering::Equal => Ok(()),
+        std::cmp::Ordering::Greater => Err(DirectoryWireError::Malformed),
+        std::cmp::Ordering::Less => Err(DirectoryWireError::NotCanonical),
+    }
+}
+
+/// The value and the encoded length of the length varint at the start of
+/// `bytes`. A varint has at most 10 bytes; one whose last byte is zero after a
+/// first byte has a shorter encoding and is not canonical.
+fn read_length_varint(bytes: &[u8]) -> Result<(usize, usize), DirectoryWireError> {
+    const MAX_VARINT_BYTES: usize = 10;
+    let mut value: u64 = 0;
+    for (index, byte) in bytes.iter().take(MAX_VARINT_BYTES).enumerate() {
+        let payload = u64::from(byte & 0x7F);
+        // The tenth byte holds bit 63 only; more would not fit 64 bits.
+        if index == MAX_VARINT_BYTES - 1 && payload > 1 {
+            return Err(DirectoryWireError::Malformed);
+        }
+        let shift = 7 * u32::try_from(index).map_err(|_| DirectoryWireError::Malformed)?;
+        value |= payload << shift;
+        if byte & 0x80 == 0 {
+            if index > 0 && *byte == 0 {
+                return Err(DirectoryWireError::NotCanonical);
+            }
+            let value = usize::try_from(value).map_err(|_| DirectoryWireError::Malformed)?;
+            return Ok((value, index + 1));
+        }
+    }
+    Err(DirectoryWireError::Malformed)
 }
 
 fn check_record_field(record: &[u8]) -> Result<(), DirectoryWireError> {

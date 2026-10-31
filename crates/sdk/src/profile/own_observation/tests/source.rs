@@ -217,14 +217,6 @@ pub(super) fn enclosing(functions: &[Function], offset: usize) -> Option<&Functi
         .max_by_key(|function| function.body.start)
 }
 
-/// The innermost function whose signature or body holds `offset`.
-pub(super) fn enclosing_item(functions: &[Function], offset: usize) -> Option<&Function> {
-    functions
-        .iter()
-        .filter(|function| (function.start..function.body.end).contains(&offset))
-        .max_by_key(|function| function.start)
-}
-
 /// The call sites of `method` in `code`: the offset of the call and the text
 /// of its arguments. A definition (`fn method(`) and a longer name ending in
 /// `method` are not calls.

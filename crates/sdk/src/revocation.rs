@@ -21,9 +21,12 @@
 //!   them. So a front end signs a user revocation only through
 //!   [`sign_revocation`].
 //! - Inside `pigeon-sdk`, `crates/sdk/clippy.toml` bans every function that
-//!   signs a `DeviceList`: `RecordSigner::device_list` and the `pigeon-core`
-//!   builders `revoked_device_list`, `linked_device_list`,
-//!   `recovery_device_list` and `sign_join`. A call is allowed only at a site
+//!   signs a `DeviceList`: `RecordSigner::device_list`,
+//!   `RecordSigner::device_list_with_intent` (which also mints the intended
+//!   change that exempts the list from the own-device notice, ADR 0027
+//!   section 2.3, card PS-829) and the `pigeon-core` builders
+//!   `revoked_device_list`, `linked_device_list`, `recovery_device_list` and
+//!   `sign_join`. A call is allowed only at a site
 //!   marked `#[expect(clippy::disallowed_methods)]` with a reason, and the
 //!   `lint-suppression` guard (`tools/guards`, `SUPPRESSION_EXCEPTIONS`)
 //!   accepts such a mark only in the files it lists. A call of a banned

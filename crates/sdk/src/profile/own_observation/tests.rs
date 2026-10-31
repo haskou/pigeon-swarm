@@ -14,7 +14,13 @@ use pigeon_crypto::{
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity::IdentityPrivateKey,
     identity_pq::IdentityPqKey,
-    identity_records::{AccountKeys, RecordSigner, device_list::DeviceSet},
+    identity_records::{
+        AccountKeys, RecordSigner,
+        device_list::{
+            DeviceSet,
+            observation::intended::{IntendedDeviceList, ListIntent},
+        },
+    },
     seed::Seed,
 };
 use pigeon_store::own_device_notices::StoredNotice;
@@ -137,6 +143,47 @@ impl Scene {
         crate::test_signing::device_list(&self.signer(), version, devices).unwrap()
     }
 
+    /// A list signed for linking step A9: `offered` listed, with the
+    /// tombstones of `failure_rule` (card PS-829).
+    pub(crate) fn offering_list(
+        &self,
+        version: u64,
+        devices: &DeviceSet,
+        offered: &DeviceAuthPublicKey,
+        failure_rule: &[DeviceAuthPublicKey],
+    ) -> IntendedDeviceList {
+        crate::test_signing::device_list_with_intent(
+            &self.signer(),
+            version,
+            devices,
+            &ListIntent {
+                listed: Some(offered),
+                revoked: failure_rule,
+            },
+        )
+        .unwrap()
+    }
+
+    /// A join signed by reconcile, with the tombstones of `failure_rule` as
+    /// its only intended change (card PS-829).
+    pub(crate) fn joined_list(
+        &self,
+        version: u64,
+        devices: &DeviceSet,
+        failure_rule: &[DeviceAuthPublicKey],
+    ) -> IntendedDeviceList {
+        crate::test_signing::device_list_with_intent(
+            &self.signer(),
+            version,
+            devices,
+            &ListIntent {
+                listed: None,
+                revoked: failure_rule,
+            },
+        )
+        .unwrap()
+    }
+
     pub(crate) fn identity_doc(&self) -> Vec<u8> {
         self.identity_doc.clone()
     }
@@ -171,6 +218,13 @@ impl Scene {
     pub(crate) fn keep_plain(&self, bytes: &[u8]) -> Result<(), SdkError> {
         self.profile
             .keep_published_records(&self.account_id(), &self.identity_doc(), bytes)
+    }
+
+    /// Keeps a join signed by reconcile with its intended change (card
+    /// PS-829).
+    pub(crate) fn keep_joined(&self, signed: &IntendedDeviceList) -> Result<(), SdkError> {
+        self.profile
+            .keep_joined_records(&self.account_id(), &self.identity_doc(), signed)
     }
 
     /// Makes this device a removed one: after the baseline, a received list

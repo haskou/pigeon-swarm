@@ -1,106 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The exempt change of ADR 0027 section 2.3 is reachable only from the gated
-//! operations (card C2; review SL-PS804 M3). The types hold most of it: the
-//! A9 listing is exempt only through the `OfferedListing` witness that step
-//! four alone makes (trybuild `offered_listing_made_by_hand`), and the keep
-//! takes that witness, never a bare key; account creation exempts its own key
-//! through `AccountCreation` and the activation inside `pigeon-crypto`.
+//! operations (card C2; review SL-PS804 M3; card PS-829). The types hold it:
 //!
-//! What the types cannot hold, because `IntendedChange` is `pigeon-crypto`'s
-//! public data and that crate cannot name the SDK's gate, is held here as a
-//! closed allowlist: the name `IntendedChange` (and its module, which a glob
-//! or a renaming `use` would go through) appears in one product file, and
-//! there only in the function that builds the keep's exempt change and, as
-//! `IntendedChange::none()`, in the observation of a received list.
+//! - `IntendedChange` is private to `pigeon-crypto` (trybuild
+//!   `intended_change_built_outside_the_crate` in that crate): no SDK code can
+//!   name, build or widen one. An exemption exists only inside the
+//!   `IntendedDeviceList` that `RecordSigner::device_list_with_intent` returns
+//!   with the list it signs (trybuild `intended_device_list_built_by_hand`),
+//!   and that signer is banned in `crates/sdk/clippy.toml` and
+//!   `crates/core/clippy.toml` like `RecordSigner::device_list` (PS-401), so
+//!   each call is a reviewed signing site. The keep observes the very list the
+//!   carrier holds (`ObservedTransition::observe_kept`), so an exemption cannot
+//!   move to another list, and the received path takes none (trybuild
+//!   `observe_received_takes_no_exemption`).
+//! - The A9 listing is kept only with the `OfferedListing` witness that step
+//!   four alone makes (trybuild `offered_listing_made_by_hand`), never a bare
+//!   key, and the keep checks that the signer recorded that key and only
+//!   offered keys as revoked (`check_intended_change`). Only that check may
+//!   apply a carrier: `ObservedTransition::observe_kept` is banned in
+//!   `crates/sdk/clippy.toml`, with one reviewed `#[expect]` in
+//!   `Profile::observe_kept` (review SL-PS829 finding 1).
+//!
+//! The closed allowlist of PS-804 over the name `IntendedChange` is gone: the
+//! compiler now refuses every place it listed as forbidden. What stays here is
+//! the keeps' signatures, pinned by coercion, and the one maker of the witness,
+//! which a private constructor inside this crate cannot show on its own.
 
-use super::source::{SourceFile, body_of, code_of, functions, source_files};
+use pigeon_crypto::{
+    account::AccountId, identity_records::device_list::observation::intended::IntendedDeviceList,
+};
 
-/// Where the exempt change may be named: (file, function or `use`).
-const NAMED_IN: &[(&str, &str)] = &[
-    ("profile/own_observation.rs", "use"),
-    ("profile/own_observation.rs", "intended_change"),
-    ("profile/own_observation.rs", "observe_received_own_list_in"),
-];
+use super::source::{SourceFile, code_of, functions, source_files};
+use crate::{error::SdkError, linking::OfferedListing, profile::Profile};
 
-/// The tokens that name the exempt change: the type and its module.
-const TOKENS: &[&str] = &["IntendedChange", "intended::"];
-
-/// Every place of `files` that names a token: (file, function, or `use` for a
-/// use declaration, or the empty string elsewhere).
-fn places(files: &[SourceFile]) -> Vec<(String, String)> {
-    let mut found = Vec::new();
-    for (path, code) in files {
-        let functions = functions(code);
-        for token in TOKENS {
-            let mut search = 0;
-            while let Some(offset) = code[search..].find(token) {
-                let at = search + offset;
-                search = at + token.len();
-                let place = match super::source::enclosing_item(&functions, at) {
-                    Some(function) => function.name.clone(),
-                    None if in_use_declaration(code, at) => "use".to_owned(),
-                    None => String::new(),
-                };
-                found.push((path.clone(), place));
-            }
-        }
-    }
-    found.sort();
-    found.dedup();
-    found
-}
-
-/// Whether `offset` sits in a `use` declaration that names no alias.
-fn in_use_declaration(code: &str, offset: usize) -> bool {
-    let start = code[..offset].rfind(';').map_or(0, |end| end + 1);
-    let end = code[offset..]
-        .find(';')
-        .map_or(code.len(), |end| offset + end);
-    let declaration = code[start..end].trim_start_matches('}');
-    let is_use = ["use ", "pub(crate) use ", "pub(super) use "]
-        .iter()
-        .any(|keyword| declaration.starts_with(keyword));
-    is_use && !declaration.contains(" as ") && !declaration.contains("::*")
-}
-
-fn rule_violations(files: &[SourceFile]) -> Vec<String> {
-    places(files)
-        .into_iter()
-        .filter(|(path, place)| {
-            !NAMED_IN
-                .iter()
-                .any(|(file, allowed)| path == file && place == allowed)
-        })
-        .map(|(path, place)| format!("exempt change named outside the keep: {path} at {place:?}"))
-        .collect()
-}
-
+/// The gated keeps take the signed carrier, never bare bytes, and the A9 keep
+/// takes the witness, never a bare key: the compiler holds both signatures
+/// (review SL-PS829 finding 2).
 #[test]
-fn the_exempt_change_is_named_only_where_the_keep_builds_it() {
-    assert_eq!(rule_violations(&source_files()), Vec::<String>::new());
-}
-
-#[test]
-fn a_received_list_is_observed_with_no_exempt_change() {
-    let files = source_files();
-    let body = body_of(
-        code_of(&files, "profile/own_observation.rs"),
-        "observe_received_own_list_in",
-    );
-
-    assert_eq!(body.matches("IntendedChange").count(), 1);
-    assert!(body.contains("&IntendedChange::none()"));
-}
-
-#[test]
-fn the_offered_keep_takes_the_witness_and_not_a_bare_key() {
-    let files = source_files();
-    let code = code_of(&files, "profile/own_records/offered_keys.rs");
-    let start = code.find("fn keep_offered_records(").unwrap();
-    let signature = &code[start..start + code[start..].find('{').unwrap()];
-
-    assert!(signature.contains("offered:&OfferedListing"), "{signature}");
-    assert!(!signature.contains("DeviceAuthPublicKey"), "{signature}");
+fn the_gated_keeps_take_the_signed_carrier_and_the_offered_keep_takes_the_witness() {
+    type OfferedKeep =
+        fn(&Profile, &AccountId, &[u8], &IntendedDeviceList, &OfferedListing) -> KeepResult;
+    type JoinedKeep = fn(&Profile, &AccountId, &[u8], &IntendedDeviceList) -> KeepResult;
+    type KeepResult = Result<(), SdkError>;
+    let _: OfferedKeep = Profile::keep_offered_records;
+    let _: JoinedKeep = Profile::keep_joined_records;
 }
 
 /// What builds or implements the witness in `files`, as a closed list:
@@ -206,46 +149,4 @@ fn the_witness_rule_flags_another_maker() {
 
 fn fixture(path: &str, code: &str) -> Vec<SourceFile> {
     vec![(path.to_owned(), super::source::product_code(code))]
-}
-
-#[test]
-fn the_rule_flags_a_call_from_another_file() {
-    let files = fixture(
-        "relay.rs",
-        "fn relay() { let exempt = IntendedChange::none().listing(&key); }",
-    );
-
-    assert_eq!(rule_violations(&files).len(), 1);
-}
-
-#[test]
-fn the_rule_flags_a_renaming_and_a_glob_use() {
-    for code in [
-        "use pigeon_crypto::identity_records::device_list::observation::intended::IntendedChange as Exempt;",
-        "use pigeon_crypto::identity_records::device_list::observation::intended::*;",
-    ] {
-        let files = fixture("profile/own_observation.rs", code);
-
-        assert_eq!(rule_violations(&files).len(), 1, "{code}");
-    }
-}
-
-#[test]
-fn the_rule_flags_another_function_of_the_keep_file() {
-    let files = fixture(
-        "profile/own_observation.rs",
-        "fn observe_kept() { let exempt = IntendedChange::none(); }",
-    );
-
-    assert_eq!(rule_violations(&files).len(), 1);
-}
-
-#[test]
-fn the_rule_accepts_the_allowed_places() {
-    let files = fixture(
-        "profile/own_observation.rs",
-        "use pigeon_crypto::identity_records::device_list::observation::{anchor::OwnDeviceAnchor, intended::IntendedChange};\nfn intended_change() -> IntendedChange { IntendedChange::none() }\nfn observe_received_own_list_in() { f(&IntendedChange::none()); }",
-    );
-
-    assert_eq!(rule_violations(&files), Vec::<String>::new());
 }

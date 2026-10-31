@@ -28,6 +28,21 @@
   that the additions `verify` would drop at the cap raise `ObservationFull`; a list with evidence is then verified by
   the step and again by the path. Both checks are bounded by the evidence test of step 2; a list without evidence is
   still verified only by its path.
+- Amendment PS-829 (review SL-PS804 M3, the crypto remainder of card C2): the exempt change is minted by the signature
+  of the list it belongs to. `IntendedChange` is private to `pigeon-crypto`; the one maker of an exemption outside it is
+  `RecordSigner::device_list_with_intent`, which signs the list and returns an `IntendedDeviceList` (bytes, list and
+  intended change, private fields) after checking that the list makes the change (a listed key listed, each revoked key
+  revoked). It is banned in the `clippy.toml` of `pigeon-core` and `pigeon-sdk` like `RecordSigner::device_list`
+  (PS-401), so each call is a reviewed signing site. The keep observes the carrier's own list
+  (`ObservedTransition::observe_kept`), so an exemption cannot move to another list; `observe_received` and
+  `observe_verified` take no intended change (trybuild compile-fail tests in `crates/crypto/tests/ui/fail`). The A9
+  builder records the new key and the failure-rule tombstones; the join signer of reconcile and the recovery rounds
+  records only the failure-rule tombstones, never a change of the join; the keep refuses a carrier that records
+  anything else. `ObservedTransition::observe_kept` is banned in the `clippy.toml` of `pigeon-sdk`, with one reviewed
+  `#[expect]` in `Profile::observe_kept`, so a carrier is applied only after that check (review SL-PS829 finding 1).
+  Not covered yet: the revocation keep and the standby own-key revoke keep still sign with no intended change until
+  PS-025 criteria 4 and 5 route them through `device_list_with_intent`. Until then the owner's own revocation shows as
+  an own-device notice; that is the safe direction (an extra notice, never a hidden change).
 
 ## 1. Context
 

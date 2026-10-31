@@ -164,6 +164,7 @@ disallowed-methods = [
   { path = "crypto_common::KeyInit::generate_key", reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed (review SL-R-PS265 F3)" },
   # ---- crate-specific entries: edit only below this line (PS-748) ----
   { path = "pigeon_crypto::identity_records::RecordSigner::device_list", reason = "the one primitive that signs a DeviceList: a user revocation or a link needs the password confirmation; call the reviewed wrappers, each behind its own gate (spec section 3.2, PS-401)" },
+  { path = "pigeon_crypto::identity_records::RecordSigner::device_list_with_intent", reason = "signs a DeviceList and mints the intended change that exempts it from the own-device notice: only the reviewed signers of a gated operation (ADR 0027 section 2.3, PS-829)" },
 ]
 disallowed-types = [
   { path = "libsignal_core::curve::PublicKey", reason = "a Curve25519 public key outside the key adapter has several encodings; hold a CurvePublicKey (PS-785)" },

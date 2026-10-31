@@ -407,7 +407,12 @@ pub const SUPPRESSING_ATTRIBUTES: &[&str] = &["allow", "expect", "warn"];
 ///   banned in both `clippy.toml` files; each listed file holds a reviewed
 ///   `#[expect(clippy::disallowed_methods)]` site (the core builders, the SDK
 ///   revocation, linking step four, recovery, the reconcile and
-///   recovery-round join signers and the two test signing helpers).
+///   recovery-round join signers and the two test signing helpers);
+/// - the keep observation of `pigeon-sdk` (PS-829):
+///   `ObservedTransition::observe_kept` applies the intended change of a gated
+///   keep, so `crates/sdk/clippy.toml` bans it and its one reviewed
+///   `#[expect(clippy::disallowed_methods)]` sits in `Profile::observe_kept`,
+///   after the intended change is checked and a removed device is refused.
 ///
 /// A new row needs a technical-director review.
 pub const SUPPRESSION_EXCEPTIONS: &[(&str, &str, &str)] = &[
@@ -442,6 +447,11 @@ pub const SUPPRESSION_EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("pigeon-sdk", "src/revocation.rs", "disallowed_methods"),
     ("pigeon-sdk", "src/test_signing.rs", "disallowed_methods"),
     ("pigeon-sdk", "tests/support/mod.rs", "disallowed_methods"),
+    (
+        "pigeon-sdk",
+        "src/profile/own_observation.rs",
+        "disallowed_methods",
+    ),
 ];
 
 /// The cfg whose negation gates the key adapter's suppression: the audit clippy pass of
@@ -1319,6 +1329,10 @@ mod tests {
         ("pigeon-sdk", "tests/support/mod.rs"),
     ];
 
+    /// The reviewed caller of `ObservedTransition::observe_kept` (PS-829), the
+    /// one row of the two crates that is not a `DeviceList` signer.
+    const KEEP_OBSERVATION_ROW: (&str, &str) = ("pigeon-sdk", "src/profile/own_observation.rs");
+
     #[test]
     fn the_device_list_signer_rows_allow_only_their_file_and_the_methods_lint() {
         let rows_of_the_two_crates: Vec<(&str, &str)> = SUPPRESSION_EXCEPTIONS
@@ -1326,10 +1340,12 @@ mod tests {
             .filter(|(krate, _, _)| matches!(*krate, "pigeon-core" | "pigeon-sdk"))
             .map(|(krate, path, _)| (*krate, *path))
             .collect();
-        assert_eq!(rows_of_the_two_crates, DEVICE_LIST_SIGNER_ROWS);
+        let mut expected = DEVICE_LIST_SIGNER_ROWS.to_vec();
+        expected.push(KEEP_OBSERVATION_ROW);
+        assert_eq!(rows_of_the_two_crates, expected);
         // Ungated rows hold in both modes: a gated call site may use them too, and
         // nothing here is refused only when gated.
-        for (krate, path, gated) in DEVICE_LIST_SIGNER_ROWS
+        for (krate, path, gated) in expected
             .iter()
             .flat_map(|(krate, path)| [(krate, path, false), (krate, path, true)])
         {
@@ -1363,6 +1379,32 @@ mod tests {
                         "{krate} {sibling} is a sibling, not a row"
                     );
                 }
+            }
+        }
+    }
+
+    /// The keep observation row (PS-829) names one file: its test directory and
+    /// the record keeps beside it may not observe a carrier.
+    #[test]
+    fn the_keep_observation_row_allows_only_its_own_file() {
+        let (krate, path) = KEEP_OBSERVATION_ROW;
+        for gated in [false, true] {
+            assert!(suppression_allowed(
+                krate,
+                path,
+                "disallowed_methods",
+                gated
+            ));
+            for neighbour in [
+                "src/profile/own_observation/tests.rs",
+                "src/profile/own_observation/tests/keep.rs",
+                "src/profile/own_records/offered_keys.rs",
+                "src/profile.rs",
+            ] {
+                assert!(
+                    !suppression_allowed(krate, neighbour, "disallowed_methods", gated),
+                    "{neighbour} is not the keep observation file"
+                );
             }
         }
     }

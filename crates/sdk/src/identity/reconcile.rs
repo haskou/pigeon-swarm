@@ -215,12 +215,18 @@ impl DeviceIdentity {
                 clippy::disallowed_methods,
                 reason = "reviewed site (PS-401): the join of lists the account signed itself (received lists verified under the kept account keys), signed again; reconcile_device_list is pub but its join is built here from `base`, never from the caller"
             )]
-            let signed = sign_join(&self.account, &base.devices, base.version_floor);
-            let (bytes, version) = signed.map_err(SdkError::from_join_signing)?;
+            let signed = sign_join(
+                &self.account,
+                &base.devices,
+                base.version_floor,
+                &base.offered_revoked,
+            );
+            let signed = signed.map_err(SdkError::from_join_signing)?;
             self.profile
-                .keep_published_records(&account_id, identity_doc_bytes, &bytes)?;
+                .keep_joined_records(&account_id, identity_doc_bytes, &signed)?;
+            let version = signed.version();
             let sent = directory
-                .publish_record(RecordKind::DeviceList, bytes)
+                .publish_record(RecordKind::DeviceList, signed.into_bytes())
                 .await;
             let refusal = match sent {
                 Ok(_) => {

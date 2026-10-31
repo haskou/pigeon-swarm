@@ -81,7 +81,9 @@ fn measured_sender() -> Measured {
             DeviceAuthKey::generate().unwrap().public_key().unwrap(),
         )
         .unwrap();
-    let (device_list, _) = sign_join(&account, &devices, FIRST_VERSION - 1).unwrap();
+    let device_list = sign_join(&account, &devices, FIRST_VERSION - 1, &[])
+        .unwrap()
+        .into_bytes();
     let doc =
         VerifiedIdentityDoc::verify(&identity_doc, &account.account_id().unwrap(), None, None)
             .unwrap();

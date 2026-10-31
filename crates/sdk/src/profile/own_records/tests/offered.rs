@@ -9,7 +9,10 @@ use pigeon_crypto::{
     error::RecordError,
     identity_records::{
         RecordSigner,
-        device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
+        device_list::{
+            DeviceSet, DeviceStatus, VerifiedDeviceList,
+            observation::intended::{IntendedDeviceList, ListIntent},
+        },
     },
 };
 use pigeon_store::{
@@ -74,11 +77,50 @@ fn offered(profile: &crate::profile::Profile) -> OfferedKeys {
     profile.offered_keys().unwrap()
 }
 
+/// The list of [`list_of`], signed for linking step A9 with `listed` as the
+/// listing it intends and `failure_rule` as the offered keys it revokes (card
+/// PS-829).
+fn offering_of(
+    person: &Person,
+    version: u64,
+    others: &[(u8, &DeviceAuthPublicKey, bool)],
+    listed: &DeviceAuthPublicKey,
+    failure_rule: &[DeviceAuthPublicKey],
+) -> IntendedDeviceList {
+    let mut devices = DeviceSet::new();
+    devices
+        .add(
+            person.account.device_id(),
+            person.device_key.public_key().unwrap(),
+        )
+        .unwrap();
+    for (id, key, revoked) in others {
+        devices.add(device_id(*id), **key).unwrap();
+        if *revoked {
+            devices.revoke(key).unwrap();
+        }
+    }
+    crate::test_signing::device_list_with_intent(
+        &RecordSigner::new(
+            &person.account.identity().unwrap(),
+            &person.account.identity_pq().unwrap(),
+        )
+        .unwrap(),
+        version,
+        &devices,
+        &ListIntent {
+            listed: Some(listed),
+            revoked: failure_rule,
+        },
+    )
+    .unwrap()
+}
+
 fn keep_offering(
     profile: &crate::profile::Profile,
     person: &Person,
     doc: &[u8],
-    list: &[u8],
+    list: &IntendedDeviceList,
     key: &DeviceAuthPublicKey,
 ) -> Result<(), SdkError> {
     profile.keep_offered_records(
@@ -139,7 +181,7 @@ fn keeping_a_list_that_offers_a_key_records_the_key_and_it_survives_a_restart() 
         &profile,
         &alice,
         &doc,
-        &list_of(&alice, 2, &[(2, &key, false)]),
+        &offering_of(&alice, 2, &[(2, &key, false)], &key, &[]),
         &key,
     )
     .unwrap();
@@ -161,7 +203,7 @@ fn the_key_is_recorded_with_the_list_in_one_step_or_neither_is() {
 
     // A list at the kept version is a fork: the keep is refused, and the key
     // must not be recorded for a list that was not kept.
-    let fork = list_of(&alice, 1, &[(2, &key, false)]);
+    let fork = offering_of(&alice, 1, &[(2, &key, false)], &key, &[]);
     let result = keep_offering(&profile, &alice, &doc, &fork, &key);
 
     assert_eq!(
@@ -180,7 +222,9 @@ fn a_key_the_list_does_not_name_is_refused_and_nothing_is_written() {
     let first = alice.device_list(1);
     keep(&profile, &alice, &doc, &first).unwrap();
 
-    let result = keep_offering(&profile, &alice, &doc, &alice.device_list(2), &device_key());
+    let named = device_key();
+    let list = offering_of(&alice, 2, &[(2, &named, false)], &named, &[]);
+    let result = keep_offering(&profile, &alice, &doc, &list, &device_key());
 
     assert_eq!(
         result.err(),
@@ -202,7 +246,7 @@ fn a_kept_list_that_revokes_every_offered_key_clears_them_and_one_that_revokes_o
         &profile,
         &alice,
         &doc,
-        &list_of(&alice, 2, &[(2, &first, false)]),
+        &offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
         &first,
     )
     .unwrap();
@@ -245,7 +289,7 @@ fn keeping_the_list_that_offers_a_key_and_revokes_an_earlier_one_swaps_them() {
         &profile,
         &alice,
         &doc,
-        &list_of(&alice, 2, &[(2, &first, false)]),
+        &offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
         &first,
     )
     .unwrap();
@@ -254,7 +298,13 @@ fn keeping_the_list_that_offers_a_key_and_revokes_an_earlier_one_swaps_them() {
         &profile,
         &alice,
         &doc,
-        &list_of(&alice, 3, &[(2, &first, true), (3, &second, false)]),
+        &offering_of(
+            &alice,
+            3,
+            &[(2, &first, true), (3, &second, false)],
+            &second,
+            &[first],
+        ),
         &second,
     )
     .unwrap();
@@ -274,7 +324,7 @@ fn the_base_revokes_every_offered_key_and_rises_above_the_highest_version() {
         &profile,
         &alice,
         &doc,
-        &list_of(&alice, 2, &[(2, &first, false)]),
+        &offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
         &first,
     )
     .unwrap();
@@ -311,7 +361,7 @@ fn the_base_floor_is_the_highest_of_the_kept_held_and_fetched_lists() {
         &profile,
         &alice,
         &doc,
-        &list_of(&alice, 5, &[(2, &key, false)]),
+        &offering_of(&alice, 5, &[(2, &key, false)], &key, &[]),
         &key,
     )
     .unwrap();
@@ -339,7 +389,7 @@ fn a_join_with_a_list_that_lacks_the_key_does_not_drop_the_key_or_its_tombstone(
         &profile,
         &alice,
         &doc,
-        &list_of(&alice, 2, &[(2, &key, false)]),
+        &offering_of(&alice, 2, &[(2, &key, false)], &key, &[]),
         &key,
     )
     .unwrap();
@@ -441,7 +491,7 @@ fn a_damaged_record_of_offered_keys_stops_the_base_and_the_keep_and_is_not_rewri
             malformed,
             "{name}: base"
         );
-        let next = list_of(&alice, 2, &[(2, &key, false)]);
+        let next = offering_of(&alice, 2, &[(2, &key, false)], &key, &[]);
         assert_eq!(
             keep_offering(&profile, &alice, &doc, &next, &key).err(),
             malformed,
@@ -533,7 +583,7 @@ fn a_kept_list_that_offers_an_unsettled_key_is_flagged_and_a_settled_one_is_not(
         &profile,
         &alice,
         &doc,
-        &list_of(&alice, 2, &[(2, &key, false)]),
+        &offering_of(&alice, 2, &[(2, &key, false)], &key, &[]),
         &key,
     )
     .unwrap();
@@ -570,7 +620,7 @@ fn a_new_list_that_leaves_an_earlier_offered_key_active_is_refused_and_the_kept_
     let doc = alice.identity_doc(1);
     keep(&profile, &alice, &doc, &alice.device_list(1)).unwrap();
     let (first, second) = (device_key(), device_key());
-    let kept = list_of(&alice, 2, &[(2, &first, false)]);
+    let kept = offering_of(&alice, 2, &[(2, &first, false)], &first, &[]);
     keep_offering(&profile, &alice, &doc, &kept, &first).unwrap();
     let invalid = Some(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState));
 
@@ -578,7 +628,13 @@ fn a_new_list_that_leaves_an_earlier_offered_key_active_is_refused_and_the_kept_
     // not in the list at all (the old holders keep it as active).
     let leaves_it_active = list_of(&alice, 3, &[(2, &first, false)]);
     let drops_it = list_of(&alice, 3, &[(3, &second, false)]);
-    let offers_another_beside_it = list_of(&alice, 3, &[(2, &first, false), (3, &second, false)]);
+    let offers_another_beside_it = offering_of(
+        &alice,
+        3,
+        &[(2, &first, false), (3, &second, false)],
+        &second,
+        &[],
+    );
 
     assert_eq!(
         keep(&profile, &alice, &doc, &leaves_it_active).err(),
@@ -589,7 +645,7 @@ fn a_new_list_that_leaves_an_earlier_offered_key_active_is_refused_and_the_kept_
         keep_offering(&profile, &alice, &doc, &offers_another_beside_it, &second).err(),
         invalid
     );
-    assert_eq!(held(&profile, &alice).device_list_bytes(), kept);
+    assert_eq!(held(&profile, &alice).device_list_bytes(), kept.bytes());
     assert!(offered(&profile).contains(&first));
     assert!(!offered(&profile).contains(&second));
 }
@@ -605,7 +661,7 @@ fn a_new_list_that_revokes_the_earlier_key_and_offers_another_is_kept() {
         &profile,
         &alice,
         &doc,
-        &list_of(&alice, 2, &[(2, &first, false)]),
+        &offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
         &first,
     )
     .unwrap();
@@ -615,7 +671,13 @@ fn a_new_list_that_revokes_the_earlier_key_and_offers_another_is_kept() {
         &profile,
         &alice,
         &doc,
-        &list_of(&alice, 3, &[(2, &first, true), (3, &second, false)]),
+        &offering_of(
+            &alice,
+            3,
+            &[(2, &first, true), (3, &second, false)],
+            &second,
+            &[first],
+        ),
         &second,
     )
     .unwrap();

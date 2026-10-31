@@ -12,7 +12,8 @@
 //! test before any signature, both signatures only when the list would change
 //! the set or raise a notice, then each change is classified into a notice
 //! ([`notice::OwnDeviceNoticeKind`]) unless it is the **intended change** of a
-//! gated operation on this device ([`intended::IntendedChange`]). Whether a
+//! gated operation on this device, which only the signature of the list it
+//! belongs to mints ([`intended::IntendedDeviceList`]). Whether a
 //! list displaces this device is judged on that list alone against the fixed
 //! anchor of the profile ([`anchor::OwnDeviceAnchor`]: the own key, its
 //! listing id and the baseline tombstone set), which the baseline
@@ -41,6 +42,8 @@ mod cap_tests;
 mod codec_tests;
 #[cfg(test)]
 mod displacement_tests;
+#[cfg(test)]
+mod intended_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]

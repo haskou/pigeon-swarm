@@ -9,7 +9,12 @@ use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     identity_records::{
         RecordSigner,
-        device_list::{DeviceSet, observation::notice::OwnDeviceNoticeKind},
+        device_list::{
+            DeviceSet,
+            observation::{
+                intended::ListIntent, notice::OwnDeviceNoticeKind, observed_set::ObservedKeyState,
+            },
+        },
     },
     seed::Seed,
 };
@@ -106,6 +111,56 @@ async fn a_reconcile_input_raises_the_notice_once_and_the_join_it_signs_is_not_a
     assert_eq!(pending.len(), 1, "once: the input, not the kept join again");
     assert_eq!(pending[0].notice().kind(), OwnDeviceNoticeKind::DeviceAdded);
     assert_eq!(pending[0].notice().key().map(|(_, key)| key), Some(other));
+}
+
+/// Card PS-829: reconcile's signer records the failure-rule tombstone of an
+/// offered key as the join's one intended change, so the revocation raises
+/// nothing; the earlier A9 keep is played with its own intended listing.
+#[tokio::test]
+async fn reconcile_after_a_linking_that_did_not_settle_revokes_the_offered_key_and_raises_nothing()
+{
+    let (created, mut directory) = published().await;
+    let profile = &created.identity.profile;
+    let account_id = created.identity.account.account_id().unwrap();
+    let held = profile.published_records(&account_id).unwrap().unwrap();
+    let offered = new_key();
+    let mut devices = held.device_list().devices().clone();
+    devices.add(DeviceId::new(2).unwrap(), offered).unwrap();
+    let seed = Seed::from_provisioning(created.seed.as_bytes()).unwrap();
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let offering = crate::test_signing::device_list_with_intent(
+        &signer,
+        2,
+        &devices,
+        &ListIntent {
+            listed: Some(&offered),
+            revoked: &[],
+        },
+    )
+    .unwrap();
+    profile
+        .keep_offered_records(
+            &account_id,
+            held.identity_doc_bytes(),
+            &offering,
+            &crate::linking::OfferedListing::for_test(offered),
+        )
+        .unwrap();
+
+    let reconciled = created
+        .identity
+        .reconcile_device_list(&mut directory, &[])
+        .await
+        .unwrap();
+
+    assert!(reconciled.published, "the join revokes the offered key");
+    assert_eq!(profile.pending_own_device_notices().unwrap(), []);
+    let observed = profile.observed_device_set(&account_id).unwrap();
+    assert_eq!(
+        observed.status(&offered).map(|(_, state)| state),
+        Some(ObservedKeyState::Revoked)
+    );
 }
 
 #[tokio::test]

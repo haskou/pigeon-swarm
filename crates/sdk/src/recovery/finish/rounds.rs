@@ -163,15 +163,20 @@ pub(in crate::recovery) async fn settle<N: DirectoryNode>(
                     clippy::disallowed_methods,
                     reason = "reviewed site (PS-401): the decided join of the account's own signed lists (kept, fetched, served), signed again by the recovery that finishes or gives up; the seed is its proof"
                 )]
-                let signed = sign_join(context.account, &devices, base.version_floor);
-                let (bytes, _) = signed.map_err(SdkError::from_join_signing)?;
-                profile.keep_published_records(
+                let signed = sign_join(
+                    context.account,
+                    &devices,
+                    base.version_floor,
+                    &base.offered_revoked,
+                );
+                let signed = signed.map_err(SdkError::from_join_signing)?;
+                profile.keep_joined_records(
                     context.account_id,
                     context.identity_doc_bytes,
-                    &bytes,
+                    &signed,
                 )?;
                 served = match directory
-                    .publish_record(RecordKind::DeviceList, bytes)
+                    .publish_record(RecordKind::DeviceList, signed.into_bytes())
                     .await
                 {
                     Ok(_) => fetch_served(directory, context).await?,

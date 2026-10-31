@@ -33,7 +33,9 @@ use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
-    identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
+    identity_records::device_list::{
+        DeviceSet, DeviceStatus, VerifiedDeviceList, observation::intended::IntendedDeviceList,
+    },
 };
 use pigeon_store::{
     error::StoreError,
@@ -69,14 +71,21 @@ pub(crate) struct ListBase {
     /// The highest version among the kept list and the lists given: the new
     /// list is one above it.
     pub(crate) version_floor: u64,
+    /// The offered keys whose tombstones `devices` carries (the failure rule
+    /// of A9): the one change of the next list that its signer records as
+    /// intended besides the operation's own (ADR 0027 section 2.3), never a
+    /// change of a joined list.
+    pub(crate) offered_revoked: Vec<DeviceAuthPublicKey>,
 }
 
 impl Keep<'_> {
     /// What this keep does with the unconfirmed mark.
     const fn mark(&self) -> Mark {
         match self {
-            Keep::RecoveryFirst => Mark::SetWithFirstKeep,
-            Keep::Plain | Keep::Creation | Keep::Offering(_) => Mark::Carry,
+            Keep::RecoveryFirst(_) => Mark::SetWithFirstKeep,
+            Keep::Plain(_) | Keep::Joined(_) | Keep::Creation(_) | Keep::Offering(..) => {
+                Mark::Carry
+            }
         }
     }
 }
@@ -124,12 +133,15 @@ impl Profile {
             devices = devices.merge(list.devices())?;
             version_floor = version_floor.max(list.version());
         }
-        for key in self.offered_keys()?.keys() {
+        let offered_revoked: Vec<DeviceAuthPublicKey> =
+            self.offered_keys()?.keys().copied().collect();
+        for key in &offered_revoked {
             devices.revoke(key).map_err(SdkError::OwnRecordInvalid)?;
         }
         Ok(ListBase {
             devices,
             version_floor,
+            offered_revoked,
         })
     }
 
@@ -137,27 +149,49 @@ impl Profile {
     /// `offered` as a key whose linking is not settled, in the same
     /// transaction and so before the first request that carries the list
     /// leaves. `offered` is the witness only step four makes (ADR 0027 section
-    /// 2.3 and card C2): the listing of its key is the one change of the keep
-    /// that raises no notice, so a bare key is not accepted.
+    /// 2.3 and card C2), and `device_list` is the list step four signed with
+    /// its intended change (the listing of that key and the failure-rule
+    /// tombstones, card PS-829): those are the only changes of the keep that
+    /// raise no notice, so neither a bare key nor bare bytes are accepted.
     ///
     /// # Errors
     /// As [`Profile::keep_published_records`]; [`SdkError::OwnRecordInvalid`]
-    /// with `UnknownDevice` when `device_list` does not list `offered`;
-    /// [`SdkError::Store`] with `OfferedKeysFull` or `OfferedKeysMalformed`.
-    /// Nothing is written on any error.
+    /// with `UnknownDevice` when `device_list` does not list `offered`, or its
+    /// signer recorded another listing or the revocation of a key that was not
+    /// offered; [`SdkError::Store`] with `OfferedKeysFull` or
+    /// `OfferedKeysMalformed`. Nothing is written on any error.
     pub(crate) fn keep_offered_records(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
-        device_list: &[u8],
+        device_list: &IntendedDeviceList,
         offered: &OfferedListing,
     ) -> Result<(), SdkError> {
         self.keep_records(
             account_id,
             identity_doc,
-            device_list,
-            &Keep::Offering(offered),
+            &Keep::Offering(offered, device_list),
         )
+    }
+
+    /// As [`Profile::keep_published_records`], for the join that reconcile or
+    /// a recovery round signs again (`pigeon_core::joined_list::sign_join`):
+    /// `device_list` carries, as its signer recorded it, the one change of the
+    /// keep that raises no notice, the tombstones of the offered keys (ADR
+    /// 0027 section 2.3, the failure rule). Every other change of the join
+    /// raises its notice.
+    ///
+    /// # Errors
+    /// As [`Profile::keep_published_records`]; [`SdkError::OwnRecordInvalid`]
+    /// with `UnknownDevice` when the signer recorded a listing, or the
+    /// revocation of a key that was not offered.
+    pub(crate) fn keep_joined_records(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        device_list: &IntendedDeviceList,
+    ) -> Result<(), SdkError> {
+        self.keep_records(account_id, identity_doc, &Keep::Joined(device_list))
     }
 
     /// Removes `key` from the offered keys on its own: the linking is settled
@@ -188,9 +222,9 @@ impl Profile {
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
-        device_list: &[u8],
         keep: &Keep<'_>,
     ) -> Result<(), SdkError> {
+        let device_list = keep.bytes();
         let offered = keep.offered();
         crate::profile::stored_seed::check_bound(&self.database, account_id)?;
         let held = own_records::load(&self.database)?;

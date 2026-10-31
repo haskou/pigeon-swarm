@@ -92,12 +92,14 @@ fn offer_then_revoke_by_the_failure_rule(
         .keep_offered_records(
             &scene.account_id(),
             &scene.identity_doc(),
-            &scene.list(2, &devices),
+            &scene.offering_list(2, &devices, &offered, &[]),
             &OfferedListing::for_test(offered),
         )
         .unwrap();
     devices.revoke(&offered).unwrap();
-    scene.keep_plain(&scene.list(3, &devices)).unwrap();
+    scene
+        .keep_joined(&scene.joined_list(3, &devices, &[offered]))
+        .unwrap();
     offered
 }
 
@@ -127,19 +129,19 @@ fn a_replayed_or_own_kept_revocation_starts_no_second_rotation() {
         .keep_offered_records(
             &scene.account_id(),
             &scene.identity_doc(),
-            &scene.list(2, &devices),
+            &scene.offering_list(2, &devices, &offered, &[]),
             &OfferedListing::for_test(offered),
         )
         .unwrap();
     devices.revoke(&offered).unwrap();
-    let revoking = scene.list(3, &devices);
-    scene.keep_plain(&revoking).unwrap();
+    let revoking = scene.joined_list(3, &devices, &[offered]);
+    scene.keep_joined(&revoking).unwrap();
     assert!(mark(&scene).is_some());
     // The rotation card clears the mark when it ran; a later replay of the
     // list this device kept must not start another.
     scene.profile.database.delete(MARK_RECORD).unwrap();
 
-    scene.receive(&revoking).unwrap();
+    scene.receive(revoking.bytes()).unwrap();
 
     assert_eq!(
         mark(&scene),

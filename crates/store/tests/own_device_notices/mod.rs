@@ -19,7 +19,6 @@ use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::identity_records::device_list::observation::anchor::OwnDeviceAnchor;
-use pigeon_crypto::identity_records::device_list::observation::intended::IntendedChange;
 use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,
 };
@@ -120,7 +119,6 @@ impl Owner {
             &self.keys(),
             observed,
             &self.anchor(),
-            &IntendedChange::none(),
         )
         .expect("observed")
     }

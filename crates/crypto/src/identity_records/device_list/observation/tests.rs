@@ -13,7 +13,7 @@ use pigeon_proto::identity_records::{
 
 use super::anchor::OwnDeviceAnchor;
 use super::error::ObservationError;
-use super::intended::IntendedChange;
+use super::intended::{IntendedDeviceList, ListIntent};
 use super::notice::OwnDeviceNoticeKind::{
     self, DeviceAdded, DeviceAddedAndRemoved, SiblingRemoved, ThisDeviceDisplaced,
     ThisDeviceRemoved,
@@ -140,6 +140,20 @@ impl Owner {
             .expect("verifies")
     }
 
+    /// A list of `version` with `places`, signed by the account for a gated
+    /// operation with `intent` (the keep's carrier).
+    pub(super) fn kept(
+        &self,
+        version: u64,
+        places: &[Place],
+        intent: &ListIntent<'_>,
+    ) -> IntendedDeviceList {
+        self.account
+            .signer()
+            .device_list_with_intent(version, &set_of(places), intent)
+            .expect("signed with its intent")
+    }
+
     /// The observed set of a profile whose first list was `places` at
     /// version 1 (the account creation constructor: L is the own key's id,
     /// T is empty).
@@ -186,13 +200,7 @@ impl Owner {
         bytes: &[u8],
         observed: &ObservedSet,
     ) -> Result<ObservedTransition, ObservationError> {
-        ObservedTransition::observe_received(
-            bytes,
-            &self.account.keys(),
-            observed,
-            &self.anchor(),
-            &IntendedChange::none(),
-        )
+        ObservedTransition::observe_received(bytes, &self.account.keys(), observed, &self.anchor())
     }
 }
 
@@ -254,13 +262,16 @@ fn a_key_this_device_added_through_its_gated_operation_raises_nothing() {
     let reply_key = new_key();
     let places = [(1, owner.own, false), (2, reply_key, false)];
     // The keep of linking step A9: the reply's permanent key, listed.
-    let kept = ObservedTransition::observe_verified(
-        &owner.verified(2, &places),
-        &observed,
-        &owner.anchor(),
-        &IntendedChange::none().listing(&reply_key),
-    )
-    .expect("observed");
+    let signed = owner.kept(
+        2,
+        &places,
+        &ListIntent {
+            listed: Some(&reply_key),
+            revoked: &[],
+        },
+    );
+    let kept =
+        ObservedTransition::observe_kept(&signed, &observed, &owner.anchor()).expect("observed");
     assert_eq!(kept.notices(), []);
     assert_eq!(
         kept.observed().status(&reply_key),
@@ -409,7 +420,7 @@ fn an_equal_version_fork_addition_is_observed_and_raised() {
 }
 
 #[test]
-fn the_intended_changes_of_one_operation_combine_and_nothing_else_is_exempt() {
+fn the_intended_changes_of_one_operation_raise_nothing_and_nothing_else_is_exempt() {
     let owner = Owner::new();
     let (chosen, offered, other_sibling) = (new_key(), new_key(), new_key());
     let observed = owner.baseline(&[
@@ -418,12 +429,11 @@ fn the_intended_changes_of_one_operation_combine_and_nothing_else_is_exempt() {
         (3, offered, false),
         (4, other_sibling, false),
     ]);
-    let (slipped_in, meant_listed) = (new_key(), new_key());
+    let slipped_in = new_key();
     // The user revokes `chosen`; the failure rule revokes `offered`. The list
     // the operation keeps also carries what reconcile absorbed from another
-    // device: `other_sibling` revoked and `slipped_in` listed. And a key the
-    // operation meant to list arrives revoked.
-    let kept = owner.verified(
+    // device: `other_sibling` revoked and `slipped_in` listed.
+    let kept = owner.kept(
         5,
         &[
             (1, owner.own, false),
@@ -431,20 +441,17 @@ fn the_intended_changes_of_one_operation_combine_and_nothing_else_is_exempt() {
             (3, offered, true),
             (4, other_sibling, true),
             (5, slipped_in, false),
-            (6, meant_listed, true),
         ],
+        &ListIntent {
+            listed: None,
+            revoked: &[chosen, offered],
+        },
     );
-    let exempt = IntendedChange::none()
-        .revoking(&chosen)
-        .combined_with(&IntendedChange::none().revoking(&offered))
-        .combined_with(&IntendedChange::none().listing(&meant_listed));
     let transition =
-        ObservedTransition::observe_verified(&kept, &observed, &owner.anchor(), &exempt)
-            .expect("kept");
+        ObservedTransition::observe_kept(&kept, &observed, &owner.anchor()).expect("kept");
     let mut expected = vec![
         about(SiblingRemoved, 4, other_sibling),
         about(DeviceAdded, 5, slipped_in),
-        about(DeviceAddedAndRemoved, 6, meant_listed),
     ];
     expected.sort_by_key(|(_, key)| key.map(|(_, key)| key.serialize()));
     assert_eq!(raised(&transition), expected);
@@ -455,7 +462,7 @@ fn the_intended_changes_of_one_operation_combine_and_nothing_else_is_exempt() {
         .map(|(_, key)| key.serialize())
         .collect();
     revoked.sort_unstable();
-    let mut expected_revoked: Vec<_> = [chosen, offered, other_sibling, meant_listed]
+    let mut expected_revoked: Vec<_> = [chosen, offered, other_sibling]
         .iter()
         .map(DeviceAuthPublicKey::serialize)
         .collect();
@@ -479,19 +486,13 @@ fn a_list_of_another_account_or_against_another_accounts_set_is_refused() {
             &stranger.keys(),
             &observed,
             &owner.anchor(),
-            &IntendedChange::none(),
         ),
         Err(ObservationError::WrongAccount)
     );
     let foreign_verified =
         VerifiedDeviceList::verify(&foreign, &stranger.keys(), None).expect("verifies");
     assert_eq!(
-        ObservedTransition::observe_verified(
-            &foreign_verified,
-            &observed,
-            &owner.anchor(),
-            &IntendedChange::none(),
-        ),
+        ObservedTransition::observe_verified(&foreign_verified, &observed, &owner.anchor(),),
         Err(ObservationError::WrongAccount)
     );
 }
@@ -549,7 +550,6 @@ fn an_observation_with_an_anchor_that_does_not_match_the_set_is_refused() {
             &owner.account.keys(),
             &observed,
             &other.anchor(),
-            &IntendedChange::none(),
         ),
         Err(ObservationError::InvalidAnchor)
     );

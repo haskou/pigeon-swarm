@@ -1,0 +1,16 @@
+error[E0061]: this function takes 3 arguments but 4 arguments were supplied
+  --> tests/ui/fail/observe_verified_takes_no_exemption.rs:16:13
+   |
+16 |     let _ = ObservedTransition::observe_verified(list, observed, anchor, kept);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^                         ---- unexpected argument #4 of type `&IntendedDeviceList`
+   |
+note: associated function defined here
+  --> src/identity_records/device_list/observation/transition.rs
+   |
+   |     pub fn observe_verified(
+   |            ^^^^^^^^^^^^^^^^
+help: remove the extra argument
+   |
+16 -     let _ = ObservedTransition::observe_verified(list, observed, anchor, kept);
+16 +     let _ = ObservedTransition::observe_verified(list, observed, anchor);
+   |

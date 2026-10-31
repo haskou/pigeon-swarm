@@ -59,8 +59,8 @@ fn second_device_of(owner: &Peer) -> RemoteDevice {
     devices
         .add(second_id, second_key.public_key().unwrap())
         .unwrap();
-    let (list_bytes, _) = sign_join(&owner.account, &devices, FIRST_VERSION).unwrap();
-    let list = VerifiedDeviceList::verify(&list_bytes, doc.keys(), None).unwrap();
+    let joined_list = sign_join(&owner.account, &devices, FIRST_VERSION, &[]).unwrap();
+    let list = VerifiedDeviceList::verify(joined_list.bytes(), doc.keys(), None).unwrap();
     list.active_device(second_id).unwrap()
 }
 

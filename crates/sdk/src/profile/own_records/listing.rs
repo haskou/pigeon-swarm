@@ -163,7 +163,7 @@ impl Profile {
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, device_list, &Keep::RecoveryFirst)
+        self.keep_records(account_id, identity_doc, &Keep::RecoveryFirst(device_list))
     }
 
     /// Whether `served`, a verified `DeviceList` that a node serves, shows this

@@ -1,0 +1,11 @@
+error[E0603]: struct `IntendedChange` is private
+ --> tests/ui/fail/intended_change_built_outside_the_crate.rs:6:74
+  |
+6 | use pigeon_crypto::identity_records::device_list::observation::intended::IntendedChange;
+  |                                                                          ^^^^^^^^^^^^^^ private struct
+  |
+note: the struct `IntendedChange` is defined here
+ --> src/identity_records/device_list/observation/intended.rs
+  |
+  | pub(crate) struct IntendedChange {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

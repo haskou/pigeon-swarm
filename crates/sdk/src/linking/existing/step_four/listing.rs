@@ -59,6 +59,10 @@ pub(super) struct Known {
     pub(super) devices: DeviceSet,
     /// The highest version known to exist.
     pub(super) version_floor: u64,
+    /// The keys of earlier linkings that did not settle, revoked in
+    /// `devices` (the failure rule): the list's signer records their
+    /// tombstones, with the listing of the new key, as the intended change.
+    pub(super) offered_revoked: Vec<DeviceAuthPublicKey>,
 }
 
 impl Known {
@@ -77,6 +81,7 @@ impl Known {
         Ok(Self {
             devices: base.devices,
             version_floor: base.version_floor,
+            offered_revoked: base.offered_revoked,
         })
     }
 }
@@ -130,12 +135,13 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
             new_key,
             &known.devices,
             known.version_floor,
+            &known.offered_revoked,
         );
         let linked = signed?;
         context.profile.keep_offered_records(
             context.account_id,
             context.identity_doc_bytes,
-            &linked.bytes,
+            &linked.signed,
             offered,
         )?;
         let listed = Listed {
@@ -144,7 +150,7 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
         };
         let sent = tokio::time::timeout(
             remaining,
-            directory.publish_record(RecordKind::DeviceList, linked.bytes),
+            directory.publish_record(RecordKind::DeviceList, linked.signed.into_bytes()),
         )
         .await;
         match sent {

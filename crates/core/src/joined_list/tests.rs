@@ -52,9 +52,12 @@ fn the_join_is_signed_as_it_is_one_version_above_the_floor() {
     join.add(id(1), own).unwrap();
     join.add(id(2), revoked).unwrap();
     join.revoke(&revoked).unwrap();
-    let (bytes, version) = sign_join(&account, &join, 6).unwrap();
-    assert_eq!(version, 7);
-    let verified = VerifiedDeviceList::verify(&bytes, &account_keys(&account), None).unwrap();
+    let signed = sign_join(&account, &join, 6, &[revoked]).unwrap();
+    assert_eq!(signed.version(), 7);
+    assert_eq!(signed.intended_listing(), None);
+    assert_eq!(signed.intended_revocations(), vec![revoked]);
+    let verified =
+        VerifiedDeviceList::verify(signed.bytes(), &account_keys(&account), None).unwrap();
     assert_eq!(verified.version(), 7);
     assert_eq!(verified.devices(), &join);
     assert_eq!(
@@ -65,9 +68,22 @@ fn the_join_is_signed_as_it_is_one_version_above_the_floor() {
 
 #[test]
 fn a_floor_at_the_top_of_the_version_range_is_refused() {
-    let error = sign_join(&account(), &DeviceSet::new(), u64::MAX).err();
+    let error = sign_join(&account(), &DeviceSet::new(), u64::MAX, &[]).err();
     assert_eq!(
         error,
         Some(CoreError::Record(RecordError::VersionExhausted))
+    );
+}
+
+#[test]
+fn an_offered_key_the_join_does_not_revoke_is_refused_and_nothing_is_signed() {
+    let account = account();
+    let (own, offered) = (key(), key());
+    let mut join = DeviceSet::new();
+    join.add(id(1), own).unwrap();
+    join.add(id(2), offered).unwrap();
+    assert_eq!(
+        sign_join(&account, &join, 6, &[offered]).err(),
+        Some(CoreError::Record(RecordError::UnknownDevice))
     );
 }

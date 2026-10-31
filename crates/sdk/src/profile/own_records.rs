@@ -219,6 +219,10 @@ impl Profile {
     /// lower version, are refused, so a record is never signed twice for one
     /// version. A key of the offered keys that the new list revokes is removed
     /// from them in the same transaction (ADR 0025 A9, "The record of K").
+    /// The list was signed with no intended change, so every change it
+    /// carries raises its notice on a profile with a baseline (ADR 0027
+    /// section 2.3); a gated operation keeps through
+    /// [`Profile::keep_joined_records`] or [`Profile::keep_offered_records`].
     ///
     /// # Errors
     /// [`SdkError::OwnRecordInvalid`] when a record does not verify for the account
@@ -232,7 +236,7 @@ impl Profile {
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, device_list, &Keep::Plain)
+        self.keep_records(account_id, identity_doc, &Keep::Plain(device_list))
     }
 
     /// As [`Profile::keep_published_records`], for the first list of a new
@@ -250,7 +254,7 @@ impl Profile {
         device_list: &[u8],
         _creation: &AccountCreation,
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, device_list, &Keep::Creation)
+        self.keep_records(account_id, identity_doc, &Keep::Creation(device_list))
     }
 }
 

@@ -164,10 +164,12 @@ disallowed-methods = [
   { path = "crypto_common::KeyInit::generate_key", reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed (review SL-R-PS265 F3)" },
   # ---- crate-specific entries: edit only below this line (PS-748) ----
   { path = "pigeon_crypto::identity_records::RecordSigner::device_list", reason = "the one primitive that signs a DeviceList: a user revocation or a link needs the password confirmation; call the reviewed wrappers, each behind its own gate (spec section 3.2, PS-401)" },
+  { path = "pigeon_crypto::identity_records::RecordSigner::device_list_with_intent", reason = "signs a DeviceList and mints the intended change that exempts it from the own-device notice: only the reviewed signers of a gated operation (ADR 0027 section 2.3, PS-829)" },
   { path = "pigeon_core::revoked_list::revoked_device_list", reason = "signs a user revocation: call sign_revocation, which takes the UserAuthorization (spec section 3.2, PS-401)" },
   { path = "pigeon_core::linked_list::linked_device_list", reason = "signs the listing of a linked device: only step four of a pending linking, which send started behind the UserAuthorization (spec section 3.2, PS-401)" },
   { path = "pigeon_core::recovery::recovery_device_list", reason = "lists a recovering device and revokes its earlier key: only the recovery from the typed seed (flow F08, PS-401)" },
   { path = "pigeon_core::joined_list::sign_join", reason = "signs a join of lists, tombstones included: only reconcile_device_list and the recovery rounds that finish or give up, with joins of the account's own signed lists (PS-401)" },
+  { path = "pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition::observe_kept", reason = "applies the intended change of a gated keep: only Profile::observe_kept, after check_intended_change and the removed-device refusal (ADR 0027 section 2.3, PS-829)" },
 ]
 disallowed-types = [
   { path = "libsignal_core::curve::PublicKey", reason = "a Curve25519 public key outside the key adapter has several encodings; hold a CurvePublicKey (PS-785)" },

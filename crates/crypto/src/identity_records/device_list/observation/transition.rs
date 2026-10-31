@@ -35,7 +35,7 @@ use super::super::VerifiedDeviceList;
 use super::super::entry::Entry;
 use super::anchor::OwnDeviceAnchor;
 use super::error::ObservationError;
-use super::intended::IntendedChange;
+use super::intended::{IntendedChange, IntendedDeviceList};
 use super::notice::OwnDeviceNotice;
 use super::observed_set::{Marks, ObservedSet};
 use super::step::{Outcome, Step};
@@ -44,6 +44,8 @@ use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
 use crate::identity_records::{AccountKeys, RecordCodec, verify_decoded};
+
+mod signed_step;
 
 /// The outcome of one observation step: the observed set before and after,
 /// the anchor it was judged against, the notices to write and the keys newly
@@ -76,9 +78,9 @@ impl ObservedTransition {
     /// fetch, any later path) against `observed`, the set this profile holds,
     /// and `anchor`, the own key with its listing id and baseline tombstone
     /// set stored with it. `keys` are the account's keys (the seed's or a
-    /// verified `IdentityDoc`'s). A received list has no intended change:
-    /// `exempt` is [`IntendedChange::none`] for it, and only the keep of a
-    /// gated operation passes one.
+    /// verified `IdentityDoc`'s). A received list has no intended change
+    /// (ADR 0027 section 2.3): there is no parameter for one, so no received
+    /// path can exempt a change from its notice.
     ///
     /// Any version is observed: newer, equal (a fork), or older than the held
     /// list. With no evidence the result changes nothing and **no signature
@@ -98,7 +100,6 @@ impl ObservedTransition {
         keys: &AccountKeys,
         observed: &ObservedSet,
         anchor: &OwnDeviceAnchor,
-        exempt: &IntendedChange,
     ) -> Result<Self, ObservationError> {
         if observed.account_id() != keys.account_id() {
             return Err(ObservationError::WrongAccount);
@@ -112,7 +113,7 @@ impl ObservedTransition {
         let step = Step {
             observed,
             anchor,
-            exempt,
+            exempt: &IntendedChange::none(),
             version: signed.fields.version,
         };
         let outcome = step.run(&received, || verify_decoded(&signed, keys, None, None))?;
@@ -120,13 +121,13 @@ impl ObservedTransition {
     }
 
     /// Observes a list whose signatures were already verified on the same
-    /// path (ADR 0027 section 2.2 step 3: nothing is verified twice), and the
-    /// list a gated operation keeps (section 2.3: the keep joins the observed
-    /// set with the kept list through this same function, with the
-    /// operation's `exempt` change). Prefer [`Self::observe_received`] for a
-    /// received list: [`VerifiedDeviceList::verify`] joins with the held list
-    /// and, at its cap, drops the additions it cannot hold, which this step
-    /// must see.
+    /// path (ADR 0027 section 2.2 step 3: nothing is verified twice), with no
+    /// intended change: every change it carries raises its notice. Prefer
+    /// [`Self::observe_received`] for a received list:
+    /// [`VerifiedDeviceList::verify`] joins with the held list and, at its
+    /// cap, drops the additions it cannot hold, which this step must see. The
+    /// list a gated operation keeps with its intended change goes through
+    /// [`Self::observe_kept`].
     ///
     /// # Errors
     ///
@@ -137,21 +138,41 @@ impl ObservedTransition {
         list: &VerifiedDeviceList,
         observed: &ObservedSet,
         anchor: &OwnDeviceAnchor,
-        exempt: &IntendedChange,
     ) -> Result<Self, ObservationError> {
-        if observed.account_id() != list.account_id() {
-            return Err(ObservationError::WrongAccount);
-        }
-        let received = validated(&list.devices().entries())?;
-        anchor.check_against(observed)?;
-        let step = Step {
+        signed_step::observe_signed(
+            (list.account_id(), list.devices(), list.version()),
             observed,
             anchor,
-            exempt,
-            version: list.version(),
-        };
-        let outcome = step.run(&received, || Ok(()))?;
-        Ok(Self::of(observed, anchor, outcome, list.version()))
+            &IntendedChange::none(),
+        )
+    }
+
+    /// Observes the list a gated operation keeps (ADR 0027 section 2.3): the
+    /// keep joins the observed set with the list it signed, and only the
+    /// change that operation intended raises no notice. `kept` carries both,
+    /// bound by the signer ([`RecordSigner::device_list_with_intent`]), so the
+    /// step runs on the very list the intended change was minted for. Its
+    /// signatures are this device's own, made in that call: none is verified
+    /// here.
+    ///
+    /// [`RecordSigner::device_list_with_intent`]: crate::identity_records::RecordSigner::device_list_with_intent
+    ///
+    /// # Errors
+    ///
+    /// [`ObservationError::WrongAccount`] if `kept` and `observed` belong to
+    /// two accounts; [`ObservationError::InvalidAnchor`] as for
+    /// [`Self::observe_received`].
+    pub fn observe_kept(
+        kept: &IntendedDeviceList,
+        observed: &ObservedSet,
+        anchor: &OwnDeviceAnchor,
+    ) -> Result<Self, ObservationError> {
+        signed_step::observe_signed(
+            (kept.account_id(), kept.devices(), kept.version()),
+            observed,
+            anchor,
+            kept.intended(),
+        )
     }
 
     /// The transition of one step from `previous`.

@@ -46,6 +46,7 @@ const fn identity_records::device_list::VerifiedDeviceList::devices(&self)->&Dev
 const fn identity_records::device_list::VerifiedDeviceList::version(&self)->u64
 const fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::listing_id(&self)->DeviceId
 const fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::own_key(&self)->&DeviceAuthPublicKey
+const fn identity_records::device_list::observation::intended::IntendedDeviceList::version(&self)->u64
 const fn identity_records::device_list::observation::notice::NoticeAnswer::state(self)->NoticeAnswerState
 const fn identity_records::device_list::observation::notice::NoticeAnswerState::from_byte(byte:u8)->Result<Self,ObservationError>
 const fn identity_records::device_list::observation::notice::NoticeAnswerState::to_byte(self)->u8
@@ -182,7 +183,7 @@ derive Clone for identity_records::device_list::StaleListOutcome
 derive Clone for identity_records::device_list::VerifiedDeviceList
 derive Clone for identity_records::device_list::observation::anchor::OwnDeviceAnchor
 derive Clone for identity_records::device_list::observation::error::ObservationError
-derive Clone for identity_records::device_list::observation::intended::IntendedChange
+derive Clone for identity_records::device_list::observation::intended::ListIntent
 derive Clone for identity_records::device_list::observation::notice::NoticeAnswer
 derive Clone for identity_records::device_list::observation::notice::NoticeAnswerState
 derive Clone for identity_records::device_list::observation::notice::OwnDeviceNotice
@@ -254,6 +255,7 @@ derive Copy for identity::IdentityPublicKey
 derive Copy for identity_records::device_list::DeviceStatus
 derive Copy for identity_records::device_list::RemoteDevice
 derive Copy for identity_records::device_list::observation::error::ObservationError
+derive Copy for identity_records::device_list::observation::intended::ListIntent
 derive Copy for identity_records::device_list::observation::notice::NoticeAnswer
 derive Copy for identity_records::device_list::observation::notice::NoticeAnswerState
 derive Copy for identity_records::device_list::observation::notice::OwnDeviceNotice
@@ -316,7 +318,8 @@ derive Debug for identity_records::device_list::StaleListOutcome
 derive Debug for identity_records::device_list::VerifiedDeviceList
 derive Debug for identity_records::device_list::observation::anchor::OwnDeviceAnchor
 derive Debug for identity_records::device_list::observation::error::ObservationError
-derive Debug for identity_records::device_list::observation::intended::IntendedChange
+derive Debug for identity_records::device_list::observation::intended::IntendedDeviceList
+derive Debug for identity_records::device_list::observation::intended::ListIntent
 derive Debug for identity_records::device_list::observation::notice::NoticeAnswer
 derive Debug for identity_records::device_list::observation::notice::NoticeAnswerState
 derive Debug for identity_records::device_list::observation::notice::OwnDeviceNotice
@@ -351,7 +354,7 @@ derive Debug for session::linking::error::ProvisioningError
 derive Debug for work_count::WorkCounts
 derive Debug for write_grant::WriteGrantError
 derive Default for identity_records::device_list::DeviceSet
-derive Default for identity_records::device_list::observation::intended::IntendedChange
+derive Default for identity_records::device_list::observation::intended::ListIntent
 derive Default for identity_records::profile::ProfileContent
 derive Default for kdf::RamPolicy
 derive Default for local_protection::UpgradeGate
@@ -388,7 +391,6 @@ derive Eq for identity_records::device_list::StaleListOutcome
 derive Eq for identity_records::device_list::VerifiedDeviceList
 derive Eq for identity_records::device_list::observation::anchor::OwnDeviceAnchor
 derive Eq for identity_records::device_list::observation::error::ObservationError
-derive Eq for identity_records::device_list::observation::intended::IntendedChange
 derive Eq for identity_records::device_list::observation::notice::NoticeAnswer
 derive Eq for identity_records::device_list::observation::notice::NoticeAnswerState
 derive Eq for identity_records::device_list::observation::notice::OwnDeviceNotice
@@ -497,7 +499,6 @@ derive PartialEq for identity_records::device_list::StaleListOutcome
 derive PartialEq for identity_records::device_list::VerifiedDeviceList
 derive PartialEq for identity_records::device_list::observation::anchor::OwnDeviceAnchor
 derive PartialEq for identity_records::device_list::observation::error::ObservationError
-derive PartialEq for identity_records::device_list::observation::intended::IntendedChange
 derive PartialEq for identity_records::device_list::observation::notice::NoticeAnswer
 derive PartialEq for identity_records::device_list::observation::notice::NoticeAnswerState
 derive PartialEq for identity_records::device_list::observation::notice::OwnDeviceNotice
@@ -571,6 +572,8 @@ enum secret_payload::SecretPayloadError
 enum session::binding::BindingError
 enum session::linking::error::ProvisioningError
 enum write_grant::WriteGrantError
+field identity_records::device_list::observation::intended::ListIntent.listed:Option<&'keys DeviceAuthPublicKey>
+field identity_records::device_list::observation::intended::ListIntent.revoked:&'keys[DeviceAuthPublicKey]
 field identity_records::profile::ProfileContent.avatar_original:Option<ImageReference>
 field identity_records::profile::ProfileContent.avatar_thumbnail:Option<Thumbnail>
 field identity_records::profile::ProfileContent.banner_original:Option<ImageReference>
@@ -655,10 +658,11 @@ fn identity_records::device_list::VerifiedDeviceList::with_trusted_revocations(&
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::baseline_tombstones(&self)->Vec<DeviceAuthPublicKey>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::from_bytes(bytes:&[u8],observed:&ObservedSet)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::to_bytes(&self)->Vec<u8>
-fn identity_records::device_list::observation::intended::IntendedChange::combined_with(mut self,other:&Self)->Self
-fn identity_records::device_list::observation::intended::IntendedChange::listing(mut self,key:&DeviceAuthPublicKey)->Self
-fn identity_records::device_list::observation::intended::IntendedChange::none()->Self
-fn identity_records::device_list::observation::intended::IntendedChange::revoking(mut self,key:&DeviceAuthPublicKey)->Self
+fn identity_records::device_list::observation::intended::IntendedDeviceList::bytes(&self)->&[u8]
+fn identity_records::device_list::observation::intended::IntendedDeviceList::intended_listing(&self)->Option<DeviceAuthPublicKey>
+fn identity_records::device_list::observation::intended::IntendedDeviceList::intended_revocations(&self)->Vec<DeviceAuthPublicKey>
+fn identity_records::device_list::observation::intended::IntendedDeviceList::into_bytes(self)->Vec<u8>
+fn identity_records::device_list::observation::intended::RecordSigner<'_>::device_list_with_intent(&self,version:u64,devices:&DeviceSet,intent:&ListIntent<'_>)->Result<IntendedDeviceList,RecordError>
 fn identity_records::device_list::observation::observed_set::ObservedSet::from_bytes(bytes:&[u8],account_id:&AccountId,observation_full_version:Option<u64>)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::observed_set::ObservedSet::is_empty(&self)->bool
 fn identity_records::device_list::observation::observed_set::ObservedSet::keys(&self)->Vec<(DeviceId,DeviceAuthPublicKey,ObservedKeyState)>
@@ -670,8 +674,9 @@ fn identity_records::device_list::observation::transition::ObservedTransition::a
 fn identity_records::device_list::observation::transition::ObservedTransition::changes_nothing(&self)->bool
 fn identity_records::device_list::observation::transition::ObservedTransition::newly_revoked(&self)->&[(DeviceId,DeviceAuthPublicKey)]
 fn identity_records::device_list::observation::transition::ObservedTransition::notices(&self)->&[OwnDeviceNotice]
-fn identity_records::device_list::observation::transition::ObservedTransition::observe_received(bytes:&[u8],keys:&AccountKeys,observed:&ObservedSet,anchor:&OwnDeviceAnchor,exempt:&IntendedChange)->Result<Self,ObservationError>
-fn identity_records::device_list::observation::transition::ObservedTransition::observe_verified(list:&VerifiedDeviceList,observed:&ObservedSet,anchor:&OwnDeviceAnchor,exempt:&IntendedChange)->Result<Self,ObservationError>
+fn identity_records::device_list::observation::transition::ObservedTransition::observe_kept(kept:&IntendedDeviceList,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
+fn identity_records::device_list::observation::transition::ObservedTransition::observe_received(bytes:&[u8],keys:&AccountKeys,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
+fn identity_records::device_list::observation::transition::ObservedTransition::observe_verified(list:&VerifiedDeviceList,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::recovery(baseline:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
 fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 fn identity_records::identity_doc::VerifiedIdentityDoc::network_ids(&self)->&[NetworkId]
@@ -976,7 +981,8 @@ struct identity_records::device_list::DeviceSet
 struct identity_records::device_list::RemoteDevice
 struct identity_records::device_list::VerifiedDeviceList
 struct identity_records::device_list::observation::anchor::OwnDeviceAnchor
-struct identity_records::device_list::observation::intended::IntendedChange
+struct identity_records::device_list::observation::intended::IntendedDeviceList
+struct identity_records::device_list::observation::intended::ListIntent
 struct identity_records::device_list::observation::notice::OwnDeviceNotice
 struct identity_records::device_list::observation::observed_set::ObservedSet
 struct identity_records::device_list::observation::transition::ObservedTransition

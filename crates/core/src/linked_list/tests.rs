@@ -57,11 +57,14 @@ fn the_new_key_is_listed_under_the_lowest_free_id_and_the_list_verifies() {
     let own = key();
     let new = key();
     let listed = listing(&[(1, &own)]);
-    let linked = linked_device_list(&account, &new, &listed, 4).unwrap();
+    let linked = linked_device_list(&account, &new, &listed, 4, &[]).unwrap();
     assert_eq!(linked.device_id, id(2));
     assert_eq!(linked.version, 5);
+    assert_eq!(linked.signed.version(), 5);
+    assert_eq!(linked.signed.intended_listing(), Some(new));
+    assert_eq!(linked.signed.intended_revocations(), vec![]);
     let verified =
-        VerifiedDeviceList::verify(&linked.bytes, &account_keys(&account), None).unwrap();
+        VerifiedDeviceList::verify(linked.signed.bytes(), &account_keys(&account), None).unwrap();
     assert_eq!(verified.version(), 5);
     assert_eq!(
         verified.devices().status(&new),
@@ -79,7 +82,7 @@ fn an_id_below_a_gap_is_reused_when_every_holder_of_it_is_revoked() {
     let (first, second, third) = (key(), key(), key());
     let mut listed = listing(&[(1, &first), (2, &second), (3, &third)]);
     listed.revoke(&second).unwrap();
-    let linked = linked_device_list(&account, &key(), &listed, 7).unwrap();
+    let linked = linked_device_list(&account, &key(), &listed, 7, &[]).unwrap();
     assert_eq!(linked.device_id, id(2));
 }
 
@@ -89,9 +92,10 @@ fn a_revoked_key_stays_revoked_in_the_new_list() {
     let (first, second) = (key(), key());
     let mut listed = listing(&[(1, &first), (2, &second)]);
     listed.revoke(&second).unwrap();
-    let linked = linked_device_list(&account, &key(), &listed, 2).unwrap();
+    let linked = linked_device_list(&account, &key(), &listed, 2, &[second]).unwrap();
+    assert_eq!(linked.signed.intended_revocations(), vec![second]);
     let verified =
-        VerifiedDeviceList::verify(&linked.bytes, &account_keys(&account), None).unwrap();
+        VerifiedDeviceList::verify(linked.signed.bytes(), &account_keys(&account), None).unwrap();
     assert_eq!(
         verified.devices().status(&second),
         Some(DeviceStatus::Revoked(id(2)))
@@ -104,7 +108,7 @@ fn a_key_that_is_listed_already_is_refused() {
     let known = key();
     let listed = listing(&[(1, &known)]);
     assert_eq!(
-        linked_device_list(&account, &known, &listed, 1).err(),
+        linked_device_list(&account, &known, &listed, 1, &[]).err(),
         Some(CoreError::Record(RecordError::DeviceKeyKnown))
     );
 }
@@ -113,7 +117,18 @@ fn a_key_that_is_listed_already_is_refused() {
 fn a_floor_without_a_successor_is_refused() {
     let account = account();
     assert_eq!(
-        linked_device_list(&account, &key(), &DeviceSet::new(), u64::MAX).err(),
+        linked_device_list(&account, &key(), &DeviceSet::new(), u64::MAX, &[]).err(),
         Some(CoreError::Record(RecordError::VersionExhausted))
+    );
+}
+
+#[test]
+fn an_offered_key_the_listed_set_does_not_revoke_is_refused_and_nothing_is_signed() {
+    let account = account();
+    let (own, offered) = (key(), key());
+    let listed = listing(&[(1, &own), (2, &offered)]);
+    assert_eq!(
+        linked_device_list(&account, &key(), &listed, 3, &[offered]).err(),
+        Some(CoreError::Record(RecordError::UnknownDevice))
     );
 }

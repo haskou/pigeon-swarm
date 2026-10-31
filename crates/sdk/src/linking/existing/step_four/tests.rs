@@ -307,6 +307,7 @@ async fn no_publish_request_starts_at_the_deadline() {
     let known = Known {
         devices: scene.existing.verified_list.devices().clone(),
         version_floor: 1,
+        offered_revoked: Vec::new(),
     };
     let refused = publish_listing(
         &mut scene.directory,

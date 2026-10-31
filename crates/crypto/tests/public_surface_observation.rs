@@ -6,7 +6,8 @@
 //! fails the coercion, not only the list. In particular no function builds an
 //! `ObservedTransition` from a bare set or from notices: the only makers take
 //! a list (received bytes, or a verified list) and the observed set with its
-//! anchor, or, for a baseline, the verified lists and the own key. No
+//! anchor, or a list this device signed with its intended change, or, for a
+//! baseline, the verified lists and the own key. No
 //! function builds an `OwnDeviceAnchor` but the baseline constructors and the
 //! strict decode that takes the observed set it must match.
 #![allow(
@@ -14,14 +15,17 @@
     reason = "each binding spells a full signature on purpose; aliases would hide it"
 )]
 
+use std::marker::PhantomData;
+
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
-use pigeon_crypto::identity_records::AccountKeys;
-use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
+use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::device_list::observation::anchor::OwnDeviceAnchor;
 use pigeon_crypto::identity_records::device_list::observation::error::ObservationError;
-use pigeon_crypto::identity_records::device_list::observation::intended::IntendedChange;
+use pigeon_crypto::identity_records::device_list::observation::intended::{
+    IntendedDeviceList, ListIntent,
+};
 use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswer, NoticeAnswerState, OwnDeviceNotice, OwnDeviceNoticeKind,
 };
@@ -29,6 +33,8 @@ use pigeon_crypto::identity_records::device_list::observation::observed_set::{
     ObservedKeyState, ObservedSet,
 };
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
+use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
+use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 
 #[test]
 fn the_observation_step_functions_have_the_documented_signatures() {
@@ -37,14 +43,17 @@ fn the_observation_step_functions_have_the_documented_signatures() {
         &AccountKeys,
         &ObservedSet,
         &OwnDeviceAnchor,
-        &IntendedChange,
     ) -> Result<ObservedTransition, ObservationError> = ObservedTransition::observe_received;
     let _: fn(
         &VerifiedDeviceList,
         &ObservedSet,
         &OwnDeviceAnchor,
-        &IntendedChange,
     ) -> Result<ObservedTransition, ObservationError> = ObservedTransition::observe_verified;
+    let _: fn(
+        &IntendedDeviceList,
+        &ObservedSet,
+        &OwnDeviceAnchor,
+    ) -> Result<ObservedTransition, ObservationError> = ObservedTransition::observe_kept;
     let _: fn(
         &VerifiedDeviceList,
         &DeviceAuthPublicKey,
@@ -96,7 +105,7 @@ fn the_anchor_functions_have_the_documented_signatures() {
 }
 
 #[test]
-fn the_notice_and_intended_change_functions_have_the_documented_signatures() {
+fn the_notice_functions_have_the_documented_signatures() {
     let _: fn(OwnDeviceNoticeKind) -> u8 = OwnDeviceNoticeKind::to_byte;
     let _: fn(u8) -> Result<OwnDeviceNoticeKind, ObservationError> = OwnDeviceNoticeKind::from_byte;
     let _: fn(OwnDeviceNoticeKind) -> bool = OwnDeviceNoticeKind::names_a_key;
@@ -109,8 +118,34 @@ fn the_notice_and_intended_change_functions_have_the_documented_signatures() {
     ) -> Result<OwnDeviceNotice, ObservationError> = OwnDeviceNotice::new;
     let _: fn(&OwnDeviceNotice) -> OwnDeviceNoticeKind = OwnDeviceNotice::kind;
     let _: fn(&OwnDeviceNotice) -> Option<(DeviceId, DeviceAuthPublicKey)> = OwnDeviceNotice::key;
-    let _: fn() -> IntendedChange = IntendedChange::none;
-    let _: fn(IntendedChange, &DeviceAuthPublicKey) -> IntendedChange = IntendedChange::listing;
-    let _: fn(IntendedChange, &DeviceAuthPublicKey) -> IntendedChange = IntendedChange::revoking;
-    let _: fn(IntendedChange, &IntendedChange) -> IntendedChange = IntendedChange::combined_with;
+}
+
+/// PS-829 (review SL-PS804 M3): the intended change of a gated operation is
+/// minted only by the signature of its list. The one maker of the carrier is
+/// the signer, which takes the request and the list it signs; the carrier
+/// gives the bytes and reads of the change, never the change itself.
+#[test]
+fn the_intended_change_is_minted_only_by_the_signer() {
+    // The signer's lifetime belongs to its `impl`, so it is bound once per
+    // instantiation rather than for every lifetime.
+    fn signer_method<'keys>(_: PhantomData<&'keys ()>) {
+        let _: fn(
+            &RecordSigner<'keys>,
+            u64,
+            &DeviceSet,
+            &ListIntent<'_>,
+        ) -> Result<IntendedDeviceList, RecordError> =
+            RecordSigner::<'keys>::device_list_with_intent;
+    }
+    signer_method(PhantomData);
+    let _: for<'a> fn(&'a IntendedDeviceList) -> &'a [u8] = IntendedDeviceList::bytes;
+    let _: fn(IntendedDeviceList) -> Vec<u8> = IntendedDeviceList::into_bytes;
+    let _: fn(&IntendedDeviceList) -> u64 = IntendedDeviceList::version;
+    let _: fn(&IntendedDeviceList) -> Option<DeviceAuthPublicKey> =
+        IntendedDeviceList::intended_listing;
+    let _: fn(&IntendedDeviceList) -> Vec<DeviceAuthPublicKey> =
+        IntendedDeviceList::intended_revocations;
+    let request = ListIntent::default();
+    let ListIntent { listed, revoked } = request;
+    let _: (Option<&DeviceAuthPublicKey>, &[DeviceAuthPublicKey]) = (listed, revoked);
 }

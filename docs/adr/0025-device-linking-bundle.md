@@ -649,12 +649,50 @@ For each blob read, in this order:
 Then, over the blobs:
 
 - **N6. At most one account, decided over everything read.** The device accepts a provisioning only at the end of a
-  read round in which it processed **every** blob the queue returned (a full `ReadIntro` answer of `MAX_GET_BLOBS`
-  blobs is followed by further reads until an answer is not full), and only if, over **every** blob read since the
+  read round in which it processed **every** blob the queue returned, and only after an answer that is not full (a
+  full answer is defined in the next bullet and is followed by further reads), and only if, over **every** blob read
+  since the
   invitation began, the blobs that passed N1 to N5 name exactly one `AccountId`. Two or more accounts: everything
   received is refused and wiped, the device tells the user that another device answered this code, and a new
   invitation is needed. Several blobs of the one account (a replay or a retry) count as one; the first is used. Blobs
   that fail N1 to N5 do not count and are dropped without an answer; nothing of them is shown, stored or logged.
+- **Paging a capped answer (amendment PS-700).** `ReadIntro` ends an answer at `MAX_GET_BLOBS` (64) blobs or at
+  `MAX_GET_RESPONSE_BLOB_BYTES` (1 MiB) of blob bytes, whichever comes first, oldest first, and `ReadIntroResponse`
+  carries the blob bytes only, with no "more" flag. A read does not remove the blobs, so a capped answer would repeat
+  the same oldest blobs and a provisioning behind them would stay unread for the whole invitation.
+  - **Full answer.** An answer is full when its blob count is `MAX_GET_BLOBS`, or when its blob bytes are more than
+    `MAX_GET_RESPONSE_BLOB_BYTES - MAX_BLOB_BYTES` (768 KiB). The second test is exact for a truncation: the node
+    stops at the byte cap only when the next blob does not fit, that blob is at most `MAX_BLOB_BYTES` (256 KiB), so
+    a byte-truncated answer always holds more than 768 KiB; an answer of 768 KiB or less cannot have left a blob out
+    for the byte cap. An untruncated answer above 768 KiB is also called full and costs one more read. A count-only
+    rule has an escape: at a quota above 1 GiB the per-queue cap is above 1 MiB (R2), and an observer who writes its
+    own valid provisioning and then 3 blobs of 256 KiB gets a 4-blob answer of exactly 1 MiB that a count-only rule
+    calls not full; N6 would accept the observer's account, N7 would close the invitation and delete the user's
+    provisioning behind it unread, and only the safety number at step 3 would catch it (R6).
+  - **Accept and page.** N6 accepts only after an answer that is not full. After a full answer the device confirms
+    the blobs it processed and reads again, and paging stops at the end of the read grace (180 s, 2.6.5), so no
+    paging outlives the invitation.
+  - **The confirm.** The device confirms every blob it has processed in the round, the blobs dropped at N1 to N5
+    included, after judging them. The confirm is a read-side deletion under the temporary device key, not an answer
+    to the writer and not an acceptance: a blob that passed N1 to N5 is kept in memory as the N6 candidate (or wiped
+    with the rest when a second account appears), and a blob that failed N1 to N5 stays out of the one-account
+    decision exactly as above. Confirming the processed blobs also releases the writers' share of the intro budget
+    (ADR 0021 §2.7), so the caps cannot pin the reader to the first page.
+  - **The confirm does not exist yet.** Today `ReadIntroResponse` names no blob, no confirm request is wired for the
+    temporary queue (`IntroService::confirm` is not called), and PS-162 covers the intro queues of account devices,
+    not the temporary bundle key. The confirm is delivered by two cards: **PS-827** (node) puts a fixed-length name
+    in `ReadIntroResponse` for each blob and adds a confirm of the temporary queue that is signed by the temporary
+    device key over a canonical, domain-separated input (node peer id, queue, nonce, strictly ordered fixed-length
+    names, at most `MAX_GET_BLOBS`) and checked in constant work as for `ReadIntro` (SL-PS584 F3); the domain
+    string and the encoding are fixed by PS-827 and are not set here. **PS-828** (SDK) judges, then confirms what it
+    judged, dedupes by name instead of the positional skip, pages by both caps with the full-answer rule above, and
+    pins the R2 bound with a test. Until both land, the code still applies the count-only rule: after a
+    64-blob answer the reader keeps waiting to the end of the grace and accepts nothing (it fails closed), and the
+    byte-truncation escape above exists in code but cannot occur at the default 1 GiB quota, where the 1 MiB queue
+    cap leaves no answer truncated by bytes.
+  - **Queue-full residual.** A flood that fills the queue before the provisioning is stored makes the existing
+    device's `PutIntro` fail; that is availability only and is accepted pending user sign-off (R2, with the cost
+    figures; R8 for the reserve case). No junk blob ever ends the invitation or enters the one-account decision.
 - **N7.** The device closes the invitation (2.6.5), so no later blob can arrive.
 - **N8.** Before activation, the ADR 0022 §2.6 "Restore/link" rule: refuse to activate a sealed account. Then step 3
   (the safety numbers, spec §3.2) and the reply of 2.8.4.
@@ -1478,7 +1516,7 @@ reach the node of the code".
 | # | Residual | Mitigation |
 |---|---|---|
 | R1 | A user who pastes a code someone else sent and confirms the check code that person dictates gives that person the account (T14) | Spec §3.2: warning on the paste path, required confirmation, password or presence gate; the safety-number step does not take the seed back |
-| R2 | Linking denial of service at one node by many prefixes (T4) or by a code observer filling the queue (T13) | The new device uses another node; the user starts again. Same class for the rate map: at its cap a new source prefix gets `QUOTA_EXCEEDED` until a bucket is full again (T4) |
+| R2 | Linking denial of service at one node by many prefixes (T4) or by a code observer filling the queue (T13). **Queue-full residual (PS-700), accepted pending user sign-off:** a code observer can stop the provisioning from being stored. `admit` (`crates/node/src/intro/ledger.rs`) refuses a blob when stored bytes plus its size are more than the per-queue cap, `max(budget / 64, 256 KiB)` with a budget of quota / 16, so the 256 KiB provisioning is refused once more than the cap minus 256 KiB is stored. At the default 1 GiB quota the cap is 1 MiB: 3 blobs of 256 KiB (768 KiB) fit, and one more blob of at least `MIN_INTRO_BLOB_BYTES` (4 KiB + 1 today, 16 KiB after PS-033, `crates/node/src/intro/limits.rs`) makes the provisioning refuse. The cost is **one source prefix and 4 tickets**, inside the burst of 5 per prefix and target and the 1 MiB per-prefix share (the 4 blobs hold under 1 MiB), seconds of work. At the smallest budget (16 MiB, quota 256 MiB) the cap is 256 KiB and 1 ticket is enough; above 1 GiB the cap grows and the cost rises by about one ticket per 256 KiB of cap, and by more prefixes once the tickets pass the burst of 5. The per-target limit of 200 an hour has no burst of its own: about 40 prefixes at a burst of 5 drain it and the existing device then gets no ticket. Filling the answer with 64 blobs, which takes 13 prefixes (64 tickets at a burst of 5) and 16 KiB blobs, is the cost of pinning the reader to the first page, which N6 closes with the confirm (PS-827, PS-828); it is not the cost of this residual. The effect is availability only: a refused `PutIntro` stores nothing, and the integrity controls are N4, N5, step 3 and R6. Same class as R8, which closed the same failure for the reserve after the password; this one is a failure after the password through the queue cap. A test pinning the bound is in PS-828 | The new device uses another node; the user starts again. The existing device may retry `PutIntro` once the reader has confirmed and freed the bytes (PS-828 builds that retry or records its decline here); it raises the cost, it does not close the residual, since a finite queue can always be filled and the node cannot tell the existing device from an observer. Same class for the rate map: at its cap a new source prefix gets `QUOTA_EXCEEDED` until a bucket is full again (T4) |
 | R3 | A closed or expired bundle can be published again by anyone holding its bytes until `created_at_ms + W`; it opens an empty queue whose key is wiped | Harmless by construction; the cost is on the publisher's prefix |
 | R4 | Users behind one address share 2 live invitations per node (T6) | The new device uses another node |
 | R5 | An edited code makes the existing device connect to a node of the editor's choice, which learns its address and, if it relays, what R7 says (T8) | The dial is authenticated and carries nothing secret; spec §3.2 warning |
@@ -1712,3 +1750,4 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-10-30 | PS-601 (node card; R8) | 2.6.1 steps 11 and 13, 2.6.6 (LV7 row), 2.10, 2.13, T20, R8, LV7: every live invitation earmarks 256 KiB of the linking reserve at publish; an invitation the reserve cannot hold (256 KiB not free of stored bytes and earmarks) is refused at step 11, and again at step 13 with the entry taken back; a queue is counted for the larger of its stored bytes and 256 KiB. `IntroService::earmark_linking_queue(&VerifiedLinkingBundle)` is new and binds nothing; the signature of `open_linking_queue` (2.6.2) is unchanged. Memory only, nothing on disk or in a log; the earmark goes with the invitation. |
 | 2026-10-30 | PS-606 (applies ADR 0026 section 9, Accepted; reviews SL-PS594 F3 and SL-PS026Q; follow-up of card PS-710) | ADR 0026 section 9 option H, exact text: 2.7 gets E7a (the linking can finish, before E8); 2.8.2 gets the trailer of client-endpoint hints after the entry table and the payload length `87 + sum of entry lengths + trailer length`; 2.8.3 N3 also parses the trailer and a new step N9 reaches the account's networks through it (up to two distinct nodes per network, class N to the first and class U to the second); 2.8.4 sends the reply on a network that the new device reached; the 2.14 bullet on private-only accounts is replaced by "Private networks are reached through hints (ADR 0026)". The 2.13 F-R2a bullet says the text is applied; the byte value of the public network id stays open (card PS-605). The old 2.14 bullet that section 9 quotes ("follow-up F-R2a, 2.13") had been reworded by PS-736, so the whole current bullet is replaced. 2.6.1: a refused publish costs at most three canonical-key (torsion) checks plus three `XEdDSA` verifications. 2.6.2 and 2.13: `VerifiedLinkingBundle::verify` is staged (`parse`, `check_keys`, `CanonicalLinkingBundle::verify`), so the node runs steps 9 to 11 before step 12 (the code did this since PS-594). The paragraph "Residuals R12 and R13" states the built state of PS-710 (offered-key record, next list above `max(kept, held, fetched)`). New paragraph in 2.8.4 "Recovery needs a `DeviceList` and takes its device id from the join" (A9 applied to recovery; spec §3.5 and the decision log). 2.8.2 "Room" and "Which entries the message takes": the trailer comes out of the room (about 172 000 bytes remain for grants at the worst case, under 1 % lost at the typical case, figures of ADR 0026 §4.2; the 82 497-byte trailer maximum is the figure of ADR 0026 §4.2); the 190 000-byte bound is kept as the room that entries and trailer share, and the own grants still fit. Spec §3.2 step 1: the private-network refusal now reads as ADR 0025 2.14 "Refusals under (a)" (PS-616). No other value changed |
 | 2026-10-31 | PS-815 (AUD-NOD M4) | Reverses the ND5 eviction recorded on 2026-10-27: the tracked publish buckets stay bounded by `--max-incoming-connections`, but at the bound a new source prefix is refused with `QUOTA_EXCEEDED` (after the buckets that are full again were dropped) instead of evicting the oldest bucket, because eviction let an attacker that rotates prefixes reset a victim's limit. The residual of PS-128 is gone; the cost is the lockout of new prefixes counted in T4 and R2 |
+| 2026-10-31 | PS-700 | 2.8.3 N6: a capped `ReadIntro` answer (64 blobs or 1 MiB) is paged by confirming every processed blob, including the blobs dropped at N1 to N5, and an answer is full at 64 blobs or at more than 768 KiB of blob bytes; N6 accepts only after a not-full answer, which closes the escape of a count-only rule above a 1 GiB quota. The confirm is a read-side deletion under the temporary device key, not an acceptance; the one-account rule and the treatment of junk are unchanged. The confirm does not exist yet: the wire changes (blob names in `ReadIntroResponse`, a signed confirm of the temporary queue) come with card PS-827, and the SDK reader with PS-828. R2 gets the queue-full residual with its cost (one source prefix, 4 tickets at the default quota), accepted pending user sign-off, cross-referenced to R8. No primitive or node value changed. |

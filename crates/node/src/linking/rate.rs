@@ -10,13 +10,11 @@
 //!
 //! **The map is bounded (ND5).** Only a bucket that is not full is tracked: a
 //! full bucket is the same as no bucket, so a bucket that would be full again
-//! is dropped, and at the cap the oldest bucket is evicted, so an attacker with
-//! a new IPv6 prefix for every request cannot grow it past the cap. The cap is
-//! the one of the request limiter's parked buckets (`--max-incoming-connections`),
-//! not a new setting. The residual of the bound: an attacker who controls more
-//! distinct prefixes than the cap can make a prefix fall out and get a fresh
-//! burst; each such prefix still pays a connection and the per-prefix cap of
-//! the live bundles bounds what a burst can hold.
+//! is dropped. At the cap a new source prefix is refused rather than admitted by
+//! evicting the oldest bucket: an attacker rotating prefixes could otherwise
+//! evict a victim's bucket and reset the victim's limit, which would defeat the
+//! rate in exactly the case it matters. The cap is the one of the request
+//! limiter's parked buckets (`--max-incoming-connections`), not a new setting.
 //!
 //! **Integer arithmetic.** A bucket holds *units*: one token is
 //! [`UNITS_PER_TOKEN`] and every millisecond adds `per_hour` units, so the
@@ -174,16 +172,25 @@ impl PublishRates {
     }
 
     /// Takes one token of `prefix` at `now_ms`: `true` when it had one. A
-    /// refusal spends and delays nothing.
+    /// refusal spends and delays nothing. A new prefix is refused when the map
+    /// is at the cap, after the expired buckets were pruned; an existing prefix
+    /// is always counted.
     pub fn take(&mut self, prefix: SourcePrefix, now_ms: u64) -> bool {
         self.sweep(now_ms);
-        let current = self.buckets.get(&prefix).map_or(
+        let current = if let Some(bucket) = self.buckets.get(&prefix) {
+            bucket.at(self.rate, now_ms)
+        } else {
+            // At the cap a new prefix is refused instead of evicting the
+            // oldest bucket, so rotating prefixes cannot reset a victim's
+            // limit.
+            if self.buckets.len() >= self.cap {
+                return false;
+            }
             Bucket {
                 units: self.rate.capacity(),
                 refreshed_ms: now_ms,
-            },
-            |bucket| bucket.at(self.rate, now_ms),
-        );
+            }
+        };
         let (bucket, taken) = match current.units.checked_sub(UNITS_PER_TOKEN) {
             Some(units) => (Bucket { units, ..current }, true),
             None => (current, false),
@@ -218,26 +225,10 @@ impl PublishRates {
         self.buckets.len()
     }
 
-    /// Stores `bucket`, first evicting the oldest one when a new prefix would
-    /// pass the cap (ND5).
+    /// Stores `bucket` and lowers the next-sweep hint. The caller has already
+    /// admitted `prefix`, so the cap is not checked again.
     fn track(&mut self, prefix: SourcePrefix, bucket: Bucket) {
-        if !self.buckets.contains_key(&prefix) && self.buckets.len() >= self.cap {
-            self.evict_oldest();
-        }
         self.next_full_ms = self.next_full_ms.min(bucket.full_at_ms(self.rate));
         self.buckets.insert(prefix, bucket);
-    }
-
-    /// Removes the bucket that was refreshed longest ago. The scan is bounded
-    /// by the cap.
-    fn evict_oldest(&mut self) {
-        let oldest = self
-            .buckets
-            .iter()
-            .min_by_key(|(_, bucket)| bucket.refreshed_ms)
-            .map(|(prefix, _)| *prefix);
-        if let Some(prefix) = oldest {
-            self.buckets.remove(&prefix);
-        }
     }
 }

@@ -317,9 +317,10 @@ the first refusal is the answer (section 2.6.1):
    of the first two points spend none. A prefix has a bucket only while it is not
    full; the buckets are kept in memory, never written to disk or logged, and
    bounded by the same number as the request-rate buckets of closed connections
-   (`--max-incoming-connections`): past it the oldest bucket is dropped, so a
-   source that rotates through that many prefixes can get a fresh burst for each
-   (the connection limits still apply to it).
+   (`--max-incoming-connections`): at that bound a prefix that has no bucket yet
+   gets `QUOTA_EXCEEDED` until a bucket is full again and dropped, so a source
+   that rotates through prefixes cannot push out and reset the limit of another
+   (a prefix that already has a bucket is counted as usual).
 4. The three keys must be in canonical form (`INVALID`).
 5. A byte-identical retry of a live bundle is answered as applied and changes
    nothing. Other bytes for a live account, or an account that already has an

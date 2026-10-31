@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Unit tests of the publish-rate buckets (ADR 0025 §2.6.1 step 6, §2.6.6; cases
-//! A30, B6, B7 and the bound of ND5 of the card PS-616). The clock is a number
-//! of milliseconds the test moves by hand.
+//! A30, B6, B7 and the bound of ND5, where a new prefix at the cap is refused,
+//! of the card PS-616). The clock is a number of milliseconds the test moves by
+//! hand.
 
 use super::rate::{PublishRate, PublishRateError, PublishRates};
 use crate::connection_gate::SourcePrefix;
@@ -165,47 +166,74 @@ fn a_bucket_that_is_still_draining_is_kept() {
 #[test]
 fn the_tracked_buckets_never_exceed_the_cap_under_ten_thousand_rotating_prefixes() {
     // ND5: an attacker with a new IPv6 prefix for every request cannot grow the
-    // map past the cap.
+    // map past the cap, and every prefix past the cap is refused.
     const CAP: usize = 512;
     let mut rates = rates(CAP);
+    let mut admitted = 0;
     for prefix in 0..10_000_u64 {
         // One millisecond apart: far from refilling a bucket.
-        assert!(rates.take(SourcePrefix::V6(u128::from(prefix)), START_MS + prefix));
+        let taken = rates.take(SourcePrefix::V6(u128::from(prefix)), START_MS + prefix);
+        assert_eq!(taken, admitted < CAP);
+        if taken {
+            admitted += 1;
+        }
         assert!(rates.tracked() <= CAP, "{} after {prefix}", rates.tracked());
     }
     assert_eq!(rates.tracked(), CAP);
 }
 
 #[test]
-fn at_the_cap_the_oldest_bucket_is_evicted() {
-    // ND5: with room for three, the fourth prefix pushes out the one that was
-    // spent first; the others keep their balance.
-    let mut rates = rates(3);
-    for (prefix, at) in [(1_u32, 1_u64), (2, 2), (3, 3), (4, 4)] {
-        assert!(rates.take(SourcePrefix::V4(prefix), START_MS + at));
-    }
-    assert_eq!(rates.tracked(), 3);
-    // Prefix 2 still has 4 tokens: four pass, the fifth does not.
-    let later = START_MS + 5;
-    for _ in 0..4 {
-        assert!(rates.take(SourcePrefix::V4(2), later));
-    }
-    assert!(!rates.take(SourcePrefix::V4(2), later));
+fn a_new_prefix_at_the_cap_is_refused() {
+    // ND5: with room for two, a third prefix is refused and is not tracked.
+    let mut rates = rates(2);
+    assert!(rates.take(SourcePrefix::V4(1), START_MS));
+    assert!(rates.take(SourcePrefix::V4(2), START_MS));
+    assert!(!rates.take(SourcePrefix::V4(3), START_MS));
+    assert_eq!(rates.tracked(), 2);
 }
 
 #[test]
-fn an_evicted_prefix_starts_again_with_a_full_burst() {
-    // The residual of the bound, stated: the prefix that fell out of the map
-    // is a prefix without a bucket, which is a full one.
-    let mut rates = rates(1);
+fn an_existing_prefix_at_the_cap_is_still_counted() {
+    let mut rates = rates(2);
+    assert!(rates.take(SourcePrefix::V4(1), START_MS));
+    assert!(rates.take(SourcePrefix::V4(2), START_MS));
+    for _ in 0..4 {
+        assert!(rates.take(SourcePrefix::V4(1), START_MS));
+    }
+    // Prefix 1 spent its burst and stays counted, although the map is full.
+    assert!(!rates.take(SourcePrefix::V4(1), START_MS));
+    assert_eq!(rates.tracked(), 2);
+}
+
+#[test]
+fn rotating_more_prefixes_than_the_cap_does_not_reset_an_earlier_bucket() {
+    // ND5: the prefixes past the cap are refused, so they cannot push out (and
+    // reset) the bucket of an earlier prefix.
+    let mut rates = rates(2);
     for _ in 0..5 {
         assert!(rates.take(SourcePrefix::V4(1), START_MS));
     }
-    assert!(!rates.take(SourcePrefix::V4(1), START_MS));
     assert!(rates.take(SourcePrefix::V4(2), START_MS + 1));
-    for _ in 0..5 {
-        assert!(rates.take(SourcePrefix::V4(1), START_MS + 2));
+    for prefix in 3..10 {
+        assert!(!rates.take(SourcePrefix::V4(prefix), START_MS + 2));
     }
+    // Prefix 1 is still empty: its next take at the same moment is refused.
+    assert!(!rates.take(SourcePrefix::V4(1), START_MS + 3));
+}
+
+#[test]
+fn an_expired_bucket_frees_room_at_the_cap() {
+    // ND5: a bucket that holds the burst again is dropped, so a new prefix can
+    // be admitted after it expires.
+    let mut rates = rates(1);
+    assert!(rates.take(SourcePrefix::V4(1), START_MS));
+    assert!(!rates.take(SourcePrefix::V4(2), START_MS));
+    // Prefix 1 spent one token of the burst of five, so it is full again after
+    // one refill period, and not before.
+    assert!(!rates.take(SourcePrefix::V4(2), START_MS + ONE_TOKEN_MS - 1));
+    let full_again = START_MS + ONE_TOKEN_MS;
+    assert!(rates.take(SourcePrefix::V4(2), full_again));
+    assert_eq!(rates.tracked(), 1, "the expired bucket was pruned");
 }
 
 #[test]

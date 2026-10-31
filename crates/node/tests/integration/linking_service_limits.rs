@@ -84,9 +84,16 @@ fn ten_thousand_rotating_prefixes_never_grow_the_tracked_buckets_past_the_cap() 
     let service = service(&node);
     let request = refused_at_key_forms(&node);
     for prefix in 0..10_000_u128 {
-        // The /56 of an IPv6 attacker that changes it for every request.
+        // The /56 of an IPv6 attacker that changes it for every request: the
+        // first CAP prefixes spend a token and are refused at step 7; every
+        // later new prefix is refused at the rate, before any signature.
         let outcome = service.publish(&request, Some(SourcePrefix::V6(prefix)));
-        assert_eq!(outcome, PublishOutcome::Invalid, "prefix {prefix}");
+        let expected = if prefix < u128::try_from(CAP).unwrap() {
+            PublishOutcome::Invalid
+        } else {
+            PublishOutcome::QuotaExceeded
+        };
+        assert_eq!(outcome, expected, "prefix {prefix}");
         assert!(
             service.tracked_publish_buckets() <= CAP,
             "{} buckets after {prefix}",

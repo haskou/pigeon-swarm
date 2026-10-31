@@ -68,10 +68,14 @@ fn a_small_request_padded_with_unknown_fields_is_refused_by_its_own_cap() {
 }
 
 #[test]
-fn a_small_response_padded_with_unknown_fields_is_refused_by_its_own_cap() {
-    let mut bytes = Response::Put.encode().unwrap();
-    bytes.extend_from_slice(&[0x7a, 0x80, 0x01]);
-    bytes.extend_from_slice(&[0; 128]);
+fn a_small_response_padded_with_an_unknown_field_inside_its_body_is_refused_by_its_own_cap() {
+    // The one body of the envelope is a put response that holds an unknown
+    // bytes field (number 15) of 128 bytes: the one-body check and protobuf
+    // pass it, so only the cap of the variant stops it.
+    let mut inner = vec![0x7a, 0x80, 0x01];
+    inner.extend_from_slice(&[0; 128]);
+    let mut bytes = vec![0x0a, 0x83, 0x01];
+    bytes.extend_from_slice(&inner);
     assert_eq!(
         decode_response_error(&bytes),
         MailboxV1Error::TooLarge {

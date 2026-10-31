@@ -96,9 +96,17 @@ pub enum MailboxV1Error {
     /// A blob is larger than the limit.
     #[error("blob of {0} bytes exceeds the limit")]
     BlobTooLarge(usize),
-    /// More blobs in a response than the limit.
+    /// More blobs in a response than the limit. The count is the number of
+    /// blobs seen when the limit was passed (`MAX_GET_BLOBS` + 1) when the
+    /// bytes were decoded, because the count is read from the bytes and stops
+    /// there; it is the whole count when a value is validated or encoded.
     #[error("{0} blobs exceed the limit")]
     TooManyBlobs(usize),
+    /// More names in an intro read response than `MAX_GET_BLOBS`, counted on
+    /// the wire before protobuf collects them (ADR 0025 §2.8.3: one name per
+    /// blob).
+    #[error("{0} names exceed the limit")]
+    TooManyNames(usize),
     /// The blobs of a response add up to more than the limit.
     #[error("blobs of {0} bytes exceed the response limit")]
     ResponseBlobsTooLarge(usize),

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one-body check of an envelope that is a protobuf `oneof` (SL-PS827
-//! round 2, SL-PS831): shared by the `/pigeon/mailbox/1` request decoder and
-//! the `/pigeon/directory/0` request and response decoders of `pigeon-net`,
-//! so the arithmetic and the varint rules exist once.
+//! round 2, SL-PS831): shared by the `/pigeon/mailbox/1` request and response
+//! decoders and the `/pigeon/directory/0` request and response decoders of
+//! `pigeon-net`, so the arithmetic and the varint rules exist once. The entry
+//! walk of a mailbox blob response (PS-835) reads its fields through
+//! `split_length_delimited`, the same reader.
 //!
 //! The check runs before protobuf reads anything. A protobuf `oneof` keeps the
 //! last body it reads, so the first byte of a message does not fix the kind of
@@ -42,6 +44,16 @@ const MAX_VARINT_BYTES: usize = 10;
 /// the bytes; [`OneBodyError::NotCanonical`] for a padded varint or bytes
 /// after the body.
 pub fn check_one_body_field(bytes: &[u8]) -> Result<(), OneBodyError> {
+    one_body_contents(bytes).map(|_| ())
+}
+
+/// The bytes of the one body of the envelope `bytes`, after the same checks
+/// as [`check_one_body_field`] and with the same errors, so a caller that
+/// walks the body (PS-835) reads exactly the bytes the check has bounded.
+///
+/// # Errors
+/// As [`check_one_body_field`].
+pub fn one_body_contents(bytes: &[u8]) -> Result<&[u8], OneBodyError> {
     // Why here: every current caller has refused such a first byte already
     // (`caps::check` in `pigeon-net`, the cap lookup of `mailbox_v1`), so this
     // cannot be reached today; the function is public and checks its own
@@ -52,17 +64,30 @@ pub fn check_one_body_field(bytes: &[u8]) -> Result<(), OneBodyError> {
     {
         return Err(OneBodyError::Malformed);
     }
-    let after_tag = bytes.get(1..).unwrap_or_default();
-    let (body_len, varint_len) = read_length_varint(after_tag)?;
-    let declared_end = 1_usize
-        .checked_add(varint_len)
-        .and_then(|header| header.checked_add(body_len))
-        .ok_or(OneBodyError::Malformed)?;
-    match declared_end.cmp(&bytes.len()) {
-        std::cmp::Ordering::Equal => Ok(()),
-        std::cmp::Ordering::Greater => Err(OneBodyError::Malformed),
-        std::cmp::Ordering::Less => Err(OneBodyError::NotCanonical),
+    let (contents, after) = split_length_delimited(bytes.get(1..).unwrap_or_default())?;
+    if after.is_empty() {
+        Ok(contents)
+    } else {
+        Err(OneBodyError::NotCanonical)
     }
+}
+
+/// Splits the length-delimited field that starts at `after_tag` (the bytes
+/// after its tag) into its contents and what follows it. The one reader of a
+/// length varint and of the extent it names, so the envelope check and the
+/// entry walk of a response cannot disagree on them.
+///
+/// # Errors
+/// [`OneBodyError::Malformed`] for a length varint that does not end or does
+/// not fit 64 bits, or contents that run past the end of `after_tag`;
+/// [`OneBodyError::NotCanonical`] for a padded length varint.
+pub(crate) fn split_length_delimited(after_tag: &[u8]) -> Result<(&[u8], &[u8]), OneBodyError> {
+    let (length, varint_len) = read_length_varint(after_tag)?;
+    let rest = after_tag.get(varint_len..).unwrap_or_default();
+    if length > rest.len() {
+        return Err(OneBodyError::Malformed);
+    }
+    Ok(rest.split_at(length))
 }
 
 /// Whether `tag` is a complete one-byte tag (below `0x80`) of a field numbered

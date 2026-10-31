@@ -47,6 +47,7 @@ mod messages;
 mod record;
 mod request;
 mod response;
+mod response_entries;
 #[cfg(test)]
 mod tests;
 

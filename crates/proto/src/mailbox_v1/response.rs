@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Validation and protobuf mapping of the `/pigeon/mailbox/1` responses.
 //!
-//! Same order as the requests: overall size cap, protobuf and fields, the cap
-//! of the variant, then the canonical re-encode check.
+//! Overall size cap, then the checks that read the bytes without protobuf (the
+//! one-body check and the entry count of a blob response, [`super::response_entries`]),
+//! then protobuf and fields, the cap of the variant and the canonical
+//! re-encode check.
 
 use prost::Message as _;
 
+use super::response_entries::check_before_protobuf;
 use super::{
     IntroBlobName, IntroTicket, LinkingBundleBytes, MailboxField, MailboxV1Error, Response,
     check_blobs, check_len, check_named_blobs, decode_canonical, exact,
@@ -110,18 +113,25 @@ impl Response {
         Ok(wire::MailboxResponse { body: Some(body) }.encode_to_vec())
     }
 
-    /// Decodes untrusted bytes: size first, then protobuf and fields, then the
-    /// variant's cap, then the canonical re-encode check.
+    /// Decodes untrusted bytes: size first, then the body must be the one
+    /// field of the envelope and a blob response may hold at most
+    /// `MAX_GET_BLOBS` blobs and as many names (both read from the bytes,
+    /// before protobuf allocates anything), then protobuf and fields, the
+    /// variant's cap and the canonical re-encode check.
     ///
     /// # Errors
-    /// The first violated limit or rule.
+    /// The first violated limit or rule. Before protobuf runs, a body cut
+    /// short or a first byte that is no field tag is
+    /// [`MailboxV1Error::Malformed`], bytes after the body (a second body of
+    /// any kind) or a padded length are [`MailboxV1Error::NotCanonical`], and
+    /// the entries of a `Get` or `ReadIntro` body are
+    /// [`MailboxV1Error::TooManyBlobs`], [`MailboxV1Error::TooManyNames`] or
+    /// [`MailboxV1Error::NotCanonical`] (another field, another wire type).
     pub fn decode(bytes: &[u8]) -> Result<Self, MailboxV1Error> {
-        decode_canonical(
-            bytes,
-            linking_cap_by_first_tag(bytes).unwrap_or(MAX_RESPONSE_BYTES),
-            Self::parse,
-            Self::encode,
-        )
+        let max = linking_cap_by_first_tag(bytes).unwrap_or(MAX_RESPONSE_BYTES);
+        check_len(bytes, max)?;
+        check_before_protobuf(bytes)?;
+        decode_canonical(bytes, max, Self::parse, Self::encode)
     }
 
     fn parse(bytes: &[u8]) -> Result<Self, MailboxV1Error> {

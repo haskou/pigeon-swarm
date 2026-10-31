@@ -29,6 +29,7 @@ mod first_byte;
 mod limits;
 mod linking;
 mod one_body;
+mod response_entries;
 mod response_room;
 mod roundtrip;
 

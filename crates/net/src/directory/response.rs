@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The responses of `/pigeon/directory/0` (ADR 0014 section 2.2), typed, with
 //! the same order as a request: the cap of the kind of response before
-//! protobuf, the canonical re-encode check, then the fields. A client decodes
+//! protobuf, the body as the one field of the envelope before protobuf
+//! (PS-834: a response that starts as a large kind could otherwise carry a
+//! second body that protobuf keeps), the canonical re-encode check, then the
+//! fields. A client decodes
 //! what a node sent with [`DirectoryResponse::decode`]; a node builds its
 //! answer from a [`DirectoryResponse`] and [`encode`](DirectoryResponse::encode)
 //! checks the caps on what it sends too.
@@ -11,6 +14,7 @@ use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 use prost::Message as _;
 
 use super::caps::{self, MAX_RECORD_FIELD_BYTES};
+use super::request::check_one_body_field;
 use super::{DirectoryWireError, WireField};
 
 pub use pigeon_proto::directory::wire::ErrorCode;
@@ -81,9 +85,15 @@ impl DirectoryResponse {
     /// Decodes an untrusted response.
     ///
     /// # Errors
-    /// [`DirectoryWireError`] for the first check that fails.
+    /// [`DirectoryWireError`] for the first check that fails. As for a
+    /// request, before protobuf runs a first byte that is no response tag is
+    /// [`DirectoryWireError::UnknownBody`], a body cut short or a length
+    /// varint that does not end is [`DirectoryWireError::Malformed`], and
+    /// bytes after the body (a second body of any kind) or a padded length
+    /// varint are [`DirectoryWireError::NotCanonical`].
     pub fn decode(bytes: &[u8]) -> Result<Self, DirectoryWireError> {
         caps::check(bytes, caps::response_cap)?;
+        check_one_body_field(bytes)?;
         let message =
             wire::DirectoryResponse::decode(bytes).map_err(|_| DirectoryWireError::Malformed)?;
         if message.encode_to_vec() != bytes {

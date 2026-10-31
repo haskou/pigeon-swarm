@@ -54,3 +54,12 @@ pub enum DirectoryWireError {
     #[error("this value is not sent on the wire")]
     NotSendable,
 }
+
+impl From<pigeon_proto::one_body::OneBodyError> for DirectoryWireError {
+    fn from(error: pigeon_proto::one_body::OneBodyError) -> Self {
+        match error {
+            pigeon_proto::one_body::OneBodyError::Malformed => Self::Malformed,
+            pigeon_proto::one_body::OneBodyError::NotCanonical => Self::NotCanonical,
+        }
+    }
+}

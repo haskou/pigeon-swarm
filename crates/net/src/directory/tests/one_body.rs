@@ -36,7 +36,7 @@ fn entries_that_fit_after(leading: &[u8]) -> usize {
 /// allocated for, everything before it; so a refusal as `NotCanonical` shows
 /// the check before protobuf made it. Without the tail, protobuf and the
 /// re-encode check also end in `NotCanonical` and hide which check fired.
-fn with_unreadable_tail(bytes: &[u8]) -> Vec<u8> {
+pub(super) fn with_unreadable_tail(bytes: &[u8]) -> Vec<u8> {
     let mut tailed = bytes.to_vec();
     tailed.push(0x00);
     tailed

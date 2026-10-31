@@ -130,3 +130,12 @@ pub enum MailboxV1Error {
     #[error("the intro ticket purpose cannot be requested")]
     TicketPurposeNotRequestable,
 }
+
+impl From<crate::one_body::OneBodyError> for MailboxV1Error {
+    fn from(error: crate::one_body::OneBodyError) -> Self {
+        match error {
+            crate::one_body::OneBodyError::Malformed => Self::Malformed,
+            crate::one_body::OneBodyError::NotCanonical => Self::NotCanonical,
+        }
+    }
+}

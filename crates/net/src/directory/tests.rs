@@ -14,6 +14,7 @@ use prost::Message as _;
 use super::*;
 
 mod one_body;
+mod response_one_body;
 
 const ACCOUNT: [u8; 32] = [0xa0; 32];
 

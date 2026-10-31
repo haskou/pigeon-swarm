@@ -26,6 +26,11 @@
 //! challenges with a purpose and the intro requests. It depends only on the
 //! shared modules.
 //!
+//! [`one_body`] holds the check, run before protobuf reads anything, that a
+//! `oneof` envelope is one canonical body field. It is shared by the
+//! `/pigeon/mailbox/1` request decoder and the `/pigeon/directory/0` decoders
+//! of `pigeon-net` (PS-834) and depends on nothing in the crate.
+//!
 //! [`session_binding`] holds the CB1 session binding statement (ADR 0011 §2.6): the
 //! signing domain and the 190 bytes the initiating device signs (PS-481).
 //!
@@ -41,6 +46,7 @@ mod limits;
 pub mod mailbox;
 mod mailbox_id;
 pub mod mailbox_v1;
+pub mod one_body;
 pub mod session_binding;
 #[cfg(test)]
 mod signing_domains;

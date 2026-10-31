@@ -316,8 +316,9 @@ pub(super) const fn first_byte_error(first_byte: u8) -> MailboxV1Error {
 }
 
 /// Checks, before protobuf runs, that the body whose tag is `bytes[0]` is the
-/// only field of the envelope: its length varint is minimal and the body ends
-/// exactly at the end of the bytes (SL-PS827 approval item 1).
+/// only field of the envelope (SL-PS827 approval item 1): the shared
+/// [`crate::one_body::check_one_body_field`] with its two refusals mapped to
+/// this protocol's error.
 ///
 /// Why: a protobuf `oneof` keeps the last body it reads. A put tag with a
 /// short body followed by a confirm body of about 130 000 empty names passes
@@ -330,42 +331,7 @@ pub(super) const fn first_byte_error(first_byte: u8) -> MailboxV1Error {
 /// body longer than the bytes; [`MailboxV1Error::NotCanonical`] for an
 /// overlong varint or bytes after the body.
 pub(super) fn check_one_body_field(bytes: &[u8]) -> Result<(), MailboxV1Error> {
-    let after_tag = bytes.get(1..).unwrap_or_default();
-    let (body_len, varint_len) = read_length_varint(after_tag)?;
-    let declared_end = 1_usize
-        .checked_add(varint_len)
-        .and_then(|header| header.checked_add(body_len))
-        .ok_or(MailboxV1Error::Malformed)?;
-    match declared_end.cmp(&bytes.len()) {
-        std::cmp::Ordering::Equal => Ok(()),
-        std::cmp::Ordering::Greater => Err(MailboxV1Error::Malformed),
-        std::cmp::Ordering::Less => Err(MailboxV1Error::NotCanonical),
-    }
-}
-
-/// The value and the encoded length of the length varint at the start of
-/// `bytes`. A varint has at most 10 bytes; one whose last byte is zero after a
-/// first byte has a shorter encoding and is not canonical.
-fn read_length_varint(bytes: &[u8]) -> Result<(usize, usize), MailboxV1Error> {
-    const MAX_VARINT_BYTES: usize = 10;
-    let mut value: u64 = 0;
-    for (index, byte) in bytes.iter().take(MAX_VARINT_BYTES).enumerate() {
-        let payload = u64::from(byte & 0x7F);
-        // The tenth byte holds bit 63 only; more would not fit 64 bits.
-        if index == MAX_VARINT_BYTES - 1 && payload > 1 {
-            return Err(MailboxV1Error::Malformed);
-        }
-        let shift = 7 * u32::try_from(index).map_err(|_| MailboxV1Error::Malformed)?;
-        value |= payload << shift;
-        if byte & 0x80 == 0 {
-            if index > 0 && *byte == 0 {
-                return Err(MailboxV1Error::NotCanonical);
-            }
-            let value = usize::try_from(value).map_err(|_| MailboxV1Error::Malformed)?;
-            return Ok((value, index + 1));
-        }
-    }
-    Err(MailboxV1Error::Malformed)
+    crate::one_body::check_one_body_field(bytes).map_err(MailboxV1Error::from)
 }
 
 /// A requestable purpose and its subject. Any other purpose is refused here,

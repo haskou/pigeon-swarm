@@ -1,0 +1,693 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! PS-836: every flag, default and value-parser error of the command line.
+//!
+//! Written on the `clap` derive definition and kept unchanged across its
+//! rewrite with the builder API: they parse through the `clap::Parser` trait
+//! that `Cli` implements either way. The text of the refusals as the binary
+//! prints them is pinned by `tests/cli_surface.rs`.
+
+use std::path::PathBuf;
+
+use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
+use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
+
+use super::{Cli, Command, CreateIdentityArgs, ReceiveArgs, RecoverArgs, SendArgs};
+
+const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+fn parse(arguments: &[&str]) -> Result<Cli, clap::Error> {
+    Cli::try_parse_from(std::iter::once("pigeon-cli").chain(arguments.iter().copied()))
+}
+
+fn refusal(arguments: &[&str]) -> clap::Error {
+    parse(arguments).expect_err("the command line must be refused")
+}
+
+fn send(arguments: &[&str]) -> SendArgs {
+    match parse(arguments).expect("a valid `send`").command {
+        Command::Send(args) => args,
+        other => panic!("not a `send`: {other:?}"),
+    }
+}
+
+fn receive(arguments: &[&str]) -> ReceiveArgs {
+    match parse(arguments).expect("a valid `receive`").command {
+        Command::Receive(args) => args,
+        other => panic!("not a `receive`: {other:?}"),
+    }
+}
+
+fn create_identity(arguments: &[&str]) -> CreateIdentityArgs {
+    match parse(arguments).expect("a valid `create-identity`").command {
+        Command::CreateIdentity(args) => args,
+        other => panic!("not a `create-identity`: {other:?}"),
+    }
+}
+
+fn recover(arguments: &[&str]) -> RecoverArgs {
+    match parse(arguments).expect("a valid `recover`").command {
+        Command::Recover(args) => args,
+        other => panic!("not a `recover`: {other:?}"),
+    }
+}
+
+fn path(text: &str) -> PathBuf {
+    PathBuf::from(text)
+}
+
+// ---- the program ------------------------------------------------------------
+
+#[test]
+fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
+    let command = Cli::command();
+    assert_eq!(command.get_name(), "pigeon-cli");
+    assert_eq!(command.get_version(), Some(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn the_program_has_exactly_the_four_commands() {
+    let command = Cli::command();
+    let mut names: Vec<&str> = command
+        .get_subcommands()
+        .map(clap::Command::get_name)
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["create-identity", "receive", "recover", "send"]);
+}
+
+#[test]
+fn a_command_line_without_a_command_is_refused_with_the_help() {
+    assert_eq!(
+        refusal(&[]).kind(),
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    );
+}
+
+#[test]
+fn an_unknown_command_is_refused() {
+    assert_eq!(refusal(&["seed"]).kind(), ErrorKind::InvalidSubcommand);
+}
+
+#[test]
+fn a_flag_of_the_program_that_does_not_exist_is_refused() {
+    assert_eq!(
+        refusal(&["--password", "x"]).kind(),
+        ErrorKind::UnknownArgument
+    );
+}
+
+#[test]
+fn help_and_version_are_requests_not_commands() {
+    assert_eq!(refusal(&["--help"]).kind(), ErrorKind::DisplayHelp);
+    assert_eq!(refusal(&["-h"]).kind(), ErrorKind::DisplayHelp);
+    assert_eq!(refusal(&["--version"]).kind(), ErrorKind::DisplayVersion);
+    assert_eq!(refusal(&["-V"]).kind(), ErrorKind::DisplayVersion);
+    assert_eq!(refusal(&["send", "--help"]).kind(), ErrorKind::DisplayHelp);
+}
+
+#[test]
+fn no_flag_of_any_command_is_bound_to_the_environment() {
+    let mut command = Cli::command();
+    command.build();
+    for subcommand in command.get_subcommands() {
+        for argument in subcommand.get_arguments() {
+            assert!(
+                argument.get_env().is_none(),
+                "`{}` of `{}` reads the environment",
+                argument.get_id(),
+                subcommand.get_name()
+            );
+        }
+    }
+}
+
+#[test]
+fn no_flag_takes_a_password_a_seed_or_a_message() {
+    let mut command = Cli::command();
+    command.build();
+    for subcommand in command.get_subcommands() {
+        for argument in subcommand.get_arguments() {
+            let id = argument.get_id().as_str();
+            assert!(
+                !["password", "seed", "message", "text"].contains(&id),
+                "`{id}` of `{}` carries a secret on the command line",
+                subcommand.get_name()
+            );
+        }
+    }
+}
+
+// ---- send -------------------------------------------------------------------
+
+#[test]
+fn send_reads_every_flag() {
+    let args = send(&[
+        "send",
+        "--profile",
+        "me.db",
+        "--password-file",
+        "pass",
+        "--node",
+        NODE,
+        "--network",
+        "7075626c6963",
+        "--to",
+        "friend.card",
+        "--card-out",
+        "me.card",
+    ]);
+    assert_eq!(args.profile.profile, path("me.db"));
+    assert_eq!(args.profile.password_file, Some(path("pass")));
+    assert_eq!(args.node, [NODE]);
+    assert_eq!(args.network.0, b"public");
+    assert_eq!(args.to, path("friend.card"));
+    assert_eq!(args.card_out, Some(path("me.card")));
+}
+
+#[test]
+fn send_leaves_the_password_file_and_the_card_out_unset_by_default() {
+    let args = send(&[
+        "send",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--to",
+        "c",
+    ]);
+    assert_eq!(args.profile.password_file, None);
+    assert_eq!(args.card_out, None);
+}
+
+#[test]
+fn send_accepts_the_equals_form_and_repeated_nodes_in_order() {
+    let second = "/ip4/127.0.0.2/tcp/2/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+    let args = send(&[
+        "send",
+        "--profile=p",
+        "--node",
+        NODE,
+        "--node",
+        second,
+        "--network=70",
+        "--to=c",
+    ]);
+    assert_eq!(args.node, [NODE, second]);
+}
+
+#[test]
+fn send_reads_a_network_id_in_either_case() {
+    let args = send(&[
+        "send",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "AbCd",
+        "--to",
+        "c",
+    ]);
+    assert_eq!(args.network.0, [0xab, 0xcd]);
+}
+
+#[test]
+fn send_requires_each_of_profile_node_network_and_to() {
+    let full = [
+        ("--profile", "p"),
+        ("--node", NODE),
+        ("--network", "70"),
+        ("--to", "c"),
+    ];
+    for missing in 0..full.len() {
+        let mut arguments = vec!["send"];
+        for (index, (flag, value)) in full.iter().enumerate() {
+            if index != missing {
+                arguments.extend([*flag, *value]);
+            }
+        }
+        let error = refusal(&arguments);
+        assert_eq!(
+            error.kind(),
+            ErrorKind::MissingRequiredArgument,
+            "without {}",
+            full[missing].0
+        );
+        assert!(error.to_string().contains(full[missing].0), "{error}");
+    }
+}
+
+#[test]
+fn send_refuses_a_network_id_that_is_not_hexadecimal() {
+    let error = refusal(&[
+        "send",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "zz",
+        "--to",
+        "c",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::ValueValidation);
+    assert!(
+        error.to_string().contains(
+            "invalid value 'zz' for '--network <NETWORK>': expected hexadecimal digits only (0-9, a-f)"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn send_refuses_a_network_id_of_odd_length_and_an_empty_one() {
+    for text in ["abc", ""] {
+        let error = refusal(&[
+            "send",
+            "--profile",
+            "p",
+            "--node",
+            NODE,
+            "--network",
+            text,
+            "--to",
+            "c",
+        ]);
+        assert_eq!(error.kind(), ErrorKind::ValueValidation, "network `{text}`");
+    }
+    let odd = refusal(&[
+        "send",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "abc",
+        "--to",
+        "c",
+    ]);
+    assert!(
+        odd.to_string()
+            .contains("expected an even number of hexadecimal digits, at least two"),
+        "{odd}"
+    );
+}
+
+#[test]
+fn send_refuses_the_network_flag_twice() {
+    let error = refusal(&[
+        "send",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--network",
+        "71",
+        "--to",
+        "c",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
+}
+
+#[test]
+fn send_refuses_a_flag_that_belongs_to_another_command() {
+    let error = refusal(&[
+        "send",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--to",
+        "c",
+        "--expect-stdin",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+}
+
+#[test]
+fn send_refuses_a_flag_without_its_value() {
+    let error = refusal(&[
+        "send",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--to",
+        "c",
+        "--card-out",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::InvalidValue);
+}
+
+#[test]
+fn send_refuses_an_empty_path() {
+    let error = refusal(&[
+        "send",
+        "--profile",
+        "",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--to",
+        "c",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::InvalidValue);
+}
+
+// ---- receive ----------------------------------------------------------------
+
+fn receive_base() -> Vec<&'static str> {
+    vec![
+        "receive",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--card-out",
+        "c",
+    ]
+}
+
+#[test]
+fn receive_waits_sixty_seconds_and_does_not_expect_stdin_by_default() {
+    let args = receive(&receive_base());
+    assert_eq!(args.timeout_secs, 60);
+    assert!(!args.expect_stdin);
+    assert_eq!(args.profile.password_file, None);
+}
+
+#[test]
+fn receive_reads_every_flag() {
+    let mut arguments = receive_base();
+    arguments.extend([
+        "--timeout-secs",
+        "5",
+        "--expect-stdin",
+        "--password-file",
+        "pass",
+    ]);
+    let args = receive(&arguments);
+    assert_eq!(args.profile.profile, path("p"));
+    assert_eq!(args.profile.password_file, Some(path("pass")));
+    assert_eq!(args.node, [NODE]);
+    assert_eq!(args.network.0, [0x70]);
+    assert_eq!(args.card_out, path("c"));
+    assert_eq!(args.timeout_secs, 5);
+    assert!(args.expect_stdin);
+}
+
+#[test]
+fn receive_takes_the_largest_timeout_and_zero() {
+    for (text, expected) in [("0", 0), ("18446744073709551615", u64::MAX)] {
+        let mut arguments = receive_base();
+        arguments.extend(["--timeout-secs", text]);
+        assert_eq!(receive(&arguments).timeout_secs, expected);
+    }
+}
+
+#[test]
+fn receive_refuses_a_timeout_that_is_not_an_unsigned_number() {
+    for (text, reason) in [
+        ("soon", "invalid digit found in string"),
+        ("-1", "invalid digit found in string"),
+        ("", "cannot parse integer from empty string"),
+        (
+            "18446744073709551616",
+            "number too large to fit in target type",
+        ),
+    ] {
+        // The `=` form: a bare `-1` would be read as a flag.
+        let joined = format!("--timeout-secs={text}");
+        let mut arguments: Vec<&str> = receive_base();
+        arguments.push(&joined);
+        let error = refusal(&arguments);
+        assert_eq!(error.kind(), ErrorKind::ValueValidation, "timeout `{text}`");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("for '--timeout-secs <TIMEOUT_SECS>': {reason}")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn receive_refuses_a_value_for_the_expect_stdin_switch() {
+    let mut arguments = receive_base();
+    arguments.push("--expect-stdin=yes");
+    assert_eq!(refusal(&arguments).kind(), ErrorKind::TooManyValues);
+}
+
+#[test]
+fn receive_requires_each_of_profile_node_network_and_card_out() {
+    let full = [
+        ("--profile", "p"),
+        ("--node", NODE),
+        ("--network", "70"),
+        ("--card-out", "c"),
+    ];
+    for missing in 0..full.len() {
+        let mut arguments = vec!["receive"];
+        for (index, (flag, value)) in full.iter().enumerate() {
+            if index != missing {
+                arguments.extend([*flag, *value]);
+            }
+        }
+        let error = refusal(&arguments);
+        assert_eq!(
+            error.kind(),
+            ErrorKind::MissingRequiredArgument,
+            "without {}",
+            full[missing].0
+        );
+        assert!(error.to_string().contains(full[missing].0), "{error}");
+    }
+}
+
+#[test]
+fn receive_refuses_a_network_id_that_is_not_hexadecimal() {
+    let error = refusal(&[
+        "receive",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "xyz",
+        "--card-out",
+        "c",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::ValueValidation);
+}
+
+#[test]
+fn receive_refuses_a_flag_that_belongs_to_another_command() {
+    let mut arguments = receive_base();
+    arguments.extend(["--to", "c"]);
+    assert_eq!(refusal(&arguments).kind(), ErrorKind::UnknownArgument);
+}
+
+// ---- create-identity --------------------------------------------------------
+
+fn create_base() -> Vec<&'static str> {
+    vec![
+        "create-identity",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+    ]
+}
+
+#[test]
+fn create_identity_publishes_the_largest_batch_of_prekeys_by_default() {
+    let args = create_identity(&create_base());
+    assert_eq!(args.one_time_prekeys, MAX_ONE_TIME_PREKEYS_PER_PUBLISH);
+    assert_eq!(args.profile.password_file, None);
+}
+
+#[test]
+fn create_identity_reads_every_flag_and_every_repeated_network_in_order() {
+    let args = create_identity(&[
+        "create-identity",
+        "--profile",
+        "p",
+        "--password-file",
+        "pass",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--network",
+        "7172",
+        "--one-time-prekeys",
+        "3",
+    ]);
+    assert_eq!(args.profile.profile, path("p"));
+    assert_eq!(args.profile.password_file, Some(path("pass")));
+    assert_eq!(args.node, NODE);
+    assert_eq!(args.networks, [vec![0x70], vec![0x71, 0x72]]);
+    assert_eq!(args.one_time_prekeys, 3);
+}
+
+#[test]
+fn create_identity_requires_a_network() {
+    let error = refusal(&["create-identity", "--profile", "p", "--node", NODE]);
+    assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+    assert!(error.to_string().contains("--network"), "{error}");
+}
+
+#[test]
+fn create_identity_requires_a_profile_and_a_node() {
+    let without_node = refusal(&["create-identity", "--profile", "p", "--network", "70"]);
+    assert_eq!(without_node.kind(), ErrorKind::MissingRequiredArgument);
+    assert!(
+        without_node.to_string().contains("--node"),
+        "{without_node}"
+    );
+    let without_profile = refusal(&["create-identity", "--node", NODE, "--network", "70"]);
+    assert_eq!(without_profile.kind(), ErrorKind::MissingRequiredArgument);
+    assert!(
+        without_profile.to_string().contains("--profile"),
+        "{without_profile}"
+    );
+}
+
+#[test]
+fn create_identity_refuses_a_network_id_that_is_not_hexadecimal() {
+    let error = refusal(&[
+        "create-identity",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "0g",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::ValueValidation);
+    assert!(
+        error
+            .to_string()
+            .contains("expected hexadecimal digits only (0-9, a-f)"),
+        "{error}"
+    );
+}
+
+#[test]
+fn create_identity_refuses_the_node_flag_twice() {
+    let mut arguments = create_base();
+    arguments.extend(["--node", NODE]);
+    assert_eq!(refusal(&arguments).kind(), ErrorKind::ArgumentConflict);
+}
+
+#[test]
+fn create_identity_refuses_a_prekey_count_that_is_not_an_unsigned_number() {
+    for text in ["many", "-1", ""] {
+        let joined = format!("--one-time-prekeys={text}");
+        let mut arguments: Vec<&str> = create_base();
+        arguments.push(&joined);
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::ValueValidation,
+            "count `{text}`"
+        );
+    }
+}
+
+#[test]
+fn create_identity_leaves_a_count_above_the_batch_limit_to_the_command() {
+    // The limit is checked where the batch is built, not by the parser.
+    let mut arguments = create_base();
+    arguments.extend(["--one-time-prekeys", "1000"]);
+    assert_eq!(create_identity(&arguments).one_time_prekeys, 1000);
+}
+
+// ---- recover ----------------------------------------------------------------
+
+#[test]
+fn recover_publishes_the_largest_batch_of_prekeys_by_default() {
+    let args = recover(&["recover", "--profile", "p", "--node", NODE]);
+    assert_eq!(args.one_time_prekeys, MAX_ONE_TIME_PREKEYS_PER_PUBLISH);
+    assert_eq!(args.profile.password_file, None);
+    assert_eq!(args.node, NODE);
+}
+
+#[test]
+fn recover_reads_every_flag() {
+    let args = recover(&[
+        "recover",
+        "--profile",
+        "p",
+        "--password-file",
+        "pass",
+        "--node",
+        NODE,
+        "--one-time-prekeys",
+        "7",
+    ]);
+    assert_eq!(args.profile.password_file, Some(path("pass")));
+    assert_eq!(args.one_time_prekeys, 7);
+}
+
+#[test]
+fn recover_requires_a_profile_and_a_node() {
+    let without_node = refusal(&["recover", "--profile", "p"]);
+    assert_eq!(without_node.kind(), ErrorKind::MissingRequiredArgument);
+    assert!(
+        without_node.to_string().contains("--node"),
+        "{without_node}"
+    );
+    let without_profile = refusal(&["recover", "--node", NODE]);
+    assert_eq!(without_profile.kind(), ErrorKind::MissingRequiredArgument);
+    assert!(
+        without_profile.to_string().contains("--profile"),
+        "{without_profile}"
+    );
+}
+
+#[test]
+fn recover_has_no_network_flag() {
+    let error = refusal(&[
+        "recover",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+}
+
+#[test]
+fn recover_has_no_seed_flag() {
+    let error = refusal(&["recover", "--profile", "p", "--node", NODE, "--seed", "x"]);
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+}
+
+#[test]
+fn recover_refuses_a_negative_prekey_count() {
+    let error = refusal(&[
+        "recover",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--one-time-prekeys",
+        "-3",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+}

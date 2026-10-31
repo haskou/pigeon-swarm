@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! PS-836: the command-line surface of the real binary stays byte-equal.
+//!
+//! `tests/snapshots/cli_surface.txt` holds, for every command and subcommand,
+//! the long help, the short help, the `help <command>` form, the version and the
+//! text and exit code of each refusal (missing required flag, value-parser
+//! error, repeated single-valued flag, unknown flag). The snapshot was recorded
+//! on the `clap` derive definition, before it was rewritten with the builder
+//! API; a change of the surface (a flag, a default, a value name, a help line
+//! or an error text) shows here as a changed section. To record the snapshot
+//! again on purpose, run the test with `PIGEON_RECORD_CLI_SURFACE=1`.
+
+// Integration tests are separate crates, so the `allow-*-in-tests` keys of
+// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// is a test failure, so panicking is the right behaviour here.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+
+/// The recorded surface, one section per case (see [`section`]).
+const SNAPSHOT: &str = include_str!("snapshots/cli_surface.txt");
+/// The line that ends every section of the snapshot.
+const SECTION_END: &str = "--- end ---\n";
+/// The environment variable that records the snapshot instead of checking it;
+/// the recording run always fails, so it cannot pass as a check.
+const RECORD_VARIABLE: &str = "PIGEON_RECORD_CLI_SURFACE";
+
+const NODE_ADDRESS: &str =
+    "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+/// The four commands of the program.
+const COMMANDS: [&str; 4] = ["send", "receive", "create-identity", "recover"];
+
+fn cli() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"));
+    command
+        .env_remove("SSLKEYLOGFILE")
+        .env_remove("RUST_LOG")
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null());
+    command
+}
+
+/// What the binary printed and returned for `args`, in the snapshot format.
+fn section(args: &[&str]) -> String {
+    let output = cli().args(args).output().expect("cannot start pigeon-cli");
+    format!(
+        "=== pigeon-cli {}\nexit: {}\n--- stdout ---\n{}\n--- stderr ---\n{}\n{SECTION_END}",
+        args.join(" "),
+        output
+            .status
+            .code()
+            .map_or("signal".to_owned(), |code| code.to_string()),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    )
+}
+
+/// The refusals of `send`.
+fn send_refusals() -> Vec<Vec<&'static str>> {
+    vec![
+        vec![
+            "send",
+            "--profile",
+            "p",
+            "--network",
+            "zz",
+            "--to",
+            "c",
+            "--node",
+            NODE_ADDRESS,
+        ],
+        vec![
+            "send",
+            "--profile",
+            "p",
+            "--network",
+            "abc",
+            "--to",
+            "c",
+            "--node",
+            NODE_ADDRESS,
+        ],
+        vec![
+            "send",
+            "--profile",
+            "p",
+            "--network",
+            "",
+            "--to",
+            "c",
+            "--node",
+            NODE_ADDRESS,
+        ],
+        vec![
+            "send",
+            "--profile",
+            "p",
+            "--network",
+            "70",
+            "--network",
+            "71",
+            "--to",
+            "c",
+            "--node",
+            NODE_ADDRESS,
+        ],
+        vec!["send", "--profile", "p", "--network", "70", "--to", "c"],
+        vec![
+            "send",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--to",
+            "c",
+        ],
+        vec![
+            "send",
+            "--profile",
+            "",
+            "--network",
+            "70",
+            "--to",
+            "c",
+            "--node",
+            NODE_ADDRESS,
+        ],
+    ]
+}
+
+/// The refusals of `receive`.
+fn receive_refusals() -> Vec<Vec<&'static str>> {
+    vec![
+        vec![
+            "receive",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--network",
+            "70",
+            "--card-out",
+            "c",
+            "--timeout-secs",
+            "soon",
+        ],
+        vec![
+            "receive",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--network",
+            "70",
+            "--card-out",
+            "c",
+            "--timeout-secs",
+            "-1",
+        ],
+        vec![
+            "receive",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--network",
+            "70",
+            "--card-out",
+            "c",
+            "--timeout-secs",
+            "18446744073709551616",
+        ],
+        vec![
+            "receive",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--network",
+            "xyz",
+            "--card-out",
+            "c",
+        ],
+        vec![
+            "receive",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--network",
+            "70",
+        ],
+        vec![
+            "receive",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--network",
+            "70",
+            "--card-out",
+            "c",
+            "--expect-stdin=yes",
+        ],
+    ]
+}
+
+/// The refusals of `create-identity`.
+fn create_identity_refusals() -> Vec<Vec<&'static str>> {
+    vec![
+        vec![
+            "create-identity",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--network",
+            "0g",
+        ],
+        vec!["create-identity", "--profile", "p", "--node", NODE_ADDRESS],
+        vec![
+            "create-identity",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--network",
+            "70",
+            "--one-time-prekeys",
+            "many",
+        ],
+        vec![
+            "create-identity",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--node",
+            NODE_ADDRESS,
+            "--network",
+            "70",
+        ],
+        vec!["create-identity", "--node", NODE_ADDRESS, "--network", "70"],
+    ]
+}
+
+/// The refusals of `recover`.
+fn recover_refusals() -> Vec<Vec<&'static str>> {
+    vec![
+        vec![
+            "recover",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--network",
+            "70",
+        ],
+        vec!["recover", "--profile", "p"],
+        vec![
+            "recover",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--one-time-prekeys",
+            "-3",
+        ],
+        vec![
+            "recover",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--password-file",
+        ],
+    ]
+}
+
+/// Every case of the snapshot: the arguments of one run of the binary.
+fn cases() -> Vec<Vec<&'static str>> {
+    let mut cases: Vec<Vec<&'static str>> = vec![
+        vec![],
+        vec!["--help"],
+        vec!["-h"],
+        vec!["--version"],
+        vec!["-V"],
+        vec!["help"],
+        vec!["help", "help"],
+        vec!["unknown-command"],
+        vec!["--unknown-flag"],
+    ];
+    for command in COMMANDS {
+        cases.push(vec![command]);
+        cases.push(vec![command, "--help"]);
+        cases.push(vec![command, "-h"]);
+        cases.push(vec!["help", command]);
+        cases.push(vec![command, "--unknown-flag"]);
+    }
+    cases.extend(send_refusals());
+    cases.extend(receive_refusals());
+    cases.extend(create_identity_refusals());
+    cases.extend(recover_refusals());
+    cases
+}
+
+/// Where the snapshot lives, relative to the package root: cargo runs an
+/// integration test with the package root as its working directory.
+fn snapshot_path() -> PathBuf {
+    PathBuf::from("tests/snapshots/cli_surface.txt")
+}
+
+#[test]
+fn the_command_line_surface_is_byte_equal_to_the_recorded_snapshot() {
+    let cases = cases();
+    let actual: Vec<String> = cases.iter().map(|args| section(args)).collect();
+    if std::env::var_os(RECORD_VARIABLE).is_some() {
+        fs::write(snapshot_path(), actual.concat()).expect("cannot record the snapshot");
+        // Never green: a run with the variable set must not pass as a check.
+        panic!("snapshot recorded, rerun without {RECORD_VARIABLE}");
+    }
+    let recorded: Vec<&str> = SNAPSHOT.split_inclusive(SECTION_END).collect();
+    assert_eq!(
+        recorded.len(),
+        actual.len(),
+        "the snapshot has {} sections and the test runs {} cases",
+        recorded.len(),
+        actual.len()
+    );
+    for (case, (expected, actual)) in cases.iter().zip(recorded.iter().zip(&actual)) {
+        assert_eq!(
+            expected,
+            actual,
+            "the surface changed for `pigeon-cli {}`",
+            case.join(" ")
+        );
+    }
+}
+
+#[test]
+fn the_snapshot_ends_with_a_complete_section() {
+    assert!(SNAPSHOT.ends_with(SECTION_END));
+}
+
+#[test]
+fn the_snapshot_has_a_section_for_every_command_help() {
+    for command in COMMANDS {
+        let header = format!("=== pigeon-cli {command} --help\nexit: 0\n");
+        assert!(
+            SNAPSHOT.contains(&header),
+            "no help section for `{command}`"
+        );
+    }
+}
+
+#[test]
+fn no_flag_reads_an_environment_variable() {
+    // The program binds no flag to the environment: the password, the seed and
+    // the message never travel there (module docs of `args`). A variable named
+    // after any flag must change nothing.
+    const NAMES: [&str; 14] = [
+        "PROFILE",
+        "PASSWORD_FILE",
+        "NODE",
+        "NETWORK",
+        "TO",
+        "CARD_OUT",
+        "TIMEOUT_SECS",
+        "EXPECT_STDIN",
+        "ONE_TIME_PREKEYS",
+        "PIGEON_PROFILE",
+        "PIGEON_NODE",
+        "PIGEON_NETWORK",
+        "PIGEON_PASSWORD",
+        "PIGEON_SEED",
+    ];
+    for command in COMMANDS {
+        let plain = cli().arg(command).output().unwrap();
+        let mut with_environment = cli();
+        for name in NAMES {
+            with_environment.env(name, "70");
+        }
+        let polluted = with_environment.arg(command).output().unwrap();
+        assert_eq!(plain.status.code(), Some(2), "`{command}` must refuse");
+        assert_eq!(
+            plain.stderr, polluted.stderr,
+            "`{command}` reads one of the variables {NAMES:?}"
+        );
+    }
+}
+
+#[test]
+fn a_refusal_never_echoes_standard_input() {
+    use std::io::Write as _;
+    const SECRET: &str = "correct horse battery staple";
+    let mut child = cli()
+        .args(["recover", "--profile", "p"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The refusal may come before the pipe is read: a closed pipe is fine.
+    let _ = child.stdin.take().unwrap().write_all(SECRET.as_bytes());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let printed = [output.stdout, output.stderr].concat();
+    assert!(!String::from_utf8_lossy(&printed).contains(SECRET));
+}

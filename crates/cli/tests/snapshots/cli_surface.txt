@@ -1,0 +1,825 @@
+=== pigeon-cli 
+exit: 2
+--- stdout ---
+
+--- stderr ---
+`pigeon-cli`: headless Pigeon Swarm client (skeleton)
+
+Usage: pigeon-cli <COMMAND>
+
+Commands:
+  send             Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  receive          Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
+  create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
+  recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help (see more with '--help')
+  -V, --version  Print version
+
+--- end ---
+=== pigeon-cli --help
+exit: 0
+--- stdout ---
+`pigeon-cli`: headless Pigeon Swarm client (skeleton).
+
+`create-identity`, `recover`, `send` and `receive` keep a profile (`--profile`): an encrypted database and its key file. The profile keeps the recovery seed sealed in itself, so `send` and `receive` open it with the local password alone: the password is the first line of standard input, or the first line of `--password-file`; the rest of standard input is the message (`send`) or, with `--expect-stdin`, the message `receive` must see. `recover` is the only command that reads a seed. The password, the seed and the message never appear in arguments, in the environment or in the log.
+
+Usage: pigeon-cli <COMMAND>
+
+Commands:
+  send             Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  receive          Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
+  create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
+  recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli -h
+exit: 0
+--- stdout ---
+`pigeon-cli`: headless Pigeon Swarm client (skeleton)
+
+Usage: pigeon-cli <COMMAND>
+
+Commands:
+  send             Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  receive          Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
+  create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
+  recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help (see more with '--help')
+  -V, --version  Print version
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli --version
+exit: 0
+--- stdout ---
+pigeon-cli 0.0.0
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli -V
+exit: 0
+--- stdout ---
+pigeon-cli 0.0.0
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help
+exit: 0
+--- stdout ---
+`pigeon-cli`: headless Pigeon Swarm client (skeleton).
+
+`create-identity`, `recover`, `send` and `receive` keep a profile (`--profile`): an encrypted database and its key file. The profile keeps the recovery seed sealed in itself, so `send` and `receive` open it with the local password alone: the password is the first line of standard input, or the first line of `--password-file`; the rest of standard input is the message (`send`) or, with `--expect-stdin`, the message `receive` must see. `recover` is the only command that reads a seed. The password, the seed and the message never appear in arguments, in the environment or in the log.
+
+Usage: pigeon-cli <COMMAND>
+
+Commands:
+  send             Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  receive          Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
+  create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
+  recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help help
+exit: 0
+--- stdout ---
+Print this message or the help of the given subcommand(s)
+
+Usage: pigeon-cli help [COMMAND]...
+
+Arguments:
+  [COMMAND]...  Print help for the subcommand(s)
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli unknown-command
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unrecognized subcommand 'unknown-command'
+
+Usage: pigeon-cli <COMMAND>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli <COMMAND>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli send
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --node <NODE>
+  --network <NETWORK>
+  --to <TO>
+
+Usage: pigeon-cli send --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli send --help
+exit: 0
+--- stdout ---
+Encrypt the message from standard input for the contact card and store it in the contact's mailbox.
+
+Also registers an inbox of its own on `--node`, so the contact can write back to the card written by `--card-out`. Writing needs the contact's write key, which only a grant gives (ADR 0021 section 2.5); a device that holds none stops with an error after the inbox is registered.
+
+Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --node <NODE>
+          A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+
+      --network <NETWORK>
+          The network of this device's own mailbox, as the hexadecimal of its id (1 to 255 bytes)
+
+      --to <TO>
+          Contact card of the recipient (written by the recipient's `--card-out`)
+
+      --card-out <CARD_OUT>
+          Where to write this device's own contact card (public data)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli send -h
+exit: 0
+--- stdout ---
+Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+
+Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+Options:
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+      --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+      --network <NETWORK>              The network of this device's own mailbox, as the hexadecimal of its id (1 to 255 bytes)
+      --to <TO>                        Contact card of the recipient (written by the recipient's `--card-out`)
+      --card-out <CARD_OUT>            Where to write this device's own contact card (public data)
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help send
+exit: 0
+--- stdout ---
+Encrypt the message from standard input for the contact card and store it in the contact's mailbox.
+
+Also registers an inbox of its own on `--node`, so the contact can write back to the card written by `--card-out`. Writing needs the contact's write key, which only a grant gives (ADR 0021 section 2.5); a device that holds none stops with an error after the inbox is registered.
+
+Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --node <NODE>
+          A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+
+      --network <NETWORK>
+          The network of this device's own mailbox, as the hexadecimal of its id (1 to 255 bytes)
+
+      --to <TO>
+          Contact card of the recipient (written by the recipient's `--card-out`)
+
+      --card-out <CARD_OUT>
+          Where to write this device's own contact card (public data)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli send --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli receive
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --node <NODE>
+  --network <NETWORK>
+  --card-out <CARD_OUT>
+
+Usage: pigeon-cli receive --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli receive --help
+exit: 0
+--- stdout ---
+Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
+
+Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
+
+Options:
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+      --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+      --network <NETWORK>              The network of the mailbox, as the hexadecimal of its id (1 to 255 bytes). The device keeps one mailbox, with keys of its own, per network
+      --card-out <CARD_OUT>            Where to write the contact card (public data) once the inbox is ready
+      --timeout-secs <TIMEOUT_SECS>    Seconds to wait for a message [default: 60]
+      --expect-stdin                   Treat the rest of standard input as the expected message: print `payload matches` and exit 0 on equality, fail otherwise, and never print the message itself
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli receive -h
+exit: 0
+--- stdout ---
+Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
+
+Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
+
+Options:
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+      --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+      --network <NETWORK>              The network of the mailbox, as the hexadecimal of its id (1 to 255 bytes). The device keeps one mailbox, with keys of its own, per network
+      --card-out <CARD_OUT>            Where to write the contact card (public data) once the inbox is ready
+      --timeout-secs <TIMEOUT_SECS>    Seconds to wait for a message [default: 60]
+      --expect-stdin                   Treat the rest of standard input as the expected message: print `payload matches` and exit 0 on equality, fail otherwise, and never print the message itself
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help receive
+exit: 0
+--- stdout ---
+Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
+
+Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
+
+Options:
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+      --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+      --network <NETWORK>              The network of the mailbox, as the hexadecimal of its id (1 to 255 bytes). The device keeps one mailbox, with keys of its own, per network
+      --card-out <CARD_OUT>            Where to write the contact card (public data) once the inbox is ready
+      --timeout-secs <TIMEOUT_SECS>    Seconds to wait for a message [default: 60]
+      --expect-stdin                   Treat the rest of standard input as the expected message: print `payload matches` and exit 0 on equality, fail otherwise, and never print the message itself
+  -h, --help                           Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli receive --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli create-identity
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --node <NODE>
+  --network <NETWORKS>
+
+Usage: pigeon-cli create-identity --profile <PROFILE> --node <NODE> --network <NETWORKS>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli create-identity --help
+exit: 0
+--- stdout ---
+Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`.
+
+Takes nothing on standard input but the password line (unless `--password-file` supplies it) and the retyped group. The seed goes to standard output once and no command shows it again: write it down.
+
+Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORKS>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --node <NODE>
+          Node that takes the identity: a multiaddr ending in `/p2p/<peer-id>`
+
+      --network <NETWORKS>
+          A network the identity enters, as the hexadecimal of its id (1 to 255 bytes). Repeat the flag for several. The node takes a new identity only if it lists a network that the node serves
+
+      --one-time-prekeys <ONE_TIME_PREKEYS>
+          How many one-time prekeys to publish (one batch holds at most 100)
+          
+          [default: 100]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli create-identity -h
+exit: 0
+--- stdout ---
+Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
+
+Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORKS>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --node <NODE>
+          Node that takes the identity: a multiaddr ending in `/p2p/<peer-id>`
+      --network <NETWORKS>
+          A network the identity enters, as the hexadecimal of its id (1 to 255 bytes). Repeat the flag for several. The node takes a new identity only if it lists a network that the node serves
+      --one-time-prekeys <ONE_TIME_PREKEYS>
+          How many one-time prekeys to publish (one batch holds at most 100) [default: 100]
+  -h, --help
+          Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help create-identity
+exit: 0
+--- stdout ---
+Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`.
+
+Takes nothing on standard input but the password line (unless `--password-file` supplies it) and the retyped group. The seed goes to standard output once and no command shows it again: write it down.
+
+Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORKS>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --node <NODE>
+          Node that takes the identity: a multiaddr ending in `/p2p/<peer-id>`
+
+      --network <NETWORKS>
+          A network the identity enters, as the hexadecimal of its id (1 to 255 bytes). Repeat the flag for several. The node takes a new identity only if it lists a network that the node serves
+
+      --one-time-prekeys <ONE_TIME_PREKEYS>
+          How many one-time prekeys to publish (one batch holds at most 100)
+          
+          [default: 100]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli create-identity --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORKS>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli recover
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --node <NODE>
+
+Usage: pigeon-cli recover --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli recover --help
+exit: 0
+--- stdout ---
+Recover an existing account on this device from its recovery seed: find the account on `--node`, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys.
+
+The only command that reads a seed. Standard input is the password line (unless `--password-file` supplies it), then the seed line. The profile keeps the seed sealed in itself, so every later `send` and `receive` needs the password alone.
+
+Usage: pigeon-cli recover [OPTIONS] --profile <PROFILE> --node <NODE>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --node <NODE>
+          A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The device list and the bundle are published there
+
+      --one-time-prekeys <ONE_TIME_PREKEYS>
+          How many one-time prekeys to publish (one batch holds at most 100)
+          
+          [default: 100]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli recover -h
+exit: 0
+--- stdout ---
+Recover an existing account on this device from its recovery seed: find the account on `--node`, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
+
+Usage: pigeon-cli recover [OPTIONS] --profile <PROFILE> --node <NODE>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --node <NODE>
+          A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The device list and the bundle are published there
+      --one-time-prekeys <ONE_TIME_PREKEYS>
+          How many one-time prekeys to publish (one batch holds at most 100) [default: 100]
+  -h, --help
+          Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help recover
+exit: 0
+--- stdout ---
+Recover an existing account on this device from its recovery seed: find the account on `--node`, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys.
+
+The only command that reads a seed. Standard input is the password line (unless `--password-file` supplies it), then the seed line. The profile keeps the seed sealed in itself, so every later `send` and `receive` needs the password alone.
+
+Usage: pigeon-cli recover [OPTIONS] --profile <PROFILE> --node <NODE>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet); `send` and `receive` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --node <NODE>
+          A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The device list and the bundle are published there
+
+      --one-time-prekeys <ONE_TIME_PREKEYS>
+          How many one-time prekeys to publish (one batch holds at most 100)
+          
+          [default: 100]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli recover --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli recover [OPTIONS] --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli send --profile p --network zz --to c --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'zz' for '--network <NETWORK>': expected hexadecimal digits only (0-9, a-f)
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli send --profile p --network abc --to c --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'abc' for '--network <NETWORK>': expected an even number of hexadecimal digits, at least two
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli send --profile p --network  --to c --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '' for '--network <NETWORK>': expected an even number of hexadecimal digits, at least two
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli send --profile p --network 70 --network 71 --to c --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the argument '--network <NETWORK>' cannot be used multiple times
+
+Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli send --profile p --network 70 --to c
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --node <NODE>
+
+Usage: pigeon-cli send --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli send --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --to c
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --network <NETWORK>
+
+Usage: pigeon-cli send --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli send --profile  --network 70 --to c --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: a value is required for '--profile <PROFILE>' but none was supplied
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli receive --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70 --card-out c --timeout-secs soon
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'soon' for '--timeout-secs <TIMEOUT_SECS>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli receive --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70 --card-out c --timeout-secs -1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '-1' found
+
+Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli receive --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70 --card-out c --timeout-secs 18446744073709551616
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '18446744073709551616' for '--timeout-secs <TIMEOUT_SECS>': number too large to fit in target type
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli receive --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network xyz --card-out c
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'xyz' for '--network <NETWORK>': expected an even number of hexadecimal digits, at least two
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli receive --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --card-out <CARD_OUT>
+
+Usage: pigeon-cli receive --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli receive --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70 --card-out c --expect-stdin=yes
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected value 'yes' for '--expect-stdin' found; no more were expected
+
+Usage: pigeon-cli receive --node <NODE> --network <NETWORK> --card-out <CARD_OUT> --expect-stdin <--profile <PROFILE>|--password-file <PASSWORD_FILE>>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli create-identity --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 0g
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '0g' for '--network <NETWORKS>': expected hexadecimal digits only (0-9, a-f)
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli create-identity --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --network <NETWORKS>
+
+Usage: pigeon-cli create-identity --profile <PROFILE> --node <NODE> --network <NETWORKS>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli create-identity --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70 --one-time-prekeys many
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'many' for '--one-time-prekeys <ONE_TIME_PREKEYS>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli create-identity --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the argument '--node <NODE>' cannot be used multiple times
+
+Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORKS>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli create-identity --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+
+Usage: pigeon-cli create-identity --profile <PROFILE> --node <NODE> --network <NETWORKS>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli recover --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--network' found
+
+Usage: pigeon-cli recover --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli recover --profile p
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --node <NODE>
+
+Usage: pigeon-cli recover --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli recover --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --one-time-prekeys -3
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '-3' found
+
+Usage: pigeon-cli recover [OPTIONS] --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli recover --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --password-file
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: a value is required for '--password-file <PASSWORD_FILE>' but none was supplied
+
+For more information, try '--help'.
+
+--- end ---

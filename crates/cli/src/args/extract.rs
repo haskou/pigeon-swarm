@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Reads the typed argument structs out of the `clap` matches that
+//! [`super::definition`] describes.
+//!
+//! A value `clap` already parsed and checked is moved out by its identifier.
+//! A miss here means the definition and this reader disagree, which the parse
+//! tests of [`super`] catch; it is reported as a `clap` error, never a panic.
+
+use std::{any::Any, path::PathBuf};
+
+use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
+
+use super::{
+    Command, CreateIdentityArgs, NetworkIdBytes, ProfileArgs, ReceiveArgs, RecoverArgs, SendArgs,
+    definition::id,
+};
+
+/// Why the matches could not be read into the typed structs. Carries argument
+/// identifiers only, never a value.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum ExtractError {
+    /// An argument the definition marks required, or gives a default, has no value.
+    #[error("the argument `{0}` has no value")]
+    Missing(&'static str),
+    /// An argument is not defined, or holds a value of another type.
+    #[error("the argument cannot be read: {0}")]
+    Matches(#[from] MatchesError),
+    /// The subcommand is none of the four.
+    #[error("no such command")]
+    UnknownCommand,
+}
+
+impl From<ExtractError> for clap::Error {
+    fn from(error: ExtractError) -> Self {
+        let kind = match error {
+            ExtractError::Missing(_) => ErrorKind::MissingRequiredArgument,
+            ExtractError::Matches(_) => ErrorKind::UnknownArgument,
+            ExtractError::UnknownCommand => ErrorKind::InvalidSubcommand,
+        };
+        Self::raw(kind, error)
+    }
+}
+
+fn required<T: Any + Clone + Send + Sync + 'static>(
+    matches: &mut ArgMatches,
+    argument: &'static str,
+) -> Result<T, ExtractError> {
+    matches
+        .try_remove_one::<T>(argument)?
+        .ok_or(ExtractError::Missing(argument))
+}
+
+fn optional<T: Any + Clone + Send + Sync + 'static>(
+    matches: &mut ArgMatches,
+    argument: &'static str,
+) -> Result<Option<T>, ExtractError> {
+    Ok(matches.try_remove_one::<T>(argument)?)
+}
+
+fn repeated<T: Any + Clone + Send + Sync + 'static>(
+    matches: &mut ArgMatches,
+    argument: &'static str,
+) -> Result<Vec<T>, ExtractError> {
+    Ok(matches
+        .try_remove_many::<T>(argument)?
+        .map(Iterator::collect)
+        .unwrap_or_default())
+}
+
+fn switch(matches: &mut ArgMatches, argument: &'static str) -> Result<bool, ExtractError> {
+    Ok(optional::<bool>(matches, argument)?.unwrap_or(false))
+}
+
+/// The command the user typed, with its arguments.
+pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError> {
+    let (name, mut matches) = matches
+        .remove_subcommand()
+        .ok_or(ExtractError::UnknownCommand)?;
+    match name.as_str() {
+        "send" => send(&mut matches).map(Command::Send),
+        "receive" => receive(&mut matches).map(Command::Receive),
+        "create-identity" => create_identity(&mut matches).map(Command::CreateIdentity),
+        "recover" => recover(&mut matches).map(Command::Recover),
+        _ => Err(ExtractError::UnknownCommand),
+    }
+}
+
+fn profile(matches: &mut ArgMatches) -> Result<ProfileArgs, ExtractError> {
+    Ok(ProfileArgs {
+        profile: required::<PathBuf>(matches, id::PROFILE)?,
+        password_file: optional::<PathBuf>(matches, id::PASSWORD_FILE)?,
+    })
+}
+
+fn send(matches: &mut ArgMatches) -> Result<SendArgs, ExtractError> {
+    Ok(SendArgs {
+        profile: profile(matches)?,
+        node: repeated::<String>(matches, id::NODE)?,
+        network: required::<NetworkIdBytes>(matches, id::NETWORK)?,
+        to: required::<PathBuf>(matches, id::TO)?,
+        card_out: optional::<PathBuf>(matches, id::CARD_OUT)?,
+    })
+}
+
+fn receive(matches: &mut ArgMatches) -> Result<ReceiveArgs, ExtractError> {
+    Ok(ReceiveArgs {
+        profile: profile(matches)?,
+        node: repeated::<String>(matches, id::NODE)?,
+        network: required::<NetworkIdBytes>(matches, id::NETWORK)?,
+        card_out: required::<PathBuf>(matches, id::CARD_OUT)?,
+        timeout_secs: required::<u64>(matches, id::TIMEOUT_SECS)?,
+        expect_stdin: switch(matches, id::EXPECT_STDIN)?,
+    })
+}
+
+fn create_identity(matches: &mut ArgMatches) -> Result<CreateIdentityArgs, ExtractError> {
+    Ok(CreateIdentityArgs {
+        profile: profile(matches)?,
+        node: required::<String>(matches, id::NODE)?,
+        networks: repeated::<Vec<u8>>(matches, id::NETWORKS)?,
+        one_time_prekeys: required::<usize>(matches, id::ONE_TIME_PREKEYS)?,
+    })
+}
+
+fn recover(matches: &mut ArgMatches) -> Result<RecoverArgs, ExtractError> {
+    Ok(RecoverArgs {
+        profile: profile(matches)?,
+        node: required::<String>(matches, id::NODE)?,
+        one_time_prekeys: required::<usize>(matches, id::ONE_TIME_PREKEYS)?,
+    })
+}

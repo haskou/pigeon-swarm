@@ -28,7 +28,8 @@
 //!   behind the key checks of bundles and linking bundles.
 //! - `hashed_bytes`: the bytes fed to SHA-256: `BlobDigest::of`, the mailbox
 //!   id, the account id, the intro queue key, the device address, the linking
-//!   fingerprint, the profile image reference and the prekey batch digest.
+//!   fingerprint, the device fingerprint, the profile image reference and the
+//!   prekey batch digest.
 //!
 //! The counts cover Pigeon's own verifiers and hash sites only. The checks that
 //! libsignal makes inside session setup and message decryption (its own

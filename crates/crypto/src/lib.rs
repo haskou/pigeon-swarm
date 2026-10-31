@@ -33,6 +33,9 @@
 //!   [`secret_payload::SecretPayload`] that a session encrypts.
 //! - [`intro_queue_key`] is the one place that hashes the key of a device's intro
 //!   queue (ADR 0021 section 2.7, PS-555); the node never hashes (ADR 0004).
+//! - [`device_fingerprint`] is the one place that computes the short
+//!   fingerprint of a device key, shown on the Devices rows and in the
+//!   own-device notices (ADR 0001 section 2.10, PS-811).
 //! - `work_count` (feature `test-support` only) counts the signature checks,
 //!   canonical key checks and hashed bytes of the calling thread, so the
 //!   constant-work tests of the node compare exact counts (PS-652).
@@ -87,6 +90,7 @@ pub mod creation;
 pub mod device;
 pub mod device_auth;
 pub mod device_bundle;
+pub mod device_fingerprint;
 pub mod dual_signature;
 pub mod error;
 pub mod history;

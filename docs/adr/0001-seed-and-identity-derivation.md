@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0001 — Seed format and identity derivation
 
-- Status: **Accepted** (card PS-066 Done; amended in place by card PS-079, see section 9 "Amendments"; amended text is marked `[A1]` (first pass) and `[A2]` (rework after security-lead review SL-PS079); and by card PS-112 (decision SL-PS112, applied by PS-136), marked `[A3]` (rule 9 only); and by card PS-131 (SL-PS131), marked `[A4]` (registry of `pigeon.` strings and signing domains, 2.3 only); and by card PS-156, marked `[A5]` (identity-key signing domains and username hash prefixes in the same registry, 2.3 only); and by card PS-090, marked `[A6]` (the identity-key domains of ADR 0011 in the same registry, 2.3 only); and by card PS-093, marked `[A7]` (the local-protection strings of ADR 0002 and ADR 0008 in the same registry, 2.3 only); and by card PS-021, marked `[A9]` (the database-key AAD string and the kind "AEAD associated data", 2.3 only); and by card PS-234, marked `[A10]` (the hedged-randomness HKDF infos of ADR 0013 in the same registry, 2.3 only); and by card PS-308, marked `[A14]` (the swarm-key hash prefixes and the bundle and prekey-batch signing domains of ADR 0014 in the same registry, 2.3 only))
+- Status: **Accepted** (card PS-066 Done; amended in place by card PS-079, see section 9 "Amendments"; amended text is marked `[A1]` (first pass) and `[A2]` (rework after security-lead review SL-PS079); and by card PS-112 (decision SL-PS112, applied by PS-136), marked `[A3]` (rule 9 only); and by card PS-131 (SL-PS131), marked `[A4]` (registry of `pigeon.` strings and signing domains, 2.3 only); and by card PS-156, marked `[A5]` (identity-key signing domains and username hash prefixes in the same registry, 2.3 only); and by card PS-090, marked `[A6]` (the identity-key domains of ADR 0011 in the same registry, 2.3 only); and by card PS-093, marked `[A7]` (the local-protection strings of ADR 0002 and ADR 0008 in the same registry, 2.3 only); and by card PS-021, marked `[A9]` (the database-key AAD string and the kind "AEAD associated data", 2.3 only); and by card PS-234, marked `[A10]` (the hedged-randomness HKDF infos of ADR 0013 in the same registry, 2.3 only); and by card PS-308, marked `[A14]` (the swarm-key hash prefixes and the bundle and prekey-batch signing domains of ADR 0014 in the same registry, 2.3 only); and by card PS-811, marked `[A28]` (the short device fingerprint: section 2.10, one registry row in 2.3, the 2.9 encoding bullet and one open point of section 5))
 - Date: 2026-10-22 (amended 2026-10-22)
 - Author: CE-PS066, amended by CE-PS079 and CE-PS079-r2 (crypto-engineer) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §3.1, §3.2, §3.4, §3.5, §4.4
@@ -187,6 +187,7 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.history.object-key.v1` | 28 | HKDF info | HKDF-Expand of `HistoryKey` (PRK), `info = label \|\| 0x00 \|\| header (35)` | `crates/crypto/src/history/keys.rs`, `OBJECT_KEY_LABEL` (PS-387) | **[A16]** Per-object key of an encrypted history object (ADR 0019 §2.3) |
 | `pigeon.account-id.v1` | 20 | hash prefix | SHA-256 of the identity public key | `crates/crypto/src/account.rs`, `ACCOUNT_ID_PREFIX` | `AccountId` (2.9) |
 | `pigeon.device-address.v1` | 24 | hash prefix | SHA-256 of a device authentication public key (33 bytes, canonical) | `crates/crypto/src/address.rs`, `DEVICE_ADDRESS_PREFIX` | **[A13]** Device part of a libsignal address name, `hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" \|\| device_auth_public_key))`, so a reused device id is a new address (ADR 0011 §2.6, decision S2) |
+| `pigeon.device-fingerprint.v1` | 28 | hash prefix | SHA-256 of a device authentication public key (33 bytes, canonical) | `crates/crypto/src/device_fingerprint.rs`, `DEVICE_FINGERPRINT_PREFIX` | **[A28]** Short device fingerprint, display only: the first 10 bytes of `SHA-256("pigeon.device-fingerprint.v1" \|\| device_auth_public_key (33))`, written as 16 Crockford base32 symbols in four groups of four (2.10; ADR 0027 §2.4) |
 | `pigeon.mailbox-get.v1` | 21 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/challenge.rs`, `GET_PROOF_DOMAIN` | `Get` proof: `"pigeon.mailbox-get.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| mailbox_id (32) \|\| nonce (32)` (spec §4.5, card PS-082) **[A21] Retired** (ADR 0021 §2.10): stays registered, because old signatures exist, and is never signed again: the node card PS-498 removed `/pigeon/mailbox/0` and the sdk card PS-501 moved to the mailbox key, so no code path signs it (the constant stays only to keep the string registered) |
 | `pigeon.mailbox-register.v1` | 26 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/challenge.rs`, `REGISTER_PROOF_DOMAIN` | `Register` proof of possession: `"pigeon.mailbox-register.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| mailbox_id (32) \|\| public_key (33) \|\| nonce (32)` (spec §4.5, card PS-123) **[A21] Retired** (ADR 0021 §2.10): stays registered, because old signatures exist, and is never signed again: the node card PS-498 removed `/pigeon/mailbox/0` and the sdk card PS-501 moved to the mailbox key, so no code path signs it (the constant stays only to keep the string registered) |
 | `pigeon.device-bundle.v1` | 23 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/directory.rs`, `DEVICE_BUNDLE_DOMAIN` | **[A14]** Static part of a device bundle: `"pigeon.device-bundle.v1" \|\| account_id (32) \|\| u8 device_id \|\| u64 version (BE) \|\| u32 registration_id (BE) \|\| identity_public_key (33) \|\| device_auth_public_key (33) \|\| u32 signed_prekey_id (BE) \|\| signed_prekey (33) \|\| signed_prekey_signature (64) \|\| u32 kyber_prekey_id (BE) \|\| kyber_prekey (1569) \|\| kyber_prekey_signature (64)` (ADR 0014 §2.6) |
@@ -767,7 +768,11 @@ AccountId = SHA-256( "pigeon.account-id.v1" || identity_public_key )     32 byte
 - The output is the **full 32 bytes**, no truncation. The `AccountId` is public, not a secret. Its
   textual encoding (hex, base32, fingerprint grouping for the recovery confirmation screen) is **not**
   frozen here: it is a UI/SDK decision that must be injective and fixed by that card; the bytes are
-  the identifier.
+  the identifier. **[A28]** This stays open for the `AccountId`. The short fingerprint of a **device key**
+  is fixed in 2.10: 80 bits, Crockford base32, 16 characters in groups of four, the format of the full handle
+  suffix of spec §3.6.4, which is the existing 80-bit precedent (a truncation, so not an injective
+  encoding of the `AccountId`). All 16 characters are always shown; the shortest-prefix display rule of the
+  handle suffix (spec §3.6.6 item 1) never applies to it (2.10 rule 4).
 - Crate: `sha2` 0.11, already fixed by rule 9; no new primitive. The only construction is a
   prefixed hash and is marked for security-lead review (handbook).
 - A different derivation is `pigeon.account-id.v2` and a different `AccountId` for the same
@@ -915,6 +920,112 @@ implementing card for `crates/crypto` also gets a test that the `AccountId` of t
 keys differ and that the function takes a validated `IdentityPublicKey` ([A2]), never the private
 key and never raw bytes.
 
+### 2.10 [A28] Short device fingerprint (card PS-811; construction for security-lead review)
+
+Every own-device notice of ADR 0027 §2.4 names the key it is about by its device id and a short fingerprint,
+and every row of the Devices list shows the fingerprint of its key, the "This device" row of each device
+included. The user tells which physical device a notice names by reading the fingerprint on that device's
+own row. Frozen here:
+
+```
+DeviceFingerprint = first 10 bytes of SHA-256( "pigeon.device-fingerprint.v1" || device_auth_public_key )
+text              = Crockford base32 of those 80 bits: 16 symbols, written XXXX-XXXX-XXXX-XXXX
+```
+
+1. **Input: the canonical key only.** `device_auth_public_key` is the 33-byte serialization (`0x05` and the
+   32-byte X25519 `u`) of a **validated `DeviceAuthPublicKey`**: the key passed the checks of 2.9 point 2
+   (exactly 33 bytes, type byte `0x05`, libsignal decode, `is_canonical()`, re-serialization to the same bytes),
+   which 2.9 point 4 applies to the device keys of a `DeviceList`. The only function is
+   `DeviceFingerprint::of(&DeviceAuthPublicKey)` in `crates/crypto/src/device_fingerprint.rs`. No function
+   takes bytes or a libsignal key, so a second encoding of a point (bit 255 set, `u + p` for `u < 19`, trailing
+   bytes) is refused by `DeviceAuthPublicKey::from_serialized` before it can reach the hasher, and one device
+   key has exactly one fingerprint. The hash input has a fixed length of 61 bytes.
+2. **Label.** `pigeon.device-fingerprint.v1`: 28 ASCII bytes, no NUL, no length prefix, kind "hash prefix",
+   registered in 2.3 [A4]. It has its own label instead of reusing the hash of `pigeon.device-address.v1`
+   (the full 32-byte device part of a libsignal address, ADR 0011 §2.6): one purpose per string, so either can
+   get a new version without the other. A different derivation is `pigeon.device-fingerprint.v2`.
+3. **Length: 80 bits.** At least 16 Crockford characters is the value of card PS-811 (SL-PS806 open point 5),
+   the same strength as the handle suffix (spec §3.6.4) and the linking check code (spec §3.2). The threat is a
+   rogue device key, added by someone who holds the seed, whose fingerprint equals the one an honest device of
+   the account shows on its own row. That is a second preimage on 80 bits against a fixed target: about
+   2^80 tries. One try is cheap: the attacker walks keys incrementally (private key `k + 1`, public point
+   `P + G`), so a try costs about one point addition and one SHA-256 over 61 bytes, not a scalar
+   multiplication; the canonical check is the verifier's cost, not the attacker's, because a generated key is
+   canonical. Against every listed device of one account at once it is about 2^80 / 127 ≈ 2^73 (at most 127
+   ids, ADR 0011 §2.6).
+   **Across accounts.** The input holds no `AccountId`, so one grind serves every account whose seed the attacker
+   holds: with N listed devices in all those accounts together, a hit costs about 2^80 / N, but it lands on a
+   random device of a random account, not a chosen one. The bound for a chosen victim device stays about 2^80.
+   This is the bound spec §3.6.7 accepts for the handle suffix (2^80 / N published accounts, random victim).
+   **Binding the `AccountId` was considered and not taken.** An input `label || AccountId || key` would make each
+   grind serve one account only. It is not taken for v1: a hit is usable only in an account whose seed the attacker
+   already holds (only the identity key from the seed signs a `DeviceList`); the gain is a factor N that lands on a
+   random device, so it cannot aim at a chosen user; the notice and the Devices row also show the device id; and
+   the handle suffix makes the same choice (spec §3.6.7). It stays the option for `pigeon.device-fingerprint.v2`
+   (rule 2) if a later review wants the per-account bound.
+   A birthday collision (about 2^40) needs both keys chosen by the attacker; two attacker keys that share a
+   fingerprint make no honest device look like the attacker's. The 8-symbol (40-bit) placeholder of the
+   PS-806 design is refused: a 2^40 second preimage is within reach of one machine.
+4. **Text.** The 10 bytes are read as one big-endian 80-bit string, 5 bits per symbol, with the alphabet
+   `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (Crockford: no `I`, `L`, `O`, `U`): exactly 16 upper-case symbols, no
+   padding, no check symbol, written in four groups of four separated by `-` (19 characters), the grouping of
+   the full handle suffix (spec §3.6.4).
+   **Always all 16 symbols, on every surface** (Devices rows, own-device notices, CLI, SDK events): never a
+   prefix, never shortened, and never the shortest-unique-prefix display rule of the handle suffix (spec §3.6.6
+   item 1). That rule is safe for the suffix only because the prefix is a display aid next to a pinned
+   `AccountId`; here the text is what the user compares, and a 4-symbol prefix is a 20-bit target that a
+   grind matches in about 2^20 tries (spec §3.6.7), so every bound of rule 3 holds only for the full 16
+   symbols.
+   The text is **display only**: no code parses, stores, sends or compares it (a notice record stores the key
+   itself, ADR 0027 §2.4, and code compares keys). The type holds this: `DeviceFingerprint` has no
+   `PartialEq`, `Eq` or `Hash` and no public byte accessor, only `Display` (and `Debug`), so no caller can match,
+   deduplicate or index devices by 80 bits instead of by the 33-byte key. It is public data and carries
+   nothing secret.
+5. **Crate.** `sha2` 0.11 (rule 9); no new dependency and no new primitive. The base32 mapping is an encoding,
+   not a primitive; it is written in `device_fingerprint.rs` because `pigeon-crypto` cannot depend on the
+   linking-code encoder of `pigeon-sdk` (ADR 0004).
+6. **Review.** The only construction is a prefixed hash truncated to 80 bits; it is marked for security-lead
+   review (handbook "custom constructions").
+
+Known-answer vectors (normative). The three public keys of 2.4 taken as device keys (every canonical key is a
+valid device key). Hash computed with `openssl dgst -sha256` (OpenSSL 4.1.0) over `printf
+'pigeon.device-fingerprint.v1'` followed by the 33 key bytes from `xxd -r -p`, and with `python3 -I` `hashlib`;
+text computed with Python `base64.b32encode` of the 10 bytes, its RFC 4648 alphabet mapped to Crockford's:
+
+```
+vector 1  public key   051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662
+          SHA-256      44e5c7ecb8f8b237764120697ad4eb4d132c1ce56909a7a8af65651e964e70b8
+          fingerprint  44e5c7ecb8f8b2377641   8KJW-FV5R-Z2S3-EXJ1
+vector 2  public key   05f893c850039683187dcd3b07693ab58a157a537857bacab5fc38b2beb4eb1f6d
+          SHA-256      bdd4b0996d7b49ff62ab715e98108bd01861f98e47929d1216bc032bbc375cb8
+          fingerprint  bdd4b0996d7b49ff62ab   QQAB-16BD-FD4Z-YRNB
+vector 3  public key   0521aa8e78fd25cbbd805c087e1ed2dd5f8011df4ed263cca0ffbd9a601339aa0a
+          SHA-256      01cb77033ffa9bd14de8c250a3dd96327b5a20ee6c202b5f8386cc8c704dc6b5
+          fingerprint  01cb77033ffa9bd14de8   075Q-E0SZ-ZADX-2KF8
+```
+
+Reproduce:
+
+```bash
+python3 -I - <<'EOF'
+import base64, hashlib
+crockford = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", "0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+for pk in ("051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662",
+           "05f893c850039683187dcd3b07693ab58a157a537857bacab5fc38b2beb4eb1f6d",
+           "0521aa8e78fd25cbbd805c087e1ed2dd5f8011df4ed263cca0ffbd9a601339aa0a"):
+    key = bytes.fromhex(pk)
+    assert len(key) == 33
+    fingerprint = hashlib.sha256(b"pigeon.device-fingerprint.v1" + key).digest()[:10]
+    text = base64.b32encode(fingerprint).decode().translate(crockford)
+    print(fingerprint.hex(), "-".join(text[i:i + 4] for i in range(0, 16, 4)))
+EOF
+```
+
+`crates/crypto` tests, with real `sha2` and libsignal key checks and no mocks: the three vectors (bytes and
+text), the encoding of fixed byte strings that walk the whole alphabet, that every one of the 80 bits changes
+the text, and that a non-canonical, wrongly typed or wrongly sized key encoding is refused by
+`DeviceAuthPublicKey::from_serialized` with no byte hashed (`work_count`, feature `test-support`).
+
 ## 3. Consequences
 
 Positive:
@@ -1050,6 +1161,11 @@ Negative / residual risks:
   protobuf `String`/`Vec` (rule 5).
 - **[A2]** `deny.toml` card: skips from `cargo tree -d` of the real lockfile only (rule 9).
 - **[A1]** `AccountId` textual encoding / fingerprint grouping (UX and SDK card; bytes are frozen in 2.9).
+  **[A28] Closed for device keys** (PS-811): the short fingerprint of a device key is fixed in 2.10 (format,
+  label, canonical input, known answers), with the 16-character Crockford format of the full handle suffix of
+  spec §3.6.4, always shown whole (2.10 rule 4; never the shortest-prefix rule of spec §3.6.6). The injective textual encoding of the `AccountId` itself stays with its UX/SDK card. Showing the device
+  fingerprint on each Devices row and in each own-device notice is the work of the ADR 0027 cards C2 (SDK events)
+  and C5 (notice screen).
 
 ## 6. References
 
@@ -1500,3 +1616,19 @@ Section 2.9's rule "a hash, identifier or signature is computed only from a cano
   - **The key-type lint driver** (`tools/guards/keylint`, the rustc driver of the pinned nightly, run by `just guards`) is the holder of "no code in `keys/` that the digest does not hash". Every macro expansion (bang, attribute and derive, each link of a chain) whose call site is in `src/keys` must resolve to a macro of a trusted origin (the adapter defines no macro: `macro_rules!` and `macro` items and tokens are refused in every file, `cfg` branch and macro argument of `src/keys`, because a macro of the adapter can split a `cfg` identifier from its group and rejoin them at the call; the key-newtype probes live in `crates/crypto/src/key_probes.rs`): `std`, `core` and `alloc` from the sysroot, and the registry crates listed in `tools/guards/keylint/trusted-macro-crates.toml` (`proptest`, `async-trait`) from the locked registry source (`Cargo.lock` package and version, source path below `$CARGO_HOME/registry/src`). Origin is decided by where the macro is defined, never by its name. `include!`, `include_str!` and `include_bytes!` in `src/keys` are errors; an item owned by the `keys` module whose definition file lies outside `src/keys` (a `path` attribute) is an error; a `cfg`, `cfg_attr` or `cfg!` predicate in `src/keys` outside the closed set `test`, `feature = "test-support"` and `pigeon_keys_audit` is an error, and `pigeon_keys_audit` is accepted only in the one `cfg_attr` of `src/keys/mod.rs`. The cfg rule is positive: every `cfg` and `cfg_attr` identifier in any token stream of `src/keys` (attribute arguments, macro arguments, `macro_rules!` matchers and bodies) must be directly followed by a parenthesis group, and an attribute in a `macro_rules!` body must not start with `$`, so a predicate forwarded through a macro is an error. The parsed invocations must match the expansion call sites (the union over both feature runs), so a macro the parser sees but the compiler never expanded, or the reverse, fails. Findings go through the driver diagnostic context and the driver fails closed.
   - **The audit clippy pass** (`pigeon-keylint audit-pass`, a second clippy run of `just guards` with `--cfg pigeon_keys_audit`) is the holder of "the adapter obeys every non-key row of `clippy.toml`". With the cfg set the suppression in `keys/mod.rs` disappears, and the pass uses a generated `clippy.toml` that is the committed one minus the rows tagged `(PS-785)` (the key bans, whose paths must start with `libsignal_`: a tag on any other row is refused); the generated file is read back and checked row by row before it is used. The pass runs four times, the default features and `--features test-support`, each in the dev and in the release profile, so the branches `not(feature = "test-support")` (the product) and `not(debug_assertions)` are compiled by it. The same release profile is run by the key-type lint over the whole workspace and by a release run of the clippy rows (`release-clippy` stage), so no code that only a release build compiles escapes the type lint, the clippy rows or the audit pass. The cfg is declared in the root `Cargo.toml` (`unexpected_cfgs`), `tools/dev/clippy-conf-dir-selftest.sh` names the helper that sets `CLIPPY_CONF_DIR` for this pass as its one exception, and the suppression rule in `tools/guards/src/rules.rs` accepts only the `cfg_attr` form of `src/keys/mod.rs`.
 - **Held by the key-type lint driver, not by the function rows**: a key obtained from a call that names no banned type is not caught by clippy's `disallowed-methods` rows. The spike G1 cases M21b-d (inferred `TryFrom`/`TryInto` targets), T26, T04c (the `kem` alias, which clippy never reports) and T08 (struct literal) are held by the driver `tools/guards/keylint` (plan row A6), which `just guards` runs over every unit of every workspace member: it reads the type-check results, so the types a line does not spell are seen, and it refuses a libsignal key type anywhere outside the module `keys` of `pigeon-crypto`. Its planted fixtures (`tools/guards/keylint/fixtures`) cover each of the four cases.
+
+### 2026-10-31 — A28 (card PS-811, CE-PS811; security-lead reviews the construction)
+
+Changes are marked `[A28]` in the text (new section 2.10; 2.3 [A4], one row; 2.9, the textual-encoding bullet;
+section 5, the `[A1]` open point on the textual encoding, now closed for device keys). No existing label, vector or format
+changes. The string is in the code. Flagged for security-lead review: a prefixed hash truncated to 80 bits
+(handbook "custom constructions").
+
+| Point | Resolution | Where |
+|---|---|---|
+| The own-device notices (ADR 0027 §2.4) name a key by "a short fingerprint" with no format; the PS-806 design used an 8-symbol (40-bit) placeholder (SL-PS806 open point 5) | First 10 bytes (80 bits) of `SHA-256("pigeon.device-fingerprint.v1" \|\| device_auth_public_key (33))`, 16 Crockford base32 symbols in four groups of four; the 40-bit placeholder is refused | 2.10 |
+| One device key must have one fingerprint | The only function takes a validated `DeviceAuthPublicKey` (2.9 points 2 and 4); a second encoding is refused before it is hashed | 2.10 rule 1; `crates/crypto/src/device_fingerprint.rs` |
+| Domain separation | One row of kind "hash prefix", `pigeon.device-fingerprint.v1` (28 bytes), also in the test registry `crates/proto/src/signing_domains.rs` | 2.3 [A4] |
+| The `[A1]` open point "`AccountId` textual encoding / fingerprint grouping" | Closed for device keys by 2.10, with the format of the handle suffix of spec §3.6.4 as precedent; the injective text of the `AccountId` stays with its UX/SDK card | 2.9; section 5 |
+| Known answers | Vectors 1 to 3 of 2.4 as device keys, computed with OpenSSL 4.1.0 and Python `hashlib` and `base64` | 2.10; `crates/crypto/src/device_fingerprint/tests.rs` |
+| Review fixes SL-PS811 (2026-10-31, CE-PS811-r2): a prefix display could inherit the 2^20 grind of the shortest-prefix rule of spec §3.6.6; the cost of one try was overstated; the cross-account bound and the `AccountId` binding were not discussed; the type allowed comparison | Rule 4: always all 16 symbols, never a prefix or the shortest-prefix rule; display only held by the type (no `PartialEq`, `Eq`, `Hash`, no public byte accessor). Rule 3: one try = one point addition + one SHA-256; 2^80 / N for a random victim across N devices of every account whose seed the attacker holds, chosen victim unchanged; `AccountId` binding considered, not taken, kept as the v2 option. 2.9 bullet and section 5 say "full suffix, always whole". No label, input, length or vector changes | 2.10 rules 3, 4; 2.9; section 5; `crates/crypto/src/device_fingerprint.rs` |

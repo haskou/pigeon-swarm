@@ -155,6 +155,9 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // [A13] ADR 0011 section 2.6, decision S2 (PS-020): the device part of a
     // libsignal address name.
     (b"pigeon.device-address.v1", Kind::HashPrefix),
+    // [A28] ADR 0001 section 2.10 (PS-811): the short fingerprint of a device
+    // key, shown on the Devices rows and in the own-device notices.
+    (b"pigeon.device-fingerprint.v1", Kind::HashPrefix),
     (b"pigeon.handle-index-key.v1", Kind::HashPrefix),
     (b"pigeon.handle-name-key.v1", Kind::HashPrefix),
     // [A14] The swarm keys of the identity records and of the device bundle

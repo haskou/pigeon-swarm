@@ -21,6 +21,8 @@
   skips keys of T, and a new rule (c) raises `ThisDeviceDisplaced` for a list that lists the own key and does not
   revoke a key of T. Rule (b) is marked per device id, so the notices bound is 3 × 1 024 + 125 + 1 (2.4). The
   soundness argument now holds whatever T contains; T only decides which honest lists raise no notice (2.4).
+- Editorial PS-811 (2026-10-31, review SL-PS811): the short fingerprint of 2.4 cites its definition, ADR 0001 §2.10
+  (80 bits, all 16 symbols shown); its canonical input stays ADR 0001 §2.9. No rule of this ADR changes.
 
 ## 1. Context
 
@@ -258,8 +260,8 @@ instead: each id other than L raises once, at most 126.
 
 `ThisDeviceDisplaced` of case (a) is raised together with the `DeviceAdded` of the same key when that key is new to
 the observed set, and alone when the set already holds it. Every kind except `ObservationFull`
-names the key: its device id and a short fingerprint computed only from the validated canonical device key (ADR 0001
-§2.9). A record holds: a local notice id, a **change id** shared by every notice of one commit, the kind, the key and
+names the key: its device id and its short device fingerprint (ADR 0001 §2.10: all 16 symbols, never a prefix),
+computed only from the validated canonical device key (canonical input: ADR 0001 §2.9). A record holds: a local notice id, a **change id** shared by every notice of one commit, the kind, the key and
 its device id, the version of the list that carried it, the local time it was raised (display only, never used for a
 decision) and an answer state (`pending`, `mine`, `not mine`). There is at most **one** `ObservationFull` record: it
 stores the highest list version that raised it, and a list with a higher version and a key the set cannot hold sets it
@@ -632,5 +634,5 @@ keep they already perform.
 
 ## 9. References
 
-Spec §3.1, §3.2, §3.5, §4.7, §8; ADR 0001 §2.9; ADR 0011 §2.6; ADR 0014 §2.4, §2.9, §5; ADR 0021 §2.6, §2.13 (and card
+Spec §3.1, §3.2, §3.5, §4.7, §8; ADR 0001 §2.9, §2.10; ADR 0011 §2.6; ADR 0014 §2.4, §2.9, §5; ADR 0021 §2.6, §2.13 (and card
 PS-797); ADR 0022 §2.4, §2.6; ADR 0025 §2.8.2 to §2.8.5; threat model §2.2, §2.3, §2.6, §2.10.

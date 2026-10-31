@@ -15,6 +15,8 @@ const creation::GROUP_COUNT:usize
 const creation::GROUP_LEN:usize
 const device_auth::DEVICE_ADDRESS_HASH_LEN:usize
 const device_auth::SIGNATURE_LEN:usize
+const device_fingerprint::DEVICE_FINGERPRINT_LEN:usize
+const device_fingerprint::DEVICE_FINGERPRINT_SYMBOLS:usize
 const dual_signature::CLASSICAL_SIGNATURE_LEN:usize
 const fn device::DeviceId::get(self)->u8
 const fn device::DeviceId::new(id:u8)->Result<Self,CryptoError>
@@ -150,6 +152,7 @@ derive Clone for device::DeviceId
 derive Clone for device_auth::DeviceAuthPublicKey
 derive Clone for device_auth::DeviceAuthSignature
 derive Clone for device_bundle::VerifiedDeviceBundle
+derive Clone for device_fingerprint::DeviceFingerprint
 derive Clone for dual_signature::DualSignature
 derive Clone for error::AlreadyDisplayed
 derive Clone for error::ConfirmError
@@ -231,6 +234,7 @@ derive Copy for account::AccountId
 derive Copy for device::DeviceId
 derive Copy for device_auth::DeviceAuthPublicKey
 derive Copy for device_auth::DeviceAuthSignature
+derive Copy for device_fingerprint::DeviceFingerprint
 derive Copy for error::AlreadyDisplayed
 derive Copy for error::ConfirmError
 derive Copy for error::CryptoError
@@ -282,6 +286,7 @@ derive Debug for account::AccountId
 derive Debug for device::DeviceId
 derive Debug for device_auth::DeviceAuthPublicKey
 derive Debug for device_auth::DeviceAuthSignature
+derive Debug for device_fingerprint::DeviceFingerprint
 derive Debug for error::AlreadyDisplayed
 derive Debug for error::ConfirmError
 derive Debug for error::CryptoError
@@ -601,6 +606,7 @@ fn device_auth::DeviceAuthSignature::from_bytes(bytes:&[u8])->Result<Self,Crypto
 fn device_bundle::VerifiedDeviceBundle::public_bundle(&self,one_time_prekey:Option<&OneTimePrekey>)->Result<PublicBundle,DirectoryError>
 fn device_bundle::VerifiedDeviceBundle::verify(bundle:&DeviceBundle,keys:&AccountKeys,device:&RemoteDevice)->Result<Self,DirectoryError>
 fn device_bundle::sign_device_bundle(device_key:&DeviceAuthKey,version:u64,bundle:&PublicBundle)->Result<DeviceBundle,DirectoryError>
+fn device_fingerprint::DeviceFingerprint::of(device_key:&DeviceAuthPublicKey)->Self
 fn dual_signature::DualSignature::from_parts(classical:&[u8],post_quantum:&[u8])->Result<Self,CryptoError>
 fn dual_signature::DualSignature::post_quantum(&self)->&[u8;PQ_SIGNATURE_LEN]
 fn dual_signature::dual_sign(identity:&IdentityPrivateKey,identity_pq:&IdentityPqKey,domain:&[u8],fields:&[u8])->Result<DualSignature,CryptoError>
@@ -867,12 +873,14 @@ impl fmt::Debug for mailbox_key::MailboxPublicKey
 impl fmt::Debug for mailbox_write_key::MailboxWritePublicKey
 impl fmt::Debug for mailbox_write_proof::BlobDigest
 impl fmt::Debug for session::binding::SessionBinding
+impl fmt::Display for device_fingerprint::DeviceFingerprint
 mod account
 mod clock
 mod creation
 mod device
 mod device_auth
 mod device_bundle
+mod device_fingerprint
 mod dual_signature
 mod error
 mod history
@@ -943,6 +951,7 @@ struct device_auth::DeviceAuthKey
 struct device_auth::DeviceAuthPublicKey
 struct device_auth::DeviceAuthSignature
 struct device_bundle::VerifiedDeviceBundle
+struct device_fingerprint::DeviceFingerprint
 struct dual_signature::DualSignature
 struct error::AlreadyDisplayed
 struct history::HistoryHeader

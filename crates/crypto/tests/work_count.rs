@@ -17,6 +17,7 @@ mod support;
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature};
+use pigeon_crypto::device_fingerprint::DeviceFingerprint;
 use pigeon_crypto::dual_signature::{DualSignature, dual_sign, dual_verify};
 use pigeon_crypto::error::DirectoryError;
 use pigeon_crypto::identity::IdentityPublicKey;
@@ -48,12 +49,14 @@ use support::{Peer, SEED_V1, SEED_V2, clock};
 const DOMAIN: &[u8] = b"test.work-count.v1";
 const FIELDS: &[u8] = b"record fields";
 /// The prefixes that ADR 0001 section 2.9, ADR 0021 sections 2.1 and 2.7, ADR
-/// 0025 section 2.4 and ADR 0011 section 2.6 hash in front of their inputs.
+/// 0025 section 2.4, ADR 0011 section 2.6 and ADR 0001 section 2.10 hash in
+/// front of their inputs.
 const ACCOUNT_ID_PREFIX: &[u8] = b"pigeon.account-id.v1";
 const MAILBOX_ID_PREFIX: &[u8] = b"pigeon.mailbox-id.v1";
 const INTRO_QUEUE_KEY_PREFIX: &[u8] = b"pigeon.intro-queue-key.v1";
 const LINKING_FINGERPRINT_PREFIX: &[u8] = b"pigeon.linking-fingerprint.v1";
 const DEVICE_ADDRESS_PREFIX: &[u8] = b"pigeon.device-address.v1";
+const DEVICE_FINGERPRINT_PREFIX: &[u8] = b"pigeon.device-fingerprint.v1";
 /// A serialized curve public key: the type byte and 32 bytes.
 const CURVE_KEY_LEN: usize = 33;
 /// Offsets in the linking bundle (ADR 0025 section 2.2).
@@ -567,6 +570,45 @@ fn each_identifier_hashes_its_prefix_and_its_input() {
         counted(|| bundle.fingerprint()).1,
         hashed(LINKING_FINGERPRINT_PREFIX.len() + bundle.as_bytes().len())
     );
+    let device = DeviceAuthKey::generate()
+        .expect("device key")
+        .public_key()
+        .expect("public half");
+    assert_eq!(
+        counted(|| DeviceFingerprint::of(&device)).1,
+        hashed(DEVICE_FINGERPRINT_PREFIX.len() + CURVE_KEY_LEN)
+    );
+}
+
+/// ADR 0001 section 2.10 rule 1: a device key encoding that fails the
+/// canonical check never reaches the fingerprint hash. The second encoding of
+/// a point costs one key check and no hashed byte; a wrong length or type byte
+/// is refused before the key check too.
+#[test]
+fn a_refused_device_key_encoding_hashes_nothing_for_its_fingerprint() {
+    let canonical = DeviceAuthKey::generate()
+        .expect("device key")
+        .public_key()
+        .expect("public half")
+        .serialize();
+    let mut second_encoding = canonical;
+    second_encoding[32] |= 0x80;
+    let fingerprint_of = |bytes: &[u8]| {
+        DeviceAuthPublicKey::from_serialized(bytes)
+            .map(|key| DeviceFingerprint::of(&key))
+            .is_err()
+    };
+    assert_eq!(
+        counted(|| fingerprint_of(&second_encoding)),
+        (true, ONE_KEY_CHECK)
+    );
+    assert_eq!(
+        counted(|| fingerprint_of(&canonical[..32])),
+        (true, NO_WORK)
+    );
+    let mut wrong_type = canonical;
+    wrong_type[0] = 0x06;
+    assert_eq!(counted(|| fingerprint_of(&wrong_type)), (true, NO_WORK));
 }
 
 #[test]

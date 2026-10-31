@@ -7,8 +7,8 @@
 # Sourced by run.sh of this directory (and usable from e2e/harness/run.sh); it
 # needs `log`, `pass`, `fail`, `die`, `ART` and the functions of
 # e2e/harness/canary.sh. The pure parsers are in parse.sh (docker-free
-# selftest.sh). The flow owns its own network, volume and containers, all named
-# with the prefix pigeon-f01, and removes only those.
+# selftest.sh). The flow owns its own network, volumes and containers, all
+# named with the prefix pigeon-f01, and removes only those.
 #
 # What happens:
 #   1. A node starts that allows new identities for the network "public" and
@@ -36,7 +36,7 @@
 #      the node's disk, the node's logs, the CLI's standard error and the
 #      profile files (the seed is on the CLI's standard output by design), and
 #      the password is not on its standard output either, after a control that
-#      finds planted copies.
+#      finds planted copies in the logs, the disk and a copy of the profile.
 
 F01_PREFIX=pigeon-f01
 F01_NETWORK="$F01_PREFIX-net"
@@ -194,6 +194,20 @@ f01_collect_profiles() {
   docker rm -v "$F01_COLLECT" >>"$fcp_log" 2>&1 || fcp_rc=$?
   if [ "$fcp_rc" -ne 0 ]; then cat "$fcp_log" >&2; return 1; fi
   return 0
+}
+
+# f01_plant_profile_copy <source directory> <destination directory> <file name>
+# <secret>: copies the collected profile files into <destination> and appends
+# the secret to <file name>, so the canary scan of the copy must find it. The
+# copy is checked with ck_profile_files_ok first, so a clean scan of it proves
+# something. Returns 1, with the reason on stderr, when the copy is not a
+# profile.
+f01_plant_profile_copy() {
+  fpc_src=$1; fpc_dest=$2; fpc_file=$3; fpc_secret=$4
+  mkdir -p "$fpc_dest" || return 1
+  cp -R "$fpc_src/." "$fpc_dest/" || return 1
+  ck_profile_files_ok "$fpc_dest" "$fpc_file" || return 1
+  printf '\n%s\n' "$fpc_secret" >>"$fpc_dest/$fpc_file"
 }
 
 # f01_start_node: the network, the volumes and the node; sets F01_ADDR.
@@ -404,6 +418,19 @@ f01_scan() {
     else fail "F01 canary control: the scan returned $rc for a planted seed in $place (expected 1): it cannot be trusted"; fi
   done
 
+  # The profile place: a copy of the collected profile files, with a seed
+  # planted in the database. The copy is a real profile (both files with
+  # content) and the same scan must find the seed, or the profile scan proves
+  # nothing.
+  if f01_plant_profile_copy "$F01_DIR/disk/profile" "$F01_TMP/control/profile" public.db "$F01_SEED_ONE" 2>"$F01_DIR/control-profile-copy.err"; then
+    rc=0; canary_scan "$F01_TMP/patterns" "$F01_TMP/control/profile" >"$F01_DIR/control-profile.txt" 2>&1 || rc=$?
+    if [ "$rc" -eq 1 ]; then pass "F01 canary control: the scan finds a planted seed in a copy of the profile"
+    else fail "F01 canary control: the scan returned $rc for a planted seed in a copy of the profile (expected 1): it cannot be trusted"; fi
+  else
+    cat "$F01_DIR/control-profile-copy.err" >&2
+    fail "F01 canary control: cannot make a profile copy for the planted seed (reason above)"
+  fi
+
   # The password patterns alone, on a file that holds nothing else.
   rc=0; canary_scan "$F01_TMP/password-patterns" "$F01_TMP/control/password" >"$F01_DIR/control-password.txt" 2>&1 || rc=$?
   if [ "$rc" -eq 1 ]; then pass "F01 canary control: the scan finds a planted password"
@@ -414,7 +441,16 @@ f01_scan() {
   if [ "$rc" -eq 0 ]; then pass "F01 canary: the password is not on the CLI's standard output ($(find "$F01_TMP/cli-stdout" -type f | wc -l | tr -d ' ') files scanned)"
   else cat "$F01_DIR/scan-cli-stdout.txt" "$F01_DIR/scan-cli-stdout.err" >&2; fail "F01 canary: scan of the CLI standard output returned $rc (1 = the password was found in the files above)"; fi
 
-  for place in "cli-stderr:$F01_TMP/cli-stderr" "node-logs:$F01_TMP/node-logs" "disk:$F01_DIR/disk"; do
+  # A clean scan of the profile copy is only worth something when the copy
+  # holds the two profile files; the control above proves the scan can see a
+  # seed planted in such a copy.
+  if ck_profile_files_ok "$F01_DIR/disk/profile" public.db; then
+    pass "F01 canary: the profile files are collected and scanned with the disk"
+  else
+    fail "F01 canary: the collected profile lacks public.db or public.db.rootkey (a clean scan of it would prove nothing)"
+  fi
+
+  for place in "cli-stderr:$F01_TMP/cli-stderr" "node-logs:$F01_TMP/node-logs" "profile:$F01_DIR/disk/profile" "disk:$F01_DIR/disk"; do
     name=${place%%:*}; path=${place#*:}
     rc=0; canary_scan "$F01_TMP/patterns" "$path" >"$F01_DIR/scan-$name.txt" 2>"$F01_DIR/scan-$name.err" || rc=$?
     if [ "$rc" -eq 0 ]; then pass "F01 canary: the seeds are not in $name ($(find "$path" -type f | wc -l | tr -d ' ') files scanned)"

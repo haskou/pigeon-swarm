@@ -135,14 +135,28 @@ ck_payload_match_ok() {
 # holds the two files of a profile (PS-392), each with content: the SQLCipher
 # database `<name>` and the key file `<name>.rootkey`. A scan of a volume that
 # came back empty proves nothing, so the flow asserts this before it trusts the
-# canary scan of the profile files. An empty name, a name with a slash and a
-# missing directory fail.
+# canary scan of the profile files. The name is one file name and nothing else:
+# an empty name, "." or ".." and any name with a path separator are refused,
+# with a message on stderr, before the directory is looked at (so a name can
+# never reach outside the collected profile copy). A missing directory, or a
+# missing or empty file, fails too.
 ck_profile_files_ok() {
   pf_dir=${1:-}
   pf_name=${2:-}
-  [ -d "$pf_dir" ] || return 1
   case "$pf_name" in
-    ""|*/*) return 1 ;;
+    "")
+      echo "ck_profile_files_ok: no profile name" >&2
+      return 1
+      ;;
+    "."|"..")
+      echo "ck_profile_files_ok: '$pf_name' is not a profile file name (refused before reading the directory)" >&2
+      return 1
+      ;;
+    */*)
+      echo "ck_profile_files_ok: '$pf_name' holds a path separator (refused before reading the directory)" >&2
+      return 1
+      ;;
   esac
+  [ -d "$pf_dir" ] || return 1
   [ -s "$pf_dir/$pf_name" ] && [ -s "$pf_dir/$pf_name.rootkey" ]
 }

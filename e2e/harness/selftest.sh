@@ -379,6 +379,7 @@ grp profile_files
 # of the profile place means anything (PS-415).
 mkdir -p "$CAN_TMP/prof-ok" "$CAN_TMP/prof-nodb" "$CAN_TMP/prof-nokey" "$CAN_TMP/prof-emptydb" "$CAN_TMP/prof-emptykey" "$CAN_TMP/prof-empty" "$CAN_TMP/prof-other"
 printf 'db' >"$CAN_TMP/prof-ok/a.db";           printf 'key' >"$CAN_TMP/prof-ok/a.db.rootkey"
+printf 'db' >"$CAN_TMP/prof-ok/plain.db";       printf 'key' >"$CAN_TMP/prof-ok/plain.db.rootkey"
 printf 'key' >"$CAN_TMP/prof-nodb/a.db.rootkey"
 printf 'db' >"$CAN_TMP/prof-nokey/a.db"
 : >"$CAN_TMP/prof-emptydb/a.db";                printf 'key' >"$CAN_TMP/prof-emptydb/a.db.rootkey"
@@ -392,9 +393,33 @@ expect_fail "profile: key file empty"          quiet ck_profile_files_ok "$CAN_T
 expect_fail "profile: empty directory"         quiet ck_profile_files_ok "$CAN_TMP/prof-empty" a.db
 expect_fail "profile: files of another name"   quiet ck_profile_files_ok "$CAN_TMP/prof-other" a.db
 expect_fail "profile: missing directory"       quiet ck_profile_files_ok "$CAN_TMP/does-not-exist" a.db
-expect_fail "profile: empty name"              quiet ck_profile_files_ok "$CAN_TMP/prof-ok" ""
-expect_fail "profile: name with a slash"       quiet ck_profile_files_ok "$CAN_TMP/prof-ok" "../prof-ok/a.db"
-expect_fail "profile: no arguments"            quiet ck_profile_files_ok
+expect_fail "profile: empty name"              rc_of ck_profile_files_ok "$CAN_TMP/prof-ok" ""
+expect_fail "profile: name with a slash"       rc_of ck_profile_files_ok "$CAN_TMP/prof-ok" "../prof-ok/a.db"
+expect_fail "profile: no arguments"            rc_of ck_profile_files_ok
+# The name is a file name, validated before the directory is read: with the
+# directory and the plain files present, these names are still refused.
+expect_fail "profile: name '.' is refused"     rc_of ck_profile_files_ok "$CAN_TMP/prof-ok" "."
+expect_fail "profile: name '..' is refused"    rc_of ck_profile_files_ok "$CAN_TMP/prof-ok" ".."
+expect_fail "profile: name 'a/b' is refused"   rc_of ck_profile_files_ok "$CAN_TMP/prof-ok" "a/b"
+expect_fail "profile: name '/abs' is refused"  rc_of ck_profile_files_ok "$CAN_TMP/prof-ok" "/abs"
+expect_ok   "profile: plain name accepted"     ck_profile_files_ok "$CAN_TMP/prof-ok" "plain.db"
+# profile_refused_says <directory> <name> <text>: non-zero with that text on
+# stderr. A refusal that says nothing is a silent pass.
+# shellcheck disable=SC2329 # called by name through expect_ok
+profile_refused_says() {
+  prs_dir=$1; prs_name=$2; prs_text=$3
+  prs_rc=0
+  prs_err=$(ck_profile_files_ok "$prs_dir" "$prs_name" 2>&1) || prs_rc=$?
+  if [ "$prs_rc" -eq 0 ]; then return 1; fi
+  printf '%s\n' "$prs_err" | grep -q -F -- "$prs_text"
+}
+expect_ok   "profile: '.' refusal says why"     profile_refused_says "$CAN_TMP/prof-ok" "." "not a profile file name"
+expect_ok   "profile: '..' refusal says why"    profile_refused_says "$CAN_TMP/prof-ok" ".." "not a profile file name"
+expect_ok   "profile: 'a/b' refusal says why"   profile_refused_says "$CAN_TMP/prof-ok" "a/b" "path separator"
+expect_ok   "profile: '/abs' refusal says why"  profile_refused_says "$CAN_TMP/prof-ok" "/abs" "path separator"
+# The name is refused before the directory is read: a missing directory must
+# not turn into a silent failure of the name check.
+expect_ok   "profile: name checked before directory" profile_refused_says "$CAN_TMP/does-not-exist" "a/b" "path separator"
 # The scan reads a profile copy like any other tree: a planted seed in the
 # database or key file is found, in a nested copy too, and clean files pass.
 printf 'SQLite format 3 %s' "$SECRET" >"$CAN_TMP/prof-emptydb/a.db"

@@ -2,7 +2,13 @@
 # shellcheck shell=sh
 # The planted-bug control of selftest.sh: the parsers of parse.sh, each
 # replaced by a plausible but wrong one. Sourced after parse.sh by
-# `selftest.sh --control`; every bug must be caught by at least one case.
+# `selftest.sh --control`. PLANTED names every bug; selftest.sh must catch each
+# one BY NAME, with a case of the group of that name (a bug that only some other
+# group's case happens to trip is a missed bug). Add a bug here and its group
+# there together: selftest.sh refuses a group that has no planted bug and a
+# planted bug that has no group.
+
+export PLANTED="seed asked_group account_id published_prekeys prefix digest label pcap_magic packets_to subnet dockerfile_inputs"
 
 # Bug: accepts any run of numbered groups, so a second grid (a seed that was
 # shown twice) or a missing group passes.
@@ -24,4 +30,50 @@ f01_account_id() {
 # Bug: any line with the count passes, published or not.
 f01_published_prekeys() {
   printf '%s\n' "${1:-}" | awk '{ for (i = 1; i <= NF; i++) if (index($i, "one_time_prekeys=") == 1) print substr($i, 18) }'
+}
+
+# Bug: any `pigeon-` name is good, so an empty rest, a capital, an underscore, a
+# slash or a hyphen at either end passes.
+f01_prefix_ok() {
+  case "${1:-}" in pigeon-*) return 0 ;; esac
+  return 1
+}
+
+# Bug: hashes the file names and not their contents, so an edited source does not
+# change the digest and a stale image reads as fresh.
+f01_inputs_digest() {
+  fb_root=${1:-}
+  [ -d "$fb_root" ] || return 2
+  fb_inputs=$(f01_dockerfile_inputs "$fb_root") || return 2
+  # shellcheck disable=SC2086 # the inputs are paths without white space
+  (cd "$fb_root" && find $fb_inputs -type f ! -path '*/target/*' | LC_ALL=C sort) | cksum | awk '{ printf "%064x\n", $1 }'
+}
+
+# Bug: an image without the label is as good as a labelled one.
+f01_label_ok() {
+  [ -z "${2:-}" ] || [ "${2:-}" = "${1:-}" ]
+}
+
+# Bug: any four bytes are a capture.
+f01_pcap_magic_ok() {
+  fb_magic=${1:-}
+  [ "${#fb_magic}" -eq 8 ]
+}
+
+# Bug: every packet line counts, whoever it is addressed to.
+f01_packets_to() {
+  printf '%s\n' "${1:-}" | awk '/ > / { n++ } END { print n + 0 }'
+}
+
+# Bug: the first line is the subnet, whatever it is (an IPv6 prefix, an empty
+# line, text).
+f01_subnet() {
+  printf '%s\n' "${1:-}" | awk 'NR == 1 { print; exit }'
+}
+
+# Bug: the list of inputs is a hand copy of what the Dockerfiles copied on the
+# day it was typed, so a COPY added later is never hashed.
+f01_dockerfile_inputs() {
+  [ -d "${1:-}" ] || return 2
+  printf '%s\n' .dockerignore Cargo.lock Cargo.toml Dockerfile apps crates e2e/cli/Dockerfile rust-toolchain.toml tools/dev/product-artifact-check.sh
 }

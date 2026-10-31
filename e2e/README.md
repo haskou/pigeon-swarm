@@ -11,10 +11,96 @@ e2e/harness/selftest.sh           # docker-free self-test of the check functions
 e2e/harness/selftest.sh --control # planted-bug control: MUST fail (exit 1); run.sh runs it too
 ```
 
-One run: build the node image (`Dockerfile` at the repo root, tag `pigeon-node:e2e`),
-create the internal network, start the `tcpdump` sidecar, start `dht` and the
-nodes, run the checks, stop the capture and copy the pcap out, `down -v`,
-verify nothing is left. Exit code 0 = all checks passed. About 30 s warm.
+One run: build the node and CLI images (`Dockerfile` at the repo root, tag
+`pigeon-node:e2e`; `e2e/cli/Dockerfile`, tag `pigeon-cli:e2e`; both labelled with
+the digest of the tree, see "Images are built from this tree"), create the
+internal network, start the `tcpdump` sidecar, start `dht` and the nodes, run the
+checks and the flows (skeleton, then F01), stop the capture and copy the pcap
+out, `down -v`, verify nothing is left. Exit code 0 = all checks passed. About 30 s
+warm, plus the flows.
+
+## Flows
+
+| Flow | Script | What it runs |
+| --- | --- | --- |
+| `skeleton` (PS-016) | `flows/skeleton_two_cli_roundtrip/flow.sh` | two CLIs, a mailbox, a canary; sourced by `harness/run.sh` |
+| F01 (PS-022, PS-407) | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/run.sh` (alone, Docker only) |
+
+`harness/run.sh` runs both. F06 and F08 (`flows/f06_link_device`,
+`flows/f08_recover_identity`) are cargo tests with their own `run.sh`, not part of
+`harness/run.sh`.
+
+## Flow F01: create an identity, capture its traffic (PS-022, PS-407)
+
+`flows/f01_create_identity/run.sh` runs the flow alone; `harness/run.sh` runs the
+same functions. The flow is split by responsibility, all in
+`flows/f01_create_identity/` and all sourced by `flow.sh` (functions only):
+`flow.sh` (names, the CLI runs, the node, `f01_run`, `f01_cleanup`,
+`f01_leftover_count`), `setup.sh` (self-test gate, preflight, images),
+`capture.sh` (the tcpdump sidecar), `scan.sh` (collection of the profiles and the
+canary scan), `assertions.sh` (what the runs must show), `parse.sh` (pure,
+docker-free functions) with `parse-buggy.sh` and `selftest.sh`. The harness
+selftest runs the AND-OR scan over every `.sh` of every flow directory.
+
+The flow owns a node that takes new identities for the network
+`public`, its own internal network (Docker picks a free subnet), and a `tcpdump`
+sidecar (`pigeon-e2e-tcpdump:e2e`, built from `e2e/tcpdump` when absent) that is
+started before the node, with the same lockdown as the compose service (the VM's
+network namespace, `NET_RAW` and the two capabilities it needs to drop to
+`nobody`, read-only root, the pcap on a volume of its own) and filters on the
+subnet it reads back from the network. After the last CLI run it waits
+`E2E_CAPTURE_GRACE` seconds, sends SIGINT and copies `f01/capture.pcap` to the
+artifacts. The capture must have a pcap magic and TCP packets addressed to the
+node's address and port (`f01_packets_to`), or the run fails: a clean scan of an
+empty capture proves nothing.
+
+The canary scan (`f01_scan`) then looks for both recovery seeds (raw, hex, base64,
+Rust `Debug` forms, spaced) and the profile password in the node's disk, its logs,
+the CLI's standard error, the profile files and `capture.pcap`. Before the real
+scans a control plants a copy in each place; for the traffic place the planted
+copy is the real capture with the seed appended, and the scan must find it
+(exit 1). The seed is on the CLI's standard output by design (the password is
+not).
+
+**Name prefix.** `E2E_F01_PREFIX` (default `pigeon-f01`; `pigeon-` and then
+lower-case letters, digits and inner hyphens, 30 characters at most, checked by
+`f01_prefix_ok`) is the prefix of every container, volume and network of a run
+(`<prefix>-node`, `-cli`, `-net`, `-data`, `-profile`, `-capture`,
+`-capture-data`, `-collect`, `-pcapread`). Two runs with different prefixes do not
+collide (the subnet is picked by Docker, the artifacts directory name ends with
+the prefix). A run whose names already exist exits 2 before it creates anything,
+and its cleanup removes only what it created itself (`F01_OWNED`; it returns 1 and the run fails when a removal fails, and the harness teardown check also looks the flow's names up, `f01_leftover_count`), so a run that
+lost a race for a name never deletes the resources of the run that won it. Use
+`pigeon-<card>-...` when you run it by hand, as the handbook asks.
+
+**Self-test, by name.** `flows/f01_create_identity/selftest.sh` is docker-free
+(one temporary directory). `selftest.sh --control` loads `parse-buggy.sh`, whose
+`PLANTED` names every planted bug (the four parsers: `seed`, `asked_group`,
+`account_id`, `published_prekeys`; and `prefix`, `digest`, `label`, `pcap_magic`,
+`packets_to`, `subnet`, `dockerfile_inputs`). The control exits 1 only when every planted bug is caught
+by a case of the group of that name; 3 and the names when one slipped through; 0
+when nothing failed. `run.sh` of both kinds runs it first and refuses anything but 1.
+
+## Images are built from this tree (PS-407)
+
+`f01_images_prepare` (in `setup.sh`, used by both `run.sh`) builds the node and CLI
+images and labels them `dev.pigeon.e2e.inputs-sha256=<digest>`: the SHA-256 over
+the path and content of every build input, minus `target/`, `.DS_Store` and
+`*.pcap` (`f01_inputs_digest`). The list of build inputs is not typed anywhere:
+`f01_dockerfile_inputs` reads it from the Dockerfiles (every `COPY` or `ADD`
+source that is not `--from=`), the `!` entries of `.dockerignore`, and the two
+Dockerfiles and `.dockerignore` themselves, and refuses a source it cannot list
+as a path (a wildcard, `.`, a variable, a URL). A new `COPY` is hashed the day it
+appears; the selftest proves it with a fixture Dockerfile and a planted bug (a hand
+copy of the list) that its control must catch by name. The digest is taken again
+after each build and the run stops if the inputs changed meanwhile. With
+`E2E_SKIP_BUILD=1` an image is reused only when its
+label equals the digest of the tree being tested; otherwise the run exits 2 naming
+both digests. `E2E_ALLOW_STALE_IMAGES=1` turns the refusal into a warning. A
+digest and not a clock: a fully cached rebuild keeps its old creation time but
+gets the new label, and BSD and GNU `date` parse timestamps differently. The
+2026-10-25 images had no label and no `recover`; they gave 8 false F01 failures
+with `E2E_SKIP_BUILD=1` before this check.
 
 ## Topology (`compose.yml`)
 
@@ -286,10 +372,12 @@ of any future git; there is no git yet.
 | --- | --- | --- |
 | `E2E_NODES` | `4` | node services, 1..6 |
 | `E2E_NODE_MODE` | `real` | `real` or `stub` (opt-in; see above) |
-| `E2E_SKIP_BUILD` | unset | reuse the existing `$E2E_IMAGE` |
+| `E2E_SKIP_BUILD` | unset | reuse the existing `$E2E_IMAGE` and `$E2E_CLI_IMAGE`, only when labelled with this tree's digest |
+| `E2E_ALLOW_STALE_IMAGES` | unset | `1`: with `E2E_SKIP_BUILD=1`, run images from another tree with a warning |
+| `E2E_F01_PREFIX` | `pigeon-f01` | name prefix of the F01 flow's containers, volumes and network |
 | `E2E_KEEP` | unset | `1` leaves the stack and volumes up |
 | `E2E_IMAGE` | `pigeon-node:e2e` | node image tag |
-| `E2E_CLI_IMAGE` | `pigeon-cli:e2e` | CLI image tag of the skeleton flow |
+| `E2E_CLI_IMAGE` | `pigeon-cli:e2e` | CLI image tag of the skeleton and F01 flows |
 | `E2E_ARTIFACTS` | `e2e/artifacts` | output dir |
 | `E2E_NODE_MEM` | `256m` | memory limit per node container |
 | `E2E_SUBNET` | `10.231.77.0/24` | swarm network subnet (also the capture filter) |
@@ -298,7 +386,7 @@ of any future git; there is no git yet.
 | `E2E_HEALTH_DISABLE` | `false` | set to `true` by `run.sh` in stub mode only: switches the compose healthcheck off |
 | `E2E_DHT_CONDITION` | `service_healthy` | `depends_on` condition of the nodes on `dht`; `run.sh` sets `service_started` in stub mode only (no healthcheck there) |
 
-Ad-hoc containers and the share volume of the skeleton flow are named `pigeon-ps016-*` and removed by the flow (also on failure, from the teardown trap).
+Ad-hoc containers and the share volume of the skeleton flow are named `pigeon-ps016-*` and removed by the flow (also on failure, from the teardown trap). The F01 flow's are named `$E2E_F01_PREFIX-*` (see "Flow F01").
 
 Only one run at a time (single-flight): project name `pigeon-e2e`, network and
 subnet are fixed, and `run.sh` refuses to start when the project exists. Ad-hoc

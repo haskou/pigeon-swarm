@@ -464,21 +464,36 @@ for f in "$HERE"/*.sh; do
   expect_ok "andor scan $(basename "$f")" andor_silent "$src"
 done
 if [ "$scanned" -lt 5 ]; then bad "andor scan: only $scanned scripts found in $HERE, expected at least 5"; fi
-# The flow scripts hold the same shell and obey the same rule.
+# The flow scripts hold the same shell and obey the same rule: every .sh of a
+# flow directory, not only flow.sh (PS-407: F01's flow.sh is split into sourced
+# siblings, and code moved out of flow.sh must stay under the scan).
 flow_scripts=0
-for f in "$HERE"/../flows/*/flow.sh; do
-  if [ ! -f "$f" ]; then bad "andor scan: no flow script matches $HERE/../flows/*/flow.sh"; continue; fi
+for f in "$HERE"/../flows/*/*.sh; do
+  if [ ! -f "$f" ]; then bad "andor scan: no flow script matches $HERE/../flows/*/*.sh"; continue; fi
   flow_scripts=$((flow_scripts + 1))
   src=$(cat "$f") || { echo "selftest: cannot read $f" >&2; exit 2; }
-  expect_ok "andor scan flow $(basename "$(dirname "$f")")" andor_silent "$src"
+  expect_ok "andor scan flow $(basename "$(dirname "$f")")/$(basename "$f")" andor_silent "$src"
 done
-if [ "$flow_scripts" -lt 1 ]; then bad "andor scan: no flow script found"; fi
+if [ "$flow_scripts" -lt 9 ]; then bad "andor scan: only $flow_scripts flow scripts found, expected at least 9"; fi
 
 # EXIT trap status: an unbound-variable abort must not exit 0 (PS-165).
 # trap_exit_status maps the trap's $? to the exit status. The end-to-end cases
 # run real scripts with `set -u` and an unbound variable under every shell
 # found here (macOS /bin/sh hands the trap 0; dash hands it 2). They assert
-# exit 2 EXACTLY and keep stderr: the shell's own message and ours.
+# the exit status the contract demands and keep stderr: the shell's own message
+# and ours.
+#
+# What the status must be depends on what the shell hands the EXIT trap after
+# the abort, which differs by shell AND by version (PS-407, found 2026-10-31):
+#   hands 0  macOS bash 3.2, macOS /bin/sh  -> trap_exit_status maps it to 2
+#   hands 1  bash 5.2 (the ./dev image)     -> 1 is kept; it is not 0, so the abort
+#                                              is still red (bash 5 exits 1 itself)
+#   hands 2  dash                           -> 2 is kept
+# A fixed "exactly 2" therefore failed in the ./dev image (bash 5.2: 1) and passed
+# on the host (bash 3.2: 2). The expectation is derived per shell from a probe of
+# what that shell hands the trap (trap_want below): 2 when it hands 0, else the
+# value it hands. Both are non-zero and exact, so the case still fails for a
+# mapping that lets an abort exit 0 or that changes a non-zero status.
 grp trap_status
 ts_say() { trap_exit_status "$1" 2>"$CAN_TMP/ts-say.err"; }
 expect_ok   "trap: abort seen as 0 becomes 2"   test "$(ts_say 0)" = 2
@@ -520,6 +535,17 @@ trap_raw_script() {
     echo 'echo "$E2E_SELFTEST_UNBOUND_VARIABLE"'
   } >"$1"
 }
+# trap_want <probe output file>: the exit status the abort must end with under
+# the shell that wrote the probe: 2 when it handed the trap 0, else the status it
+# handed (1-255). Prints it; exit 1 when the probe holds no `raw=<n>` line.
+trap_want() {
+  tw_raw=$(sed -n 's/^raw=//p' "$1")
+  case "$tw_raw" in
+    0) echo 2 ;;
+    [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) echo "$tw_raw" ;;
+    *) return 1 ;;
+  esac
+}
 # expect_rc <name> <exit code> <cmd...>: exactly that exit code (expect_fail takes any non-zero).
 expect_rc() {
   er_n=$1; er_want=$2; shift 2
@@ -540,7 +566,12 @@ for tr_shell in sh dash bash; do
   trap_run "$tr_shell" "$CAN_TMP/trap-rawu-$tr_shell.sh" "trap-rawu-$tr_shell" || true
   # shellcheck disable=SC2086 # trap_files is a space-separated list of files, split on purpose
   trap_abort_script "$CAN_TMP/trap-abort-$tr_shell.sh" $trap_files
-  expect_rc   "trap: unbound variable aborts with exactly 2 under $tr_shell" 2 trap_run "$tr_shell" "$CAN_TMP/trap-abort-$tr_shell.sh" "trap-abort-$tr_shell"
+  if tr_want=$(trap_want "$CAN_TMP/trap-raw-$tr_shell.out"); then
+    expect_rc "trap: unbound variable aborts with exactly $tr_want (2 if the shell hands the trap 0, else its own status) under $tr_shell" "$tr_want" trap_run "$tr_shell" "$CAN_TMP/trap-abort-$tr_shell.sh" "trap-abort-$tr_shell"
+    expect_ok "trap: the abort under $tr_shell is never green" test "$tr_want" -ne 0
+  else
+    bad "trap: the probe of $tr_shell printed no raw=<status> line ($CAN_TMP/trap-raw-$tr_shell.out)"
+  fi
   expect_ok   "trap: shell reports the unbound variable under $tr_shell" grep -q -E 'unbound variable|parameter not set' "$CAN_TMP/trap-abort-$tr_shell.err"
   # Our message appears exactly when this shell hands the trap a 0.
   if grep -q '^raw=0$' "$CAN_TMP/trap-raw-$tr_shell.out"; then
@@ -570,9 +601,11 @@ awk '{print} /^trap .* EXIT$/ && !d {print "echo \"$E2E_SELFTEST_UNBOUND_VARIABL
 expect_ok   "trap: planted abort was inserted in the selftest copy" grep -q E2E_SELFTEST_UNBOUND_VARIABLE "$st_dir/selftest.sh"
 for tr_shell in $trap_ran; do
   # selftest.sh runs under `set -u` only: the status is what the shell handed the trap, 0 becomes 2.
-  st_want=2
-  if grep -q -E '^raw=[1-9]' "$CAN_TMP/trap-rawu-$tr_shell.out"; then st_want=$(sed -n 's/^raw=//p' "$CAN_TMP/trap-rawu-$tr_shell.out"); fi
-  expect_rc "trap: selftest.sh aborts with exactly $st_want under $tr_shell" "$st_want" trap_run "$tr_shell" "$st_dir/selftest.sh" "st-abort-$tr_shell"
+  if st_want=$(trap_want "$CAN_TMP/trap-rawu-$tr_shell.out"); then
+    expect_rc "trap: selftest.sh aborts with exactly $st_want under $tr_shell" "$st_want" trap_run "$tr_shell" "$st_dir/selftest.sh" "st-abort-$tr_shell"
+  else
+    bad "trap: the -u probe of $tr_shell printed no raw=<status> line"
+  fi
   expect_ok "trap: selftest.sh abort names the unbound variable under $tr_shell" grep -q -E 'unbound variable|parameter not set' "$CAN_TMP/st-abort-$tr_shell.err"
 done
 

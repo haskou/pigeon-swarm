@@ -14,10 +14,15 @@
 #                        that exits FAILS the run. stub: only when asked for, swaps
 #                        in e2e/stub/idle.rs (extra runtime probes; does not run
 #                        pigeon-node, so it never proves the node works).
-#   E2E_SKIP_BUILD=1     reuse an existing $E2E_IMAGE
+#   E2E_SKIP_BUILD=1     reuse the existing $E2E_IMAGE and $E2E_CLI_IMAGE, but only when
+#                        both carry the digest label of this tree's build inputs; an
+#                        image from an older tree is refused (exit 2)
+#   E2E_ALLOW_STALE_IMAGES=1  with E2E_SKIP_BUILD=1: run such images with a warning
+#   E2E_F01_PREFIX=pigeon-f01  name prefix of the containers, volumes and network of
+#                        the F01 flow (see e2e/flows/f01_create_identity/run.sh)
 #   E2E_KEEP=1           leave the stack up (and the volumes) for debugging
 #   E2E_IMAGE=pigeon-node:e2e   tag of the node image
-#   E2E_CLI_IMAGE=pigeon-cli:e2e  tag of the CLI image of the skeleton flow
+#   E2E_CLI_IMAGE=pigeon-cli:e2e  tag of the CLI image of the skeleton and F01 flows
 #   E2E_ARTIFACTS=e2e/artifacts output dir; one subdirectory per run
 #   E2E_NODE_MEM=256m    memory limit per node container
 #   E2E_CAPTURE_GRACE=2  seconds to wait before stopping the capture (queued frames)
@@ -35,6 +40,10 @@ cd "$ROOT"
 # The skeleton flow (PS-016, docs/flows.yaml): two CLIs, a mailbox, a canary.
 # shellcheck source=../flows/skeleton_two_cli_roundtrip/flow.sh
 . e2e/flows/skeleton_two_cli_roundtrip/flow.sh
+# Flow F01 (PS-022, PS-407): create an identity; its own node, network and
+# capture sidecar, run after the skeleton flow. Its parsers are sourced above.
+# shellcheck source=../flows/f01_create_identity/flow.sh
+. e2e/flows/f01_create_identity/flow.sh
 
 E2E_NODES="${E2E_NODES:-4}"
 E2E_NODE_MODE="${E2E_NODE_MODE:-real}"
@@ -74,6 +83,9 @@ if [ "$rc" -ne 1 ]; then
 fi
 CONTROL_LOG=$(cat "$CONTROL_TMP"); rm -f "$CONTROL_TMP"
 log "$(printf '%s\n' "$CONTROL_LOG" | tail -n 1)"
+# The parsers of flow F01: self-test, then its planted-bug control (by name).
+f01_selftests
+f01_prefix_ok "$F01_PREFIX" || die "F01: E2E_F01_PREFIX='$F01_PREFIX' is not usable (reason above)"
 
 NODES=""
 i=1
@@ -104,6 +116,7 @@ teardown() {
   # (trap_exit_status in checks.sh, proven by selftest group trap_status).
   rc=$(trap_exit_status "$rc")
   skeleton_cleanup
+  f01_cleanup || log "F01 cleanup left resources (reason above)"
   if [ "${E2E_KEEP:-0}" = 1 ]; then
     log "E2E_KEEP=1: stack left up. Tear down: docker compose -p $PROJECT -f e2e/compose.yml --profile '*' down -v"
   else
@@ -116,14 +129,12 @@ trap teardown EXIT
 trap 'exit 130' INT TERM
 
 # ---------------------------------------------------------------- build ----
-if [ "${E2E_SKIP_BUILD:-0}" = 1 ]; then
-  docker image inspect "$E2E_IMAGE" >/dev/null || die "E2E_SKIP_BUILD=1 but image $E2E_IMAGE is missing"
-else
-  log "building node image $E2E_IMAGE (Dockerfile at the repo root; full log: $ART/build-node.log)"
-  # --progress=plain: the compiler errors of the failing step are in the log, not hidden by -q.
-  docker build --progress=plain -t "$E2E_IMAGE" . >"$ART/build-node.log" 2>&1 \
-    || { tail -n 150 "$ART/build-node.log" >&2; die "node image build failed (last 150 lines above, full log $ART/build-node.log)"; }
-fi
+# The images (f01_images_prepare, flow.sh of F01): built from this tree and
+# labelled with the digest of its build inputs, or, with E2E_SKIP_BUILD=1, reused
+# only when they carry that digest. Stub mode needs the node image only. The
+# skeleton flow below then only finds its CLI image in place.
+if [ "$E2E_NODE_MODE" = stub ]; then f01_images_prepare node-only; else f01_images_prepare; fi
+E2E_SKIP_BUILD=1
 IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$E2E_IMAGE")
 log "node image $E2E_IMAGE = $IMAGE_ID"
 
@@ -320,6 +331,10 @@ fi
 # Canary scan of the skeleton flow: disk, logs and the pcap just copied.
 if [ "$FAILS" = 0 ]; then skeleton_scan; fi
 skeleton_cleanup
+# Flow F01 (PS-407): its own node, network and capture; scanned and removed here,
+# before the teardown check looks for leftovers.
+if [ "$FAILS" = 0 ]; then f01_run; f01_scan; else log "F01 flow not run: earlier checks failed"; fi
+f01_cleanup || fail "F01: cleanup could not remove everything the flow created (reason above)"
 mkdir -p "$E2E_ARTIFACTS"
 rm -f "$E2E_ARTIFACTS/latest"
 ln -s "$RUN_ID" "$E2E_ARTIFACTS/latest" || log "could not update $E2E_ARTIFACTS/latest"
@@ -355,12 +370,14 @@ if [ "${E2E_KEEP:-0}" != 1 ]; then
   if [ "$leak_rc" -gt 1 ]; then die "volume leak check got malformed docker output (reason above)"; fi
   nd=0
   for v in $newdangling; do nd=$((nd + 1)); done
+  # The F01 flow's own containers, volumes and network, looked up by name.
+  f01_left=$(f01_leftover_count) || die "F01 leftover check could not list docker resources (reason above)"
   nets_now=$(docker network ls --format '{{.Name}}')
   net=$(printf '%s\n' "$nets_now" | grep -c -x -F -- "$NETWORK" || true)
-  if ck_count_ok "$left" 0 && ck_count_ok "$stray" 0 && ck_count_ok "$vols" 0 && ck_count_ok "$used" 0 && ck_count_ok "$nd" 0 && ck_count_ok "$net" 0; then
-    pass "teardown clean: no containers, volumes or network left (checked by label, name, image ancestor, used volume names, new dangling volumes)"
+  if ck_count_ok "$left" 0 && ck_count_ok "$stray" 0 && ck_count_ok "$vols" 0 && ck_count_ok "$used" 0 && ck_count_ok "$nd" 0 && ck_count_ok "$net" 0 && ck_count_ok "$f01_left" 0; then
+    pass "teardown clean: no containers, volumes or network left (checked by label, name, image ancestor, used volume names, new dangling volumes, the F01 flow's names)"
   else
-    log "FAILED: teardown left containers=$left stray-containers=$stray labelled-volumes=$vols used-volumes=$used new-dangling-volumes=$nd network=$net"
+    log "FAILED: teardown left containers=$left stray-containers=$stray labelled-volumes=$vols used-volumes=$used new-dangling-volumes=$nd network=$net f01-leftovers=$f01_left"
     [ -z "$newdangling" ] || log "new dangling volumes (NOT removed, inspect them yourself): $(printf '%s' "$newdangling" | tr '\n' ' ')"
     exit 1
   fi

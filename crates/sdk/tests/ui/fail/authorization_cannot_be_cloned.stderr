@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `UserAuthorization` in the current scope
+ --> tests/ui/fail/authorization_cannot_be_cloned.rs:7:20
+  |
+7 |     (authorization.clone(), authorization)
+  |                    ^^^^^ method not found in `UserAuthorization`

@@ -88,12 +88,7 @@ fn the_new_list_is_newer_than_the_list_it_was_built_from() {
     listed.add(id(1), key()).unwrap();
     let keys = account_keys(&account);
     // A verifier that holds the fetched list at version 7 accepts the new one.
-    let identity = account.identity().unwrap();
-    let identity_pq = account.identity_pq().unwrap();
-    let fetched = RecordSigner::new(&identity, &identity_pq)
-        .unwrap()
-        .device_list(7, &listed)
-        .unwrap();
+    let (fetched, _) = crate::joined_list::sign_join(&account, &listed, 6).unwrap();
     let known = VerifiedDeviceList::verify(&fetched, &keys, None).unwrap();
 
     let (bytes, _) = recovery_device_list(&account, &device_key, &listed, 7).unwrap();

@@ -12,8 +12,8 @@
 //!    [`LinkingOffer`] that shows the check code;
 //! 2. the user compares it: [`LinkingOffer::confirm_typed`] or
 //!    [`LinkingOffer::confirm_displayed_match`] gives a [`ConfirmedOffer`] (E8;
-//!    the password or presence gate of E8 is the card PS-401 and sits in front
-//!    of this call);
+//!    the password gate is not here: `send` takes the `UserAuthorization` that
+//!    `Profile::authorize` makes, card PS-401);
 //! 3. [`ExistingDevice::send`]: E9, which seals the provisioning to the
 //!    verified target, puts it at the node of E2 and starts the pending
 //!    linking.
@@ -32,7 +32,10 @@ use super::{
     publish::now_ms,
     sent_accounts::SentAccounts,
 };
-use crate::port::{LinkingConnector, LinkingNode};
+use crate::{
+    port::{LinkingConnector, LinkingNode},
+    profile::UserAuthorization,
+};
 
 /// What a sent provisioning carried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +133,15 @@ impl ExistingDevice {
     /// puts the blob in the temporary queue at the node of E2, then starts the
     /// pending linking.
     ///
+    /// `authorization` is the password confirmation of spec section 3.2 ("Send
+    /// your account to this device?"), made by [`crate::Profile::authorize`]
+    /// just before. It is spent here, before anything else is checked or sent,
+    /// and it must be the one of the account and device in `own`; a call
+    /// without it does not compile (card PS-401). The signing of `DeviceList`
+    /// v+1 in step four ([`Self::apply_reply`]) is reachable only through the
+    /// pending linking that this call starts, so one confirmation covers the
+    /// whole linking.
+    ///
     /// `grants` are every grant the account holds (its own and the received
     /// ones). Those for a network the `IdentityDoc` of `own` does not list are
     /// dropped (the new device refuses them, N2). The others go in the
@@ -144,15 +156,20 @@ impl ExistingDevice {
     ///
     /// # Errors
     ///
-    /// [`LinkingError::LinkingInProgress`] and [`LinkingError::AlreadyProvisioned`]
-    /// (the state may have changed since the offer), the age errors of E6, the
-    /// errors of building the payload and of the node.
+    /// [`LinkingError::Authorization`] first, when `authorization` was made for
+    /// another account or device; then [`LinkingError::LinkingInProgress`] and
+    /// [`LinkingError::AlreadyProvisioned`] (the state may have changed since the
+    /// offer), the age errors of E6, the errors of building the payload and of
+    /// the node. The authorization is spent on every path.
     pub async fn send<N: LinkingNode>(
         &mut self,
         offer: ConfirmedOffer<N>,
+        authorization: UserAuthorization,
         own: &OwnDevice<'_>,
         grants: Vec<CarriedGrant>,
     ) -> Result<ProvisioningReceipt, LinkingError> {
+        authorization.spend_for(own.account)?;
+        let own_account = own.account.account_id()?;
         self.refuse_while_pending()?;
         let now = self.clock.now();
         let ConfirmedOffer {
@@ -177,6 +194,8 @@ impl ExistingDevice {
             grants_total: sealed.total,
         };
         self.pending = Some(PendingLinking::new(PendingParts {
+            own_account,
+            own_device: own.account.device_id(),
             session: sealed.session,
             temporary_account: *bundle.account_id(),
             temporary_identity_key: *bundle.identity_public_key(),

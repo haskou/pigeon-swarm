@@ -143,12 +143,15 @@ impl Scene {
     }
 
     fn sign(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        RecordSigner::new(
-            &account.identity().unwrap(),
-            &account.identity_pq().unwrap(),
+        crate::test_signing::device_list(
+            &RecordSigner::new(
+                &account.identity().unwrap(),
+                &account.identity_pq().unwrap(),
+            )
+            .unwrap(),
+            version,
+            devices,
         )
-        .unwrap()
-        .device_list(version, devices)
         .unwrap()
     }
 

@@ -401,13 +401,47 @@ pub const SUPPRESSING_ATTRIBUTES: &[&str] = &["allow", "expect", "warn"];
 ///   that names libsignal key types and calls the libsignal functions that take
 ///   or return them (`disallowed_types` and `disallowed_methods`). It is pinned
 ///   by a reviewed digest (`crates/crypto/tests/keys_digest.rs`), and its one
-///   suppression is in [`GATED_SUPPRESSION_EXCEPTIONS`], not here.
+///   suppression is in [`GATED_SUPPRESSION_EXCEPTIONS`], not here;
+/// - the reviewed `DeviceList` signers of `pigeon-core` and `pigeon-sdk`
+///   (PS-401): `RecordSigner::device_list` and the builders that wrap it are
+///   banned in both `clippy.toml` files; each listed file holds a reviewed
+///   `#[expect(clippy::disallowed_methods)]` site (the core builders, the SDK
+///   revocation, linking step four, recovery, the reconcile and
+///   recovery-round join signers and the two test signing helpers).
 ///
 /// A new row needs a technical-director review.
 pub const SUPPRESSION_EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("pigeon-crypto", "src/kdf.rs", "disallowed_types"),
     ("pigeon-crypto", "src/kdf", "disallowed_types"),
     ("pigeon-platform", "src/clock.rs", "disallowed_methods"),
+    ("pigeon-core", "src/joined_list.rs", "disallowed_methods"),
+    ("pigeon-core", "src/linked_list.rs", "disallowed_methods"),
+    ("pigeon-core", "src/recovery.rs", "disallowed_methods"),
+    ("pigeon-core", "src/registration.rs", "disallowed_methods"),
+    ("pigeon-core", "src/revoked_list.rs", "disallowed_methods"),
+    (
+        "pigeon-sdk",
+        "src/linking/existing/step_four/listing.rs",
+        "disallowed_methods",
+    ),
+    (
+        "pigeon-sdk",
+        "src/identity/reconcile.rs",
+        "disallowed_methods",
+    ),
+    (
+        "pigeon-sdk",
+        "src/recovery/finish/rounds.rs",
+        "disallowed_methods",
+    ),
+    (
+        "pigeon-sdk",
+        "src/recovery/listing.rs",
+        "disallowed_methods",
+    ),
+    ("pigeon-sdk", "src/revocation.rs", "disallowed_methods"),
+    ("pigeon-sdk", "src/test_signing.rs", "disallowed_methods"),
+    ("pigeon-sdk", "tests/support/mod.rs", "disallowed_methods"),
 ];
 
 /// The cfg whose negation gates the key adapter's suppression: the audit clippy pass of
@@ -673,8 +707,9 @@ pub fn is_known_crate(name: &str) -> bool {
 mod tests {
     use super::{
         ALLOWED_EDGES, CODEC_CRATE, CRYPTO_CRATE, CRYPTO_RAND_SERIES, OTHER_RAND_SERIES,
-        PLATFORM_CRATE, allowed_deps, guarded_lint, is_codec_package, is_crypto_package,
-        is_guarded_group, is_platform_cfg_ident, requirement_stays_in_series, suppression_allowed,
+        PLATFORM_CRATE, SUPPRESSION_EXCEPTIONS, allowed_deps, guarded_lint, is_codec_package,
+        is_crypto_package, is_guarded_group, is_platform_cfg_ident, requirement_stays_in_series,
+        suppression_allowed,
     };
     use std::collections::BTreeSet;
 
@@ -1265,5 +1300,70 @@ mod tests {
             "disallowed_types",
             true
         ));
+    }
+
+    /// The reviewed `DeviceList` signer files of PS-401, as a closed list: a
+    /// row widened to a directory or added without review fails here.
+    const DEVICE_LIST_SIGNER_ROWS: &[(&str, &str)] = &[
+        ("pigeon-core", "src/joined_list.rs"),
+        ("pigeon-core", "src/linked_list.rs"),
+        ("pigeon-core", "src/recovery.rs"),
+        ("pigeon-core", "src/registration.rs"),
+        ("pigeon-core", "src/revoked_list.rs"),
+        ("pigeon-sdk", "src/linking/existing/step_four/listing.rs"),
+        ("pigeon-sdk", "src/identity/reconcile.rs"),
+        ("pigeon-sdk", "src/recovery/finish/rounds.rs"),
+        ("pigeon-sdk", "src/recovery/listing.rs"),
+        ("pigeon-sdk", "src/revocation.rs"),
+        ("pigeon-sdk", "src/test_signing.rs"),
+        ("pigeon-sdk", "tests/support/mod.rs"),
+    ];
+
+    #[test]
+    fn the_device_list_signer_rows_allow_only_their_file_and_the_methods_lint() {
+        let rows_of_the_two_crates: Vec<(&str, &str)> = SUPPRESSION_EXCEPTIONS
+            .iter()
+            .filter(|(krate, _, _)| matches!(*krate, "pigeon-core" | "pigeon-sdk"))
+            .map(|(krate, path, _)| (*krate, *path))
+            .collect();
+        assert_eq!(rows_of_the_two_crates, DEVICE_LIST_SIGNER_ROWS);
+        // Ungated rows hold in both modes: a gated call site may use them too, and
+        // nothing here is refused only when gated.
+        for (krate, path, gated) in DEVICE_LIST_SIGNER_ROWS
+            .iter()
+            .flat_map(|(krate, path)| [(krate, path, false), (krate, path, true)])
+        {
+            assert!(
+                suppression_allowed(krate, path, "disallowed_methods", gated),
+                "{krate} {path} may suppress the methods lint"
+            );
+            assert!(
+                !suppression_allowed(krate, path, "disallowed_types", gated),
+                "{krate} {path} may not suppress the types lint"
+            );
+            assert!(
+                !suppression_allowed(krate, path, "clippy::all", gated),
+                "{krate} {path} may not suppress a group"
+            );
+            let other = if *krate == "pigeon-core" {
+                "pigeon-sdk"
+            } else {
+                "pigeon-core"
+            };
+            if !DEVICE_LIST_SIGNER_ROWS.contains(&(other, path)) {
+                assert!(
+                    !suppression_allowed(other, path, "disallowed_methods", gated),
+                    "{path} is not a row of {other}"
+                );
+            }
+            for sibling in ["src/lib.rs", "src/revocation/tests.rs", "tests/other.rs"] {
+                if !DEVICE_LIST_SIGNER_ROWS.contains(&(krate, sibling)) {
+                    assert!(
+                        !suppression_allowed(krate, sibling, "disallowed_methods", gated),
+                        "{krate} {sibling} is a sibling, not a row"
+                    );
+                }
+            }
+        }
     }
 }

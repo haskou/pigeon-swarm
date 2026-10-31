@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+ --> tests/ui/fail/authorization_new_is_private.rs:7:32
+  |
+7 |     let _ = UserAuthorization::new(account_id, device_id, AuthorizationMethod::Password);
+  |                                ^^^ private associated function
+  |
+ ::: src/profile/authorization.rs
+  |
+  |     fn new(account_id: AccountId, device_id: DeviceId, method: AuthorizationMethod) -> Self {
+  |     --------------------------------------------------------------------------------------- private associated function defined here

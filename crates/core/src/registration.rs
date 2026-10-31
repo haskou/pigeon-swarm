@@ -75,6 +75,10 @@ pub fn first_records(
 
     let mut devices = DeviceSet::new();
     devices.add(account.device_id(), device_key.public_key()?)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-401): the first list of a new account, one device, no revocation"
+    )]
     let device_list = signer.device_list(FIRST_VERSION, &devices)?;
 
     let (public_prekeys, private_prekeys) = generate_static_prekeys_with_registration_id(

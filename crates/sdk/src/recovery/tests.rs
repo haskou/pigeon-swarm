@@ -106,10 +106,12 @@ fn list_of(account: &Account, version: u64, ids: &[u8]) -> Vec<u8> {
     }
     let identity = account.identity().unwrap();
     let identity_pq = account.identity_pq().unwrap();
-    RecordSigner::new(&identity, &identity_pq)
-        .unwrap()
-        .device_list(version, &devices)
-        .unwrap()
+    crate::test_signing::device_list(
+        &RecordSigner::new(&identity, &identity_pq).unwrap(),
+        version,
+        &devices,
+    )
+    .unwrap()
 }
 
 fn record(bytes: Vec<u8>) -> DirectoryResponse {

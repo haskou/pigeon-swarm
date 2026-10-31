@@ -31,6 +31,7 @@ use crate::linking::{
         millis_now, node_address, reply_blob, seal_payload_bytes, write_grant,
     },
 };
+use crate::profile::UserAuthorization;
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
 const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
@@ -66,7 +67,12 @@ async fn linking() -> Scene {
     let shown = offer.check_code().to_display_text();
     let confirmed = offer.confirm_typed(&shown).expect("confirmed");
     device
-        .send(confirmed, &existing.own(), Vec::new())
+        .send(
+            confirmed,
+            UserAuthorization::for_test(&existing.account),
+            &existing.own(),
+            Vec::new(),
+        )
         .await
         .expect("sent");
     let blobs = connector.put_blobs();

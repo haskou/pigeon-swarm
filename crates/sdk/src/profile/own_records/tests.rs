@@ -130,10 +130,12 @@ impl Person {
                 self.device_key.public_key().unwrap(),
             )
             .unwrap();
-        RecordSigner::new(&identity, &identity_pq)
-            .unwrap()
-            .device_list(version, &devices)
-            .unwrap()
+        crate::test_signing::device_list(
+            &RecordSigner::new(&identity, &identity_pq).unwrap(),
+            version,
+            &devices,
+        )
+        .unwrap()
     }
 }
 

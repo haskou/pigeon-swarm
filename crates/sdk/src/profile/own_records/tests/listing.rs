@@ -59,12 +59,15 @@ fn set_of(entries: &[(u8, DeviceAuthPublicKey, bool)]) -> DeviceSet {
 /// (id, key, revoked).
 fn list_of(person: &Person, version: u64, entries: &[(u8, DeviceAuthPublicKey, bool)]) -> Vec<u8> {
     let devices = set_of(entries);
-    RecordSigner::new(
-        &person.account.identity().unwrap(),
-        &person.account.identity_pq().unwrap(),
+    crate::test_signing::device_list(
+        &RecordSigner::new(
+            &person.account.identity().unwrap(),
+            &person.account.identity_pq().unwrap(),
+        )
+        .unwrap(),
+        version,
+        &devices,
     )
-    .unwrap()
-    .device_list(version, &devices)
     .unwrap()
 }
 

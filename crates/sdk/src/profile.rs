@@ -38,7 +38,10 @@
 //! `Password` type; this module never copies, logs or stores it. A wrong
 //! password and an edited key file are one error on purpose (ADR 0002).
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pigeon_crypto::{
     device::DeviceId,
@@ -58,6 +61,7 @@ use pigeon_store::{
 };
 
 pub use self::activation_records::GrantsPending;
+pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
 pub use self::error::ProfileError;
 pub use self::first_message::{ProfileInbox, ReceiveError};
 pub use self::linking_route::InboxError;
@@ -82,6 +86,9 @@ pub struct Profile {
     linking: OwnLinking,
     /// The id of this device in its account, fixed when the profile was made.
     device_id: DeviceId,
+    /// Where the database and its key file are, for the confirmation by
+    /// password ([`Profile::authorize`]), which reads the key file again.
+    database_path: PathBuf,
     database: Database,
     /// Seals the private prekeys the profile keeps (PS-421). Zeroizes on drop.
     root_key: RootKey,
@@ -243,6 +250,7 @@ impl Profile {
             device: Arc::new(device),
             linking: OwnLinking::with_platform_clock(Arc::new(SystemClock)),
             device_id,
+            database_path: database_path.to_path_buf(),
             database,
             root_key,
             _lock: lock,
@@ -370,6 +378,7 @@ fn create(
 }
 
 pub(crate) mod activation_records;
+mod authorization;
 mod claims;
 pub(crate) mod device_id;
 pub(crate) mod environment;

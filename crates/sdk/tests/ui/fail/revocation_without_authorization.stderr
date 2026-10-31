@@ -1,0 +1,15 @@
+error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+ --> tests/ui/fail/revocation_without_authorization.rs:9:13
+  |
+9 |     let _ = sign_revocation(account, key, listed, 1);
+  |             ^^^^^^^^^^^^^^^ ------- argument #1 of type `UserAuthorization` is missing
+  |
+note: function defined here
+ --> src/revocation.rs
+  |
+  | pub fn sign_revocation(
+  |        ^^^^^^^^^^^^^^^
+help: provide the argument
+  |
+9 |     let _ = sign_revocation(/* UserAuthorization */, account, key, listed, 1);
+  |                             ++++++++++++++++++++++++

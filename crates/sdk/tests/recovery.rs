@@ -129,12 +129,7 @@ fn account_of(seed: &str) -> Account {
 /// and publishes it, as a device that holds the seed does.
 async fn publish_list(address: &str, seed: &str, version: u64, devices: &DeviceSet) {
     let account = account_of(seed);
-    let identity = account.identity().unwrap();
-    let identity_pq = account.identity_pq().unwrap();
-    let bytes = RecordSigner::new(&identity, &identity_pq)
-        .unwrap()
-        .device_list(version, devices)
-        .unwrap();
+    let bytes = support::signed_device_list(&account, version, devices);
     directory_of(address)
         .await
         .publish_record(RecordKind::DeviceList, bytes)
@@ -814,8 +809,6 @@ async fn a_conflict_from_the_node_ends_the_recovery_and_keeps_the_profile_unconf
 /// first device, as a sibling that publishes meanwhile does.
 fn sibling_lists(first: &FirstDevice, versions: &[u64]) -> Vec<(u64, Vec<u8>)> {
     let account = account_of(&first.seed);
-    let identity = account.identity().unwrap();
-    let identity_pq = account.identity_pq().unwrap();
     let devices = first
         .identity
         .published_records()
@@ -827,10 +820,7 @@ fn sibling_lists(first: &FirstDevice, versions: &[u64]) -> Vec<(u64, Vec<u8>)> {
     versions
         .iter()
         .map(|version| {
-            let bytes = RecordSigner::new(&identity, &identity_pq)
-                .unwrap()
-                .device_list(*version, &devices)
-                .unwrap();
+            let bytes = support::signed_device_list(&account, *version, &devices);
             (*version, bytes)
         })
         .collect()

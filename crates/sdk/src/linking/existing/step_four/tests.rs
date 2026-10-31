@@ -22,6 +22,7 @@ use crate::linking::{
 };
 use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
 
+mod authorization;
 mod offered;
 
 fn device(id: u8) -> DeviceId {

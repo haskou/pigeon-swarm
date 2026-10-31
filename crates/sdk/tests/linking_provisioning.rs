@@ -214,7 +214,12 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
     let confirmed = offer.confirm_typed(&shown_by(&new)).expect("E8");
     let grants = vec![grant(1, b"public"), grant(2, b"public")];
     let receipt = linking
-        .send(confirmed, &existing.own(), grants)
+        .send(
+            confirmed,
+            support::authorization_for_seed(SEED_TEXT),
+            &existing.own(),
+            grants,
+        )
         .await
         .expect("E9 against the real node");
     assert_eq!((receipt.grants_sent, receipt.grants_pending), (2, 0));
@@ -389,7 +394,12 @@ async fn the_same_code_cannot_be_provisioned_twice() {
         .unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
     linking
-        .send(confirmed, &existing.own(), Vec::new())
+        .send(
+            confirmed,
+            support::authorization_for_seed(SEED_TEXT),
+            &existing.own(),
+            Vec::new(),
+        )
         .await
         .unwrap();
     linking.cancel_pending();
@@ -421,7 +431,12 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
         .unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&first)).unwrap();
     linking
-        .send(confirmed, &existing.own(), Vec::new())
+        .send(
+            confirmed,
+            support::authorization_for_seed(SEED_TEXT),
+            &existing.own(),
+            Vec::new(),
+        )
         .await
         .unwrap();
 
@@ -457,7 +472,12 @@ async fn a_node_that_refuses_the_ticket_leaves_no_state_and_the_code_usable() {
     owner.close_linking(&new.identity).await.unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
     let refused = linking
-        .send(confirmed, &Existing::new().own(), Vec::new())
+        .send(
+            confirmed,
+            support::authorization_for_seed(SEED_TEXT),
+            &Existing::new().own(),
+            Vec::new(),
+        )
         .await;
     assert_eq!(
         refused.err(),

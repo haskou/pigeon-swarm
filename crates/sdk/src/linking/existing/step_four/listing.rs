@@ -118,12 +118,17 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
 ) -> Result<Listed, StepFourError> {
     for _ in 0..MAX_LISTING_ATTEMPTS {
         let remaining = remaining_time(context)?;
-        let linked = linked_device_list(
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (PS-401): step four of a linking, reachable only through the pending linking that the password-confirmed send started and bound to this account"
+        )]
+        let signed = linked_device_list(
             context.account,
             new_key,
             &known.devices,
             known.version_floor,
-        )?;
+        );
+        let linked = signed?;
         context.profile.keep_offered_records(
             context.account_id,
             context.identity_doc_bytes,

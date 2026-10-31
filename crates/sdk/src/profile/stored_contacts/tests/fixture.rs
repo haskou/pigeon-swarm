@@ -91,10 +91,12 @@ impl Person {
     /// A signed `DeviceList` of `version` over `devices`.
     pub(super) fn device_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
         let signing = self.signer_over(&self.account);
-        RecordSigner::new(&signing.identity, &signing.identity_pq)
-            .unwrap()
-            .device_list(version, devices)
-            .unwrap()
+        crate::test_signing::device_list(
+            &RecordSigner::new(&signing.identity, &signing.identity_pq).unwrap(),
+            version,
+            devices,
+        )
+        .unwrap()
     }
 
     /// The set with the first device only.

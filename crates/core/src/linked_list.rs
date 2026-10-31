@@ -60,8 +60,13 @@ pub fn linked_device_list(
     let identity = account.identity()?;
     let identity_pq = account.identity_pq()?;
     let signer = RecordSigner::new(&identity, &identity_pq)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-401): lists a linked device; the SDK gates it behind the password-confirmed send"
+    )]
+    let bytes = signer.device_list(version, &devices)?;
     Ok(LinkedDeviceList {
-        bytes: signer.device_list(version, &devices)?,
+        bytes,
         version,
         device_id,
     })

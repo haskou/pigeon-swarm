@@ -46,8 +46,9 @@
 //!   into the new device's mailbox is not built (the message that carries them
 //!   is decided by the ADR amendment PS-708 and built by PS-709).
 //!
-//! What this module does not do, because other cards own it: the password or
-//! presence gate of E8 (card PS-401) and the overflow `Put` (PS-709).
+//! The password gate of spec section 3.2 is the [`crate::UserAuthorization`]
+//! that `send` takes (card PS-401). What this module does not do, because
+//! another card owns it: the overflow `Put` (PS-709).
 //!
 //! Module graph: `error` and `connect` ← `publish` ← `invitation`; `payload`,
 //! `grants`, `sent_accounts` ← `provisioning`, `pending`, `offer` ←

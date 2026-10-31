@@ -26,13 +26,7 @@ fn fresh_key() -> DeviceAuthPublicKey {
 }
 
 fn sign(seed: &str, version: u64, devices: &DeviceSet) -> Vec<u8> {
-    let account = account_of(seed);
-    let identity = account.identity().unwrap();
-    let identity_pq = account.identity_pq().unwrap();
-    RecordSigner::new(&identity, &identity_pq)
-        .unwrap()
-        .device_list(version, devices)
-        .unwrap()
+    crate::support::signed_device_list(&account_of(seed), version, devices)
 }
 
 /// What the node did to the `DeviceList`s of the device under test.

@@ -17,6 +17,7 @@ use pigeon_core::{
     error::CoreError,
     frame::{self, FRAME_OVERHEAD_BYTES, FRAME_VERSION, FrameError},
     inbox::Inbox,
+    joined_list::sign_join,
     outbound::{OutboundConversation, SendingDevice},
     padding::{
         self, BUCKET_BYTES, HEADER_BYTES, MAX_PAYLOAD_BYTES, PADDED_PLAINTEXT_BYTES, PaddingError,
@@ -80,7 +81,7 @@ fn measured_sender() -> Measured {
             DeviceAuthKey::generate().unwrap().public_key().unwrap(),
         )
         .unwrap();
-    let device_list = signer.device_list(FIRST_VERSION, &devices).unwrap();
+    let (device_list, _) = sign_join(&account, &devices, FIRST_VERSION - 1).unwrap();
     let doc =
         VerifiedIdentityDoc::verify(&identity_doc, &account.account_id().unwrap(), None, None)
             .unwrap();

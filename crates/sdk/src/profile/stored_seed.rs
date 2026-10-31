@@ -188,7 +188,7 @@ pub(in crate::profile) fn check_bound(
 /// [`ProfileError::SeedNotStored`] for a profile with no binding or no sealed
 /// seed; [`ProfileError::Protection`] when it does not open; the store errors
 /// of a malformed record.
-fn open_stored(database: &Database, root_key: &RootKey) -> Result<Seed, ProfileError> {
+pub(super) fn open_stored(database: &Database, root_key: &RootKey) -> Result<Seed, ProfileError> {
     let bound = account_binding::stored_account(database)?.ok_or(ProfileError::SeedNotStored)?;
     let sealed = account_binding::sealed_seed(database)?.ok_or(ProfileError::SeedNotStored)?;
     Ok(sealed.open(root_key, &bound)?)

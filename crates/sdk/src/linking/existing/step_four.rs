@@ -17,6 +17,7 @@ mod listing;
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
+    account::AccountId,
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
@@ -30,7 +31,7 @@ use super::ExistingDevice;
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
-    linking::{CarriedGrant, GrantSender},
+    linking::{CarriedGrant, GrantSender, PendingLinking},
     port::DirectoryNode,
     profile::Profile,
 };
@@ -128,6 +129,7 @@ impl ExistingDevice {
         }
         let deadline = pending.deadline();
         let account_id = step.account.account_id().map_err(SdkError::from)?;
+        check_authorized_account(pending, &account_id, &step)?;
         let keys = step.identity_doc.keys();
         let fresh = fetch_list(step.directory, &account_id, keys)
             .await
@@ -173,6 +175,25 @@ impl ExistingDevice {
             .map(|mut pending| pending.take_overflow_grants())
             .unwrap_or_default()
     }
+}
+
+/// Refuses a step four for any account, device or profile other than the ones
+/// the `UserAuthorization` of `send` was spent for (PS-401, review SL-PS401
+/// F2): a front end with two profiles open must not use the confirmation of one
+/// to link a device to the other. Runs before the first request, so nothing is
+/// fetched, signed or stored and the pending linking stays.
+fn check_authorized_account<N: DirectoryNode>(
+    pending: &PendingLinking,
+    account_id: &AccountId,
+    step: &StepFour<'_, N>,
+) -> Result<(), StepFourError> {
+    let (authorized_account, authorized_device) = pending.authorized_for();
+    if account_id != authorized_account || step.account.device_id() != authorized_device {
+        return Err(StepFourError::NotTheAuthorizedAccount);
+    }
+    step.profile
+        .check_account(authorized_account)
+        .map_err(|_| StepFourError::NotTheAuthorizedAccount)
 }
 
 /// Publishes the list and then, only then, stores the grants of the reply

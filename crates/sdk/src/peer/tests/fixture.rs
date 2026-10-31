@@ -117,10 +117,12 @@ impl Person {
     /// A signed `DeviceList` of `version` over `devices`.
     pub(super) fn device_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
         let (identity, identity_pq) = self.private_keys();
-        RecordSigner::new(&identity, &identity_pq)
-            .unwrap()
-            .device_list(version, devices)
-            .unwrap()
+        crate::test_signing::device_list(
+            &RecordSigner::new(&identity, &identity_pq).unwrap(),
+            version,
+            devices,
+        )
+        .unwrap()
     }
 
     /// A signed `IdentityDoc` of `version` listing `networks`.

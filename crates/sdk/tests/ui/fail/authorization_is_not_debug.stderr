@@ -1,0 +1,8 @@
+error[E0277]: `UserAuthorization` doesn't implement `Debug`
+ --> tests/ui/fail/authorization_is_not_debug.rs:7:14
+  |
+7 |     format!("{authorization:?}")
+  |              ^^^^^^^^^^^^^^^^^ `UserAuthorization` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `UserAuthorization`
+  = note: required for `&UserAuthorization` to implement `Debug`

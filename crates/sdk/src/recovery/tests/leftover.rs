@@ -25,12 +25,15 @@ fn list_with(version: u64, entries: &[(u8, DeviceAuthPublicKey)]) -> Vec<u8> {
         devices.add(id(*device_id), *key).unwrap();
     }
     let account = account_of(SEED);
-    RecordSigner::new(
-        &account.identity().unwrap(),
-        &account.identity_pq().unwrap(),
+    crate::test_signing::device_list(
+        &RecordSigner::new(
+            &account.identity().unwrap(),
+            &account.identity_pq().unwrap(),
+        )
+        .unwrap(),
+        version,
+        &devices,
     )
-    .unwrap()
-    .device_list(version, &devices)
     .unwrap()
 }
 
@@ -147,12 +150,15 @@ async fn a_recovery_leftover_whose_key_the_node_lists_revoked_is_kept() {
     devices.revoke(&own_key(&profile)).unwrap();
     drop(profile);
     let account = account_of(SEED);
-    let revoked = RecordSigner::new(
-        &account.identity().unwrap(),
-        &account.identity_pq().unwrap(),
+    let revoked = crate::test_signing::device_list(
+        &RecordSigner::new(
+            &account.identity().unwrap(),
+            &account.identity_pq().unwrap(),
+        )
+        .unwrap(),
+        3,
+        &devices,
     )
-    .unwrap()
-    .device_list(3, &devices)
     .unwrap();
     let connector = OneNode::answering(vec![record(revoked)]);
 

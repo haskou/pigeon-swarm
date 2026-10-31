@@ -17,6 +17,7 @@ use pigeon_core::{
     envelope::Envelope,
     error::CoreError,
     inbox::Inbox,
+    joined_list::sign_join,
     outbound::OutboundConversation,
     padding,
     registration::{FIRST_VERSION, network_ids},
@@ -58,7 +59,7 @@ fn second_device_of(owner: &Peer) -> RemoteDevice {
     devices
         .add(second_id, second_key.public_key().unwrap())
         .unwrap();
-    let list_bytes = signer.device_list(FIRST_VERSION + 1, &devices).unwrap();
+    let (list_bytes, _) = sign_join(&owner.account, &devices, FIRST_VERSION).unwrap();
     let list = VerifiedDeviceList::verify(&list_bytes, doc.keys(), None).unwrap();
     list.active_device(second_id).unwrap()
 }

@@ -25,6 +25,7 @@ use pigeon_crypto::{
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_platform::clock::ManualClock;
 
+use crate::profile::UserAuthorization;
 use crate::{
     directory::DirectoryClient,
     error::TransportError,
@@ -305,7 +306,12 @@ impl Linking {
         let shown = offer.check_code().to_display_text();
         let confirmed = offer.confirm_typed(&shown).expect("confirmed");
         let receipt = device
-            .send(confirmed, &existing.own(), grants)
+            .send(
+                confirmed,
+                UserAuthorization::for_test(&existing.account),
+                &existing.own(),
+                grants,
+            )
             .await
             .expect("sent");
         let blobs = connector.put_blobs();

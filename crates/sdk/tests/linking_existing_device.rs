@@ -224,7 +224,12 @@ async fn provisioned(
     linking
         .lock()
         .await
-        .send(confirmed, &existing.own(), Vec::new())
+        .send(
+            confirmed,
+            existing.profile.authorize(PASSWORD.as_bytes()).unwrap(),
+            &existing.own(),
+            Vec::new(),
+        )
         .await
         .unwrap();
     let mut node = Libp2pConnector.connect_linking(address).await.unwrap();

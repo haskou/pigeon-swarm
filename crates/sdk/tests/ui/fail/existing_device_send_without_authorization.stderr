@@ -1,0 +1,15 @@
+error[E0061]: this method takes 4 arguments but 3 arguments were supplied
+  --> tests/ui/fail/existing_device_send_without_authorization.rs:15:20
+   |
+15 |     let _ = device.send(offer, own, Vec::new()).await;
+   |                    ^^^^        --- argument #2 of type `UserAuthorization` is missing
+   |
+note: method defined here
+  --> src/linking/existing.rs
+   |
+   |     pub async fn send<N: LinkingNode>(
+   |                  ^^^^
+help: provide the argument
+   |
+15 |     let _ = device.send(offer, /* UserAuthorization */, own, Vec::new()).await;
+   |                                ++++++++++++++++++++++++

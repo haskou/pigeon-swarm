@@ -1,0 +1,10 @@
+error[E0382]: use of moved value: `authorization`
+  --> tests/ui/fail/authorization_spent_by_two_sends.rs:17:33
+   |
+13 |     authorization: UserAuthorization,
+   |     ------------- move occurs because `authorization` has type `UserAuthorization`, which does not implement the `Copy` trait
+...
+16 |     let _ = device.send(first, authorization, own, Vec::new()).await;
+   |                                ------------- value moved here
+17 |     let _ = device.send(second, authorization, own, Vec::new()).await;
+   |                                 ^^^^^^^^^^^^^ value used here after move

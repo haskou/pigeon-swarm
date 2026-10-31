@@ -39,7 +39,7 @@
 //!
 //! The account state and the history are recovered from the swarms by a later
 //! card (PS-684). Module graph: `error`, `fetch`, `gate` ← `candidate` ←
-//! `listing` ← `discard` ← `activate` ← `resume` ← `join_signer` ← `finish`.
+//! `listing` ← `discard` ← `activate` ← `resume` ← `finish`.
 //!
 //! [`AccountId`]: pigeon_crypto::account::AccountId
 
@@ -50,7 +50,6 @@ mod error;
 mod fetch;
 mod finish;
 mod gate;
-pub(crate) mod join_signer;
 mod listing;
 mod resume;
 

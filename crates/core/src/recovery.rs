@@ -54,7 +54,12 @@ pub fn recovery_device_list(
     let identity = account.identity()?;
     let identity_pq = account.identity_pq()?;
     let signer = RecordSigner::new(&identity, &identity_pq)?;
-    Ok((signer.device_list(version, &devices)?, version))
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-401): lists the recovering device; the typed seed is its proof (flow F08)"
+    )]
+    let bytes = signer.device_list(version, &devices)?;
+    Ok((bytes, version))
 }
 
 /// A recovering device's bundle with the private halves that go with it. No

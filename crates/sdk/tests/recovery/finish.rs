@@ -358,13 +358,7 @@ async fn a_stale_round_whose_served_list_adds_another_key_under_the_id_signs_a_l
     sibling_devices.add(id(1), first_key).unwrap();
     sibling_devices.add(id(2), sibling).unwrap();
     let account = account_of(&first.seed);
-    let sibling_v4 = RecordSigner::new(
-        &account.identity().unwrap(),
-        &account.identity_pq().unwrap(),
-    )
-    .unwrap()
-    .device_list(4, &sibling_devices)
-    .unwrap();
+    let sibling_v4 = crate::support::signed_device_list(&account, 4, &sibling_devices);
     let connector = FaultConnector::new(Fault::StaleServingThenForward(vec![(4, sibling_v4)]));
 
     let finished = finish_via(

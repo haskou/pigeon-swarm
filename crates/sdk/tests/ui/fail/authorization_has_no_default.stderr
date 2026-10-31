@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `UserAuthorization` in the current scope
+ --> tests/ui/fail/authorization_has_no_default.rs:6:24
+  |
+6 |     UserAuthorization::default()
+  |                        ^^^^^^^ associated function or constant not found in `UserAuthorization`

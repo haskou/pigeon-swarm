@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Everything the existing device's step four can fail with. Every variant
-/// except [`StepFourError::Fetch`] means the linking is over, the pending state
+/// except [`StepFourError::Fetch`] and [`StepFourError::NotTheAuthorizedAccount`] means the linking is over, the pending state
 /// is wiped and the reply's grants are dropped; the local user starts a new
 /// linking.
 ///
@@ -28,6 +28,12 @@ pub enum StepFourError {
     /// be made again until the timeout.
     #[error("the current device list could not be fetched")]
     Fetch(#[source] SdkError),
+    /// The account, device or profile passed to step four is not the one the
+    /// `UserAuthorization` of `send` was spent for (PS-401). Nothing was
+    /// fetched, signed or stored; the pending linking stays, like after
+    /// [`StepFourError::Fetch`].
+    #[error("step four is not for the account and device the linking was authorized for")]
+    NotTheAuthorizedAccount,
     /// The timeout of the pending linking (value LV10) was over before a
     /// `DeviceList` publish request could start, so none was sent (A9).
     #[error("the pending linking timed out before the device list was published")]

@@ -1,0 +1,16 @@
+error: cannot construct `UserAuthorization` with struct literal syntax due to private fields
+ --> tests/ui/fail/authorization_made_by_hand.rs:7:5
+  |
+7 |     UserAuthorization {
+  |     ^^^^^^^^^^^^^^^^^
+8 |         method: AuthorizationMethod::Password,
+  |         ------------------------------------- private field
+  |
+  = note: ...and other private fields `account_id` and `device_id` that were not provided
+help: you might have meant to use the `new` associated function
+  |
+7 -     UserAuthorization {
+8 -         method: AuthorizationMethod::Password,
+9 -     }
+7 +     UserAuthorization::new(_, _, _)
+  |

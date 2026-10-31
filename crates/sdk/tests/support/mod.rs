@@ -22,6 +22,7 @@ use std::{
 };
 
 use pigeon_crypto::clock::Clock;
+use pigeon_crypto::identity_records::{RecordSigner, device_list::DeviceSet};
 use pigeon_crypto::{
     kdf::UnlockBudget,
     local_protection::{
@@ -33,8 +34,8 @@ use pigeon_crypto::{
 };
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_sdk::{
-    Account, DatabaseVault, DeviceState, InboxOutcome, Libp2pConnector, Messenger, RegistrationId,
-    SharedVault, linking::LinkingGuard,
+    Account, DatabaseVault, DeviceState, InboxOutcome, Libp2pConnector, Messenger, Profile,
+    RegistrationId, SharedVault, UserAuthorization, linking::LinkingGuard,
 };
 use pigeon_store::database::Database;
 
@@ -65,6 +66,23 @@ fn exclusive_memory_lock() -> File {
         .unwrap();
     file.lock().unwrap();
     file
+}
+
+/// The password confirmation of the account of `seed_text`, made the way the
+/// product makes it: a real profile of that account, and its password typed
+/// again (`Profile::authorize`, Argon2id at its production cost, twice). The
+/// account is the one `Account::from_seed_bytes` gives, device id 1.
+pub fn authorization_for_seed(seed_text: &[u8]) -> UserAuthorization {
+    const PASSWORD: &[u8] = b"sdk test confirmation password";
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile::open_or_create(
+        &directory.path().join("confirmation.db"),
+        PASSWORD,
+        seed_text,
+    )
+    .unwrap();
+    profile.authorize(PASSWORD).unwrap()
 }
 
 /// The profile root key, derived once per test process: every test device
@@ -186,4 +204,21 @@ pub fn message(outcome: InboxOutcome) -> zeroize::Zeroizing<Vec<u8>> {
             panic!("the linking handler took a blob, no linking is pending")
         }
     }
+}
+
+/// A `DeviceList` of `account` at `version` with `devices`, signed with the
+/// account's keys: the way a test plays a sibling device or a node that serves
+/// a list. This is the one place the integration tests call the signer that
+/// `crates/sdk/clippy.toml` bans (PS-401); the product has no such call outside
+/// its reviewed sites.
+pub fn signed_device_list(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
+    let identity = account.identity().unwrap();
+    let identity_pq = account.identity_pq().unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-401): test helper that signs lists of a test account"
+    )]
+    let list = signer.device_list(version, devices);
+    list.unwrap()
 }

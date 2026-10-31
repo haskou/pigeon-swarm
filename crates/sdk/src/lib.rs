@@ -87,8 +87,11 @@ pub mod port;
 pub mod profile;
 pub mod recovery;
 pub(crate) mod registration;
+pub mod revocation;
 #[cfg(test)]
 mod scripted;
+#[cfg(test)]
+mod test_signing;
 pub(crate) mod transport;
 
 pub use contacts::StoredContact;
@@ -109,5 +112,9 @@ pub use pigeon_crypto::{device::DeviceId, registration_id::RegistrationId};
 pub use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 pub use pigeon_proto::identity_records::NetworkId;
 pub use pigeon_store::device_state::DeviceState;
-pub use profile::{InboxError, InboxOutcome, Profile, ProfileError};
+pub use profile::{
+    AuthorizationError, AuthorizationMethod, InboxError, InboxOutcome, Profile, ProfileError,
+    UserAuthorization,
+};
 pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};
+pub use revocation::{RevocationError, RevokedDeviceList, sign_revocation};

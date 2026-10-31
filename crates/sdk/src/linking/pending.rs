@@ -20,8 +20,8 @@
 use std::time::Duration;
 
 use pigeon_crypto::{
-    account::AccountId, device_auth::DeviceAuthPublicKey, identity::IdentityPublicKey,
-    session::linking::initiator::ProvisioningSession,
+    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey,
+    identity::IdentityPublicKey, session::linking::initiator::ProvisioningSession,
 };
 
 use super::{payload::CarriedGrant, reply::ConfirmedReply};
@@ -55,6 +55,8 @@ impl Deadline {
 /// The one linking in progress on an existing device. No `Clone`, `Debug` or
 /// `Display`; dropping it drops (and so wipes) the session and the grants.
 pub struct PendingLinking {
+    own_account: AccountId,
+    own_device: DeviceId,
     session: ProvisioningSession,
     temporary_account: AccountId,
     temporary_identity_key: IdentityPublicKey,
@@ -68,6 +70,8 @@ pub struct PendingLinking {
 
 /// What a new pending linking is made from.
 pub(super) struct PendingParts {
+    pub(super) own_account: AccountId,
+    pub(super) own_device: DeviceId,
     pub(super) session: ProvisioningSession,
     pub(super) temporary_account: AccountId,
     pub(super) temporary_identity_key: IdentityPublicKey,
@@ -80,6 +84,8 @@ pub(super) struct PendingParts {
 impl PendingLinking {
     pub(super) fn new(parts: PendingParts) -> Self {
         Self {
+            own_account: parts.own_account,
+            own_device: parts.own_device,
             session: parts.session,
             temporary_account: parts.temporary_account,
             temporary_identity_key: parts.temporary_identity_key,
@@ -113,6 +119,15 @@ impl PendingLinking {
         Deadline {
             sent_at: self.sent_at,
         }
+    }
+
+    /// The account and device id the provisioning was sent for: those of the
+    /// `UserAuthorization` that `send` spent (PS-401). Step four signs only for
+    /// this account and device, so one confirmation cannot be used for another
+    /// account that the same front end has open.
+    #[must_use]
+    pub const fn authorized_for(&self) -> (&AccountId, DeviceId) {
+        (&self.own_account, self.own_device)
     }
 
     /// The temporary `AccountId` of the new device.

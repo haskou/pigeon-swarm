@@ -446,6 +446,10 @@ impl Flow {
             .await
             .send(
                 confirmed,
+                existing
+                    .profile
+                    .authorize(EXISTING_PASSWORD.as_bytes())
+                    .unwrap(),
                 &OwnDevice {
                     account: &existing.account,
                     device_key: existing.profile.device().auth_key(),

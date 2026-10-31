@@ -164,10 +164,12 @@ impl Existing {
     pub(super) fn signed_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
         let identity = self.account.identity().expect("identity");
         let identity_pq = self.account.identity_pq().expect("identity pq");
-        RecordSigner::new(&identity, &identity_pq)
-            .expect("signer")
-            .device_list(version, devices)
-            .expect("signed")
+        crate::test_signing::device_list(
+            &RecordSigner::new(&identity, &identity_pq).unwrap(),
+            version,
+            devices,
+        )
+        .expect("signed")
     }
 
     pub(super) fn own(&self) -> OwnDevice<'_> {

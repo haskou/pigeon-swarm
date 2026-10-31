@@ -26,6 +26,7 @@ use pigeon_platform::{
 };
 use tracing::{Event, Level, Metadata, field::Field, field::Visit, span};
 
+mod authorization;
 mod device_id;
 mod root_key_hedge;
 mod single_open;

@@ -47,7 +47,6 @@ use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
-        RecordSigner,
         device_list::{DeviceSet, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
         linking_bundle::{temporary::TemporaryIdentity, verified::VerifiedLinkingBundle},
@@ -290,12 +289,7 @@ impl Existing {
     /// A `DeviceList` at `version`, signed with the account's keys, which any
     /// device that holds the seed can do.
     fn signed_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        let identity = self.account.identity().unwrap();
-        let identity_pq = self.account.identity_pq().unwrap();
-        RecordSigner::new(&identity, &identity_pq)
-            .unwrap()
-            .device_list(version, devices)
-            .unwrap()
+        support::signed_device_list(&self.account, version, devices)
     }
 
     /// The list of device 1 (this device) and, when given, the new key at id 2:
@@ -552,6 +546,7 @@ impl Scene {
             .await
             .send(
                 confirmed,
+                support::authorization_for_seed(SEED_TEXT),
                 &world.existing.own(),
                 vec![
                     CarriedGrant::new(decoy_sender, decoy_grant),
@@ -1260,6 +1255,7 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
         .await
         .send(
             confirmed,
+            support::authorization_for_seed(SEED_TEXT),
             &world.existing.own(),
             vec![CarriedGrant::new(sender, grant)],
         )

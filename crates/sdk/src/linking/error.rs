@@ -10,7 +10,7 @@ use pigeon_crypto::{
 };
 
 use super::{grants::GrantError, payload::PayloadWriteError, reply::ReplyError};
-use crate::{error::TransportError, linking_code::LinkingCodeError};
+use crate::{error::TransportError, linking_code::LinkingCodeError, profile::AuthorizationError};
 
 /// Everything device linking can fail with, on the new device's invitation and
 /// on the existing device's checks E1 to E9.
@@ -19,6 +19,10 @@ pub enum LinkingError {
     /// No node address was given to publish at.
     #[error("no node address was given")]
     NoNodeAddress,
+    /// The password confirmation does not serve this account or device (card
+    /// PS-401). Nothing was sent.
+    #[error(transparent)]
+    Authorization(#[from] AuthorizationError),
     /// The node address cannot go into a linking code (ADR 0025 section 2.4):
     /// it is not a canonical multiaddr of 1 to 255 bytes ending in
     /// `/p2p/<peer-id>`.

@@ -84,7 +84,7 @@ fn bob_holding_a_newer_device_list(alice: &Sender) -> Receiver {
         )
         .unwrap();
     let list_two = signed_by(alice, |signer| {
-        signer.device_list(FIRST_VERSION + 1, &devices).unwrap()
+        crate::test_signing::device_list(signer, FIRST_VERSION + 1, &devices).unwrap()
     });
     bob.profile
         .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &list_two)

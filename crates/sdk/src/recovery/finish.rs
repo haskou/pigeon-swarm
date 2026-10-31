@@ -11,7 +11,7 @@
 //! anything. Both fetch and verify the list a node serves, join it to the kept
 //! list and decide in the order of the ADR (`decide`); every list they sign is
 //! the join itself signed again above `max(kept, fetched)`
-//! ([`sign_join`](super::join_signer::sign_join)), published with the `STALE`
+//! ([`sign_join`](pigeon_core::joined_list::sign_join)), published with the `STALE`
 //! rounds of LV15, and every `STALE` round decides again on the new join. A
 //! profile is removed only after a verified served list shows its key revoked,
 //! or when it never kept a list (nothing ever left the device).

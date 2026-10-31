@@ -33,6 +33,7 @@ use crate::linking::{
         node_address, write_grant,
     },
 };
+use crate::profile::UserAuthorization;
 
 /// A new device with a published invitation on a scripted node.
 struct Scene {
@@ -92,7 +93,12 @@ impl Scene {
             write_grant(b"public", self.clock.as_ref()),
         )];
         device
-            .send(confirmed, &existing.own(), grants)
+            .send(
+                confirmed,
+                UserAuthorization::for_test(&existing.account),
+                &existing.own(),
+                grants,
+            )
             .await
             .expect("E9");
         shown

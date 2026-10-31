@@ -68,6 +68,18 @@ impl Environment {
         )
     }
 
+    /// The environment of a confirmation by password on an open profile
+    /// ([`super::Profile::authorize`]): the memory reading is unknown, so the
+    /// raise of ADR 0002 section 2.5 is never tried and no wrap is rewritten by
+    /// a confirmation. The advisory memory check of section 2.4 is skipped too:
+    /// the profile is open, so the machine has derived the same key already.
+    pub(crate) fn without_raise() -> Self {
+        Self::with_ports(
+            Box::new(UnreadMemory),
+            Box::new(SuspendCountingClock::start()),
+        )
+    }
+
     /// An environment over the given ports, with a raise attempt not yet taken.
     pub(crate) fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
         Self {
@@ -104,6 +116,15 @@ impl Environment {
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &self.gate,
         })
+    }
+}
+
+/// A memory reading that reports nothing: no advisory check and no raise.
+struct UnreadMemory;
+
+impl MemoryProbe for UnreadMemory {
+    fn read(&self) -> Option<pigeon_platform::memory::MemInfo> {
+        None
     }
 }
 

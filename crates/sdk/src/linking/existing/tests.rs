@@ -24,7 +24,9 @@ use crate::linking::{
         full_account_networks, grant, manual_clock, millis_now, node_address, payload_of,
     },
 };
+use crate::profile::UserAuthorization;
 
+mod authorization;
 mod clock;
 pub(super) mod scene;
 
@@ -84,7 +86,14 @@ impl Scene {
         grants: Vec<CarriedGrant>,
     ) -> Result<ProvisioningReceipt, LinkingError> {
         let offer = self.confirmed().await;
-        self.device.send(offer, &self.existing.own(), grants).await
+        self.device
+            .send(
+                offer,
+                UserAuthorization::for_test(&self.existing.account),
+                &self.existing.own(),
+                grants,
+            )
+            .await
     }
 }
 
@@ -173,12 +182,22 @@ async fn an_offer_made_before_another_linking_began_cannot_send_after_it() {
     };
     scene
         .device
-        .send(first, &scene.existing.own(), Vec::new())
+        .send(
+            first,
+            UserAuthorization::for_test(&scene.existing.account),
+            &scene.existing.own(),
+            Vec::new(),
+        )
         .await
         .expect("first send");
     let refused = scene
         .device
-        .send(second, &scene.existing.own(), Vec::new())
+        .send(
+            second,
+            UserAuthorization::for_test(&scene.existing.account),
+            &scene.existing.own(),
+            Vec::new(),
+        )
         .await;
     assert!(matches!(refused, Err(LinkingError::LinkingInProgress)));
     assert_eq!(other_connector.put_blobs(), Vec::<Vec<u8>>::new());
@@ -261,13 +280,23 @@ async fn a_code_confirmed_twice_before_sending_is_provisioned_once() {
     let second = scene.confirmed().await;
     scene
         .device
-        .send(first, &scene.existing.own(), Vec::new())
+        .send(
+            first,
+            UserAuthorization::for_test(&scene.existing.account),
+            &scene.existing.own(),
+            Vec::new(),
+        )
         .await
         .expect("first send");
     scene.device.cancel_pending();
     let refused = scene
         .device
-        .send(second, &scene.existing.own(), Vec::new())
+        .send(
+            second,
+            UserAuthorization::for_test(&scene.existing.account),
+            &scene.existing.own(),
+            Vec::new(),
+        )
         .await;
     assert!(matches!(refused, Err(LinkingError::AlreadyProvisioned)));
     assert_eq!(scene.connector.put_blobs().len(), 1);
@@ -280,7 +309,12 @@ async fn a_confirmed_offer_that_waited_past_the_bundle_age_is_refused_at_the_sen
     scene.clock.advance(Duration::from_secs(481));
     let refused = scene
         .device
-        .send(offer, &scene.existing.own(), Vec::new())
+        .send(
+            offer,
+            UserAuthorization::for_test(&scene.existing.account),
+            &scene.existing.own(),
+            Vec::new(),
+        )
         .await;
     assert!(matches!(refused, Err(LinkingError::BundleTooOld)));
     assert_eq!(scene.connector.put_blobs(), Vec::<Vec<u8>>::new());

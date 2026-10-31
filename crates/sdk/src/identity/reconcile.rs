@@ -43,6 +43,8 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::{ErrorCode, RecordKind};
 
+use pigeon_core::joined_list::sign_join;
+
 use super::DeviceIdentity;
 use crate::{
     directory::DirectoryClient,
@@ -50,7 +52,6 @@ use crate::{
     peer::verify_device_list,
     port::DirectoryNode,
     profile::own_records::MAX_LISTING_ATTEMPTS,
-    recovery::join_signer::sign_join,
 };
 
 /// What [`DeviceIdentity::reconcile_device_list`] did. Public data.
@@ -199,7 +200,12 @@ impl DeviceIdentity {
             if publications == MAX_LISTING_ATTEMPTS {
                 break;
             }
-            let (bytes, version) = sign_join(&self.account, &base.devices, base.version_floor)?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "reviewed site (PS-401): the join of lists the account signed itself (received lists verified under the kept account keys), signed again; reconcile_device_list is pub but its join is built here from `base`, never from the caller"
+            )]
+            let signed = sign_join(&self.account, &base.devices, base.version_floor);
+            let (bytes, version) = signed.map_err(SdkError::from_join_signing)?;
             self.profile
                 .keep_published_records(&account_id, identity_doc_bytes, &bytes)?;
             let sent = directory

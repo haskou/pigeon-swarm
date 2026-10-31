@@ -180,13 +180,17 @@ fn keep(context: &ListingContext<'_>, bytes: &[u8], first: bool) -> Result<(), R
 
 /// Signs the list for the state known so far.
 fn sign(context: &ListingContext<'_>, listing: &Listing) -> Result<(Vec<u8>, u64), RecoveryError> {
-    recovery_device_list(
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-401): the recovery from the typed seed lists the recovering device; the seed is its proof (flow F08)"
+    )]
+    let signed = recovery_device_list(
         context.account,
         context.device_key,
         &listing.devices,
         listing.version_floor,
-    )
-    .map_err(|error| match error {
+    );
+    signed.map_err(|error| match error {
         CoreError::Record(RecordError::DeviceIdTaken(_)) => RecoveryError::DeviceIdTaken,
         other => SdkError::from(other).into(),
     })

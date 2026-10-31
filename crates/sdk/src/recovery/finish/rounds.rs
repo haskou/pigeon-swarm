@@ -4,7 +4,7 @@
 //! order of the ADR, sign the join and publish it with the `STALE` rounds of
 //! LV15, read again, until a verified served list settles the key.
 
-use pigeon_core::account::Account;
+use pigeon_core::{account::Account, joined_list::sign_join};
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
@@ -21,7 +21,6 @@ use super::super::{
     candidate::RecoveryCandidate,
     error::RecoveryError,
     fetch::{device_list_error, fetch_if_held},
-    join_signer::sign_join,
     listing::{ListingContext, served_after_stale},
 };
 use crate::{
@@ -159,7 +158,12 @@ pub(in crate::recovery) async fn settle<N: DirectoryNode>(
                     return Err(RecoveryError::VersionFloorNotReached);
                 }
                 publishes += 1;
-                let (bytes, _) = sign_join(context.account, &devices, base.version_floor)?;
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "reviewed site (PS-401): the decided join of the account's own signed lists (kept, fetched, served), signed again by the recovery that finishes or gives up; the seed is its proof"
+                )]
+                let signed = sign_join(context.account, &devices, base.version_floor);
+                let (bytes, _) = signed.map_err(SdkError::from_join_signing)?;
                 profile.keep_published_records(
                     context.account_id,
                     context.identity_doc_bytes,

@@ -13,12 +13,14 @@ use super::*;
 ///   0001 section 3, residual risk; it is dropped with the state).
 /// - `reply`: a `ConfirmedReply`, whose grants are `WriteGrant`s.
 /// - `overflow`: `CarriedGrant`s, whose grant is a `WriteGrant`.
-/// - the rest is public: account ids, public keys, a duration, a flag, a count.
+/// - the rest is public: account ids, a device id, public keys, a duration, a flag, a count.
 #[test]
 fn the_secret_fields_of_the_pending_linking_are_wiped_holders() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
     const _: fn(PendingLinking) = |pending| {
         let PendingLinking {
+            own_account: _,
+            own_device: _,
             session: _,
             temporary_account: _,
             temporary_identity_key: _,

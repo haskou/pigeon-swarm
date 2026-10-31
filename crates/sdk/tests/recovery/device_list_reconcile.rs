@@ -23,7 +23,6 @@ use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
-        RecordSigner,
         device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
@@ -150,12 +149,7 @@ impl Owner {
 }
 
 fn sign_with(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
-    let identity = account.identity().unwrap();
-    let identity_pq = account.identity_pq().unwrap();
-    RecordSigner::new(&identity, &identity_pq)
-        .unwrap()
-        .device_list(version, devices)
-        .unwrap()
+    crate::support::signed_device_list(account, version, devices)
 }
 
 async fn directory_of(

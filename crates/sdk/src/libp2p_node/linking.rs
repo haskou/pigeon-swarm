@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The device-linking requests of `/pigeon/mailbox/1` on a class N connection
 //! (ADR 0025 section 2.5; the intro requests of ADR 0021 section 2.7): publish,
-//! fetch and close the temporary bundle, and reserve, put and read the
+//! fetch and close the temporary bundle, and reserve, put, read and confirm the
 //! temporary intro queue.
 //!
 //! The adapter only builds requests and checks the kind of the answer; the
 //! node-bound proofs are signed by `pigeon-crypto` from the temporary identity
-//! (`sign_linking_close`, `sign_intro_read`), over the peer id the handshake of
-//! this connection proved. Everything that comes back was validated by
+//! (`sign_linking_close`, `sign_intro_read`, `sign_linking_confirm`), over the
+//! peer id the handshake of this connection proved. Everything that comes back was validated by
 //! `pigeon_net::mailbox_v1` (size cap, exact lengths, canonical encoding)
 //! before it reaches this code, and a fetched bundle is still unverified bytes.
 
@@ -22,8 +22,9 @@ use pigeon_crypto::{
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        ChallengeRequest, CloseLinking, FetchLinkingBundle, IntroQueueKey, IntroTicket,
-        LinkingBundleBytes, PutIntro, ReadIntro, Request, ReserveIntro, Response,
+        ChallengeRequest, CloseLinking, ConfirmLinkingIntro, FetchLinkingBundle, IntroBlobNames,
+        IntroQueueKey, IntroTicket, LinkingBundleBytes, PutIntro, ReadIntro, Request, ReserveIntro,
+        Response,
     },
 };
 
@@ -161,7 +162,33 @@ impl LinkingNode for Libp2pNode<ClassN> {
             challenge_nonce: nonce,
         });
         match self.connection.request(request.into()).await? {
-            Response::ReadIntro { blobs, .. } => Ok(blobs),
+            // The names the node sent are dropped on purpose: the caller names
+            // each blob from its bytes (`LinkingNode::read_linking_intro`).
+            Response::ReadIntro { blobs, names: _ } => Ok(blobs),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    async fn confirm_linking_intro(
+        &mut self,
+        identity: &TemporaryIdentity,
+        names: &IntroBlobNames,
+    ) -> Result<(), TransportError> {
+        // The nonce of the read is spent: the confirm redeems one of its own.
+        let nonce = self
+            .linking_challenge(ChallengeRequest::IntroRead(queue_key_of(identity)))
+            .await?;
+        let proof = identity
+            .sign_linking_confirm(&Self::node_peer_id(self), &nonce, names)
+            .map_err(TransportError::Proof)?;
+        let request = Request::ConfirmLinkingIntro(ConfirmLinkingIntro {
+            account_id: *identity.account_id().as_bytes(),
+            names: names.clone(),
+            auth_proof: *proof.as_bytes(),
+            challenge_nonce: nonce,
+        });
+        match self.connection.request(request.into()).await? {
+            Response::ConfirmLinkingIntro => Ok(()),
             other => Err(unexpected(&other)),
         }
     }

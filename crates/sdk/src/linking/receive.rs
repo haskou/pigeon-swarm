@@ -332,9 +332,9 @@ pub struct ProvisioningRounds {
 }
 
 impl ProvisioningRounds {
-    /// Adds the blobs of one read round. `full` says the answer held the
-    /// maximum number of blobs, so more may follow (ADR 0025 section 2.8.3,
-    /// N6).
+    /// Adds the blobs of one read round. `full` says the node may have left
+    /// blobs out of the answer (it held the maximum number of blobs or more
+    /// than 768 KiB of them), so more may follow (ADR 0025 section 2.8.3, N6).
     ///
     /// # Errors
     ///

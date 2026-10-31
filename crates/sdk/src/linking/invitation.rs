@@ -23,16 +23,18 @@
 //! may still be in flight during the grace (ADR 0025 section 2.6.5).
 
 use std::{
+    collections::HashSet,
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
 use pigeon_crypto::{clock::Clock, identity_records::linking_bundle::temporary::TemporaryIdentity};
-use pigeon_proto::mailbox_v1::{ErrorCode, limits::MAX_GET_BLOBS};
+use pigeon_proto::mailbox_v1::{ErrorCode, IntroBlobName, IntroBlobNames, limits::MAX_GET_BLOBS};
 
 use super::{
     DELIVERY_GRACE, INVITATION_LIFETIME, LinkingError, connect_to_node,
     publish::{Published, publish_first},
+    read_answer::ReadAnswer,
 };
 use crate::{
     error::TransportError,
@@ -58,9 +60,11 @@ pub enum Phase {
 /// What one read of the temporary queue found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PollOutcome {
-    /// Blobs that arrived since the last read, oldest first. They are
-    /// untrusted: the checks N1 to N6 belong to the caller. `ReadIntro` does
-    /// not remove a blob, so the invitation hands each blob out once.
+    /// Blobs not handed out before, oldest first. They are untrusted: the
+    /// checks N1 to N6 belong to the caller. `ReadIntro` does not remove a
+    /// blob, so the invitation names each blob by the `SHA-256` of its bytes
+    /// and hands each name out once (ADR 0025 section 2.8.3); a blob that
+    /// comes back is not handed out again.
     Blobs(Vec<Vec<u8>>),
     /// Nothing new.
     Empty,
@@ -74,11 +78,16 @@ pub enum PollOutcome {
     Expired,
 }
 
-/// What one read found and whether the node's answer was full.
+/// What one read found, whether the node's answer was full, and the names to
+/// confirm once the blobs are judged.
 pub(super) struct PolledRound {
     pub(super) outcome: PollOutcome,
-    /// The answer held `MAX_GET_BLOBS` blobs, so more may follow (N6).
+    /// The answer may have left blobs out (`MAX_GET_BLOBS` blobs or more than
+    /// 768 KiB of them), so more may follow (N6).
     pub(super) full: bool,
+    /// The distinct names of every blob of the answer, ascending, which the
+    /// caller confirms after it judged them ([`Invitation::confirm`]).
+    pub(super) names: Vec<IntroBlobName>,
 }
 
 impl PolledRound {
@@ -86,26 +95,22 @@ impl PolledRound {
         Self {
             outcome,
             full: false,
+            names: Vec::new(),
         }
     }
 
-    fn of_read(read: ReadRound) -> Self {
-        let outcome = if read.fresh.is_empty() {
+    fn of_read(answer: ReadAnswer) -> Self {
+        let outcome = if answer.fresh.is_empty() {
             PollOutcome::Empty
         } else {
-            PollOutcome::Blobs(read.fresh)
+            PollOutcome::Blobs(answer.fresh)
         };
         Self {
             outcome,
-            full: read.total >= MAX_GET_BLOBS,
+            full: answer.full,
+            names: answer.names,
         }
     }
-}
-
-/// The blobs of one read not handed out before, and how many the node returned.
-struct ReadRound {
-    fresh: Vec<Vec<u8>>,
-    total: usize,
 }
 
 /// The values of one published invitation.
@@ -116,8 +121,9 @@ struct Live<N> {
     node: Option<N>,
     code: LinkingCode,
     published_at: SystemTime,
-    /// How many blobs of the queue were already handed out.
-    seen: usize,
+    /// The names of the blobs already handed out, by `SHA-256` of the bytes.
+    /// Never shrinks during one invitation, and a restart makes it new.
+    handed_out: HashSet<IntroBlobName>,
 }
 
 impl<N> From<Published<N>> for Live<N> {
@@ -127,7 +133,7 @@ impl<N> From<Published<N>> for Live<N> {
             node: Some(published.node),
             code: published.code,
             published_at: published.at,
-            seen: 0,
+            handed_out: HashSet::new(),
         }
     }
 }
@@ -210,7 +216,8 @@ impl<C: LinkingConnector> Invitation<C> {
     }
 
     /// As [`Invitation::poll`], and says whether the answer was full (the node
-    /// returned `MAX_GET_BLOBS` blobs), which the rule N6 needs.
+    /// returned `MAX_GET_BLOBS` blobs or more than 768 KiB of them), which the rule N6
+    /// needs.
     pub(super) async fn poll_round(&mut self) -> Result<PolledRound, LinkingError> {
         let now = self.clock.now();
         let live = self.live.as_mut().ok_or(LinkingError::Ended)?;
@@ -219,13 +226,28 @@ impl<C: LinkingConnector> Invitation<C> {
             return Ok(PolledRound::of(PollOutcome::Expired));
         }
         match read_round(&self.connector, live).await {
-            Ok(read) => Ok(PolledRound::of_read(read)),
+            Ok(answer) => Ok(PolledRound::of_read(answer)),
             Err(LinkingError::Transport(TransportError::Rejected(ErrorCode::Denied))) => {
                 self.restart().await?;
                 Ok(PolledRound::of(PollOutcome::Restarted))
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Confirms `names`, the blobs a read returned and the caller has judged,
+    /// so the node deletes them and the next read pages past them (ADR 0025
+    /// section 2.8.3, "The confirm"). Nothing is sent for no name. A refused
+    /// or failed confirm leaves the invitation as it was; the caller confirms
+    /// the same blobs after its next read, which returns them again.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingError::Ended`] when the invitation is over;
+    /// [`LinkingError::Transport`] when the confirm fails or is refused.
+    pub(super) async fn confirm(&mut self, names: &[IntroBlobName]) -> Result<(), LinkingError> {
+        let live = self.live.as_mut().ok_or(LinkingError::Ended)?;
+        confirm_round(&self.connector, live, names).await
     }
 
     /// The secret temporary identity, for the checks N1 to N6 and the reply
@@ -324,12 +346,12 @@ fn phase_at(published_at: SystemTime, now: SystemTime) -> Phase {
     }
 }
 
-/// One `ReadIntro`, on the held connection or a new one, returning only the
-/// blobs not yet handed out.
+/// One `ReadIntro`, on the held connection or a new one: the blobs not handed
+/// out before, the names of all of them, and whether the answer was full.
 async fn read_round<C: LinkingConnector>(
     connector: &C,
     live: &mut Live<C::Node>,
-) -> Result<ReadRound, LinkingError> {
+) -> Result<ReadAnswer, LinkingError> {
     let mut node = match live.node.take() {
         Some(node) => node,
         None => connect_to_node(connector, live.code.node_address()).await?,
@@ -340,11 +362,33 @@ async fn read_round<C: LinkingConnector>(
     if matches!(result, Ok(_) | Err(TransportError::Rejected(_))) {
         live.node = Some(node);
     }
-    let blobs = result?;
-    let total = blobs.len();
-    let fresh = blobs.into_iter().skip(live.seen).collect();
-    live.seen = total;
-    Ok(ReadRound { fresh, total })
+    Ok(ReadAnswer::of(result?, &mut live.handed_out))
+}
+
+/// One `ConfirmLinkingIntro` of `names`, on the held connection or a new one.
+/// An answer of the node leaves the connection usable, as for a read.
+async fn confirm_round<C: LinkingConnector>(
+    connector: &C,
+    live: &mut Live<C::Node>,
+    names: &[IntroBlobName],
+) -> Result<(), LinkingError> {
+    // A read holds at most `MAX_GET_BLOBS` blobs; a node that sent more is
+    // confirmed for the first of them only, in the order of the names.
+    let wanted: Vec<IntroBlobName> = names.iter().copied().take(MAX_GET_BLOBS).collect();
+    // `IntroBlobNames` refuses no name, and the names are distinct and
+    // ascending by construction, so this is "nothing to confirm".
+    let Ok(names) = IntroBlobNames::new(wanted) else {
+        return Ok(());
+    };
+    let mut node = match live.node.take() {
+        Some(node) => node,
+        None => connect_to_node(connector, live.code.node_address()).await?,
+    };
+    let result = node.confirm_linking_intro(&live.identity, &names).await;
+    if matches!(result, Ok(()) | Err(TransportError::Rejected(_))) {
+        live.node = Some(node);
+    }
+    Ok(result?)
 }
 
 /// Withdraws `live` at its node with `CloseLinking`. `DENIED` means the node

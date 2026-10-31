@@ -270,8 +270,12 @@ use std::sync::Mutex;
 use libp2p::PeerId;
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN, identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
+    mailbox_write_proof::BlobDigest,
 };
-use pigeon_proto::mailbox_v1::{IntroTicket, LinkingBundleBytes};
+use pigeon_proto::mailbox_v1::{
+    ErrorCode, IntroBlobName, IntroBlobNames, IntroTicket, LinkingBundleBytes,
+    limits::{MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES},
+};
 
 use crate::{
     error::TransportError,
@@ -301,6 +305,31 @@ pub(super) struct ScriptedConnector {
     /// When set, every `Put` of a blob fails with this error after the ticket
     /// was reserved (the blob is not stored).
     pub(super) put_error: Option<TransportError>,
+    /// What the node was asked to do to its queue and what a test told it to
+    /// refuse.
+    script: Arc<Script>,
+    /// When set, a `Put` refused by [`ScriptedConnector::refuse_puts`] moves
+    /// this clock on, by this much, as the wait before the retry does.
+    pub(super) refusal_clock: Option<(Arc<ManualClock>, std::time::Duration)>,
+}
+
+/// The requests the scripted queue saw and the refusals a test planted.
+#[derive(Default)]
+struct Script {
+    /// The names of each `ConfirmLinkingIntro` the node received, in order,
+    /// whether it was served or failed.
+    confirms: Mutex<Vec<Vec<IntroBlobName>>>,
+    /// How many of the next confirms fail on the stream.
+    confirm_failures: Mutex<usize>,
+    /// The errors the next puts are refused with, in order.
+    put_refusals: Mutex<Vec<TransportError>>,
+    /// Every blob a put carried, refused or stored, in order.
+    put_attempts: Mutex<Vec<Vec<u8>>>,
+    /// The errors the next reads fail with, in order.
+    read_errors: Mutex<Vec<TransportError>>,
+    /// Runs at the start of every read, as a user's cancel does while the
+    /// read is in flight.
+    on_read: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// One connection of a [`ScriptedConnector`].
@@ -313,6 +342,8 @@ pub(super) struct ScriptedNode {
     closes: Arc<Mutex<usize>>,
     reads: Arc<Mutex<usize>>,
     put_error: Option<TransportError>,
+    script: Arc<Script>,
+    refusal_clock: Option<(Arc<ManualClock>, std::time::Duration)>,
 }
 
 impl ScriptedConnector {
@@ -327,6 +358,8 @@ impl ScriptedConnector {
             closes: Arc::new(Mutex::new(0)),
             reads: Arc::new(Mutex::new(0)),
             put_error: None,
+            script: Arc::new(Script::default()),
+            refusal_clock: None,
         }
     }
 
@@ -342,6 +375,8 @@ impl ScriptedConnector {
             closes: Arc::clone(&self.closes),
             reads: Arc::clone(&self.reads),
             put_error: self.put_error.clone(),
+            script: Arc::clone(&self.script),
+            refusal_clock: self.refusal_clock.clone(),
         }
     }
 
@@ -362,6 +397,54 @@ impl ScriptedConnector {
     pub(super) fn reserved(&self) -> usize {
         *self.reserves.lock().expect("reserves")
     }
+
+    /// The names of each `ConfirmLinkingIntro` received, in order.
+    pub(super) fn confirms(&self) -> Vec<Vec<IntroBlobName>> {
+        self.script.confirms.lock().expect("confirms").clone()
+    }
+
+    /// The next `count` confirms fail on the stream and delete nothing.
+    pub(super) fn fail_next_confirms(&self, count: usize) {
+        *self.script.confirm_failures.lock().expect("failures") = count;
+    }
+
+    /// The next `count` puts are refused `QUOTA_EXCEEDED` and store nothing.
+    pub(super) fn refuse_puts(&self, count: usize) {
+        let full = TransportError::Rejected(ErrorCode::QuotaExceeded);
+        self.refuse_puts_with(vec![full; count]);
+    }
+
+    /// The next puts are refused with `errors`, one each, in order, and store
+    /// nothing.
+    pub(super) fn refuse_puts_with(&self, errors: Vec<TransportError>) {
+        *self.script.put_refusals.lock().expect("refusals") = errors;
+    }
+
+    /// The next `count` reads fail on the stream.
+    pub(super) fn fail_next_reads(&self, count: usize) {
+        let stream = TransportError::Request("injected stream failure".to_owned());
+        self.fail_reads_with(vec![stream; count]);
+    }
+
+    /// The next reads fail with `errors`, one each, in order.
+    pub(super) fn fail_reads_with(&self, errors: Vec<TransportError>) {
+        *self.script.read_errors.lock().expect("errors") = errors;
+    }
+
+    /// Runs `hook` at the start of every read.
+    pub(super) fn on_read(&self, hook: impl Fn() + Send + Sync + 'static) {
+        *self.script.on_read.lock().expect("hook") = Some(Arc::new(hook));
+    }
+
+    /// Every blob a put carried, refused or stored.
+    pub(super) fn put_attempts(&self) -> Vec<Vec<u8>> {
+        self.script.put_attempts.lock().expect("attempts").clone()
+    }
+
+    /// The blobs left in the queue.
+    pub(super) fn queued(&self) -> usize {
+        self.puts.lock().expect("puts").len()
+    }
 }
 
 impl LinkingConnector for ScriptedConnector {
@@ -377,6 +460,8 @@ impl LinkingConnector for ScriptedConnector {
             closes: Arc::clone(&self.closes),
             reads: Arc::clone(&self.reads),
             put_error: self.put_error.clone(),
+            script: Arc::clone(&self.script),
+            refusal_clock: self.refusal_clock.clone(),
         })
     }
 }
@@ -423,8 +508,22 @@ impl LinkingNode for ScriptedNode {
         _ticket: IntroTicket,
         blob: Vec<u8>,
     ) -> Result<(), TransportError> {
+        self.script
+            .put_attempts
+            .lock()
+            .expect("attempts")
+            .push(blob.clone());
         if let Some(error) = &self.put_error {
             return Err(error.clone());
+        }
+        {
+            let mut refusals = self.script.put_refusals.lock().expect("refusals");
+            if !refusals.is_empty() {
+                if let Some((clock, wait)) = &self.refusal_clock {
+                    clock.advance(*wait);
+                }
+                return Err(refusals.remove(0));
+            }
         }
         self.puts.lock().expect("puts").push(blob);
         Ok(())
@@ -435,7 +534,59 @@ impl LinkingNode for ScriptedNode {
         _identity: &TemporaryIdentity,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
         *self.reads.lock().expect("reads") += 1;
-        Ok(self.puts.lock().expect("puts").clone())
+        let hook = self.script.on_read.lock().expect("hook").clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+        {
+            let mut errors = self.script.read_errors.lock().expect("errors");
+            if !errors.is_empty() {
+                return Err(errors.remove(0));
+            }
+        }
+        // The window of a real node (ADR 0025 section 2.6.8): the oldest
+        // blobs, ending at 64 of them or before the blob that would take the
+        // bytes past 1 MiB.
+        let queue = self.puts.lock().expect("puts");
+        let mut window = Vec::new();
+        let mut bytes = 0_usize;
+        for blob in queue.iter() {
+            if window.len() >= MAX_GET_BLOBS || bytes + blob.len() > MAX_GET_RESPONSE_BLOB_BYTES {
+                break;
+            }
+            bytes += blob.len();
+            window.push(blob.clone());
+        }
+        Ok(window)
+    }
+
+    async fn confirm_linking_intro(
+        &mut self,
+        _identity: &TemporaryIdentity,
+        names: &IntroBlobNames,
+    ) -> Result<(), TransportError> {
+        self.script
+            .confirms
+            .lock()
+            .expect("confirms")
+            .push(names.as_slice().to_vec());
+        {
+            let mut failures = self.script.confirm_failures.lock().expect("failures");
+            if *failures > 0 {
+                *failures -= 1;
+                return Err(TransportError::Request(
+                    "injected stream failure".to_owned(),
+                ));
+            }
+        }
+        // Deletes every blob of the queue whose name is listed, as the node
+        // does (two identical blobs share a name). The name is computed here,
+        // not by the code under test.
+        self.puts.lock().expect("puts").retain(|blob| {
+            let name = IntroBlobName::new(*BlobDigest::of(blob).as_bytes());
+            !names.as_slice().contains(&name)
+        });
+        Ok(())
     }
 }
 

@@ -62,7 +62,7 @@ use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{
     identity_records::NetworkId,
-    mailbox_v1::{IntroTicket, LinkingBundleBytes},
+    mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes},
 };
 use pigeon_sdk::{
     Libp2pConnector, LinkingError, MailboxVault, Profile, SharedVault,
@@ -1183,6 +1183,14 @@ impl LinkingNode for ReadingLink {
         self.reads.fetch_add(1, Ordering::SeqCst);
         (self.on_read)();
         self.inner.read_linking_intro(identity).await
+    }
+
+    async fn confirm_linking_intro(
+        &mut self,
+        identity: &TemporaryIdentity,
+        names: &IntroBlobNames,
+    ) -> Result<(), TransportError> {
+        self.inner.confirm_linking_intro(identity, names).await
     }
 }
 

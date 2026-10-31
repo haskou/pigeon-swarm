@@ -28,11 +28,17 @@ use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     clock::Clock,
     identity_records::linking_bundle::{
-        bundle::LinkingBundle, temporary::TemporaryIdentity, verified::VerifiedLinkingBundle,
+        bundle::LinkingBundle,
+        temporary::{TemporaryIdentity, sign_linking_bundle},
+        verified::VerifiedLinkingBundle,
     },
+    mailbox_write_proof::BlobDigest,
 };
 use pigeon_platform::clock::{ManualClock, SystemClock};
-use pigeon_proto::mailbox_v1::{ErrorCode, IntroTicket, LinkingBundleBytes};
+use pigeon_proto::mailbox_v1::{
+    ErrorCode, IntroBlobName, IntroBlobNames, IntroTicket, LinkingBundleBytes,
+    limits::MAX_BLOB_BYTES,
+};
 use pigeon_sdk::{
     Invitation, Libp2pConnector, LinkingCode, LinkingError, PollOutcome, connect_to_node,
     error::TransportError,
@@ -557,4 +563,237 @@ impl LinkingNode for HookedNode {
         }
         self.inner.read_linking_intro(identity).await
     }
+
+    async fn confirm_linking_intro(
+        &mut self,
+        identity: &TemporaryIdentity,
+        names: &IntroBlobNames,
+    ) -> Result<(), TransportError> {
+        self.inner.confirm_linking_intro(identity, names).await
+    }
+}
+
+// ---- PS-828: the confirm of the temporary intro queue on the real wire (ADR
+// 0025 sections 2.6.8 and 2.8.3, risk R2). The confirm answer does not say how
+// many blobs it deleted, so only a read after it shows that a wrong queue key,
+// nonce purpose or name made it a silent no-op. These cases read.
+
+fn epoch_ms() -> u64 {
+    u64::try_from(
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+fn name_of(blob: &[u8]) -> IntroBlobName {
+    IntroBlobName::new(*BlobDigest::of(blob).as_bytes())
+}
+
+fn names_of(blobs: &[Vec<u8>]) -> IntroBlobNames {
+    let mut names: Vec<IntroBlobName> = blobs.iter().map(|blob| name_of(blob)).collect();
+    names.sort();
+    IntroBlobNames::new(names).unwrap()
+}
+
+/// The smallest blob the node's intro queue takes today is 4 KiB + 1; this is
+/// 16 KiB, the bucket that PS-033 makes the floor, so the case holds before and
+/// after it.
+const JUNK_BLOB_BYTES: usize = 16 * 1024;
+
+/// A blob of `length` bytes, told apart from the others by `fill`.
+fn blob_of(fill: u8, length: usize) -> Vec<u8> {
+    vec![fill; length]
+}
+
+/// A new device's published invitation at a node: its temporary identity and
+/// the verified bundle the existing device would hold, and the address.
+struct QueueAtNode {
+    identity: TemporaryIdentity,
+    bundle: VerifiedLinkingBundle,
+    address: String,
+    // Kept so the node outlives the case.
+    _node: NodeProcess,
+}
+
+impl QueueAtNode {
+    async fn at(node: NodeProcess) -> Self {
+        let address = node.address();
+        let identity = TemporaryIdentity::generate(&SystemClock).unwrap();
+        let bundle = sign_linking_bundle(&identity, epoch_ms()).unwrap();
+        let mut reader = connect_linking_node(&address).await;
+        reader.publish_linking_bundle(&bundle).await.unwrap();
+        Self {
+            identity,
+            bundle,
+            address,
+            _node: node,
+        }
+    }
+
+    /// A writer on a connection of its own: one ticket and one put.
+    async fn writes(&self, blob: Vec<u8>) -> Result<(), TransportError> {
+        let mut writer = connect_linking_node(&self.address).await;
+        let ticket = writer.reserve_linking_intro(&self.bundle).await.unwrap();
+        writer.put_linking_intro(&self.bundle, ticket, blob).await
+    }
+
+    async fn reads(&self) -> Vec<Vec<u8>> {
+        let mut reader = connect_linking_node(&self.address).await;
+        reader.read_linking_intro(&self.identity).await.unwrap()
+    }
+
+    async fn confirms(&self, names: &IntroBlobNames) -> Result<(), TransportError> {
+        let mut reader = connect_linking_node(&self.address).await;
+        reader.confirm_linking_intro(&self.identity, names).await
+    }
+}
+
+async fn connect_linking_node(address: &str) -> Libp2pNode<ClassN> {
+    Libp2pConnector.connect_linking(address).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_confirm_deletes_the_named_blobs_of_the_queue_and_only_those() {
+    let invitation = QueueAtNode::at(NodeProcess::spawn()).await;
+    let blobs = [
+        blob_of(1, JUNK_BLOB_BYTES),
+        blob_of(2, JUNK_BLOB_BYTES),
+        blob_of(3, JUNK_BLOB_BYTES),
+    ];
+    for blob in &blobs {
+        invitation.writes(blob.clone()).await.unwrap();
+    }
+    assert_eq!(invitation.reads().await, blobs.to_vec());
+
+    invitation.confirms(&names_of(&blobs[..2])).await.unwrap();
+
+    assert_eq!(invitation.reads().await, vec![blobs[2].clone()]);
+}
+
+#[tokio::test]
+async fn a_confirm_of_a_name_the_queue_does_not_hold_deletes_nothing_and_is_no_error() {
+    let invitation = QueueAtNode::at(NodeProcess::spawn()).await;
+    let held = blob_of(1, JUNK_BLOB_BYTES);
+    invitation.writes(held.clone()).await.unwrap();
+
+    invitation
+        .confirms(&names_of(&[blob_of(9, JUNK_BLOB_BYTES)]))
+        .await
+        .unwrap();
+
+    assert_eq!(invitation.reads().await, vec![held]);
+}
+
+/// R2 of ADR 0025 as the code of today gives it, and what the existing device's
+/// retry rests on. The inputs are named here so a change of the bound (the
+/// sub-cap of a later card) changes one place.
+///
+/// At the default quota of 1 GiB the cap of one temporary queue is 1 MiB, so a
+/// provisioning of 256 KiB is refused once more than 768 KiB are stored: three
+/// blobs of 256 KiB and one more of the smallest size are enough. The cost is
+/// one source prefix and four tickets, inside the burst of five per prefix and
+/// target: the existing device's own ticket is the fifth.
+///
+/// Both devices connect from the loopback address, so the observer and the
+/// existing device share one source prefix and the cap of the queue and the
+/// share of the prefix (the same 1 MiB) refuse at the same point; this case
+/// cannot tell the two apart. The unit tests of the node's ledger can.
+#[tokio::test]
+async fn the_r2_bound_four_tickets_from_one_prefix_fill_the_default_queue_so_the_provisioning_is_refused()
+ {
+    // Inputs of the bound.
+    const OBSERVER_TICKETS: usize = 4;
+    const OBSERVER_LARGE_BLOBS: usize = 3;
+    const PROVISIONING_BYTES: usize = MAX_BLOB_BYTES;
+    // The source prefixes the observer writes from: the loopback address is one.
+    const SOURCE_PREFIXES: usize = 1;
+    // The node's default quota (`--max-total-bytes`, 1 GiB), passed explicitly
+    // so that this line is the one to change when the bound is.
+    const QUOTA_BYTES: u64 = 1 << 30;
+
+    for tickets in [OBSERVER_TICKETS - 1, OBSERVER_TICKETS] {
+        let quota = QUOTA_BYTES.to_string();
+        let node = NodeProcess::spawn_with(&[
+            "--allow-new-mailboxes",
+            "--max-mailboxes",
+            "16",
+            "--max-total-bytes",
+            &quota,
+        ]);
+        let invitation = QueueAtNode::at(node).await;
+        for index in 0..tickets {
+            let length = if index < OBSERVER_LARGE_BLOBS {
+                MAX_BLOB_BYTES
+            } else {
+                JUNK_BLOB_BYTES
+            };
+            invitation
+                .writes(blob_of(u8::try_from(index).unwrap(), length))
+                .await
+                .unwrap();
+        }
+
+        let provisioning = invitation.writes(blob_of(0xEE, PROVISIONING_BYTES)).await;
+
+        if tickets < OBSERVER_TICKETS {
+            assert_eq!(
+                provisioning,
+                Ok(()),
+                "{tickets} tickets from {SOURCE_PREFIXES} prefix leave room"
+            );
+        } else {
+            assert_eq!(
+                provisioning,
+                Err(TransportError::Rejected(ErrorCode::QuotaExceeded)),
+                "{tickets} tickets from {SOURCE_PREFIXES} prefix fill the queue"
+            );
+        }
+    }
+}
+
+/// The node is spawned with `--intro-requester-burst 20` (and 60 an hour), so
+/// the limiter does not end the retry; at the default limiter (a burst of 5 per
+/// prefix and target, 10 an hour) about 5 puts happen. The test re-puts by
+/// hand with a new ticket after each refusal and does not go through
+/// `put_until_stored`: that loop, its count and its deadline are pinned by the
+/// unit tests of `linking::existing::put_retry`.
+#[tokio::test]
+async fn a_provisioning_refused_as_full_is_stored_after_the_reader_confirmed_the_junk() {
+    let node = NodeProcess::spawn_with(&[
+        "--allow-new-mailboxes",
+        "--max-mailboxes",
+        "16",
+        "--intro-requester-per-hour",
+        "60",
+        "--intro-requester-burst",
+        "20",
+    ]);
+    let invitation = QueueAtNode::at(node).await;
+    let mut junk = Vec::new();
+    for index in 0..4_u8 {
+        let length = if index < 3 {
+            MAX_BLOB_BYTES
+        } else {
+            JUNK_BLOB_BYTES
+        };
+        junk.push(blob_of(index, length));
+        invitation
+            .writes(junk[usize::from(index)].clone())
+            .await
+            .unwrap();
+    }
+    let provisioning = blob_of(0xEE, MAX_BLOB_BYTES);
+    assert_eq!(
+        invitation.writes(provisioning.clone()).await,
+        Err(TransportError::Rejected(ErrorCode::QuotaExceeded))
+    );
+
+    // The reader judged the junk and confirms it: the bytes are free again.
+    invitation.confirms(&names_of(&junk)).await.unwrap();
+
+    assert_eq!(invitation.writes(provisioning.clone()).await, Ok(()));
+    assert_eq!(invitation.reads().await, vec![provisioning]);
 }

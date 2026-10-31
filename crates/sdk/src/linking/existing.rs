@@ -23,6 +23,7 @@ use std::{sync::Arc, time::Duration};
 use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
 use pigeon_platform::monotonic::SuspendCountingClock;
 
+use self::put_retry::{PUT_RETRY_INTERVAL, put_until_stored};
 use super::{
     LinkingError,
     offer::{CodeOrigin, ConfirmedOffer, LinkingOffer, check_bundle_age, fetch_offer},
@@ -57,6 +58,8 @@ pub struct ExistingDevice {
     monotonic: Arc<dyn MonotonicClock>,
     sent: SentAccounts,
     pending: Option<PendingLinking>,
+    /// How long a put refused as full waits before it is retried.
+    put_retry_interval: Duration,
 }
 
 impl ExistingDevice {
@@ -71,6 +74,7 @@ impl ExistingDevice {
             monotonic,
             sent: SentAccounts::default(),
             pending: None,
+            put_retry_interval: PUT_RETRY_INTERVAL,
         }
     }
 
@@ -159,6 +163,11 @@ impl ExistingDevice {
     /// put: a put that fails after the node took the blob must not allow a
     /// second provisioning to the same code (E7).
     ///
+    /// A put the node refuses as full (`QUOTA_EXCEEDED`, a code observer
+    /// filled the queue; ADR 0025 R2) is repeated with the same sealed bytes
+    /// and a new ticket every `PUT_RETRY_INTERVAL` (20 seconds), until it is
+    /// stored or the delivery grace of the invitation is over (`put_retry.rs`).
+    ///
     /// # Errors
     ///
     /// [`LinkingError::Authorization`] first, when `authorization` was made for
@@ -202,7 +211,16 @@ impl ExistingDevice {
         let sealed = seal_provisioning(own, &target, &nonce, grants, Arc::clone(&self.clock))?;
         let ticket = node.reserve_linking_intro(&bundle).await?;
         self.sent.record(bundle.account_id(), now);
-        node.put_linking_intro(&bundle, ticket, sealed.blob).await?;
+        put_until_stored(
+            &mut node,
+            &bundle,
+            ticket,
+            &sealed.blob,
+            profile,
+            self.clock.as_ref(),
+            self.put_retry_interval,
+        )
+        .await?;
         let receipt = ProvisioningReceipt {
             grants_sent: sealed.in_message,
             grants_pending: sealed.overflow.len(),
@@ -243,6 +261,7 @@ impl ExistingDevice {
 }
 
 mod accept;
+mod put_retry;
 mod route;
 mod step_four;
 

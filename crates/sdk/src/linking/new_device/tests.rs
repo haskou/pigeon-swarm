@@ -12,6 +12,7 @@
 
 mod judge;
 mod off_the_worker;
+mod paging;
 mod refusal;
 mod rotation;
 mod safety_number;

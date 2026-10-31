@@ -28,6 +28,7 @@ use crate::profile::{Profile, UserAuthorization};
 
 mod authorization;
 mod clock;
+mod put_retry;
 mod removed;
 pub(super) mod scene;
 
@@ -53,9 +54,20 @@ fn scene() -> Scene {
 
 /// A scene whose existing device lists exactly `listed` in its `IdentityDoc`.
 fn scene_listing(listed: &[Vec<u8>]) -> Scene {
+    scene_with_bundle_at(listed, 0)
+}
+
+/// A scene whose new device signed its bundle `offset_secs` after the clock of
+/// the existing device (negative: before it). E6 takes a bundle up to
+/// `BUNDLE_CLOCK_WINDOW` ahead and up to the invitation, the grace and that
+/// window behind.
+fn scene_with_bundle_at(listed: &[Vec<u8>], offset_secs: i64) -> Scene {
     let clock = manual_clock();
     let existing = Existing::listing_networks(SEED, listed, clock.as_ref());
-    let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
+    let created_ms = millis_now(clock.as_ref())
+        .checked_add_signed(offset_secs * 1_000)
+        .expect("a time after the epoch");
+    let new = NewDevice::new(clock.as_ref(), created_ms);
     let (address, peer) = node_address();
     let code = code_text(&address, &new.bundle, NONCE);
     let connector = ScriptedConnector::serving(&peer, &new.bundle);

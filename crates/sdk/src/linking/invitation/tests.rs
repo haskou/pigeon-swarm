@@ -1,52 +1,59 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The "full answer" flag of one read (ADR 0025 section 2.8.3, N6): the node
-//! returns at most `MAX_GET_BLOBS` blobs, so an answer of exactly that many may
-//! have more behind it, and one with fewer cannot.
+//! What one read hands the checks (ADR 0025 section 2.8.3, N6): the fresh
+//! blobs, the names to confirm and whether the answer was full. The rule that
+//! says full is in `read_answer/tests.rs`.
 
 use super::*;
 use crate::linking::test_support::{
     NewDevice, ScriptedConnector, manual_clock, millis_now, node_address,
 };
 
-fn read_of(total: usize) -> ReadRound {
-    ReadRound {
-        fresh: vec![vec![0_u8]; total.min(1)],
-        total,
+fn answer_of(fresh: usize, full: bool) -> ReadAnswer {
+    ReadAnswer {
+        fresh: vec![vec![0_u8]; fresh],
+        names: Vec::new(),
+        full,
     }
 }
 
 #[test]
-fn an_answer_one_short_of_the_limit_is_not_full() {
-    assert!(!PolledRound::of_read(read_of(MAX_GET_BLOBS - 1)).full);
-}
-
-#[test]
-fn an_answer_of_exactly_the_limit_is_full() {
-    assert!(PolledRound::of_read(read_of(MAX_GET_BLOBS)).full);
-}
-
-#[test]
 fn a_full_answer_with_nothing_fresh_is_still_full_and_reads_as_empty() {
-    let round = PolledRound::of_read(ReadRound {
-        fresh: Vec::new(),
-        total: MAX_GET_BLOBS,
-    });
+    let round = PolledRound::of_read(answer_of(0, true));
     assert!(round.full);
     assert_eq!(round.outcome, PollOutcome::Empty);
 }
 
 #[test]
 fn fresh_blobs_are_handed_out_and_an_empty_read_is_empty() {
-    let fresh = PolledRound::of_read(read_of(1));
+    let fresh = PolledRound::of_read(answer_of(1, false));
     assert_eq!(fresh.outcome, PollOutcome::Blobs(vec![vec![0_u8]]));
     assert!(!fresh.full);
-    assert_eq!(PolledRound::of_read(read_of(0)).outcome, PollOutcome::Empty);
+    assert_eq!(
+        PolledRound::of_read(answer_of(0, false)).outcome,
+        PollOutcome::Empty
+    );
 }
 
 #[test]
-fn an_expired_or_restarted_round_is_never_full() {
-    assert!(!PolledRound::of(PollOutcome::Expired).full);
-    assert!(!PolledRound::of(PollOutcome::Restarted).full);
+fn the_names_of_an_answer_travel_with_the_round() {
+    let name = IntroBlobName::new([5; 32]);
+    let round = PolledRound::of_read(ReadAnswer {
+        fresh: Vec::new(),
+        names: vec![name],
+        full: false,
+    });
+    assert_eq!(round.names, vec![name]);
+}
+
+#[test]
+fn an_expired_or_restarted_round_is_never_full_and_confirms_nothing() {
+    for round in [
+        PolledRound::of(PollOutcome::Expired),
+        PolledRound::of(PollOutcome::Restarted),
+    ] {
+        assert!(!round.full);
+        assert_eq!(round.names, Vec::<IntroBlobName>::new());
+    }
 }
 
 /// A published invitation over a scripted node, and a handle on that node's
@@ -111,5 +118,90 @@ fn the_linking_floor_error_names_only_the_floor() {
     assert_eq!(
         floor_error().to_string(),
         "the poll interval is below the floor of 500 ms"
+    );
+}
+
+fn junk(index: u8) -> Vec<u8> {
+    vec![index; 64]
+}
+
+#[tokio::test]
+async fn a_blob_that_comes_back_after_a_failed_confirm_is_named_again_but_not_handed_out_again() {
+    let (mut invitation, node) = published_invitation().await;
+    node.puts
+        .lock()
+        .expect("puts")
+        .extend([junk(1), junk(2), junk(3)]);
+    let first = invitation.poll_round().await.expect("first read");
+    assert_eq!(
+        first.outcome,
+        PollOutcome::Blobs(vec![junk(1), junk(2), junk(3)])
+    );
+    node.fail_next_confirms(1);
+    assert!(invitation.confirm(&first.names).await.is_err());
+
+    let second = invitation.poll_round().await.expect("second read");
+
+    assert_eq!(second.outcome, PollOutcome::Empty, "judged once");
+    assert_eq!(second.names, first.names, "and confirmed again");
+    assert_eq!(invitation.confirm(&second.names).await, Ok(()));
+    assert_eq!(node.queued(), 0);
+}
+
+#[tokio::test]
+async fn a_blob_written_behind_the_deleted_ones_is_not_skipped() {
+    // The positional skip of the first version took the first `n` blobs of
+    // every answer for read, so after a confirm deleted `n` blobs the next one
+    // was never handed out.
+    let (mut invitation, node) = published_invitation().await;
+    node.puts
+        .lock()
+        .expect("puts")
+        .extend([junk(1), junk(2), junk(3)]);
+    let first = invitation.poll_round().await.expect("first read");
+    invitation.confirm(&first.names).await.expect("confirmed");
+    node.puts.lock().expect("puts").push(junk(4));
+
+    let second = invitation.poll_round().await.expect("second read");
+
+    assert_eq!(second.outcome, PollOutcome::Blobs(vec![junk(4)]));
+}
+
+#[tokio::test]
+async fn nothing_is_sent_to_confirm_no_names() {
+    let (mut invitation, node) = published_invitation().await;
+
+    assert_eq!(invitation.confirm(&[]).await, Ok(()));
+
+    assert_eq!(node.confirms(), Vec::<Vec<IntroBlobName>>::new());
+}
+
+#[tokio::test]
+async fn a_confirm_names_at_most_one_answer_of_blobs() {
+    let (mut invitation, node) = published_invitation().await;
+    let names: Vec<IntroBlobName> = (0..=u8::try_from(MAX_GET_BLOBS).expect("fits"))
+        .map(|index| IntroBlobName::new([index; 32]))
+        .collect();
+
+    assert_eq!(invitation.confirm(&names).await, Ok(()));
+
+    assert_eq!(node.confirms()[0].len(), MAX_GET_BLOBS);
+}
+
+#[tokio::test]
+async fn a_restart_forgets_the_names_handed_out() {
+    let (mut invitation, node) = published_invitation().await;
+    node.puts.lock().expect("puts").push(junk(1));
+    assert_eq!(
+        invitation.poll().await,
+        Ok(PollOutcome::Blobs(vec![junk(1)]))
+    );
+    node.fail_reads_with(vec![TransportError::Rejected(ErrorCode::Denied)]);
+    assert_eq!(invitation.poll().await, Ok(PollOutcome::Restarted));
+
+    // A new invitation has a new queue: what it holds is new to it.
+    assert_eq!(
+        invitation.poll().await,
+        Ok(PollOutcome::Blobs(vec![junk(1)]))
     );
 }

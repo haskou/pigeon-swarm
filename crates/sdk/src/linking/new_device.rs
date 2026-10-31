@@ -14,10 +14,10 @@
 //!      `-----------------`------------------------`--> wiped (Over)
 //! ```
 //!
-//! - **Inviting**: [`NewDeviceLinking::poll`] reads the temporary queue and
-//!   runs N1 to N6. The first accepted provisioning withdraws the invitation at
-//!   the node (N7, ADR 0025 section 2.8.3: from then no other blob can arrive
-//!   and the code is useless) and starts the clock of the wait (`accepted_at`).
+//! - **Inviting**: [`NewDeviceLinking::poll`] reads the temporary queue, runs
+//!   N1 to N6 and confirms the blobs it judged (ADR 0025 section 2.8.3). The
+//!   first accepted provisioning withdraws the invitation at the node (N7: no
+//!   other blob can arrive then) and starts the clock of the wait (`accepted_at`).
 //! - **Accepted**: the provisioning is held in memory. [`NewDeviceLinking::
 //!   confirm_safety_number`] records the local user's confirmation. Only then
 //!   does [`NewDeviceLinking::send_reply`] do anything: it fetches the
@@ -270,7 +270,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
                 return Err(error);
             }
         };
-        let blobs = match round.outcome {
+        let (blobs, names) = match round.outcome {
             PollOutcome::Restarted => {
                 self.stage = Stage::Inviting {
                     invitation,
@@ -279,8 +279,8 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
                 return Ok(Watch::Restarted);
             }
             PollOutcome::Expired => return Ok(Watch::Expired),
-            PollOutcome::Blobs(blobs) => blobs,
-            PollOutcome::Empty => Vec::new(),
+            PollOutcome::Blobs(blobs) => (blobs, round.names),
+            PollOutcome::Empty => (Vec::new(), round.names),
         };
         if self.cancel.is_cancelled() {
             self.stage = Stage::Inviting { invitation, rounds };
@@ -290,7 +290,15 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         let outcome = rounds.add_round(invitation.identity()?, &self.clock, &blobs, round.full)?;
         match outcome {
             RoundOutcome::Waiting => {
+                // The invitation stays open: delete the judged blobs so the
+                // next read pages past them (ADR 0025 section 2.8.3, "The
+                // confirm"). A cancelled or failed round never gets here: the
+                // cancel is checked before the judging, which takes no await.
+                let confirmed = invitation.confirm(&names).await;
+                // A failed confirm keeps what was judged: the blobs come back,
+                // are not judged again, and are confirmed again.
                 self.stage = Stage::Inviting { invitation, rounds };
+                confirmed?;
                 Ok(Watch::Waiting)
             }
             RoundOutcome::AnotherDeviceAnswered => {

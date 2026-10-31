@@ -35,7 +35,7 @@ use pigeon_crypto::{
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::{
     mailbox::MailboxId,
-    mailbox_v1::{IntroTicket, LinkingBundleBytes},
+    mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes},
 };
 
 use crate::error::TransportError;
@@ -162,11 +162,25 @@ pub trait LinkingNode: Send {
 
     /// Reads the temporary queue of `identity` (`ReadIntro`): asks for an
     /// "intro read" challenge and proves possession of the temporary device
-    /// key over this node and that nonce. Reading removes nothing.
+    /// key over this node and that nonce. Reading removes nothing. The node
+    /// ends the answer at 64 blobs or 1 MiB of blob bytes. The names the node
+    /// sends with the blobs are not returned: the caller names each blob from
+    /// its bytes and trusts no name it was told (ADR 0025 section 2.8.3).
     fn read_linking_intro(
         &mut self,
         identity: &TemporaryIdentity,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send;
+
+    /// Deletes the blobs named by `names` from the temporary queue of
+    /// `identity` (`ConfirmLinkingIntro`, ADR 0025 section 2.6.8): asks for a
+    /// fresh "intro read" challenge and signs the names with the temporary
+    /// device key over this node and that nonce. A name the queue no longer
+    /// holds is not an error.
+    fn confirm_linking_intro(
+        &mut self,
+        identity: &TemporaryIdentity,
+        names: &IntroBlobNames,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send;
 }
 
 /// Opens connections of [`LinkingNode`] by address. Every call opens a

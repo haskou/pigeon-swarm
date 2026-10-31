@@ -10,6 +10,9 @@ use pigeon_proto::directory::DirectoryEncodingError;
 use pigeon_proto::identity_records::RecordEncodingError;
 use thiserror::Error;
 
+use crate::factor::FactorError;
+use crate::kdf::KdfError;
+
 mod protocol;
 
 pub(crate) use protocol::{internal, map_protocol_error};
@@ -157,76 +160,6 @@ pub enum PasswordError {
     UnassignedCodePoint,
 }
 
-/// Why a KDF header was refused before any work (ADR 0002 section 2.3).
-///
-/// Every variant is final: the header is outside what a v1 writer produces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum HeaderError {
-    /// Not exactly 30 bytes.
-    #[error("the KDF header has the wrong length")]
-    Length,
-    /// `alg` is not 1.
-    #[error("unknown KDF algorithm id")]
-    Alg,
-    /// `version` is not 0x13.
-    #[error("unknown Argon2 version")]
-    Version,
-    /// `m` is below 256 MiB.
-    #[error("KDF memory below the floor")]
-    MemoryBelowFloor,
-    /// `m` is above 1 GiB.
-    #[error("KDF memory above the cap")]
-    MemoryAboveCap,
-    /// `m` is not a multiple of 64 MiB.
-    #[error("KDF memory is not a 64 MiB step")]
-    MemoryNotStep,
-    /// `t` is not 3.
-    #[error("KDF passes are not 3")]
-    TimeNotFixed,
-    /// `p` is not 4.
-    #[error("KDF lanes are not 4")]
-    LanesNotFixed,
-}
-
-/// Why a password-key derivation did not run or failed (ADR 0002 section 2.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum KdfError {
-    /// The header is outside the reader window; final.
-    #[error("invalid KDF header: {0}")]
-    Header(#[from] HeaderError),
-    /// Advisory and retryable: the memory probe reads less than the matrix plus
-    /// the 256 MiB headroom. Nothing was allocated. The UI offers Retry and
-    /// Try anyway (`RamPolicy::Proceed` for one call).
-    #[error("not enough free memory for the password key ({available} of {needed} bytes)")]
-    NotEnoughMemory {
-        /// Bytes the check asked for (matrix plus headroom).
-        needed: u64,
-        /// Bytes the probe reported.
-        available: u64,
-    },
-    /// Retryable: the matrix could not be allocated.
-    #[error("the password key memory could not be allocated")]
-    AllocFailed,
-    /// Argon2 refused its parameters or inputs.
-    #[error("the password key derivation failed")]
-    Argon2,
-    /// An unlock budget outside 250 to 3000 ms (ADR 0002 section 2.5).
-    #[error("the unlock time budget is outside 250 to 3000 ms")]
-    BudgetOutOfRange,
-    /// An internal derivation step failed (unreachable in practice).
-    #[error("an internal key derivation step failed")]
-    Internal,
-}
-
-impl KdfError {
-    /// Whether the UI offers Retry: only the memory errors are; header errors
-    /// are final in every policy (ADR 0002 section 2.4).
-    #[must_use]
-    pub const fn is_retryable(&self) -> bool {
-        matches!(self, Self::NotEnoughMemory { .. } | Self::AllocFailed)
-    }
-}
-
 /// Why creating, unlocking or re-wrapping the root key failed (spec §3.3, ADR
 /// 0002 sections 2.3-2.7, ADR 0008 section 2.9).
 ///
@@ -283,6 +216,10 @@ pub enum LocalProtectionError {
     /// canonical encoding. Nothing was sealed.
     #[error("two held one-time prekeys have the same id")]
     DuplicateOneTimePrekeyId,
+    /// The keystore factor could not be made: key loss or a temporary
+    /// failure (ADR 0008 section 2.3 rule 1). No wrap was written or opened.
+    #[error(transparent)]
+    Factor(#[from] FactorError),
     /// An internal step failed (unreachable in practice).
     #[error("an internal cryptographic operation failed")]
     Internal,

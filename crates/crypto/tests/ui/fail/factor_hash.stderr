@@ -1,0 +1,11 @@
+error[E0277]: the trait bound `pigeon_crypto::factor::Factor: Hash` is not satisfied
+ --> tests/ui/fail/factor_hash.rs:7:19
+  |
+7 |     assert_hash::<Factor>();
+  |                   ^^^^^^ the trait `Hash` is not implemented for `pigeon_crypto::factor::Factor`
+  |
+note: required by a bound in `assert_hash`
+ --> tests/ui/fail/factor_hash.rs:4:19
+  |
+4 | fn assert_hash<T: std::hash::Hash>() {}
+  |                   ^^^^^^^^^^^^^^^ required by this bound in `assert_hash`

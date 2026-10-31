@@ -10,7 +10,8 @@
 //! section 2.9 rule 1) and the unbuffered, optionally echo-free reading of
 //! secret lines from standard input ([`terminal`], PS-408) and the
 //! suspend-counting monotonic clock of deadlines ([`monotonic`], PS-233) and the
-//! single-open lock of a profile file ([`profile_lock`], PS-730). Real logic for the other adapters
+//! single-open lock of a profile file ([`profile_lock`], PS-730) and the keystore
+//! factor port ([`keystore`], ADR 0008 section 2.7, PS-210). Real logic for the other adapters
 //! lands in later cards.
 
 pub mod capability;
@@ -18,6 +19,7 @@ pub mod clock;
 mod hardening;
 pub mod key_files;
 mod key_log;
+pub mod keystore;
 pub mod memory;
 pub mod monotonic;
 pub mod profile_lock;

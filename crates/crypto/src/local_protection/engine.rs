@@ -1,66 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Create, unlock, raise and re-wrap, for every mode (crate-private).
 //!
-//! The public functions of `local_protection` are thin entry points over these;
-//! the factor modes are reached only from the tests until card PS-210 adds the
-//! factor module and its public entry points.
+//! The public functions of `local_protection` and of its `factor_modes`
+//! module are thin entry points over these. A factor reaches the engine only
+//! as a [`GatedFactor`], made by `factor_modes` after the adapter's kind and
+//! presence report passed the gate (card PS-210).
 
 use std::time::Duration;
 
 use pigeon_platform::capability::{NoPasswordCapability, Presence};
 use pigeon_platform::memory::MemInfo;
 
+use super::factor_modes::GatedFactor;
 use super::format::{KeySource, Wrap};
 use super::mode::{FactorKindId, Mode, NoPasswordConditions, check_mode};
 use super::wrap_writer::{Parameters, wrap_key, write};
 use super::{RootKey, SeedHedge, UnlockEnvironment, Unlocked, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
 use crate::kdf::RamPolicy;
-use crate::kdf::combine::FACTOR_LEN;
 use crate::kdf::header::KdfHeader;
 use crate::kdf::upgrade::{FLOOR_KIB, plan_upgrade};
 use crate::password::Password;
-use crate::secret::Secret;
 
-/// A factor value for the factor modes.
-///
-/// Stand-in until card PS-210 adds `Factor` and `derive_factor` (ADR 0008
-/// section 2.7): built only by the tests here, from test bytes. It follows the
-/// secret-type rules (zeroizing heap block, no `Debug`, `Clone`, `Serialize`).
-pub(crate) struct FactorBytes(Secret<[u8; FACTOR_LEN]>);
-
-impl FactorBytes {
-    pub(super) fn expose(&self) -> &[u8; FACTOR_LEN] {
-        self.0.expose()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn from_test_bytes(bytes: [u8; FACTOR_LEN]) -> Self {
-        let mut block = Secret::zeroed();
-        block.fill_in_place().copy_from_slice(&bytes);
-        Self(block)
-    }
-}
-
-/// What the user (and the factor port) supplies, one variant per mode.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the factor variants are built by card PS-210")
-)]
+/// What the user and the factor port supply, one variant per mode.
 pub(crate) enum Secrets<'a> {
     /// `pigeon.unlock.v1`.
     PasswordAndFactor {
         password: &'a Password,
-        factor: &'a FactorBytes,
+        factor: &'a GatedFactor,
     },
-    /// `pigeon.unlock.nopw.v1` (desktop, T0). `presence` is what the factor
-    /// adapter reported for the key it uses (ADR 0008 section 2.9 rule 1);
-    /// card PS-210 asks the adapter for it before the factor call, so the gate
-    /// can refuse before any factor, HKDF or AEAD work.
-    NoPassword {
-        factor: &'a FactorBytes,
-        presence: Presence,
-    },
+    /// `pigeon.unlock.nopw.v1` (desktop, T0). The factor carries the presence
+    /// report its own adapter gave for the key (ADR 0008 section 2.9 rule 1),
+    /// asked before the factor call; no caller supplies it.
+    NoPassword { factor: &'a GatedFactor },
     /// `pigeon.unlock.pwonly.v1` (T2).
     PasswordOnly { password: &'a Password },
 }
@@ -83,9 +55,9 @@ impl Secrets<'_> {
 
     /// The adapter's presence report as the gate sees it: only a no-password
     /// factor carries one, so any other input cannot open a no-password wrap.
-    const fn presence(&self) -> Presence {
+    pub(super) const fn presence(&self) -> Presence {
         match self {
-            Self::NoPassword { presence, .. } => *presence,
+            Self::NoPassword { factor } => factor.presence(),
             Self::PasswordAndFactor { .. } | Self::PasswordOnly { .. } => Presence::NotEnforced,
         }
     }
@@ -163,6 +135,7 @@ pub(crate) fn create_with(
     let (wrapped, _) = write(
         &root_key,
         parameters,
+        environment.password_rule,
         secrets,
         environment.memory.read(),
         None,
@@ -230,6 +203,7 @@ pub(crate) fn rewrap_password(
     write(
         &root_key,
         parameters,
+        environment.password_rule,
         new_secrets,
         environment.memory.read(),
         None,
@@ -255,6 +229,7 @@ pub(crate) fn strengthen(
     let (unpinned, elapsed) = write(
         &root_key,
         parameters,
+        environment.password_rule,
         secrets,
         reading,
         Some(environment.clock),
@@ -271,7 +246,15 @@ pub(crate) fn strengthen(
             memory_kib: target,
             ..parameters
         };
-        write(&root_key, raised, secrets, environment.memory.read(), None).ok()
+        write(
+            &root_key,
+            raised,
+            environment.password_rule,
+            secrets,
+            environment.memory.read(),
+            None,
+        )
+        .ok()
     });
     Ok(raised.map_or(unpinned, |(wrapped, _)| wrapped))
 }
@@ -347,7 +330,14 @@ fn raise(
         memory_kib: target,
         pinned: wrap.pinned,
     };
-    write(root_key, parameters, secrets, fresh_reading, None)
-        .ok()
-        .map(|(wrapped, _)| wrapped)
+    write(
+        root_key,
+        parameters,
+        environment.password_rule,
+        secrets,
+        fresh_reading,
+        None,
+    )
+    .ok()
+    .map(|(wrapped, _)| wrapped)
 }

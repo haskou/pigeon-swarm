@@ -23,7 +23,7 @@ const fn device::DeviceId::new(id:u8)->Result<Self,CryptoError>
 const fn device_bundle::VerifiedDeviceBundle::device(&self)->&RemoteDevice
 const fn device_bundle::VerifiedDeviceBundle::version(&self)->u64
 const fn dual_signature::DualSignature::classical(&self)->&[u8;CLASSICAL_SIGNATURE_LEN]
-const fn error::KdfError::is_retryable(&self)->bool
+const fn factor::FactorError::is_key_loss(&self)->bool
 const fn history::HistoryHeader::cipher_id(&self)->u8
 const fn history::HistoryHeader::current(object_id:[u8;OBJECT_ID_LEN])->Self
 const fn history::HistoryHeader::format_version(&self)->u8
@@ -84,11 +84,13 @@ const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::regi
 const fn identity_records::profile::VerifiedProfile::account_id(&self)->&AccountId
 const fn identity_records::profile::VerifiedProfile::content(&self)->&ProfileContent
 const fn identity_records::profile::VerifiedProfile::version(&self)->u64
+const fn kdf::KdfError::is_retryable(&self)->bool
 const fn kdf::UnlockBudget::get(self)->Duration
 const fn local_protection::UpgradeGate::new()->Self
 const fn local_protection::WrappedRootKey::factor_kind_id(&self)->u8
 const fn local_protection::database_key::WrappedDatabaseKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::device_key_wrap::WrappedDeviceAuthKey::to_bytes(&self)->[u8;Self::LEN]
+const fn local_protection::factor_modes::FactorAccess<'a>::new(source:&'a dyn FactorSource,locator:&'a KeyLocator)->Self in impl<'a>
 const fn local_protection::mailbox_key_wrap::WrappedMailboxKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::seed_wrap::SealedSeed::to_bytes(&self)->[u8;Self::LEN]
@@ -159,14 +161,13 @@ derive Clone for error::AlreadyDisplayed
 derive Clone for error::ConfirmError
 derive Clone for error::CryptoError
 derive Clone for error::DirectoryError
-derive Clone for error::HeaderError
 derive Clone for error::IdentityKeyError
-derive Clone for error::KdfError
 derive Clone for error::LocalProtectionError
 derive Clone for error::MailboxRegistrationError
 derive Clone for error::PasswordError
 derive Clone for error::RecordError
 derive Clone for error::SeedError
+derive Clone for factor::FactorError
 derive Clone for history::HistoryHeader
 derive Clone for history::error::HistoryError
 derive Clone for identity::IdentityPublicKey
@@ -202,11 +203,14 @@ derive Clone for identity_records::linking_bundle::verified::VerifiedLinkingBund
 derive Clone for identity_records::profile::ProfileContent
 derive Clone for identity_records::profile::VerifiedProfile
 derive Clone for intro_read_proof::IntroReadProof
+derive Clone for kdf::HeaderError
+derive Clone for kdf::KdfError
 derive Clone for kdf::RamPolicy
 derive Clone for kdf::UnlockBudget
 derive Clone for local_protection::WrappedRootKey
 derive Clone for local_protection::database_key::WrappedDatabaseKey
 derive Clone for local_protection::device_key_wrap::WrappedDeviceAuthKey
+derive Clone for local_protection::factor_modes::FactorAccess
 derive Clone for local_protection::mailbox_key_wrap::WrappedMailboxKey
 derive Clone for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 derive Clone for local_protection::seed_wrap::SealedSeed
@@ -241,14 +245,13 @@ derive Copy for error::AlreadyDisplayed
 derive Copy for error::ConfirmError
 derive Copy for error::CryptoError
 derive Copy for error::DirectoryError
-derive Copy for error::HeaderError
 derive Copy for error::IdentityKeyError
-derive Copy for error::KdfError
 derive Copy for error::LocalProtectionError
 derive Copy for error::MailboxRegistrationError
 derive Copy for error::PasswordError
 derive Copy for error::RecordError
 derive Copy for error::SeedError
+derive Copy for factor::FactorError
 derive Copy for history::HistoryHeader
 derive Copy for history::error::HistoryError
 derive Copy for identity::IdentityPublicKey
@@ -266,8 +269,11 @@ derive Copy for identity_records::linking_bundle::confirm_proof::LinkingConfirmP
 derive Copy for identity_records::linking_bundle::error::LinkingBundleError
 derive Copy for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Copy for intro_read_proof::IntroReadProof
+derive Copy for kdf::HeaderError
+derive Copy for kdf::KdfError
 derive Copy for kdf::RamPolicy
 derive Copy for kdf::UnlockBudget
+derive Copy for local_protection::factor_modes::FactorAccess
 derive Copy for mailbox_key::MailboxPublicKey
 derive Copy for mailbox_key::MailboxSignature
 derive Copy for mailbox_proof::MailboxProofError
@@ -295,14 +301,13 @@ derive Debug for error::AlreadyDisplayed
 derive Debug for error::ConfirmError
 derive Debug for error::CryptoError
 derive Debug for error::DirectoryError
-derive Debug for error::HeaderError
 derive Debug for error::IdentityKeyError
-derive Debug for error::KdfError
 derive Debug for error::LocalProtectionError
 derive Debug for error::MailboxRegistrationError
 derive Debug for error::PasswordError
 derive Debug for error::RecordError
 derive Debug for error::SeedError
+derive Debug for factor::FactorError
 derive Debug for history::HistoryHeader
 derive Debug for history::error::HistoryError
 derive Debug for identity::IdentityPublicKey
@@ -335,6 +340,8 @@ derive Debug for identity_records::linking_bundle::fingerprint::LinkingFingerpri
 derive Debug for identity_records::profile::ProfileContent
 derive Debug for identity_records::profile::VerifiedProfile
 derive Debug for intro_read_proof::IntroReadProof
+derive Debug for kdf::HeaderError
+derive Debug for kdf::KdfError
 derive Debug for kdf::RamPolicy
 derive Debug for kdf::UnlockBudget
 derive Debug for local_protection::UpgradeGate
@@ -368,14 +375,13 @@ derive Eq for error::AlreadyDisplayed
 derive Eq for error::ConfirmError
 derive Eq for error::CryptoError
 derive Eq for error::DirectoryError
-derive Eq for error::HeaderError
 derive Eq for error::IdentityKeyError
-derive Eq for error::KdfError
 derive Eq for error::LocalProtectionError
 derive Eq for error::MailboxRegistrationError
 derive Eq for error::PasswordError
 derive Eq for error::RecordError
 derive Eq for error::SeedError
+derive Eq for factor::FactorError
 derive Eq for history::HistoryHeader
 derive Eq for history::error::HistoryError
 derive Eq for identity::IdentityPublicKey
@@ -406,6 +412,8 @@ derive Eq for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Eq for identity_records::profile::ProfileContent
 derive Eq for identity_records::profile::VerifiedProfile
 derive Eq for intro_read_proof::IntroReadProof
+derive Eq for kdf::HeaderError
+derive Eq for kdf::KdfError
 derive Eq for kdf::RamPolicy
 derive Eq for kdf::UnlockBudget
 derive Eq for local_protection::WrappedRootKey
@@ -436,17 +444,18 @@ derive Error for error::AlreadyDisplayed
 derive Error for error::ConfirmError
 derive Error for error::CryptoError
 derive Error for error::DirectoryError
-derive Error for error::HeaderError
 derive Error for error::IdentityKeyError
-derive Error for error::KdfError
 derive Error for error::LocalProtectionError
 derive Error for error::MailboxRegistrationError
 derive Error for error::PasswordError
 derive Error for error::RecordError
 derive Error for error::SeedError
+derive Error for factor::FactorError
 derive Error for history::error::HistoryError
 derive Error for identity_records::device_list::observation::error::ObservationError
 derive Error for identity_records::linking_bundle::error::LinkingBundleError
+derive Error for kdf::HeaderError
+derive Error for kdf::KdfError
 derive Error for mailbox_proof::MailboxProofError
 derive Error for secret_payload::SecretPayloadError
 derive Error for session::binding::BindingError
@@ -476,14 +485,13 @@ derive PartialEq for error::AlreadyDisplayed
 derive PartialEq for error::ConfirmError
 derive PartialEq for error::CryptoError
 derive PartialEq for error::DirectoryError
-derive PartialEq for error::HeaderError
 derive PartialEq for error::IdentityKeyError
-derive PartialEq for error::KdfError
 derive PartialEq for error::LocalProtectionError
 derive PartialEq for error::MailboxRegistrationError
 derive PartialEq for error::PasswordError
 derive PartialEq for error::RecordError
 derive PartialEq for error::SeedError
+derive PartialEq for factor::FactorError
 derive PartialEq for history::HistoryHeader
 derive PartialEq for history::error::HistoryError
 derive PartialEq for identity::IdentityPublicKey
@@ -514,6 +522,8 @@ derive PartialEq for identity_records::linking_bundle::fingerprint::LinkingFinge
 derive PartialEq for identity_records::profile::ProfileContent
 derive PartialEq for identity_records::profile::VerifiedProfile
 derive PartialEq for intro_read_proof::IntroReadProof
+derive PartialEq for kdf::HeaderError
+derive PartialEq for kdf::KdfError
 derive PartialEq for kdf::RamPolicy
 derive PartialEq for kdf::UnlockBudget
 derive PartialEq for local_protection::WrappedRootKey
@@ -545,14 +555,13 @@ derive PartialOrd for identity_records::device_list::observation::notice::OwnDev
 enum error::ConfirmError
 enum error::CryptoError
 enum error::DirectoryError
-enum error::HeaderError
 enum error::IdentityKeyError
-enum error::KdfError
 enum error::LocalProtectionError
 enum error::MailboxRegistrationError
 enum error::PasswordError
 enum error::RecordError
 enum error::SeedError
+enum factor::FactorError
 enum history::error::HistoryError
 enum identity_records::device_join::AcceptOutcome
 enum identity_records::device_join::StaleOutcome
@@ -564,6 +573,8 @@ enum identity_records::device_list::observation::notice::NoticeAnswerState
 enum identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 enum identity_records::device_list::observation::observed_set::ObservedKeyState
 enum identity_records::linking_bundle::error::LinkingBundleError
+enum kdf::HeaderError
+enum kdf::KdfError
 enum kdf::RamPolicy
 enum mailbox_proof::MailboxProofError
 enum mailbox_registration::RegistrationOutcome
@@ -619,6 +630,7 @@ fn dual_signature::DualSignature::from_parts(classical:&[u8],post_quantum:&[u8])
 fn dual_signature::DualSignature::post_quantum(&self)->&[u8;PQ_SIGNATURE_LEN]
 fn dual_signature::dual_sign(identity:&IdentityPrivateKey,identity_pq:&IdentityPqKey,domain:&[u8],fields:&[u8])->Result<DualSignature,CryptoError>
 fn dual_signature::dual_verify(identity:&IdentityPublicKey,identity_pq:&IdentityPqPublicKey,pinned_pq:Option<&IdentityPqPublicKey>,domain:&[u8],fields:&[u8],signature:&DualSignature)->Result<(),CryptoError>
+fn factor::derive_factor(source:&dyn FactorSource,locator:&KeyLocator)->Result<Factor,FactorError>
 fn history::HistoryHeader::from_parts(format_version:u8,cipher_id:u8,key_version:u8,object_id:[u8;OBJECT_ID_LEN])->Result<Self,HistoryError>
 fn history::HistoryHeader::parse(object:&[u8])->Result<Self,HistoryError>
 fn history::open::open_object(seed:&Seed,object:&[u8],cap:u32,expected_object_id:Option<&[u8;OBJECT_ID_LEN]>)->Result<Zeroizing<Vec<u8>>,HistoryError>
@@ -735,6 +747,9 @@ fn local_protection::database_key::open_database_key(root_key:&RootKey,wrapped:&
 fn local_protection::device_key_wrap::DeviceAuthKey::open(root_key:&RootKey,wrapped:&WrappedDeviceAuthKey,registration_id:RegistrationId)->Result<Self,LocalProtectionError>
 fn local_protection::device_key_wrap::DeviceAuthKey::wrap(&self,root_key:&RootKey,registration_id:RegistrationId)->Result<WrappedDeviceAuthKey,LocalProtectionError>
 fn local_protection::device_key_wrap::WrappedDeviceAuthKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
+fn local_protection::factor_modes::change_password_with_factor(current:&WrappedRootKey,old_password:&Password,new_password:&Password,access:FactorAccess<'_>,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
+fn local_protection::factor_modes::create_with_factor(password:Option<&Password>,access:FactorAccess<'_>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
+fn local_protection::factor_modes::unlock_with_factor(wrapped:&WrappedRootKey,password:Option<&Password>,access:FactorAccess<'_>,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::MailboxKey::open(root_key:&RootKey,wrapped:&WrappedMailboxKey,public_key:&MailboxPublicKey)->Result<Self,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::MailboxKey::wrap(&self,root_key:&RootKey)->Result<WrappedMailboxKey,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::MailboxWriteKey::open(root_key:&RootKey,wrapped:&WrappedMailboxWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
@@ -860,9 +875,11 @@ fn write_grant::WriteGrant::parse_prefix(bytes:&[u8])->Result<(Self,usize),Write
 fn write_grant::WriteGrant::registration_version(&self)->u64
 fn write_grant::WriteGrant::write_key(&self)->&MailboxWriteKey
 impl Default for kdf::UnlockBudget
+impl From<FactorSourceError> for factor::FactorError
 impl HeldSessions for session::first_message::Vec<Session>
 impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
+impl ZeroizeOnDrop for factor::Factor
 impl ZeroizeOnDrop for identity::IdentityPrivateKey
 impl ZeroizeOnDrop for identity_pq::IdentityPqKey
 impl ZeroizeOnDrop for identity_records::linking_bundle::temporary::TemporaryIdentity
@@ -895,6 +912,7 @@ mod device_bundle
 mod device_fingerprint
 mod dual_signature
 mod error
+mod factor
 mod history
 mod history::error
 mod history::open
@@ -930,6 +948,7 @@ mod kdf
 mod local_protection
 mod local_protection::database_key
 mod local_protection::device_key_wrap
+mod local_protection::factor_modes
 mod local_protection::hedge_key
 mod local_protection::mailbox_key_wrap
 mod local_protection::prekey_wrap
@@ -967,6 +986,7 @@ struct device_bundle::VerifiedDeviceBundle
 struct device_fingerprint::DeviceFingerprint
 struct dual_signature::DualSignature
 struct error::AlreadyDisplayed
+struct factor::Factor
 struct history::HistoryHeader
 struct history::padded::PaddedPlaintext
 struct identity::IdentityPrivateKey
@@ -1007,6 +1027,7 @@ struct local_protection::WrappedRootKey
 struct local_protection::database_key::DatabaseKey
 struct local_protection::database_key::WrappedDatabaseKey
 struct local_protection::device_key_wrap::WrappedDeviceAuthKey
+struct local_protection::factor_modes::FactorAccess
 struct local_protection::hedge_key::HedgeKey
 struct local_protection::mailbox_key_wrap::WrappedMailboxKey
 struct local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
@@ -1072,25 +1093,12 @@ variant error::DirectoryError::InvalidKey
 variant error::DirectoryError::InvalidSignature
 variant error::DirectoryError::PrekeyIdsExhausted
 variant error::DirectoryError::WrongAccount
-variant error::HeaderError::Alg
-variant error::HeaderError::LanesNotFixed
-variant error::HeaderError::Length
-variant error::HeaderError::MemoryAboveCap
-variant error::HeaderError::MemoryBelowFloor
-variant error::HeaderError::MemoryNotStep
-variant error::HeaderError::TimeNotFixed
-variant error::HeaderError::Version
 variant error::IdentityKeyError::BadLength
 variant error::IdentityKeyError::BadType
 variant error::IdentityKeyError::NotACurvePoint
 variant error::IdentityKeyError::NotCanonical
-variant error::KdfError::AllocFailed
-variant error::KdfError::Argon2
-variant error::KdfError::BudgetOutOfRange
-variant error::KdfError::Header(HeaderError)
-variant error::KdfError::Internal
-variant error::KdfError::NotEnoughMemory{needed:u64,available:u64}
 variant error::LocalProtectionError::DuplicateOneTimePrekeyId
+variant error::LocalProtectionError::Factor(FactorError)
 variant error::LocalProtectionError::FormatVersionBelowFloor
 variant error::LocalProtectionError::FormatVersionUnknown
 variant error::LocalProtectionError::InputsDoNotMatchMode
@@ -1129,6 +1137,9 @@ variant error::SeedError::InvalidCharacter{index:usize}
 variant error::SeedError::TooLong
 variant error::SeedError::TooShort
 variant error::SeedError::WrongLength
+variant factor::FactorError::Internal
+variant factor::FactorError::KeyLost(KeyLossReason)
+variant factor::FactorError::Temporary(TemporaryReason)
 variant history::error::HistoryError::AuthenticationFailed
 variant history::error::HistoryError::CipherBelowFloor
 variant history::error::HistoryError::CipherUnknown
@@ -1185,6 +1196,20 @@ variant identity_records::linking_bundle::error::LinkingBundleError::KeyType
 variant identity_records::linking_bundle::error::LinkingBundleError::Length
 variant identity_records::linking_bundle::error::LinkingBundleError::RegistrationId
 variant identity_records::linking_bundle::error::LinkingBundleError::Version
+variant kdf::HeaderError::Alg
+variant kdf::HeaderError::LanesNotFixed
+variant kdf::HeaderError::Length
+variant kdf::HeaderError::MemoryAboveCap
+variant kdf::HeaderError::MemoryBelowFloor
+variant kdf::HeaderError::MemoryNotStep
+variant kdf::HeaderError::TimeNotFixed
+variant kdf::HeaderError::Version
+variant kdf::KdfError::AllocFailed
+variant kdf::KdfError::Argon2
+variant kdf::KdfError::BudgetOutOfRange
+variant kdf::KdfError::Header(HeaderError)
+variant kdf::KdfError::Internal
+variant kdf::KdfError::NotEnoughMemory{needed:u64,available:u64}
 variant kdf::RamPolicy::Checked
 variant kdf::RamPolicy::Proceed
 variant mailbox_proof::MailboxProofError::DigestLength

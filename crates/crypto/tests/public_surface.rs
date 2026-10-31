@@ -27,9 +27,10 @@ use pigeon_crypto::dual_signature::{
     CLASSICAL_SIGNATURE_LEN, DualSignature, dual_sign, dual_verify,
 };
 use pigeon_crypto::error::{
-    AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, IdentityKeyError, KdfError,
+    AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, IdentityKeyError,
     LocalProtectionError, MailboxRegistrationError, PasswordError, RecordError, SeedError,
 };
+use pigeon_crypto::factor::{Factor, derive_factor};
 use pigeon_crypto::history::error::HistoryError;
 use pigeon_crypto::history::open::open_object;
 use pigeon_crypto::history::padded::PaddedPlaintext;
@@ -65,11 +66,14 @@ use pigeon_crypto::identity_records::profile::{
 };
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner, check_newer};
 use pigeon_crypto::intro_read_proof::IntroReadProof;
-use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
+use pigeon_crypto::kdf::{KdfError, RamPolicy, UnlockBudget};
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
+use pigeon_crypto::local_protection::factor_modes::{
+    FactorAccess, change_password_with_factor, create_with_factor, unlock_with_factor,
+};
 use pigeon_crypto::local_protection::hedge_key::HedgeKey;
 use pigeon_crypto::local_protection::mailbox_key_wrap::{
     WrappedMailboxKey, WrappedMailboxWriteKey,
@@ -902,4 +906,41 @@ fn every_provisioning_function_has_the_documented_signature() {
         &VerifiedDeviceList,
         &SecretPayload,
     ) -> Result<Vec<u8>, ProvisioningError> = BoundProvisioning::seal_reply;
+}
+
+/// PS-210 (ADR 0008 sections 2.7-2.9): the factor module and the factor modes
+/// of the root-key wrap. Every entry takes the adapter itself
+/// (`dyn FactorSource`), never a factor value or a presence report.
+#[test]
+fn every_factor_function_has_the_documented_signature() {
+    use pigeon_crypto::factor::FactorError;
+    use pigeon_platform::keystore::{FactorSource, FactorSourceError, KeyLocator};
+
+    let _: fn(&dyn FactorSource, &KeyLocator) -> Result<Factor, FactorError> = derive_factor;
+    let _: fn(&FactorError) -> bool = FactorError::is_key_loss;
+    let _: fn(FactorSourceError) -> FactorError = FactorError::from;
+    // The lifetime is the impl's (early bound), so the binding names one.
+    let _: fn(&'static dyn FactorSource, &'static KeyLocator) -> FactorAccess<'static> =
+        FactorAccess::new;
+    let _: for<'a, 'b> fn(
+        Option<&Password>,
+        FactorAccess<'a>,
+        &Seed,
+        &dyn Clock,
+        &UnlockEnvironment<'b>,
+    ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> = create_with_factor;
+    let _: for<'a, 'b> fn(
+        &WrappedRootKey,
+        Option<&Password>,
+        FactorAccess<'a>,
+        RamPolicy,
+        &UnlockEnvironment<'b>,
+    ) -> Result<Unlocked, LocalProtectionError> = unlock_with_factor;
+    let _: for<'a, 'b> fn(
+        &WrappedRootKey,
+        &Password,
+        &Password,
+        FactorAccess<'a>,
+        &UnlockEnvironment<'b>,
+    ) -> Result<WrappedRootKey, LocalProtectionError> = change_password_with_factor;
 }

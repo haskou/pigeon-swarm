@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `T1Value` in the current scope
+ --> tests/ui/fail/t1_value_default.rs:6:18
+  |
+6 |         T1Value::default()
+  |                  ^^^^^^^ associated function or constant not found in `T1Value`
+  |
+note: if you're trying to build a new `T1Value`, consider using `T1Value::zeroed` which returns `T1Value`
+ --> $WORKSPACE/crates/platform/src/keystore.rs
+  |
+  |     pub fn zeroed() -> Self {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^

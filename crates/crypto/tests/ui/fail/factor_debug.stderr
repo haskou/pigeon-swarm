@@ -1,0 +1,8 @@
+error[E0277]: `pigeon_crypto::factor::Factor` doesn't implement `Debug`
+ --> tests/ui/fail/factor_debug.rs:6:18
+  |
+6 |         format!("{secret:?}")
+  |                  ^^^^^^^^^^ `pigeon_crypto::factor::Factor` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `pigeon_crypto::factor::Factor`
+  = note: required for `&pigeon_crypto::factor::Factor` to implement `Debug`

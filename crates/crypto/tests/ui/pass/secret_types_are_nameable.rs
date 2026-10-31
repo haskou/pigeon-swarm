@@ -3,6 +3,7 @@
 //! exact paths the fail tests import, and can be moved and borrowed.
 use pigeon_crypto::creation::PendingSeed;
 use pigeon_crypto::device_auth::DeviceAuthKey;
+use pigeon_crypto::factor::Factor;
 use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
@@ -14,6 +15,7 @@ use pigeon_crypto::password::Password;
 use pigeon_crypto::secret_payload::SecretPayload;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::write_grant::WriteGrant;
+use pigeon_platform::keystore::{RawOutput, T1Value};
 
 fn borrow(
     _: &Seed,
@@ -30,6 +32,9 @@ fn borrow(
     _: &MailboxWriteKey,
     _: &SecretPayload,
     _: &WriteGrant,
+    _: &Factor,
+    _: &RawOutput,
+    _: &T1Value,
 ) {
 }
 
@@ -48,6 +53,9 @@ fn consume(
     _: MailboxWriteKey,
     _: SecretPayload,
     _: WriteGrant,
+    _: Factor,
+    _: RawOutput,
+    _: T1Value,
 ) {
 }
 

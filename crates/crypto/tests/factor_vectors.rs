@@ -4,12 +4,13 @@
 //! `hmac` and `sha2` (real primitives, no mocks), so the normative vectors
 //! cannot drift from their definition or from the ADR text.
 //!
-//! What this file does not check: the RFC 9380 `hash_to_curve` peer points
-//! and the ECDH rows. `p256` is not a dependency of this crate yet; those rows
-//! are reproduced by the two independent oracles of
-//! `tests/vectors/reproduce.sh` (`RustCrypto` `p256` and `@noble/curves`, both
-//! also checked against RFC 9380 Appendix J.1.1), and card PS-210, which adds
-//! the factor module and `p256`, asserts them here (ADR 0008 section 2.11).
+//! The RFC 9380 `hash_to_curve` peer points are checked here with the crate's
+//! own `p256` (card PS-210), after the five RFC 9380 Appendix J.1.1 vectors of
+//! the suite. The ECDH rows and `derive_factor` itself are checked by the unit
+//! tests of the factor module (`src/factor/tests.rs`), which drive the real
+//! module with a software key of the device scalar; the two independent
+//! oracles of `tests/vectors/reproduce.sh` (`RustCrypto` `p256` and
+//! `@noble/curves`) reproduce every row as well (ADR 0008 section 2.11).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -22,10 +23,18 @@ use std::collections::BTreeMap;
 
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
+use p256::NistP256;
+use p256::elliptic_curve::sec1::ToSec1Point as _;
+use p256::hash2curve::GroupDigest as _;
 use sha2::{Digest, Sha256};
 use support::{from_hex, hex};
 
 const VECTOR_FILE: &str = include_str!("vectors/factor_kat.txt");
+/// RFC 9380 Appendix J.1.1, suite `P256_XMD:SHA-256_SSWU_RO_`: hex message,
+/// `P.x`, `P.y`, tab-separated.
+const RFC9380_J11_FILE: &str = include_str!("vectors/rfc9380_j11_p256_ro.tsv");
+/// The DST of the RFC 9380 Appendix J.1.1 vectors.
+const RFC9380_J11_DST: &[u8] = b"QUUX-V01-CS02-with-P256_XMD:SHA-256_SSWU_RO_";
 /// ADR 0008, relative to this crate; read at run time (a compile-time include
 /// would pull a file from outside the crate into its sources, which the
 /// `source-scope` guard forbids).
@@ -305,6 +314,50 @@ fn adr_0008_prints_the_same_vectors_as_the_file() {
         assert!(
             adr.lines().any(|text| text.trim() == line),
             "ADR 0008 lacks `{line}`"
+        );
+    }
+}
+
+/// RFC 9380 `hash_to_curve` with the suite `P256_XMD:SHA-256_SSWU_RO_`, SEC1
+/// uncompressed, from the crate's own `p256` (ADR 0008 section 2.6).
+fn hash_to_curve(dst: &[u8], message: &[u8]) -> String {
+    let point = NistP256::hash_from_bytes(&[message], &[dst]).expect("hash_to_curve");
+    hex(point.to_affine().to_sec1_point(false).as_bytes())
+}
+
+/// The suite is checked against the standard before any Pigeon point: all
+/// five RFC 9380 Appendix J.1.1 vectors.
+#[test]
+fn the_crates_p256_reproduces_the_rfc_9380_j11_vectors() {
+    let mut matched = 0;
+    for line in RFC9380_J11_FILE
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let fields: Vec<&str> = line.split('\t').collect();
+        assert_eq!(fields.len(), 3, "{line}");
+        let message = from_hex(fields[0]);
+        assert_eq!(
+            hash_to_curve(RFC9380_J11_DST, &message),
+            format!("04{}{}", fields[1], fields[2]),
+            "message {}",
+            fields[0]
+        );
+        matched += 1;
+    }
+    assert_eq!(matched, 5);
+}
+
+/// ADR 0008 section 2.8 rule 3 and 2.11: each peer point is
+/// `hash_to_curve(msg = empty, DST = pigeon.factor.<kind>.peer.v1)`.
+#[test]
+fn peer_points_are_hash_to_curve_of_the_empty_message_under_their_dst() {
+    let vectors = vectors();
+    for (kind, dst) in PEER_POINT_DSTS {
+        assert_eq!(
+            hash_to_curve(dst.as_bytes(), b""),
+            value(&vectors, &format!("{kind}.peer_pub")),
+            "{kind}"
         );
     }
 }

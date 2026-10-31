@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&RawOutput`
+ --> tests/ui/fail/raw_output_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &RawOutput
+  |         |
+  |         &RawOutput
+  |
+note: `RawOutput` does not implement `PartialEq`
+ --> $WORKSPACE/crates/platform/src/keystore.rs
+  |
+  | pub struct RawOutput {
+  | ^^^^^^^^^^^^^^^^^^^^ `RawOutput` is defined in another crate

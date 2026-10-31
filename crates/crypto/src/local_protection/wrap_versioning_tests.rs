@@ -14,9 +14,11 @@
 
 use std::time::Duration;
 
+use pigeon_platform::capability::Presence;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 
-use super::engine::{self, FactorBytes, Secrets};
+use super::engine::{self, Secrets};
+use super::factor_modes::GatedFactor;
 use super::format::{FORMAT_VERSION, MIN_FORMAT_VERSION};
 use super::{
     MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey,
@@ -87,7 +89,7 @@ fn the_frozen_v1_password_and_factor_wrap_unlocks_with_its_password_and_factor()
     let _lock = exclusive_memory_lock();
     let wrapped = WrappedRootKey::from_bytes(&frozen_wrap("password-and-factor")).expect("v1");
     let password = Password::for_unlock(PASSWORD).expect("password");
-    let factor = FactorBytes::from_test_bytes([0x5a; 32]);
+    let factor = GatedFactor::from_test_bytes([0x5a; 32], Presence::NotEnforced);
     let secrets = Secrets::PasswordAndFactor {
         password: &password,
         factor: &factor,
@@ -109,7 +111,7 @@ fn the_frozen_v1_password_and_factor_wrap_stays_closed_to_a_wrong_factor() {
     let _lock = exclusive_memory_lock();
     let wrapped = WrappedRootKey::from_bytes(&frozen_wrap("password-and-factor")).expect("v1");
     let password = Password::for_unlock(PASSWORD).expect("password");
-    let wrong = FactorBytes::from_test_bytes([0x5b; 32]);
+    let wrong = GatedFactor::from_test_bytes([0x5b; 32], Presence::NotEnforced);
     let secrets = Secrets::PasswordAndFactor {
         password: &password,
         factor: &wrong,

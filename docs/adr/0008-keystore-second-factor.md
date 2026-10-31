@@ -269,9 +269,10 @@ pub enum Availability { Present, Absent, Temporary(TemporaryReason) }   // 2.3 r
 pub trait FactorSource: Send + Sync {
     fn kind(&self) -> FactorKind;
     fn available(&self) -> Availability;
-    fn create(&self, locator: &mut KeyLocator, value: Option<&Zeroizing<[u8; 32]>>) -> Result<(), FactorSourceError>;
+    fn presence(&self, locator: &KeyLocator) -> Presence;           // [PS-210] 2.9 rule 1, asked before raw_output
+    fn create(&self, locator: &mut KeyLocator, value: Option<&T1Value>) -> Result<(), FactorSourceError>; // [PS-210] rule 5
     fn raw_output(&self, locator: &KeyLocator, input: HardwareInput<'_>, out: &mut RawOutput)
-        -> Result<(), FactorSourceError>;
+        -> Result<usize, FactorSourceError>;                       // [PS-210] the count written (rule 1)
 }
 ```
 
@@ -280,6 +281,17 @@ pub trait FactorSource: Send + Sync {
 pub struct Factor(/* Zeroizing<[u8; 32]> in the locked-allocation handle of ADR 0001 rule 11 once PS-080 is Done */);
 pub fn derive_factor(source: &dyn FactorSource, locator: &KeyLocator) -> Result<Factor, FactorError>;
 ```
+
+**[PS-210] As built.** The port is `crates/platform/src/keystore.rs`; `Presence` is the one of
+`pigeon_platform::capability` (PS-307). The sketch gains `presence` (the "presence enforced" report of 2.9 rule 1,
+asked by `crypto` from the adapter of the wrap's kind before any `raw_output` call, so the gate never takes a
+presence claim from a caller), `raw_output` returns the count it wrote, and `create` takes the sealed `T1Value` (a
+boxed `Zeroizing<[u8; 32]>` without `Debug`, `Display`, `Clone`, `Copy`, `Serialize`, `Deserialize`, `Default`, `Eq`
+or `Hash`, rule 5) instead of a bare `Zeroizing<[u8; 32]>`. The factor module is
+`crates/crypto/src/factor.rs` (`Factor`, `derive_factor`); the factor modes of the root-key wrap take the adapter
+itself (`pigeon_crypto::local_protection::factor_modes`: `FactorAccess`, `create_with_factor`,
+`unlock_with_factor`, `change_password_with_factor`), never a factor or a presence value, and run, in this order,
+the kind check of rule 4, the presence report, `check_mode`, the input/mode check and only then the factor call.
 
 Rules:
 1. **The buffer is Rust's.** `crypto` allocates the `RawOutput` (through the locked-allocation port of ADR 0001
@@ -653,3 +665,4 @@ the node image (one-time pull).
 | 2026-10-23 | PS-226 | D3 decided by the user: the T0 no-password mode requires user presence and is not offered where presence is unavailable (Linux, the web); the password is mandatory on mobile in v1 (header, 2.3 rule 2, 2.5 D3, section 3). Spec §3.3 and the decision log carry the same text; no change to the constructions of 2.8; the pairs of 2.9 change: the no-password row loses `0x04`, `0x03` needs the Windows Hello presence policy, and the adapter reports "presence enforced" (2.9 rule 1). The code gate is a separate crypto card |
 | 2026-10-24 | PS-189 | New 2.12: the no-password presence rule as shipped by PS-307 (`check_mode`), a table of what same-user malware can do per tier, the statement that with a password the T0 factor has no presence requirement and presence protects only the no-password mode, and the threat-model sentence proposed for spec §9 |
 | 2026-10-30 | PS-327 (technical-director) | 2.3 rule 7 (b) note marked done (PS-189 put it into `docs/security/threat-model.md` section 2.3); the 2.12 threat-model text is now the last risk bullet of spec §9, which links the threat model. No rule changes |
+| 2026-10-31 | PS-210 | Implementation record of 2.7-2.11, no change to a kind, label, DST, construction or vector: the port lives in `crates/platform/src/keystore.rs` and gains `presence(&locator)` (2.9 rule 1, asked before `raw_output`) and the written count as the return of `raw_output` (2.7 rule 1); `create` takes the sealed `T1Value` (2.7 rule 5); the factor module `crates/crypto/src/factor.rs` with `p256` =0.14.0 (`arithmetic`, `group-digest`; resolved with `elliptic-curve` 0.14.3, `hash2curve` 0.14.0, `primeorder` 0.14.0, `primefield` 0.14.0); the tests named in 2.8 rules 2 and 3 and the peer-point rows of 2.11 bound in the crate; the factor modes of the root-key wrap take the adapter, never a presence value |

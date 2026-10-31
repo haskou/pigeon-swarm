@@ -8,14 +8,15 @@
 
 use std::time::Duration;
 
+use pigeon_platform::capability::NoPasswordCapability;
 use pigeon_platform::memory::MemInfo;
 use zeroize::Zeroizing;
 
 use super::engine::Secrets;
 use super::format::{KeySource, NONCE_LEN, SEALED_LEN, Wrap, preamble_bytes};
 use super::hedge_key::HedgeKey;
-use super::mode::{FactorKindId, Mode};
-use super::{MonotonicClock, RootKey, WrappedRootKey, seal};
+use super::mode::{FactorKindId, Mode, NoPasswordConditions, check_mode};
+use super::{MonotonicClock, PasswordRule, RootKey, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
 use crate::kdf::RamPolicy;
 use crate::kdf::combine::{self, WRAP_KEY_LEN};
@@ -36,13 +37,29 @@ pub(super) struct Parameters {
 /// Seals `root_key` under fresh randomness and checks that the result opens
 /// again with the same key (ADR 0002 section 2.5 step 5). Always
 /// [`RamPolicy::Checked`]: a write is never the "Try anyway" call.
+///
+/// The (mode, kind) pair is checked here again, with the caller's `rule`,
+/// this build's platform capability and the presence report carried by
+/// `secrets`, before any randomness, HKDF or AEAD (defence in depth, ADR 0008
+/// section 2.9 rule 1, security-lead PS-307): every caller already checked
+/// it, so a refusal here means a caller skipped the gate.
 pub(super) fn write(
     root_key: &RootKey,
     parameters: Parameters,
+    rule: PasswordRule,
     secrets: &Secrets<'_>,
     reading: Option<MemInfo>,
     clock: Option<&dyn MonotonicClock>,
 ) -> Result<(WrappedRootKey, Option<Duration>), LocalProtectionError> {
+    check_mode(
+        NoPasswordConditions {
+            rule,
+            capability: NoPasswordCapability::CURRENT,
+            presence: secrets.presence(),
+        },
+        parameters.mode,
+        parameters.kind,
+    )?;
     // ADR 0013 rows 5 and 6: salt and nonce are hedged with `HK`; the salt is
     // bound to the preamble, the nonce to the root key and the full AAD.
     let hedge_key = HedgeKey::derive(root_key)?;
@@ -59,7 +76,7 @@ pub(super) fn write(
     let key_source = if parameters.mode.takes_password() {
         KeySource::Password(
             KdfHeader::with_memory(parameters.memory_kib, salt)
-                .map_err(crate::error::KdfError::from)?,
+                .map_err(crate::kdf::KdfError::from)?,
         )
     } else {
         KeySource::NoPassword(salt)
@@ -116,7 +133,7 @@ pub(super) fn wrap_key(
         {
             let (pw_key, elapsed) = timed_pw_key(password, header)?;
             Ok((
-                combine::password_and_factor(&pw_key, factor.expose())?,
+                combine::password_and_factor(&pw_key, factor.factor().expose())?,
                 elapsed,
             ))
         }
@@ -126,10 +143,10 @@ pub(super) fn wrap_key(
             let (pw_key, elapsed) = timed_pw_key(password, header)?;
             Ok((combine::password_only(&pw_key)?, elapsed))
         }
-        (Secrets::NoPassword { factor, .. }, KeySource::NoPassword(salt))
+        (Secrets::NoPassword { factor }, KeySource::NoPassword(salt))
             if wrap.mode == Mode::NoPassword =>
         {
-            Ok((combine::factor_only(factor.expose(), salt)?, None))
+            Ok((combine::factor_only(factor.factor().expose(), salt)?, None))
         }
         _ => Err(LocalProtectionError::InputsDoNotMatchMode),
     }

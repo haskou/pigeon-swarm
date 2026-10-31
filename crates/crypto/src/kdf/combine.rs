@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 
 use super::derivation::PW_KEY_LEN;
 use super::header::SALT_LEN;
-use crate::error::KdfError;
+use crate::kdf::KdfError;
 
 /// `info` of the password-and-factor wrap key (ADR 0002 section 2.6).
 pub(crate) const LABEL_UNLOCK: &[u8] = b"pigeon.unlock.v1";

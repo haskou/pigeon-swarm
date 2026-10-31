@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `pigeon_crypto::factor::Factor` in the current scope
+ --> tests/ui/fail/factor_default.rs:6:17
+  |
+6 |         Factor::default()
+  |                 ^^^^^^^ associated function or constant not found in `pigeon_crypto::factor::Factor`

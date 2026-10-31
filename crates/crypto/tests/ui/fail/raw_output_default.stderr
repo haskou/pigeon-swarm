@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `RawOutput` in the current scope
+ --> tests/ui/fail/raw_output_default.rs:6:20
+  |
+6 |         RawOutput::default()
+  |                    ^^^^^^^ associated function or constant not found in `RawOutput`
+  |
+note: if you're trying to build a new `RawOutput`, consider using `RawOutput::with_length` which returns `Option<RawOutput>`
+ --> $WORKSPACE/crates/platform/src/keystore.rs
+  |
+  |     pub fn with_length(length: usize) -> Option<Self> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

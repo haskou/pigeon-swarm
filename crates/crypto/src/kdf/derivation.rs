@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 use super::header::{KdfHeader, LANES, PASSES};
 use super::{BYTES_PER_KIB, RamPolicy};
-use crate::error::KdfError;
+use crate::kdf::KdfError;
 use crate::password::Password;
 
 /// Length of `pw_key` (ADR 0002 section 2.1).

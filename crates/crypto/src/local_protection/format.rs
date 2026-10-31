@@ -113,7 +113,7 @@ impl Wrap {
             }
             Mode::PasswordAndFactor | Mode::PasswordOnly => {
                 let (header, rest) = body.split_at(HEADER_LEN);
-                let header = KdfHeader::decode(header).map_err(crate::error::KdfError::from)?;
+                let header = KdfHeader::decode(header).map_err(crate::kdf::KdfError::from)?;
                 (KeySource::Password(header), rest)
             }
         };
@@ -197,7 +197,7 @@ fn to_array<const N: usize>(bytes: &[u8]) -> Result<[u8; N], LocalProtectionErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::{HeaderError, KdfError};
+    use crate::kdf::{HeaderError, KdfError};
 
     fn header() -> KdfHeader {
         KdfHeader::with_memory(262_144, [7; SALT_LEN]).expect("floor")

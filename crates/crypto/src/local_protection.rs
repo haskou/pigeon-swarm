@@ -9,13 +9,12 @@
 //! file, `fsync`, rename; ADR 0002 section 2.5 step 5). Nothing here touches
 //! a disk: storage is the caller's (`pigeon-store`).
 //!
-//! What this card makes public: tier T2, the password-only mode
+//! Public entry points: tier T2, the password-only mode
 //! (`pigeon.unlock.pwonly.v1`), through [`create_password_only`],
 //! [`unlock_password_only`], [`change_password`], [`reduce_memory_use`] and
-//! [`strengthen_now`]. The two factor modes (`pigeon.unlock.v1`,
-//! `pigeon.unlock.nopw.v1`) are implemented and tested with a test factor but
-//! stay crate-private until the factor module of card PS-210 exists, so no
-//! public signature has to name a factor type that is not there yet.
+//! [`strengthen_now`]; the two factor modes (`pigeon.unlock.v1`,
+//! `pigeon.unlock.nopw.v1`) through [`factor_modes`], which takes the
+//! keystore adapter itself, never a factor or a presence claim (card PS-210).
 //!
 //! Rules carried from the ADRs:
 //!
@@ -47,6 +46,7 @@ pub mod database_key;
 mod device_key_hedge_tests;
 pub mod device_key_wrap;
 mod engine;
+pub mod factor_modes;
 mod format;
 pub mod hedge_key;
 pub mod mailbox_key_wrap;
@@ -305,7 +305,7 @@ pub fn create_password_only_with_seed(
 /// allows it.
 ///
 /// `ram` is [`RamPolicy::Checked`] except right after the user chose "Try
-/// anyway" on a [`crate::error::KdfError::NotEnoughMemory`] (ADR 0002
+/// anyway" on a [`crate::kdf::KdfError::NotEnoughMemory`] (ADR 0002
 /// section 2.4).
 ///
 /// # Errors
@@ -420,12 +420,13 @@ mod tests {
     use pigeon_platform::capability::Presence;
     use pigeon_platform::memory::{MemInfo, MemoryProbe};
 
-    use super::engine::{self, FactorBytes, Secrets};
+    use super::engine::{self, Secrets};
+    use super::factor_modes::GatedFactor;
     use super::format::Wrap;
     use super::hedge_key::HedgeKey;
     use super::mode::FactorKindId;
     use super::*;
-    use crate::error::KdfError;
+    use crate::kdf::KdfError;
     use crate::test_support::exclusive_memory_lock;
 
     const MIB: u64 = 1024 * 1024;
@@ -505,8 +506,10 @@ mod tests {
         Password::for_set(text).expect("a valid test password")
     }
 
-    fn factor(byte: u8) -> FactorBytes {
-        FactorBytes::from_test_bytes([byte; 32])
+    /// A factor whose adapter reported "presence enforced" (only the
+    /// no-password mode reads the report).
+    fn factor(byte: u8) -> GatedFactor {
+        GatedFactor::from_test_bytes([byte; 32], Presence::Enforced)
     }
 
     fn macos_se() -> FactorKindId {
@@ -568,10 +571,7 @@ mod tests {
             Secrets::PasswordOnly {
                 password: &password,
             },
-            Secrets::NoPassword {
-                factor: &right,
-                presence: Presence::Enforced,
-            },
+            Secrets::NoPassword { factor: &right },
         ] {
             assert_eq!(
                 engine::unlock(&wrapped, &alone, RamPolicy::Checked, &environment).err(),
@@ -941,10 +941,7 @@ mod tests {
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let web = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
         let factor = factor(0x44);
-        let secrets = Secrets::NoPassword {
-            factor: &factor,
-            presence: Presence::Enforced,
-        };
+        let secrets = Secrets::NoPassword { factor: &factor };
         let (root_key, wrapped) =
             engine::create(&secrets, macos_se(), &desktop).expect("desktop T0");
         let (key, raised) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
@@ -989,10 +986,7 @@ mod tests {
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x55);
-        let secrets = Secrets::NoPassword {
-            factor: &factor,
-            presence: Presence::Enforced,
-        };
+        let secrets = Secrets::NoPassword { factor: &factor };
         let (_, first) = engine::create(&secrets, macos_se(), &desktop).expect("first");
         let (_, second) = engine::create(&secrets, macos_se(), &desktop).expect("second");
         let (first, second) = (first.to_bytes(), second.to_bytes());
@@ -1017,10 +1011,7 @@ mod tests {
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x66);
         let (_, wrapped) = engine::create(
-            &Secrets::NoPassword {
-                factor: &factor,
-                presence: Presence::Enforced,
-            },
+            &Secrets::NoPassword { factor: &factor },
             macos_se(),
             &desktop,
         )
@@ -1049,10 +1040,7 @@ mod tests {
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x77);
         let (_, wrapped) = engine::create(
-            &Secrets::NoPassword {
-                factor: &factor,
-                presence: Presence::Enforced,
-            },
+            &Secrets::NoPassword { factor: &factor },
             macos_se(),
             &desktop,
         )
@@ -1136,10 +1124,7 @@ mod tests {
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x31);
-        let secrets = Secrets::NoPassword {
-            factor: &factor,
-            presence: Presence::Enforced,
-        };
+        let secrets = Secrets::NoPassword { factor: &factor };
         let r = [0x5c_u8; 32];
         let (root_key, wrapped) =
             with_planted_r(r, || engine::create(&secrets, macos_se(), &desktop)).expect("create");
@@ -1213,10 +1198,7 @@ mod tests {
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x32);
-        let secrets = Secrets::NoPassword {
-            factor: &factor,
-            presence: Presence::Enforced,
-        };
+        let secrets = Secrets::NoPassword { factor: &factor };
         let (first, second) = with_planted_r([0x77; 32], || {
             (
                 engine::create(&secrets, macos_se(), &desktop).expect("first"),
@@ -1257,10 +1239,7 @@ mod tests {
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x34);
-        let secrets = Secrets::NoPassword {
-            factor: &factor,
-            presence: Presence::Enforced,
-        };
+        let secrets = Secrets::NoPassword { factor: &factor };
         let r = counting::<32>(0xa0);
         let context = kat_context();
         let (root_key, wrapped) = with_planted_r(r, || {
@@ -1360,5 +1339,151 @@ mod tests {
         .expect("unlock")
         .into_parts();
         assert!(opened.same_as(&root_key));
+    }
+
+    /// The T1 adapter of the factor-mode tests: it returns the ADR 0008
+    /// section 2.11 stored value `80 81 .. 9f` (or `start ..` for another).
+    fn keychain(start: u8) -> crate::factor::test_source::TestSource {
+        use crate::factor::test_source::{Behaviour, TestSource};
+        use pigeon_platform::keystore::FactorKind;
+        let stored = (0..32).map(|offset| start.wrapping_add(offset)).collect();
+        TestSource::new(
+            FactorKind::OsKeychain,
+            Presence::NotEnforced,
+            Behaviour::Fixed(stored),
+        )
+    }
+
+    /// Card PS-210: the password-and-factor mode through the public entry
+    /// points and the T1 adapter: create, unlock, change the password; the
+    /// old password, and another stored value, no longer open it.
+    #[test]
+    fn password_and_factor_wraps_are_made_opened_and_rewrapped_through_the_adapter() {
+        use crate::clock::tests::clock_at_millis;
+        use factor_modes::{
+            FactorAccess, change_password_with_factor, create_with_factor, unlock_with_factor,
+        };
+        use pigeon_platform::keystore::KeyLocator;
+
+        let _lock = exclusive_memory_lock();
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
+        let (source, locator) = (keychain(0x80), KeyLocator::new(b"pigeon/profile".to_vec()));
+        let access = FactorAccess::new(&source, &locator);
+        let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
+        let (root_key, wrapped) = create_with_factor(
+            Some(&password("with a factor")),
+            access,
+            &seed,
+            &clock_at_millis(1_792_800_000_123),
+            &environment,
+        )
+        .expect("create");
+        assert_eq!(wrapped.factor_kind_id(), 0x10);
+        assert_eq!(
+            source.call_order(),
+            "prr",
+            "presence, then the factor twice"
+        );
+        let typed = password_for_unlock("with a factor");
+        let (opened, _) = unlock_with_factor(
+            &wrapped,
+            Some(&typed),
+            access,
+            RamPolicy::Checked,
+            &environment,
+        )
+        .expect("unlock")
+        .into_parts();
+        assert!(opened.same_as(&root_key));
+
+        let changed = change_password_with_factor(
+            &wrapped,
+            &typed,
+            &password("a changed password"),
+            access,
+            &environment,
+        )
+        .expect("change");
+        let (reopened, _) = unlock_with_factor(
+            &changed,
+            Some(&password_for_unlock("a changed password")),
+            access,
+            RamPolicy::Checked,
+            &environment,
+        )
+        .expect("the new password opens")
+        .into_parts();
+        assert!(reopened.same_as(&root_key));
+        assert_eq!(
+            unlock_with_factor(
+                &changed,
+                Some(&typed),
+                access,
+                RamPolicy::Checked,
+                &environment
+            )
+            .err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor)
+        );
+        let other = keychain(0x81);
+        assert_eq!(
+            unlock_with_factor(
+                &wrapped,
+                Some(&typed),
+                FactorAccess::new(&other, &locator),
+                RamPolicy::Checked,
+                &environment,
+            )
+            .err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor)
+        );
+    }
+
+    /// A password-only wrap takes no factor: the factor entry points refuse it
+    /// without asking the adapter anything.
+    #[test]
+    fn the_factor_entry_points_refuse_a_password_only_wrap_without_asking_the_adapter() {
+        use factor_modes::{FactorAccess, change_password_with_factor, unlock_with_factor};
+        use pigeon_platform::keystore::KeyLocator;
+
+        let _lock = exclusive_memory_lock();
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
+        let (_, wrapped) = create_password_only(&password("t2 only"), &environment).expect("t2");
+        let (source, locator) = (keychain(0x80), KeyLocator::default());
+        let access = FactorAccess::new(&source, &locator);
+        let typed = password_for_unlock("t2 only");
+        assert_eq!(
+            unlock_with_factor(
+                &wrapped,
+                Some(&typed),
+                access,
+                RamPolicy::Checked,
+                &environment
+            )
+            .err(),
+            Some(LocalProtectionError::InputsDoNotMatchMode)
+        );
+        assert_eq!(
+            change_password_with_factor(
+                &wrapped,
+                &typed,
+                &password("next one please"),
+                access,
+                &environment
+            )
+            .err(),
+            Some(LocalProtectionError::InputsDoNotMatchMode)
+        );
+        assert_eq!(source.call_order(), "");
     }
 }

@@ -5,7 +5,7 @@
 //! derive the key that checks it), so it is validated before any allocation
 //! or Argon2 work; the window is the set of values a v1 writer can produce.
 
-use crate::error::HeaderError;
+use crate::kdf::HeaderError;
 
 /// `alg` 1: Argon2id v0x13 over the NFKC password, 32-byte output (section 2.3).
 pub(crate) const ALG_ARGON2ID_NFKC_V1: u8 = 1;

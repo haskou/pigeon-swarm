@@ -363,10 +363,15 @@ wrap_key = HKDF-Expand(HKDF-Extract(salt, IKM), info, 32)        RFC 5869, SHA-2
 |---|---|---|
 | `pigeon.unlock.v1` | `pw_key ‖ factor`, 64 B | AES-256-GCM key that wraps the root key, password **and** factor |
 | `pigeon.unlock.nopw.v1` | `factor`, 32 B, HKDF salt = the 16-byte per-wrap salt below | same, **desktop with user presence only (ADR 0008 §2.5 D3)**, without password (spec §3.3 "without it, the keychain factor is enough to unlock") |
+| `pigeon.unlock.pwonly.v1` | `pw_key`, 32 B, no salt | **[PS-210]** same, **password only** (tier T2, factor kind `none` 0x20, ADR 0008 §2.3 rule 6 and §2.9): its own label and IKM length, so it never equals `pigeon.unlock.v1` over a zero factor; `pw_key` is new for every wrap because its Argon2 salt is (2.7) |
 
 Rules:
 
 - The factor port returns **exactly 32 bytes** (a hardware-backed PRF output over a fixed per-install input).
+  **[PS-210]** Narrowed by ADR 0008 §2.1 and §2.8 rule 3: the per-install secret is the hardware key (or the T1
+  value), and the input is a constant **per kind**, the same on every install, recomputed by `crypto` at every
+  use; the factor is still unique per install because the key is. The 32 bytes are
+  `HKDF-SHA256(raw output, pigeon.factor.<kind>.v1)` computed in `crypto` (ADR 0008 §2.8 rule 1).
   With both inputs fixed-length, plain concatenation is unambiguous; any other length needs a new label
   with length prefixes (a keystore-ADR requirement).
 - Labels follow ADR 0001's registry style: `pigeon.<purpose>[.<mode>].v<N>`, a label's definition never
@@ -394,6 +399,11 @@ Rules:
   **writer** refuses to produce a `nopw` blob and the **reader** refuses to accept one when the capability is
   false, *before* touching the factor, HKDF or the AEAD (`ModeNotAllowed`); both go through the same
   function (`check_mode`, test `nopw_mode_is_desktop_only`, and `wrap_key_no_password` fails on web).
+  **[PS-210]** `check_mode` takes the pair (mode, kind) of ADR 0008 §2.9: password and factor with kinds
+  `0x01`-`0x04` and `0x10`; no password with `0x01`, `0x02` and `0x03` only when the adapter of the wrap's kind
+  reports "presence enforced" (asked from that adapter before its factor call, never from the caller); password
+  only (`pigeon.unlock.pwonly.v1`) with `0x20` only, and `0x20` with no other mode. The writer runs it before any
+  derivation and again inside the function that seals the wrap.
   Reason: spec §3.3 makes the password optional on desktop only, and on web the second factor is a
   non-extractable WebCrypto key or passkey PRF that any script of the origin can use, so a factor-only
   wrap there would be unlocked by whoever can run code in the page; the password must be the secret. A blob
@@ -761,6 +771,7 @@ sh spikes/s2-argon/openssl_check.sh
 | 2026-10-23 | PS-021 | Implementation record, no normative change: the wrap format that section 2.3 leaves to PS-021 is `crates/crypto/src/local_protection/format.rs` (preamble format version 1, mode `0x01` password and factor / `0x02` no password / `0x03` password only, the ADR 0008 kind byte, flags bit 0 = `pinned`; then the 30-byte header or the 16-byte `nopw` salt, a 12-byte nonce and the 48-byte sealed root key). AAD = header (or salt) ‖ preamble, so the header is its first part as 2.3 says. AES-256-GCM is libsignal's `signal_crypto` at the pinned commit. Every re-wrap (password change, "Reduce memory use", "Strengthen now") opens the current wrap first in the same call, so `pinned`, `m` and the root key come from a verified tag. Producer decisions on PS-021: (D1) `SQLCipher` 4.14.0 (bundled, vendored OpenSSL) with raw key, `cipher_memory_security=ON`, `cipher_log_level=NONE`, `secure_delete=ON`, `journal_mode=DELETE`, `temp_store=MEMORY`, all read back on open, `cipher_memory_security` switched on process-wide before any key statement (rework after review SL-R-PS021) (`crates/store/src/database.rs`); a new wrap (creation, password change) accepts only a `Password::for_set` password (`PasswordNotForSet`); the "deleted secret cannot be recovered" oracle decrypts every page with the `openssl` command (AES-256-CBC per page, `SQLCipher` 4 layout) independently of `SQLCipher`, with a `secure_delete=OFF` negative control (`crates/store/tests/database.rs`). (D2) the database key is 32 random bytes wrapped with AES-256-GCM under the root key, AAD = `pigeon.store.sqlcipher.v1` ‖ version (`crates/crypto/src/local_protection/database_key.rs`, ADR 0001 [A9]). (D3) files `<db>.rootkey` and `<db>.locator-<kind hex>`, 0600, `fsync`, atomic rename, directory `fsync` (`crates/platform/src/key_files.rs`, `crates/store/src/key_files.rs`, crash-order tests in `crates/store/tests/key_files.rs`). Flagged for security-lead review with the card |
 | 2026-10-23 | PS-235 | Text amendment, no normative value changes: the wrap salts (2.6, 2.7) and nonces come from ADR 0013's hedged derivation (rows 5 and 6) through its aborting draw path; marked `[PS-235]` |
 | 2026-10-23 | PS-226 | Pointer only, no normative value changes: the "desktop-only" no-password mode of 2.6 and 2.8 is narrowed by ADR 0008 §2.5 D3 (user presence required; not offered on Linux, mobile or the web). Marked `[PS-226]` |
+| 2026-10-31 | PS-210 | Addendum announced by ADR 0008 (section 5), no change to a value, label definition, vector or header window: 2.6 gains the `pigeon.unlock.pwonly.v1` row (defined by ADR 0008 §2.9, registered in ADR 0001 [A7]; vectors `pwonly.*` of ADR 0008 §2.11), the "per-install input" wording is narrowed as in ADR 0008 §2.1, and `check_mode` is stated with the factor kind and the adapter's presence report. Marked `[PS-210]` |
 
 PS-107 findings of SL-PS067-r2 and where they are fixed:
 

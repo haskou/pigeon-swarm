@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&pigeon_crypto::factor::Factor`
+ --> tests/ui/fail/factor_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &pigeon_crypto::factor::Factor
+  |         |
+  |         &pigeon_crypto::factor::Factor
+  |
+note: `pigeon_crypto::factor::Factor` does not implement `PartialEq`
+ --> src/factor.rs
+  |
+  | pub struct Factor(Secret<[u8; FACTOR_LEN]>);
+  | ^^^^^^^^^^^^^^^^^ `pigeon_crypto::factor::Factor` is defined in another crate

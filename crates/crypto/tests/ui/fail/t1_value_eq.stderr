@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&T1Value`
+ --> tests/ui/fail/t1_value_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &T1Value
+  |         |
+  |         &T1Value
+  |
+note: `T1Value` does not implement `PartialEq`
+ --> $WORKSPACE/crates/platform/src/keystore.rs
+  |
+  | pub struct T1Value {
+  | ^^^^^^^^^^^^^^^^^^ `T1Value` is defined in another crate

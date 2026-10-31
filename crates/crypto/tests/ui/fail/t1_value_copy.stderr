@@ -1,0 +1,11 @@
+error[E0277]: the trait bound `T1Value: Copy` is not satisfied
+ --> tests/ui/fail/t1_value_copy.rs:7:19
+  |
+7 |     assert_copy::<T1Value>();
+  |                   ^^^^^^^ the trait `Copy` is not implemented for `T1Value`
+  |
+note: required by a bound in `assert_copy`
+ --> tests/ui/fail/t1_value_copy.rs:4:19
+  |
+4 | fn assert_copy<T: Copy>() {}
+  |                   ^^^^ required by this bound in `assert_copy`

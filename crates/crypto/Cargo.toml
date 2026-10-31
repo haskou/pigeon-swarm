@@ -83,6 +83,12 @@ libsignal-account-keys = { workspace = true }
 libsignal-protocol = { workspace = true }
 # ML-DSA-65 of the hybrid identity signatures (ADR 0012 section 2.8, PS-265).
 ml-dsa = { workspace = true }
+# P-256 RFC 9380 `hash_to_curve` of the keystore factor peer point
+# (`P256_XMD:SHA-256_SSWU_RO_`), only in the `factor` module (ADR 0008 sections
+# 2.6 and 2.8, PS-210). Exact pin; `group-digest` carries the `GroupDigest`
+# implementation (`hash2curve` alone has no `hash_from_bytes`), and no `ecdh`
+# feature: the hardware does the ECDH.
+p256 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "group-digest"] }
 # Owner of the `Clock` trait that `clock` re-exports (ADR 0004 section 4).
 pigeon-platform = { workspace = true }
 # Wire form and canonical signed bytes of the identity records that

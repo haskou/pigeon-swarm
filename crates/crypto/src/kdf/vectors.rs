@@ -203,3 +203,200 @@ fn rfc9106_argon2id_vector_with_own_buffer() {
         unhex::<32>("0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659")
     );
 }
+
+/// ADR 0008 section 2.11 through the factor module (card PS-210): every
+/// kind's factor from its adapter's raw output, the hardware input each kind
+/// receives, the recomputed peer points and the label separation. The
+/// adapter is the counting `TestSource` (a software P-256 key of the device
+/// scalar, the HMAC key, stored bytes); `hash_to_curve`, HKDF and HMAC are
+/// real. No Argon2 runs here.
+mod factor_rows {
+    use pigeon_platform::capability::Presence;
+    use pigeon_platform::keystore::{FactorKind, FactorSource as _, KeyLocator};
+
+    use crate::factor::test_source::{Behaviour, TestSource};
+    use crate::factor::{
+        self, LINUX_TPM_INPUT, MACOS_SE_PEER_DST, WINDOWS_TPM_PEER_DST, WINDOWS_TPM_RSA_INPUT,
+        peer_point,
+    };
+
+    const VECTOR_FILE: &str = include_str!("../../tests/vectors/factor_kat.txt");
+
+    /// The text of `key` in `factor_kat.txt`, exactly once.
+    fn row(key: &str) -> &'static str {
+        let prefix = format!("{key} = ");
+        let mut rows = VECTOR_FILE
+            .lines()
+            .filter_map(|line| line.strip_prefix(&prefix));
+        let value = rows.next().unwrap_or_else(|| panic!("no row {key}"));
+        assert!(rows.next().is_none(), "row {key} twice");
+        value
+    }
+
+    /// The hex value of `key` in `factor_kat.txt`.
+    fn vector(key: &str) -> Vec<u8> {
+        let value = row(key);
+        (0..value.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&value[index..index + 2], 16).expect("hex"))
+            .collect()
+    }
+
+    fn vector_32(key: &str) -> [u8; 32] {
+        vector(key).try_into().expect("32 bytes")
+    }
+
+    /// The adapter of each kind with the inputs of ADR 0008 section 2.11.
+    fn vector_source(kind: FactorKind) -> TestSource {
+        let behaviour = match kind {
+            FactorKind::MacosSe | FactorKind::WindowsTpm => {
+                Behaviour::SoftwareEcdh(vector_32("device_scalar"))
+            }
+            FactorKind::LinuxTpm => Behaviour::SoftwareHmac(vector_32("linux-tpm.hmac_key")),
+            FactorKind::WindowsTpmRsa => Behaviour::Fixed(vector("windows-tpm-rsa.raw")),
+            FactorKind::OsKeychain => Behaviour::Fixed(vector("os-keychain.raw")),
+            _ => panic!("no vector source for this kind"),
+        };
+        TestSource::new(kind, Presence::NotEnforced, behaviour)
+    }
+
+    const KINDS: [(FactorKind, &str); 5] = [
+        (FactorKind::MacosSe, "macos-se"),
+        (FactorKind::WindowsTpm, "windows-tpm"),
+        (FactorKind::WindowsTpmRsa, "windows-tpm-rsa"),
+        (FactorKind::LinuxTpm, "linux-tpm"),
+        (FactorKind::OsKeychain, "os-keychain"),
+    ];
+
+    fn locator() -> KeyLocator {
+        KeyLocator::new(b"test locator".to_vec())
+    }
+
+    fn source_with(kind: FactorKind, behaviour: Behaviour) -> TestSource {
+        TestSource::new(kind, Presence::NotEnforced, behaviour)
+    }
+
+    /// Criterion 1: for every kind, the adapter's raw output and `crypto`'s HKDF
+    /// give the `<kind>.factor` row, and the adapter received the `<kind>.raw`
+    /// input path of 2.11 (peer point, HMAC message, RSA digest, nothing).
+    #[test]
+    fn derive_factor_matches_the_vector_of_every_kind() {
+        for (kind, name) in KINDS {
+            let source = vector_source(kind);
+            let factor = factor::derive_factor(&source, &locator()).expect(name);
+            assert_eq!(
+                factor.expose(),
+                &vector_32(&format!("{name}.factor")),
+                "{name}"
+            );
+            assert_eq!(source.raw_calls(), 1, "{name}");
+        }
+    }
+
+    /// The hardware input each kind receives is the 2.11 constant of the kind.
+    #[test]
+    fn every_kind_receives_the_hardware_input_of_the_vectors() {
+        let expected: [(FactorKind, Vec<u8>); 5] = [
+            (FactorKind::MacosSe, vector("macos-se.peer_pub")),
+            (FactorKind::WindowsTpm, vector("windows-tpm.peer_pub")),
+            (FactorKind::WindowsTpmRsa, vector("windows-tpm-rsa.digest")),
+            (FactorKind::LinuxTpm, vector("linux-tpm.input")),
+            (FactorKind::OsKeychain, Vec::new()),
+        ];
+        for (kind, input) in expected {
+            let source = vector_source(kind);
+            factor::derive_factor(&source, &locator()).expect("derives");
+            assert_eq!(source.last_input(), Some(input), "{kind:?}");
+        }
+        assert_eq!(vector("linux-tpm.input"), LINUX_TPM_INPUT);
+        assert_eq!(vector("windows-tpm-rsa.input"), WINDOWS_TPM_RSA_INPUT);
+    }
+
+    /// The ECDH chain end to end: the software key of the device scalar over the
+    /// recomputed peer point gives the `<kind>.raw` row.
+    #[test]
+    fn the_software_ecdh_of_the_device_scalar_gives_the_raw_rows() {
+        for name in ["macos-se", "windows-tpm"] {
+            let peer: [u8; 65] = vector(&format!("{name}.peer_pub")).try_into().expect("65");
+            let source = source_with(
+                FactorKind::MacosSe,
+                Behaviour::SoftwareEcdh(vector_32("device_scalar")),
+            );
+            let mut raw = pigeon_platform::keystore::RawOutput::with_length(32).expect("length");
+            let written = source
+                .raw_output(
+                    &locator(),
+                    pigeon_platform::keystore::HardwareInput::EcdhPeer(&peer),
+                    &mut raw,
+                )
+                .expect("software ECDH");
+            assert_eq!(written, 32);
+            assert_eq!(raw.bytes(), vector(&format!("{name}.raw")), "{name}");
+        }
+    }
+
+    /// ADR 0008 section 2.8 rule 3, criterion 2: the peer point is computed from
+    /// its DST by RFC 9380 `hash_to_curve` and equals the 2.11 vector.
+    #[test]
+    fn peer_point_is_recomputed_from_the_dst_and_matches_the_vector() {
+        assert_eq!(
+            peer_point(MACOS_SE_PEER_DST)
+                .expect("hash_to_curve")
+                .to_vec(),
+            vector("macos-se.peer_pub")
+        );
+        assert_eq!(
+            peer_point(WINDOWS_TPM_PEER_DST)
+                .expect("hash_to_curve")
+                .to_vec(),
+            vector("windows-tpm.peer_pub")
+        );
+        assert_eq!(row("macos-se.peer_dst").as_bytes(), MACOS_SE_PEER_DST);
+        assert_eq!(row("windows-tpm.peer_dst").as_bytes(), WINDOWS_TPM_PEER_DST);
+    }
+
+    /// Criterion 2: the peer point never comes from disk. A locator that holds
+    /// the bytes of another valid point (what a tampered locator file could
+    /// carry) changes nothing: the adapter still receives the point of the DST,
+    /// and the factor is still the vector.
+    #[test]
+    fn the_peer_point_is_not_read_from_the_locator() {
+        let planted = KeyLocator::new(vector("windows-tpm.peer_pub"));
+        let source = vector_source(FactorKind::MacosSe);
+        let factor = factor::derive_factor(&source, &planted).expect("derives");
+        assert_eq!(source.last_input(), Some(vector("macos-se.peer_pub")));
+        assert_eq!(factor.expose(), &vector_32("macos-se.factor"));
+    }
+
+    /// The same raw output under each kind's label gives the `common.*` rows: one
+    /// label per kind, no two kinds share a factor (ADR 0008 section 2.8 rule 4).
+    #[test]
+    fn each_kind_derives_under_its_own_label() {
+        let common = vector("common.macos-se.factor");
+        assert_eq!(common.len(), 32);
+        let raw_32: Vec<u8> = (0x20..0x40).collect();
+        for (kind, name) in KINDS {
+            if kind == FactorKind::WindowsTpmRsa {
+                continue;
+            }
+            let source = source_with(kind, Behaviour::Fixed(raw_32.clone()));
+            let factor = factor::derive_factor(&source, &locator()).expect(name);
+            assert_eq!(
+                factor.expose(),
+                &vector_32(&format!("common.{name}.factor")),
+                "{name}"
+            );
+        }
+    }
+
+    /// Control: a deterministic adapter passes the creation check, asked twice,
+    /// and gives the same factor as a single derivation.
+    #[test]
+    fn creation_asks_a_deterministic_adapter_twice_and_keeps_its_factor() {
+        let source = vector_source(FactorKind::LinuxTpm);
+        let factor = factor::derive_factor_for_creation(&source, &locator(), FactorKind::LinuxTpm)
+            .expect("same twice");
+        assert_eq!(source.raw_calls(), 2);
+        assert_eq!(factor.expose(), &vector_32("linux-tpm.factor"));
+    }
+}

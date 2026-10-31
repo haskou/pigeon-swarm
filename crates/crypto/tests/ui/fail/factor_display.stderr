@@ -1,0 +1,9 @@
+error[E0277]: `pigeon_crypto::factor::Factor` doesn't implement `std::fmt::Display`
+ --> tests/ui/fail/factor_display.rs:6:18
+  |
+6 |         format!("{secret}")
+  |                  ^^^^^^^^ `pigeon_crypto::factor::Factor` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `pigeon_crypto::factor::Factor`
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+  = note: required for `&pigeon_crypto::factor::Factor` to implement `std::fmt::Display`

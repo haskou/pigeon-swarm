@@ -78,6 +78,8 @@ open(path, "w").write(text.replace(old, new))
 
 # --- the good fixture workspace -----------------------------------------------
 mkdir -p "$work/good/.config" "$work/good/crates/alpha/src" "$work/good/crates/alpha/tests/support"
+# The holder check (PS-832) reads the packages from the root `[workspace].members`.
+printf '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n' >"$work/good/Cargo.toml"
 cat >"$work/good/.config/nextest.toml" <<'EOF'
 [test-groups]
 nested-cargo = { max-threads = 1 }
@@ -618,6 +620,129 @@ expect_fail "a tree with no crate" "no crate under" "$work/empty"
 tree=$(make_tree custom-test-path)
 printf '[[test]]\nname = "x"\npath = "elsewhere/x.rs"\n' >>"$tree/crates/alpha/Cargo.toml"
 expect_fail "a [[test]] with a custom path" "custom path is not supported" "$tree"
+
+# --- PS-832: every package whose tests link pigeon-crypto enables its holder feature ---
+# The Argon2 group holder of pigeon-crypto is compiled only under `cfg(test)` or
+# its `test-support` feature, so each package that links crypto in its tests must
+# enable the feature in its own [dev-dependencies] (a `-p` run unifies nothing
+# else); crypto itself through a self dev-dependency (ADR 0004 section 9).
+holder_feature=$'[features]\ntest-support = []'
+self_edge=$'[dev-dependencies]\npigeon-crypto = { path = ".", features = ["test-support"] }'
+make_crypto() { # make_crypto <tree> <manifest tail>: a crate named like the crypto crate
+    mkdir -p "$1/crates/crypto/src"
+    printf '[package]\nname = "pigeon-crypto"\nversion = "0.0.0"\n\n%s\n' "$2" >"$1/crates/crypto/Cargo.toml"
+    printf 'pub fn light() {}\n' >"$1/crates/crypto/src/lib.rs"
+}
+make_beta() { # make_beta <tree> <manifest tail>: a crate that reaches crypto through alpha only
+    mkdir -p "$1/crates/beta/src"
+    printf '[package]\nname = "pigeon-beta"\nversion = "0.0.0"\n\n%s\n' "$2" >"$1/crates/beta/Cargo.toml"
+    printf 'pub fn light() {}\n' >"$1/crates/beta/src/lib.rs"
+}
+alpha_edge() { printf '\n%s\n' "$2" >>"$1/crates/alpha/Cargo.toml"; }
+dev_edge=$'[dev-dependencies]\npigeon-crypto = { path = "../crypto", features = ["test-support"] }'
+alpha_links="\`pigeon-alpha\` links \`pigeon-crypto\` in its tests but does not enable its feature \`test-support\`"
+
+tree=$(make_tree holder-no-self-edge)
+make_crypto "$tree" "$holder_feature"
+expect_fail "crypto without its self dev-dependency" "\`pigeon-crypto\` links \`pigeon-crypto\` in its tests" "$tree"
+tree=$(make_tree holder-no-feature)
+make_crypto "$tree" "$self_edge"
+expect_fail "the crypto crate lost the holder feature" "has no feature \`test-support\`" "$tree"
+tree=$(make_tree holder-dev-edge-no-feature)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+alpha_edge "$tree" $'[dev-dependencies]\npigeon-crypto = { path = "../crypto" }'
+expect_fail "a dev-dependency without the feature" "$alpha_links" "$tree"
+tree=$(make_tree holder-normal-edge)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+alpha_edge "$tree" $'[dependencies]\npigeon-crypto = { path = "../crypto", features = ["test-support"] }'
+expect_fail "a normal dependency does not count as the dev edge" "$alpha_links" "$tree"
+tree=$(make_tree holder-other-feature)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+alpha_edge "$tree" $'[dev-dependencies]\npigeon-crypto = { path = "../crypto", features = ["other"] }'
+expect_fail "a dev-dependency with another feature does not count" "$alpha_links" "$tree"
+tree=$(make_tree holder-string-features)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+alpha_edge "$tree" $'[dev-dependencies]\npigeon-crypto = { path = "../crypto", features = "test-support" }'
+expect_fail "features written as a string are not a list" "$alpha_links" "$tree"
+tree=$(make_tree holder-transitive-missing)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+alpha_edge "$tree" $'[dependencies]\npigeon-crypto = { path = "../crypto" }\n\n'"$dev_edge"
+make_beta "$tree" $'[dependencies]\npigeon-alpha = { path = "../alpha" }'
+expect_fail "a package that reaches crypto through another member" "\`pigeon-beta\` links \`pigeon-crypto\`" "$tree"
+tree=$(make_tree holder-dev-only-reach)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+alpha_edge "$tree" $'[dependencies]\npigeon-crypto = { path = "../crypto" }\n\n'"$dev_edge"
+make_beta "$tree" $'[dev-dependencies]\npigeon-alpha = { path = "../alpha" }'
+expect_fail "a package that reaches crypto through a dev-dependency" "\`pigeon-beta\` links \`pigeon-crypto\`" "$tree"
+
+tree=$(make_tree holder-dev-edges)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+alpha_edge "$tree" "$dev_edge"
+expect_pass "crypto and a dependent each enable the holder feature" "$tree"
+tree=$(make_tree holder-transitive-edges)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+alpha_edge "$tree" $'[dependencies]\npigeon-crypto = { path = "../crypto" }\n\n'"$dev_edge"
+make_beta "$tree" $'[dependencies]\npigeon-alpha = { path = "../alpha" }\n\n'"$dev_edge"
+expect_pass "a transitive dependent with its own dev edge" "$tree"
+tree=$(make_tree holder-renamed-target-edge)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+alpha_edge "$tree" $'[target."cfg(unix)".dev-dependencies]\ncrypto_alias = { package = "pigeon-crypto", path = "../crypto", features = ["test-support"] }'
+expect_pass "a renamed target dev-dependency enables the holder feature" "$tree"
+tree=$(make_tree holder-inherited-rename)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+printf '[workspace]\nmembers = ["crates/*"]\n\n[workspace.dependencies]\ncrypto_alias = { package = "pigeon-crypto", path = "crates/crypto" }\n' >"$tree/Cargo.toml"
+alpha_edge "$tree" $'[dev-dependencies]\ncrypto_alias = { workspace = true, features = ["test-support"] }'
+expect_pass "an inherited renamed dev-dependency enables the holder feature" "$tree"
+tree=$(make_tree holder-inherited-rename-missing)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+printf '[workspace]\nmembers = ["crates/*"]\n\n[workspace.dependencies]\ncrypto_alias = { package = "pigeon-crypto", path = "crates/crypto" }\n' >"$tree/Cargo.toml"
+alpha_edge "$tree" $'[dependencies]\ncrypto_alias = { workspace = true }'
+expect_fail "an inherited renamed normal dependency reaches crypto" "$alpha_links" "$tree"
+
+# The packages come from `[workspace].members`, not from a folder glob: a member
+# outside crates/ and apps/ is checked too, and a member list the check cannot
+# read is an error, never a smaller set.
+make_extra() { # make_extra <tree> <dir> <manifest tail>: a member outside crates/ and apps/
+    mkdir -p "$1/$2/src"
+    printf '[package]\nname = "pigeon-extra"\nversion = "0.0.0"\n\n%s\n' "$3" >"$1/$2/Cargo.toml"
+    printf 'pub fn light() {}\n' >"$1/$2/src/lib.rs"
+}
+extra_reach=$'[dependencies]\npigeon-crypto = { path = "../../crates/crypto" }'
+extra_edge=$'[dev-dependencies]\npigeon-crypto = { path = "../../crates/crypto", features = ["test-support"] }'
+tree=$(make_tree holder-member-outside)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+make_extra "$tree" tools/extra "$extra_reach"
+printf '[workspace]\nmembers = ["crates/*", "tools/extra"]\n' >"$tree/Cargo.toml"
+expect_fail "a member outside crates and apps that reaches crypto without the edge" "\`pigeon-extra\` links \`pigeon-crypto\`" "$tree"
+tree=$(make_tree holder-member-outside-glob)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+make_extra "$tree" tools/extra "$extra_reach"
+printf '[workspace]\nmembers = ["crates/*", "tools/*"]\n' >"$tree/Cargo.toml"
+expect_fail "a globbed member outside crates and apps without the edge" "\`pigeon-extra\` links \`pigeon-crypto\`" "$tree"
+tree=$(make_tree holder-member-outside-edge)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+make_extra "$tree" tools/extra "$extra_reach"$'\n\n'"$extra_edge"
+printf '[workspace]\nmembers = ["crates/*", "tools/extra"]\n' >"$tree/Cargo.toml"
+expect_pass "a member outside crates and apps with its own edge" "$tree"
+tree=$(make_tree holder-glob-excluded)
+make_crypto "$tree" "$holder_feature"$'\n\n'"$self_edge"
+make_extra "$tree" tools/extra "$extra_reach"
+printf '[workspace]\nmembers = ["crates/*", "tools/*"]\nexclude = ["tools/extra"]\nresolver = "3"\n' >"$tree/Cargo.toml"
+mkdir -p "$tree/tools/kept/src"
+printf '[package]\nname = "pigeon-kept"\nversion = "0.0.0"\n' >"$tree/tools/kept/Cargo.toml"
+expect_pass "a globbed directory below exclude is not a member" "$tree"
+tree=$(make_tree holder-no-root-manifest)
+rm "$tree/Cargo.toml"
+expect_fail "no root Cargo.toml" "does not exist: the holder check reads [workspace].members" "$tree"
+tree=$(make_tree holder-no-members)
+printf '[workspace]\nresolver = "3"\n' >"$tree/Cargo.toml"
+expect_fail "no members list" "no [workspace].members list of paths" "$tree"
+tree=$(make_tree holder-member-without-manifest)
+printf '[workspace]\nmembers = ["crates/*", "tools/missing"]\n' >"$tree/Cargo.toml"
+expect_fail "a member without Cargo.toml" "tools/missing/Cargo.toml does not exist" "$tree"
+tree=$(make_tree holder-glob-matches-nothing)
+printf '[workspace]\nmembers = ["crates/*", "nowhere/*"]\n' >"$tree/Cargo.toml"
+expect_fail "a member glob that matches nothing" "pattern \`nowhere/*\` matches no directory" "$tree"
 
 # --- the real repository --------------------------------------------------------------
 expect_pass "the real repository" "$root"

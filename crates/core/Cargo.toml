@@ -19,3 +19,12 @@ pigeon-image = { workspace = true }
 pigeon-proto = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true }
+
+[dev-dependencies]
+# The Argon2 group holder of `pigeon-crypto` (PS-832) exists only under its
+# `test-support` feature outside crypto's own unit tests: this entry compiles it
+# into every test build of this package, also `cargo nextest run -p pigeon-core`,
+# so a test that derives outside the nextest group `argon2-heavy` fails.
+# Never under `[dependencies]` (`tools/guards` rule `crypto-test-support`;
+# `tools/dev/nextest-groups-check.py` requires this entry).
+pigeon-crypto = { workspace = true, features = ["test-support"] }

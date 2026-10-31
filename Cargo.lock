@@ -3066,6 +3066,7 @@ name = "pigeon-cli"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "pigeon-crypto",
  "pigeon-platform",
  "pigeon-sdk",
  "tempfile",
@@ -3108,6 +3109,7 @@ dependencies = [
  "libsignal-account-keys",
  "libsignal-protocol",
  "ml-dsa",
+ "pigeon-crypto",
  "pigeon-platform",
  "pigeon-proto",
  "proptest",

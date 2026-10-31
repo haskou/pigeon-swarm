@@ -98,6 +98,31 @@ pub const ALLOWED_EDGES: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// Dev-only internal edges: `(crate, dependency, feature)` (ADR 0004 section
+/// 9, PS-832; `tests/adr_graph.rs` fails when the ADR table and this list
+/// differ).
+///
+/// An edge here is not in [`ALLOWED_EDGES`]: it is allowed only as a
+/// `[dev-dependencies]` entry that enables exactly `feature` and nothing else
+/// (`deps::check_dependency`), so it adds no product edge and the graph
+/// properties of [`ALLOWED_EDGES`] stay as they are. Both edges compile the
+/// Argon2 group holder of `pigeon-crypto` (`test-support`) into every test
+/// build of the crate, also when it is tested alone with `-p`:
+/// - `pigeon-crypto` itself: its integration binaries link the library without
+///   `cfg(test)`; cargo resolves the self dev-dependency to the same package.
+/// - `pigeon-cli`: its tests open profiles (production Argon2id) through `sdk`,
+///   and spec §2.2 gives it no `crypto` edge; a forwarding feature of `sdk` is
+///   refused by [`CRYPTO_TEST_SUPPORT_FEATURE`]'s rule, so the dev edge is the
+///   one way to reach the feature.
+pub const DEV_ONLY_EDGES: &[(&str, &str, &str)] = &[
+    (
+        "pigeon-crypto",
+        "pigeon-crypto",
+        CRYPTO_TEST_SUPPORT_FEATURE,
+    ),
+    ("pigeon-cli", "pigeon-crypto", CRYPTO_TEST_SUPPORT_FEATURE),
+];
+
 /// Package names that count as cryptographic libraries (spec §2.2 list plus
 /// the usual neighbours). A trailing `*` matches any suffix.
 ///
@@ -707,6 +732,16 @@ pub fn allowed_deps(member: &str) -> Option<&'static [&'static str]> {
         .map(|(_, deps)| *deps)
 }
 
+/// The one feature a dev-only edge `member -> dependency` of
+/// [`DEV_ONLY_EDGES`] may enable, or `None` when the edge is not dev-only.
+#[must_use]
+pub fn dev_only_edge_feature(member: &str, dependency: &str) -> Option<&'static str> {
+    DEV_ONLY_EDGES
+        .iter()
+        .find(|(name, target, _)| *name == member && *target == dependency)
+        .map(|(_, _, feature)| *feature)
+}
+
 /// Whether `name` is one of the crates in [`ALLOWED_EDGES`].
 #[must_use]
 pub fn is_known_crate(name: &str) -> bool {
@@ -716,10 +751,10 @@ pub fn is_known_crate(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ALLOWED_EDGES, CODEC_CRATE, CRYPTO_CRATE, CRYPTO_RAND_SERIES, OTHER_RAND_SERIES,
-        PLATFORM_CRATE, SUPPRESSION_EXCEPTIONS, allowed_deps, guarded_lint, is_codec_package,
-        is_crypto_package, is_guarded_group, is_platform_cfg_ident, requirement_stays_in_series,
-        suppression_allowed,
+        ALLOWED_EDGES, CODEC_CRATE, CRYPTO_CRATE, CRYPTO_RAND_SERIES, CRYPTO_TEST_SUPPORT_FEATURE,
+        DEV_ONLY_EDGES, OTHER_RAND_SERIES, PLATFORM_CRATE, SUPPRESSION_EXCEPTIONS, allowed_deps,
+        dev_only_edge_feature, guarded_lint, is_codec_package, is_crypto_package, is_guarded_group,
+        is_platform_cfg_ident, requirement_stays_in_series, suppression_allowed,
     };
     use std::collections::BTreeSet;
 
@@ -865,6 +900,52 @@ mod tests {
         ] {
             assert!(!is_codec_package(name), "{name} should not be a codec");
         }
+    }
+
+    #[test]
+    fn dev_only_edges_reach_only_crypto_test_support_and_are_no_product_edge() {
+        // ADR 0004 section 9 (PS-832): each dev-only edge targets `pigeon-crypto`
+        // for its `test-support` feature, names a known crate, and is not also a
+        // product edge (which would make the dev-only check unreachable).
+        assert_eq!(DEV_ONLY_EDGES.len(), 2);
+        for (name, target, feature) in DEV_ONLY_EDGES {
+            assert!(allowed_deps(name).is_some(), "unknown crate {name}");
+            assert_eq!(*target, CRYPTO_CRATE, "{name}");
+            assert_eq!(*feature, CRYPTO_TEST_SUPPORT_FEATURE, "{name}");
+            assert!(
+                !allowed_deps(name).unwrap().contains(target),
+                "{name} -> {target} is already a product edge"
+            );
+        }
+    }
+
+    #[test]
+    fn dev_only_edges_close_no_cycle_through_product_edges() {
+        // `crypto` never reaches a crate that dev-depends on it, so the dev edge
+        // cannot close a cycle; the self edge resolves to the same package.
+        for (name, target, _) in DEV_ONLY_EDGES {
+            if name != target {
+                assert!(!closure(target).contains(name), "{target} reaches {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_dev_only_edge_is_found_by_its_two_ends_only() {
+        assert_eq!(
+            dev_only_edge_feature("pigeon-cli", "pigeon-crypto"),
+            Some("test-support")
+        );
+        assert_eq!(
+            dev_only_edge_feature("pigeon-crypto", "pigeon-crypto"),
+            Some("test-support")
+        );
+        assert_eq!(
+            dev_only_edge_feature("pigeon-client", "pigeon-crypto"),
+            None
+        );
+        assert_eq!(dev_only_edge_feature("pigeon-crypto", "pigeon-cli"), None);
+        assert_eq!(dev_only_edge_feature("pigeon-cli", "pigeon-core"), None);
     }
 
     #[test]

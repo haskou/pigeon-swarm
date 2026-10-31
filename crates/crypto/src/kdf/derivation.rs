@@ -79,6 +79,10 @@ pub(super) fn argon2id(
     salt: &[u8],
     memory_kib: u32,
 ) -> Result<Zeroizing<[u8; PW_KEY_LEN]>, KdfError> {
+    // PS-832: under nextest, a derivation outside the `argon2-heavy` group fails
+    // the test before the matrix is allocated (`crate::argon2_group`).
+    #[cfg(any(test, feature = "test-support"))]
+    crate::argon2_group::refuse_outside_group();
     let params = argon2::Params::new(memory_kib, PASSES, LANES, Some(PW_KEY_LEN))
         .map_err(|_| KdfError::Argon2)?;
     let mut matrix = allocate_matrix(params.block_count())?;
@@ -149,6 +153,31 @@ mod tests {
         assert_eq!(check_free_memory(262_144, None, RamPolicy::Checked), Ok(()));
         assert!(KdfError::AllocFailed.is_retryable());
         assert!(!KdfError::Argon2.is_retryable());
+    }
+
+    /// PS-832, the planted test outside the group: this module is in no nextest
+    /// group (`.config/nextest.toml`), so under nextest the Argon2id entry must
+    /// refuse it with a message that names `argon2-heavy`; under plain `cargo
+    /// test` (no `NEXTEST`) the same small derivation runs.
+    #[test]
+    fn the_argon2_entry_refuses_a_nextest_test_outside_the_argon2_group() {
+        let outcome =
+            std::panic::catch_unwind(|| argon2id(b"planted", &[7_u8; 16], 64).map(|_| ()));
+        if std::env::var_os("NEXTEST").is_none() {
+            assert_eq!(outcome.ok(), Some(Ok(())), "plain cargo test derives");
+            return;
+        }
+        assert_eq!(
+            std::env::var("NEXTEST_TEST_GROUP").as_deref(),
+            Ok("@global"),
+            "precondition: this planted test stays outside every nextest group"
+        );
+        let payload = outcome.expect_err("the Argon2id entry refuses a test outside its group");
+        let message = payload
+            .downcast_ref::<String>()
+            .expect("the refusal is a formatted message");
+        assert!(message.contains("`argon2-heavy`"), "{message}");
+        assert!(message.contains("`@global`"), "{message}");
     }
 
     /// A refused reservation is an error, not an abort (section 1, `try_reserve_exact`).

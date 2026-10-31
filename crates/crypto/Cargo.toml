@@ -109,6 +109,13 @@ zeroize = { workspace = true }
 # (ADR 0001 section 2.7 rule 1); `proptest` drives the one-value-one-encoding
 # property (section 2.9).
 [dev-dependencies]
+# The crate itself with `test-support` (PS-832): the integration binaries in
+# `tests/` link the library without `cfg(test)`, so this self dev-dependency
+# compiles the Argon2 group holder (`src/argon2_group.rs`) into them also in
+# `cargo nextest run -p pigeon-crypto` without `--features`. Cargo resolves it to
+# this package; a product build never activates dev-dependencies. A dev-only edge
+# (ADR 0004 section 9, `tools/guards` rule `direction`).
+pigeon-crypto = { path = ".", features = ["test-support"] }
 proptest = { version = "1.7", default-features = false, features = ["std"] }
 quote = "1.0.40"
 serde = { workspace = true }

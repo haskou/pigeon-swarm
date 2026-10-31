@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture (PS-832): the two dev-only edges of ADR 0004 section 9, each
+# under [dev-dependencies] with exactly the `test-support` feature, pass.
+[workspace]
+resolver = "3"
+members = [
+    "crates/crypto",
+    "crates/cli",
+]

@@ -41,9 +41,10 @@
 #           `test-support` in crates/crypto and crates/platform is named in
 #           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
 #           crate defines the feature, so a new test-only item cannot go
-#           unscanned. A gated statement is refused, except a one-line call
-#           `crate::work_count::<hook>(<plain arguments>);` (PS-652), which
-#           counts as the module `work_count`;
+#           unscanned. A gated statement is refused, except the one-line calls
+#           of a closed list of hook modules, each counted as its module:
+#           `crate::work_count::<hook>(<plain arguments>);` (PS-652) and
+#           `crate::argon2_group::<hook>();` with no argument (PS-832);
 #   build   [cargo build args...]            runs `cargo build --locked
 #           --message-format=json-render-diagnostics <args>` and then `check` on
 #           its log with the packages of PAC_REQUIRED (default
@@ -81,6 +82,9 @@ PAC_MARKERS=(
     # The module of the operation counters (PS-652); every symbol of its hooks
     # and of its thread-local carries `10work_count` in its path.
     work_count
+    # The runtime holder of the `argon2-heavy` nextest group (PS-832); its hook is
+    # `#[inline(never)]`, so its symbol carries `12argon2_group` in its path.
+    argon2_group
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
@@ -517,13 +521,16 @@ pac_gated_items() {
         }
         function emit_item(text,    name) {
             if (text ~ /^(pub(\([a-z]+\))?[ \t]+)?use[ \t]/) return   # a `use` makes no symbol
-            # The one gated statement that is read (PS-652): a one-line call of a
-            # hook of the marked module, `crate::work_count::<name>(<args>);`. The
-            # arguments may hold only names, paths, field and method paths, `&`,
-            # `+`, commas, spaces and empty calls `()` such as `len()`: no
-            # closure, block, macro, string, turbofish or call with arguments. It
-            # compiles to a call into that module, so it counts as `work_count`.
+            # The gated statements that are read, a closed list of one-line calls
+            # of a hook of a marked module; each compiles to a call into that
+            # module, so it counts as that module. Any other statement is refused.
+            # - PS-652: `crate::work_count::<name>(<args>);`. The arguments may
+            #   hold only names, paths, field and method paths, `&`, `+`, commas,
+            #   spaces and empty calls `()` such as `len()`: no closure, block,
+            #   macro, string, turbofish or call with arguments.
+            # - PS-832: `crate::argon2_group::<name>();`, with no argument at all.
             if (text ~ /^crate::work_count::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "work_count"; return }
+            if (text ~ /^crate::argon2_group::[a-z_][a-z0-9_]*\(\);$/) { print "argon2_group"; return }
             name = item_name(text)
             if (name == "") fail("cannot read the gated item: " text)
             else print name

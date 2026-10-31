@@ -120,6 +120,11 @@ pub mod write_grant;
 // absent from a product build (`tools/dev/product-artifact-check.sh`).
 #[cfg(feature = "test-support")]
 pub mod work_count;
+// The runtime holder of the `argon2-heavy` nextest group (PS-832): the Argon2id
+// entry fails a nextest test outside that group; absent from a product build
+// (`tools/dev/product-artifact-check.sh`).
+#[cfg(any(test, feature = "test-support"))]
+mod argon2_group;
 
 mod address;
 mod bundle_wire;

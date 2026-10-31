@@ -34,7 +34,22 @@ and retries are a closed allowlist: nothing but the keys named here may set one.
     module (`src/**`: an inline `mod x { .. }` or a `mod x;` file gated by a cfg
     that names `test`, below) whose source, or the helper module it declares with
     `mod x;`, contains a heavy marker lands in a group of that kind, taking
-    nextest's rule that the first matching override wins.
+    nextest's rule that the first matching override wins;
+  - (PS-832, ADR 0004 section 9) when the tree has the package
+    `pigeon-crypto`, it defines the feature `test-support`, and every workspace
+    package of the root `[workspace].members` (globs expanded as cargo does,
+    `exclude` honoured; a member it cannot read is an error) whose test build
+    links `pigeon-crypto` (crypto itself; a package
+    whose own normal or dev dependencies, or the normal dependencies of the
+    members below them, reach it) turns that feature on in its OWN
+    `[dev-dependencies]` (a target table counts, a `package =` rename is
+    followed, also through `workspace = true`; crypto through its self
+    dev-dependency). The runtime holder of the Argon2 group (below) is compiled
+    only under `cfg(test)` or that feature, and an integration binary or
+    another package links `pigeon-crypto` without `cfg(test)`. With the entry
+    in every such manifest, `cargo nextest run -p <package>` carries the holder
+    as much as a `--workspace` run does; without it the holder would be
+    compiled out of that package's tests with no other sign.
 
 Heavy markers (source text, comments included: a comment that names one only
 over-groups a test, which is harmless):
@@ -90,9 +105,18 @@ not seen. A heavy helper that a test reaches by a path from another module (not 
 `mod x;` below it, and not under one of the names above) is not seen: the check
 reads text, not the call graph, so a module that only calls a helper that opens a
 profile is marked only through the names listed here. The class is closed by a
-runtime holder, not by more words: nextest sets `NEXTEST_TEST_GROUP` for each
-test, and a `cfg(test)` check at the Argon2 entry fails a test that is not in
-`argon2-heavy` (a follow-up card of the producer; it touches `crypto`).
+runtime holder, not by more words (PS-832): nextest sets `NEXTEST_TEST_GROUP` for
+each test, and `pigeon-crypto` `argon2_group`, called by the one Argon2id entry
+(`kdf::derivation::argon2id`) under `cfg(any(test, feature = "test-support"))`,
+panics in a nextest test whose group is not `argon2-heavy` (or the stricter
+`nested-cargo`, where a test that also starts `cargo` lands), naming the group.
+
+Why the argon2 markers stay (PS-832): the holder decides the group, in every
+nextest run of every package that links `pigeon-crypto` (the dev-dependency
+check above keeps it compiled in, `-p` runs included). The markers are only a
+fast pre-check: they fail in seconds, before any build, with the file to fix,
+where the holder fails once the test runs. A marker miss is caught by the
+holder, so the markers may over-group but no longer decide anything alone.
 
 Use:    python3 tools/dev/nextest-groups-check.py [root]   (default: repo root)
         python3 tools/dev/nextest-groups-check.py --list [root]  (the inventory)
@@ -860,6 +884,146 @@ def expected_group(unit: Unit) -> str:
     return next(group for group in REQUIRED_GROUPS if group in unit.needs)
 
 
+CRYPTO_PACKAGE = "pigeon-crypto"
+# The feature that compiles the Argon2 group holder into a non-`cfg(test)` build
+# of `pigeon-crypto` (PS-832).
+HOLDER_FEATURE = "test-support"
+
+
+def dev_dependency_tables(manifest: dict) -> list[dict]:
+    """The `[dev-dependencies]` tables of a parsed Cargo.toml, target ones included."""
+    tables = [manifest.get("dev-dependencies", {})]
+    tables += [target.get("dev-dependencies", {}) for target in manifest.get("target", {}).values()]
+    return tables
+
+
+def normal_dependency_tables(manifest: dict) -> list[dict]:
+    """The `[dependencies]` tables of a parsed Cargo.toml, target ones included."""
+    tables = [manifest.get("dependencies", {})]
+    tables += [target.get("dependencies", {}) for target in manifest.get("target", {}).values()]
+    return tables
+
+
+def real_name(key: str, specification, workspace_dependencies: dict) -> str:
+    """The package a dependency entry names: `package =`, also through `workspace = true`."""
+    if not isinstance(specification, dict):
+        return key
+    if specification.get("workspace") is True:
+        inherited = workspace_dependencies.get(key, {})
+        return inherited.get("package", key) if isinstance(inherited, dict) else key
+    return specification.get("package", key)
+
+
+def names_in(tables: list[dict], workspace_dependencies: dict) -> set[str]:
+    return {real_name(key, spec, workspace_dependencies) for table in tables for key, spec in table.items()}
+
+
+def enables_holder(manifest: dict, workspace_dependencies: dict) -> bool:
+    """Whether a dev-dependency of this manifest turns on the holder feature of crypto."""
+    for table in dev_dependency_tables(manifest):
+        for key, specification in table.items():
+            if not isinstance(specification, dict):
+                continue
+            if real_name(key, specification, workspace_dependencies) != CRYPTO_PACKAGE:
+                continue
+            features = specification.get("features", [])
+            if isinstance(features, list) and HOLDER_FEATURE in features:
+                return True
+    return False
+
+
+def reaches_crypto(package: str, manifests: dict, workspace_dependencies: dict) -> bool:
+    """Whether a test build of `package` links `pigeon-crypto`.
+
+    The test build links the package's own normal and dev dependencies, and the
+    normal dependencies of every workspace member below them.
+    """
+    seen: set[str] = set()
+    data = manifests[package]
+    todo = sorted(names_in(normal_dependency_tables(data) + dev_dependency_tables(data), workspace_dependencies))
+    if package == CRYPTO_PACKAGE:
+        return True
+    while todo:
+        name = todo.pop()
+        if name == CRYPTO_PACKAGE:
+            return True
+        if name in seen or name not in manifests:
+            continue
+        seen.add(name)
+        todo += sorted(names_in(normal_dependency_tables(manifests[name]), workspace_dependencies))
+    return False
+
+
+def workspace_member_manifests(root: Path, workspace: dict) -> list[Path]:
+    """The manifests of `[workspace].members`, expanded the way cargo does.
+
+    A plain entry is one member directory, always a member (cargo lets an
+    explicit member override `exclude`); an entry with `*`, `?` or `[` is a glob
+    whose matching directories are members unless they sit below an `exclude`
+    path. A member directory without `Cargo.toml`, a glob that matches nothing
+    or a list that is missing or not strings is an error, never a smaller set.
+    """
+    members = workspace.get("members")
+    if not isinstance(members, list) or not members or not all(isinstance(m, str) for m in members):
+        raise CheckError(f"{root / 'Cargo.toml'}: no [workspace].members list of paths")
+    excluded = workspace.get("exclude", [])
+    if not isinstance(excluded, list) or not all(isinstance(e, str) for e in excluded):
+        raise CheckError(f"{root / 'Cargo.toml'}: [workspace].exclude is not a list of paths")
+    excluded_dirs = [(root / entry).resolve() for entry in excluded]
+    manifests = []
+    for entry in members:
+        if any(character in entry for character in "*?["):
+            directories = sorted(path for path in root.glob(entry) if path.is_dir())
+            directories = [d for d in directories
+                           if not any(d.resolve().is_relative_to(ex) for ex in excluded_dirs)]
+            if not directories:
+                raise CheckError(f"[workspace].members pattern `{entry}` matches no directory")
+        else:
+            directories = [root / entry]
+        for directory in directories:
+            manifest = directory / "Cargo.toml"
+            if not manifest.is_file():
+                raise CheckError(f"[workspace].members entry `{entry}`: {manifest} does not exist")
+            manifests.append(manifest)
+    return manifests
+
+
+def holder_findings(root: Path) -> list[str]:
+    """Every package whose test build links `pigeon-crypto` enables the holder feature itself.
+
+    The packages are the members of the root `Cargo.toml` (`[workspace].members`),
+    wherever they live, not the `crates/*` and `apps/*` folders the marker scan reads.
+    """
+    root_manifest = root / "Cargo.toml"
+    if not root_manifest.is_file():
+        raise CheckError(f"{root_manifest} does not exist: the holder check reads [workspace].members")
+    workspace = tomllib.loads(read(root_manifest)).get("workspace")
+    if not isinstance(workspace, dict):
+        raise CheckError(f"{root_manifest}: no [workspace] table")
+    manifests = {}
+    for manifest in workspace_member_manifests(root, workspace):
+        data = tomllib.loads(read(manifest))
+        name = data.get("package", {}).get("name")
+        if not isinstance(name, str):
+            raise CheckError(f"{manifest}: no package name")
+        manifests[name] = data
+    crypto = manifests.get(CRYPTO_PACKAGE)
+    if crypto is None:
+        return []
+    workspace_dependencies = workspace.get("dependencies", {})
+    findings = []
+    if HOLDER_FEATURE not in crypto.get("features", {}):
+        findings.append(f"`{CRYPTO_PACKAGE}` has no feature `{HOLDER_FEATURE}`: the Argon2 group holder "
+                        "(PS-832) would exist in its own unit tests only")
+    for package in sorted(manifests):
+        if reaches_crypto(package, manifests, workspace_dependencies) and not enables_holder(
+                manifests[package], workspace_dependencies):
+            findings.append(f"`{package}` links `{CRYPTO_PACKAGE}` in its tests but does not enable its feature "
+                            f"`{HOLDER_FEATURE}` in its own [dev-dependencies]: `cargo nextest run -p {package}` "
+                            "would compile the Argon2 group holder (PS-832) out of its tests (ADR 0004 section 9)")
+    return findings
+
+
 def check(root: Path) -> list[str]:
     config = load_config(root)
     findings = config_findings(config)
@@ -871,6 +1035,7 @@ def check(root: Path) -> list[str]:
         if group != wanted:
             where = f"is in group `{group}`" if group else "is in no group"
             findings.append(f"{unit.label()} needs group `{wanted}` but {where}")
+    findings += holder_findings(root)
     return findings
 
 

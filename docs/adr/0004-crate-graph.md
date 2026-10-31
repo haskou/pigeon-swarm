@@ -11,6 +11,8 @@
   card PS-106 is Done" is met by PS-106 Done
   · amended 2026-10-29 by card PS-748 (section 8: the shared clippy ban list reaches every member, the
   adding-a-crate list)
+  · amended 2026-10-31 by card PS-832 (section 9: two dev-only edges to `pigeon-crypto` for its `test-support`
+  feature, `cli -> crypto` and `crypto -> crypto`; never product edges)
 - Author: TD-PS106 (technical-director) · Reviewer: code-reviewer
 - Spec: `docs/architecture/v1-design.md` §2.1 (crates), §2.2 (dependency rules),
   §3.4.4 (memory hardening)
@@ -22,6 +24,8 @@
   section 7 by `Rule::CodecDependency` (`tools/guards/src/deps.rs`, `rules::CODEC_PATTERNS`);
   section 8 by `Rule::ClippyBans` (`tools/guards/src/clippybans.rs`, the list `tools/guards/clippy-bans.toml` and
   the pin table in `tools/guards/src/lockfile/pins.rs`).
+  Section 9 by `rules::DEV_ONLY_EDGES` and `Rule::Direction` (`tools/guards/src/deps.rs`); `tests/adr_graph.rs`
+  fails when the section 9 table and `DEV_ONLY_EDGES` differ.
 
 ## 1. Context
 
@@ -329,3 +333,45 @@ Adding a crate is, in order:
 
 The coverage rule (every `cfg` predicate and feature is linted by a clippy run, PS-781) and the standalone check of
 each member (PS-782) will add their steps to this list in their own cards.
+
+## 9. Dev-only edges to `pigeon-crypto` for the Argon2 group holder (amendment, card PS-832)
+
+**Context.** Every Argon2id derivation of the password KDF allocates a matrix of 256 MiB or more (ADR 0002
+section 2.4), and `.config/nextest.toml` caps how many run at once by putting the tests that derive into the
+nextest group `argon2-heavy`. Card PS-832 makes the one Argon2id entry of `pigeon-crypto`
+(`kdf::derivation::argon2id`) fail a nextest test outside that group (`crates/crypto/src/argon2_group.rs`). The
+check is compiled only under `cfg(test)` or the `test-support` feature of `pigeon-crypto`, so a product build never
+carries it (`tools/dev/product-artifact-check.sh`, marker `argon2_group`). A test build of another crate gets it
+only when its own graph enables the feature: `cargo nextest run --workspace` unifies it from any dev-dependency
+of the workspace, but `cargo nextest run -p <crate>` does not. The security review of PS-832 judged a crate whose
+`-p` run derives without the check an escape. `pigeon-sdk`, `pigeon-store` and `pigeon-node` already have a
+`crypto` edge and add the feature in their `[dev-dependencies]`. Two crates cannot:
+
+- `pigeon-cli` opens profiles (production Argon2id) in its tests through `sdk`, and spec §2.2 gives it no `crypto`
+  edge. A feature of `sdk` that forwards `pigeon-crypto/test-support` is refused by the `crypto-test-support` rule
+  (PS-611), so the feature cannot travel through `sdk`.
+- `pigeon-crypto` itself: its unit tests have `cfg(test)`, but its integration binaries (`tests/*.rs`) link the
+  library without it.
+
+**Decision.** Two dev-only edges, each allowed only as a `[dev-dependencies]` entry whose features are exactly
+`["test-support"]`:
+
+<!-- crate-graph-dev-only:begin -->
+| Crate | Dev-dependency | Feature | Why |
+|---|---|---|---|
+| `pigeon-cli` | `pigeon-crypto` | `test-support` | Compiles the Argon2 group holder into every test build of `cli`, also `-p pigeon-cli`; its tests open profiles through `sdk` (PS-832). |
+| `pigeon-crypto` | `pigeon-crypto` | `test-support` | Self dev-dependency: compiles the holder into the integration binaries of `crypto`, which link the library without `cfg(test)`; cargo resolves it to the same package (PS-832). |
+<!-- crate-graph-dev-only:end -->
+
+1. **Not product edges.** The edges are not in section 3 and not in `ALLOWED_EDGES`; the graph properties of
+   section 3 (acyclic, `cli` reaches everything through `sdk`) are unchanged. A product build never activates a
+   dev-dependency, and `just product` proves that no product artifact carries `test-support` code.
+2. **Enforced.** `Rule::Direction` accepts an edge of `rules::DEV_ONLY_EDGES` only as a `[dev-dependencies]`
+   entry with exactly its feature: the same edge under `[dependencies]` or `[build-dependencies]`, without the
+   feature or with another feature, fails (fixtures `pass-dev-only-crypto-edges/` and
+   `bad-dev-only-crypto-edges/`). `cli` source still names only `sdk` and `platform` types: Rust code could name
+   `pigeon_crypto` in a test, which is the price of the edge, and it stays test code.
+3. **Required where it is needed.** `tools/dev/nextest-groups-check.py` (run by `just test` and `just ci-crate`)
+   fails when a workspace package whose dependency graph reaches `pigeon-crypto` does not enable `test-support`
+   in its own `[dev-dependencies]`, so a new crate cannot add tests that derive outside the holder.
+4. **Changing this table** needs the same review as section 3 and the sync test fails when only one side changes.

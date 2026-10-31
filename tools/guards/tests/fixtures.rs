@@ -364,6 +364,55 @@ fn crypto_test_support_outside_dev_dependencies_fails() {
 }
 
 #[test]
+fn the_dev_only_crypto_edges_pass_as_dev_dependencies_with_test_support_alone() {
+    // ADR 0004 section 9 (PS-832): `cli -> crypto` and `crypto -> crypto`.
+    let report = run("pass-dev-only-crypto-edges", false);
+    let (pairs, text) = summary(&report);
+    assert!(pairs.is_empty(), "{text}");
+}
+
+#[test]
+fn a_dev_only_edge_as_a_product_edge_or_with_another_feature_fails() {
+    // Negative control of ADR 0004 section 9: the cli edge under
+    // [dependencies] and [build-dependencies], a cli dev edge with one other
+    // feature, the crypto self edge with a second feature and with no feature
+    // (in a target table, so `platform-cfg` fires too), and a dev edge the
+    // section does not list. The build edge enables `test-support` outside
+    // [dev-dependencies], which `crypto-test-support` reports as well.
+    let report = run("bad-dev-only-crypto-edges", false);
+    let (pairs, text) = summary(&report);
+    let mut sorted: Vec<(String, String)> = pairs
+        .iter()
+        .map(|(rule, name)| ((*name).to_owned(), rule.to_string()))
+        .collect();
+    sorted.sort();
+    let expected: Vec<(String, String)> = [
+        ("pigeon-cli", "crypto-test-support"),
+        ("pigeon-cli", "direction"),
+        ("pigeon-cli", "direction"),
+        ("pigeon-cli", "direction"),
+        ("pigeon-client", "direction"),
+        ("pigeon-crypto", "direction"),
+        ("pigeon-crypto", "direction"),
+        ("pigeon-crypto", "platform-cfg"),
+    ]
+    .iter()
+    .map(|(name, rule)| ((*name).to_owned(), (*rule).to_owned()))
+    .collect();
+    assert_eq!(sorted, expected, "{text}");
+    for needle in [
+        "pigeon-cli: depends on pigeon-crypto (normal, features []): ADR 0004 section 9 allows this edge only under [dev-dependencies] with features = [\"test-support\"]",
+        "pigeon-cli: depends on pigeon-crypto (build, features [test-support]): ADR 0004 section 9",
+        "pigeon-cli: depends on pigeon-crypto (dev, features [extra]): ADR 0004 section 9",
+        "pigeon-crypto: depends on pigeon-crypto (dev, features [test-support, extra]): ADR 0004 section 9",
+        "pigeon-crypto: depends on pigeon-crypto (dev, features []): ADR 0004 section 9",
+        "pigeon-client: depends on pigeon-crypto (dev), against spec §2.2",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+}
+
+#[test]
 fn rand_0_9_outside_crypto_fails() {
     let report = run("bad-rand09-outside-crypto", false);
     let (pairs, text) = summary(&report);
@@ -774,6 +823,8 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-generated-code", "generated-code"),
     fails_with("bad-platform-test-support", "platform-test-support"),
     fails_with("bad-crypto-test-support", "crypto-test-support"),
+    passes("pass-dev-only-crypto-edges"),
+    fails_with("bad-dev-only-crypto-edges", "direction"),
     fails_with("bad-lint-suppression", "lint-suppression"),
     passes("pass-store-sqlcipher"),
     passes("pass-codec-lookalikes"),

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-cli"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+# The dev-only edge as a product edge: refused.
+pigeon-crypto = { path = "../crypto" }
+
+[build-dependencies]
+# The dev-only edge as a build edge, even with the right feature: refused.
+pigeon-crypto = { path = "../crypto", features = ["test-support"] }
+
+[dev-dependencies]
+# A dev edge with one other feature instead of `test-support`: refused.
+pigeon-crypto = { path = "../crypto", features = ["extra"] }

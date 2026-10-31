@@ -367,6 +367,37 @@ fn a_test_support_item_is_listed_and_another_feature_is_still_refused() {
 }
 
 #[test]
+fn a_test_or_test_support_item_is_listed_like_a_test_support_item() {
+    // PS-832: `cfg(any(test, feature = "test-support"))` compiles in the
+    // feature build, so its items are surface exactly like the plain feature
+    // gate; only this spelling is understood, any other `any(..)` is refused.
+    let keys = format!(
+        "{BASE_KEYS}\n#[cfg(any(test, feature = \"test-support\"))]\nimpl Seed {{ pub fn held(&self) {{}} }}\n"
+    );
+    let dir = fixture(BASE_LIB, &keys, BASE_HIDDEN);
+    let lines = build_inventory(&dir.path().join("src")).expect("the widened gate is understood");
+    assert!(
+        lines.contains(&"fn keys::Seed::held(&self)".to_owned()),
+        "the gated method is surface: {lines:#?}"
+    );
+    let reversed = format!(
+        "{BASE_KEYS}\n#[cfg(any(feature = \"test-support\", test))]\npub fn gated() {{}}\n"
+    );
+    assert_fails(
+        &reversed,
+        BASE_LIB,
+        "unsupported `cfg(any(feature=\"test-support\",test))`",
+    );
+    let other =
+        format!("{BASE_KEYS}\n#[cfg(any(test, feature = \"other\"))]\npub fn gated() {{}}\n");
+    assert_fails(
+        &other,
+        BASE_LIB,
+        "unsupported `cfg(any(test,feature=\"other\"))`",
+    );
+}
+
+#[test]
 fn a_libsignal_type_in_a_public_signature_fails() {
     let keys =
         format!("{BASE_KEYS}\npub fn raw() -> libsignal_protocol::PrivateKey {{ loop {{}} }}\n");

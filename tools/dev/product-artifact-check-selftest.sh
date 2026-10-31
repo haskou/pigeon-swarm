@@ -154,7 +154,7 @@ expect_pass "clean object" pac_check_stream "$with_files" "${required[@]}"
 
 # The markers this self-test requires, written out here so that dropping one from
 # PAC_MARKERS fails (a loop over the list alone would shrink with the list).
-for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock work_count; do
+for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock work_count argon2_group; do
     if ! pac_in_list "$expected" "${PAC_MARKERS[@]}"; then
         fail "PAC_MARKERS lost '$expected'"
     fi
@@ -494,6 +494,48 @@ refused_calls=(
 for refused in "${refused_calls[@]}"; do
     label=${refused%%|*}
     tree=$(sync_tree "sync-work-${label// /-}" "$(work_source "${refused#*|}")")
+    expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
+done
+
+# PS-832: the closed list has a second entry, a call with no argument of an
+# `argon2_group` hook, which counts as the marked module `argon2_group`.
+holder_source() { # holder_source <gated statement line>: a crypto source with one gated holder call
+    printf '%s\n' "#[cfg(any(test, feature = \"test-support\"))]
+mod argon2_group;
+fn derive(key: &[u8]) -> bool {
+    #[cfg(any(test, feature = \"test-support\"))]
+    $1
+    key.is_empty()
+}"
+}
+holder_call=$(sync_tree sync-holder-call "$(holder_source 'crate::argon2_group::refuse_outside_group();')
+fn other() {
+    #[cfg(feature = \"test-support\")] crate::argon2_group::refuse_outside_group();
+}")
+expect_pass "a no-argument argon2_group call with the marker" pac_sync_markers "$holder_call"
+sync_without_argon2_group() { # the same comparison with `argon2_group` left out of PAC_MARKERS
+    local -a PAC_MARKERS=(generate_with_registration_id work_count)
+    pac_sync_markers "$@"
+}
+expect_fail "an argon2_group call counts as the argon2_group marker" "'argon2_group'" sync_without_argon2_group "$holder_call"
+refused_holder_calls=(
+    "holder call with an argument|crate::argon2_group::refuse_outside_group(3);"
+    "holder call with a name argument|crate::argon2_group::refuse_outside_group(key);"
+    "holder nested module|crate::argon2_group::inner::refuse();"
+    "holder let binding|let _ = crate::argon2_group::refuse_outside_group();"
+    "holder without crate prefix|argon2_group::refuse_outside_group();"
+    "holder lookalike module|crate::argon2_groups::refuse_outside_group();"
+    "holder module suffix|crate::argon2_group_extra::refuse_outside_group();"
+    "holder macro|crate::argon2_group::refuse!();"
+    "holder turbofish|crate::argon2_group::refuse::<u8>();"
+    "holder no semicolon|crate::argon2_group::refuse_outside_group()"
+    "holder two statements|crate::argon2_group::refuse_outside_group(); leak();"
+    "holder trailing comment|crate::argon2_group::refuse_outside_group(); // held"
+    "holder block|{ crate::argon2_group::refuse_outside_group(); }"
+)
+for refused in "${refused_holder_calls[@]}"; do
+    label=${refused%%|*}
+    tree=$(sync_tree "sync-${label// /-}" "$(holder_source "${refused#*|}")")
     expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
 done
 

@@ -42,11 +42,20 @@ fn is_cfg_test(attribute: &Attribute) -> bool {
 /// `test-support` of `pigeon-crypto` (PS-611), normalized by [`compact`].
 const TEST_SUPPORT_CFG: &str = "cfg(feature=\"test-support\")";
 
+/// The same gate widened to the crate's own unit tests, in this one spelling
+/// (PS-832: the Argon2 group holder runs in `cfg(test)` and in the feature
+/// build). It compiles in the feature build, so it is the `test-support` gate.
+const TEST_OR_TEST_SUPPORT_CFG: &str = "cfg(any(test,feature=\"test-support\"))";
+
 /// Whether `attribute` is the `test-support` gate. Its items are public in the
 /// dev-only feature build, so they are listed as surface: a signature added
 /// behind the feature is reviewed like any other.
 fn is_cfg_test_support(attribute: &Attribute) -> bool {
-    attribute.path().is_ident("cfg") && compact(&attribute.meta) == TEST_SUPPORT_CFG
+    attribute.path().is_ident("cfg")
+        && matches!(
+            compact(&attribute.meta).as_str(),
+            TEST_SUPPORT_CFG | TEST_OR_TEST_SUPPORT_CFG
+        )
 }
 
 /// Attributes a `cfg_attr` may switch on: lint levels change no surface.
@@ -94,7 +103,7 @@ pub(super) fn test_only(attributes: &[Attribute], what: &str) -> Result<bool, St
             check_cfg_attr(attribute, what)?;
         } else if attribute.path().is_ident("cfg") && !is_cfg_test_support(attribute) {
             return Err(format!(
-                "unsupported `{}` on {what}: only #[cfg(test)] and #[cfg(feature = \"test-support\")] are understood",
+                "unsupported `{}` on {what}: only #[cfg(test)], #[cfg(feature = \"test-support\")] and #[cfg(any(test, feature = \"test-support\"))] are understood",
                 compact(&attribute.meta)
             ));
         }

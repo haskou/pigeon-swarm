@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture (PS-832), negative control of the dev-only edges of ADR 0004
+# section 9, each a direction violation: the cli edge under [dependencies] and
+# under [build-dependencies], a cli dev edge with one other feature, the crypto
+# self edge with a second feature and with no feature, and a dev edge of a
+# crate the section does not list.
+[workspace]
+resolver = "3"
+members = [
+    "crates/crypto",
+    "crates/cli",
+    "crates/client",
+]

@@ -7,8 +7,13 @@
 //! package names in backticks) and one `—` row for a crate without edges.
 //! The parser refuses anything it does not understand, so a reformatted
 //! table fails instead of comparing an empty graph.
+//!
+//! The same holds for `rules::DEV_ONLY_EDGES` and the dev-only table of
+//! section 9 (PS-832), between `<!-- crate-graph-dev-only:begin -->` and
+//! `<!-- crate-graph-dev-only:end -->`: one row per edge (crate, dependency,
+//! feature in backticks, reason).
 
-use pigeon_guards::rules::ALLOWED_EDGES;
+use pigeon_guards::rules::{ALLOWED_EDGES, DEV_ONLY_EDGES};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -200,4 +205,175 @@ fn a_missing_or_extra_edge_makes_the_graphs_differ() {
         .unwrap()
         .insert("pigeon-crypto".to_owned());
     assert_ne!(adr, rules);
+}
+
+const DEV_BEGIN: &str = "<!-- crate-graph-dev-only:begin -->";
+const DEV_END: &str = "<!-- crate-graph-dev-only:end -->";
+
+/// `(crate, dependency, feature)` of each dev-only edge, as written in the ADR.
+type DevOnlyEdges = BTreeSet<(String, String, String)>;
+
+/// A cell holding one backticked feature name.
+fn feature(cell: &str) -> Result<String, String> {
+    let name = cell
+        .strip_prefix('`')
+        .and_then(|rest| rest.strip_suffix('`'))
+        .ok_or_else(|| format!("cell `{cell}` is not a backticked feature"))?;
+    if !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
+        Ok(name.to_owned())
+    } else {
+        Err(format!("cell `{cell}` is not a feature name"))
+    }
+}
+
+/// Parses the dev-only edge table of `adr` (section 9).
+fn parse_dev_only(adr: &str) -> Result<DevOnlyEdges, String> {
+    let (_, after_begin) = adr
+        .split_once(DEV_BEGIN)
+        .ok_or_else(|| format!("missing {DEV_BEGIN}"))?;
+    let (table, _) = after_begin
+        .split_once(DEV_END)
+        .ok_or_else(|| format!("missing {DEV_END} after {DEV_BEGIN}"))?;
+    if after_begin.contains(DEV_BEGIN) {
+        return Err(format!("{DEV_BEGIN} appears more than once"));
+    }
+    let lines: Vec<&str> = table.lines().filter(|l| !l.trim().is_empty()).collect();
+    let [header, separator, rows @ ..] = lines.as_slice() else {
+        return Err("dev-only table has no header and separator".to_owned());
+    };
+    if !header.starts_with("| Crate | Dev-dependency | Feature |") || !separator.starts_with("|---")
+    {
+        return Err(format!(
+            "unexpected dev-only table head: `{header}` / `{separator}`"
+        ));
+    }
+    if rows.is_empty() {
+        return Err("dev-only table has no rows".to_owned());
+    }
+    let mut edges = DevOnlyEdges::new();
+    for row in rows {
+        let inner = row
+            .trim()
+            .strip_prefix('|')
+            .and_then(|r| r.strip_suffix('|'))
+            .ok_or_else(|| format!("row `{row}` is not a table row"))?;
+        let cells: Vec<&str> = inner.split('|').map(str::trim).collect();
+        let [from, to, wanted, why] = cells.as_slice() else {
+            return Err(format!("row `{row}` has {} cells, expected 4", cells.len()));
+        };
+        if why.is_empty() {
+            return Err(format!("row `{row}` has no justification"));
+        }
+        let edge = (package(from)?, package(to)?, feature(wanted)?);
+        if !edges.insert(edge) {
+            return Err(format!("row `{row}` listed twice"));
+        }
+    }
+    Ok(edges)
+}
+
+fn rules_dev_only() -> DevOnlyEdges {
+    DEV_ONLY_EDGES
+        .iter()
+        .map(|(name, target, wanted)| {
+            (
+                (*name).to_owned(),
+                (*target).to_owned(),
+                (*wanted).to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn rules_match_the_dev_only_table_of_adr_0004() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/adr/0004-crate-graph.md");
+    let adr = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("ADR 0004 must exist at {}: {e}", path.display()));
+    let adr_edges = parse_dev_only(&adr).unwrap_or_else(|e| panic!("ADR 0004 section 9: {e}"));
+    let rules = rules_dev_only();
+    assert_eq!(rules.len(), DEV_ONLY_EDGES.len(), "duplicate edge in rules");
+    assert_eq!(
+        adr_edges, rules,
+        "docs/adr/0004-crate-graph.md section 9 and rules::DEV_ONLY_EDGES differ"
+    );
+}
+
+const VALID_DEV: &str = "x\n<!-- crate-graph-dev-only:begin -->\n| Crate | Dev-dependency | Feature | Why |\n|---|---|---|---|\n| `pigeon-a` | `pigeon-b` | `test-support` | tests |\n<!-- crate-graph-dev-only:end -->\n";
+
+#[test]
+fn dev_only_parser_reads_rows() {
+    let edges = parse_dev_only(VALID_DEV).unwrap();
+    assert_eq!(
+        edges,
+        BTreeSet::from([(
+            "pigeon-a".to_owned(),
+            "pigeon-b".to_owned(),
+            "test-support".to_owned()
+        )])
+    );
+}
+
+#[test]
+fn dev_only_parser_refuses_input_that_would_compare_as_an_empty_or_partial_list() {
+    let cases = [
+        ("no markers", "nothing here".to_owned()),
+        ("no end marker", VALID_DEV.replace(DEV_END, "")),
+        (
+            "two begin markers",
+            VALID_DEV.replace("x\n", &format!("x\n{DEV_BEGIN}\n")),
+        ),
+        ("empty table", format!("{DEV_BEGIN}\n{DEV_END}\n")),
+        (
+            "no rows",
+            format!(
+                "{DEV_BEGIN}\n| Crate | Dev-dependency | Feature | Why |\n|---|---|---|---|\n{DEV_END}\n"
+            ),
+        ),
+        (
+            "renamed header",
+            VALID_DEV.replace("| Feature |", "| Features |"),
+        ),
+        ("three cells", VALID_DEV.replace(" `test-support` |", "")),
+        ("missing reason", VALID_DEV.replace("| tests |", "|  |")),
+        (
+            "feature not backticked",
+            VALID_DEV.replace("`test-support`", "test-support"),
+        ),
+        (
+            "not a feature name",
+            VALID_DEV.replace("`test-support`", "`Test Support`"),
+        ),
+        (
+            "not a pigeon crate",
+            VALID_DEV.replace("`pigeon-b`", "`serde`"),
+        ),
+        (
+            "duplicate row",
+            VALID_DEV.replace(
+                "| tests |\n",
+                "| tests |\n| `pigeon-a` | `pigeon-b` | `test-support` | again |\n",
+            ),
+        ),
+    ];
+    for (name, text) in cases {
+        assert!(
+            parse_dev_only(&text).is_err(),
+            "{name}: parsed as {:?}",
+            parse_dev_only(&text)
+        );
+    }
+}
+
+#[test]
+fn a_missing_or_changed_dev_only_edge_makes_the_lists_differ() {
+    // Negative control of the comparison itself.
+    let adr = rules_dev_only();
+    let mut fewer = adr.clone();
+    let first = fewer.iter().next().cloned().unwrap();
+    fewer.remove(&first);
+    assert_ne!(adr, fewer);
+    let mut other_feature = fewer.clone();
+    other_feature.insert((first.0, first.1, "other".to_owned()));
+    assert_ne!(adr, other_feature);
 }

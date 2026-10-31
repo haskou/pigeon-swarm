@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-crypto"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[features]
+# The test-only items and the Argon2 group holder (PS-611, PS-832).
+test-support = []
+extra = []
+
+[dev-dependencies]
+# A second feature: refused.
+pigeon-crypto = { path = ".", features = ["test-support", "extra"] }
+
+# A dev edge with no feature at all: refused. (The only free slot left for
+# the self edge is a target table, so `platform-cfg` fires here as well.)
+[target.'cfg(unix)'.dev-dependencies]
+pigeon-crypto = { path = "." }

@@ -10,7 +10,9 @@
 
 use crate::error::{Error, FileAction};
 use crate::lockfile;
-use crate::metadata::{Member, array_field, dependency_kind, optional_string_field, string_field};
+use crate::metadata::{
+    Member, array_field, dependency_kind, optional_string_field, string_array_field, string_field,
+};
 use crate::report::{Report, Rule};
 use crate::rules;
 use crate::scope::resolve;
@@ -33,14 +35,19 @@ pub(crate) fn check_dependency(
         || members.iter().any(|other| other.name == dependency_name)
         || dependency_name.starts_with("pigeon-");
     if internal && !allowed.is_some_and(|edges| edges.contains(&dependency_name)) {
-        report.push(
-            Rule::Direction,
-            crate_name,
-            format!(
-                "depends on {dependency_name} ({kind}), against spec §2.2; allowed: [{}]",
-                allowed.unwrap_or(&[]).join(", ")
+        match rules::dev_only_edge_feature(crate_name, dependency_name) {
+            Some(feature) => {
+                check_dev_only_edge(crate_name, dependency_name, feature, dependency, report)?;
+            }
+            None => report.push(
+                Rule::Direction,
+                crate_name,
+                format!(
+                    "depends on {dependency_name} ({kind}), against spec §2.2; allowed: [{}]",
+                    allowed.unwrap_or(&[]).join(", ")
+                ),
             ),
-        );
+        }
     }
     if let Some(path) = optional_string_field(dependency, "path")? {
         let location = resolve(Path::new(path));
@@ -92,6 +99,33 @@ pub(crate) fn check_dependency(
     if crate_name == rules::CRYPTO_CRATE {
         check_crypto_rename(dependency_name, dependency, kind, report)?;
     }
+    Ok(())
+}
+
+/// A dev-only edge of [`rules::DEV_ONLY_EDGES`] (ADR 0004 section 9) holds
+/// only as a `[dev-dependencies]` entry whose features are exactly
+/// `[feature]`: the same edge under `[dependencies]` or `[build-dependencies]`,
+/// with no feature or with any other feature, is a direction violation.
+fn check_dev_only_edge(
+    crate_name: &str,
+    dependency_name: &str,
+    feature: &str,
+    dependency: &Value,
+    report: &mut Report,
+) -> Result<(), Error> {
+    let kind = dependency_kind(dependency)?;
+    let features = string_array_field(dependency, "features")?;
+    if kind == "dev" && features == [feature] {
+        return Ok(());
+    }
+    report.push(
+        Rule::Direction,
+        crate_name,
+        format!(
+            "depends on {dependency_name} ({kind}, features [{}]): ADR 0004 section 9 allows this edge only under [dev-dependencies] with features = [\"{feature}\"]",
+            features.join(", ")
+        ),
+    );
     Ok(())
 }
 

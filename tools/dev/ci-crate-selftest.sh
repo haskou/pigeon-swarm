@@ -1043,6 +1043,7 @@ scan_exclusions=(
     'crates/proto/src/identity_records/fields.rs|writes the text ".." into an error message; reads no file'
     'crates/sdk/src/linking/existing/tests/clock.rs|walks the crate'\''s own src via CARGO_MANIFEST_DIR and include_str of the crate'\''s own existing.rs; reads no other crate'
     'crates/sdk/src/linking/source_tests.rs|include_str of the linking module'\''s own sources and walks the crate'\''s own src/linking via CARGO_MANIFEST_DIR; reads no other crate'
+    'crates/sdk/src/profile/own_observation/tests/source.rs|walks the crate'\''s own src via CARGO_MANIFEST_DIR for the own-device notice call-order rules (PS-804); reads no other crate, and its sibling modules fetch_paths, send_paths and exemption only read through it'
     'crates/sdk/src/profile/own_records/tests/offered.rs|include_str of the crate'\''s own recovery and linking listing sources; reads no other crate'
     'crates/sdk/src/linking_code/tests.rs|include_str of the crate'\''s own linking_code.rs source; reads no other crate'
     'crates/store/tests/key_files.rs|".." as a path the key-file code must refuse; works in a scratch directory'
@@ -1376,6 +1377,15 @@ just flows|flows
 just product|product
 just wasm|wasm
 ROWS
+# PS-830: the groups check is a gate of the test stage, not a hint: when it is red
+# the card tier fails and nextest does not start (a heavy test outside its group
+# would run next to the others and could OOM the run it is meant to protect).
+main_run "python3" pigeon-platform
+if grep -q '^cargo nextest' "$work/main-exec.log"; then
+    fail "e2e groups check red: nextest ran after the red groups check"
+fi
+grep -qx 'python3 -I tools/dev/nextest-groups-check.py' "$work/main-exec.log" \
+    || fail "e2e groups check red: the groups check did not run: $(<"$work/main-exec.log")"
 # A red FIRST command is not hidden by a green later one: the rows above include
 # `cargo clippy --locked` (the wasm clippy after it is green) and `python3` (the
 # nextest run after it is green), and both stages must still be the only FAIL.

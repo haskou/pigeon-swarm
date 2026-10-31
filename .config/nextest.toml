@@ -23,6 +23,15 @@
 # 50 s between identical runs hid any gain), so it stays 2. A host with other RAM
 # sets the value so that max-threads x 2 x 256 MiB + 2.5 GiB fits in its memory
 # (PS-641); `tools/dev/nextest-groups-check.py` pins the value.
+# Profile constructors (PS-830): `nextest-groups-check.py` marks every unit-test
+# module and test binary of `pigeon-sdk` that names `Profile` or a constructor of it
+# as argon2-heavy, since opening a profile runs the production Argon2id. Three
+# modules that only name the type (`profile::test_environment`, `profile::sharing`,
+# `scripted`: test support with no Argon2 test of its own) are grouped too, because
+# the check reads the word, not the meaning; that over-groups nothing that runs.
+# The same holds for the `linking::*` unit modules that name `linking::test_support`
+# (the check marks `test_support` in `pigeon-sdk`: its `Existing::profile()` opens a
+# profile): most of them only take its clock or seed, and run in the group for it.
 # A test is in one group only (the first override that matches wins), so a test
 # that is both goes to `nested-cargo`, the stricter group; the order of the two
 # overrides below is that rule. Nothing is skipped and no retry is added.
@@ -96,10 +105,16 @@ filter = """
     | test(/^linking::existing::accept::tests::/)
     | test(/^linking::new_device::tests::/)
     | test(/^linking::test_support::/)
+    | test(/^linking::grants::tests::/) | test(/^linking::invitation::tests::/)
+    | test(/^linking::offer::tests::/) | test(/^linking::payload::tests::/)
+    | test(/^linking::provisioning::tests::/) | test(/^linking::receive::tests::/)
+    | test(/^linking::reply::tests::/) | test(/^linking::sent_accounts::tests::/)
+    | test(/^linking::source_tests::/)
     | test(/^profile::own_observation::tests::/)
     | test(/^profile::own_exit::tests::/)
     | test(/^profile::own_standing::tests::/)
-    | test(/^recovery::tests::removed::/)
+    | test(/^recovery::tests::/)
+    | test(/^profile::test_environment::/) | test(/^profile::sharing::/) | test(/^scripted::/)
     | test(/^profile::stored_contacts::tests::/)
     | test(/^new_device_draft::tests::/)
   ))

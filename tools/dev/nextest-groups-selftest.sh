@@ -169,6 +169,24 @@ pub fn definition_only() {}
 pub fn exclusive_memory_lock() {}
 pub fn take_slot() {}
 EOF
+# Crates for the markers that hold in some packages only: one named like the sdk, and
+# its dependents, which the checker finds in their Cargo.toml (a normal dependency
+# for cli, a renamed dev-dependency for viaalias, a target table for viatarget); a
+# crate that does not depend on the sdk is `alpha`.
+mkdir -p "$work/good/crates/sdk/src" "$work/good/crates/sdk/tests"
+make_dependent() {
+    local name=$1 dependencies=$2
+    mkdir -p "$work/good/crates/$name/src" "$work/good/crates/$name/tests"
+    printf '[package]\nname = "pigeon-%s"\nversion = "0.0.0"\n\n%s\n' "$name" "$dependencies" >"$work/good/crates/$name/Cargo.toml"
+    printf 'pub struct ProfileError;\n' >"$work/good/crates/$name/src/lib.rs"
+    printf '#[test]\nfn constant() {}\n' >"$work/good/crates/$name/tests/light.rs"
+}
+make_dependent cli $'[dependencies]\npigeon-sdk = { workspace = true }'
+make_dependent viaalias $'[dev-dependencies]\nsdk_under_another_name = { package = "pigeon-sdk", path = "../sdk" }'
+make_dependent viatarget $'[target."cfg(unix)".build-dependencies]\npigeon-sdk = { path = "../sdk" }'
+printf '[package]\nname = "pigeon-sdk"\nversion = "0.0.0"\n' >"$work/good/crates/sdk/Cargo.toml"
+printf 'pub struct ProfileError;\n' >"$work/good/crates/sdk/src/lib.rs"
+printf '#[test]\nfn constant() {}\n' >"$work/good/crates/sdk/tests/light.rs"
 expect_pass "the good fixture workspace" "$work/good"
 
 # --- planted heavy tests outside a group -----------------------------------------
@@ -216,6 +234,108 @@ tree=$(make_tree plant-take-slot)
 printf '#[test]\nfn planted() { let _slot = take_slot(); }\n' >"$tree/crates/alpha/tests/slot_user.rs"
 expect_fail "a binary that calls take_slot outside the group" "pigeon-alpha binary slot_user" "$tree"
 expect_fail "its message names the group (take_slot)" "needs group \`argon2-heavy\` but is in no group" "$tree"
+
+# PS-830: every constructor of the sdk `Profile` derives the password key with the
+# production Argon2id, so a test that calls one belongs in `argon2-heavy` even when
+# it never names the lock or the password functions (the PS-805 `recovery::tests`
+# gap: `Profile::open_or_create_as_device` in a module of no group). One planted
+# binary per constructor name, called as a value or through a rename or `Self`.
+profile_constructor_names=(plant-ctor-open-or-create plant-ctor-with-seed plant-ctor-as-device
+    plant-ctor-create-as-device plant-ctor-unconfirmed plant-ctor-open-in-as plant-ctor-link
+    plant-ctor-link-with)
+profile_constructor_calls=(
+    'let _ = Profile::open_or_create(path, b"pw", seed);'
+    'let _ = P::open_or_create_with_seed(path, b"pw", &seed);'
+    'let _ = Profile::open_or_create_as_device(path, b"pw", seed, id);'
+    'let make = Profile::create_with_seed_as_device; make(path, b"pw", &seed, id);'
+    'let _ = Profile::open_unconfirmed_with_seed(path, b"pw", &seed);'
+    'let _ = Profile::open_in_as(path, b"pw", &seed, request, files, env);'
+    'let _ = inbox.open_or_link(path);'
+    'let _ = inbox.open_or_link_with(path);'
+)
+for ((constructor = 0; constructor < ${#profile_constructor_names[@]}; constructor++)); do
+    tree=$(make_tree "${profile_constructor_names[constructor]}")
+    printf '#[test]\nfn planted() { %s }\n' "${profile_constructor_calls[constructor]}" >"$tree/crates/alpha/tests/ctor_user.rs"
+    expect_fail "a binary that calls a Profile constructor outside the group (${profile_constructor_names[constructor]})" \
+        "pigeon-alpha binary ctor_user" "$tree"
+done
+# `Profile` itself is a marker in `pigeon-sdk` and in every package that depends on
+# it: `open` and `open_in` are common names, so the type name is what covers every
+# way to reach them. One planted binary per shape (alias, rename, `<T>::`,
+# `<T as Trait>::`, `Self`, a value) in the sdk and in a dependent (cli).
+sdk_shape_names=(plain-path alias use-rename qualified qualified-as-trait self-in-impl function-value open-in)
+sdk_shape_sources=(
+    'let _ = Profile::open(path, b"pw");'
+    'type P = Profile; let _ = P::open(path, b"pw");'
+    'use crate::profile::Profile as P; let _ = P::open(path, b"pw");'
+    'let _ = <Profile>::open(path, b"pw");'
+    'let _ = <Profile as Opens>::open(path, b"pw");'
+    'impl Profile { fn go(path: &Path) { let _ = Self::open(path, b"pw"); } }'
+    'let open = Profile::open; open(path, b"pw");'
+    'let _ = Profile::open_in(path, b"pw", &seed, files, env);'
+)
+for crate in sdk cli viaalias viatarget; do
+    for ((shape = 0; shape < ${#sdk_shape_names[@]}; shape++)); do
+        tree=$(make_tree "plant-$crate-${sdk_shape_names[shape]}")
+        printf '#[test]\nfn planted() { %s }\n' "${sdk_shape_sources[shape]}" >"$tree/crates/$crate/tests/profile_user.rs"
+        expect_fail "a $crate binary that names Profile outside the group (${sdk_shape_names[shape]})" \
+            "pigeon-$crate binary profile_user" "$tree"
+    done
+done
+# The unit-module shape in a dependent: an inline #[cfg(test)] module of cli.
+tree=$(make_tree plant-cli-unit-module)
+printf '\n#[cfg(test)]\nmod td_probe {\n    #[test]\n    fn x() { let _ = Profile::open(path, b"pw"); }\n}\n' >>"$tree/crates/cli/src/lib.rs"
+expect_fail "a cli unit module that opens a Profile outside the group" "pigeon-cli unit tests in module 'td_probe'" "$tree"
+# Accepted over-group: in a dependent the word counts whatever it means (cli names
+# `Profile` only for the sdk type; a lookalike such as RecordKind::Profile is grouped).
+tree=$(make_tree cli-profile-lookalike)
+printf '#[test]\nfn light() { let _ = RecordKind::Profile; }\n' >"$tree/crates/cli/tests/lookalike.rs"
+expect_fail "the word Profile in a dependent of the sdk is grouped even as RecordKind::Profile" "pigeon-cli binary lookalike" "$tree"
+# The same word is not a marker in a crate that does not depend on the sdk, and
+# `ProfileError` is not the type.
+tree=$(make_tree profile-word-elsewhere)
+printf '#[test]\nfn light() { let _ = RecordKind::Profile; let _ = Profile::open("."); }\n' >"$tree/crates/alpha/tests/elsewhere.rs"
+expect_pass "the word Profile in a crate that is not pigeon-sdk" "$tree"
+tree=$(make_tree profile-error-in-sdk)
+printf '#[test]\nfn light() { let _: Option<ProfileError> = None; let _ = MyProfile::open("."); }\n' >"$tree/crates/sdk/tests/error_only.rs"
+printf '#[test]\nfn light() { let _: Option<ProfileError> = None; let _ = MyProfile::open("."); }\n' >"$tree/crates/cli/tests/error_only.rs"
+expect_pass "ProfileError and MyProfile in pigeon-sdk and cli are not the type" "$tree"
+# A heavy helper module of the sdk (`test_support`) opens a profile for the test that
+# calls it, without naming Profile or a constructor: the caller is marked by the
+# helper's name, in the sdk only (other crates have their own `test_support`).
+tree=$(make_tree plant-sdk-helper-caller)
+printf '#[cfg(test)]\nmod tests {\n    use crate::linking::test_support::existing_with_profile;\n    #[test]\n    fn x() { let _ = existing_with_profile(); }\n}\n' >"$tree/crates/sdk/src/caller.rs"
+printf 'pub mod caller;\n' >>"$tree/crates/sdk/src/lib.rs"
+expect_fail "an sdk unit module that only calls the test_support helper" "module 'caller::tests'" "$tree"
+tree=$(make_tree test-support-elsewhere)
+printf '#[test]\nfn light() { let _ = crate::test_support::clock(); }\n' >"$tree/crates/alpha/tests/helper_elsewhere.rs"
+printf '#[test]\nfn light() { let _ = crate::test_support::clock(); }\n' >"$tree/crates/cli/tests/helper_elsewhere.rs"
+expect_pass "test_support in a crate other than pigeon-sdk is not a marker" "$tree"
+# The recovery shape: a test file of a unit-test module that opens a profile, in no group.
+tree=$(make_tree plant-ctor-unit-module)
+mkdir -p "$tree/crates/alpha/src/recovery/tests"
+printf '#[cfg(test)]\nmod tests;\n' >"$tree/crates/alpha/src/recovery.rs"
+printf 'mod leftover;\n' >"$tree/crates/alpha/src/recovery/tests.rs"
+printf '#[test]\nfn planted() { let _ = Profile::open_or_create_as_device(path, b"pw", seed, id); }\n' >"$tree/crates/alpha/src/recovery/tests/leftover.rs"
+printf 'pub mod recovery;\n' >>"$tree/crates/alpha/src/lib.rs"
+expect_fail "a unit-test module that opens a profile outside the group" "module 'recovery::tests::leftover'" "$tree"
+replace_in "$tree/.config/nextest.toml" 'test(/^vectors::/)' 'test(/^vectors::/) | test(/^recovery::tests::/)'
+expect_pass "the same module inside the group" "$tree"
+# False positives: a local helper only named like a constructor, a longer name,
+# and a call of `open` or `open_in` on another type, are not heavy.
+tree=$(make_tree ctor-lookalikes)
+cat >"$tree/crates/alpha/tests/lookalikes.rs" <<'RUST'
+fn open_in(directory: &std::path::Path) {}
+fn open_or_link(directory: &std::path::Path) {}
+#[test]
+fn light() {
+    open_in(std::path::Path::new("."));
+    let _ = Store::open(".");
+    let _ = Database::open_in(".");
+    let _ = Reopen::open_or_creates();
+}
+RUST
+expect_pass "lookalike names of the Profile constructors" "$tree"
 
 tree=$(make_tree plant-unit-file)
 mkdir -p "$tree/crates/alpha/src/ledger"

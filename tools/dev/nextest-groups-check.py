@@ -42,7 +42,24 @@ over-groups a test, which is harmless):
     `create_password_only_with_seed`, `unlock_password_only`, `change_password`,
     `reduce_memory_use`, `strengthen_now`, `pw_key`, `take_slot` (the slot of
     the `kdf_slots` copies in store, cli and sdk: a test that takes a slot runs
-    a derivation, so it must be inside the group too);
+    a derivation, so it must be inside the group too); and (PS-830) every
+    constructor of the sdk `Profile`, which derives the password key with the
+    production Argon2id: the bare method names `open_or_create`,
+    `open_or_create_with_seed`, `open_or_create_as_device`,
+    `create_with_seed_as_device`, `open_unconfirmed_with_seed`, `open_in_as`,
+    `open_or_link` and `open_or_link_with` (whatever path or rename names them),
+    and, in `pigeon-sdk` and every package whose Cargo.toml depends on it (read
+    from the manifests: dependencies, dev- and build-dependencies, target tables,
+    `package =` renames), the word `Profile` itself (`SCOPED_MARKERS`): the plain
+    `open` and `open_in` are common names of other types, and the type name covers
+    every way to reach them (an alias, a `use` rename, `<Profile>::open`,
+    `<Profile as T>::open`); in `pigeon-sdk` also the word `test_support`, the
+    helper module whose `Existing::profile()` opens a profile for its callers. In
+    a dependent the word counts whatever it means (an over-group, never a miss).
+    Why a source scan: nextest group membership is scheduler configuration, so
+    rustc cannot hold it (guards-and-source-rules.md, "Mechanism first"). A new
+    constructor of `Profile` is added to the bare names, and a new heavy sdk
+    helper module to `SCOPED_MARKERS`, in the same card;
   - nested-cargo: the word `trybuild`; `env!("CARGO")`, `var_os("CARGO")` and
     `var("CARGO")` (also with `"RUSTC"`, also `option_env!`); and any string
     literal that is exactly `"cargo"`, `"rustc"`, `"cargo-clippy"` or
@@ -69,7 +86,13 @@ Limits, so nobody trusts it for more than it does: a tool name built at run time
 is not seen; a `mod x;` declared inside an inline test module is not followed; a module path comes from the
 file path (a `#[path]` attribute on a unit-test module is not followed; one on
 an integration helper is); a helper module declared inside a function body is
-not seen.
+not seen. A heavy helper that a test reaches by a path from another module (not by
+`mod x;` below it, and not under one of the names above) is not seen: the check
+reads text, not the call graph, so a module that only calls a helper that opens a
+profile is marked only through the names listed here. The class is closed by a
+runtime holder, not by more words: nextest sets `NEXTEST_TEST_GROUP` for each
+test, and a `cfg(test)` check at the Argon2 entry fails a test that is not in
+`argon2-heavy` (a follow-up card of the producer; it touches `crypto`).
 
 Use:    python3 tools/dev/nextest-groups-check.py [root]   (default: repo root)
         python3 tools/dev/nextest-groups-check.py --list [root]  (the inventory)
@@ -110,6 +133,12 @@ MARKERS = {
         r"(?<!fn )\b(?:exclusive_memory_lock|create_password_only(?:_with_seed)?"
         r"|unlock_password_only|change_password|reduce_memory_use|strengthen_now"
         r"|pw_key|take_slot)\b"
+        # Every constructor of `pigeon-sdk` `Profile` derives the password key with
+        # the production Argon2id, whatever path names it (`Profile::x`, `Self::x`,
+        # a `use` rename, a function value), so the bare method name is the marker.
+        r"|(?<!fn )\b(?:open_or_create(?:_with_seed|_as_device)?"
+        r"|create_with_seed_as_device|open_unconfirmed_with_seed|open_in_as"
+        r"|open_or_link(?:_with)?)\b"
     ),
     "nested-cargo": re.compile(
         r"""\btrybuild\b"""
@@ -158,8 +187,60 @@ class Unit:
         return f"{self.module}::a_test" if self.module else "a_test"
 
 
-def markers_in(text: str) -> frozenset[str]:
-    return frozenset(name for name, pattern in MARKERS.items() if pattern.search(text))
+SDK_PACKAGE = "pigeon-sdk"
+
+# Markers that hold in some packages only (PS-830). `open` and `open_in` are
+# common names of other types, so they are not markers by themselves; the type is.
+# - scope "sdk-family" (`pigeon-sdk` and every package whose Cargo.toml depends on
+#   it, read from the manifests, not from a list): the word `Profile`. The sdk
+#   `Profile` has no cheap constructor, so a test that names it holds one made with
+#   Argon2id, and every alias, `use` rename, `<Profile>::open(..)` and
+#   `<Profile as T>::open(..)` form has to spell the word somewhere in the file
+#   (`ProfileError` does not match: no word boundary inside it). A package outside
+#   the family cannot name the type, and uses the word for other things (a record
+#   kind, a node store); the bare constructor names above still apply there.
+# - scope "sdk" (`pigeon-sdk` only): the names of its heavy helper modules, which
+#   open a profile for the test that calls them without naming `Profile` or a
+#   constructor itself: `test_support` (`linking::test_support`, `Existing::profile`).
+#   A new heavy helper module of the sdk is added here in the same card.
+SCOPED_MARKERS = {
+    "sdk-family": {"argon2-heavy": re.compile(r"\bProfile\b")},
+    "sdk": {"argon2-heavy": re.compile(r"\btest_support\b")},
+}
+
+
+def markers_in(text: str, scopes: frozenset[str]) -> frozenset[str]:
+    scoped = [SCOPED_MARKERS[scope] for scope in sorted(scopes)]
+    return frozenset(
+        name
+        for name in MARKERS
+        if MARKERS[name].search(text) or any(name in extra and extra[name].search(text) for extra in scoped)
+    )
+
+
+def dependency_tables(manifest: dict) -> list[dict]:
+    """Every dependency table of a parsed Cargo.toml, target-specific ones included."""
+    keys = ("dependencies", "dev-dependencies", "build-dependencies")
+    tables = [manifest.get(key, {}) for key in keys]
+    for target in manifest.get("target", {}).values():
+        tables += [target.get(key, {}) for key in keys]
+    return tables
+
+
+def depends_on_sdk(manifest: dict) -> bool:
+    """Whether a Cargo.toml names `pigeon-sdk`, also under a `package = ` rename."""
+    for table in dependency_tables(manifest):
+        for key, specification in table.items():
+            real = specification.get("package", key) if isinstance(specification, dict) else key
+            if real == SDK_PACKAGE:
+                return True
+    return False
+
+
+def scopes_of(package: str, manifest: dict) -> frozenset[str]:
+    if package == SDK_PACKAGE:
+        return frozenset({"sdk", "sdk-family"})
+    return frozenset({"sdk-family"}) if depends_on_sdk(manifest) else frozenset()
 
 
 def read(path: Path) -> str:
@@ -284,20 +365,20 @@ def resolve_module(path: Path, is_root: bool, declaration: dict) -> Path:
     raise CheckError(f"cannot resolve `mod {name};` in {path} (looked for {', '.join(map(str, candidates))})")
 
 
-def module_markers(path: Path, is_root: bool, seen: set[Path]) -> frozenset[str]:
+def module_markers(path: Path, is_root: bool, seen: set[Path], scopes: frozenset[str]) -> frozenset[str]:
     """Markers of the file at `path` and of every `mod x;` module it declares."""
     if path in seen:
         return frozenset()
     seen.add(path)
     text = read(path)
-    found = set(markers_in(text))
+    found = set(markers_in(text, scopes))
     for declaration in module_declarations(text):
         child = resolve_module(path, is_root, declaration)
-        found |= module_markers(child, False, seen)
+        found |= module_markers(child, False, seen, scopes)
     return frozenset(found)
 
 
-def integration_units(package: str, directory: Path) -> list[Unit]:
+def integration_units(package: str, directory: Path, scopes: frozenset[str]) -> list[Unit]:
     tests = directory / "tests"
     if not tests.is_dir():
         return []
@@ -309,7 +390,7 @@ def integration_units(package: str, directory: Path) -> list[Unit]:
             binary, root = entry.name, entry / "main.rs"
         else:
             continue
-        found = module_markers(root, True, set())
+        found = module_markers(root, True, set(), scopes)
         units.append(Unit(package, "test", binary, None, root, found))
     return units
 
@@ -452,7 +533,7 @@ def declared_test_files(source: Path) -> set[Path]:
     return found
 
 
-def unit_test_units(package: str, directory: Path) -> list[Unit]:
+def unit_test_units(package: str, directory: Path, scopes: frozenset[str]) -> list[Unit]:
     source = directory / "src"
     if not source.is_dir():
         return []
@@ -469,7 +550,7 @@ def unit_test_units(package: str, directory: Path) -> list[Unit]:
             bodies = [(f"{base}::{name}" if base else name, body)
                       for name, body in inline_test_modules(text)]
         for module, body in bodies:
-            found = markers_in(body)
+            found = markers_in(body, scopes)
             if found:
                 units.append(Unit(package, kind, None, module, path, found))
     return units
@@ -488,8 +569,9 @@ def discover(root: Path) -> list[Unit]:
         for table in data.get("test", []):
             if "path" in table:
                 raise CheckError(f"{manifest}: a [[test]] with a custom path is not supported")
-        units += integration_units(package, manifest.parent)
-        units += unit_test_units(package, manifest.parent)
+        scopes = scopes_of(package, data)
+        units += integration_units(package, manifest.parent, scopes)
+        units += unit_test_units(package, manifest.parent, scopes)
     return [unit for unit in units if unit.needs]
 
 

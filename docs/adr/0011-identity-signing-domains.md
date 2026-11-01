@@ -1133,8 +1133,10 @@ membership gate takes additions at finality and removals at once, join bundles a
 the witnesses (ADR 0024 §2.9); checkpoint item kind `0x03` (admission with witness status), the spine operation *grant
 witness status* and the V2 check "at least one witness" are added (ADR 0024 §2.3); the height vote records, kept
 competitors and incomplete messages below the last final entry are pruned (ADR 0024 §2.15); test 1 f is ADR 0024 test
-W1, and tests 14, 16 and 17 hold when no witness has voted at that height. The requirements on PS-552 below are
-answered in ADR 0024 section 11.
+W1, and tests 14, 16 and 17 hold when no witness has voted at that height; tests 1 a and 2 a hold as written only
+without witness information (their witness outcome is ADR 0024 test W6 e). **Which seals a node keeps, and when it
+drops one** (V3, S1, the seal bound and the side-entry bound below), is stated once, in ADR 0024 §2.9, "Seal keeping"
+(card PS-570). The requirements on PS-552 below are answered in ADR 0024 section 11.
 
 **Why the earlier rules fail.** ADR 0022 §2.8 item 3 put every governance entry on one hash chain, including the
 entries below majority (a threshold-1 admission and the *administrator sealed* entry); it held entries at older
@@ -1222,8 +1224,9 @@ admission   = "pigeon.governance-op.v1" || u8 kind (admit) || u8 len(network_id)
   from distinct administrators of that state (an administrator whose seal the checkpoint lists does not count), meet
   the threshold of its kind under the policy after `P`, counted over the administrators that remain after the
   checkpoint. A spine entry is never judged again because of anything other than its ancestors and its own checkpoint.
-- **V3. The open epoch's seal set** is the set of valid seals a node holds whose account is an administrator after the
-  canonical head (the **pending** seals). A seal of an account that is not an administrator there is dropped.
+- **V3. The open epoch's seal set** is the set of valid seals a node keeps whose account is an administrator after the
+  canonical head (the **pending** seals). Which seals a node keeps, and when it drops one, is ADR 0024 §2.9 ("Seal
+  keeping", card PS-570), which also says what a kept seal that is not pending is for.
 - **V4. An admission is valid in the epoch of `P`** if and only if it is **complete** and **not in conflict**.
   *Complete*: its anchor is `P`'s id; its PeerId is canonical and not a member after `P`; and its approvals from
   **eligible** administrators (administrators after `P` whose seal is not in the epoch's seal set) meet the admission
@@ -1340,10 +1343,10 @@ quorum-signed pair. Against a stolen key, finality cannot be reached from admini
 
 - **S1. A seal is a side entry.** Anyone may hand a node a seal (relaying a public record adds no authority, ADR 0022
   §2.3); there is no wrapper, no appender signature and no member-node signing key. The node checks the size (exactly
-  3 412 bytes), decodes and re-encodes, and looks up the account: if it is not an administrator after the canonical
-  head, or is already in the open epoch's seal set, the seal is dropped **before any signature work**. Only then are
-  both signatures verified, under the pinned keys. A node holds at most one seal per administrator; another seal of
-  the same account, with other random signature bytes, is dropped unverified.
+  3 412 bytes), decodes and re-encodes, and looks up the account: if it is not an account whose seal a node keeps
+  (ADR 0024 §2.9, "Seal keeping"), or a seal of it is already kept, the seal is dropped **before any signature work**.
+  Only then are both signatures verified, under the pinned keys. A node keeps at most one seal per account; another
+  seal of the same account, with other random signature bytes, is dropped unverified.
 - **S2. In any epoch whose seal set holds `A`, `A`'s approvals of that epoch's admissions count for nothing.** An
   admission that falls below its threshold without `A` is void. An epoch has no internal order, so this holds whether
   the admission or the seal arrived first: the key's holder declared it retired (or stole it), and the log cannot tell
@@ -1420,11 +1423,12 @@ key that alone met the threshold can still sign spine entries whose checkpoint o
   record (whose approvals keep its entry id), is fetched again by range sync from the fork point. A spine entry
   whose parent the node does not hold, or holds neither on the canonical spine nor as a kept competitor, is refused
   without signature work; it comes back through sync after its parent.
-- **Side entries.** Only those of the open epoch: admissions anchored at the canonical head, seals of its
-  administrators. Anything anchored elsewhere is refused before signature work (the anchor is compared first). When the
+- **Side entries.** Only those of the open epoch: admissions anchored at the canonical head, and the seals kept under
+  ADR 0024 §2.9 ("Seal keeping"). Anything anchored elsewhere is refused before signature work (the anchor is compared first). When the
   canonical head changes, the side entries of the old head's epoch are dropped; if that head becomes canonical again,
   they are fetched by sync.
-- **Seals.** At most one per administrator after the canonical head.
+- **Seals.** At most one per account whose seal a node keeps (ADR 0024 §2.9, "Seal keeping"); a seal held for the
+  witnesses there takes no checkpoint room.
 - **Admissions.** Per epoch, complete and incomplete together, at most `MAX_CHECKPOINT_ITEMS` minus the number of
   administrators (room is kept for one seal per administrator); each with at most one approval per eligible
   administrator; at most two complete ones per PeerId (the second proves the conflict, a third is dropped). An
@@ -1442,7 +1446,7 @@ key that alone met the threshold can still sign spine entries whose checkpoint o
 | Item | Result |
 |---|---|
 | DoS cost before rejection | Cheap checks first for every entry: the 64 KiB cap before decoding (spec §4.3), canonical rebuild, `network_id`, then the anchor or parent against what the node holds (refused without signature work), PeerId and approver lookups, duplicate approvals dropped by (entry id, approver), and for spine approvals by (height, approver, round): an approval in a round below the approver's highest round at that height is not verified unless it completes an entry, so the height vote record costs at most 2 approvals per round x 65 536 rounds per administrator per height, relayed network-wide (PS-552 requirement 9 fixes from when record changes at a height are refused before verification); only then the dual verification, at most once per approver and entry. Seals: S1. Only members and the network's clients reach the governance protocol (ADR 0003 §3.3), and every connection is under the request rate of spec §4.5, so a sender of invalid approvals pays one dual verification per request at that rate |
-| Bypass paths | Governance entries travel only on the network's own gated control plane; bridges never carry them to another network (`network_id` is in every signed message); relays carry signalling only (spec §4.3). A seal that reaches a node by another path (directory protocol, bridge, the owner channel of ADR 0022 §2.7) enters the governance side set only through S1, under the log's pinned keys. Outbound side: a node's or an administrator client's own entries go through the same validator before they are stored or sent, with no local fast path; the CLI and SDK administration calls use the same core function |
+| Bypass paths | Governance entries travel only on the network's own gated control plane; bridges never carry them to another network (`network_id` is in every signed message); relays carry signalling only (spec §4.3). A seal that reaches a node by another path (directory protocol, bridge, the owner channel of ADR 0022 §2.7) enters the governance side set only through S1, under the log's pinned keys. **Governance intake of seals stored by other paths** (ADR 0022 §2.7 path 6 step 2; card S6, built by PS-042): a member node offers to its own S1 intake every seal it stores by another path (its directory store, path 1; a bridge copy, path 5; its ownership store, path 2) whose account is one whose seal a node keeps (ADR 0024 §2.9, "Seal keeping"), when it stores it and again when the log adds that account as an administrator; the intake is the same S1 check, cheapest first, adds one lookup per stored seal and no authority, and a seal whose signatures failed S1 is not offered again. Outbound side: a node's or an administrator client's own entries go through the same validator before they are stored or sent, with no local fast path; the CLI and SDK administration calls use the same core function |
 | Revocation and expiry timing | An expulsion acts when its spine entry is accepted and no side entry can undo it; the gate closes the expelled node's connections at once (ADR 0003 §3.3 rule 8), then the key rotation of spec §4.6 follows. A voided provisional admission closes that node's connections at the re-check. A seal acts on the open epoch's admissions on receipt (S2) and on spine approvals from its checkpoint (S3). Nothing depends on time: entries carry none and no rule reads a clock |
 | Bootstrap and stale-state recovery | A new member receives the canonical spine, the listed side entries of every closed epoch, the open epoch's side entries, the kept competitors and the height vote records (spec §4.6, joining step 3) and validates from genesis. A node that is behind refuses side entries with unknown anchors and catches up by range sync first; a node that held a losing sibling switches when it learns the greater one and recomputes its provisional state. A node that missed a key rotation follows ADR 0003 §3.4 unchanged. After a restart the node recomputes the canonical spine from what it persisted (spine, listed side sets, open side set, kept competitors, height vote records); an administrator's client keeps its votes per height and round in its account state |
 | Secrets in env, disk or logs | Governance entries hold public data only: operations, public keys, account ids, signatures, seals. The `pnet` key never enters an entry; it travels E2EE (spec §4.6). Logs name entry ids and heights, never key material |
@@ -1599,7 +1603,12 @@ set on every node.
 1. **Exploit A** (one administrator): spine `... -> P -> X`, where `X` expels `N`, approved by `A` alone; `A`'s owner
    seals `A`; the seed holder mints 1 000 distinct valid seals of `A`.
    - a. Any of the seals, before or after `X` arrives: `X` stays canonical, `N` is not a member, the provisional
-     administrator set is empty, one seal of `A` is held and at most one seal verification succeeds.
+     administrator set is empty, one seal of `A` is held and at most one seal verification succeeds. **This holds as
+     written only without witnesses** (no witness information, as tests 14, 16 and 17). With witnesses, a seal that
+     reaches the witnesses before `X` is justified kills `X` (`X` needs `A` and omits the seal, ADR 0024 §2.6 H4 c and
+     §2.9) and `N` is back in the gate set; after `X` is justified the seal changes nothing and `X` becomes final (ADR
+     0022 §2.8, Exploit A; R19). ADR 0024 test W6 e asserts both; no exemption is added to make this test pass with
+     witnesses.
    - b. A seal entry with a previous hash or a wrapper: refused by the decoder (no such kind).
    - c. An admission of a **fresh** PeerId `N2` (not a member after `P`), anchored at `P`, approved by `A` before the
      seal, delivered after `X`: refused because its anchor is not the canonical head (zero signature verifications); at
@@ -1612,7 +1621,10 @@ set on every node.
      consecutive epochs); the exact finality test is ADR 0024 test W1.
 2. **Exploit B** (`A`, `B`, `C`; `A` and `C` expel `N` at `X`; `A` sealed afterwards):
    - a. `B` hands the seal to every node, before and after `X`: `X` stays canonical, `N` stays expelled, the
-     provisional administrator set is `{B, C}`.
+     provisional administrator set is `{B, C}`. **This holds as written only without witnesses**, as 1 a. With
+     witnesses, a seal that reaches the witnesses before `X` is justified leaves `X` one approval of three, so `X`
+     gets no honest vote and dies and `N` stays a member; after `X` is justified, `X` becomes final (ADR 0022 §2.8,
+     Exploit B, "Not refused"; R19). ADR 0024 test W6 e asserts both; no exemption is added.
    - b. `B`'s spine sibling of `X` at `P`, with a checkpoint listing `A`'s seal and any operation, approved by `B`:
      invalid (one approval of two).
    - c. `B` alone re-admits `N`, with the same PeerId or with a new PeerId of `N`'s owner account: void (a majority of
@@ -1780,3 +1792,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-29 | PS-758 (crypto-engineer CE-PS758; guard replacement plan row C16) | 2.6 I1 and V5: the account-only exemption is held by visibility instead of a source test; see "The exemption is private to its two constructors" in the V5 bullet. No rule changes |
 | 2026-10-30 | PS-327 (technical-director) | 2.6, profile images: the client-side check that a received image matches what its descriptor declares points to PS-373 (received images: cache, decode concurrency cap, `DisplayPng` and core wiring), not to PS-300, which was dropped. No rule changes |
 | 2026-11-01 | PS-480 (technical-director; documentation, no decision changed) | 2.6 size list: the `IdentityDoc` bullet keeps the exact encoded maximum, 21 916 bytes (5 404 + 64 x 258), about 21.4 KiB, and cites the compile-time bound `MAX_IDENTITY_DOC_ENCODED` = 22 550 bytes of `limits.rs` as a bound, never as a measurement (the 22.0 KiB figure of the PS-477 review history is that bound); the two-device bullet adds about 8.8 KiB with the frame (8 979 bytes) next to the 8.7 KiB of the records alone |
+| 2026-11-01 | PS-570 (security lead SL-PS570) | 2.7: which seals a node keeps and when it drops one is stated once in ADR 0024 §2.9 ("Seal keeping"); V3, S1, the side-entry and seal bounds and the "Amended by ADR 0024" block point to it (before: S1 and V3 dropped a seal whose account was not an administrator after the canonical head, which with witnesses is the provisional head, so an unjustified replacement of the sealed administrator could shed the seal); tests 1 a and 2 a state that they hold as written only without witnesses, with the witness outcome in ADR 0024 test W6 e; the checklist's bypass row names the governance intake of seals that a member node stores by other paths (ADR 0022 §2.7 path 6 step 2; card S6, PS-042) |

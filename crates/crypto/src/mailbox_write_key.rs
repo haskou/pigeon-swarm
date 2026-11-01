@@ -8,24 +8,48 @@
 //! write (section 2.5), through the grant export of [`crate::write_grant`]. It
 //! is a different key kind from the mailbox key, with its own list of signing
 //! domains (`pigeon.mailbox-put.v1`, [`crate::mailbox_write_proof`]).
+//!
+//! **Constructors (ADR 0013 row 27, card PS-741).** As for the mailbox key: a
+//! write key this device makes comes from [`MailboxWriteKey::generate`], which
+//! takes the root key of the unlocked profile (never an `Option`) and hedges
+//! the scalar with `HK`, and a stored key from [`MailboxWriteKey::open_sealed`],
+//! which decrypts inside `mailbox_scalar.rs`. A key another device made
+//! arrives in a write grant: `from_granted_bytes` takes a token that only the
+//! grant reader of `write_grant.rs` can make. The field is private to this
+//! file, held by its reviewed digest in `tests/capability_files.txt`; OS-only
+//! write keys exist only as [`crate::mailbox_stand_in::StandInMailboxWriteKey`],
+//! with no conversion into this type and no sealing, and the node gets their
+//! public halves through [`MailboxWritePublicKey::stand_in`].
 
 use std::fmt;
 
 use pigeon_platform::clock::Clock;
 use zeroize::ZeroizeOnDrop;
 
-use crate::error::{CryptoError, IdentityKeyError};
+use pigeon_proto::mailbox::MailboxId;
+
+use crate::error::{CryptoError, IdentityKeyError, LocalProtectionError};
 use crate::keys::{CurvePublicKey, PUBLIC_KEY_LEN};
 use crate::local_protection::RootKey;
+use crate::local_protection::mailbox_key_wrap::WrappedMailboxWriteKey;
 use crate::mailbox_key::MailboxSignature;
-use crate::mailbox_scalar::{CurveScalar, SCALAR_LEN};
+use crate::mailbox_scalar::{CurveScalar, SCALAR_LEN, ScalarOpening};
+use crate::mailbox_stand_in::StandInMailboxWriteKey;
 use crate::secret_payload::{SecretPayload, SecretPayloadError};
+use crate::write_grant::GrantKeyImport;
 
 /// Length of the private key of a write grant: the 32-byte scalar.
 pub(crate) const PRIVATE_KEY_LEN: usize = SCALAR_LEN;
 
 /// HKDF info of the hedged write key (ADR 0013 row 27, ADR 0001 \[A21\]).
 const MAILBOX_WRITE_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-write-key.v1";
+
+/// The permission of [`MailboxWriteKey::open_sealed`] to open a scalar sealed
+/// under the root key (`mailbox_scalar::CurveScalar::open_sealed`). Its field
+/// is private to this file, so no other module of the crate opens a sealed
+/// write key or any other record sealed under the root key through that
+/// opener (card PS-741).
+pub(crate) struct MailboxWriteKeyOpening(());
 
 /// The private half of a mailbox write key pair `WK`.
 ///
@@ -41,17 +65,66 @@ pub struct MailboxWriteKey(CurveScalar);
 impl ZeroizeOnDrop for MailboxWriteKey {}
 
 impl MailboxWriteKey {
-    /// A new write key (ADR 0013 row 27), hedged with `HK` when `root_key` is
-    /// given and from the operating system generator alone otherwise; see
-    /// [`crate::mailbox_key::MailboxKey::generate`].
+    /// A new write key for the unlocked profile of `root_key`, hedged with its
+    /// client hedge key `HK` (ADR 0013 row 27, section 3.2): domain
+    /// `pigeon.random.mailbox-write-key.v1`, the context of
+    /// [`crate::mailbox_key::MailboxKey::generate`] with the counter of this
+    /// domain.
     ///
     /// # Errors
     ///
     /// [`CryptoError::ClockBeforeEpoch`] when the clock reads before 1970 and
     /// [`CryptoError::Internal`] for a derivation failure. A generator
     /// failure aborts the process instead (ADR 0013 section 3.6).
-    pub fn generate(root_key: Option<&RootKey>, clock: &dyn Clock) -> Result<Self, CryptoError> {
+    pub fn generate(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
         CurveScalar::generate(MAILBOX_WRITE_KEY_RANDOM_DOMAIN, root_key, clock).map(Self)
+    }
+
+    /// Opens a write key sealed by [`Self::wrap`] with the root key just
+    /// unlocked, for the mailbox and the registration version (public half)
+    /// the store holds. The scalar is decrypted straight into its key block
+    /// inside `mailbox_scalar.rs` and returned only when the tag verifies and
+    /// its public half is `public_key`.
+    ///
+    /// # Errors
+    ///
+    /// [`LocalProtectionError::WrongPasswordOrFactor`] when the tag does not
+    /// verify (another profile's root key, an edited record, a sealed mailbox
+    /// key or any other kind of record, or another mailbox id or public half
+    /// than the ones the key was sealed for);
+    /// [`LocalProtectionError::Malformed`] when the tag verified but the opened
+    /// scalar is not the key of `public_key`.
+    pub fn open_sealed(
+        root_key: &RootKey,
+        wrapped: &WrappedMailboxWriteKey,
+        mailbox_id: &MailboxId,
+        public_key: &MailboxWritePublicKey,
+    ) -> Result<Self, LocalProtectionError> {
+        let public = public_key.serialize();
+        CurveScalar::open_sealed(
+            ScalarOpening::MailboxWriteKey(MailboxWriteKeyOpening(())),
+            root_key,
+            &wrapped.nonce(),
+            &wrapped.associated_data(mailbox_id, &public),
+            &wrapped.sealed(),
+            &public,
+        )
+        .map(Self)
+    }
+
+    /// A key from the operating system generator alone, for tests only:
+    /// compiled for the unit tests of this crate and with the `test-support`
+    /// feature, which a product build never enables (`tools/guards` rule
+    /// `crypto-test-support`, the standalone member check of PS-782 and
+    /// `tools/dev/product-artifact-check.sh`).
+    ///
+    /// # Errors
+    ///
+    /// None in practice: a generator failure aborts the process (ADR 0013
+    /// section 3.6). The `Result` keeps the signature of [`Self::generate`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn generate_for_tests() -> Result<Self, CryptoError> {
+        Ok(Self(CurveScalar::generate_for_tests()))
     }
 
     /// The public half `WK_public`, in canonical form.
@@ -77,8 +150,15 @@ impl MailboxWriteKey {
         Self(self.0.duplicate())
     }
 
-    /// Rebuilds a key from the 32 private bytes of a received grant.
-    pub(crate) fn from_private_bytes(bytes: &[u8; PRIVATE_KEY_LEN]) -> Self {
+    /// Rebuilds a key from the 32 private bytes of a received grant (ADR 0021
+    /// section 2.5): a key another device made and sent through a session.
+    /// The [`GrantKeyImport`] token has its field private to `write_grant.rs`,
+    /// so the grant reader is the one caller and no other module of the crate
+    /// turns bytes of its own into a write key (card PS-741).
+    pub(crate) fn from_granted_bytes(
+        _import: GrantKeyImport,
+        bytes: &[u8; PRIVATE_KEY_LEN],
+    ) -> Self {
         Self(CurveScalar::from_private_bytes(bytes))
     }
 
@@ -97,14 +177,10 @@ impl MailboxWriteKey {
         self.0.append_to(out)
     }
 
-    /// The scalar, for the seal of the store and the tests of this crate.
+    /// The scalar, read only, for the seal of the store and the tests of this
+    /// crate.
     pub(crate) fn scalar(&self) -> &CurveScalar {
         &self.0
-    }
-
-    /// Rebuilds a key from the scalar the store just opened and checked.
-    pub(crate) fn from_scalar(scalar: CurveScalar) -> Self {
-        Self(scalar)
     }
 }
 
@@ -123,6 +199,28 @@ impl MailboxWritePublicKey {
     /// [`IdentityKeyError`] under the same checks as an identity key.
     pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
         CurvePublicKey::from_serialized(bytes).map(Self)
+    }
+
+    /// The public half of a fresh write key that nobody holds, for the
+    /// constant-work stand-ins (the stand-in write key of the node's
+    /// `mailbox_v1` write path and of `MailboxRegistration::stand_in`): the
+    /// private scalar is drawn from the operating system generator alone (no
+    /// profile is unlocked, ADR 0013 row 27) as a [`StandInMailboxWriteKey`]
+    /// and dropped, so wiped, before this returns.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if the derived key is not canonical, which an
+    /// honest scalar never produces. A generator failure aborts the process
+    /// (ADR 0013 section 3.6).
+    pub fn stand_in() -> Result<Self, CryptoError> {
+        StandInMailboxWriteKey::generate().public_key()
+    }
+
+    /// Wraps a public half this crate just derived (a [`CurvePublicKey`] is
+    /// canonical by construction).
+    pub(crate) const fn from_curve(key: CurvePublicKey) -> Self {
+        Self(key)
     }
 
     /// The 33-byte serialization: `0x05` followed by the X25519 `u` coordinate.

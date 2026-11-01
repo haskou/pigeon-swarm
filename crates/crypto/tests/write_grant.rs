@@ -36,9 +36,8 @@ struct Owner {
 }
 
 fn owner(version: u64) -> Owner {
-    let clock = clock();
-    let mailbox_key = MailboxKey::generate(None, &*clock).expect("mailbox key");
-    let write_key = MailboxWriteKey::generate(None, &*clock).expect("write key");
+    let mailbox_key = MailboxKey::generate_for_tests().expect("mailbox key");
+    let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
     let registration = MailboxRegistration::sign(
         &mailbox_key,
         version,
@@ -126,7 +125,7 @@ fn a_grant_of_a_rotated_mailbox_no_longer_matches_and_its_key_is_refused() {
         WriteGrant::parse(&at_bob.decrypt(&ciphertext).expect("decrypts")).expect("parses");
 
     // The owner blocks the contact: a new write key at version 2, same mailbox key.
-    let rotated_key = MailboxWriteKey::generate(None, &*clock()).expect("write key");
+    let rotated_key = MailboxWriteKey::generate_for_tests().expect("write key");
     let rotated = MailboxRegistration::sign(
         &old.mailbox_key,
         2,

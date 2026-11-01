@@ -97,9 +97,10 @@ impl SealedMailbox {
         root_key: &RootKey,
         network: &NetworkId,
     ) -> Result<OwnMailbox, StoreError> {
-        let mailbox_key = MailboxKey::open(root_key, &self.mailbox_key, &self.mailbox_public)
-            .map_err(|_| StoreError::MailboxKeyDoesNotOpen)?;
-        let write_key = MailboxWriteKey::open(
+        let mailbox_key =
+            MailboxKey::open_sealed(root_key, &self.mailbox_key, &self.mailbox_public)
+                .map_err(|_| StoreError::MailboxKeyDoesNotOpen)?;
+        let write_key = MailboxWriteKey::open_sealed(
             root_key,
             &self.write_key,
             &self.mailbox_public.mailbox_id(),

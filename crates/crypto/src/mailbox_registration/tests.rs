@@ -4,17 +4,16 @@
 //! `tests/mailbox_vectors.rs`.
 
 use super::*;
-use crate::clock::tests::clock_at_millis;
 use crate::error::IdentityKeyError;
 use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_write_key::MailboxWriteKey;
 
 fn mailbox_key() -> MailboxKey {
-    MailboxKey::generate(None, &clock_at_millis(1)).expect("mailbox key")
+    MailboxKey::generate_for_tests().expect("mailbox key")
 }
 
 fn write_public() -> MailboxWritePublicKey {
-    MailboxWriteKey::generate(None, &clock_at_millis(1))
+    MailboxWriteKey::generate_for_tests()
         .expect("write key")
         .public_key()
         .expect("public key")

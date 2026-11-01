@@ -78,6 +78,14 @@ pub enum WriteGrantError {
     Internal,
 }
 
+/// The permission to turn the 32 private bytes of a received grant into a
+/// [`MailboxWriteKey`] (`MailboxWriteKey::from_granted_bytes`). Its field is
+/// private to this file, so the grant reader [`WriteGrant::parse_prefix`] is
+/// the one place where bytes become a write key and no other module of the
+/// crate mints a write key from bytes of its own (card PS-741). The content of
+/// this file is held by its reviewed digest in `tests/capability_files.txt`.
+pub(crate) struct GrantKeyImport(());
+
 /// A write grant: the right to write to one mailbox at one registration
 /// version.
 pub struct WriteGrant {
@@ -167,7 +175,7 @@ impl WriteGrant {
         let grant = Self {
             network_id,
             mailbox_id: MailboxId::new(*mailbox_id),
-            write_key: MailboxWriteKey::from_private_bytes(private_key),
+            write_key: MailboxWriteKey::from_granted_bytes(GrantKeyImport(()), private_key),
             registration_version: u64::from_be_bytes(*registration_version),
         };
         Ok((grant, bytes.len() - rest.len()))

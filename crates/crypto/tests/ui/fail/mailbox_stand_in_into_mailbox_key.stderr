@@ -1,0 +1,66 @@
+error[E0277]: the trait bound `pigeon_crypto::mailbox_key::MailboxKey: From<StandInMailboxKey>` is not satisfied
+  --> tests/ui/fail/mailbox_stand_in_into_mailbox_key.rs:11:9
+   |
+11 |     key.into()
+   |         ^^^^ the trait `From<StandInMailboxKey>` is not implemented for `pigeon_crypto::mailbox_key::MailboxKey`
+   |
+   = note: required for `StandInMailboxKey` to implement `Into<pigeon_crypto::mailbox_key::MailboxKey>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/mailbox_stand_in_into_mailbox_key.rs:15:22
+   |
+14 | fn from_into_mailbox_key(key: StandInMailboxKey) -> MailboxKey {
+   |                                                     ---------- this return type influences the call expression's return type
+15 |     MailboxKey::from(key)
+   |     ---------------- ^^^ expected `MailboxKey`, found `StandInMailboxKey`
+   |     |
+   |     arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> $RUST/core/src/convert/mod.rs
+
+error[E0277]: the trait bound `MailboxWriteKey: From<StandInMailboxWriteKey>` is not satisfied
+  --> tests/ui/fail/mailbox_stand_in_into_mailbox_key.rs:19:9
+   |
+19 |     key.into()
+   |         ^^^^ the trait `From<StandInMailboxWriteKey>` is not implemented for `MailboxWriteKey`
+   |
+   = note: required for `StandInMailboxWriteKey` to implement `Into<MailboxWriteKey>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/mailbox_stand_in_into_mailbox_key.rs:23:27
+   |
+22 | fn from_into_write_key(key: StandInMailboxWriteKey) -> MailboxWriteKey {
+   |                                                        --------------- this return type influences the call expression's return type
+23 |     MailboxWriteKey::from(key)
+   |     --------------------- ^^^ expected `MailboxWriteKey`, found `StandInMailboxWriteKey`
+   |     |
+   |     arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> $RUST/core/src/convert/mod.rs
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/mailbox_stand_in_into_mailbox_key.rs:27:27
+   |
+26 | fn mailbox_stand_in_into_write_key(key: StandInMailboxKey) -> MailboxWriteKey {
+   |                                                               --------------- this return type influences the call expression's return type
+27 |     MailboxWriteKey::from(key)
+   |     --------------------- ^^^ expected `MailboxWriteKey`, found `StandInMailboxKey`
+   |     |
+   |     arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> $RUST/core/src/convert/mod.rs
+
+error[E0616]: field `0` of struct `StandInMailboxKey` is private
+  --> tests/ui/fail/mailbox_stand_in_into_mailbox_key.rs:31:18
+   |
+31 |     let _ = &key.0;
+   |                  ^ private field
+
+error[E0616]: field `0` of struct `StandInMailboxWriteKey` is private
+  --> tests/ui/fail/mailbox_stand_in_into_mailbox_key.rs:32:24
+   |
+32 |     let _ = &write_key.0;
+   |                        ^ private field

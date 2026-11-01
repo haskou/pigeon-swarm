@@ -124,8 +124,8 @@ fn the_web_suspend_counting_clock_reads_the_platform_and_advances() {
 /// `XEdDSA` on wasm, and a changed version breaks it (ADR 0021 section 2.3).
 #[wasm_bindgen_test]
 fn a_mailbox_registration_signs_and_verifies_and_a_changed_version_is_refused() {
-    let mailbox_key = MailboxKey::generate(None, clock().as_ref()).expect("mailbox key");
-    let write_public = MailboxWriteKey::generate(None, clock().as_ref())
+    let mailbox_key = MailboxKey::generate_for_tests().expect("mailbox key");
+    let write_public = MailboxWriteKey::generate_for_tests()
         .expect("write key")
         .public_key()
         .expect("public key");

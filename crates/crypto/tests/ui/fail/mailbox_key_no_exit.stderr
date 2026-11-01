@@ -20,16 +20,11 @@ error[E0624]: method `scalar` is private
    |     pub(crate) fn scalar(&self) -> &CurveScalar {
    |     ------------------------------------------- private method defined here
 
-error[E0624]: associated function `from_scalar` is private
+error[E0599]: no associated function or constant named `from_scalar` found for struct `pigeon_crypto::mailbox_key::MailboxKey` in the current scope
   --> tests/ui/fail/mailbox_key_no_exit.rs:12:29
    |
 12 |         let _ = MailboxKey::from_scalar;
-   |                             ^^^^^^^^^^^ private associated function
-   |
-  ::: src/mailbox_key.rs
-   |
-   |     pub(crate) fn from_scalar(scalar: CurveScalar) -> Self {
-   |     ------------------------------------------------------ private associated function defined here
+   |                             ^^^^^^^^^^^ associated function or constant not found in `pigeon_crypto::mailbox_key::MailboxKey`
 
 error[E0616]: field `0` of struct `pigeon_crypto::mailbox_key::MailboxKey` is private
   --> tests/ui/fail/mailbox_key_no_exit.rs:13:22

@@ -296,8 +296,8 @@ pub fn load(
     };
     let record = MailboxRecord::decode(&stored)?;
     let mailbox_id = record.mailbox_public.mailbox_id();
-    let mailbox_key =
-        MailboxKey::open(root_key, &record.sealed, &record.mailbox_public).map_err(open_error)?;
+    let mailbox_key = MailboxKey::open_sealed(root_key, &record.sealed, &record.mailbox_public)
+        .map_err(open_error)?;
     let write_key = load_write_key(database, root_key, &mailbox_id, record.version)?
         .ok_or(StoreError::OwnMailboxMalformed)?;
     Ok(Some(OwnMailbox {
@@ -341,7 +341,7 @@ pub fn load_write_key(
         return Ok(None);
     };
     let record = WriteKeyRecord::decode(&stored)?;
-    MailboxWriteKey::open(root_key, &record.sealed, mailbox_id, &record.write_public)
+    MailboxWriteKey::open_sealed(root_key, &record.sealed, mailbox_id, &record.write_public)
         .map(Some)
         .map_err(open_error)
 }
@@ -384,29 +384,18 @@ const fn require_written(written: bool, refusal: StoreError) -> Result<(), Store
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-    use pigeon_crypto::clock::Clock;
     use zeroize::ZeroizeOnDrop;
 
     use super::*;
 
-    struct FixedClock;
-
-    impl Clock for FixedClock {
-        fn now(&self) -> SystemTime {
-            UNIX_EPOCH + Duration::from_secs(1_700_000_000)
-        }
-    }
-
     /// Compiles only for a type that zeroizes on drop.
     const fn zeroizes_on_drop<T: ZeroizeOnDrop>(_: &T) {}
 
-    /// A mailbox from real keys of the operating system generator (no profile
-    /// is unlocked on a new device that is not active yet).
+    /// A mailbox from real keys of the operating system generator, through the
+    /// test-support constructors (product keys are hedged, card PS-741).
     fn in_memory_mailbox() -> OwnMailbox {
-        let mailbox_key = MailboxKey::generate(None, &FixedClock).expect("mailbox key");
-        let write_key = MailboxWriteKey::generate(None, &FixedClock).expect("write key");
+        let mailbox_key = MailboxKey::generate_for_tests().expect("mailbox key");
+        let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
         let network = NetworkId::new(b"public".to_vec()).expect("network");
         OwnMailbox::in_memory(network, mailbox_key, write_key, 1).expect("in memory")
     }

@@ -758,9 +758,7 @@ fn local_protection::device_key_wrap::WrappedDeviceAuthKey::from_bytes(bytes:&[u
 fn local_protection::factor_modes::change_password_with_factor(current:&WrappedRootKey,old_password:&Password,new_password:&Password,access:FactorAccess<'_>,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::factor_modes::create_with_factor(password:Option<&Password>,access:FactorAccess<'_>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
 fn local_protection::factor_modes::unlock_with_factor(wrapped:&WrappedRootKey,password:Option<&Password>,access:FactorAccess<'_>,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
-fn local_protection::mailbox_key_wrap::MailboxKey::open(root_key:&RootKey,wrapped:&WrappedMailboxKey,public_key:&MailboxPublicKey)->Result<Self,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::MailboxKey::wrap(&self,root_key:&RootKey)->Result<WrappedMailboxKey,LocalProtectionError>
-fn local_protection::mailbox_key_wrap::MailboxWriteKey::open(root_key:&RootKey,wrapped:&WrappedMailboxWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::MailboxWriteKey::wrap(&self,root_key:&RootKey,mailbox_id:&MailboxId)->Result<WrappedMailboxWriteKey,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::WrappedMailboxKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
@@ -772,11 +770,14 @@ fn local_protection::seed_wrap::SealedSeed::open(&self,root_key:&RootKey,account
 fn local_protection::seed_wrap::SealedSeed::seal(seed:&Seed,root_key:&RootKey)->Result<Self,LocalProtectionError>
 fn local_protection::strengthen_now(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::unlock_password_only(wrapped:&WrappedRootKey,password:&Password,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
-fn mailbox_key::MailboxKey::generate(root_key:Option<&RootKey>,clock:&dyn Clock)->Result<Self,CryptoError>
+fn mailbox_key::MailboxKey::generate(root_key:&RootKey,clock:&dyn Clock)->Result<Self,CryptoError>
+fn mailbox_key::MailboxKey::generate_for_tests()->Result<Self,CryptoError>
+fn mailbox_key::MailboxKey::open_sealed(root_key:&RootKey,wrapped:&WrappedMailboxKey,public_key:&MailboxPublicKey)->Result<Self,LocalProtectionError>
 fn mailbox_key::MailboxKey::public_key(&self)->Result<MailboxPublicKey,CryptoError>
 fn mailbox_key::MailboxPublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
 fn mailbox_key::MailboxPublicKey::mailbox_id(&self)->MailboxId
 fn mailbox_key::MailboxPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
+fn mailbox_key::MailboxPublicKey::stand_in()->Result<Self,CryptoError>
 fn mailbox_key::MailboxSignature::as_bytes(&self)->&[u8;MAILBOX_SIGNATURE_LEN]
 fn mailbox_key::MailboxSignature::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn mailbox_key::mailbox_id_of(mailbox_public_key:&[u8])->Result<MailboxId,IdentityKeyError>
@@ -792,13 +793,17 @@ fn mailbox_registration::MailboxRegistration::mailbox_public_key(&self)->&Mailbo
 fn mailbox_registration::MailboxRegistration::sign(mailbox_key:&MailboxKey,version:u64,write_public_key:&MailboxWritePublicKey)->Result<Self,MailboxRegistrationError>
 fn mailbox_registration::MailboxRegistration::signature(&self)->&MailboxSignature
 fn mailbox_registration::MailboxRegistration::signed_bytes(&self)->[u8;REGISTRATION_SIGNED_LEN]
+fn mailbox_registration::MailboxRegistration::stand_in()->Result<Self,MailboxRegistrationError>
 fn mailbox_registration::MailboxRegistration::verify(&self,floor:&VersionFloor<'_>)->Result<RegistrationOutcome,MailboxRegistrationError>
 fn mailbox_registration::MailboxRegistration::version(&self)->u64
 fn mailbox_registration::MailboxRegistration::write_public_key(&self)->&MailboxWritePublicKey
-fn mailbox_write_key::MailboxWriteKey::generate(root_key:Option<&RootKey>,clock:&dyn Clock)->Result<Self,CryptoError>
+fn mailbox_write_key::MailboxWriteKey::generate(root_key:&RootKey,clock:&dyn Clock)->Result<Self,CryptoError>
+fn mailbox_write_key::MailboxWriteKey::generate_for_tests()->Result<Self,CryptoError>
+fn mailbox_write_key::MailboxWriteKey::open_sealed(root_key:&RootKey,wrapped:&WrappedMailboxWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
 fn mailbox_write_key::MailboxWriteKey::public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 fn mailbox_write_key::MailboxWritePublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
 fn mailbox_write_key::MailboxWritePublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
+fn mailbox_write_key::MailboxWritePublicKey::stand_in()->Result<Self,CryptoError>
 fn mailbox_write_proof::BlobDigest::as_bytes(&self)->&[u8;BLOB_DIGEST_LEN]
 fn mailbox_write_proof::BlobDigest::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn mailbox_write_proof::BlobDigest::of(blob:&[u8])->Self
@@ -896,6 +901,8 @@ impl ZeroizeOnDrop for local_protection::RootKey
 impl ZeroizeOnDrop for local_protection::database_key::DatabaseKey
 impl ZeroizeOnDrop for local_protection::hedge_key::HedgeKey
 impl ZeroizeOnDrop for mailbox_key::MailboxKey
+impl ZeroizeOnDrop for mailbox_stand_in::StandInMailboxKey
+impl ZeroizeOnDrop for mailbox_stand_in::StandInMailboxWriteKey
 impl ZeroizeOnDrop for mailbox_write_key::MailboxWriteKey
 impl ZeroizeOnDrop for password::Password
 impl ZeroizeOnDrop for secret_payload::SecretPayload
@@ -967,6 +974,7 @@ mod mailbox_key
 mod mailbox_proof
 mod mailbox_read_proof
 mod mailbox_registration
+mod mailbox_stand_in
 mod mailbox_write_key
 mod mailbox_write_proof
 mod password
@@ -1049,6 +1057,8 @@ struct mailbox_key::MailboxPublicKey
 struct mailbox_key::MailboxSignature
 struct mailbox_read_proof::MailboxReadProof
 struct mailbox_registration::MailboxRegistration
+struct mailbox_stand_in::StandInMailboxKey
+struct mailbox_stand_in::StandInMailboxWriteKey
 struct mailbox_write_key::MailboxWriteKey
 struct mailbox_write_key::MailboxWritePublicKey
 struct mailbox_write_proof::BlobDigest

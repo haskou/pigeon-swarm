@@ -93,11 +93,11 @@ pub fn network(bytes: &[u8]) -> NetworkId {
 }
 
 pub fn mailbox_key(root_key: &RootKey) -> MailboxKey {
-    MailboxKey::generate(Some(root_key), &FixedClock).unwrap()
+    MailboxKey::generate(root_key, &FixedClock).unwrap()
 }
 
 pub fn write_key(root_key: &RootKey) -> MailboxWriteKey {
-    MailboxWriteKey::generate(Some(root_key), &FixedClock).unwrap()
+    MailboxWriteKey::generate(root_key, &FixedClock).unwrap()
 }
 
 /// Lower-case hex, for the record names the module docs promise.

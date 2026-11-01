@@ -5,12 +5,11 @@
 use zeroize::ZeroizeOnDrop;
 
 use super::*;
-use crate::clock::tests::clock_at_millis;
 use crate::mailbox_key::MailboxKey;
 use crate::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
 
 fn write_key() -> MailboxWriteKey {
-    MailboxWriteKey::generate(None, &clock_at_millis(1)).expect("write key")
+    MailboxWriteKey::generate_for_tests().expect("write key")
 }
 
 fn network(bytes: &[u8]) -> NetworkId {
@@ -179,7 +178,7 @@ fn registration(
 
 #[test]
 fn a_grant_matches_the_registration_of_its_mailbox_version_and_key() {
-    let mailbox_key = MailboxKey::generate(None, &clock_at_millis(1)).expect("mailbox key");
+    let mailbox_key = MailboxKey::generate_for_tests().expect("mailbox key");
     let key = write_key();
     let record = registration(&mailbox_key, 4, &key);
     let grant = WriteGrant::new(network(b"public"), record.mailbox_id(), &key, 4);
@@ -188,7 +187,7 @@ fn a_grant_matches_the_registration_of_its_mailbox_version_and_key() {
 
 #[test]
 fn a_grant_for_another_mailbox_version_or_key_does_not_match() {
-    let mailbox_key = MailboxKey::generate(None, &clock_at_millis(1)).expect("mailbox key");
+    let mailbox_key = MailboxKey::generate_for_tests().expect("mailbox key");
     let key = write_key();
     let record = registration(&mailbox_key, 4, &key);
     let other_mailbox = WriteGrant::new(network(b"public"), id(9), &key, 4);
@@ -210,7 +209,7 @@ fn a_grant_for_another_mailbox_version_or_key_does_not_match() {
 
 #[test]
 fn a_parsed_grant_signs_a_put_the_registered_key_accepts() {
-    let mailbox_key = MailboxKey::generate(None, &clock_at_millis(1)).expect("mailbox key");
+    let mailbox_key = MailboxKey::generate_for_tests().expect("mailbox key");
     let key = write_key();
     let record = registration(&mailbox_key, 1, &key);
     let grant = WriteGrant::new(network(b"public"), record.mailbox_id(), &key, 1);

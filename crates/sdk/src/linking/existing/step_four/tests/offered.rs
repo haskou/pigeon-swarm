@@ -67,7 +67,7 @@ async fn link_again(
     scene.node.allow_all_fetches();
     scene.link_again(Vec::new()).await;
     let second = permanent_key();
-    let grants = [write_grant(b"public", scene.clock.as_ref())];
+    let grants = [write_grant(b"public")];
     scene.held_and_confirmed(&second, &grants);
     let result = scene.apply().await;
     (second, result)
@@ -415,11 +415,7 @@ async fn grants_that_cannot_be_stored_after_the_publication_clear_the_key_and_st
     let sender = GrantSender::of_device(&account_id, &first);
     scene
         .profile
-        .store_linked_device_grants(
-            &sender,
-            &[write_grant(b"public", scene.clock.as_ref())],
-            &first,
-        )
+        .store_linked_device_grants(&sender, &[write_grant(b"public")], &first)
         .expect("a grant is held already");
 
     let failed = scene.apply().await;
@@ -462,7 +458,7 @@ async fn the_next_list_is_signed_above_the_highest_of_the_kept_held_and_fetched_
         let held = verified(&scene, &scene.existing.signed_list(held_version, &devices));
         scene.link_again(Vec::new()).await;
         let second = permanent_key();
-        let grants = [write_grant(b"public", scene.clock.as_ref())];
+        let grants = [write_grant(b"public")];
         scene.held_and_confirmed(&second, &grants);
 
         let linked = scene

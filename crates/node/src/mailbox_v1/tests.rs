@@ -56,7 +56,7 @@ impl Node {
         }));
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let challenges = Arc::new(ChallengeBook::new(LIMITS, clock.clone()).unwrap());
-        let reads = MailboxReadAuth::new(registry.clone(), challenges, clock.as_ref()).unwrap();
+        let reads = MailboxReadAuth::new(registry.clone(), challenges).unwrap();
         let confirms = Arc::new(MemoryConfirmState::new());
         let writes = WriteService::new(WriteParts {
             registry: registry.clone(),

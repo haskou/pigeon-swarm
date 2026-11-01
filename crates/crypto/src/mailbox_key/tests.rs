@@ -5,13 +5,12 @@
 use zeroize::ZeroizeOnDrop;
 
 use super::*;
-use crate::clock::tests::clock_at_millis;
 use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_scalar::CurveScalar;
 use crate::secret::Secret;
 
 fn key() -> MailboxKey {
-    MailboxKey::generate(None, &clock_at_millis(1_000)).expect("key")
+    MailboxKey::generate_for_tests().expect("key")
 }
 
 /// Binds the hand-written marker to the real field type, like the other secret

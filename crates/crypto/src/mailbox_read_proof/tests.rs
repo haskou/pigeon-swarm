@@ -4,14 +4,13 @@
 //! `tests/mailbox_proof_vectors.rs`.
 
 use super::*;
-use crate::clock::tests::clock_at_millis;
 use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_write_key::MailboxWriteKey;
 
 const PEER: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0xaa, 0xbb];
 
 fn mailbox_key() -> MailboxKey {
-    MailboxKey::generate(None, &clock_at_millis(1)).expect("mailbox key")
+    MailboxKey::generate_for_tests().expect("mailbox key")
 }
 
 fn public(key: &MailboxKey) -> MailboxPublicKey {
@@ -139,7 +138,7 @@ fn a_signature_over_the_next_version_of_the_domain_is_refused() {
 #[test]
 fn a_write_key_signature_over_the_read_bytes_is_refused() {
     let key = mailbox_key();
-    let write_key = MailboxWriteKey::generate(None, &clock_at_millis(1)).expect("write key");
+    let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
     let signed =
         MailboxReadProof::signed_bytes(PEER, &public(&key).mailbox_id(), &nonce(1)).expect("bytes");
     let signature = write_key.sign(&signed).expect("sign");

@@ -12,8 +12,12 @@
 //! ```
 //!
 //! The only way the store gets the bytes of a [`MailboxKey`] or a
-//! [`MailboxWriteKey`] is sealed: `wrap` for the store to write, `open` to read
-//! them back. There is no accessor for the scalar in clear. The layout
+//! [`MailboxWriteKey`] is sealed: `wrap` for the store to write,
+//! `MailboxKey::open_sealed` and `MailboxWriteKey::open_sealed` to read them
+//! back. There is no accessor for the scalar in clear. This file seals and
+//! builds the AAD; the opening itself decrypts inside `mailbox_scalar.rs`,
+//! the file that owns the key block, so no writable block leaves it (card
+//! PS-741). The layout
 //! is the one of the sealed device key ([`super::device_key_wrap`]), with the
 //! purpose string, the mailbox id and the public half of the key in the AAD.
 //! The seal and the open are libsignal's AES-256-GCM through `signal_crypto`,
@@ -28,10 +32,11 @@
 //! stored next to the sealed record in clear, so nothing else would notice an
 //! edit of one of them, or a record moved to another mailbox's row (or, for a
 //! `WK`, to another registration version's row, whose public half differs).
-//! Both are in the AAD, and `open` takes the pair the store holds: the tag
-//! verifies only for the pair the key was sealed for. After the tag verified,
-//! `open` derives the public half of the opened scalar and requires it to be
-//! the one given, so the bytes the store holds are a key that signs for it.
+//! Both are in the AAD, and `open_sealed` takes the pair the store holds: the
+//! tag verifies only for the pair the key was sealed for. After the tag
+//! verified, `open_sealed` derives the public half of the opened scalar and
+//! requires it to be the one given, so the bytes the store holds are a key
+//! that signs for it.
 //!
 //! **Canonical form.** The record is exactly 61 bytes with a version inside
 //! the reader's window ([`WrappedMailboxKey::from_bytes`]); the public half
@@ -55,17 +60,16 @@
 //! R1). The opened scalar is decrypted straight into its zeroizing heap block.
 
 use pigeon_proto::mailbox::MailboxId;
-use subtle::ConstantTimeEq as _;
 
 use super::RootKey;
 use super::format::{NONCE_LEN, SEALED_LEN};
 use super::hedge_key::HedgeKey;
-use super::seal::{open_block_into, seal_block};
+use super::seal::seal_block;
 use crate::error::LocalProtectionError;
 use crate::keys::PUBLIC_KEY_LEN;
-use crate::mailbox_key::{MailboxKey, MailboxPublicKey};
+use crate::mailbox_key::MailboxKey;
 use crate::mailbox_scalar::CurveScalar;
-use crate::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
+use crate::mailbox_write_key::MailboxWriteKey;
 use crate::random;
 
 /// The purpose string at the start of the AAD of a sealed `MK` (registered in
@@ -135,6 +139,27 @@ impl WrappedMailboxKey {
     pub const fn to_bytes(&self) -> [u8; Self::LEN] {
         self.0.0
     }
+
+    /// The nonce, for `MailboxKey::open_sealed`.
+    pub(crate) fn nonce(&self) -> [u8; NONCE_LEN] {
+        self.0.nonce()
+    }
+
+    /// The sealed scalar and tag, for `MailboxKey::open_sealed`.
+    pub(crate) fn sealed(&self) -> [u8; SEALED_LEN] {
+        self.0.sealed()
+    }
+
+    /// The AAD of a sealed `MK` for the mailbox the store holds: the label of
+    /// this kind, the record's version, `mailbox_id` and `public_key`.
+    pub(crate) fn associated_data(
+        &self,
+        mailbox_id: &MailboxId,
+        public_key: &[u8; PUBLIC_KEY_LEN],
+    ) -> Vec<u8> {
+        self.0
+            .associated_data(MAILBOX_KEY_AAD, mailbox_id, public_key)
+    }
 }
 
 impl WrappedMailboxWriteKey {
@@ -155,6 +180,28 @@ impl WrappedMailboxWriteKey {
     #[must_use]
     pub const fn to_bytes(&self) -> [u8; Self::LEN] {
         self.0.0
+    }
+
+    /// The nonce, for `MailboxWriteKey::open_sealed`.
+    pub(crate) fn nonce(&self) -> [u8; NONCE_LEN] {
+        self.0.nonce()
+    }
+
+    /// The sealed scalar and tag, for `MailboxWriteKey::open_sealed`.
+    pub(crate) fn sealed(&self) -> [u8; SEALED_LEN] {
+        self.0.sealed()
+    }
+
+    /// The AAD of a sealed `WK` for the mailbox and the registration version
+    /// the store holds: the label of this kind, the record's version,
+    /// `mailbox_id` and `public_key`.
+    pub(crate) fn associated_data(
+        &self,
+        mailbox_id: &MailboxId,
+        public_key: &[u8; PUBLIC_KEY_LEN],
+    ) -> Vec<u8> {
+        self.0
+            .associated_data(MAILBOX_WRITE_KEY_AAD, mailbox_id, public_key)
     }
 }
 
@@ -178,34 +225,8 @@ impl MailboxKey {
             &public.serialize(),
             self.scalar(),
         )?);
-        confirm_written(Self::open(root_key, &wrapped, &public))?;
+        confirm_written(Self::open_sealed(root_key, &wrapped, &public))?;
         Ok(wrapped)
-    }
-
-    /// Opens a sealed mailbox key with the root key just unlocked, for the
-    /// mailbox whose public half the store holds.
-    ///
-    /// # Errors
-    ///
-    /// [`LocalProtectionError::WrongPasswordOrFactor`] when the tag does not
-    /// verify (another profile's root key, an edited record, a sealed write key
-    /// or any other kind of record, or another public half than the one the
-    /// key was sealed for); [`LocalProtectionError::Malformed`] when the tag
-    /// verified but the opened scalar is not the key of `public_key`.
-    pub fn open(
-        root_key: &RootKey,
-        wrapped: &WrappedMailboxKey,
-        public_key: &MailboxPublicKey,
-    ) -> Result<Self, LocalProtectionError> {
-        wrapped
-            .0
-            .open(
-                root_key,
-                MAILBOX_KEY_AAD,
-                &public_key.mailbox_id(),
-                &public_key.serialize(),
-            )
-            .map(Self::from_scalar)
     }
 }
 
@@ -233,36 +254,8 @@ impl MailboxWriteKey {
             &public.serialize(),
             self.scalar(),
         )?);
-        confirm_written(Self::open(root_key, &wrapped, mailbox_id, &public))?;
+        confirm_written(Self::open_sealed(root_key, &wrapped, mailbox_id, &public))?;
         Ok(wrapped)
-    }
-
-    /// Opens a sealed write key with the root key just unlocked, for the
-    /// mailbox and the registration version (public half) the store holds.
-    ///
-    /// # Errors
-    ///
-    /// [`LocalProtectionError::WrongPasswordOrFactor`] when the tag does not
-    /// verify (another profile's root key, an edited record, a sealed mailbox
-    /// key or any other kind of record, or another mailbox id or public half
-    /// than the ones the key was sealed for);
-    /// [`LocalProtectionError::Malformed`] when the tag verified but the opened
-    /// scalar is not the key of `public_key`.
-    pub fn open(
-        root_key: &RootKey,
-        wrapped: &WrappedMailboxWriteKey,
-        mailbox_id: &MailboxId,
-        public_key: &MailboxWritePublicKey,
-    ) -> Result<Self, LocalProtectionError> {
-        wrapped
-            .0
-            .open(
-                root_key,
-                MAILBOX_WRITE_KEY_AAD,
-                mailbox_id,
-                &public_key.serialize(),
-            )
-            .map(Self::from_scalar)
     }
 }
 
@@ -314,35 +307,29 @@ impl Record {
         Ok(Self(bytes))
     }
 
-    /// Decrypts into a zeroizing scalar block, and returns it only when the
-    /// tag verified and it is the key of `public_key`.
-    fn open(
+    /// The nonce of the record.
+    fn nonce(&self) -> [u8; NONCE_LEN] {
+        let mut nonce = [0_u8; NONCE_LEN];
+        nonce.copy_from_slice(&self.0[1..=NONCE_LEN]);
+        nonce
+    }
+
+    /// The sealed scalar and its tag.
+    fn sealed(&self) -> [u8; SEALED_LEN] {
+        let mut sealed = [0_u8; SEALED_LEN];
+        sealed.copy_from_slice(&self.0[1 + NONCE_LEN..]);
+        sealed
+    }
+
+    /// The AAD the record was sealed under if it holds the key of
+    /// `public_key` for `mailbox_id`, with the version read from the record.
+    fn associated_data(
         &self,
-        root_key: &RootKey,
         label: &[u8],
         mailbox_id: &MailboxId,
         public_key: &[u8; PUBLIC_KEY_LEN],
-    ) -> Result<CurveScalar, LocalProtectionError> {
-        let mut nonce = [0_u8; NONCE_LEN];
-        nonce.copy_from_slice(&self.0[1..=NONCE_LEN]);
-        let mut sealed = [0_u8; SEALED_LEN];
-        sealed.copy_from_slice(&self.0[1 + NONCE_LEN..]);
-        let mut scalar = CurveScalar::zeroed();
-        open_block_into(
-            root_key.expose(),
-            &nonce,
-            &aad(label, self.0[0], mailbox_id, public_key),
-            &sealed,
-            scalar.fill_in_place(),
-        )?;
-        let derived = scalar
-            .public_key()
-            .map_err(|_| LocalProtectionError::Malformed)?;
-        if bool::from(derived.as_bytes().ct_eq(public_key)) {
-            Ok(scalar)
-        } else {
-            Err(LocalProtectionError::Malformed)
-        }
+    ) -> Vec<u8> {
+        aad(label, self.0[0], mailbox_id, public_key)
     }
 }
 

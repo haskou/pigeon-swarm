@@ -18,9 +18,9 @@ use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::local_protection::{
     MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
 };
-use pigeon_crypto::mailbox_key::MailboxKey;
+use pigeon_crypto::mailbox_key::{MailboxKey, MailboxPublicKey};
 use pigeon_crypto::mailbox_registration::{MailboxRegistration, RegistrationOutcome, VersionFloor};
-use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
+use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::password::Password;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 
@@ -61,9 +61,9 @@ fn root_key() -> RootKey {
 fn a_hedged_mailbox_registers_rotates_and_refuses_a_replay_of_the_old_record() {
     let root_key = root_key();
     let clock = support::clock();
-    let mailbox_key = MailboxKey::generate(Some(&root_key), &*clock).expect("mailbox key");
-    let first_write = MailboxWriteKey::generate(Some(&root_key), &*clock).expect("write key");
-    let second_write = MailboxWriteKey::generate(Some(&root_key), &*clock).expect("write key");
+    let mailbox_key = MailboxKey::generate(&root_key, &*clock).expect("mailbox key");
+    let first_write = MailboxWriteKey::generate(&root_key, &*clock).expect("write key");
+    let second_write = MailboxWriteKey::generate(&root_key, &*clock).expect("write key");
 
     let version_one = MailboxRegistration::sign(
         &mailbox_key,
@@ -113,33 +113,32 @@ fn a_hedged_mailbox_registers_rotates_and_refuses_a_replay_of_the_old_record() {
     }
 }
 
+/// With no profile unlocked there is no mailbox key and no write key: the
+/// node's stand-ins are public keys and a record whose private halves were
+/// dropped inside the crate (ADR 0013 rows 26 and 27, card PS-741). They are
+/// independent of each other and verify like real ones.
 #[test]
-fn keys_made_without_a_profile_are_unhedged_but_independent_and_usable() {
-    let clock = support::clock();
-    let first = MailboxKey::generate(None, &*clock).expect("mailbox key");
-    let second = MailboxKey::generate(None, &*clock).expect("mailbox key");
-    let write = MailboxWriteKey::generate(None, &*clock)
-        .expect("write key")
-        .public_key()
-        .expect("public key");
-    let first_id = first.public_key().expect("public key").mailbox_id();
-    let second_id = second.public_key().expect("public key").mailbox_id();
-    assert_ne!(first_id, second_id, "no id repeats across mailboxes");
-    let record = MailboxRegistration::sign(&first, 1, &write).expect("record");
+fn stand_ins_made_without_a_profile_are_public_only_independent_and_verify() {
+    let first = MailboxPublicKey::stand_in().expect("stand-in");
+    let second = MailboxPublicKey::stand_in().expect("stand-in");
+    assert_ne!(first.mailbox_id(), second.mailbox_id(), "no id repeats");
+    let write = MailboxWritePublicKey::stand_in().expect("stand-in");
+    assert_ne!(first.serialize(), write.serialize());
+    let record = MailboxRegistration::stand_in().expect("stand-in record");
     assert_eq!(
         record.verify(&VersionFloor::Unset),
         Ok(RegistrationOutcome::Newer)
     );
+    assert_ne!(record.mailbox_public_key(), &first);
 }
 
 /// A registration is bound to its mailbox key: the owner of another mailbox
 /// cannot register the id of the first one (ADR 0021 section 2.1, "Self-certifying id").
 #[test]
 fn a_record_cannot_be_made_for_an_id_without_its_mailbox_key() {
-    let clock = support::clock();
-    let owner = MailboxKey::generate(None, &*clock).expect("mailbox key");
-    let squatter = MailboxKey::generate(None, &*clock).expect("mailbox key");
-    let write = MailboxWriteKey::generate(None, &*clock)
+    let owner = MailboxKey::generate_for_tests().expect("mailbox key");
+    let squatter = MailboxKey::generate_for_tests().expect("mailbox key");
+    let write = MailboxWriteKey::generate_for_tests()
         .expect("write key")
         .public_key()
         .expect("public key");

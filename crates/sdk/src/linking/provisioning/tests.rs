@@ -176,7 +176,7 @@ fn the_own_grant_sender_names_this_device_by_its_listed_key() {
 fn an_own_grant_arrives_under_the_derived_own_sender() {
     let (clock, existing, new) = devices();
     let own_sender = existing.own().grant_sender().expect("derived");
-    let write_key = MailboxWriteKey::generate(None, clock.as_ref()).expect("write key");
+    let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
     let own_grant = CarriedGrant::new(
         own_sender,
         WriteGrant::new(
@@ -220,9 +220,9 @@ fn the_grants_arrive_in_order_whatever_the_order_they_were_given_in() {
         b"private-b".to_vec(),
     ]);
     let grants = vec![
-        grant(3, b"public", clock.as_ref()),
-        grant(1, b"private-b", clock.as_ref()),
-        grant(1, b"private-a", clock.as_ref()),
+        grant(3, b"public"),
+        grant(1, b"private-b"),
+        grant(1, b"private-a"),
     ];
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
     assert_eq!(
@@ -254,7 +254,7 @@ fn the_grants_arrive_in_order_whatever_the_order_they_were_given_in() {
 #[test]
 fn the_grant_the_new_device_reads_holds_the_write_key_the_sender_held() {
     let (clock, existing, new) = devices();
-    let sent = grant(4, b"public", clock.as_ref());
+    let sent = grant(4, b"public");
     let sent_public_key = sent.grant().write_key().public_key().expect("public key");
     let (_sealed, bound) = provision(&existing, &new, &NONCE, vec![sent], &clock);
     let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
@@ -276,9 +276,7 @@ fn the_ciphertext_has_the_same_size_for_no_grant_and_for_many() {
     let (clock, existing, new) = devices();
     let (empty, _) = provision(&existing, &new, &NONCE, Vec::new(), &clock);
     let (other_clock, other_existing, other_new) = devices();
-    let many = (1..=20)
-        .map(|sender| grant(sender, b"public", other_clock.as_ref()))
-        .collect();
+    let many = (1..=20).map(|sender| grant(sender, b"public")).collect();
     let (full, _) = provision(&other_existing, &other_new, &NONCE, many, &other_clock);
     // The plaintext is always the 256 KiB bucket (ADR 0025 section 2.8.1, LV8):
     // the node learns no coarse grant count from the blob's length. Twenty
@@ -303,7 +301,7 @@ fn grants_that_do_not_fit_go_to_the_overflow_and_the_total_counts_them_all() {
     // 255-byte network ids make the longest entries: 393 bytes each, so about
     // 590 fit beside the two records (the `IdentityDoc` of 64 such networks is
     // 17 KiB) and 700 do not.
-    let grants = early_grants(700, &listed, clock.as_ref());
+    let grants = early_grants(700, &listed);
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
     assert_eq!(sealed.total, 700);
     assert_eq!(sealed.in_message + sealed.overflow.len(), 700);
@@ -327,12 +325,8 @@ fn grants_that_do_not_fit_go_to_the_overflow_and_the_total_counts_them_all() {
 }
 
 /// A grant of the existing device itself for `network`.
-fn own_grant(
-    existing: &Existing,
-    network: Vec<u8>,
-    clock: &dyn pigeon_crypto::clock::Clock,
-) -> CarriedGrant {
-    let write_key = MailboxWriteKey::generate(None, clock).expect("write key");
+fn own_grant(existing: &Existing, network: Vec<u8>) -> CarriedGrant {
+    let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
     CarriedGrant::new(
         existing.own().grant_sender().expect("derived"),
         WriteGrant::new(
@@ -355,12 +349,12 @@ fn the_provisioning_always_carries_the_existing_device_own_grants() {
     listed.push(b"public".to_vec());
     let (clock, existing, new) = devices_listing(&listed);
     let own_sender = existing.own().grant_sender().expect("derived");
-    let mut grants = early_grants(700, &listed, clock.as_ref());
+    let mut grants = early_grants(700, &listed);
     assert!(
         grants.iter().all(|other| *other.sender() < own_sender),
         "the own sender must sort last for this test to mean anything"
     );
-    grants.push(own_grant(&existing, b"public".to_vec(), clock.as_ref()));
+    grants.push(own_grant(&existing, b"public".to_vec()));
 
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
 
@@ -393,11 +387,11 @@ fn the_provisioning_always_carries_the_existing_device_own_grants() {
 fn sixty_four_own_grants_all_arrive_beside_a_full_account() {
     let listed = full_account_networks();
     let (clock, existing, new) = devices_listing(&listed);
-    let mut grants = early_grants(700, &listed, clock.as_ref());
+    let mut grants = early_grants(700, &listed);
     grants.extend(
         listed
             .iter()
-            .map(|network| own_grant(&existing, network.clone(), clock.as_ref())),
+            .map(|network| own_grant(&existing, network.clone())),
     );
 
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
@@ -423,7 +417,7 @@ fn more_than_sixty_four_own_grants_of_listed_networks_are_refused_not_truncated(
         .map(|index| NetworkId::new(long_network(index)).expect("network id"))
         .collect();
     let grants: Vec<CarriedGrant> = (0..65_u32)
-        .map(|index| own_grant(&existing, long_network(index), clock.as_ref()))
+        .map(|index| own_grant(&existing, long_network(index)))
         .collect();
     let refused = super::seal_for_networks_unchecked(
         &existing.own(),
@@ -443,7 +437,7 @@ fn more_than_sixty_four_own_grants_of_listed_networks_are_refused_not_truncated(
 fn the_message_never_passes_the_bucket_even_with_more_grants_than_fit() {
     let listed = full_account_networks();
     let (clock, existing, new) = devices_listing(&listed);
-    let grants = early_grants(900, &listed, clock.as_ref());
+    let grants = early_grants(900, &listed);
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
     assert!(sealed.overflow.len() >= 200);
     assert!(bound.frame().len() < PROVISIONING_PLAINTEXT_BYTES);
@@ -452,10 +446,7 @@ fn the_message_never_passes_the_bucket_even_with_more_grants_than_fit() {
 #[test]
 fn two_grants_for_one_sender_and_network_are_refused() {
     let (clock, existing, new) = devices();
-    let grants = vec![
-        grant(1, b"public", clock.as_ref()),
-        grant(1, b"public", clock.as_ref()),
-    ];
+    let grants = vec![grant(1, b"public"), grant(1, b"public")];
     let refused = seal_provisioning(
         &existing.own(),
         &new.target(),
@@ -516,10 +507,10 @@ fn carried_networks(frame: &[u8]) -> Vec<Vec<u8>> {
 fn the_plan_carries_only_grants_for_networks_of_the_identity_doc() {
     let (clock, existing, new) = devices();
     let grants = vec![
-        own_grant(&existing, b"public".to_vec(), clock.as_ref()),
-        own_grant(&existing, b"left-network".to_vec(), clock.as_ref()),
-        grant(1, b"public", clock.as_ref()),
-        grant(2, b"left-network", clock.as_ref()),
+        own_grant(&existing, b"public".to_vec()),
+        own_grant(&existing, b"left-network".to_vec()),
+        grant(1, b"public"),
+        grant(2, b"left-network"),
     ];
 
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
@@ -544,9 +535,9 @@ fn stale_own_grants_of_left_networks_do_not_count_against_the_sixty_four_own_gra
     let new = NewDevice::new(clock.as_ref(), 0);
     let mut grants: Vec<CarriedGrant> = listed
         .iter()
-        .map(|network| own_grant(&existing, network.clone(), clock.as_ref()))
+        .map(|network| own_grant(&existing, network.clone()))
         .collect();
-    grants.push(own_grant(&existing, long_network(1_000), clock.as_ref()));
+    grants.push(own_grant(&existing, long_network(1_000)));
     assert_eq!(grants.len(), 65);
 
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);

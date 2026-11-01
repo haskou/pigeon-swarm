@@ -40,7 +40,7 @@ use std::{sync::Arc, time::UNIX_EPOCH};
 use pigeon_crypto::{
     clock::Clock,
     error::CryptoError,
-    mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
+    mailbox_write_key::MailboxWritePublicKey,
     mailbox_write_proof::{BlobDigest, MailboxWriteProof},
 };
 use pigeon_proto::mailbox_v1::{ErrorCode, Put, Response};
@@ -93,7 +93,7 @@ impl WriteService {
     /// # Errors
     /// [`WriteSetupError`] when the stand-in key cannot be made.
     pub fn new(parts: WriteParts) -> Result<Self, WriteSetupError> {
-        let stand_in_key = MailboxWriteKey::generate(None, parts.clock.as_ref())?.public_key()?;
+        let stand_in_key = MailboxWritePublicKey::stand_in()?;
         Ok(Self {
             registry: parts.registry,
             store: parts.store,

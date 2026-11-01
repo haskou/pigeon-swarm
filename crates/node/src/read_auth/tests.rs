@@ -138,7 +138,7 @@ impl Fixture {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let challenges = Arc::new(ChallengeBook::new(LIMITS, clock.clone()).unwrap());
         Self {
-            auth: MailboxReadAuth::new(registry, challenges.clone(), clock.as_ref()).unwrap(),
+            auth: MailboxReadAuth::new(registry, challenges.clone()).unwrap(),
             challenges,
             clock,
             node_peer: PeerId::random(),

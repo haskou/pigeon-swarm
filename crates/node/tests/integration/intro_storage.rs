@@ -320,8 +320,7 @@ fn a_full_intro_budget_leaves_a_contact_put_unaffected() {
         max_blobs_per_mailbox: 10,
     });
     let (mailbox, blob) = (MailboxId::new([1; 32]), [0_u8; 1000]);
-    let clock = pigeon_platform::clock::ManualClock::at_unix_secs(1_800_000_000);
-    let key = MailboxWriteKey::generate(None, &clock).unwrap();
+    let key = MailboxWriteKey::generate_for_tests().unwrap();
     let proof = MailboxWriteProof::sign(&key, &mailbox, 1_800_000_000_000, &blob).unwrap();
     assert_eq!(
         mailboxes

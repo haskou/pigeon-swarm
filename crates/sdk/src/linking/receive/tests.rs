@@ -75,10 +75,7 @@ impl Scene {
 #[test]
 fn a_provisioning_that_passes_n1_to_n5_is_accepted_with_its_seed_records_and_grants() {
     let scene = scene();
-    let grants = vec![
-        grant(1, b"public", scene.clock.as_ref()),
-        grant(2, b"public", scene.clock.as_ref()),
-    ];
+    let grants = vec![grant(1, b"public"), grant(2, b"public")];
     let (sealed, _) = provision(
         &scene.existing,
         &scene.new,
@@ -260,7 +257,7 @@ impl Scene {
 #[test]
 fn n2_a_grant_for_a_network_outside_the_frames_identity_doc_is_refused() {
     let scene = scene();
-    let outside = vec![grant(1, b"elsewhere", scene.clock.as_ref())];
+    let outside = vec![grant(1, b"elsewhere")];
     // The product filters this grant out (PS-723); a sender that does not is
     // what N2 is for.
     let sealed = provision_unchecked(

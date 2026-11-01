@@ -5,19 +5,21 @@ error[E0599]: no associated function or constant named `default` found for struc
   |                          ^^^^^^^ associated function or constant not found in `MailboxWriteKey`
   |
 note: if you're trying to build a new `MailboxWriteKey` consider using one of the following associated functions:
-      mailbox_key_wrap::<impl MailboxWriteKey>::open
       MailboxWriteKey::generate
+      MailboxWriteKey::open_sealed
+      MailboxWriteKey::generate_for_tests
  --> src/mailbox_write_key.rs
   |
-  |       pub fn generate(root_key: Option<&RootKey>, clock: &dyn Clock) -> Result<Self, CryptoError> {
-  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  |
- ::: src/local_protection/mailbox_key_wrap.rs
-  |
-  | /     pub fn open(
+  |       pub fn generate(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  | /     pub fn open_sealed(
   | |         root_key: &RootKey,
   | |         wrapped: &WrappedMailboxWriteKey,
   | |         mailbox_id: &MailboxId,
   | |         public_key: &MailboxWritePublicKey,
   | |     ) -> Result<Self, LocalProtectionError> {
   | |___________________________________________^
+...
+  |       pub fn generate_for_tests() -> Result<Self, CryptoError> {
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

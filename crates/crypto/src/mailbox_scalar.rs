@@ -2,25 +2,55 @@
 //! The private curve scalar behind `MailboxKey` and `MailboxWriteKey` (ADR 0021
 //! sections 2.1 and 2.9, ADR 0013 rows 26 and 27).
 //!
-//! One crate-private type holds the 32 bytes and does the three jobs both keys
-//! share: hedged generation, the public half, and an `XEdDSA` signature. The two
-//! public key types wrap it, so each has its own type and its own list of
-//! signing domains (a mailbox key never signs for the write key and the other
-//! way round), and neither exposes the bytes.
+//! One crate-private type holds the 32 bytes and does the jobs both keys
+//! share: hedged generation, the opening of a sealed key, the public half and
+//! an `XEdDSA` signature. The two public key types wrap it, so each has its own
+//! type and its own list of signing domains (a mailbox key never signs for the
+//! write key and the other way round), and neither exposes the bytes.
+//!
+//! **This file owns the key block (card PS-741).** A scalar is made hedged
+//! with the profile's `HK` ([`CurveScalar::generate`], which takes the root
+//! key itself, never an `Option`) or decrypted from its sealed record
+//! ([`CurveScalar::open_sealed`]) straight into its zeroizing block, inside
+//! this file: no writable block ever leaves it (`zeroed` and `fill_in_place`
+//! are private here). There is no OS-only constructor; the OS-only keys of the
+//! constant-work stand-ins are other types (`crate::mailbox_stand_in`). The
+//! content of this file is held by its reviewed digest in
+//! `tests/capability_files.txt`.
 
 use pigeon_platform::clock::Clock;
+use subtle::ConstantTimeEq as _;
 use zeroize::ZeroizeOnDrop;
 
-use crate::error::CryptoError;
-use crate::keys::{CurvePrivateKey, CurvePublicKey, PRIVATE_KEY_LEN, SIGNATURE_LEN};
+use crate::error::{CryptoError, LocalProtectionError};
+use crate::keys::{
+    CurvePrivateKey, CurvePublicKey, PRIVATE_KEY_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN,
+};
 use crate::local_protection::RootKey;
 use crate::local_protection::hedge_key::HedgeKey;
-use crate::random;
+use crate::local_protection::seal::{NONCE_LEN, SEALED_LEN, open_scalar_under_root_key};
+use crate::mailbox_key::MailboxKeyOpening;
+use crate::mailbox_write_key::MailboxWriteKeyOpening;
 use crate::random::process_context::{PROCESS, ProcessState};
 use crate::secret_payload::{SecretPayload, SecretPayloadError};
 
 /// Length of the private scalar: libsignal clamps 32 bytes when it reads them.
 pub(crate) const SCALAR_LEN: usize = PRIVATE_KEY_LEN;
+
+/// The permission to open a scalar sealed under the root key
+/// (`local_protection::seal::open_scalar_under_root_key`). Each variant holds
+/// a token whose field is private to the file of its key type
+/// ([`MailboxKeyOpening`] in `mailbox_key.rs`, [`MailboxWriteKeyOpening`] in
+/// `mailbox_write_key.rs`), so only `MailboxKey::open_sealed` and
+/// `MailboxWriteKey::open_sealed` can open one: no other module of the crate
+/// decrypts a record sealed under the root key through this file (card
+/// PS-741, the pattern of `device_auth::SealedKeyOpening`).
+pub(crate) enum ScalarOpening {
+    /// Asked by `MailboxKey::open_sealed`.
+    MailboxKey(MailboxKeyOpening),
+    /// Asked by `MailboxWriteKey::open_sealed`.
+    MailboxWriteKey(MailboxWriteKeyOpening),
+}
 
 /// A 32-byte private scalar in zeroizing heap storage. No `Debug`, `Display`,
 /// `Clone`, `PartialEq`, `Serialize` or bytes getter.
@@ -29,13 +59,12 @@ pub(crate) struct CurveScalar(CurvePrivateKey);
 impl ZeroizeOnDrop for CurveScalar {}
 
 impl CurveScalar {
-    /// A new scalar for `domain` (a registered `pigeon.random.*` string).
-    ///
-    /// With a `root_key` (a profile is unlocked) the value is hedged with
-    /// `HK`, the client hedge key (ADR 0013 section 3.2): it stays
+    /// A new scalar for `domain` (a registered `pigeon.random.*` string),
+    /// hedged with `HK`, the client hedge key of the unlocked profile of
+    /// `root_key` (ADR 0013 section 3.2, rows 26 and 27): it stays
     /// unpredictable if either the operating system generator or `HK` is
-    /// good. Without one it is 32 bytes from the aborting OS draw path (ADR
-    /// 0013 section 3.4: no device secret exists yet).
+    /// good. There is no unhedged variant: a key made with no profile unlocked
+    /// is a stand-in of another type (`crate::mailbox_stand_in`).
     ///
     /// # Errors
     ///
@@ -44,7 +73,7 @@ impl CurveScalar {
     /// failure aborts the process instead (ADR 0013 section 3.6).
     pub(crate) fn generate(
         domain: &'static [u8],
-        root_key: Option<&RootKey>,
+        root_key: &RootKey,
         clock: &dyn Clock,
     ) -> Result<Self, CryptoError> {
         Self::generate_in(&PROCESS, domain, root_key, clock)
@@ -55,21 +84,67 @@ impl CurveScalar {
     fn generate_in(
         state: &ProcessState,
         domain: &'static [u8],
-        root_key: Option<&RootKey>,
+        root_key: &RootKey,
         clock: &dyn Clock,
     ) -> Result<Self, CryptoError> {
-        let mut scalar = Self(CurvePrivateKey::zeroed());
-        match root_key {
-            Some(root_key) => {
-                // ADR 0013 rows 26 and 27: `S = HK`, `X` empty, `context =
-                // start time ‖ counter of this domain`, through the one helper
-                // of rows 3, 9, 26 and 27.
-                let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;
-                state.hedged(domain, hedge_key.expose(), clock, scalar.0.fill_in_place())?;
-            }
-            None => random::fill(scalar.0.fill_in_place()),
-        }
+        let mut scalar = Self::zeroed();
+        // ADR 0013 rows 26 and 27: `S = HK`, `X` empty, `context = start time
+        // ‖ counter of this domain`, through the one helper of rows 3, 9, 26
+        // and 27.
+        let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;
+        state.hedged(domain, hedge_key.expose(), clock, scalar.fill_in_place())?;
         Ok(scalar)
+    }
+
+    /// Opens a scalar sealed under `root_key`, for the key file that holds
+    /// `permission`. The bytes are decrypted straight into the block of the
+    /// new value, inside this file, and the value is returned only when the
+    /// AES-256-GCM tag verifies and its public half is `public_key`; otherwise
+    /// the block is dropped, and so wiped, before the error leaves. No caller
+    /// ever gets a writable block (security-lead finding R1 on PS-743).
+    ///
+    /// # Errors
+    ///
+    /// [`LocalProtectionError::WrongPasswordOrFactor`] when the tag does not
+    /// verify; [`LocalProtectionError::Malformed`] when it verified but the
+    /// opened scalar is not the key of `public_key`.
+    pub(crate) fn open_sealed(
+        permission: ScalarOpening,
+        root_key: &RootKey,
+        nonce: &[u8; NONCE_LEN],
+        associated_data: &[u8],
+        sealed: &[u8; SEALED_LEN],
+        public_key: &[u8; PUBLIC_KEY_LEN],
+    ) -> Result<Self, LocalProtectionError> {
+        let mut scalar = Self::zeroed();
+        open_scalar_under_root_key(
+            permission,
+            root_key,
+            nonce,
+            associated_data,
+            sealed,
+            scalar.fill_in_place(),
+        )?;
+        let derived = scalar
+            .public_key()
+            .map_err(|_| LocalProtectionError::Malformed)?;
+        if bool::from(derived.as_bytes().ct_eq(public_key)) {
+            Ok(scalar)
+        } else {
+            Err(LocalProtectionError::Malformed)
+        }
+    }
+
+    /// A scalar from the operating system generator alone, for tests only:
+    /// compiled for the unit tests of this crate and with the `test-support`
+    /// feature, which a product build never enables (`tools/guards` rule
+    /// `crypto-test-support`, the standalone member check of PS-782 and
+    /// `tools/dev/product-artifact-check.sh`).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn generate_for_tests() -> Self {
+        let mut scalar = Self::zeroed();
+        crate::random::fill(scalar.fill_in_place());
+        scalar
     }
 
     /// The canonical public half.
@@ -98,7 +173,9 @@ impl CurveScalar {
     }
 
     /// A scalar from 32 bytes that a verified session delivered, copied
-    /// straight into the zeroizing block.
+    /// straight into the zeroizing block. Not a key by itself: the one way it
+    /// becomes one is `MailboxWriteKey::from_granted_bytes`, which only the
+    /// grant reader of `write_grant.rs` can call (ADR 0021 section 2.5).
     pub(crate) fn from_private_bytes(bytes: &[u8; SCALAR_LEN]) -> Self {
         Self(CurvePrivateKey::from_bytes(bytes))
     }
@@ -109,16 +186,17 @@ impl CurveScalar {
         out.extend_from_slice(self.0.expose())
     }
 
-    /// An all-zero scalar for the store to fill in place when it opens a
-    /// sealed key (`local_protection::mailbox_key_wrap`). Not a valid key
-    /// until filled: it never leaves that function unfilled.
-    pub(crate) fn zeroed() -> Self {
+    /// An all-zero scalar, filled in place by [`Self::generate_in`] or
+    /// [`Self::open_sealed`] before it leaves this file. Private: never a
+    /// valid key until filled.
+    fn zeroed() -> Self {
         Self(CurvePrivateKey::zeroed())
     }
 
-    /// Write access to the 32 bytes, so the store can decrypt straight into the
-    /// zeroizing block (no stack copy of the private bytes).
-    pub(crate) fn fill_in_place(&mut self) -> &mut [u8; SCALAR_LEN] {
+    /// Write access to the 32 bytes, so a hedged draw or a decryption writes
+    /// straight into the zeroizing block (no stack copy of the private bytes).
+    /// Private to this file (card PS-741).
+    fn fill_in_place(&mut self) -> &mut [u8; SCALAR_LEN] {
         self.0.fill_in_place()
     }
 

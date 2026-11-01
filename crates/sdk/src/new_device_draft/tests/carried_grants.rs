@@ -7,7 +7,6 @@
 //! file, the production Argon2id.
 
 use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, write_grant::WriteGrant};
-use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use pigeon_store::{database::Database, error::StoreError};
 
@@ -32,7 +31,7 @@ fn sender(byte: u8) -> GrantSender {
 }
 
 fn write_key() -> MailboxWriteKey {
-    MailboxWriteKey::generate(None, &SystemClock).unwrap()
+    MailboxWriteKey::generate_for_tests().unwrap()
 }
 
 /// A grant of `sender_byte`'s device for the mailbox `[mailbox_byte; 32]` of

@@ -27,7 +27,7 @@ fn clock() -> ManualClock {
 
 /// A fresh write public key, as a rotation makes.
 pub fn fresh_write_public_key() -> MailboxWritePublicKey {
-    MailboxWriteKey::generate(None, &clock())
+    MailboxWriteKey::generate_for_tests()
         .unwrap()
         .public_key()
         .unwrap()
@@ -35,7 +35,7 @@ pub fn fresh_write_public_key() -> MailboxWritePublicKey {
 
 /// A fresh write key, as a device makes one for a mailbox.
 pub fn fresh_write_key() -> MailboxWriteKey {
-    MailboxWriteKey::generate(None, &clock()).unwrap()
+    MailboxWriteKey::generate_for_tests().unwrap()
 }
 
 /// Stores `blob` in `mailbox_id` with a real proof from a throwaway write key.
@@ -59,7 +59,7 @@ impl Owner {
     /// A new mailbox key with a write key of its own.
     pub fn new() -> Self {
         Self {
-            key: MailboxKey::generate(None, &clock()).unwrap(),
+            key: MailboxKey::generate_for_tests().unwrap(),
             write_key: fresh_write_key(),
         }
     }

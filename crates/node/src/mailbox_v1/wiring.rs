@@ -117,7 +117,7 @@ pub fn build(
                 .unwrap_or(usize::MAX),
         },
     }));
-    let reads = MailboxReadAuth::new(store.clone(), challenges, clock.as_ref())?;
+    let reads = MailboxReadAuth::new(store.clone(), challenges)?;
     let writes = WriteService::new(WriteParts {
         registry: store.clone(),
         store: store.clone(),

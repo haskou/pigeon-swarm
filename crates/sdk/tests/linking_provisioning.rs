@@ -140,7 +140,7 @@ async fn new_device_publishing(address: &str) -> NewDevice {
 }
 
 fn grant(sender_byte: u8, network: &[u8]) -> CarriedGrant {
-    let key = MailboxWriteKey::generate(None, &SystemClock).unwrap();
+    let key = MailboxWriteKey::generate_for_tests().unwrap();
     CarriedGrant::new(
         GrantSender::from_parts([sender_byte; 32], [sender_byte ^ 0xFF; 32]),
         WriteGrant::new(

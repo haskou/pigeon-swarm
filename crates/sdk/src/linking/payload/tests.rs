@@ -20,9 +20,7 @@ fn sample() -> (Vec<u8>, usize, [u8; LINKING_NONCE_BYTES]) {
     let existing = Existing::new(clock.as_ref());
     let new = NewDevice::new(clock.as_ref(), 0);
     let nonce = [9_u8; LINKING_NONCE_BYTES];
-    let grants = (1..=3)
-        .map(|sender| grant(sender, ENTRY_NETWORK, clock.as_ref()))
-        .collect();
+    let grants = (1..=3).map(|sender| grant(sender, ENTRY_NETWORK)).collect();
     let (_sealed, bound) = provision(&existing, &new, &nonce, grants, &clock);
     let payload = payload_of(bound.frame()).to_vec();
     let entry = GRANT_SENDER_BYTES + 1 + 1 + ENTRY_NETWORK.len() + 32 + 32 + 8;

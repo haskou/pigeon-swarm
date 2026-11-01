@@ -121,10 +121,7 @@ impl Scene {
 #[tokio::test]
 async fn a_confirmed_offer_puts_one_provisioning_the_new_device_opens() {
     let mut scene = scene();
-    let grants = vec![
-        grant(1, b"public", scene.clock.as_ref()),
-        grant(2, b"public", scene.clock.as_ref()),
-    ];
+    let grants = vec![grant(1, b"public"), grant(2, b"public")];
     let receipt = scene.send(grants).await.expect("sent");
     assert_eq!(
         receipt,
@@ -350,7 +347,7 @@ async fn a_confirmed_offer_that_waited_past_the_bundle_age_is_refused_at_the_sen
 async fn the_grants_that_do_not_fit_wait_in_the_pending_state_in_order() {
     let listed = full_account_networks();
     let mut scene = scene_listing(&listed);
-    let grants = early_grants(700, &listed, scene.clock.as_ref());
+    let grants = early_grants(700, &listed);
     let receipt = scene.send(grants).await.expect("sent");
     assert_eq!(receipt.grants_total, 700);
     assert_eq!(receipt.grants_sent + receipt.grants_pending, 700);
@@ -386,10 +383,7 @@ async fn a_put_that_fails_after_the_ticket_leaves_no_pending_and_the_code_stays_
 #[tokio::test]
 async fn a_payload_that_cannot_be_sealed_reserves_no_ticket_and_spends_no_code() {
     let mut scene = scene();
-    let duplicated = vec![
-        grant(1, b"public", scene.clock.as_ref()),
-        grant(1, b"public", scene.clock.as_ref()),
-    ];
+    let duplicated = vec![grant(1, b"public"), grant(1, b"public")];
     let refused = scene.send(duplicated).await;
     assert!(matches!(
         refused,

@@ -9,7 +9,6 @@ use pigeon_proto::mailbox::MailboxId;
 use zeroize::ZeroizeOnDrop;
 
 use super::*;
-use crate::clock::tests::clock_at_millis;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::seed::Seed;
 
@@ -38,7 +37,7 @@ fn core_layout(size: usize, frame_length: u32) -> Vec<u8> {
 }
 
 fn grant() -> WriteGrant {
-    let key = MailboxWriteKey::generate(None, &clock_at_millis(1)).expect("write key");
+    let key = MailboxWriteKey::generate_for_tests().expect("write key");
     let network = NetworkId::new(b"public".to_vec()).expect("network id");
     WriteGrant::new(network, MailboxId::new([7; 32]), &key, 3)
 }

@@ -9,7 +9,6 @@ use pigeon_crypto::{
     mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
     write_grant::WriteGrant,
 };
-use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use pigeon_store::{
     error::StoreError,
@@ -80,7 +79,7 @@ struct Held {
 /// Stores a grant from `sender_byte`'s device for `network_name` in `profile`
 /// the way the session layer will: through the store, sealed under the root key.
 fn hold(profile: &Profile, sender_byte: u8, network_name: &[u8], version: u64) -> Held {
-    let key = MailboxWriteKey::generate(None, &SystemClock).unwrap();
+    let key = MailboxWriteKey::generate_for_tests().unwrap();
     let mailbox = MailboxId::new([sender_byte; 32]);
     let grant = WriteGrant::new(network(network_name), mailbox, &key, version);
     received_grants::store(
@@ -158,7 +157,7 @@ fn a_grant_replaced_by_a_higher_version_is_listed_once_at_that_version() {
     let (_disk, profile) = Disk::new();
     let first = hold(&profile, 7, b"public", 1);
     // A rotation keeps the mailbox and raises the version (ADR 0021 section 2.6).
-    let key = MailboxWriteKey::generate(None, &SystemClock).unwrap();
+    let key = MailboxWriteKey::generate_for_tests().unwrap();
     let rotated = WriteGrant::new(network(b"public"), first.mailbox, &key, 2);
     received_grants::store(
         &profile.database,

@@ -13,11 +13,7 @@
 
 use std::hint::black_box;
 
-use pigeon_crypto::{
-    mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
-    mailbox_write_key::MailboxWriteKey,
-};
-use pigeon_platform::clock::SystemClock;
+use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_proto::mailbox::MailboxId;
 
 use crate::store::StoreError;
@@ -41,15 +37,11 @@ pub(super) struct StandInRecord {
 
 impl StandInRecord {
     /// Makes the stand-in from fresh keys, whose private halves are dropped
-    /// (and zeroized) before this returns.
+    /// (and zeroized) inside `pigeon-crypto` before this returns
+    /// (`MailboxRegistration::stand_in`, card PS-741).
     pub(super) fn new() -> Result<Self, StoreError> {
-        let fail = |what: &str| StoreError(format!("cannot make the stand-in {what}"));
-        let clock = SystemClock;
-        let mailbox_key = MailboxKey::generate(None, &clock).map_err(|_| fail("mailbox key"))?;
-        let write_key = MailboxWriteKey::generate(None, &clock).map_err(|_| fail("write key"))?;
-        let write_public_key = write_key.public_key().map_err(|_| fail("write key"))?;
-        let record = MailboxRegistration::sign(&mailbox_key, 1, &write_public_key)
-            .map_err(|_| fail("record"))?;
+        let record = MailboxRegistration::stand_in()
+            .map_err(|_| StoreError("cannot make the stand-in record".to_owned()))?;
         Ok(Self {
             columns: StoredColumns {
                 mailbox_key: record.mailbox_public_key().serialize().as_slice().to_vec(),

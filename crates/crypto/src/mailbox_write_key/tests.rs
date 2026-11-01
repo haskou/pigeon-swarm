@@ -4,13 +4,12 @@
 use zeroize::ZeroizeOnDrop;
 
 use super::*;
-use crate::clock::tests::clock_at_millis;
 use crate::mailbox_key::MailboxKey;
 use crate::mailbox_scalar::CurveScalar;
 use crate::secret::Secret;
 
 fn key() -> MailboxWriteKey {
-    MailboxWriteKey::generate(None, &clock_at_millis(1_000)).expect("key")
+    MailboxWriteKey::generate_for_tests().expect("key")
 }
 
 #[test]
@@ -39,7 +38,7 @@ fn generated_keys_differ_and_have_canonical_public_halves() {
 #[test]
 fn a_write_key_and_a_mailbox_key_are_independent_draws() {
     let write = key();
-    let mailbox = MailboxKey::generate(None, &clock_at_millis(1_000)).expect("key");
+    let mailbox = MailboxKey::generate_for_tests().expect("key");
     assert_ne!(write.scalar().expose(), mailbox.scalar().expose());
     assert_ne!(
         write.public_key().expect("public key").serialize(),

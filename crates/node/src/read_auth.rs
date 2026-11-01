@@ -44,10 +44,7 @@ use std::sync::Arc;
 
 use libp2p::PeerId;
 use pigeon_crypto::{
-    clock::Clock,
-    error::CryptoError,
-    mailbox_key::{MailboxKey, MailboxPublicKey},
-    mailbox_read_proof::MailboxReadProof,
+    error::CryptoError, mailbox_key::MailboxPublicKey, mailbox_read_proof::MailboxReadProof,
 };
 use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId, mailbox_v1::ChallengePurpose};
 
@@ -76,20 +73,20 @@ pub struct MailboxReadAuth {
 impl MailboxReadAuth {
     /// Builds the port over `registry`, issuing and spending nonces of
     /// `challenges` (shared with the other users of the book, such as the intro
-    /// service). `clock` only supplies the process start time of the hedged key
-    /// derivation of the stand-in key.
+    /// service). The stand-in key is a public key whose private half was
+    /// dropped inside `pigeon-crypto` (`MailboxPublicKey::stand_in`, card
+    /// PS-741).
     ///
     /// # Errors
     /// [`ReadAuthSetupError`] when the stand-in key cannot be made.
     pub fn new(
         registry: Arc<dyn MailboxRegistry>,
         challenges: Arc<ChallengeBook>,
-        clock: &dyn Clock,
     ) -> Result<Self, ReadAuthSetupError> {
         Ok(Self {
             registry,
             challenges,
-            stand_in_key: MailboxKey::generate(None, clock)?.public_key()?,
+            stand_in_key: MailboxPublicKey::stand_in()?,
         })
     }
 

@@ -3,8 +3,8 @@
 //! sections 2.1 and 2.2, ADR 0025 section 2.8.5).
 //!
 //! The same rules as the vault over the sealed store, with no database: keys
-//! are made hedged under the draft's root key (`MailboxKey::generate` with
-//! `Some(root_key)`, ADR 0013 rows 26 and 27), kept sealed under it, and
+//! are made hedged under the draft's root key (`MailboxKey::generate`, which
+//! takes the root key, ADR 0013 rows 26 and 27), kept sealed under it, and
 //! opened again on every read. A mailbox is read as an in-memory
 //! [`OwnMailbox`], which the store functions refuse (`OwnMailboxNotStored`), so
 //! nothing here can reach a database by mistake. After the draft is erased the
@@ -64,8 +64,8 @@ impl MailboxVault for MemoryVault {
         if let Some(existing) = find(&secrets, network) {
             return existing.open(root_key, network);
         }
-        let mailbox_key = MailboxKey::generate(Some(root_key), clock)?;
-        let write_key = MailboxWriteKey::generate(Some(root_key), clock)?;
+        let mailbox_key = MailboxKey::generate(root_key, clock)?;
+        let write_key = MailboxWriteKey::generate(root_key, clock)?;
         let sealed = SealedMailbox::seal(
             root_key,
             &mailbox_key,
@@ -80,7 +80,7 @@ impl MailboxVault for MemoryVault {
     fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
         let mut secrets = locked(&self.shared);
         let root_key = secrets.root_key()?;
-        let write_key = MailboxWriteKey::generate(Some(root_key), clock)?;
+        let write_key = MailboxWriteKey::generate(root_key, clock)?;
         let advanced = current(&secrets, mailbox)?.advanced(root_key, &write_key)?;
         let opened = advanced.open(root_key, mailbox.network())?;
         // The records of the version it leaves go with the step (PS-569).

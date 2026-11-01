@@ -1,0 +1,43 @@
+error[E0599]: no associated function or constant named `open` found for struct `pigeon_crypto::mailbox_key::MailboxKey` in the current scope
+  --> tests/ui/fail/mailbox_key_old_constructors_removed.rs:12:25
+   |
+12 |     let _ = MailboxKey::open;
+   |                         ^^^^ associated function or constant not found in `pigeon_crypto::mailbox_key::MailboxKey`
+
+error[E0599]: no associated function or constant named `open` found for struct `MailboxWriteKey` in the current scope
+  --> tests/ui/fail/mailbox_key_old_constructors_removed.rs:13:30
+   |
+13 |     let _ = MailboxWriteKey::open;
+   |                              ^^^^ associated function or constant not found in `MailboxWriteKey`
+
+error[E0599]: no associated function or constant named `from_scalar` found for struct `pigeon_crypto::mailbox_key::MailboxKey` in the current scope
+  --> tests/ui/fail/mailbox_key_old_constructors_removed.rs:14:22
+   |
+14 |     let _ = <Alias>::from_scalar;
+   |                      ^^^^^^^^^^^ associated function or constant not found in `pigeon_crypto::mailbox_key::MailboxKey`
+
+error[E0599]: no associated function or constant named `from_scalar` found for struct `MailboxWriteKey` in the current scope
+  --> tests/ui/fail/mailbox_key_old_constructors_removed.rs:15:30
+   |
+15 |     let _ = MailboxWriteKey::from_scalar;
+   |                              ^^^^^^^^^^^ associated function or constant not found in `MailboxWriteKey`
+
+error[E0599]: no associated function or constant named `from_private_bytes` found for struct `MailboxWriteKey` in the current scope
+  --> tests/ui/fail/mailbox_key_old_constructors_removed.rs:16:32
+   |
+16 |     let _ = <MailboxWriteKey>::from_private_bytes;
+   |                                ^^^^^^^^^^^^^^^^^^ associated function or constant not found in `MailboxWriteKey`
+
+error[E0624]: associated function `from_granted_bytes` is private
+  --> tests/ui/fail/mailbox_key_old_constructors_removed.rs:17:30
+   |
+17 |       let _ = MailboxWriteKey::from_granted_bytes;
+   |                                ^^^^^^^^^^^^^^^^^^ private associated function
+   |
+  ::: src/mailbox_write_key.rs
+   |
+   | /     pub(crate) fn from_granted_bytes(
+   | |         _import: GrantKeyImport,
+   | |         bytes: &[u8; PRIVATE_KEY_LEN],
+   | |     ) -> Self {
+   | |_____________- private associated function defined here

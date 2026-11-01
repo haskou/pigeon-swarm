@@ -69,7 +69,7 @@ pub async fn serve_v1_as(
     let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
     let challenges =
         Arc::new(ChallengeBook::new(config.challenge_limits(), clock.clone()).unwrap());
-    let reads = MailboxReadAuth::new(store.clone(), challenges, clock.as_ref()).unwrap();
+    let reads = MailboxReadAuth::new(store.clone(), challenges).unwrap();
     let writes = WriteService::new(WriteParts {
         registry: store.clone(),
         store: store.clone(),

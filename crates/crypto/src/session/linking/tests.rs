@@ -106,7 +106,7 @@ fn receive(invitation: &Invitation, existing: &Party, ciphertext: &[u8]) -> Boun
 }
 
 fn grant() -> WriteGrant {
-    let key = MailboxWriteKey::generate(None, clock().as_ref()).expect("write key");
+    let key = MailboxWriteKey::generate_for_tests().expect("write key");
     let network = NetworkId::new(b"public".to_vec()).expect("network id");
     WriteGrant::new(network, MailboxId::new([7; 32]), &key, 1)
 }

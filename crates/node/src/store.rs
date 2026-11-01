@@ -202,7 +202,6 @@ fn within_budget(sizes: impl Iterator<Item = usize>, max_blobs: usize, max_bytes
 #[cfg(test)]
 pub(crate) mod tests {
     use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
-    use pigeon_platform::clock::ManualClock;
 
     use super::*;
 
@@ -218,8 +217,7 @@ pub(crate) mod tests {
     /// A real proof for `blob` in `mailbox_id`, signed by a fresh write key.
     /// The store keeps the proof without checking it, so any key serves.
     pub(crate) fn proof_for(mailbox_id: &MailboxId, blob: &[u8]) -> MailboxWriteProof {
-        let clock = ManualClock::at_unix_secs(1_800_000_000);
-        let key = MailboxWriteKey::generate(None, &clock).unwrap();
+        let key = MailboxWriteKey::generate_for_tests().unwrap();
         MailboxWriteProof::sign(&key, mailbox_id, 1_800_000_000_000, blob).unwrap()
     }
 

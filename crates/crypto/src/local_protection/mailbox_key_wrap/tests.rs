@@ -9,17 +9,19 @@ use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::local_protection::database_key::{WrappedDatabaseKey, open_database_key};
 use crate::local_protection::device_key_wrap::WrappedDeviceAuthKey;
+use crate::mailbox_key::MailboxPublicKey;
+use crate::mailbox_write_key::MailboxWritePublicKey;
 use crate::random::tests::{counting, derive_with, kat, with_planted_r};
 use crate::registration_id::RegistrationId;
 
 const VECTORS: &str = include_str!("../../../tests/vectors/mailbox_key_wrap.txt");
 
 fn mailbox_key() -> MailboxKey {
-    MailboxKey::generate(None, &clock_at_millis(1_000)).expect("key")
+    MailboxKey::generate_for_tests().expect("key")
 }
 
 fn write_key() -> MailboxWriteKey {
-    MailboxWriteKey::generate(None, &clock_at_millis(1_000)).expect("key")
+    MailboxWriteKey::generate_for_tests().expect("key")
 }
 
 fn other_mailbox_id() -> MailboxId {
@@ -33,6 +35,33 @@ fn write_public_of(key: &MailboxKey) -> MailboxWritePublicKey {
 
 const WRONG: Option<LocalProtectionError> = Some(LocalProtectionError::WrongPasswordOrFactor);
 
+/// PS-741: the product constructors take the root key of the unlocked profile
+/// (ADR 0013 rows 26 and 27); the keys they make seal under that root key and
+/// open again through `open_sealed`, which decrypts inside
+/// `mailbox_scalar.rs`. Two keys of one kind are distinct.
+#[test]
+fn hedged_keys_seal_and_open_under_the_root_key_they_were_made_with() {
+    let root_key = RootKey::generate(None);
+    let clock = clock_at_millis(1_000);
+    let key = MailboxKey::generate(&root_key, &clock).expect("hedged key");
+    let other = MailboxKey::generate(&root_key, &clock).expect("hedged key");
+    let public = key.public_key().expect("public");
+    assert_ne!(public, other.public_key().expect("public"));
+    let wrapped = key.wrap(&root_key).expect("wrap");
+    let opened = MailboxKey::open_sealed(&root_key, &wrapped, &public).expect("open");
+    assert_eq!(opened.scalar().expose(), key.scalar().expose());
+
+    let write_key = MailboxWriteKey::generate(&root_key, &clock).expect("hedged key");
+    let other_write = MailboxWriteKey::generate(&root_key, &clock).expect("hedged key");
+    let write_public = write_key.public_key().expect("public");
+    assert_ne!(write_public, other_write.public_key().expect("public"));
+    let mailbox_id = public.mailbox_id();
+    let wrapped = write_key.wrap(&root_key, &mailbox_id).expect("wrap");
+    let opened = MailboxWriteKey::open_sealed(&root_key, &wrapped, &mailbox_id, &write_public)
+        .expect("open");
+    assert_eq!(opened.scalar().expose(), write_key.scalar().expose());
+}
+
 #[test]
 fn a_sealed_mailbox_key_opens_with_its_root_key_and_signs_as_before() {
     let root_key = RootKey::generate(None);
@@ -40,7 +69,7 @@ fn a_sealed_mailbox_key_opens_with_its_root_key_and_signs_as_before() {
     let public = key.public_key().expect("public");
     let wrapped = key.wrap(&root_key).expect("wrap");
     let reread = WrappedMailboxKey::from_bytes(&wrapped.to_bytes()).expect("round trip");
-    let opened = MailboxKey::open(&root_key, &reread, &public).expect("open");
+    let opened = MailboxKey::open_sealed(&root_key, &reread, &public).expect("open");
     assert_eq!(opened.public_key().expect("public"), public);
     let signature = opened.sign(b"after a restart").expect("sign");
     assert_eq!(public.verify(b"after a restart", &signature), Ok(()));
@@ -54,7 +83,8 @@ fn a_sealed_write_key_opens_with_its_root_key_and_signs_as_before() {
     let mailbox_id = other_mailbox_id();
     let wrapped = key.wrap(&root_key, &mailbox_id).expect("wrap");
     let reread = WrappedMailboxWriteKey::from_bytes(&wrapped.to_bytes()).expect("round trip");
-    let opened = MailboxWriteKey::open(&root_key, &reread, &mailbox_id, &public).expect("open");
+    let opened =
+        MailboxWriteKey::open_sealed(&root_key, &reread, &mailbox_id, &public).expect("open");
     assert_eq!(opened.public_key().expect("public"), public);
     let signature = opened.sign(b"after a restart").expect("sign");
     assert_eq!(public.verify(b"after a restart", &signature), Ok(()));
@@ -66,7 +96,7 @@ fn another_root_key_does_not_open_a_sealed_mailbox_key_or_write_key() {
     let public = key.public_key().expect("public");
     let wrapped = key.wrap(&RootKey::generate(None)).expect("wrap");
     assert_eq!(
-        MailboxKey::open(&RootKey::generate(None), &wrapped, &public).err(),
+        MailboxKey::open_sealed(&RootKey::generate(None), &wrapped, &public).err(),
         WRONG
     );
 
@@ -76,7 +106,7 @@ fn another_root_key_does_not_open_a_sealed_mailbox_key_or_write_key() {
         .wrap(&RootKey::generate(None), &other_mailbox_id())
         .expect("wrap");
     assert_eq!(
-        MailboxWriteKey::open(
+        MailboxWriteKey::open_sealed(
             &RootKey::generate(None),
             &wrapped,
             &other_mailbox_id(),
@@ -114,7 +144,7 @@ fn the_label_alone_separates_the_two_kinds() {
     let write_wrapped = WrappedMailboxWriteKey(as_write_record);
     let mailbox_wrapped = WrappedMailboxKey(as_mailbox_record);
     assert!(
-        MailboxWriteKey::open(
+        MailboxWriteKey::open_sealed(
             &root_key,
             &write_wrapped,
             &mailbox_id,
@@ -122,16 +152,16 @@ fn the_label_alone_separates_the_two_kinds() {
         )
         .is_ok()
     );
-    assert!(MailboxKey::open(&root_key, &mailbox_wrapped, &public).is_ok());
+    assert!(MailboxKey::open_sealed(&root_key, &mailbox_wrapped, &public).is_ok());
     // Swap the stored bytes between the two kinds.
     let swapped_to_mailbox = WrappedMailboxKey(write_wrapped.0.clone());
     let swapped_to_write = WrappedMailboxWriteKey(mailbox_wrapped.0.clone());
     assert_eq!(
-        MailboxKey::open(&root_key, &swapped_to_mailbox, &public).err(),
+        MailboxKey::open_sealed(&root_key, &swapped_to_mailbox, &public).err(),
         WRONG
     );
     assert_eq!(
-        MailboxWriteKey::open(
+        MailboxWriteKey::open_sealed(
             &root_key,
             &swapped_to_write,
             &mailbox_id,
@@ -148,19 +178,23 @@ fn another_public_half_or_mailbox_id_does_not_open_a_sealed_key() {
     let key = mailbox_key();
     let wrapped = key.wrap(&root_key).expect("wrap");
     let other = mailbox_key().public_key().expect("public");
-    assert_eq!(MailboxKey::open(&root_key, &wrapped, &other).err(), WRONG);
+    assert_eq!(
+        MailboxKey::open_sealed(&root_key, &wrapped, &other).err(),
+        WRONG
+    );
 
     let write = write_key();
     let public = write.public_key().expect("public");
     let wrapped = write.wrap(&root_key, &other_mailbox_id()).expect("wrap");
     let other_public = write_key().public_key().expect("public");
     assert_eq!(
-        MailboxWriteKey::open(&root_key, &wrapped, &other_mailbox_id(), &other_public).err(),
+        MailboxWriteKey::open_sealed(&root_key, &wrapped, &other_mailbox_id(), &other_public).err(),
         WRONG,
         "another registration version's public half"
     );
     assert_eq!(
-        MailboxWriteKey::open(&root_key, &wrapped, &MailboxId::new([0x78; 32]), &public).err(),
+        MailboxWriteKey::open_sealed(&root_key, &wrapped, &MailboxId::new([0x78; 32]), &public)
+            .err(),
         WRONG,
         "another mailbox"
     );
@@ -180,13 +214,13 @@ fn an_edit_of_any_byte_of_either_record_is_refused() {
         let mut edited = wrapped.to_bytes();
         edited[index] ^= 0x01;
         let result = WrappedMailboxKey::from_bytes(&edited)
-            .and_then(|edited| MailboxKey::open(&root_key, &edited, &public));
+            .and_then(|edited| MailboxKey::open_sealed(&root_key, &edited, &public));
         assert!(result.is_err(), "mailbox key, edit at byte {index}");
 
         let mut edited = write_wrapped.to_bytes();
         edited[index] ^= 0x01;
         let result = WrappedMailboxWriteKey::from_bytes(&edited).and_then(|edited| {
-            MailboxWriteKey::open(&root_key, &edited, &mailbox_id, &write_public)
+            MailboxWriteKey::open_sealed(&root_key, &edited, &mailbox_id, &write_public)
         });
         assert!(result.is_err(), "write key, edit at byte {index}");
     }
@@ -267,7 +301,7 @@ fn a_tag_valid_record_of_another_scalar_is_refused_as_malformed() {
     )
     .expect("seal");
     assert_eq!(
-        MailboxKey::open(&root_key, &WrappedMailboxKey(record), &claimed).err(),
+        MailboxKey::open_sealed(&root_key, &WrappedMailboxKey(record), &claimed).err(),
         Some(LocalProtectionError::Malformed)
     );
     let write = write_key();
@@ -281,7 +315,7 @@ fn a_tag_valid_record_of_another_scalar_is_refused_as_malformed() {
     )
     .expect("seal");
     assert_eq!(
-        MailboxWriteKey::open(
+        MailboxWriteKey::open_sealed(
             &root_key,
             &WrappedMailboxWriteKey(record),
             &other_mailbox_id(),
@@ -370,7 +404,7 @@ fn the_frozen_records_open_to_the_keys_the_oracle_derived() {
         "the oracle's SHA-256 mailbox id"
     );
     let wrapped = WrappedMailboxKey::from_bytes(&row::<RECORD_LEN>("mk-record")).expect("record");
-    let opened = MailboxKey::open(&root_key, &wrapped, &mk_public).expect("open");
+    let opened = MailboxKey::open_sealed(&root_key, &wrapped, &mk_public).expect("open");
     assert_eq!(opened.scalar().expose(), &row::<32>("mk-scalar"));
     assert_eq!(opened.public_key().expect("public"), mk_public);
 
@@ -379,7 +413,8 @@ fn the_frozen_records_open_to_the_keys_the_oracle_derived() {
     let mailbox_id = MailboxId::new(row("mailbox-id"));
     let wrapped =
         WrappedMailboxWriteKey::from_bytes(&row::<RECORD_LEN>("wk-record")).expect("record");
-    let opened = MailboxWriteKey::open(&root_key, &wrapped, &mailbox_id, &wk_public).expect("open");
+    let opened =
+        MailboxWriteKey::open_sealed(&root_key, &wrapped, &mailbox_id, &wk_public).expect("open");
     assert_eq!(opened.scalar().expose(), &row::<32>("wk-scalar"));
     assert_eq!(opened.public_key().expect("public"), wk_public);
 }
@@ -422,24 +457,25 @@ fn the_writer_produces_the_frozen_records_for_the_same_nonce() {
 }
 
 /// Negative control for the vector test above: a record with another label
-/// in its AAD does not match, so the comparison is sensitive to the AAD.
+/// in its AAD does not match, so the comparison is sensitive to the AAD. The
+/// frozen `MK` record, read as a sealed `WK` for the same mailbox and public
+/// half, differs from the opened one only in its label.
 #[test]
 fn the_frozen_mailbox_record_does_not_open_under_the_write_key_label() {
     let root_key = vector_root_key();
     let mailbox_id = MailboxId::new(row("mailbox-id"));
-    let record = Record(row::<RECORD_LEN>("mk-record"));
-    let public = row::<PUBLIC_KEY_LEN>("mk-public");
+    let record = row::<RECORD_LEN>("mk-record");
+    let mk_public = MailboxPublicKey::from_serialized(&row::<33>("mk-public")).expect("canonical");
+    let as_write_public =
+        MailboxWritePublicKey::from_serialized(&row::<33>("mk-public")).expect("canonical");
+    let as_write_record = WrappedMailboxWriteKey::from_bytes(&record).expect("record");
     assert_eq!(
-        record
-            .open(&root_key, MAILBOX_WRITE_KEY_AAD, &mailbox_id, &public)
+        MailboxWriteKey::open_sealed(&root_key, &as_write_record, &mailbox_id, &as_write_public)
             .err(),
         WRONG
     );
-    assert!(
-        record
-            .open(&root_key, MAILBOX_KEY_AAD, &mailbox_id, &public)
-            .is_ok()
-    );
+    let as_mailbox_record = WrappedMailboxKey::from_bytes(&record).expect("record");
+    assert!(MailboxKey::open_sealed(&root_key, &as_mailbox_record, &mk_public).is_ok());
 }
 
 // The hedged nonce (ADR 0013 row 28).
@@ -595,7 +631,7 @@ fn a_failed_write_check_is_internal_whatever_the_reopening_says() {
     let key = mailbox_key();
     let public = key.public_key().expect("public");
     let wrapped = key.wrap(&root_key).expect("wrap");
-    let wrong_root = MailboxKey::open(&RootKey::generate(None), &wrapped, &public);
+    let wrong_root = MailboxKey::open_sealed(&RootKey::generate(None), &wrapped, &public);
     assert_eq!(wrong_root.as_ref().err(), WRONG.as_ref());
     assert_eq!(
         confirm_written(wrong_root),
@@ -610,7 +646,7 @@ fn a_failed_write_check_is_internal_whatever_the_reopening_says() {
         key.scalar(),
     )
     .expect("seal");
-    let malformed = MailboxKey::open(&root_key, &WrappedMailboxKey(record), &other_public);
+    let malformed = MailboxKey::open_sealed(&root_key, &WrappedMailboxKey(record), &other_public);
     assert_eq!(
         malformed.as_ref().err(),
         Some(&LocalProtectionError::Malformed)
@@ -620,7 +656,7 @@ fn a_failed_write_check_is_internal_whatever_the_reopening_says() {
         Err(LocalProtectionError::Internal)
     );
     assert_eq!(
-        confirm_written(MailboxKey::open(&root_key, &wrapped, &public)),
+        confirm_written(MailboxKey::open_sealed(&root_key, &wrapped, &public)),
         Ok(())
     );
 }

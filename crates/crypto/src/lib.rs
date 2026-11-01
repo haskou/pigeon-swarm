@@ -106,6 +106,7 @@ pub mod mailbox_key;
 pub mod mailbox_proof;
 pub mod mailbox_read_proof;
 pub mod mailbox_registration;
+pub mod mailbox_stand_in;
 pub mod mailbox_write_key;
 pub mod mailbox_write_proof;
 pub mod password;

@@ -197,7 +197,7 @@ async fn new_device_publishing(address: &str) -> NewDevice {
 }
 
 fn write_grant(network: &[u8]) -> WriteGrant {
-    let key = MailboxWriteKey::generate(None, &SystemClock).unwrap();
+    let key = MailboxWriteKey::generate_for_tests().unwrap();
     WriteGrant::new(
         NetworkId::new(network.to_vec()).unwrap(),
         MailboxId::new([network[0]; 32]),

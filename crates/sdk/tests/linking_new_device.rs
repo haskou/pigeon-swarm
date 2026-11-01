@@ -526,7 +526,7 @@ impl Scene {
         );
         // A grant of another device is carried too: the reply must use the one
         // whose sender is the device that provisioned, not the first.
-        let wrong_write_key = MailboxWriteKey::generate(None, &SystemClock).unwrap();
+        let wrong_write_key = MailboxWriteKey::generate_for_tests().unwrap();
         // The grants are held in the order of their senders, and an all-zero
         // device hash sorts before every real one: the decoy is the first.
         let decoy_sender = GrantSender::from_parts(

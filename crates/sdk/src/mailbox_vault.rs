@@ -217,8 +217,8 @@ pub fn create_mailbox(
     network: &NetworkId,
     clock: &dyn Clock,
 ) -> Result<OwnMailbox, StoreError> {
-    let mailbox_key = MailboxKey::generate(Some(root_key), clock)?;
-    let write_key = MailboxWriteKey::generate(Some(root_key), clock)?;
+    let mailbox_key = MailboxKey::generate(root_key, clock)?;
+    let write_key = MailboxWriteKey::generate(root_key, clock)?;
     match own_mailboxes::create(
         database,
         root_key,
@@ -244,7 +244,7 @@ pub fn rotate_mailbox(
     mailbox: &OwnMailbox,
     clock: &dyn Clock,
 ) -> Result<OwnMailbox, StoreError> {
-    let write_key = MailboxWriteKey::generate(Some(root_key), clock)?;
+    let write_key = MailboxWriteKey::generate(root_key, clock)?;
     own_mailboxes::advance(database, root_key, mailbox, &write_key)?;
     own_mailboxes::load(database, root_key, mailbox.network())?
         .ok_or(StoreError::OwnMailboxMalformed)

@@ -89,10 +89,7 @@ impl Scene {
             &existing.account.account_id().expect("account id"),
             &existing.device_key.public_key().expect("public key"),
         );
-        let grants = vec![CarriedGrant::new(
-            sender,
-            write_grant(b"public", self.clock.as_ref()),
-        )];
+        let grants = vec![CarriedGrant::new(sender, write_grant(b"public"))];
         let (_profile_directory, profile) = existing.profile();
         device
             .send(

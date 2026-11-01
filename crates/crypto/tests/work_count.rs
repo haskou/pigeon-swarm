@@ -255,9 +255,8 @@ struct WriteFixture {
 }
 
 fn write_fixture() -> WriteFixture {
-    let clock = clock();
-    let mailbox = MailboxKey::generate(None, clock.as_ref()).expect("mailbox key");
-    let write_key = MailboxWriteKey::generate(None, clock.as_ref()).expect("write key");
+    let mailbox = MailboxKey::generate_for_tests().expect("mailbox key");
+    let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
     let mailbox_id = mailbox.public_key().expect("public key").mailbox_id();
     let blob = b"a blob";
     WriteFixture {
@@ -493,7 +492,7 @@ fn a_device_key_form_check_counts_one_canonical_key_check() {
 
 #[test]
 fn a_mailbox_key_form_check_counts_one_canonical_key_check() {
-    let key = MailboxKey::generate(None, clock().as_ref())
+    let key = MailboxKey::generate_for_tests()
         .expect("mailbox key")
         .public_key()
         .expect("public key")
@@ -504,7 +503,7 @@ fn a_mailbox_key_form_check_counts_one_canonical_key_check() {
 
 #[test]
 fn a_write_key_form_check_counts_one_canonical_key_check() {
-    let key = MailboxWriteKey::generate(None, clock().as_ref())
+    let key = MailboxWriteKey::generate_for_tests()
         .expect("write key")
         .public_key()
         .expect("public key")
@@ -555,7 +554,7 @@ fn each_identifier_hashes_its_prefix_and_its_input() {
         counted(|| AccountId::of(&identity)).1,
         hashed(ACCOUNT_ID_PREFIX.len() + CURVE_KEY_LEN)
     );
-    let mailbox = MailboxKey::generate(None, clock().as_ref()).expect("mailbox key");
+    let mailbox = MailboxKey::generate_for_tests().expect("mailbox key");
     let mailbox = mailbox.public_key().expect("public key");
     assert_eq!(
         counted(|| mailbox.mailbox_id()).1,

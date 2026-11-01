@@ -18,10 +18,16 @@
 use signal_crypto::{Aes256GcmDecryption, Aes256GcmEncryption};
 
 use super::RootKey;
-use super::format::{NONCE_LEN, ROOT_KEY_LEN, SEALED_LEN, TAG_LEN};
+use super::format::{ROOT_KEY_LEN, TAG_LEN};
 use crate::device_auth::SealedKeyOpening;
 use crate::error::LocalProtectionError;
 use crate::kdf::combine::WRAP_KEY_LEN;
+use crate::mailbox_scalar::ScalarOpening;
+
+/// The nonce and sealed-block lengths of a record sealed under the root key,
+/// for the in-file openers outside `local_protection`
+/// (`mailbox_scalar::CurveScalar::open_sealed`, card PS-741).
+pub(crate) use super::format::{NONCE_LEN, SEALED_LEN};
 
 /// Encrypts `root_key` under `wrap_key`, binding `aad`.
 ///
@@ -125,6 +131,30 @@ pub(crate) fn open_under_root_key(
     out: &mut [u8; ROOT_KEY_LEN],
 ) -> Result<(), LocalProtectionError> {
     open_block_into(root_key.expose(), nonce, aad, sealed, out)
+}
+
+/// Decrypts `sealed` under `root_key` into the zeroizing block `out` of a
+/// mailbox key or write key scalar, for `mailbox_scalar::CurveScalar::open_sealed`,
+/// which opens the key in its own file so no writable block leaves it (card
+/// PS-741, security-lead finding R1 on PS-743). The [`ScalarOpening`]
+/// permission holds a token that only `mailbox_key.rs` or
+/// `mailbox_write_key.rs` can make, so no other module of the crate opens a
+/// record sealed under the root key through this function. As for
+/// [`open_block_into`], on an error `out` holds unauthenticated bytes and the
+/// caller drops (and so wipes) its block without using it.
+///
+/// # Errors
+///
+/// [`LocalProtectionError::WrongPasswordOrFactor`] when the tag does not verify.
+pub(crate) fn open_scalar_under_root_key(
+    _permission: ScalarOpening,
+    root_key: &RootKey,
+    nonce: &[u8; NONCE_LEN],
+    associated_data: &[u8],
+    sealed: &[u8; SEALED_LEN],
+    out: &mut [u8; ROOT_KEY_LEN],
+) -> Result<(), LocalProtectionError> {
+    open_block_into(root_key.expose(), nonce, associated_data, sealed, out)
 }
 
 #[cfg(test)]

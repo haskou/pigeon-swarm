@@ -14,7 +14,6 @@ use pigeon_crypto::{
     mailbox_registration::MailboxRegistration,
     mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
 };
-use pigeon_platform::clock::ManualClock;
 use pigeon_proto::challenge::ChallengeNonce;
 
 use super::*;
@@ -26,8 +25,7 @@ pub(crate) struct Owner {
 
 /// A fresh write public key, as a rotation would make.
 pub(crate) fn fresh_write_public_key() -> MailboxWritePublicKey {
-    let clock = ManualClock::at_unix_secs(1_800_000_000);
-    MailboxWriteKey::generate(None, &clock)
+    MailboxWriteKey::generate_for_tests()
         .unwrap()
         .public_key()
         .unwrap()
@@ -36,9 +34,8 @@ pub(crate) fn fresh_write_public_key() -> MailboxWritePublicKey {
 impl Owner {
     /// A new mailbox key.
     pub(crate) fn new() -> Self {
-        let clock = ManualClock::at_unix_secs(1_800_000_000);
         Self {
-            mailbox_key: MailboxKey::generate(None, &clock).unwrap(),
+            mailbox_key: MailboxKey::generate_for_tests().unwrap(),
         }
     }
 

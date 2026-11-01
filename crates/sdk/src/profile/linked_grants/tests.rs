@@ -8,7 +8,6 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     write_grant::WriteGrant,
 };
-use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use pigeon_store::offered_keys::{self, OfferedKeys};
 
@@ -48,7 +47,7 @@ fn sender() -> (GrantSender, DeviceAuthPublicKey) {
 }
 
 fn write_key() -> MailboxWriteKey {
-    MailboxWriteKey::generate(None, &SystemClock).unwrap()
+    MailboxWriteKey::generate_for_tests().unwrap()
 }
 
 fn grant_with(key: &MailboxWriteKey, network: &[u8], version: u64) -> WriteGrant {

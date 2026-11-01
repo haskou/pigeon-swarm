@@ -326,14 +326,15 @@ fn every_seed_wrap_function_has_the_documented_signature() {
 fn every_mailbox_key_wrap_function_has_the_documented_signature() {
     // local_protection/mailbox_key_wrap.rs (ADR 0021 section 2.2, PS-510): the
     // only exit of the mailbox key (and the second of the write key), and it is
-    // encrypted; `open` takes the mailbox id and public half the tag is bound to.
+    // encrypted; `open_sealed` takes the mailbox id and public half the tag is bound
+    // to and decrypts inside `mailbox_scalar.rs` (PS-741).
     let _: fn(&MailboxKey, &RootKey) -> Result<WrappedMailboxKey, LocalProtectionError> =
         MailboxKey::wrap;
     let _: fn(
         &RootKey,
         &WrappedMailboxKey,
         &MailboxPublicKey,
-    ) -> Result<MailboxKey, LocalProtectionError> = MailboxKey::open;
+    ) -> Result<MailboxKey, LocalProtectionError> = MailboxKey::open_sealed;
     let _: fn(
         &MailboxWriteKey,
         &RootKey,
@@ -344,7 +345,7 @@ fn every_mailbox_key_wrap_function_has_the_documented_signature() {
         &WrappedMailboxWriteKey,
         &MailboxId,
         &MailboxWritePublicKey,
-    ) -> Result<MailboxWriteKey, LocalProtectionError> = MailboxWriteKey::open;
+    ) -> Result<MailboxWriteKey, LocalProtectionError> = MailboxWriteKey::open_sealed;
     let _: fn(&[u8]) -> Result<WrappedMailboxKey, LocalProtectionError> =
         WrappedMailboxKey::from_bytes;
     let _: fn(&WrappedMailboxKey) -> [u8; WrappedMailboxKey::LEN] = WrappedMailboxKey::to_bytes;
@@ -663,8 +664,12 @@ fn every_directory_function_has_the_documented_signature() {
 #[test]
 fn every_mailbox_function_has_the_documented_signature() {
     // mailbox_key.rs
-    let _: fn(Option<&RootKey>, &dyn Clock) -> Result<MailboxKey, CryptoError> =
-        MailboxKey::generate;
+    // PS-741: hedged only (the root key, no `Option`); OS-only keys are the
+    // stand-ins of `mailbox_stand_in`, reached from outside only as public
+    // results.
+    let _: fn(&RootKey, &dyn Clock) -> Result<MailboxKey, CryptoError> = MailboxKey::generate;
+    let _: fn() -> Result<MailboxKey, CryptoError> = MailboxKey::generate_for_tests;
+    let _: fn() -> Result<MailboxPublicKey, CryptoError> = MailboxPublicKey::stand_in;
     let _: fn(&MailboxKey) -> Result<MailboxPublicKey, CryptoError> = MailboxKey::public_key;
     let _: fn(&[u8]) -> Result<MailboxPublicKey, IdentityKeyError> =
         MailboxPublicKey::from_serialized;
@@ -675,8 +680,10 @@ fn every_mailbox_function_has_the_documented_signature() {
     let _: for<'a> fn(&'a MailboxSignature) -> &'a [u8; MAILBOX_SIGNATURE_LEN] =
         MailboxSignature::as_bytes;
     // mailbox_write_key.rs
-    let _: fn(Option<&RootKey>, &dyn Clock) -> Result<MailboxWriteKey, CryptoError> =
+    let _: fn(&RootKey, &dyn Clock) -> Result<MailboxWriteKey, CryptoError> =
         MailboxWriteKey::generate;
+    let _: fn() -> Result<MailboxWriteKey, CryptoError> = MailboxWriteKey::generate_for_tests;
+    let _: fn() -> Result<MailboxWritePublicKey, CryptoError> = MailboxWritePublicKey::stand_in;
     let _: fn(&MailboxWriteKey) -> Result<MailboxWritePublicKey, CryptoError> =
         MailboxWriteKey::public_key;
     let _: fn(&[u8]) -> Result<MailboxWritePublicKey, IdentityKeyError> =
@@ -688,6 +695,8 @@ fn every_mailbox_function_has_the_documented_signature() {
         u64,
         &MailboxWritePublicKey,
     ) -> Result<MailboxRegistration, MailboxRegistrationError> = MailboxRegistration::sign;
+    let _: fn() -> Result<MailboxRegistration, MailboxRegistrationError> =
+        MailboxRegistration::stand_in;
     let _: fn(&[u8], u64, &[u8], &[u8]) -> Result<MailboxRegistration, MailboxRegistrationError> =
         MailboxRegistration::from_parts;
     let _: for<'a, 'b> fn(

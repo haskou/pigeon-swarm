@@ -1,0 +1,43 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/mailbox_stand_in_wrap.rs:12:30
+   |
+12 |     let _ = MailboxKey::wrap(key, root_key);
+   |             ---------------- ^^^ expected `&MailboxKey`, found `&StandInMailboxKey`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected reference `&pigeon_crypto::mailbox_key::MailboxKey`
+              found reference `&StandInMailboxKey`
+note: method defined here
+  --> src/local_protection/mailbox_key_wrap.rs
+   |
+   |     pub fn wrap(&self, root_key: &RootKey) -> Result<WrappedMailboxKey, LocalProtectionError> {
+   |            ^^^^
+
+error[E0599]: no method named `wrap` found for reference `&StandInMailboxKey` in the current scope
+  --> tests/ui/fail/mailbox_stand_in_wrap.rs:16:17
+   |
+16 |     let _ = key.wrap(root_key);
+   |                 ^^^^ method not found in `&StandInMailboxKey`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/mailbox_stand_in_wrap.rs:20:35
+   |
+20 |     let _ = MailboxWriteKey::wrap(key, root_key, mailbox_id);
+   |             --------------------- ^^^ expected `&MailboxWriteKey`, found `&StandInMailboxWriteKey`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected reference `&MailboxWriteKey`
+              found reference `&StandInMailboxWriteKey`
+note: method defined here
+  --> src/local_protection/mailbox_key_wrap.rs
+   |
+   |     pub fn wrap(
+   |            ^^^^
+
+error[E0599]: no method named `wrap` found for reference `&StandInMailboxWriteKey` in the current scope
+  --> tests/ui/fail/mailbox_stand_in_wrap.rs:28:17
+   |
+28 |     let _ = key.wrap(root_key, mailbox_id);
+   |                 ^^^^ method not found in `&StandInMailboxWriteKey`

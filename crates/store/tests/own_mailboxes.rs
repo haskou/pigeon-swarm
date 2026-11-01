@@ -1289,21 +1289,17 @@ fn a_registered_record_whose_node_part_is_not_canonical_hex_is_refused_in_the_ad
 
 // --- A mailbox held in memory only (PS-719) ---
 
-/// Real keys from the operating system generator, the way a new device that is
-/// not active yet makes them (no profile is unlocked, so no hedge).
+/// Real keys from the operating system generator, through the test-support
+/// constructors (a product key is always hedged under the profile's root key,
+/// card PS-741; the in-memory mailbox does not depend on how its keys were
+/// made).
 fn unhedged_keys() -> (
     pigeon_crypto::mailbox_key::MailboxKey,
     pigeon_crypto::mailbox_write_key::MailboxWriteKey,
 ) {
-    struct SystemClock;
-    impl pigeon_crypto::clock::Clock for SystemClock {
-        fn now(&self) -> std::time::SystemTime {
-            std::time::SystemTime::now()
-        }
-    }
     (
-        pigeon_crypto::mailbox_key::MailboxKey::generate(None, &SystemClock).unwrap(),
-        pigeon_crypto::mailbox_write_key::MailboxWriteKey::generate(None, &SystemClock).unwrap(),
+        pigeon_crypto::mailbox_key::MailboxKey::generate_for_tests().unwrap(),
+        pigeon_crypto::mailbox_write_key::MailboxWriteKey::generate_for_tests().unwrap(),
     )
 }
 

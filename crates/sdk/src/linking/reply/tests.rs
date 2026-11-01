@@ -3,14 +3,10 @@
 //! what the writer produces, read back through a real libsignal session and
 //! the normal unpad, and every rule the strict reader enforces.
 
-use std::sync::Arc;
-
 use pigeon_core::padding::{self, PADDED_PLAINTEXT_BYTES};
 use pigeon_crypto::{
-    clock::Clock, device_auth::DeviceAuthKey, mailbox_write_key::MailboxWriteKey,
-    write_grant::WriteGrant,
+    device_auth::DeviceAuthKey, mailbox_write_key::MailboxWriteKey, write_grant::WriteGrant,
 };
-use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 
 use super::*;
@@ -23,8 +19,8 @@ fn device_key() -> DeviceAuthPublicKey {
         .expect("public key")
 }
 
-fn grant_for(network: &[u8], clock: &Arc<ManualClock>) -> WriteGrant {
-    let key = MailboxWriteKey::generate(None, clock.as_ref() as &dyn Clock).expect("write key");
+fn grant_for(network: &[u8]) -> WriteGrant {
+    let key = MailboxWriteKey::generate_for_tests().expect("write key");
     WriteGrant::new(
         NetworkId::new(network.to_vec()).expect("network"),
         MailboxId::new([network[0]; 32]),
@@ -54,14 +50,13 @@ fn confirmed_bytes(key: &DeviceAuthPublicKey, grants: &[WriteGrant]) -> Vec<u8> 
 
 #[test]
 fn a_confirmed_reply_round_trips_with_no_one_and_several_grants() {
-    let clock = manual_clock();
     for networks in [
         vec![],
         vec![b"alpha".to_vec()],
         vec![b"alpha".to_vec(), b"beta".to_vec()],
     ] {
         let key = device_key();
-        let grants: Vec<WriteGrant> = networks.iter().map(|n| grant_for(n, &clock)).collect();
+        let grants: Vec<WriteGrant> = networks.iter().map(|n| grant_for(n)).collect();
         let bytes = confirmed_bytes(&key, &grants);
         let expected = CONFIRMED_REPLY_HEADER_BYTES
             + grants.iter().map(WriteGrant::encoded_len).sum::<usize>();
@@ -92,10 +87,9 @@ fn a_refused_reply_is_exactly_two_bytes_in_the_smallest_bucket() {
 
 #[test]
 fn the_padded_plaintext_is_the_smallest_size_and_unpads_canonically() {
-    let clock = manual_clock();
     let payload = write_reply(&ReplyBody::Confirmed {
         device_key: &device_key(),
-        grants: &[grant_for(b"alpha", &clock)],
+        grants: &[grant_for(b"alpha")],
     })
     .expect("written");
     assert_eq!(payload.len(), PADDED_PLAINTEXT_BYTES[0]);
@@ -155,10 +149,9 @@ fn a_byte_after_the_last_grant_is_refused() {
 
 #[test]
 fn grants_out_of_order_or_repeating_a_network_are_refused_by_the_reader_and_the_writer() {
-    let clock = manual_clock();
     let key = device_key();
-    let (alpha, beta) = (grant_for(b"alpha", &clock), grant_for(b"beta", &clock));
-    let again = grant_for(b"alpha", &clock);
+    let (alpha, beta) = (grant_for(b"alpha"), grant_for(b"beta"));
+    let again = grant_for(b"alpha");
     let encoded = |grants: &[&WriteGrant]| {
         let mut bytes = vec![1, 1];
         bytes.extend_from_slice(&key.serialize());
@@ -176,7 +169,7 @@ fn grants_out_of_order_or_repeating_a_network_are_refused_by_the_reader_and_the_
         parse_reply(&encoded(&[&alpha, &again])).err(),
         Some(ReplyError::GrantsNotAscending)
     );
-    let alpha_two = grant_for(b"alpha", &clock);
+    let alpha_two = grant_for(b"alpha");
     for grants in [[beta, alpha_two], [alpha, again]] {
         let refused = write_reply(&ReplyBody::Confirmed {
             device_key: &key,
@@ -231,9 +224,9 @@ fn a_plaintext_that_is_not_canonically_padded_is_refused() {
 
 /// The grants of a reply of exactly `reply_bytes` bytes: five networks in
 /// ascending order whose id lengths make the sizes add up.
-fn grants_for_reply_of(reply_bytes: usize, clock: &Arc<ManualClock>) -> Vec<WriteGrant> {
+fn grants_for_reply_of(reply_bytes: usize) -> Vec<WriteGrant> {
     const COUNT: usize = 5;
-    let fixed = grant_for(b"a", clock).encoded_len() - 1;
+    let fixed = grant_for(b"a").encoded_len() - 1;
     let total_ids = reply_bytes - CONFIRMED_REPLY_HEADER_BYTES - COUNT * fixed;
     let base = total_ids / COUNT;
     let extra = total_ids % COUNT;
@@ -242,7 +235,7 @@ fn grants_for_reply_of(reply_bytes: usize, clock: &Arc<ManualClock>) -> Vec<Writ
             let length = base + usize::from(index < extra);
             assert!((1..=255).contains(&length), "an id of {length} bytes");
             let marker = u8::try_from(index + 1).expect("small");
-            grant_for(&vec![marker; length], clock)
+            grant_for(&vec![marker; length])
         })
         .collect()
 }
@@ -255,7 +248,7 @@ fn the_written_plaintext_equals_the_normal_padding_of_the_reply_at_the_bucket_ed
     let clock = manual_clock();
     let key = device_key();
     for (reply_bytes, bucket) in [(1019, 0), (1020, 1)] {
-        let grants = grants_for_reply_of(reply_bytes, &clock);
+        let grants = grants_for_reply_of(reply_bytes);
         let payload = write_reply(&ReplyBody::Confirmed {
             device_key: &key,
             grants: &grants,

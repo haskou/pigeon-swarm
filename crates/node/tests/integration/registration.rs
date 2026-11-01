@@ -28,7 +28,6 @@ use pigeon_node::{
     registry::{MailboxRegistry as _, StoredFloor},
     store::{MailboxStore as _, SqliteMailboxStore, StoreLimits},
 };
-use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{mailbox::MailboxId, mailbox_v1::RegistrationRecord};
 use rusqlite::Connection;
 
@@ -44,12 +43,8 @@ fn admission(max_mailboxes: u64) -> AdmissionPolicy {
     }
 }
 
-fn clock() -> ManualClock {
-    ManualClock::at_unix_secs(1_800_000_000)
-}
-
 fn write_public_key() -> MailboxWritePublicKey {
-    MailboxWriteKey::generate(None, &clock())
+    MailboxWriteKey::generate_for_tests()
         .unwrap()
         .public_key()
         .unwrap()
@@ -70,7 +65,7 @@ fn sent(record: &MailboxRegistration) -> RegistrationRecord {
 fn a_record_sent_as_wire_bytes_reaches_the_database_file_and_survives_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
-    let mailbox_key = MailboxKey::generate(None, &clock()).unwrap();
+    let mailbox_key = MailboxKey::generate_for_tests().unwrap();
     let mailbox_id = mailbox_key.public_key().unwrap().mailbox_id();
     let first = MailboxRegistration::sign(&mailbox_key, 1, &write_public_key()).unwrap();
     {
@@ -111,7 +106,7 @@ fn a_record_sent_as_wire_bytes_reaches_the_database_file_and_survives_a_restart(
 fn a_tombstone_in_the_file_refuses_the_removed_record_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
-    let mailbox_key = MailboxKey::generate(None, &clock()).unwrap();
+    let mailbox_key = MailboxKey::generate_for_tests().unwrap();
     let mailbox_id = mailbox_key.public_key().unwrap().mailbox_id();
     let original = MailboxRegistration::sign(&mailbox_key, 4, &write_public_key()).unwrap();
     {

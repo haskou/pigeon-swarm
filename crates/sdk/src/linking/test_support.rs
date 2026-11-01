@@ -256,8 +256,8 @@ pub(super) fn payload_of(frame_bytes: &[u8]) -> &[u8] {
 }
 
 /// A grant from `sender_byte`'s device for `network`, with a fresh write key.
-pub(super) fn grant(sender_byte: u8, network: &[u8], clock: &dyn Clock) -> CarriedGrant {
-    let key = MailboxWriteKey::generate(None, clock).expect("write key");
+pub(super) fn grant(sender_byte: u8, network: &[u8]) -> CarriedGrant {
+    let key = MailboxWriteKey::generate_for_tests().expect("write key");
     let network_id = NetworkId::new(network.to_vec()).expect("network id");
     CarriedGrant::new(
         GrantSender::from_parts([sender_byte; 32], [sender_byte ^ 0xFF; 32]),
@@ -657,15 +657,11 @@ pub(super) fn full_account_networks() -> Vec<Vec<u8>> {
 /// `count` grants of other devices of the account spread over `listed`, in
 /// the order of the payload before any own grant: the account part of their
 /// sender is all zeros, which sorts before any real account.
-pub(super) fn early_grants(
-    count: usize,
-    listed: &[Vec<u8>],
-    clock: &dyn Clock,
-) -> Vec<CarriedGrant> {
+pub(super) fn early_grants(count: usize, listed: &[Vec<u8>]) -> Vec<CarriedGrant> {
     (0..count)
         .map(|index| {
             let device = u8::try_from(index / listed.len()).expect("at most 256 devices");
-            let key = MailboxWriteKey::generate(None, clock).expect("write key");
+            let key = MailboxWriteKey::generate_for_tests().expect("write key");
             CarriedGrant::new(
                 GrantSender::from_parts([0; 32], [device; 32]),
                 WriteGrant::new(
@@ -815,8 +811,8 @@ impl pigeon_crypto::local_protection::MonotonicClock for ManualMonotonic {
 }
 
 /// A write grant for `network` with a fresh write key.
-pub(super) fn write_grant(network: &[u8], clock: &dyn Clock) -> WriteGrant {
-    let key = MailboxWriteKey::generate(None, clock).expect("write key");
+pub(super) fn write_grant(network: &[u8]) -> WriteGrant {
+    let key = MailboxWriteKey::generate_for_tests().expect("write key");
     WriteGrant::new(
         NetworkId::new(network.to_vec()).expect("network id"),
         MailboxId::new([network[0]; 32]),

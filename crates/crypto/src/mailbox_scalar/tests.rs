@@ -152,14 +152,14 @@ fn generation_with_a_root_key_is_hedged_with_hk_and_the_process_counter() {
         let first = CurveScalar::generate_in(
             &state,
             MAILBOX_KEY_DOMAIN,
-            Some(&root_key),
+            &root_key,
             &clock_at_millis(start),
         )
         .expect("first key");
         let second = CurveScalar::generate_in(
             &state,
             MAILBOX_KEY_DOMAIN,
-            Some(&root_key),
+            &root_key,
             &clock_at_millis(start + 10_000),
         )
         .expect("second key");
@@ -177,19 +177,4 @@ fn generation_with_a_root_key_is_hedged_with_hk_and_the_process_counter() {
         assert_eq!(*scalar.expose(), expected, "counter {counter}");
     }
     assert_ne!(first.expose(), second.expose());
-}
-
-#[test]
-fn generation_without_a_root_key_draws_from_the_os_and_uses_no_context() {
-    let state = ProcessState::new();
-    let clock = clock_at_millis(7);
-    let first = CurveScalar::generate_in(&state, MAILBOX_KEY_DOMAIN, None, &clock).expect("key");
-    let second = CurveScalar::generate_in(&state, MAILBOX_KEY_DOMAIN, None, &clock).expect("key");
-    assert!(first.expose().iter().any(|byte| *byte != 0));
-    assert_ne!(first.expose(), second.expose());
-    // Nothing was drawn from the counter and the clock was not read.
-    let context = state
-        .next_context(MAILBOX_KEY_DOMAIN, &clock_at_millis(99))
-        .expect("context");
-    assert_eq!(context.parts(), (99, 0));
 }

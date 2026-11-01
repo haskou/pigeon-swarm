@@ -41,7 +41,7 @@ fn own_key(scene: &Scene) -> DeviceAuthPublicKey {
 /// A scene whose reply lists `key` and carries one grant for the public network.
 async fn confirmed(key: &DeviceAuthPublicKey) -> Scene {
     let mut scene = Scene::linking(Vec::new()).await;
-    let grants = [write_grant(b"public", scene.clock.as_ref())];
+    let grants = [write_grant(b"public")];
     scene.held_and_confirmed(key, &grants);
     scene
 }
@@ -480,11 +480,7 @@ async fn the_grants_that_did_not_fit_the_provisioning_come_back_in_order() {
     // 64 networks, one of them `public`, the network of the reply's grant.
     let mut listed = crate::linking::test_support::full_account_networks();
     listed[0] = b"public".to_vec();
-    let grants = crate::linking::test_support::early_grants(
-        700,
-        &listed,
-        crate::linking::test_support::manual_clock().as_ref(),
-    );
+    let grants = crate::linking::test_support::early_grants(700, &listed);
     let mut scene = Scene::linking_listing(&listed, grants).await;
     assert!(scene.receipt.grants_pending > 0);
     let waiting: Vec<(GrantSender, Vec<u8>)> = scene
@@ -501,7 +497,7 @@ async fn the_grants_that_did_not_fit_the_provisioning_come_back_in_order() {
         })
         .collect();
     let key = permanent_key();
-    let reply_grants = [write_grant(b"public", scene.clock.as_ref())];
+    let reply_grants = [write_grant(b"public")];
     scene.held_and_confirmed(&key, &reply_grants);
     let mut linked = scene.apply().await.expect("applied").expect("linked");
     let returned: Vec<(GrantSender, Vec<u8>)> = linked

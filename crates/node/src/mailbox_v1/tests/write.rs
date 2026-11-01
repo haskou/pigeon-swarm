@@ -24,8 +24,8 @@ struct Mailbox {
     write_key: MailboxWriteKey,
 }
 
-fn new_write_key(node: &Node) -> MailboxWriteKey {
-    MailboxWriteKey::generate(None, node.clock.as_ref()).unwrap()
+fn new_write_key() -> MailboxWriteKey {
+    MailboxWriteKey::generate_for_tests().unwrap()
 }
 
 impl Node {
@@ -44,7 +44,7 @@ impl Node {
     /// A mailbox registered at version 1 with a write key of its own.
     fn mailbox(&self) -> Mailbox {
         let owner = Owner::new();
-        let write_key = new_write_key(self);
+        let write_key = new_write_key();
         let record = owner.record_for(1, &write_key.public_key().unwrap());
         assert_eq!(self.register(&record), Response::Register);
         Mailbox { owner, write_key }
@@ -116,7 +116,7 @@ fn a_client_request_with_the_replica_flag_is_invalid_before_anything_else() {
     let mailbox = node.mailbox();
     let stranger = Mailbox {
         owner: Owner::new(),
-        write_key: new_write_key(&node),
+        write_key: new_write_key(),
     };
     let now = node.now_ms();
     let invalid = Response::Error(ErrorCode::Invalid);
@@ -232,7 +232,7 @@ fn the_timestamp_is_refused_before_the_registration_is_looked_up() {
     let known = node.mailbox();
     let unknown = Mailbox {
         owner: Owner::new(),
-        write_key: new_write_key(&node),
+        write_key: new_write_key(),
     };
     let stale = node.now_ms() - WINDOW_MS - 1;
     assert_eq!(
@@ -250,10 +250,10 @@ fn an_unknown_mailbox_and_a_bad_proof_get_the_same_denied() {
     let now = node.now_ms();
     let unknown = Mailbox {
         owner: Owner::new(),
-        write_key: new_write_key(&node),
+        write_key: new_write_key(),
     };
     let unknown_mailbox = node.put(&unknown.put_at(BLOB, now));
-    let bad_proof = node.put(&mailbox.put_signed_by(&new_write_key(&node), BLOB, now));
+    let bad_proof = node.put(&mailbox.put_signed_by(&new_write_key(), BLOB, now));
     assert_eq!(unknown_mailbox, denied());
     assert_eq!(bad_proof, unknown_mailbox);
     assert_eq!(node.blobs_in(&mailbox), 0);
@@ -274,7 +274,7 @@ fn a_mailbox_that_only_has_a_tombstone_gets_the_same_denied() {
 fn a_put_signed_by_another_key_is_denied() {
     let node = Node::new(open(4));
     let mailbox = node.mailbox();
-    let put = mailbox.put_signed_by(&new_write_key(&node), BLOB, node.now_ms());
+    let put = mailbox.put_signed_by(&new_write_key(), BLOB, node.now_ms());
     assert_eq!(node.put(&put), denied());
     assert_eq!(node.blobs_in(&mailbox), 0);
 }
@@ -285,7 +285,7 @@ fn a_write_key_replaced_by_a_rotation_is_denied_and_the_new_one_is_stored() {
     let mailbox = node.mailbox();
     let now = node.now_ms();
     let before_rotation = mailbox.put_at(b"before", now);
-    let new_key = new_write_key(&node);
+    let new_key = new_write_key();
     let rotated = mailbox.owner.record_for(2, &new_key.public_key().unwrap());
     assert_eq!(node.register(&rotated), Response::Register);
     // The old key, with a proof made before the rotation or after it.
@@ -311,7 +311,7 @@ fn a_proof_made_for_another_mailbox_is_denied() {
     assert_eq!(node.register(&other_record), Response::Register);
     let other = Mailbox {
         owner: other_owner,
-        write_key: new_write_key(&node),
+        write_key: new_write_key(),
     };
     let now = node.now_ms();
     let proof_for_other =
@@ -434,7 +434,7 @@ fn a_forged_write_and_a_write_of_a_confirmed_blob_get_the_same_denied() {
     let mailbox = node.mailbox();
     node.confirms
         .confirm(&mailbox.owner.id(), 0, BlobDigest::of(BLOB));
-    let forged = mailbox.put_signed_by(&new_write_key(&node), BLOB, node.now_ms());
+    let forged = mailbox.put_signed_by(&new_write_key(), BLOB, node.now_ms());
     let honest_but_confirmed = mailbox.put_at(BLOB, node.now_ms());
     assert_eq!(node.put(&forged), node.put(&honest_but_confirmed));
 }
@@ -452,7 +452,7 @@ fn the_quota_is_checked_after_the_proof_and_refuses_without_deleting() {
     }
     // A forged write to the full mailbox is denied, not told it is full.
     assert_eq!(
-        node.put(&mailbox.put_signed_by(&new_write_key(&node), &[99; 8], now)),
+        node.put(&mailbox.put_signed_by(&new_write_key(), &[99; 8], now)),
         denied()
     );
     // The honest write learns that the mailbox is full, and nothing is deleted.

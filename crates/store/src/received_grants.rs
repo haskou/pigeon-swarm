@@ -283,7 +283,7 @@ pub fn load(
         return Ok(None);
     };
     let record = GrantRecord::decode(&stored)?;
-    let write_key = MailboxWriteKey::open(
+    let write_key = MailboxWriteKey::open_sealed(
         root_key,
         &record.sealed,
         &record.mailbox_id,

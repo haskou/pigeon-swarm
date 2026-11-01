@@ -167,7 +167,7 @@ fn raw_payload(bytes: &[u8]) -> SecretPayload {
 async fn a_valid_confirmed_reply_is_held_then_accepted_after_the_local_confirmation() {
     let mut scene = linking().await;
     let key = permanent_key();
-    let grant = write_grant(b"public", scene.clock.as_ref());
+    let grant = write_grant(b"public");
     scene.held_and_confirmed(&key, std::slice::from_ref(&grant));
     let accepted = scene.accept().expect("accepted").expect("ready");
     assert_eq!(accepted.device_key(), &key);
@@ -400,7 +400,7 @@ async fn a_reply_key_revoked_in_the_join_is_refused() {
 #[tokio::test]
 async fn a_reply_grant_for_a_network_outside_the_identity_doc_is_refused() {
     let mut scene = linking().await;
-    let outside = write_grant(b"elsewhere", scene.clock.as_ref());
+    let outside = write_grant(b"elsewhere");
     scene.held_and_confirmed(&permanent_key(), std::slice::from_ref(&outside));
     assert_eq!(
         scene.accept().err(),

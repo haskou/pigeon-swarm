@@ -1,0 +1,63 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/mailbox_key_generate_without_root_key.rs:12:34
+   |
+12 |     let _ = MailboxKey::generate(None, clock);
+   |             -------------------- ^^^^ expected `&RootKey`, found `Option<_>`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected reference `&RootKey`
+                   found enum `Option<_>`
+note: associated function defined here
+  --> src/mailbox_key.rs
+   |
+   |     pub fn generate(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
+   |            ^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/mailbox_key_generate_without_root_key.rs:13:39
+   |
+13 |     let _ = MailboxWriteKey::generate(None, clock);
+   |             ------------------------- ^^^^ expected `&RootKey`, found `Option<_>`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected reference `&RootKey`
+                   found enum `Option<_>`
+note: associated function defined here
+  --> src/mailbox_write_key.rs
+   |
+   |     pub fn generate(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
+   |            ^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/mailbox_key_generate_without_root_key.rs:14:36
+   |
+14 |     let _ = <MailboxKey>::generate(None, clock);
+   |             ---------------------- ^^^^ expected `&RootKey`, found `Option<_>`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected reference `&RootKey`
+                   found enum `Option<_>`
+note: associated function defined here
+  --> src/mailbox_key.rs
+   |
+   |     pub fn generate(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
+   |            ^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/mailbox_key_generate_without_root_key.rs:16:22
+   |
+16 |     let _ = as_value(None, clock);
+   |             -------- ^^^^ expected `&RootKey`, found `Option<_>`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected reference `&RootKey`
+                   found enum `Option<_>`
+note: associated function defined here
+  --> src/mailbox_write_key.rs
+   |
+   |     pub fn generate(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
+   |            ^^^^^^^^

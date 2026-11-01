@@ -4,13 +4,12 @@
 //! `tests/mailbox_proof_vectors.rs`.
 
 use super::*;
-use crate::clock::tests::clock_at_millis;
 use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 
 const TIMESTAMP: u64 = 1_792_800_000_000;
 
 fn write_key() -> MailboxWriteKey {
-    MailboxWriteKey::generate(None, &clock_at_millis(1)).expect("write key")
+    MailboxWriteKey::generate_for_tests().expect("write key")
 }
 
 fn mailbox_id(seed: u8) -> MailboxId {
@@ -119,8 +118,7 @@ fn a_signature_over_another_domain_is_refused() {
 #[test]
 fn a_mailbox_key_signature_over_the_same_bytes_is_refused() {
     let write = write_key();
-    let mailbox_key =
-        crate::mailbox_key::MailboxKey::generate(None, &clock_at_millis(1)).expect("mailbox key");
+    let mailbox_key = crate::mailbox_key::MailboxKey::generate_for_tests().expect("mailbox key");
     let digest = BlobDigest::of(b"blob");
     let signed = MailboxWriteProof::signed_bytes(&mailbox_id(1), TIMESTAMP, &digest);
     let signature = mailbox_key.sign(&signed).expect("sign");

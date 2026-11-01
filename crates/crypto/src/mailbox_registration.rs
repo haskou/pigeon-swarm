@@ -22,9 +22,10 @@
 use pigeon_proto::mailbox::MailboxId;
 use pigeon_proto::mailbox_v1::MAILBOX_KEYS_DOMAIN;
 
-use crate::error::MailboxRegistrationError;
+use crate::error::{CryptoError, MailboxRegistrationError};
 use crate::keys::PUBLIC_KEY_LEN;
 use crate::mailbox_key::{MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature};
+use crate::mailbox_stand_in::StandInMailboxKey;
 use crate::mailbox_write_key::MailboxWritePublicKey;
 
 /// Signing domain of the registration record, signed by `MK`; defined in
@@ -38,6 +39,11 @@ pub const REGISTRATION_SIGNED_LEN: usize = 22 + PUBLIC_KEY_LEN + 8 + PUBLIC_KEY_
 /// `WK_public` and the signature (ADR 0021 section 2.3).
 pub const REGISTRATION_CONTENT_LEN: usize =
     PUBLIC_KEY_LEN + 8 + PUBLIC_KEY_LEN + MAILBOX_SIGNATURE_LEN;
+
+/// The version of the stand-in record: the version of a first registration
+/// (ADR 0021 section 2.3). The stand-in only has to decode like a stored
+/// record, so any version would do; this one is the most common.
+const STAND_IN_VERSION: u64 = 1;
 
 const _: () = assert!(REGISTRATION_DOMAIN.len() == 22);
 const _: () = assert!(REGISTRATION_SIGNED_LEN == 96);
@@ -98,10 +104,49 @@ impl MailboxRegistration {
         let mailbox_public_key = mailbox_key
             .public_key()
             .map_err(|_| MailboxRegistrationError::Internal)?;
-        let signed = signed_bytes_of(&mailbox_public_key, version, write_public_key);
-        let signature = mailbox_key
-            .sign(&signed)
+        Self::signed_with(mailbox_public_key, version, write_public_key, |message| {
+            mailbox_key.sign(message)
+        })
+    }
+
+    /// A valid record that nobody holds the keys of, for the constant-work
+    /// stand-in of the node's registry (ADR 0021 section 2.5, equal work): a
+    /// miss decodes it so that it costs what a hit costs. Its mailbox key is a
+    /// [`StandInMailboxKey`] and its write key the public half of another
+    /// stand-in, both from the operating system generator alone (no profile is
+    /// unlocked, ADR 0013 rows 26 and 27); both private halves are dropped,
+    /// so wiped, before this returns.
+    ///
+    /// # Errors
+    ///
+    /// [`MailboxRegistrationError::Internal`] if a public half cannot be
+    /// derived, signing fails or the fresh signature does not verify.
+    pub fn stand_in() -> Result<Self, MailboxRegistrationError> {
+        let mailbox_key = StandInMailboxKey::generate();
+        let mailbox_public_key = mailbox_key
+            .public_key()
             .map_err(|_| MailboxRegistrationError::Internal)?;
+        let write_public_key =
+            MailboxWritePublicKey::stand_in().map_err(|_| MailboxRegistrationError::Internal)?;
+        Self::signed_with(
+            mailbox_public_key,
+            STAND_IN_VERSION,
+            &write_public_key,
+            |message| mailbox_key.sign(message),
+        )
+    }
+
+    /// Signs the record of `mailbox_public_key` with `sign` and checks the
+    /// signature before the record is returned (the write check of
+    /// [`Self::sign`]).
+    fn signed_with(
+        mailbox_public_key: MailboxPublicKey,
+        version: u64,
+        write_public_key: &MailboxWritePublicKey,
+        sign: impl FnOnce(&[u8]) -> Result<MailboxSignature, CryptoError>,
+    ) -> Result<Self, MailboxRegistrationError> {
+        let signed = signed_bytes_of(&mailbox_public_key, version, write_public_key);
+        let signature = sign(&signed).map_err(|_| MailboxRegistrationError::Internal)?;
         let record = Self {
             mailbox_public_key,
             version,

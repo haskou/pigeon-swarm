@@ -2222,7 +2222,7 @@ fn every_planted_way_to_read_the_seed_block_is_found() {
 const CAPABILITY_MANIFEST: &str = include_str!("capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-const CAPABILITY_FILES: [(&str, &[u8]); 7] = [
+const CAPABILITY_FILES: [(&str, &[u8]); 11] = [
     ("src/creation.rs", include_bytes!("../src/creation.rs")),
     ("src/seed.rs", include_bytes!("../src/seed.rs")),
     ("src/seed/block.rs", include_bytes!("../src/seed/block.rs")),
@@ -2244,6 +2244,26 @@ const CAPABILITY_FILES: [(&str, &[u8]); 7] = [
     (
         "src/local_protection/seal.rs",
         include_bytes!("../src/local_protection/seal.rs"),
+    ),
+    // PS-741: the files that can build a `MailboxKey` or a `MailboxWriteKey`
+    // from their fields, the owner of their key block (hedged generation and
+    // the in-file opener), and the grant reader, the one holder of the token
+    // that turns received bytes into a write key.
+    (
+        "src/mailbox_key.rs",
+        include_bytes!("../src/mailbox_key.rs"),
+    ),
+    (
+        "src/mailbox_write_key.rs",
+        include_bytes!("../src/mailbox_write_key.rs"),
+    ),
+    (
+        "src/mailbox_scalar.rs",
+        include_bytes!("../src/mailbox_scalar.rs"),
+    ),
+    (
+        "src/write_grant.rs",
+        include_bytes!("../src/write_grant.rs"),
     ),
 ];
 
@@ -2368,6 +2388,134 @@ fn a_planted_device_key_builder_in_device_auth_or_seal_fails_the_digest() {
         let mut files = CAPABILITY_FILES;
         assert_eq!(files[index].0, edited_path);
         files[index] = (edited_path, edited_text.as_bytes());
+        let findings = source_scan::capability::check_digests(CAPABILITY_MANIFEST, &files);
+        assert_eq!(findings.len(), 1, "{edited_path}: {findings:?}");
+        assert!(
+            findings[0].contains("capability file changed"),
+            "{edited_path}: {findings:?}"
+        );
+    }
+}
+
+/// The planted edits of the PS-741 owning files: (manifest path, edited
+/// text, index in [`CAPABILITY_FILES`]).
+fn planted_mailbox_key_builders() -> Vec<(&'static str, String, usize)> {
+    let mailbox_key = include_str!("../src/mailbox_key.rs");
+    let mailbox_key_anchor = "pub(crate) struct MailboxKeyOpening(());";
+    let write_key = include_str!("../src/mailbox_write_key.rs");
+    let write_key_anchor = "pub(crate) struct MailboxWriteKeyOpening(());";
+    let scalar = include_str!("../src/mailbox_scalar.rs");
+    let grant = include_str!("../src/write_grant.rs");
+    let grant_anchor = "pub(crate) struct GrantKeyImport(());";
+    vec![
+        (
+            "src/mailbox_key.rs",
+            replaced(
+                mailbox_key,
+                mailbox_key_anchor,
+                "pub(crate) struct MailboxKeyOpening(());\nfn planted() -> MailboxKey { MailboxKey(CurveScalar::from_private_bytes(&[7; 32])) }",
+            ),
+            7,
+        ),
+        (
+            "src/mailbox_key.rs",
+            replaced(
+                mailbox_key,
+                mailbox_key_anchor,
+                "pub(crate) struct MailboxKeyOpening(());\nmod planted;",
+            ),
+            7,
+        ),
+        (
+            "src/mailbox_key.rs",
+            replaced(
+                mailbox_key,
+                mailbox_key_anchor,
+                "pub(crate) struct MailboxKeyOpening(());\ninclude!(\"planted.rs\");",
+            ),
+            7,
+        ),
+        (
+            "src/mailbox_write_key.rs",
+            replaced(
+                write_key,
+                write_key_anchor,
+                "pub(crate) struct MailboxWriteKeyOpening(());\nfn planted() -> MailboxWriteKey { MailboxWriteKey(CurveScalar::from_private_bytes(&[7; 32])) }",
+            ),
+            8,
+        ),
+        (
+            "src/mailbox_write_key.rs",
+            replaced(
+                write_key,
+                write_key_anchor,
+                "pub(crate) struct MailboxWriteKeyOpening(());\nmod planted;",
+            ),
+            8,
+        ),
+        (
+            "src/mailbox_write_key.rs",
+            replaced(
+                write_key,
+                write_key_anchor,
+                "pub(crate) struct MailboxWriteKeyOpening(());\ninclude!(\"planted.rs\");",
+            ),
+            8,
+        ),
+        (
+            "src/mailbox_scalar.rs",
+            replaced(
+                scalar,
+                "        let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;\n        state.hedged(domain, hedge_key.expose(), clock, scalar.fill_in_place())?;",
+                "        let _ = (state, domain, root_key, clock);\n        crate::random::fill(scalar.fill_in_place());",
+            ),
+            9,
+        ),
+        (
+            "src/mailbox_scalar.rs",
+            replaced(
+                scalar,
+                "        open_scalar_under_root_key(\n            permission,",
+                "        crate::random::fill(scalar.fill_in_place());\n        open_scalar_under_root_key(\n            permission,",
+            ),
+            9,
+        ),
+        (
+            "src/mailbox_scalar.rs",
+            replaced(
+                scalar,
+                "#[cfg(test)]\nmod tests;",
+                "#[cfg(test)]\nmod tests;\nmod planted;",
+            ),
+            9,
+        ),
+        (
+            "src/write_grant.rs",
+            replaced(
+                grant,
+                grant_anchor,
+                "pub(crate) struct GrantKeyImport(());\nfn planted() -> MailboxWriteKey { MailboxWriteKey::from_granted_bytes(GrantKeyImport(()), &[7; 32]) }",
+            ),
+            10,
+        ),
+    ]
+}
+
+/// PS-741: the mailbox key types have no guard of their own; rustc privacy
+/// holds every file but their own. Inside `mailbox_key.rs` or
+/// `mailbox_write_key.rs` a private builder from an OS-only scalar, a child
+/// module or an `include!` would mint an unhedged key; inside
+/// `mailbox_scalar.rs` an OS-only arm in the generator or an opener that
+/// writes random bytes instead of decrypting would do the same through
+/// `generate` or `open_sealed`; inside `write_grant.rs` a builder that hands
+/// the import token to random bytes would mint a write key nobody granted.
+/// Each such edit must fail the digest.
+#[test]
+fn a_planted_mailbox_key_builder_in_an_owning_file_fails_the_digest() {
+    for (edited_path, edited_text, index) in &planted_mailbox_key_builders() {
+        let mut files = CAPABILITY_FILES;
+        assert_eq!(files[*index].0, *edited_path);
+        files[*index] = (edited_path, edited_text.as_bytes());
         let findings = source_scan::capability::check_digests(CAPABILITY_MANIFEST, &files);
         assert_eq!(findings.len(), 1, "{edited_path}: {findings:?}");
         assert!(

@@ -142,7 +142,7 @@ pub const fn entry_room(frame_capacity: usize, fixed_frame_bytes: usize) -> usiz
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::linking::test_support::{grant, manual_clock};
+    use crate::linking::test_support::grant;
 
     /// The networks of `grants`: an `IdentityDoc` that lists all of them.
     fn networks_of(grants: &[CarriedGrant]) -> Vec<NetworkId> {
@@ -168,7 +168,7 @@ mod tests {
         GrantSender::from_parts([0xEE; 32], [0xEE; 32])
     }
 
-    /// The sender `grant(byte, ..)` makes.
+    /// The sender `grant(byte)` makes.
     fn sender_of(byte: u8) -> GrantSender {
         GrantSender::from_parts([byte; 32], [byte ^ 0xFF; 32])
     }
@@ -186,11 +186,10 @@ mod tests {
 
     #[test]
     fn the_entries_are_ordered_and_all_fit_in_a_roomy_message() {
-        let clock = manual_clock();
         let grants = vec![
-            grant(3, b"public", clock.as_ref()),
-            grant(1, b"public", clock.as_ref()),
-            grant(2, b"public", clock.as_ref()),
+            grant(3, b"public"),
+            grant(1, b"public"),
+            grant(2, b"public"),
         ];
         let plan = plan_listing_all(grants, &nobody(), 3 * ENTRY).expect("plan");
         assert_eq!(senders(&plan.in_message), vec![1, 2, 3]);
@@ -200,10 +199,7 @@ mod tests {
 
     #[test]
     fn the_message_takes_the_longest_prefix_that_fits_and_the_rest_overflows_in_order() {
-        let clock = manual_clock();
-        let grants = (1..=5)
-            .map(|sender| grant(sender, b"public", clock.as_ref()))
-            .collect();
+        let grants = (1..=5).map(|sender| grant(sender, b"public")).collect();
         let plan = plan_listing_all(grants, &nobody(), 2 * ENTRY + ENTRY - 1).expect("plan");
         assert_eq!(senders(&plan.in_message), vec![1, 2]);
         assert_eq!(senders(&plan.overflow), vec![3, 4, 5]);
@@ -212,10 +208,9 @@ mod tests {
 
     #[test]
     fn an_own_grant_that_sorts_last_is_in_the_message_and_the_prefix_of_the_others_shrinks() {
-        let clock = manual_clock();
         let grants = (1..=5)
             .chain(std::iter::once(200))
-            .map(|sender| grant(sender, b"public", clock.as_ref()))
+            .map(|sender| grant(sender, b"public"))
             .collect();
         let plan = plan_listing_all(grants, &sender_of(200), 3 * ENTRY).expect("plan");
         assert_eq!(senders(&plan.in_message), vec![1, 2, 200]);
@@ -225,10 +220,9 @@ mod tests {
 
     #[test]
     fn the_own_grants_leave_the_others_the_room_that_remains() {
-        let clock = manual_clock();
         let grants = (1..=3)
             .chain(std::iter::once(200))
-            .map(|sender| grant(sender, b"public", clock.as_ref()))
+            .map(|sender| grant(sender, b"public"))
             .collect();
         let plan = plan_listing_all(grants, &sender_of(200), ENTRY + ENTRY - 1).expect("plan");
         assert_eq!(senders(&plan.in_message), vec![200]);
@@ -237,11 +231,7 @@ mod tests {
 
     #[test]
     fn own_grants_alone_that_pass_the_room_are_refused_not_dropped() {
-        let clock = manual_clock();
-        let grants = vec![
-            grant(200, b"public", clock.as_ref()),
-            grant(200, b"private", clock.as_ref()),
-        ];
+        let grants = vec![grant(200, b"public"), grant(200, b"private")];
         assert_eq!(
             plan_listing_all(grants, &sender_of(200), 2 * ENTRY - 1).err(),
             Some(GrantError::OwnGrantsDoNotFit)
@@ -250,11 +240,8 @@ mod tests {
 
     #[test]
     fn sixty_four_own_grants_are_planned_and_sixty_five_are_refused() {
-        let clock = manual_clock();
         let own_grants = |count: u8| -> Vec<CarriedGrant> {
-            (0..count)
-                .map(|index| grant(200, &[b'n', index], clock.as_ref()))
-                .collect()
+            (0..count).map(|index| grant(200, &[b'n', index])).collect()
         };
         let plan = plan_listing_all(own_grants(64), &sender_of(200), 64 * 200).expect("plan");
         assert_eq!(plan.in_message.len(), 64);
@@ -266,10 +253,7 @@ mod tests {
 
     #[test]
     fn the_message_never_holds_more_than_the_count_cap_even_with_ample_room() {
-        let clock = manual_clock();
-        let grants: Vec<CarriedGrant> = (1..=5)
-            .map(|sender| grant(sender, b"public", clock.as_ref()))
-            .collect();
+        let grants: Vec<CarriedGrant> = (1..=5).map(|sender| grant(sender, b"public")).collect();
         let (taken, left) = split_longest_prefix(grants, 100 * ENTRY, 1);
         assert_eq!(senders(&taken), vec![1]);
         assert_eq!(senders(&left), vec![2, 3, 4, 5]);
@@ -277,10 +261,7 @@ mod tests {
 
     #[test]
     fn a_message_with_no_room_carries_no_grant_and_all_of_them_overflow() {
-        let clock = manual_clock();
-        let grants = (1..=2)
-            .map(|sender| grant(sender, b"public", clock.as_ref()))
-            .collect();
+        let grants = (1..=2).map(|sender| grant(sender, b"public")).collect();
         let plan = plan_listing_all(grants, &nobody(), ENTRY - 1).expect("plan");
         assert!(plan.in_message.is_empty());
         assert_eq!(plan.overflow.len(), 2);
@@ -289,11 +270,7 @@ mod tests {
 
     #[test]
     fn a_repeated_sender_and_network_is_refused() {
-        let clock = manual_clock();
-        let grants = vec![
-            grant(1, b"public", clock.as_ref()),
-            grant(1, b"public", clock.as_ref()),
-        ];
+        let grants = vec![grant(1, b"public"), grant(1, b"public")];
         assert_eq!(
             plan_listing_all(grants, &nobody(), 10 * ENTRY).err(),
             Some(GrantError::Duplicate)
@@ -302,11 +279,7 @@ mod tests {
 
     #[test]
     fn the_same_network_from_two_senders_is_two_grants() {
-        let clock = manual_clock();
-        let grants = vec![
-            grant(1, b"public", clock.as_ref()),
-            grant(2, b"public", clock.as_ref()),
-        ];
+        let grants = vec![grant(1, b"public"), grant(2, b"public")];
         assert!(plan_listing_all(grants, &nobody(), 10 * ENTRY).is_ok());
     }
 
@@ -316,12 +289,11 @@ mod tests {
 
     #[test]
     fn grants_of_networks_the_identity_doc_does_not_list_are_dropped_and_not_counted() {
-        let clock = manual_clock();
         let grants = vec![
-            grant(1, b"public", clock.as_ref()),
-            grant(1, b"left", clock.as_ref()),
-            grant(200, b"public", clock.as_ref()),
-            grant(200, b"left", clock.as_ref()),
+            grant(1, b"public"),
+            grant(1, b"left"),
+            grant(200, b"public"),
+            grant(200, b"left"),
         ];
         let plan =
             plan_grants(grants, &sender_of(200), 10 * ENTRY, &[network(b"public")]).expect("plan");
@@ -332,11 +304,8 @@ mod tests {
 
     #[test]
     fn stale_own_grants_of_left_networks_are_dropped_before_the_bound_of_sixty_four() {
-        let clock = manual_clock();
         let name = |index: u8| [b'n', index];
-        let grants: Vec<CarriedGrant> = (0..65)
-            .map(|index| grant(200, &name(index), clock.as_ref()))
-            .collect();
+        let grants: Vec<CarriedGrant> = (0..65).map(|index| grant(200, &name(index))).collect();
         let listed: Vec<NetworkId> = (0..64).map(|index| network(&name(index))).collect();
         let plan = plan_grants(grants, &sender_of(200), 1_000_000, &listed).expect("plan");
         assert_eq!(plan.in_message.len(), 64);
@@ -345,8 +314,7 @@ mod tests {
 
     #[test]
     fn a_plan_with_no_listed_network_carries_nothing() {
-        let clock = manual_clock();
-        let grants = vec![grant(1, b"public", clock.as_ref())];
+        let grants = vec![grant(1, b"public")];
         let plan = plan_grants(grants, &nobody(), 10 * ENTRY, &[]).expect("plan");
         assert!(plan.in_message.is_empty() && plan.overflow.is_empty());
         assert_eq!(plan.total, 0);

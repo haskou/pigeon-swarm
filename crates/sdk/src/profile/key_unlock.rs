@@ -14,6 +14,7 @@ use pigeon_crypto::{
     },
     password::Password,
 };
+use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::{
     database::Database,
     key_files::{KeyFile, KeyFiles},
@@ -22,8 +23,14 @@ use pigeon_store::{
 use super::{Environment, ProfileError};
 
 /// Opens an existing profile: unlock, store a raised wrap, open the database.
+///
+/// `lock` is the profile lock the caller holds for `database_path`: storing
+/// the raised wrap is a key-file rewrite and needs it (PS-862). It is `None`
+/// only for a handle opened inside `Profile::sharing_the_file` (a unit test
+/// that plays a second process), which then stores no raise.
 pub(super) fn unlock(
     files: &KeyFiles<'_>,
+    lock: Option<&mut ProfileLock>,
     key_file: &KeyFile,
     typed: &str,
     database_path: &Path,
@@ -46,12 +53,13 @@ pub(super) fn unlock(
         tracing::warn!(%error, "the key files could not be set back to owner-only");
     }
     let (root_key, raised) = unlocked.into_parts();
-    if let Some(raised) = raised {
-        // The old wrap still opens, so a failed write loses nothing (ADR 0002
-        // section 2.5): the raise is tried again at the next start.
-        if let Err(error) = files.replace_root_key(&raised) {
-            tracing::warn!(%error, "the raised key parameters could not be stored");
-        }
+    // The old wrap still opens, so a failed write loses nothing (ADR 0002
+    // section 2.5): the raise is tried again at the next start. The same holds
+    // for the handle without a lock (test only): it skips the write.
+    if let (Some(raised), Some(lock)) = (raised, lock)
+        && let Err(error) = files.replace_root_key(lock, &raised)
+    {
+        tracing::warn!(%error, "the raised key parameters could not be stored");
     }
     let database_key: DatabaseKey = open_database_key(&root_key, &key_file.database_key)?;
     let database = Database::open(database_path, &database_key)?;
@@ -66,15 +74,15 @@ pub(super) fn unlock(
 /// refused"; review finding 1), and the next start checks it again. Only the
 /// path and the error are logged, never a password or a key.
 fn report_widened_modes(files: &KeyFiles<'_>, kind: u8) {
-    for (path, owner_only) in files.owner_only_modes(kind) {
+    for (reported, owner_only) in files.owner_only_modes(kind) {
         match owner_only {
             Ok(true) => {}
             Ok(false) => tracing::warn!(
-                file = %path.display(),
+                file = %reported,
                 "a key file is readable beyond its owner; it is set back to 0600 after a successful unlock"
             ),
             Err(error) => tracing::warn!(
-                file = %path.display(),
+                file = %reported,
                 %error,
                 "the mode of a key file could not be read; the unlock goes on and the next start checks it again"
             ),

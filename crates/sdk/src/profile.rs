@@ -214,14 +214,19 @@ impl Profile {
         let (requested, mode) = request;
         // First of all, before any file of the profile is read or written: two
         // handles on one profile would hold two linking states (card PS-730).
-        let lock = error::take_the_lock(database_path)?;
+        let mut lock = error::take_the_lock(database_path)?;
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
         let files = KeyFiles::new(database_path, file_system)?;
         let (root_key, database) = match files.read_for_unlock() {
             Ok(_) if mode == OpenMode::CreateNew => return Err(ProfileError::AlreadyExists),
-            Ok((key_file, _locator)) => {
-                unlock(&files, &key_file, typed, database_path, environment)?
-            }
+            Ok((key_file, _locator)) => unlock(
+                &files,
+                lock.as_mut(),
+                &key_file,
+                typed,
+                database_path,
+                environment,
+            )?,
             Err(StoreError::NoProfile)
                 if matches!(mode, OpenMode::OpenExisting | OpenMode::OpenUnconfirmed) =>
             {

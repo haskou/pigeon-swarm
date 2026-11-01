@@ -21,7 +21,14 @@
 //!
 //! Platforms without file locks (the browser) report [`LockError::Io`]; the
 //! web profile has its own storage port.
+//!
+//! The lock also answers which database it is the lock of
+//! ([`ProfileLock::is_lock_of`], card PS-862, holder decision SL-PS842H): the
+//! store's key-file rewrites take the lock as `&mut ProfileLock` and refuse
+//! the lock of another database, so holding some lock is not enough to change
+//! the key files of a profile the caller did not open.
 
+use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -43,12 +50,30 @@ pub enum LockError {
 
 /// The held lock of one profile file. Dropping it releases the lock.
 ///
-/// Holds no data; keep it as long as the profile is open, and drop it after the
-/// database is closed.
-#[derive(Debug)]
+/// Holds no secret; keep it as long as the profile is open, and drop it after
+/// the database is closed.
+///
+/// [`ProfileLock::acquire`] is the only constructor, and the type is neither
+/// `Clone` nor `Default`: a value of it proves the lock of its database is
+/// held (SL-PS842H, "forged lock"). The database it was taken for is kept
+/// private, with no getter, and is not printed by `Debug`: it is only ever
+/// compared ([`ProfileLock::is_lock_of`]).
 pub struct ProfileLock {
     /// Kept only so the lock lives as long as the handle does.
     _file: File,
+    /// The canonical path of the database the lock was taken for, as
+    /// [`canonical_database_path`] returned it at acquire.
+    canonical_database: PathBuf,
+}
+
+/// Shows neither the database path nor the sidecar file (whose `Debug` names
+/// its path): the path names the profile, and the type has no getter for it.
+impl fmt::Debug for ProfileLock {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProfileLock")
+            .finish_non_exhaustive()
+    }
 }
 
 /// The path of the sidecar that carries the lock of `database_path`.
@@ -106,10 +131,27 @@ impl ProfileLock {
         let canonical = canonical_database_path(database_path).map_err(LockError::Io)?;
         let file = open_sidecar(&lock_path(&canonical)).map_err(LockError::Io)?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
+            Ok(()) => Ok(Self {
+                _file: file,
+                canonical_database: canonical,
+            }),
             Err(TryLockError::WouldBlock) => Err(LockError::AlreadyHeld),
             Err(TryLockError::Error(error)) => Err(LockError::Io(error)),
         }
+    }
+
+    /// Whether this is the lock of the database at `database_path`: the
+    /// canonical path of `database_path`, by the same rule as at acquire, is
+    /// the one this lock was taken for. Every spelling of one database through
+    /// a symlink is accepted, as at acquire.
+    ///
+    /// Fails closed (SL-PS842H): a path that cannot be canonicalized (a
+    /// missing parent directory, no file name, no permission) is `false`, never
+    /// an error the caller could treat as a pass.
+    #[must_use]
+    pub fn is_lock_of(&self, database_path: &Path) -> bool {
+        canonical_database_path(database_path)
+            .is_ok_and(|canonical| canonical == self.canonical_database)
     }
 }
 
@@ -216,6 +258,90 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("missing").join("profile.db");
         assert!(matches!(ProfileLock::acquire(&path), Err(LockError::Io(_))));
+    }
+
+    #[test]
+    fn a_lock_is_the_lock_of_the_database_it_was_taken_for() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let lock = ProfileLock::acquire(&database_in(&directory)).expect("lock");
+        assert!(lock.is_lock_of(&database_in(&directory)));
+    }
+
+    #[test]
+    fn a_lock_is_still_the_lock_of_its_database_once_the_file_exists() {
+        // Taken before the database is created (only the directory is
+        // resolved then), asked after (the whole path is resolved now).
+        let directory = tempfile::tempdir().expect("tempdir");
+        let lock = ProfileLock::acquire(&database_in(&directory)).expect("lock");
+        std::fs::write(database_in(&directory), b"").expect("database file");
+        assert!(lock.is_lock_of(&database_in(&directory)));
+    }
+
+    #[test]
+    fn a_lock_is_not_the_lock_of_another_database_in_the_same_directory() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let lock = ProfileLock::acquire(&directory.path().join("one.db")).expect("lock");
+        assert!(!lock.is_lock_of(&directory.path().join("two.db")));
+    }
+
+    #[test]
+    fn a_lock_is_not_the_lock_of_a_database_in_another_directory() {
+        let first = tempfile::tempdir().expect("tempdir");
+        let second = tempfile::tempdir().expect("tempdir");
+        let lock = ProfileLock::acquire(&database_in(&first)).expect("lock");
+        assert!(!lock.is_lock_of(&database_in(&second)));
+    }
+
+    #[test]
+    fn is_lock_of_is_false_when_the_parent_directory_is_missing() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let lock = ProfileLock::acquire(&database_in(&directory)).expect("lock");
+        let missing = directory.path().join("missing").join("profile.db");
+        assert!(!lock.is_lock_of(&missing));
+    }
+
+    #[test]
+    fn is_lock_of_is_false_for_a_path_without_a_file_name() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let lock = ProfileLock::acquire(&database_in(&directory)).expect("lock");
+        assert!(!lock.is_lock_of(Path::new("/")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn is_lock_of_accepts_a_spelling_through_a_symlinked_directory() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().expect("tempdir");
+        let real = directory.path().join("real");
+        std::fs::create_dir(&real).expect("real directory");
+        symlink("real", directory.path().join("alias")).expect("symlink to the directory");
+
+        let lock = ProfileLock::acquire(&real.join("profile.db")).expect("lock");
+        assert!(lock.is_lock_of(&directory.path().join("alias").join("profile.db")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn is_lock_of_accepts_a_spelling_through_a_symlinked_file() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().expect("tempdir");
+        std::fs::write(database_in(&directory), b"").expect("database file");
+        symlink("profile.db", directory.path().join("link.db")).expect("symlink");
+
+        let lock = ProfileLock::acquire(&directory.path().join("link.db")).expect("lock");
+        assert!(lock.is_lock_of(&database_in(&directory)));
+    }
+
+    #[test]
+    fn the_debug_form_of_a_lock_does_not_show_the_database_path() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let lock = ProfileLock::acquire(&database_in(&directory)).expect("lock");
+        let shown = format!("{lock:?}");
+        assert!(!shown.contains("profile.db"), "{shown}");
+        assert!(
+            !shown.contains(&*directory.path().to_string_lossy()),
+            "{shown}"
+        );
     }
 
     #[cfg(unix)]

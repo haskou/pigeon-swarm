@@ -25,6 +25,7 @@
 //!   old kind's locator. A crash at any point leaves a key file whose kind has
 //!   its locator. A locator of another kind left by a crash is removed only
 //!   after an unlock of that key file ([`KeyFiles::remove_other_locators`]);
+//!   every rewrite takes the profile lock of this database (PS-862);
 //! - a key file whose mode is wider than owner-only is not refused: it is
 //!   reported once with [`KeyFiles::owner_only_modes`] and set back with
 //!   [`KeyFiles::restrict_to_owner`] only after a successful unlock (PS-248);
@@ -45,6 +46,7 @@ mod modes;
 mod rewrite;
 
 pub use locator::{LOCATOR_MAX_LEN, Locator};
+pub use modes::ReportedKeyFile;
 
 /// The newest format version of `<db>.rootkey`: the one the writer writes and
 /// the highest the reader accepts (ADR 0012 AG4).
@@ -233,9 +235,13 @@ impl<'a> KeyFiles<'a> {
         self.sibling("rootkey")
     }
 
-    /// `<db>.locator-<kk>`.
-    #[must_use]
-    pub fn locator_path(&self, kind: u8) -> PathBuf {
+    /// `<db>.locator-<kk>`. Private to this module and its children (card
+    /// PS-862, SL-PS842H follow-up LOW): no other module gets the raw path of
+    /// a locator, so none removes one except through
+    /// [`KeyFiles::change_kind`] and [`KeyFiles::remove_other_locators`],
+    /// which take the profile lock of this database. Tests derive the name
+    /// from the format above.
+    fn locator_path(&self, kind: u8) -> PathBuf {
         self.sibling(&format!("locator-{kind:02x}"))
     }
 

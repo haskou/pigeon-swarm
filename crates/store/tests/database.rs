@@ -15,7 +15,7 @@ mod kdf_slots;
 use kdf_slots::exclusive_memory_lock;
 use std::cell::Cell;
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -32,9 +32,20 @@ use pigeon_crypto::local_protection::{
 use pigeon_crypto::password::Password;
 use pigeon_platform::key_files::ReadError;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use pigeon_store::key_files::{FileSystem, KeyFile, KeyFiles, Locator, PlatformFiles};
+
+/// `<db>.locator-<kk>`, derived here from `<db>.rootkey` by the names of ADR
+/// 0008 section 2.10: the store no longer hands out the path of a locator
+/// (PS-862), so no other module can remove one by its raw path.
+fn locator_path(files: &KeyFiles<'_>, kind: u8) -> PathBuf {
+    let key_file = files.key_file_path();
+    let key_file_name = key_file.file_name().unwrap().to_str().unwrap();
+    let database_name = key_file_name.strip_suffix(".rootkey").unwrap();
+    key_file.with_file_name(format!("{database_name}.locator-{kind:02x}"))
+}
 
 /// `SQLCipher` 4 defaults (asserted from the decrypted header below).
 const PAGE_SIZE: usize = 4096;
@@ -323,7 +334,11 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
     let rewrapped = with_environment(|environment| {
         change_password(&stored.root_key, &old, &new, environment).unwrap()
     });
-    files.replace_root_key(&rewrapped).unwrap();
+    let mut profile_lock = ProfileLock::acquire(&database_path).unwrap();
+    files
+        .replace_root_key(&mut profile_lock, &rewrapped)
+        .unwrap();
+    drop(profile_lock);
     assert_eq!(
         std::fs::read(&database_path).unwrap(),
         database_bytes,
@@ -359,7 +374,12 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert_eq!(names, ["profile.db", "profile.db.rootkey"]);
+    // The sidecar of the profile lock (PS-730) holds no data; it is never
+    // deleted, and the loop below checks it holds no secret either.
+    assert_eq!(
+        names,
+        ["profile.db", "profile.db.lock", "profile.db.rootkey"]
+    );
     for name in names {
         assert!(!contains(
             &std::fs::read(directory.path().join(name)).unwrap(),
@@ -368,35 +388,49 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
     }
 }
 
-/// The real file system, counting the removals (card PS-247).
+/// The real file system, counting the removals (card PS-247) and every
+/// operation, reads included (card PS-862).
 #[derive(Default)]
 struct CountingFiles {
     removals: Cell<usize>,
+    operations: Cell<usize>,
+}
+
+impl CountingFiles {
+    fn count(&self) {
+        self.operations.set(self.operations.get() + 1);
+    }
 }
 
 impl FileSystem for CountingFiles {
     fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
+        self.count();
         PlatformFiles.read_bounded(path, max_len)
     }
 
     fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.count();
         PlatformFiles.write_atomically(path, bytes)
     }
 
     fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.count();
         PlatformFiles.create_new_atomically(path, bytes)
     }
 
     fn remove(&self, path: &Path) -> io::Result<()> {
+        self.count();
         self.removals.set(self.removals.get() + 1);
         PlatformFiles.remove(path)
     }
 
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        self.count();
         PlatformFiles.is_owner_only(path)
     }
 
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        self.count();
         PlatformFiles.restrict_to_owner(path)
     }
 }
@@ -438,20 +472,22 @@ fn hardware_key_file() -> KeyFile {
 #[test]
 fn the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let (_, _, key_file) = real_keys();
     files.create(&key_file, None).unwrap();
     for stray in [0x01, 0x10] {
         PlatformFiles
-            .write_atomically(&files.locator_path(stray), b"left by a crash")
+            .write_atomically(&locator_path(&files, stray), b"left by a crash")
             .unwrap();
     }
 
     files
-        .remove_other_locators(unlocked_kind_of(&key_file))
+        .remove_other_locators(&mut profile_lock, unlocked_kind_of(&key_file))
         .unwrap();
-    assert!(!files.locator_path(0x01).exists());
-    assert!(!files.locator_path(0x10).exists());
+    assert!(!locator_path(&files, 0x01).exists());
+    assert!(!locator_path(&files, 0x10).exists());
 }
 
 /// Card PS-247 criterion 1: an unlock token of another kind (here a real
@@ -462,7 +498,9 @@ fn the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind() {
 fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
     let directory = tempfile::tempdir().unwrap();
     let counting = CountingFiles::default();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &counting).unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &counting).unwrap();
+    let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     files
         .create(
             &hardware_key_file(),
@@ -470,17 +508,17 @@ fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
         )
         .unwrap();
     PlatformFiles
-        .write_atomically(&files.locator_path(0x10), b"left by a crash")
+        .write_atomically(&locator_path(&files, 0x10), b"left by a crash")
         .unwrap();
     let (_, _, other_profile) = real_keys();
 
     assert_eq!(
-        files.remove_other_locators(unlocked_kind_of(&other_profile)),
+        files.remove_other_locators(&mut profile_lock, unlocked_kind_of(&other_profile)),
         Err(StoreError::UnlockTokenMismatch)
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
-    assert!(files.locator_path(0x01).exists(), "hardware locator kept");
-    assert!(files.locator_path(0x10).exists());
+    assert!(locator_path(&files, 0x01).exists(), "hardware locator kept");
+    assert!(locator_path(&files, 0x10).exists());
 }
 
 /// Card PS-841 (SL-PS247 follow-up F1): a token of the right kind from
@@ -491,12 +529,14 @@ fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
 fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let counting = CountingFiles::default();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &counting).unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &counting).unwrap();
+    let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let (_, _, key_file) = real_keys();
     files.create(&key_file, None).unwrap();
     for stray in [0x01, 0x10] {
         PlatformFiles
-            .write_atomically(&files.locator_path(stray), b"left by a crash")
+            .write_atomically(&locator_path(&files, stray), b"left by a crash")
             .unwrap();
     }
     let (_, _, other_profile) = real_keys();
@@ -504,12 +544,12 @@ fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
     assert_eq!(token.id(), key_file.factor_kind(), "same kind");
 
     assert_eq!(
-        files.remove_other_locators(token),
+        files.remove_other_locators(&mut profile_lock, token),
         Err(StoreError::UnlockTokenMismatch)
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
-    assert!(files.locator_path(0x01).exists());
-    assert!(files.locator_path(0x10).exists());
+    assert!(locator_path(&files, 0x01).exists());
+    assert!(locator_path(&files, 0x10).exists());
 }
 
 /// Card PS-841 (review SL-PS841): a token taken before a re-wrap of the same
@@ -519,12 +559,14 @@ fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
 fn a_token_from_before_a_re_wrap_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let counting = CountingFiles::default();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &counting).unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &counting).unwrap();
+    let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let (_, _, key_file) = real_keys();
     files.create(&key_file, None).unwrap();
     for stray in [0x01, 0x10] {
         PlatformFiles
-            .write_atomically(&files.locator_path(stray), b"left by a crash")
+            .write_atomically(&locator_path(&files, stray), b"left by a crash")
             .unwrap();
     }
     let token = unlocked_kind_of(&key_file);
@@ -536,13 +578,46 @@ fn a_token_from_before_a_re_wrap_removes_nothing() {
             change_password(&key_file.root_key, &old, &new, environment).unwrap()
         })
     };
-    files.replace_root_key(&rewrapped).unwrap();
+    files
+        .replace_root_key(&mut profile_lock, &rewrapped)
+        .unwrap();
 
     assert_eq!(
-        files.remove_other_locators(token),
+        files.remove_other_locators(&mut profile_lock, token),
         Err(StoreError::UnlockTokenMismatch)
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
-    assert!(files.locator_path(0x01).exists());
-    assert!(files.locator_path(0x10).exists());
+    assert!(locator_path(&files, 0x01).exists());
+    assert!(locator_path(&files, 0x10).exists());
+}
+
+/// SL-PS842H holder (a)+(b), card PS-862: a token that names the stored key
+/// file of `two.db` (a real unlock of it), passed with the lock of `one.db`,
+/// removes nothing. The refusal comes before the key file is read: not one
+/// file operation happens, and the stray locators of `two.db` stay.
+#[test]
+fn a_locator_removal_with_the_lock_of_another_database_is_refused_before_any_file_operation() {
+    let directory = tempfile::tempdir().unwrap();
+    let one = directory.path().join("one.db");
+    let two = directory.path().join("two.db");
+    let (_, _, key_file) = real_keys();
+    let files_of_two = KeyFiles::new(&two, &PlatformFiles).unwrap();
+    files_of_two.create(&key_file, None).unwrap();
+    for stray in [0x01, 0x10] {
+        PlatformFiles
+            .write_atomically(&locator_path(&files_of_two, stray), b"left by a crash")
+            .unwrap();
+    }
+    let token = unlocked_kind_of(&key_file);
+    let mut lock_of_one = ProfileLock::acquire(&one).unwrap();
+    let counting = CountingFiles::default();
+    let counted_files_of_two = KeyFiles::new(&two, &counting).unwrap();
+
+    assert_eq!(
+        counted_files_of_two.remove_other_locators(&mut lock_of_one, token),
+        Err(StoreError::LockOfAnotherDatabase)
+    );
+    assert_eq!(counting.operations.get(), 0, "no read, write or remove");
+    assert!(locator_path(&files_of_two, 0x01).exists());
+    assert!(locator_path(&files_of_two, 0x10).exists());
 }

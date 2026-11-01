@@ -3,26 +3,43 @@
 //! wider than owner-only is reported and set back, never refused. Split from
 //! the parent module so each file has one responsibility.
 
+use std::fmt;
 use std::path::PathBuf;
 
 use super::{KIND_NONE, KeyFiles};
 use crate::error::StoreError;
 
+/// A key file named in the report of [`KeyFiles::owner_only_modes`], for the
+/// warning a caller logs (PS-248). It is shown, never handed out as a path:
+/// no accessor, `AsRef<Path>` or `Deref`, so the report gives no module the
+/// raw path of a live locator to remove without the profile lock (card
+/// PS-862, review SL-PS862). `Display` shows the path, as the warning did
+/// before.
+#[derive(Debug)]
+pub struct ReportedKeyFile(PathBuf);
+
+impl fmt::Display for ReportedKeyFile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.display().fmt(formatter)
+    }
+}
+
 impl KeyFiles<'_> {
     /// The key files of `kind` (the key file, then the locator of `kind`, if
     /// the kind has one), each with whether it is owner-only at this moment.
+    /// Each file is a [`ReportedKeyFile`], to show and not to act on.
     ///
     /// A mode that cannot be read is the error of that path alone, and the
     /// other paths are still checked: a key file removed between the read and
     /// the check is reported by the caller, not turned into a refused unlock
     /// (ADR 0008 section 2.10 "reported, not refused"; PS-248 review finding 1).
     #[must_use]
-    pub fn owner_only_modes(&self, kind: u8) -> Vec<(PathBuf, Result<bool, StoreError>)> {
+    pub fn owner_only_modes(&self, kind: u8) -> Vec<(ReportedKeyFile, Result<bool, StoreError>)> {
         self.owner_only_paths(kind)
             .into_iter()
             .map(|path| {
                 let owner_only = self.files.is_owner_only(&path).map_err(StoreError::from);
-                (path, owner_only)
+                (ReportedKeyFile(path), owner_only)
             })
             .collect()
     }

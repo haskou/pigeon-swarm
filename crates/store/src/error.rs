@@ -46,6 +46,13 @@ pub enum StoreError {
     /// PS-849). Nothing was removed. Not a corrupt locator and wrap pair.
     #[error("the unlock token does not name the stored key file")]
     UnlockTokenMismatch,
+    /// The profile lock given to a key-file rewrite (`change_kind`,
+    /// `remove_other_locators`, `replace_root_key`) was taken for another
+    /// database than the one these key files belong to (PS-862, holder
+    /// decision SL-PS842H). Refused before any read, write or remove: nothing
+    /// was read or changed. Carries neither path.
+    #[error("the profile lock is not the lock of this database")]
+    LockOfAnotherDatabase,
     /// The device-state record is malformed (length, or a registration id
     /// outside its range). Nothing is regenerated over it: the device keeps
     /// its identity until the user decides (spec §3.2).

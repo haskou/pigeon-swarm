@@ -6,23 +6,61 @@
 //! or a burst above the hourly rate, stops the node before it opens anything.
 //! An unknown `--linking-*` flag is refused by the parser.
 
-use clap::Args;
+use clap::{Arg, ArgMatches, value_parser};
 
-use super::Config;
+use super::{
+    Config,
+    builder::{ExtractError, option, required},
+    id,
+};
 use crate::linking::{PublishRate, PublishRateError};
 
 /// The raw flags; [`Config::linking_publish_rate`] validates them.
-#[derive(Args, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct LinkingArgs {
     /// `PublishLinkingBundle` tokens one source prefix gets per hour (ADR 0025
     /// section 2.6.6). 1 to 60.
-    #[arg(long, env = "PIGEON_LINKING_PUBLISH_PER_HOUR", default_value_t = 10)]
     pub linking_publish_per_hour: u32,
 
     /// `PublishLinkingBundle` tokens one source prefix may spend at once after
     /// being idle. 1 to 20, at most `--linking-publish-per-hour`.
-    #[arg(long, env = "PIGEON_LINKING_PUBLISH_BURST", default_value_t = 5)]
     pub linking_publish_burst: u32,
+}
+
+impl LinkingArgs {
+    /// The arguments of these flags, in the order of the help.
+    pub(super) fn arguments() -> [Arg; 2] {
+        [
+            option(
+                id::LINKING_PUBLISH_PER_HOUR,
+                "linking-publish-per-hour",
+                "LINKING_PUBLISH_PER_HOUR",
+                "PIGEON_LINKING_PUBLISH_PER_HOUR",
+                "`PublishLinkingBundle` tokens one source prefix gets per hour (ADR 0025 section \
+             2.6.6). 1 to 60",
+            )
+            .value_parser(value_parser!(u32))
+            .default_value("10"),
+            option(
+                id::LINKING_PUBLISH_BURST,
+                "linking-publish-burst",
+                "LINKING_PUBLISH_BURST",
+                "PIGEON_LINKING_PUBLISH_BURST",
+                "`PublishLinkingBundle` tokens one source prefix may spend at once after being \
+             idle. 1 to 20, at most `--linking-publish-per-hour`",
+            )
+            .value_parser(value_parser!(u32))
+            .default_value("5"),
+        ]
+    }
+
+    /// Reads the flags out of the matches of [`Self::arguments`].
+    pub(super) fn from_matches(matches: &mut ArgMatches) -> Result<Self, ExtractError> {
+        Ok(Self {
+            linking_publish_per_hour: required::<u32>(matches, id::LINKING_PUBLISH_PER_HOUR)?,
+            linking_publish_burst: required::<u32>(matches, id::LINKING_PUBLISH_BURST)?,
+        })
+    }
 }
 
 impl Config {

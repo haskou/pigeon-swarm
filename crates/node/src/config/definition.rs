@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The command line as `clap` builder values: every command, argument,
+//! default and value parser is built here and in the modules below, with no
+//! derive (see [`super::builder`] for why).
+//!
+//! The help text is the text the derive made from the doc comments of
+//! [`super::Config`]; `tests/integration/node_surface.rs` pins it byte for byte,
+//! with the rest of the definition (groups, actions, delimiters, hints).
+
+mod policy;
+mod serving;
+
+use clap::{Arg, ArgGroup, Command as ClapCommand, value_parser};
+
+use super::{
+    builder::option, id, identity_admission::IdentityAdmissionArgs, intro::IntroArgs,
+    write::WriteArgs,
+};
+
+/// The whole program: `pigeon-node` and its `health` command.
+pub(super) fn command() -> ClapCommand {
+    ClapCommand::new("pigeon-node")
+        .version(env!("CARGO_PKG_VERSION"))
+        .about("Pigeon Swarm node (public network)")
+        .group(ArgGroup::new("Config").multiple(true))
+        .group(ArgGroup::new("IdentityAdmissionArgs").multiple(true).args([
+            id::ALLOW_NEW_IDENTITIES,
+            id::MAX_IDENTITIES,
+            id::SERVED_NETWORKS,
+        ]))
+        .group(ArgGroup::new("IntroArgs").multiple(true))
+        .group(
+            ArgGroup::new("LinkingArgs")
+                .multiple(true)
+                .args([id::LINKING_PUBLISH_PER_HOUR, id::LINKING_PUBLISH_BURST]),
+        )
+        .group(
+            ArgGroup::new("WriteArgs")
+                .multiple(true)
+                .args([id::PUT_REPLAY_WINDOW_SECS]),
+        )
+        .args(serving::arguments())
+        .args(policy::mailbox_arguments())
+        .args(IdentityAdmissionArgs::arguments())
+        .args(policy::prekey_arguments())
+        .args(IntroArgs::arguments())
+        .args(WriteArgs::arguments())
+        .args(status_arguments())
+        .subcommand(health())
+}
+
+/// `pigeon-node health`: it takes no argument of its own, only the global flags.
+fn health() -> ClapCommand {
+    ClapCommand::new("health").about(
+        "Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`",
+    )
+}
+
+/// How often the status is refreshed and when `health` calls it stale; both
+/// are global, so `health` reads them too.
+fn status_arguments() -> [Arg; 2] {
+    [
+        option(
+            id::STATUS_INTERVAL_SECS,
+            "status-interval-secs",
+            "STATUS_INTERVAL_SECS",
+            "PIGEON_STATUS_INTERVAL_SECS",
+            "Seconds between refreshes of the health status the node publishes",
+        )
+        .value_parser(value_parser!(u64))
+        .global(true)
+        .default_value("5"),
+        option(
+            id::STATUS_MAX_AGE_SECS,
+            "status-max-age-secs",
+            "STATUS_MAX_AGE_SECS",
+            "PIGEON_STATUS_MAX_AGE_SECS",
+            "Seconds after which `health` treats an unrefreshed status as stale; it must \
+             exceed `--status-interval-secs`, or a healthy node would flap",
+        )
+        .value_parser(value_parser!(u64))
+        .global(true)
+        .default_value("15"),
+    ]
+}

@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Reads [`Config`] out of the `clap` matches that [`super::definition`]
+//! describes.
+//!
+//! A value `clap` already parsed and checked is moved out by its identifier.
+//! A miss here means the definition and this reader disagree, which the parse
+//! tests of [`super`] catch; it is reported as a `clap` error, never a panic.
+
+use std::{num::NonZeroU32, path::PathBuf};
+
+use clap::ArgMatches;
+use libp2p::Multiaddr;
+
+use super::{
+    Command, Config, PeerAddr,
+    builder::{ExtractError, optional, repeated, required, switch},
+    id,
+    identity_admission::IdentityAdmissionArgs,
+    intro::IntroArgs,
+    write::WriteArgs,
+};
+
+/// The subcommand the user typed, if any.
+fn command(matches: &mut ArgMatches) -> Result<Option<Command>, ExtractError> {
+    match matches.remove_subcommand() {
+        None => Ok(None),
+        Some((name, _)) if name == "health" => Ok(Some(Command::Health)),
+        Some(_) => Err(ExtractError::UnknownCommand),
+    }
+}
+
+/// The whole configuration.
+pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
+    Ok(Config {
+        command: command(matches)?,
+        listen: repeated::<Multiaddr>(matches, id::LISTEN)?,
+        peers: repeated::<PeerAddr>(matches, id::PEERS)?,
+        data_dir: required::<PathBuf>(matches, id::DATA_DIR)?,
+        max_total_bytes: required::<u64>(matches, id::MAX_TOTAL_BYTES)?,
+        max_blobs_per_mailbox: required::<u32>(matches, id::MAX_BLOBS_PER_MAILBOX)?,
+        redial_secs: required::<u64>(matches, id::REDIAL_SECS)?,
+        request_timeout_secs: required::<u64>(matches, id::REQUEST_TIMEOUT_SECS)?,
+        idle_timeout_secs: required::<u64>(matches, id::IDLE_TIMEOUT_SECS)?,
+        challenge_ttl_secs: required::<u64>(matches, id::CHALLENGE_TTL_SECS)?,
+        max_challenges: required::<usize>(matches, id::MAX_CHALLENGES)?,
+        max_challenges_per_peer: required::<usize>(matches, id::MAX_CHALLENGES_PER_PEER)?,
+        max_incoming_connections: required::<u32>(matches, id::MAX_INCOMING_CONNECTIONS)?,
+        max_pending_incoming: required::<u32>(matches, id::MAX_PENDING_INCOMING)?,
+        max_connections_per_peer: required::<u32>(matches, id::MAX_CONNECTIONS_PER_PEER)?,
+        max_incoming_per_prefix: required::<u32>(matches, id::MAX_INCOMING_PER_PREFIX)?,
+        ipv4_prefix_bits: required::<u8>(matches, id::IPV4_PREFIX_BITS)?,
+        ipv6_prefix_bits: required::<u8>(matches, id::IPV6_PREFIX_BITS)?,
+        requests_per_second: required::<NonZeroU32>(matches, id::REQUESTS_PER_SECOND)?,
+        request_burst: required::<NonZeroU32>(matches, id::REQUEST_BURST)?,
+        allow_new_mailboxes: switch(matches, id::ALLOW_NEW_MAILBOXES)?,
+        max_mailboxes: optional::<u64>(matches, id::MAX_MAILBOXES)?,
+        identity_admission: IdentityAdmissionArgs::from_matches(matches)?,
+        prekey_requester_per_hour: required::<u32>(matches, id::PREKEY_REQUESTER_PER_HOUR)?,
+        prekey_requester_burst: required::<u32>(matches, id::PREKEY_REQUESTER_BURST)?,
+        prekey_target_per_hour: required::<u32>(matches, id::PREKEY_TARGET_PER_HOUR)?,
+        max_one_time_prekeys_per_device: required::<u32>(
+            matches,
+            id::MAX_ONE_TIME_PREKEYS_PER_DEVICE,
+        )?,
+        intro: IntroArgs::from_matches(matches)?,
+        write: WriteArgs::from_matches(matches)?,
+        status_interval_secs: required::<u64>(matches, id::STATUS_INTERVAL_SECS)?,
+        status_max_age_secs: required::<u64>(matches, id::STATUS_MAX_AGE_SECS)?,
+    })
+}

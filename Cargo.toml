@@ -46,7 +46,7 @@ pigeon-sdk = { path = "crates/sdk" }
 # PS-017: zeroize and rustix, plus serde, serde_json and trybuild as
 # dev-dependencies of crypto only).
 # libp2p is pinned to the version evaluated in spike S3.
-clap = { version = "4.6.7", features = ["derive", "env"] }
+clap = { version = "4.6.7", features = ["env"] }
 # `js-sys` reads the browser clock in `pigeon-platform` on wasm32 only
 # (PS-115, ADR 0004 section 4); 0.3.85 is the version already in the lockfile.
 js-sys = "0.3.85"

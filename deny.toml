@@ -138,6 +138,24 @@ crate = "rand_isaac"
 crate = "ml-dsa"
 deny = ["default", "getrandom", "pkcs8"]
 
+# PS-837 (SL-PS833 Q1): no clap derive anywhere. `clap_derive` emits
+# `#[allow(clippy::style, ...)]` over the user's own tokens (a
+# `value_parser = <path>`, a `default_value_t = <expr>`), so a call that the
+# clippy ban lists forbid would pass there unseen; `pigeon-cli` (PS-836) and
+# `pigeon-node` (PS-837) build their command lines with the builder API. The
+# crate `clap_derive` has no other parent in the lockfile than these features
+# (`unstable-doc` and `unstable-markdown` switch `derive` on too), so banning
+# them keeps it out. The crate itself is banned as well, so a direct
+# dependency on `clap_derive` fails too. Negative controls, both in
+# tools/guards/tests/deny_rng_bans.rs: each denied `clap` feature planted on a
+# stub crate, and a direct `clap_derive` dependency.
+[[bans.features]]
+crate = "clap"
+deny = ["derive", "unstable-doc", "unstable-markdown"]
+
+[[bans.deny]]
+crate = "clap_derive"
+
 # The second ML-DSA implementation stays out (it would bring six duplicate
 # libcrux crates; an M6 card that needs it revisits this).
 [[bans.deny]]

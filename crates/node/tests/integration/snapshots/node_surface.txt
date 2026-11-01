@@ -1,0 +1,1138 @@
+=== pigeon-node --help
+exit: 0
+--- stdout ---
+Pigeon Swarm node (public network)
+
+Usage: pigeon-node [OPTIONS] [COMMAND]
+
+Commands:
+  health  Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --listen <LISTEN>
+          Address to listen on (repeatable, or comma-separated in the env var) [env: PIGEON_LISTEN=] [default: /ip4/0.0.0.0/tcp/0 /ip4/0.0.0.0/udp/0/quic-v1]
+      --peer <PEERS>
+          Peer to join, as `/.../p2p/<peer-id>` (repeatable, or comma-separated) [env: PIGEON_PEERS=]
+      --data-dir <DATA_DIR>
+          Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --max-total-bytes <MAX_TOTAL_BYTES>
+          Quota: most blob bytes the node stores in total [env: PIGEON_MAX_TOTAL_BYTES=] [default: 1073741824]
+      --max-blobs-per-mailbox <MAX_BLOBS_PER_MAILBOX>
+          Quota: most blobs in one mailbox [env: PIGEON_MAX_BLOBS_PER_MAILBOX=] [default: 10000]
+      --redial-secs <REDIAL_SECS>
+          Seconds between attempts to reconnect to `--peer`s that are down [env: PIGEON_REDIAL_SECS=] [default: 5]
+      --request-timeout-secs <REQUEST_TIMEOUT_SECS>
+          Seconds one mailbox request (up to a 256 KiB blob) may take [env: PIGEON_REQUEST_TIMEOUT_SECS=] [default: 30]
+      --idle-timeout-secs <IDLE_TIMEOUT_SECS>
+          Seconds an idle connection is kept before it is closed [env: PIGEON_IDLE_TIMEOUT_SECS=] [default: 60]
+      --challenge-ttl-secs <CHALLENGE_TTL_SECS>
+          Seconds a read challenge stays valid after the node issues it. At most 300 (user decision 2026-10-22, spec §4.5). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
+      --max-challenges <MAX_CHALLENGES>
+          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`, PS-128). At most 262144 (user decision 2026-10-22, spec §4.5) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
+      --max-challenges-per-peer <MAX_CHALLENGES_PER_PEER>
+          Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
+      --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
+          Most established incoming connections over all sources (user decision 2026-10-23, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 512]
+      --max-pending-incoming <MAX_PENDING_INCOMING>
+          Most incoming connections still in their handshake over all sources (user decision 2026-10-23, spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
+      --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
+          Most established connections to one peer, in both directions (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
+      --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
+          Most incoming connections, pending and established, from one source prefix (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+      --ipv4-prefix-bits <IPV4_PREFIX_BITS>
+          Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (user decision 2026-10-23, spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
+      --ipv6-prefix-bits <IPV6_PREFIX_BITS>
+          Bits of an IPv6 address that form its source prefix, 1 to 128 (user decision 2026-10-23, spec §4.5: 56, the size of a residential allocation) [env: PIGEON_IPV6_PREFIX_BITS=] [default: 56]
+      --requests-per-second <REQUESTS_PER_SECOND>
+          Mailbox requests per second one connection may sustain (user decision 2026-10-23, spec §4.5). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
+      --request-burst <REQUEST_BURST>
+          Mailbox requests one connection may send at once after being idle (user decision 2026-10-23, spec §4.5) [env: PIGEON_REQUEST_BURST=] [default: 20]
+      --allow-new-mailboxes
+          Allow identities to register new mailboxes through this node (spec §4.5). Off unless set: a node whose owner did not opt in registers nobody. Needs `--max-mailboxes` [env: PIGEON_ALLOW_NEW_MAILBOXES=]
+      --max-mailboxes <MAX_MAILBOXES>
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: the spec gives no number, so the owner must choose one; required with `--allow-new-mailboxes` and meaningless without it [env: PIGEON_MAX_MAILBOXES=]
+      --allow-new-identities
+          Allow identities to enter a network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits (spec §4.5). Off unless set. Needs `--max-identities` and `--served-network`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
+      --max-identities <MAX_IDENTITIES>
+          Most identities that entered through this node. Over it a first `IdentityDoc` gets an explicit quota error and nothing is removed. No default: the spec gives no number, so the owner must choose one; required with `--allow-new-identities` and meaningless without it [env: PIGEON_MAX_IDENTITIES=]
+      --served-network <SERVED_NETWORKS>
+          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them. Needed with `--allow-new-identities`, meaningless without it [env: PIGEON_SERVED_NETWORKS=]
+      --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
+          One-time prekeys one requester (source prefix) may take per hour from one device (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
+      --prekey-requester-burst <PREKEY_REQUESTER_BURST>
+          One-time prekeys one requester may take from one device at once after being idle (user decision 2026-10-24). 1 to 20, at most `--prekey-requester-per-hour` [env: PIGEON_PREKEY_REQUESTER_BURST=] [default: 5]
+      --prekey-target-per-hour <PREKEY_TARGET_PER_HOUR>
+          One-time prekeys handed out per hour for one device, over all requesters (user decision 2026-10-24). 1 to 1000, at least `--prekey-requester-per-hour`. At a limit the bundle is served without a one-time prekey [env: PIGEON_PREKEY_TARGET_PER_HOUR=] [default: 200]
+      --max-one-time-prekeys-per-device <MAX_ONE_TIME_PREKEYS_PER_DEVICE>
+          Most one-time prekeys the node holds for one device (ADR 0014 section 2.7). 1 to 100, the wire maximum of one batch [env: PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE=] [default: 100]
+      --intro-budget-bytes <INTRO_BUDGET_BYTES>
+          Bytes of the intro storage budget, separate from the mailbox quota (user decision 2026-10-24, Q6). At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
+      --intro-linking-reserve-bytes <INTRO_LINKING_RESERVE_BYTES>
+          Bytes of the intro budget reserved for temporary linking queues (user decision 2026-10-24, Q10). At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
+      --intro-expiry-days <INTRO_EXPIRY_DAYS>
+          Days after which an unread intro blob is deleted (user decision 2026-10-24, Q9). 1 to 30 [env: PIGEON_INTRO_EXPIRY_DAYS=] [default: 30]
+      --intro-expiry-sweep-secs <INTRO_EXPIRY_SWEEP_SECS>
+          Seconds between two sweeps that delete the expired intro blobs and give their budget back (PS-515). 60 to 86400. An expired blob is never served whether or not a sweep ran; the sweep only frees the space of queues that nobody writes to or reads [env: PIGEON_INTRO_EXPIRY_SWEEP_SECS=] [default: 3600]
+      --intro-requester-per-hour <INTRO_REQUESTER_PER_HOUR>
+          Intro tickets one requester (source prefix) may take per hour for one device (user decision 2026-10-24, Q1). 1 to 60 [env: PIGEON_INTRO_REQUESTER_PER_HOUR=] [default: 10]
+      --intro-requester-burst <INTRO_REQUESTER_BURST>
+          Intro tickets one requester may take for one device at once after being idle (Q1). 1 to 20, at most `--intro-requester-per-hour` [env: PIGEON_INTRO_REQUESTER_BURST=] [default: 5]
+      --intro-target-per-hour <INTRO_TARGET_PER_HOUR>
+          Intro tickets issued per hour for one device, over all requesters (Q1). 1 to 1000, at least `--intro-requester-per-hour` [env: PIGEON_INTRO_TARGET_PER_HOUR=] [default: 200]
+      --intro-prefix-per-hour <INTRO_PREFIX_PER_HOUR>
+          Intro tickets one source prefix may take per hour over all devices (user decision 2026-10-24, Q7). 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
+      --intro-prefix-burst <INTRO_PREFIX_BURST>
+          Intro tickets one source prefix may take over all devices at once after being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
+      --linking-publish-per-hour <LINKING_PUBLISH_PER_HOUR>
+          `PublishLinkingBundle` tokens one source prefix gets per hour (ADR 0025 section 2.6.6). 1 to 60 [env: PIGEON_LINKING_PUBLISH_PER_HOUR=] [default: 10]
+      --linking-publish-burst <LINKING_PUBLISH_BURST>
+          `PublishLinkingBundle` tokens one source prefix may spend at once after being idle. 1 to 20, at most `--linking-publish-per-hour` [env: PIGEON_LINKING_PUBLISH_BURST=] [default: 5]
+      --put-replay-window-secs <PUT_REPLAY_WINDOW_SECS>
+          Seconds a `Put` timestamp may differ from this node's clock (user decision 2026-10-24, ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
+      --status-interval-secs <STATUS_INTERVAL_SECS>
+          Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
+      --status-max-age-secs <STATUS_MAX_AGE_SECS>
+          Seconds after which `health` treats an unrefreshed status as stale; it must exceed `--status-interval-secs`, or a healthy node would flap [env: PIGEON_STATUS_MAX_AGE_SECS=] [default: 15]
+  -h, --help
+          Print help
+  -V, --version
+          Print version
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node -h
+exit: 0
+--- stdout ---
+Pigeon Swarm node (public network)
+
+Usage: pigeon-node [OPTIONS] [COMMAND]
+
+Commands:
+  health  Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --listen <LISTEN>
+          Address to listen on (repeatable, or comma-separated in the env var) [env: PIGEON_LISTEN=] [default: /ip4/0.0.0.0/tcp/0 /ip4/0.0.0.0/udp/0/quic-v1]
+      --peer <PEERS>
+          Peer to join, as `/.../p2p/<peer-id>` (repeatable, or comma-separated) [env: PIGEON_PEERS=]
+      --data-dir <DATA_DIR>
+          Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --max-total-bytes <MAX_TOTAL_BYTES>
+          Quota: most blob bytes the node stores in total [env: PIGEON_MAX_TOTAL_BYTES=] [default: 1073741824]
+      --max-blobs-per-mailbox <MAX_BLOBS_PER_MAILBOX>
+          Quota: most blobs in one mailbox [env: PIGEON_MAX_BLOBS_PER_MAILBOX=] [default: 10000]
+      --redial-secs <REDIAL_SECS>
+          Seconds between attempts to reconnect to `--peer`s that are down [env: PIGEON_REDIAL_SECS=] [default: 5]
+      --request-timeout-secs <REQUEST_TIMEOUT_SECS>
+          Seconds one mailbox request (up to a 256 KiB blob) may take [env: PIGEON_REQUEST_TIMEOUT_SECS=] [default: 30]
+      --idle-timeout-secs <IDLE_TIMEOUT_SECS>
+          Seconds an idle connection is kept before it is closed [env: PIGEON_IDLE_TIMEOUT_SECS=] [default: 60]
+      --challenge-ttl-secs <CHALLENGE_TTL_SECS>
+          Seconds a read challenge stays valid after the node issues it. At most 300 (user decision 2026-10-22, spec §4.5). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
+      --max-challenges <MAX_CHALLENGES>
+          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`, PS-128). At most 262144 (user decision 2026-10-22, spec §4.5) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
+      --max-challenges-per-peer <MAX_CHALLENGES_PER_PEER>
+          Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
+      --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
+          Most established incoming connections over all sources (user decision 2026-10-23, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 512]
+      --max-pending-incoming <MAX_PENDING_INCOMING>
+          Most incoming connections still in their handshake over all sources (user decision 2026-10-23, spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
+      --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
+          Most established connections to one peer, in both directions (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
+      --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
+          Most incoming connections, pending and established, from one source prefix (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+      --ipv4-prefix-bits <IPV4_PREFIX_BITS>
+          Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (user decision 2026-10-23, spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
+      --ipv6-prefix-bits <IPV6_PREFIX_BITS>
+          Bits of an IPv6 address that form its source prefix, 1 to 128 (user decision 2026-10-23, spec §4.5: 56, the size of a residential allocation) [env: PIGEON_IPV6_PREFIX_BITS=] [default: 56]
+      --requests-per-second <REQUESTS_PER_SECOND>
+          Mailbox requests per second one connection may sustain (user decision 2026-10-23, spec §4.5). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
+      --request-burst <REQUEST_BURST>
+          Mailbox requests one connection may send at once after being idle (user decision 2026-10-23, spec §4.5) [env: PIGEON_REQUEST_BURST=] [default: 20]
+      --allow-new-mailboxes
+          Allow identities to register new mailboxes through this node (spec §4.5). Off unless set: a node whose owner did not opt in registers nobody. Needs `--max-mailboxes` [env: PIGEON_ALLOW_NEW_MAILBOXES=]
+      --max-mailboxes <MAX_MAILBOXES>
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: the spec gives no number, so the owner must choose one; required with `--allow-new-mailboxes` and meaningless without it [env: PIGEON_MAX_MAILBOXES=]
+      --allow-new-identities
+          Allow identities to enter a network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits (spec §4.5). Off unless set. Needs `--max-identities` and `--served-network`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
+      --max-identities <MAX_IDENTITIES>
+          Most identities that entered through this node. Over it a first `IdentityDoc` gets an explicit quota error and nothing is removed. No default: the spec gives no number, so the owner must choose one; required with `--allow-new-identities` and meaningless without it [env: PIGEON_MAX_IDENTITIES=]
+      --served-network <SERVED_NETWORKS>
+          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them. Needed with `--allow-new-identities`, meaningless without it [env: PIGEON_SERVED_NETWORKS=]
+      --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
+          One-time prekeys one requester (source prefix) may take per hour from one device (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
+      --prekey-requester-burst <PREKEY_REQUESTER_BURST>
+          One-time prekeys one requester may take from one device at once after being idle (user decision 2026-10-24). 1 to 20, at most `--prekey-requester-per-hour` [env: PIGEON_PREKEY_REQUESTER_BURST=] [default: 5]
+      --prekey-target-per-hour <PREKEY_TARGET_PER_HOUR>
+          One-time prekeys handed out per hour for one device, over all requesters (user decision 2026-10-24). 1 to 1000, at least `--prekey-requester-per-hour`. At a limit the bundle is served without a one-time prekey [env: PIGEON_PREKEY_TARGET_PER_HOUR=] [default: 200]
+      --max-one-time-prekeys-per-device <MAX_ONE_TIME_PREKEYS_PER_DEVICE>
+          Most one-time prekeys the node holds for one device (ADR 0014 section 2.7). 1 to 100, the wire maximum of one batch [env: PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE=] [default: 100]
+      --intro-budget-bytes <INTRO_BUDGET_BYTES>
+          Bytes of the intro storage budget, separate from the mailbox quota (user decision 2026-10-24, Q6). At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
+      --intro-linking-reserve-bytes <INTRO_LINKING_RESERVE_BYTES>
+          Bytes of the intro budget reserved for temporary linking queues (user decision 2026-10-24, Q10). At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
+      --intro-expiry-days <INTRO_EXPIRY_DAYS>
+          Days after which an unread intro blob is deleted (user decision 2026-10-24, Q9). 1 to 30 [env: PIGEON_INTRO_EXPIRY_DAYS=] [default: 30]
+      --intro-expiry-sweep-secs <INTRO_EXPIRY_SWEEP_SECS>
+          Seconds between two sweeps that delete the expired intro blobs and give their budget back (PS-515). 60 to 86400. An expired blob is never served whether or not a sweep ran; the sweep only frees the space of queues that nobody writes to or reads [env: PIGEON_INTRO_EXPIRY_SWEEP_SECS=] [default: 3600]
+      --intro-requester-per-hour <INTRO_REQUESTER_PER_HOUR>
+          Intro tickets one requester (source prefix) may take per hour for one device (user decision 2026-10-24, Q1). 1 to 60 [env: PIGEON_INTRO_REQUESTER_PER_HOUR=] [default: 10]
+      --intro-requester-burst <INTRO_REQUESTER_BURST>
+          Intro tickets one requester may take for one device at once after being idle (Q1). 1 to 20, at most `--intro-requester-per-hour` [env: PIGEON_INTRO_REQUESTER_BURST=] [default: 5]
+      --intro-target-per-hour <INTRO_TARGET_PER_HOUR>
+          Intro tickets issued per hour for one device, over all requesters (Q1). 1 to 1000, at least `--intro-requester-per-hour` [env: PIGEON_INTRO_TARGET_PER_HOUR=] [default: 200]
+      --intro-prefix-per-hour <INTRO_PREFIX_PER_HOUR>
+          Intro tickets one source prefix may take per hour over all devices (user decision 2026-10-24, Q7). 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
+      --intro-prefix-burst <INTRO_PREFIX_BURST>
+          Intro tickets one source prefix may take over all devices at once after being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
+      --linking-publish-per-hour <LINKING_PUBLISH_PER_HOUR>
+          `PublishLinkingBundle` tokens one source prefix gets per hour (ADR 0025 section 2.6.6). 1 to 60 [env: PIGEON_LINKING_PUBLISH_PER_HOUR=] [default: 10]
+      --linking-publish-burst <LINKING_PUBLISH_BURST>
+          `PublishLinkingBundle` tokens one source prefix may spend at once after being idle. 1 to 20, at most `--linking-publish-per-hour` [env: PIGEON_LINKING_PUBLISH_BURST=] [default: 5]
+      --put-replay-window-secs <PUT_REPLAY_WINDOW_SECS>
+          Seconds a `Put` timestamp may differ from this node's clock (user decision 2026-10-24, ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
+      --status-interval-secs <STATUS_INTERVAL_SECS>
+          Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
+      --status-max-age-secs <STATUS_MAX_AGE_SECS>
+          Seconds after which `health` treats an unrefreshed status as stale; it must exceed `--status-interval-secs`, or a healthy node would flap [env: PIGEON_STATUS_MAX_AGE_SECS=] [default: 15]
+  -h, --help
+          Print help
+  -V, --version
+          Print version
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node --version
+exit: 0
+--- stdout ---
+pigeon-node 0.0.0
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node -V
+exit: 0
+--- stdout ---
+pigeon-node 0.0.0
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node help
+exit: 0
+--- stdout ---
+Pigeon Swarm node (public network)
+
+Usage: pigeon-node [OPTIONS] [COMMAND]
+
+Commands:
+  health  Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --listen <LISTEN>
+          Address to listen on (repeatable, or comma-separated in the env var) [env: PIGEON_LISTEN=] [default: /ip4/0.0.0.0/tcp/0 /ip4/0.0.0.0/udp/0/quic-v1]
+      --peer <PEERS>
+          Peer to join, as `/.../p2p/<peer-id>` (repeatable, or comma-separated) [env: PIGEON_PEERS=]
+      --data-dir <DATA_DIR>
+          Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --max-total-bytes <MAX_TOTAL_BYTES>
+          Quota: most blob bytes the node stores in total [env: PIGEON_MAX_TOTAL_BYTES=] [default: 1073741824]
+      --max-blobs-per-mailbox <MAX_BLOBS_PER_MAILBOX>
+          Quota: most blobs in one mailbox [env: PIGEON_MAX_BLOBS_PER_MAILBOX=] [default: 10000]
+      --redial-secs <REDIAL_SECS>
+          Seconds between attempts to reconnect to `--peer`s that are down [env: PIGEON_REDIAL_SECS=] [default: 5]
+      --request-timeout-secs <REQUEST_TIMEOUT_SECS>
+          Seconds one mailbox request (up to a 256 KiB blob) may take [env: PIGEON_REQUEST_TIMEOUT_SECS=] [default: 30]
+      --idle-timeout-secs <IDLE_TIMEOUT_SECS>
+          Seconds an idle connection is kept before it is closed [env: PIGEON_IDLE_TIMEOUT_SECS=] [default: 60]
+      --challenge-ttl-secs <CHALLENGE_TTL_SECS>
+          Seconds a read challenge stays valid after the node issues it. At most 300 (user decision 2026-10-22, spec §4.5). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
+      --max-challenges <MAX_CHALLENGES>
+          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`, PS-128). At most 262144 (user decision 2026-10-22, spec §4.5) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
+      --max-challenges-per-peer <MAX_CHALLENGES_PER_PEER>
+          Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
+      --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
+          Most established incoming connections over all sources (user decision 2026-10-23, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 512]
+      --max-pending-incoming <MAX_PENDING_INCOMING>
+          Most incoming connections still in their handshake over all sources (user decision 2026-10-23, spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
+      --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
+          Most established connections to one peer, in both directions (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
+      --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
+          Most incoming connections, pending and established, from one source prefix (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+      --ipv4-prefix-bits <IPV4_PREFIX_BITS>
+          Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (user decision 2026-10-23, spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
+      --ipv6-prefix-bits <IPV6_PREFIX_BITS>
+          Bits of an IPv6 address that form its source prefix, 1 to 128 (user decision 2026-10-23, spec §4.5: 56, the size of a residential allocation) [env: PIGEON_IPV6_PREFIX_BITS=] [default: 56]
+      --requests-per-second <REQUESTS_PER_SECOND>
+          Mailbox requests per second one connection may sustain (user decision 2026-10-23, spec §4.5). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
+      --request-burst <REQUEST_BURST>
+          Mailbox requests one connection may send at once after being idle (user decision 2026-10-23, spec §4.5) [env: PIGEON_REQUEST_BURST=] [default: 20]
+      --allow-new-mailboxes
+          Allow identities to register new mailboxes through this node (spec §4.5). Off unless set: a node whose owner did not opt in registers nobody. Needs `--max-mailboxes` [env: PIGEON_ALLOW_NEW_MAILBOXES=]
+      --max-mailboxes <MAX_MAILBOXES>
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: the spec gives no number, so the owner must choose one; required with `--allow-new-mailboxes` and meaningless without it [env: PIGEON_MAX_MAILBOXES=]
+      --allow-new-identities
+          Allow identities to enter a network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits (spec §4.5). Off unless set. Needs `--max-identities` and `--served-network`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
+      --max-identities <MAX_IDENTITIES>
+          Most identities that entered through this node. Over it a first `IdentityDoc` gets an explicit quota error and nothing is removed. No default: the spec gives no number, so the owner must choose one; required with `--allow-new-identities` and meaningless without it [env: PIGEON_MAX_IDENTITIES=]
+      --served-network <SERVED_NETWORKS>
+          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them. Needed with `--allow-new-identities`, meaningless without it [env: PIGEON_SERVED_NETWORKS=]
+      --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
+          One-time prekeys one requester (source prefix) may take per hour from one device (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
+      --prekey-requester-burst <PREKEY_REQUESTER_BURST>
+          One-time prekeys one requester may take from one device at once after being idle (user decision 2026-10-24). 1 to 20, at most `--prekey-requester-per-hour` [env: PIGEON_PREKEY_REQUESTER_BURST=] [default: 5]
+      --prekey-target-per-hour <PREKEY_TARGET_PER_HOUR>
+          One-time prekeys handed out per hour for one device, over all requesters (user decision 2026-10-24). 1 to 1000, at least `--prekey-requester-per-hour`. At a limit the bundle is served without a one-time prekey [env: PIGEON_PREKEY_TARGET_PER_HOUR=] [default: 200]
+      --max-one-time-prekeys-per-device <MAX_ONE_TIME_PREKEYS_PER_DEVICE>
+          Most one-time prekeys the node holds for one device (ADR 0014 section 2.7). 1 to 100, the wire maximum of one batch [env: PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE=] [default: 100]
+      --intro-budget-bytes <INTRO_BUDGET_BYTES>
+          Bytes of the intro storage budget, separate from the mailbox quota (user decision 2026-10-24, Q6). At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
+      --intro-linking-reserve-bytes <INTRO_LINKING_RESERVE_BYTES>
+          Bytes of the intro budget reserved for temporary linking queues (user decision 2026-10-24, Q10). At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
+      --intro-expiry-days <INTRO_EXPIRY_DAYS>
+          Days after which an unread intro blob is deleted (user decision 2026-10-24, Q9). 1 to 30 [env: PIGEON_INTRO_EXPIRY_DAYS=] [default: 30]
+      --intro-expiry-sweep-secs <INTRO_EXPIRY_SWEEP_SECS>
+          Seconds between two sweeps that delete the expired intro blobs and give their budget back (PS-515). 60 to 86400. An expired blob is never served whether or not a sweep ran; the sweep only frees the space of queues that nobody writes to or reads [env: PIGEON_INTRO_EXPIRY_SWEEP_SECS=] [default: 3600]
+      --intro-requester-per-hour <INTRO_REQUESTER_PER_HOUR>
+          Intro tickets one requester (source prefix) may take per hour for one device (user decision 2026-10-24, Q1). 1 to 60 [env: PIGEON_INTRO_REQUESTER_PER_HOUR=] [default: 10]
+      --intro-requester-burst <INTRO_REQUESTER_BURST>
+          Intro tickets one requester may take for one device at once after being idle (Q1). 1 to 20, at most `--intro-requester-per-hour` [env: PIGEON_INTRO_REQUESTER_BURST=] [default: 5]
+      --intro-target-per-hour <INTRO_TARGET_PER_HOUR>
+          Intro tickets issued per hour for one device, over all requesters (Q1). 1 to 1000, at least `--intro-requester-per-hour` [env: PIGEON_INTRO_TARGET_PER_HOUR=] [default: 200]
+      --intro-prefix-per-hour <INTRO_PREFIX_PER_HOUR>
+          Intro tickets one source prefix may take per hour over all devices (user decision 2026-10-24, Q7). 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
+      --intro-prefix-burst <INTRO_PREFIX_BURST>
+          Intro tickets one source prefix may take over all devices at once after being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
+      --linking-publish-per-hour <LINKING_PUBLISH_PER_HOUR>
+          `PublishLinkingBundle` tokens one source prefix gets per hour (ADR 0025 section 2.6.6). 1 to 60 [env: PIGEON_LINKING_PUBLISH_PER_HOUR=] [default: 10]
+      --linking-publish-burst <LINKING_PUBLISH_BURST>
+          `PublishLinkingBundle` tokens one source prefix may spend at once after being idle. 1 to 20, at most `--linking-publish-per-hour` [env: PIGEON_LINKING_PUBLISH_BURST=] [default: 5]
+      --put-replay-window-secs <PUT_REPLAY_WINDOW_SECS>
+          Seconds a `Put` timestamp may differ from this node's clock (user decision 2026-10-24, ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
+      --status-interval-secs <STATUS_INTERVAL_SECS>
+          Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
+      --status-max-age-secs <STATUS_MAX_AGE_SECS>
+          Seconds after which `health` treats an unrefreshed status as stale; it must exceed `--status-interval-secs`, or a healthy node would flap [env: PIGEON_STATUS_MAX_AGE_SECS=] [default: 15]
+  -h, --help
+          Print help
+  -V, --version
+          Print version
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node help help
+exit: 0
+--- stdout ---
+Print this message or the help of the given subcommand(s)
+
+Usage: pigeon-node help [COMMAND]...
+
+Arguments:
+  [COMMAND]...  Print help for the subcommand(s)
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node help health
+exit: 0
+--- stdout ---
+Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+
+Usage: pigeon-node health [OPTIONS]
+
+Options:
+      --data-dir <DATA_DIR>
+          Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --status-interval-secs <STATUS_INTERVAL_SECS>
+          Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
+      --status-max-age-secs <STATUS_MAX_AGE_SECS>
+          Seconds after which `health` treats an unrefreshed status as stale; it must exceed `--status-interval-secs`, or a healthy node would flap [env: PIGEON_STATUS_MAX_AGE_SECS=] [default: 15]
+  -h, --help
+          Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node health --help
+exit: 0
+--- stdout ---
+Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+
+Usage: pigeon-node health [OPTIONS]
+
+Options:
+      --data-dir <DATA_DIR>
+          Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --status-interval-secs <STATUS_INTERVAL_SECS>
+          Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
+      --status-max-age-secs <STATUS_MAX_AGE_SECS>
+          Seconds after which `health` treats an unrefreshed status as stale; it must exceed `--status-interval-secs`, or a healthy node would flap [env: PIGEON_STATUS_MAX_AGE_SECS=] [default: 15]
+  -h, --help
+          Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node health -h
+exit: 0
+--- stdout ---
+Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+
+Usage: pigeon-node health [OPTIONS]
+
+Options:
+      --data-dir <DATA_DIR>
+          Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --status-interval-secs <STATUS_INTERVAL_SECS>
+          Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
+      --status-max-age-secs <STATUS_MAX_AGE_SECS>
+          Seconds after which `health` treats an unrefreshed status as stale; it must exceed `--status-interval-secs`, or a healthy node would flap [env: PIGEON_STATUS_MAX_AGE_SECS=] [default: 15]
+  -h, --help
+          Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node unknown-command
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unrecognized subcommand 'unknown-command'
+
+Usage: pigeon-node [OPTIONS] [COMMAND]
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-node [OPTIONS] [COMMAND]
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node health --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-node health [OPTIONS]
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --replicate
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--replicate' found
+
+  tip: a similar argument exists: '--redial-secs'
+
+Usage: pigeon-node --redial-secs <REDIAL_SECS>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --linking-unknown-flag 1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--linking-unknown-flag' found
+
+Usage: pigeon-node [OPTIONS] [COMMAND]
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --max-total-bytes soon
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'soon' for '--max-total-bytes <MAX_TOTAL_BYTES>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --max-total-bytes -1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '-1' found
+
+Usage: pigeon-node [OPTIONS] [COMMAND]
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --max-total-bytes 18446744073709551616
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '18446744073709551616' for '--max-total-bytes <MAX_TOTAL_BYTES>': number too large to fit in target type
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --max-blobs-per-mailbox 4294967296
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '4294967296' for '--max-blobs-per-mailbox <MAX_BLOBS_PER_MAILBOX>': 4294967296 is not in 0..=4294967295
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --max-challenges -1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '-1' found
+
+Usage: pigeon-node [OPTIONS] [COMMAND]
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --ipv4-prefix-bits 256
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '256' for '--ipv4-prefix-bits <IPV4_PREFIX_BITS>': 256 is not in 0..=255
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --ipv6-prefix-bits x
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'x' for '--ipv6-prefix-bits <IPV6_PREFIX_BITS>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --requests-per-second 0
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '0' for '--requests-per-second <REQUESTS_PER_SECOND>': number would be zero for non-zero type
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --request-burst 0
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '0' for '--request-burst <REQUEST_BURST>': number would be zero for non-zero type
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --request-burst many
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'many' for '--request-burst <REQUEST_BURST>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --max-mailboxes -1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '-1' found
+
+Usage: pigeon-node [OPTIONS] [COMMAND]
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --max-identities x
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'x' for '--max-identities <MAX_IDENTITIES>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --intro-budget-bytes x
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'x' for '--intro-budget-bytes <INTRO_BUDGET_BYTES>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --intro-expiry-days x
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'x' for '--intro-expiry-days <INTRO_EXPIRY_DAYS>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --put-replay-window-secs x
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'x' for '--put-replay-window-secs <PUT_REPLAY_WINDOW_SECS>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --listen not-an-address
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'not-an-address' for '--listen <LISTEN>': invalid multiaddr
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --listen
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: a value is required for '--listen <LISTEN>' but none was supplied
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --peer /ip4/10.0.0.1/tcp/1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '/ip4/10.0.0.1/tcp/1' for '--peer <PEERS>': peer address must end in /p2p/<peer-id>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --peer not-an-address
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'not-an-address' for '--peer <PEERS>': invalid multiaddr
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --data-dir a --data-dir b
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the argument '--data-dir <DATA_DIR>' cannot be used multiple times
+
+Usage: pigeon-node [OPTIONS] [COMMAND]
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --max-total-bytes 1 --max-total-bytes 2
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the argument '--max-total-bytes <MAX_TOTAL_BYTES>' cannot be used multiple times
+
+Usage: pigeon-node [OPTIONS] [COMMAND]
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --allow-new-mailboxes=yes
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected value 'yes' for '--allow-new-mailboxes' found; no more were expected
+
+Usage: pigeon-node --allow-new-mailboxes
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --allow-new-identities=maybe
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected value 'maybe' for '--allow-new-identities' found; no more were expected
+
+Usage: pigeon-node --allow-new-identities
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node health --status-max-age-secs x
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'x' for '--status-max-age-secs <STATUS_MAX_AGE_SECS>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_LISTEN=not-an-address pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'not-an-address' for '--listen <LISTEN>': invalid multiaddr
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_PEERS=/ip4/10.0.0.1/tcp/1 pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '/ip4/10.0.0.1/tcp/1' for '--peer <PEERS>': peer address must end in /p2p/<peer-id>
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_MAX_TOTAL_BYTES=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-total-bytes must be greater than zero
+
+--- end ---
+=== PIGEON_MAX_BLOBS_PER_MAILBOX=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-blobs-per-mailbox must be greater than zero
+
+--- end ---
+=== PIGEON_REDIAL_SECS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --redial-secs must be greater than zero
+
+--- end ---
+=== PIGEON_REQUEST_TIMEOUT_SECS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --request-timeout-secs must be greater than zero
+
+--- end ---
+=== PIGEON_IDLE_TIMEOUT_SECS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --idle-timeout-secs must be greater than zero
+
+--- end ---
+=== PIGEON_CHALLENGE_TTL_SECS=301 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --challenge-ttl-secs must not exceed 300
+
+--- end ---
+=== PIGEON_MAX_CHALLENGES=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-challenges must be greater than zero
+
+--- end ---
+=== PIGEON_MAX_CHALLENGES_PER_PEER=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-challenges-per-peer must be greater than zero
+
+--- end ---
+=== PIGEON_MAX_INCOMING_CONNECTIONS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-incoming-connections must be greater than zero
+
+--- end ---
+=== PIGEON_MAX_PENDING_INCOMING=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-pending-incoming must be greater than zero
+
+--- end ---
+=== PIGEON_MAX_CONNECTIONS_PER_PEER=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-connections-per-peer must be greater than zero
+
+--- end ---
+=== PIGEON_MAX_INCOMING_PER_PREFIX=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-incoming-per-prefix must be greater than zero
+
+--- end ---
+=== PIGEON_IPV4_PREFIX_BITS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --ipv4-prefix-bits / --ipv6-prefix-bits: the IPv4 prefix length must be between 1 and 32 bits
+
+--- end ---
+=== PIGEON_IPV6_PREFIX_BITS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --ipv4-prefix-bits / --ipv6-prefix-bits: the IPv6 prefix length must be between 1 and 128 bits
+
+--- end ---
+=== PIGEON_REQUESTS_PER_SECOND=0 pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '0' for '--requests-per-second <REQUESTS_PER_SECOND>': number would be zero for non-zero type
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_REQUEST_BURST=0 pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '0' for '--request-burst <REQUEST_BURST>': number would be zero for non-zero type
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_ALLOW_NEW_MAILBOXES=true pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --allow-new-mailboxes needs --max-mailboxes (the spec sets no default)
+
+--- end ---
+=== PIGEON_ALLOW_NEW_MAILBOXES=1 pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '1' for '--allow-new-mailboxes'
+  [possible values: true, false]
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_MAX_MAILBOXES=5 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-mailboxes has no effect without --allow-new-mailboxes
+
+--- end ---
+=== PIGEON_ALLOW_NEW_IDENTITIES=true pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --allow-new-identities needs --max-identities (the spec sets no default)
+
+--- end ---
+=== PIGEON_MAX_IDENTITIES=5 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-identities has no effect without --allow-new-identities
+
+--- end ---
+=== PIGEON_SERVED_NETWORKS=zz pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --served-network must be 1 to 255 bytes written as hexadecimal
+
+--- end ---
+=== PIGEON_PREKEY_REQUESTER_PER_HOUR=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --prekey-requester-per-hour must be between 1 and 60
+
+--- end ---
+=== PIGEON_PREKEY_REQUESTER_BURST=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --prekey-requester-burst must be between 1 and 20
+
+--- end ---
+=== PIGEON_PREKEY_TARGET_PER_HOUR=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --prekey-target-per-hour must be between 1 and 1000
+
+--- end ---
+=== PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-one-time-prekeys-per-device must be between 1 and 100
+
+--- end ---
+=== PIGEON_INTRO_BUDGET_BYTES=1 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --intro-budget-bytes (default: --max-total-bytes / 16) must be at least 16777216 bytes
+
+--- end ---
+=== PIGEON_INTRO_LINKING_RESERVE_BYTES=1 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --intro-linking-reserve-bytes must be at least 1048576 bytes
+
+--- end ---
+=== PIGEON_INTRO_EXPIRY_DAYS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --intro-expiry-days must be between 1 and 30
+
+--- end ---
+=== PIGEON_INTRO_EXPIRY_SWEEP_SECS=1 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --intro-expiry-sweep-secs must be between 60 and 86400
+
+--- end ---
+=== PIGEON_INTRO_REQUESTER_PER_HOUR=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --intro-requester-per-hour must be between 1 and 60
+
+--- end ---
+=== PIGEON_INTRO_REQUESTER_BURST=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --intro-requester-burst must be between 1 and 20
+
+--- end ---
+=== PIGEON_INTRO_TARGET_PER_HOUR=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --intro-target-per-hour must be between 1 and 1000
+
+--- end ---
+=== PIGEON_INTRO_PREFIX_PER_HOUR=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --intro-prefix-per-hour must be between 1 and 1000
+
+--- end ---
+=== PIGEON_INTRO_PREFIX_BURST=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --intro-prefix-burst must be between 1 and 100
+
+--- end ---
+=== PIGEON_LINKING_PUBLISH_PER_HOUR=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --linking-publish-per-hour must be 1 to 60
+
+--- end ---
+=== PIGEON_LINKING_PUBLISH_BURST=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --linking-publish-burst must be 1 to 20
+
+--- end ---
+=== PIGEON_PUT_REPLAY_WINDOW_SECS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --put-replay-window-secs must be 1 to 300
+
+--- end ---
+=== PIGEON_STATUS_INTERVAL_SECS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --status-interval-secs must be greater than zero
+
+--- end ---
+=== PIGEON_STATUS_MAX_AGE_SECS=1 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --status-max-age-secs must be greater than --status-interval-secs
+
+--- end ---
+=== PIGEON_MAX_TOTAL_BYTES=soon pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'soon' for '--max-total-bytes <MAX_TOTAL_BYTES>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_MAX_CHALLENGES=-1 pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '-1' for '--max-challenges <MAX_CHALLENGES>': invalid digit found in string
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_IPV4_PREFIX_BITS=256 pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '256' for '--ipv4-prefix-bits <IPV4_PREFIX_BITS>': 256 is not in 0..=255
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_LISTEN=/ip4/127.0.0.1/tcp/1,not-an-address pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'not-an-address' for '--listen <LISTEN>': invalid multiaddr
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_PEERS=/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA,/ip4/10.0.0.1/tcp/1 pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '/ip4/10.0.0.1/tcp/1' for '--peer <PEERS>': peer address must end in /p2p/<peer-id>
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_SERVED_NETWORKS=70,zz pigeon-node --allow-new-identities health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --served-network must be 1 to 255 bytes written as hexadecimal
+
+--- end ---
+=== PIGEON_MAX_TOTAL_BYTES=0 pigeon-node --max-total-bytes 5 health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --intro-budget-bytes (default: --max-total-bytes / 16) must be at least 16777216 bytes
+
+--- end ---
+=== PIGEON_STATUS_INTERVAL_SECS=0 pigeon-node --status-interval-secs 5 health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: unhealthy: no status file: the node is not running or has not started yet
+
+--- end ---

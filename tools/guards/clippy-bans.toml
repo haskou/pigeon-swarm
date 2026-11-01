@@ -4467,7 +4467,6 @@ crates = [
     "clang-sys 1.9.1 crates.io",
     "clap 4.6.7 crates.io",
     "clap_builder 4.6.7 crates.io",
-    "clap_derive 4.6.7 crates.io",
     "clap_lex 1.1.1 crates.io",
     "cmake 0.1.58 crates.io",
     "cmov 0.5.4 crates.io",
@@ -5360,8 +5359,8 @@ toolchain = "1.99.1"
 nightly = "2026-10-01"
 format-version = 61
 tool-sha = "sha256:33fb237fd97f18bf4a613d43e2de61566d31c019b5ed31d71dfd5e1d25496abf"
-locked = "523 sha256:1a7ac2cc82b3fe6b284fe3ae707bebef62f5e88b81bd8db9fffa772cb9015735"
-std-dependents = "514 sha256:eef663a1a68b0f11fcff406d05e3dd30d3b53c815c29b7b2871dfcea9edd2ca2"
+locked = "522 sha256:b6ad0522fa9fe7675bc33139de049ad79339177676469e7cb9942efb7d7a1a2e"
+std-dependents = "513 sha256:001cd8ced7b939181df4eb8feeed10bc0eaaba00c28ca493b3cb46bf377749f6"
 std-unread = [
     "aws-lc-rs 1.18.2 crates.io",
     "aws-lc-sys 0.46.0 crates.io",
@@ -5445,9 +5444,8 @@ features = [
     "cipher 0.4.4: zeroize",
     "cipher 0.5.2: alloc,block-buffer,block-padding,stream-wrapper,zeroize",
     "clang-sys 1.9.1: clang_10_0,clang_11_0,clang_3_5,clang_3_6,clang_3_7,clang_3_8,clang_3_9,clang_4_0,clang_5_0,clang_6_0,clang_7_0,clang_8_0,clang_9_0,libloading,runtime",
-    "clap 4.6.7: color,default,derive,env,error-context,help,std,suggestions,usage",
+    "clap 4.6.7: color,default,env,error-context,help,std,suggestions,usage",
     "clap_builder 4.6.7: color,env,error-context,help,std,suggestions,usage",
-    "clap_derive 4.6.7: default",
     "clap_lex 1.1.1: ",
     "cmake 0.1.58: ",
     "cmov 0.5.4: ",

@@ -21,10 +21,11 @@ const WRAPPED: &[(&str, &str)] = &[
 ];
 
 /// `[[bans.deny]]` entries of the root `deny.toml` that are not about
-/// generators, each tested by its own file: `libcrux-ml-dsa`, the second
-/// ML-DSA implementation (ADR 0012 section 2.8 condition 2,
-/// `tests/deny_ml_dsa_bans.rs`).
-const NOT_RNG_BANS: &[&str] = &["libcrux-ml-dsa"];
+/// generators: `libcrux-ml-dsa`, the second ML-DSA implementation (ADR 0012
+/// section 2.8 condition 2, `tests/deny_ml_dsa_bans.rs`), and `clap_derive`
+/// (PS-837: no derive-generated lint suppression over user code), tested at the
+/// end of this file.
+const NOT_RNG_BANS: &[&str] = &["libcrux-ml-dsa", "clap_derive"];
 
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -92,11 +93,16 @@ impl Scratch {
 
     /// A library crate `name` with the given `[dependencies]` lines.
     fn krate(&self, name: &str, dependencies: &[String]) {
+        self.krate_with_features(name, "", dependencies);
+    }
+
+    /// Like [`Scratch::krate`], with `[features]` lines.
+    fn krate_with_features(&self, name: &str, features: &str, dependencies: &[String]) {
         let directory = self.0.join(name);
         fs::create_dir_all(directory.join("src")).expect("create crate directory");
         fs::write(directory.join("src/lib.rs"), "").expect("write lib.rs");
         let manifest = format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\nlicense = \"AGPL-3.0-only\"\npublish = false\n\n[workspace]\n\n[dependencies]\n{}\n",
+            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\nlicense = \"AGPL-3.0-only\"\npublish = false\n\n[workspace]\n\n[features]\n{features}\n[dependencies]\n{}\n",
             dependencies.join("\n")
         );
         fs::write(directory.join("Cargo.toml"), manifest).expect("write Cargo.toml");
@@ -213,6 +219,102 @@ fn a_crate_without_banned_dependencies_passes_cargo_deny() {
             "{}:\n{}",
             policy.display(),
             text(&output)
+        );
+    }
+}
+
+/// PS-837: the root policy bans the crate `clap_derive` itself, so a direct
+/// dependency on it fails even without the `derive` feature of `clap`.
+#[test]
+fn a_direct_dependency_on_clap_derive_fails_cargo_deny() {
+    let root_policy = repository_root().join("deny.toml");
+    let scratch = Scratch::new("clap-derive");
+    scratch.krate("clap_derive", &[]);
+    scratch.krate("ours", &[path_dependency("clap_derive")]);
+    let output = scratch.check_bans("ours", &root_policy);
+    let report = text(&output);
+    assert!(!output.status.success(), "clap_derive passed:\n{report}");
+    assert!(
+        report.contains("crate 'clap_derive = 0.0.0' is explicitly banned"),
+        "{report}"
+    );
+}
+
+/// PS-837: the features of `clap` that switch the derive macros on, as the
+/// `[[bans.features]]` table of the root `deny.toml` lists them.
+const DENIED_CLAP_FEATURES: &[&str] = &["derive", "unstable-doc", "unstable-markdown"];
+
+/// A `clap` stub with every feature name the policy mentions, plus `env`, the
+/// one feature the workspace uses.
+fn clap_stub(scratch: &Scratch) {
+    scratch.krate_with_features(
+        "clap",
+        "derive = []\nunstable-doc = []\nunstable-markdown = []\nenv = []\n",
+        &[],
+    );
+}
+
+/// A crate that asks `clap` for the given features.
+fn clap_user(scratch: &Scratch, features: &[&str]) {
+    let quoted: Vec<String> = features
+        .iter()
+        .map(|feature| format!("\"{feature}\""))
+        .collect();
+    scratch.krate(
+        "ours",
+        &[format!(
+            "clap = {{ path = \"../clap\", default-features = false, features = [{}] }}",
+            quoted.join(", ")
+        )],
+    );
+}
+
+#[test]
+fn the_root_policy_denies_every_listed_clap_feature() {
+    let policy = fs::read_to_string(repository_root().join("deny.toml")).expect("deny.toml");
+    let table = policy
+        .split("[[bans.features]]")
+        .skip(1)
+        .find(|table| table.trim_start().starts_with("crate = \"clap\""))
+        .expect("a [[bans.features]] table for clap");
+    for feature in DENIED_CLAP_FEATURES {
+        assert!(
+            table.contains(&format!("\"{feature}\"")),
+            "{feature} not denied"
+        );
+    }
+}
+
+/// Positive control: the one feature the workspace uses passes.
+#[test]
+fn clap_with_only_the_env_feature_passes_cargo_deny() {
+    let scratch = Scratch::new("clap-env");
+    clap_stub(&scratch);
+    clap_user(&scratch, &["env"]);
+    let output = scratch.check_bans("ours", &repository_root().join("deny.toml"));
+    assert!(
+        output.status.success(),
+        "the env feature fails:\n{}",
+        text(&output)
+    );
+}
+
+/// Each denied feature planted on its own fails with the feature-ban error.
+#[test]
+fn each_denied_clap_feature_fails_cargo_deny() {
+    let root_policy = repository_root().join("deny.toml");
+    for denied in DENIED_CLAP_FEATURES {
+        let scratch = Scratch::new(&format!("clap-{denied}"));
+        clap_stub(&scratch);
+        clap_user(&scratch, &["env", denied]);
+        let output = scratch.check_bans("ours", &root_policy);
+        let report = text(&output);
+        assert!(!output.status.success(), "{denied} passed:\n{report}");
+        assert!(
+            report.contains(&format!(
+                "feature '{denied}' for crate 'clap = 0.0.0' is explicitly denied"
+            )),
+            "{denied}:\n{report}"
         );
     }
 }

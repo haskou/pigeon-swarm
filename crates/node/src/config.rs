@@ -12,10 +12,14 @@ use std::{
     time::Duration,
 };
 
-use clap::{Parser, Subcommand};
+use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 
+mod builder;
 mod connection_limits;
+mod definition;
+mod extract;
+mod id;
 mod identity_admission;
 mod intro;
 mod linking;
@@ -66,7 +70,7 @@ pub fn parse_peer_addr(text: &str) -> Result<PeerAddr, String> {
 }
 
 /// What `pigeon-node` does besides running the node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     /// Exit 0 only when the node on `--data-dir` is listening and its store is
     /// writable; otherwise print why on stderr and exit 1. Meant for container
@@ -75,63 +79,38 @@ pub enum Command {
 }
 
 /// `pigeon-node` command line.
-#[derive(Debug, Clone, Parser)]
-#[command(
-    name = "pigeon-node",
-    version,
-    about = "Pigeon Swarm node (public network)"
-)]
+#[derive(Debug, Clone)]
 pub struct Config {
     /// Subcommand; without one the node runs.
-    #[command(subcommand)]
     pub command: Option<Command>,
 
     /// Address to listen on (repeatable, or comma-separated in the env var).
-    #[arg(
-        long = "listen",
-        env = "PIGEON_LISTEN",
-        value_delimiter = ',',
-        default_values = ["/ip4/0.0.0.0/tcp/0", "/ip4/0.0.0.0/udp/0/quic-v1"]
-    )]
     pub listen: Vec<Multiaddr>,
 
     /// Peer to join, as `/.../p2p/<peer-id>` (repeatable, or comma-separated).
-    #[arg(
-        long = "peer",
-        env = "PIGEON_PEERS",
-        value_delimiter = ',',
-        value_parser = parse_peer_addr
-    )]
     pub peers: Vec<PeerAddr>,
 
     /// Directory for the mailbox database and the status file `health` reads.
-    #[arg(long, env = "PIGEON_DATA_DIR", default_value = "data", global = true)]
     pub data_dir: PathBuf,
 
     /// Quota: most blob bytes the node stores in total.
-    #[arg(long, env = "PIGEON_MAX_TOTAL_BYTES", default_value_t = 1 << 30)]
     pub max_total_bytes: u64,
 
     /// Quota: most blobs in one mailbox.
-    #[arg(long, env = "PIGEON_MAX_BLOBS_PER_MAILBOX", default_value_t = 10_000)]
     pub max_blobs_per_mailbox: u32,
 
     /// Seconds between attempts to reconnect to `--peer`s that are down.
-    #[arg(long, env = "PIGEON_REDIAL_SECS", default_value_t = 5)]
     pub redial_secs: u64,
 
     /// Seconds one mailbox request (up to a 256 KiB blob) may take.
-    #[arg(long, env = "PIGEON_REQUEST_TIMEOUT_SECS", default_value_t = 30)]
     pub request_timeout_secs: u64,
 
     /// Seconds an idle connection is kept before it is closed.
-    #[arg(long, env = "PIGEON_IDLE_TIMEOUT_SECS", default_value_t = 60)]
     pub idle_timeout_secs: u64,
 
     /// Seconds a read challenge stays valid after the node issues it. At most
     /// 300 (user decision 2026-10-22, spec §4.5). A value that overflows the
     /// system clock range stops the node at startup.
-    #[arg(long, env = "PIGEON_CHALLENGE_TTL_SECS", default_value_t = 30)]
     pub challenge_ttl_secs: u64,
 
     /// Most read challenges open at once over all peers. At the limit the
@@ -140,129 +119,122 @@ pub struct Config {
     /// one time to live can make another reader ask again (see
     /// `crate::challenge`, PS-128). At most 262144 (user decision 2026-10-22,
     /// spec §4.5).
-    #[arg(long, env = "PIGEON_MAX_CHALLENGES", default_value_t = 65536)]
     pub max_challenges: usize,
 
     /// Most read challenges open at once for one peer; beyond it that peer's
     /// own oldest is dropped. Must not exceed `--max-challenges`.
-    #[arg(long, env = "PIGEON_MAX_CHALLENGES_PER_PEER", default_value_t = 16)]
     pub max_challenges_per_peer: usize,
 
     /// Most established incoming connections over all sources (user decision
     /// 2026-10-23, spec §4.5). Over it a new connection is refused before any
     /// stream exists.
-    #[arg(long, env = "PIGEON_MAX_INCOMING_CONNECTIONS", default_value_t = 512)]
     pub max_incoming_connections: u32,
 
     /// Most incoming connections still in their handshake over all sources
     /// (user decision 2026-10-23, spec §4.5).
-    #[arg(long, env = "PIGEON_MAX_PENDING_INCOMING", default_value_t = 128)]
     pub max_pending_incoming: u32,
 
     /// Most established connections to one peer, in both directions (user
     /// decision 2026-10-23, spec §4.5). Must not exceed
     /// `--max-incoming-connections`.
-    #[arg(long, env = "PIGEON_MAX_CONNECTIONS_PER_PEER", default_value_t = 4)]
     pub max_connections_per_peer: u32,
 
     /// Most incoming connections, pending and established, from one source
     /// prefix (user decision 2026-10-23, spec §4.5). Must not exceed
     /// `--max-incoming-connections`.
-    #[arg(long, env = "PIGEON_MAX_INCOMING_PER_PREFIX", default_value_t = 16)]
     pub max_incoming_per_prefix: u32,
 
     /// Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the
     /// exact address (user decision 2026-10-23, spec §4.5).
-    #[arg(long, env = "PIGEON_IPV4_PREFIX_BITS", default_value_t = 32)]
     pub ipv4_prefix_bits: u8,
 
     /// Bits of an IPv6 address that form its source prefix, 1 to 128 (user
     /// decision 2026-10-23, spec §4.5: 56, the size of a residential
     /// allocation).
-    #[arg(long, env = "PIGEON_IPV6_PREFIX_BITS", default_value_t = 56)]
     pub ipv6_prefix_bits: u8,
 
     /// Mailbox requests per second one connection may sustain (user decision
     /// 2026-10-23, spec §4.5). A request over the rate is dropped unanswered.
-    #[arg(long, env = "PIGEON_REQUESTS_PER_SECOND", default_value = "10")]
     pub requests_per_second: NonZeroU32,
 
     /// Mailbox requests one connection may send at once after being idle (user
     /// decision 2026-10-23, spec §4.5).
-    #[arg(long, env = "PIGEON_REQUEST_BURST", default_value = "20")]
     pub request_burst: NonZeroU32,
 
     /// Allow identities to register new mailboxes through this node (spec §4.5).
     /// Off unless set: a node whose owner did not opt in registers nobody.
     /// Needs `--max-mailboxes`.
-    #[arg(long, env = "PIGEON_ALLOW_NEW_MAILBOXES")]
     pub allow_new_mailboxes: bool,
 
     /// Most mailboxes the node keeps. Over it a new registration gets an
     /// explicit quota error and no mailbox is removed. No default: the spec
     /// gives no number, so the owner must choose one; required with
     /// `--allow-new-mailboxes` and meaningless without it.
-    #[arg(long, env = "PIGEON_MAX_MAILBOXES")]
     pub max_mailboxes: Option<u64>,
 
     /// Who may bring a new identity in through this node (PS-371).
-    #[command(flatten)]
     pub identity_admission: IdentityAdmissionArgs,
 
     /// One-time prekeys one requester (source prefix) may take per hour from
     /// one device (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60.
-    #[arg(long, env = "PIGEON_PREKEY_REQUESTER_PER_HOUR", default_value_t = 10)]
     pub prekey_requester_per_hour: u32,
 
     /// One-time prekeys one requester may take from one device at once after
     /// being idle (user decision 2026-10-24). 1 to 20, at most
     /// `--prekey-requester-per-hour`.
-    #[arg(long, env = "PIGEON_PREKEY_REQUESTER_BURST", default_value_t = 5)]
     pub prekey_requester_burst: u32,
 
     /// One-time prekeys handed out per hour for one device, over all requesters
     /// (user decision 2026-10-24). 1 to 1000, at least
     /// `--prekey-requester-per-hour`. At a limit the bundle is served without a
     /// one-time prekey.
-    #[arg(long, env = "PIGEON_PREKEY_TARGET_PER_HOUR", default_value_t = 200)]
     pub prekey_target_per_hour: u32,
 
     /// Most one-time prekeys the node holds for one device (ADR 0014 section
     /// 2.7). 1 to 100, the wire maximum of one batch.
-    #[arg(
-        long,
-        env = "PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE",
-        default_value_t = 100
-    )]
     pub max_one_time_prekeys_per_device: u32,
 
     /// The intro queues: budget, linking reserve, expiry and limiter (PS-499).
-    #[command(flatten)]
     pub intro: IntroArgs,
 
     /// The write check of a `Put`: the replay window (PS-497).
-    #[command(flatten)]
     pub write: WriteArgs,
 
     /// Seconds between refreshes of the health status the node publishes.
-    #[arg(
-        long,
-        env = "PIGEON_STATUS_INTERVAL_SECS",
-        default_value_t = 5,
-        global = true
-    )]
     pub status_interval_secs: u64,
 
     /// Seconds after which `health` treats an unrefreshed status as stale; it
     /// must exceed `--status-interval-secs`, or a healthy node would flap.
-    #[arg(
-        long,
-        env = "PIGEON_STATUS_MAX_AGE_SECS",
-        default_value_t = 15,
-        global = true
-    )]
     pub status_max_age_secs: u64,
 }
+
+impl CommandFactory for Config {
+    fn command() -> clap::Command {
+        definition::command()
+    }
+
+    /// The same definition: nothing here updates a parsed value in place.
+    fn command_for_update() -> clap::Command {
+        definition::command()
+    }
+}
+
+impl FromArgMatches for Config {
+    fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+        Self::from_arg_matches_mut(&mut matches.clone())
+    }
+
+    fn from_arg_matches_mut(matches: &mut ArgMatches) -> Result<Self, clap::Error> {
+        Ok(extract::config(matches)?)
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
+impl Parser for Config {}
 
 impl Config {
     /// Rejects values that cannot work.
@@ -450,6 +422,9 @@ impl Config {
         Duration::from_secs(self.idle_timeout_secs)
     }
 }
+
+#[cfg(test)]
+mod flag_tests;
 
 #[cfg(test)]
 mod tests {

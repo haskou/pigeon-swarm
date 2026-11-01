@@ -11,9 +11,13 @@
 
 use std::num::NonZeroU64;
 
-use clap::Args;
+use clap::{Arg, ArgAction, ArgMatches, value_parser};
 use pigeon_proto::identity_records::{MAX_NETWORK_ID_BYTES, NetworkId};
 
+use super::{
+    builder::{ExtractError, option, optional, repeated, switch},
+    id,
+};
 use crate::records::identity_doc::{IdentityAdmission, ServedNetworks};
 
 /// Why the flags of the admission of new identities do not make a policy. The
@@ -41,36 +45,80 @@ pub enum IdentityAdmissionError {
 }
 
 /// The raw flags; [`IdentityAdmissionArgs::policy`] validates them.
-#[derive(Args, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct IdentityAdmissionArgs {
     /// Allow identities to enter a network through this node: it then takes the
     /// first `IdentityDoc` of an unknown account that a client submits (spec
     /// §4.5). Off unless set. Needs `--max-identities` and `--served-network`.
     /// It gates only identities that enter through this node, not records that
     /// arrive by replication or by a bridge.
-    #[arg(long, env = "PIGEON_ALLOW_NEW_IDENTITIES")]
     pub allow_new_identities: bool,
 
     /// Most identities that entered through this node. Over it a first
     /// `IdentityDoc` gets an explicit quota error and nothing is removed. No
     /// default: the spec gives no number, so the owner must choose one;
     /// required with `--allow-new-identities` and meaningless without it.
-    #[arg(long, env = "PIGEON_MAX_IDENTITIES")]
     pub max_identities: Option<u64>,
 
     /// A network this node serves, as the hexadecimal of its id (1 to 255
     /// bytes; repeatable, or comma-separated in the env var). A first
     /// `IdentityDoc` is taken only if it lists one of them. Needed with
     /// `--allow-new-identities`, meaningless without it.
-    #[arg(
-        long = "served-network",
-        env = "PIGEON_SERVED_NETWORKS",
-        value_delimiter = ','
-    )]
     pub served_networks: Vec<String>,
 }
 
 impl IdentityAdmissionArgs {
+    /// The arguments of these flags, in the order of the help.
+    pub(super) fn arguments() -> [Arg; 3] {
+        [
+            option(
+                id::ALLOW_NEW_IDENTITIES,
+                "allow-new-identities",
+                "ALLOW_NEW_IDENTITIES",
+                "PIGEON_ALLOW_NEW_IDENTITIES",
+                "Allow identities to enter a network through this node: it then takes the first \
+             `IdentityDoc` of an unknown account that a client submits (spec §4.5). Off unless \
+             set. Needs `--max-identities` and `--served-network`. It gates only identities \
+             that enter through this node, not records that arrive by replication or by a \
+             bridge",
+            )
+            .action(ArgAction::SetTrue),
+            option(
+                id::MAX_IDENTITIES,
+                "max-identities",
+                "MAX_IDENTITIES",
+                "PIGEON_MAX_IDENTITIES",
+                "Most identities that entered through this node. Over it a first `IdentityDoc` \
+             gets an explicit quota error and nothing is removed. No default: the spec gives \
+             no number, so the owner must choose one; required with `--allow-new-identities` \
+             and meaningless without it",
+            )
+            .value_parser(value_parser!(u64)),
+            option(
+                id::SERVED_NETWORKS,
+                "served-network",
+                "SERVED_NETWORKS",
+                "PIGEON_SERVED_NETWORKS",
+                "A network this node serves, as the hexadecimal of its id (1 to 255 bytes; \
+             repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken \
+             only if it lists one of them. Needed with `--allow-new-identities`, meaningless \
+             without it",
+            )
+            .action(ArgAction::Append)
+            .value_delimiter(',')
+            .value_parser(value_parser!(String)),
+        ]
+    }
+
+    /// Reads the flags out of the matches of [`Self::arguments`].
+    pub(super) fn from_matches(matches: &mut ArgMatches) -> Result<Self, ExtractError> {
+        Ok(Self {
+            allow_new_identities: switch(matches, id::ALLOW_NEW_IDENTITIES)?,
+            max_identities: optional::<u64>(matches, id::MAX_IDENTITIES)?,
+            served_networks: repeated::<String>(matches, id::SERVED_NETWORKS)?,
+        })
+    }
+
     /// The policy these flags ask for.
     ///
     /// # Errors

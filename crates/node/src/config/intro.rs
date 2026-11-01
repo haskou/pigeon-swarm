@@ -8,73 +8,182 @@
 //! quota under 256 MiB gives a budget under the 16 MiB floor, and the node
 //! refuses to start until the operator sets the budget.
 
-use clap::Args;
+use clap::{Arg, ArgMatches, value_parser};
 
-use super::linking::LinkingArgs;
+use super::{
+    builder::{ExtractError, option, optional, required},
+    id,
+    linking::LinkingArgs,
+};
 use crate::intro::{
     IntroLimits, IntroLimitsError, IntroSettings,
     sweep::{ExpirySweepInterval, SweepIntervalError},
 };
 
 /// The raw flags; [`IntroArgs::limits`] validates them.
-#[derive(Args, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct IntroArgs {
     /// Bytes of the intro storage budget, separate from the mailbox quota
     /// (user decision 2026-10-24, Q6). At least 16 MiB. Default: 1/16 of
     /// `--max-total-bytes`.
-    #[arg(long, env = "PIGEON_INTRO_BUDGET_BYTES")]
     pub intro_budget_bytes: Option<u64>,
 
     /// Bytes of the intro budget reserved for temporary linking queues (user
     /// decision 2026-10-24, Q10). At least 1 MiB. Default: 1/16 of the intro
     /// budget.
-    #[arg(long, env = "PIGEON_INTRO_LINKING_RESERVE_BYTES")]
     pub intro_linking_reserve_bytes: Option<u64>,
 
     /// Days after which an unread intro blob is deleted (user decision
     /// 2026-10-24, Q9). 1 to 30.
-    #[arg(long, env = "PIGEON_INTRO_EXPIRY_DAYS", default_value_t = 30)]
     pub intro_expiry_days: u32,
 
     /// Seconds between two sweeps that delete the expired intro blobs and give
     /// their budget back (PS-515). 60 to 86400. An expired blob is never served
     /// whether or not a sweep ran; the sweep only frees the space of queues that
     /// nobody writes to or reads.
-    #[arg(long, env = "PIGEON_INTRO_EXPIRY_SWEEP_SECS", default_value_t = 3600)]
     pub intro_expiry_sweep_secs: u64,
 
     /// Intro tickets one requester (source prefix) may take per hour for one
     /// device (user decision 2026-10-24, Q1). 1 to 60.
-    #[arg(long, env = "PIGEON_INTRO_REQUESTER_PER_HOUR", default_value_t = 10)]
     pub intro_requester_per_hour: u32,
 
     /// Intro tickets one requester may take for one device at once after being
     /// idle (Q1). 1 to 20, at most `--intro-requester-per-hour`.
-    #[arg(long, env = "PIGEON_INTRO_REQUESTER_BURST", default_value_t = 5)]
     pub intro_requester_burst: u32,
 
     /// Intro tickets issued per hour for one device, over all requesters (Q1).
     /// 1 to 1000, at least `--intro-requester-per-hour`.
-    #[arg(long, env = "PIGEON_INTRO_TARGET_PER_HOUR", default_value_t = 200)]
     pub intro_target_per_hour: u32,
 
     /// Intro tickets one source prefix may take per hour over all devices
     /// (user decision 2026-10-24, Q7). 1 to 1000.
-    #[arg(long, env = "PIGEON_INTRO_PREFIX_PER_HOUR", default_value_t = 100)]
     pub intro_prefix_per_hour: u32,
 
     /// Intro tickets one source prefix may take over all devices at once after
     /// being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour`.
-    #[arg(long, env = "PIGEON_INTRO_PREFIX_BURST", default_value_t = 20)]
     pub intro_prefix_burst: u32,
 
     /// The publish rate of the temporary linking bundles (PS-616); nested here
     /// so the settings of the intro queues stay in one place.
-    #[command(flatten)]
     pub linking: LinkingArgs,
 }
 
 impl IntroArgs {
+    /// The arguments of these flags, then those of the linking publish rate
+    /// nested here, in the order of the help.
+    pub(super) fn arguments() -> Vec<Arg> {
+        let mut arguments = vec![
+            option(
+                id::INTRO_BUDGET_BYTES,
+                "intro-budget-bytes",
+                "INTRO_BUDGET_BYTES",
+                "PIGEON_INTRO_BUDGET_BYTES",
+                "Bytes of the intro storage budget, separate from the mailbox quota (user decision \
+             2026-10-24, Q6). At least 16 MiB. Default: 1/16 of `--max-total-bytes`",
+            )
+            .value_parser(value_parser!(u64)),
+            option(
+                id::INTRO_LINKING_RESERVE_BYTES,
+                "intro-linking-reserve-bytes",
+                "INTRO_LINKING_RESERVE_BYTES",
+                "PIGEON_INTRO_LINKING_RESERVE_BYTES",
+                "Bytes of the intro budget reserved for temporary linking queues (user decision \
+             2026-10-24, Q10). At least 1 MiB. Default: 1/16 of the intro budget",
+            )
+            .value_parser(value_parser!(u64)),
+            option(
+                id::INTRO_EXPIRY_DAYS,
+                "intro-expiry-days",
+                "INTRO_EXPIRY_DAYS",
+                "PIGEON_INTRO_EXPIRY_DAYS",
+                "Days after which an unread intro blob is deleted (user decision 2026-10-24, Q9). \
+             1 to 30",
+            )
+            .value_parser(value_parser!(u32))
+            .default_value("30"),
+            option(
+                id::INTRO_EXPIRY_SWEEP_SECS,
+                "intro-expiry-sweep-secs",
+                "INTRO_EXPIRY_SWEEP_SECS",
+                "PIGEON_INTRO_EXPIRY_SWEEP_SECS",
+                "Seconds between two sweeps that delete the expired intro blobs and give their \
+             budget back (PS-515). 60 to 86400. An expired blob is never served whether or not \
+             a sweep ran; the sweep only frees the space of queues that nobody writes to or \
+             reads",
+            )
+            .value_parser(value_parser!(u64))
+            .default_value("3600"),
+            option(
+                id::INTRO_REQUESTER_PER_HOUR,
+                "intro-requester-per-hour",
+                "INTRO_REQUESTER_PER_HOUR",
+                "PIGEON_INTRO_REQUESTER_PER_HOUR",
+                "Intro tickets one requester (source prefix) may take per hour for one device \
+             (user decision 2026-10-24, Q1). 1 to 60",
+            )
+            .value_parser(value_parser!(u32))
+            .default_value("10"),
+            option(
+                id::INTRO_REQUESTER_BURST,
+                "intro-requester-burst",
+                "INTRO_REQUESTER_BURST",
+                "PIGEON_INTRO_REQUESTER_BURST",
+                "Intro tickets one requester may take for one device at once after being idle \
+             (Q1). 1 to 20, at most `--intro-requester-per-hour`",
+            )
+            .value_parser(value_parser!(u32))
+            .default_value("5"),
+            option(
+                id::INTRO_TARGET_PER_HOUR,
+                "intro-target-per-hour",
+                "INTRO_TARGET_PER_HOUR",
+                "PIGEON_INTRO_TARGET_PER_HOUR",
+                "Intro tickets issued per hour for one device, over all requesters (Q1). 1 to \
+             1000, at least `--intro-requester-per-hour`",
+            )
+            .value_parser(value_parser!(u32))
+            .default_value("200"),
+            option(
+                id::INTRO_PREFIX_PER_HOUR,
+                "intro-prefix-per-hour",
+                "INTRO_PREFIX_PER_HOUR",
+                "PIGEON_INTRO_PREFIX_PER_HOUR",
+                "Intro tickets one source prefix may take per hour over all devices (user decision \
+             2026-10-24, Q7). 1 to 1000",
+            )
+            .value_parser(value_parser!(u32))
+            .default_value("100"),
+            option(
+                id::INTRO_PREFIX_BURST,
+                "intro-prefix-burst",
+                "INTRO_PREFIX_BURST",
+                "PIGEON_INTRO_PREFIX_BURST",
+                "Intro tickets one source prefix may take over all devices at once after being \
+             idle (Q7). 1 to 100, at most `--intro-prefix-per-hour`",
+            )
+            .value_parser(value_parser!(u32))
+            .default_value("20"),
+        ];
+        arguments.extend(LinkingArgs::arguments());
+        arguments
+    }
+
+    /// Reads the flags out of the matches of [`Self::arguments`].
+    pub(super) fn from_matches(matches: &mut ArgMatches) -> Result<Self, ExtractError> {
+        Ok(Self {
+            intro_budget_bytes: optional::<u64>(matches, id::INTRO_BUDGET_BYTES)?,
+            intro_linking_reserve_bytes: optional::<u64>(matches, id::INTRO_LINKING_RESERVE_BYTES)?,
+            intro_expiry_days: required::<u32>(matches, id::INTRO_EXPIRY_DAYS)?,
+            intro_expiry_sweep_secs: required::<u64>(matches, id::INTRO_EXPIRY_SWEEP_SECS)?,
+            intro_requester_per_hour: required::<u32>(matches, id::INTRO_REQUESTER_PER_HOUR)?,
+            intro_requester_burst: required::<u32>(matches, id::INTRO_REQUESTER_BURST)?,
+            intro_target_per_hour: required::<u32>(matches, id::INTRO_TARGET_PER_HOUR)?,
+            intro_prefix_per_hour: required::<u32>(matches, id::INTRO_PREFIX_PER_HOUR)?,
+            intro_prefix_burst: required::<u32>(matches, id::INTRO_PREFIX_BURST)?,
+            linking: LinkingArgs::from_matches(matches)?,
+        })
+    }
+
     /// The time between two expiry sweeps, validated.
     ///
     /// # Errors

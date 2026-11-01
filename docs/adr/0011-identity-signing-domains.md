@@ -657,10 +657,10 @@ used everywhere (spec §4.5 too):
 
 - `IdentityDoc`: 5 406 + n bytes for one network id of n bytes (34 account id, 2 version, 35 identity key, 1 955
   ML-DSA-65 key, 66 classical signature, 3 312 ML-DSA-65 signature, 2 + n network id): **5 414 bytes** for an 8-byte
-  id; 258 bytes per network id of 255 bytes, about 21.4 KiB at 64 of them.
+  id; 258 bytes per network id of 255 bytes, so the exact encoded maximum is 5 404 + 64 x 258 = **21 916 bytes, about 21.4 KiB** at 64 of them. The compile-time bound `MAX_IDENTITY_DOC_ENCODED` (22 550 bytes, `crates/proto/src/identity_records/limits.rs`) is looser on purpose (it allows generous protobuf framing per field); it is a bound, not a measurement.
 - `DeviceList`: 3 414 bytes plus 39 per listed entry (41 per revoked one): **3 492 bytes** with two listed devices;
   about 44.3 KiB at 1 024 entries.
-- **Records with one 8-byte network id and two devices: 8 906 bytes, about 8.7 KiB.** The frame adds 73 bytes (version
+- **Records with one 8-byte network id and two devices: 8 906 bytes, about 8.7 KiB; about 8.8 KiB with the frame.** The frame adds 73 bytes (version
   byte, 64-byte binding, two 4-byte lengths), so the frame without its payload is 8 979 bytes.
 - The 16 KiB bucket has 13 307 bytes of payload room (13 312 bytes of padded plaintext, `PADDED_PLAINTEXT_BYTES[1]`,
   minus the 5-byte padding header): **4 328 bytes, about 4.2 KiB, are left for the message payload.** The frame alone
@@ -1779,3 +1779,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-29 | PS-745 (technical-director) | Status line updated 2026-10-29 (PS-745): the 2.7 status "Proposed ... awaiting review" is replaced: 2.7 is Accepted as a design because card PS-542 is Done (technical-director review and QA verification, 2026-10-24); the external review of the governance log (spec §4.6) is still pending and ADR 0024 (Proposed) amends 2.7. The header status line says the same. No rule of this ADR changes |
 | 2026-10-29 | PS-758 (crypto-engineer CE-PS758; guard replacement plan row C16) | 2.6 I1 and V5: the account-only exemption is held by visibility instead of a source test; see "The exemption is private to its two constructors" in the V5 bullet. No rule changes |
 | 2026-10-30 | PS-327 (technical-director) | 2.6, profile images: the client-side check that a received image matches what its descriptor declares points to PS-373 (received images: cache, decode concurrency cap, `DisplayPng` and core wiring), not to PS-300, which was dropped. No rule changes |
+| 2026-11-01 | PS-480 (technical-director; documentation, no decision changed) | 2.6 size list: the `IdentityDoc` bullet keeps the exact encoded maximum, 21 916 bytes (5 404 + 64 x 258), about 21.4 KiB, and cites the compile-time bound `MAX_IDENTITY_DOC_ENCODED` = 22 550 bytes of `limits.rs` as a bound, never as a measurement (the 22.0 KiB figure of the PS-477 review history is that bound); the two-device bullet adds about 8.8 KiB with the frame (8 979 bytes) next to the 8.7 KiB of the records alone |

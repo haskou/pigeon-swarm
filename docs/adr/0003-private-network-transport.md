@@ -532,6 +532,7 @@ Open points for other cards:
 | r4a | 2026-10-23 | TD-PS018 (rework) | The R2 sentence on applying the decision-log entry "with the acceptance" is marked superseded by r4; questions 2 and 3 of section 6 are no longer called answered: interim default off, to be confirmed by the user; question 1 goes on the M0 gate agenda; pending marker "pending user sign-off (ADR 0003 §6 q1)" added to the places in the spec and in ADR 0009 that read as decided |
 | r5 | 2026-10-23 | TD-PS196 | **Accepted**, on the user's sign-off of 2026-10-23: q1 accepted (QUIC optional per private network, with a warning on turning it on), q2 default off confirmed, q3 confirmed with q2 (M0 gate decision 2). Status, 3.6, section 4 (warning requirement), section 6, the section 9 and Appendix A notes updated; the "pending user sign-off" and "to be confirmed" wording removed. Spec: decision-log row, §4.2, §4.6, §6.3, §9 and the S3 and S7 rows of §8 updated; ADR 0009 status, 2.2 and 2.4 updated. No technical decision changed |
 | r5a | 2026-10-23 | TD-PS196 (rework, security-lead) | Precondition recorded in 3.6 and the Status: the switch is not offered in the UI, CLI or SDK until PS-182 and PS-190 are Done (E1 alone is not enough; Retry waits for PS-183); q3 recorded as confirmed by the user with q2 (M0 gate decision 2); warning content, timing and surfaces in spec §4.6. No technical decision changed |
+| r6 | 2026-11-01 | TD-PS480 | Appendix A.5: the single rendezvous label of the first draft is removed from the Replace and With blocks (ADR 0010 replaced it with the registered labels of its §2.3.3); a note records it. No decision changed |
 
 ---
 
@@ -717,16 +718,18 @@ contradicts them. Every block has the same three labels:
 
 **Anchor:** §4.3.1 item 4, the "Private networks" sub-bullet (insertion of a continuation line).
 
+[R6, PS-480] The first draft of this bullet named a single label for the rendezvous key, which ADR 0010 replaced (the registered labels of ADR 0010 §2.3.3, one per key, with epoch and slot). Both blocks below now carry the ADR 0010 wording of the key and the record; the sentence appended in **With** is the one the spec carries (§4.3.1 item 4, as rewritten by ADR 0010 and PS-480).
+
 **Replace:**
 
 ```
-   - **Private networks:** the rendezvous key is derived from the network secret (`HKDF(psk, "pigeon.rendezvous.v1")`, rotating when the key changes) and the record is encrypted with the network key. Only members can find each other, and their nodes cannot be enumerated from outside.
+   - **Private networks:** the rendezvous name keys are derived from the network secret with the registered labels of ADR 0010 §2.3.3 (rotating every epoch and when the key changes) and the record is encrypted with a key derived from the same secret. Only members can find each other, and their nodes cannot be enumerated from outside.
 ```
 
 **With:**
 
 ```
-   - **Private networks:** the rendezvous key is derived from the network secret (`HKDF(psk, "pigeon.rendezvous.v1")`, rotating when the key changes) and the record is encrypted with the network key. Only members can find each other, and their nodes cannot be enumerated from outside.
+   - **Private networks:** the rendezvous name keys are derived from the network secret with the registered labels of ADR 0010 §2.3.3 (rotating every epoch and when the key changes) and the record is encrypted with a key derived from the same secret. Only members can find each other, and their nodes cannot be enumerated from outside.
      Each node's record lists its addresses in that network: TCP (`pnet`) and, if the network has QUIC turned on, QUIC.
 ```
 

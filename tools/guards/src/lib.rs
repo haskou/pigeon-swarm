@@ -66,14 +66,6 @@
 //!   names, see [`rngimpl::RNG_TRAIT_NAMES`]) outside the files the ADRs
 //!   approve ([`rngimpl::RNG_IMPL_SITES`]), a rename of such a trait, or an
 //!   `impl` whose trait the guard cannot read (PS-243; see [`rngimpl`]);
-//! - [`Rule::UnhedgedDeviceKey`]: in non-test code of every crate,
-//!   `DeviceAuthKey::generate` (the device key from the operating system
-//!   generator alone) outside the files where no profile is unlocked
-//!   ([`devicekey::UNHEDGED_SITES`]), an associated function of the type not
-//!   in [`devicekey::ASSOCIATED_FUNCTIONS`] or named outside its files, a
-//!   second name for the type (`use … as`, a `type` alias, a macro argument),
-//!   or `generate` reached through a path the guard cannot read (PS-724, ADR
-//!   0013 row 9; see [`devicekey`]);
 //! - [`Rule::MacroRng`]: a procedural-macro package that has `rand_core` in its
 //!   own dependency closure, inside the closure of a workspace member and not
 //!   in [`macrorng::APPROVED_MACRO_PACKAGES`]: a dependency macro can write an
@@ -130,7 +122,6 @@
 pub mod buildcode;
 pub mod cfgscan;
 pub mod clippybans;
-pub mod devicekey;
 pub mod drawsite;
 pub mod error;
 pub mod exceptions;

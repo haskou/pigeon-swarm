@@ -69,11 +69,6 @@ pub enum Rule {
     /// trait the guard cannot read (PS-243, ADR 0013 sections 3.1 and 3.6);
     /// see [`crate::rngimpl`].
     RngImpl,
-    /// A device authentication key made from the operating system generator
-    /// alone (`DeviceAuthKey::generate`) outside the files where no profile is
-    /// unlocked, or the type or `generate` named in a form the guard cannot
-    /// follow (PS-724, ADR 0013 row 9); see [`crate::devicekey`].
-    UnhedgedDeviceKey,
     /// A procedural-macro package with `rand_core` in its own dependency
     /// closure is in the closure of a workspace member and is not in
     /// `APPROVED_MACRO_PACKAGES` (PS-376, ADR 0013 section 3.8 rule 8); see
@@ -123,7 +118,6 @@ impl fmt::Display for Rule {
             Rule::TransitiveCrypto => "transitive-crypto",
             Rule::DrawSite => "draw-site",
             Rule::RngImpl => "rng-impl",
-            Rule::UnhedgedDeviceKey => "unhedged-device-key",
             Rule::MacroRng => "macro-rng",
             Rule::GeneratedCode => "generated-code",
             Rule::Membership => "membership",

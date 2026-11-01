@@ -87,6 +87,9 @@ PAC_MARKERS=(
     # The runtime holder of the `argon2-heavy` nextest group (PS-832); its hook is
     # `#[inline(never)]`, so its symbol carries `12argon2_group` in its path.
     argon2_group
+    # The OS-only device authentication key constructor for tests (PS-750); the
+    # product constructors are `generate_hedged` and `open_sealed`.
+    generate_for_tests
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is

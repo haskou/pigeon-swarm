@@ -860,6 +860,10 @@ ADR 0011 §2.7 points to this ADR for each of these (amendment of card PS-552 th
 9. "Requirements on PS-552": answered item by item in section 11.
 10. Which seals a node keeps and when it drops one (V3, S1, the seal bound and the side-entry bound): 2.9, "Seal
     keeping" (card PS-570).
+11. S4's refusal covers a seal of an administrator of the checkpoint's epoch state (the epoch-state test decides): a
+    seal held for the witnesses is no reason to refuse a checkpoint whose parent is the client's head (under R1 the only
+    ones the client approves), and a checkpoint on an older parent where that account is an administrator is still
+    refused (2.9, test W6 f; card PS-854).
 
 ### 2.18 Custom-construction checklist
 
@@ -1011,6 +1015,21 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
     the seed holder, `X` gets no honest vote, loses the provisional head and `N` is back in the gate set; with the seal
     after `X` is justified, `X` becomes final and `N` stays outside the gate. No exemption is added to make ADR 0011
     tests 1 a and 2 a pass with witnesses.
+  - f. **S4 on the replaced-administrator branch** (card PS-854; ADR 0011 §2.7 S4). Administrators `A`, `B`, `C`;
+    witnesses `H1` to `H4` (`n = 4`, `q = 3`). `B` and `C` replace `A` by `A′` at height `h` (`R`, approved by `B` and
+    `C`, checkpoint without `A`'s seal; `R` does not need `A`'s approval, so H4 c never applies to it). `R` holds the
+    provisional head and is not justified when `A`'s seal reaches the member nodes and `B`'s client (as a contact of
+    `A`, ADR 0022 §2.7). Expected: every node keeps the seal, held for the witnesses (`A` is an administrator after
+    `F`), and lists it nowhere; `B`'s client proposes no checkpoint for it and approves at `R` `C`'s operation, whose
+    checkpoint omits it (no checkpoint above `R` can list it, V5); the operation completes with `B` and `C` and becomes
+    final after `R`; every node drops the seal once `R` is final (`A` leaves the keeping set). Both orders of the seal
+    against the last head message for `R`: with the seal first it is pending until `R` holds the provisional head (`B`'s
+    client proposes no checkpoint at `h`: `R` is complete there, R3), and held for the witnesses after. The same with
+    two administrators `A` and `B` and the handover `R` (replace `A` by `A′`, approved by `A` and `B`) justified before
+    the seal reaches the witnesses: `B`'s client approves above `R` before `R` is final. **The S4 check of `B`'s client,
+    by epoch state** (a unit test of the check, apart from R1): a checkpoint whose parent is `R`'s parent (`A` an
+    administrator after it) and that omits `A`'s seal is refused; one whose parent is `R` or above it is not refused for
+    `A`'s seal.
 - **W7. A thief-hosted witness in a race.** `n = 3`, one thief-hosted witness that votes for both siblings: with the
   chosen quorum, no two conflicting entries are final in any delivery permutation (property test). Negative control:
   with option (a), the same permutations produce two final siblings (the test fails as expected).
@@ -1117,7 +1136,7 @@ witnesses); send the acknowledgement before storing the floor head (W26's acknow
 they are final (W10 or W11 fails); put O1 before the witness weights (W1, W3 or W4 fails); let a witness vote for an
 entry that needs a key whose seal it holds (W5 fails); drop a seal whose account is not an administrator after the
 provisional head instead of applying the keeping set of 2.9 (W6 c fails: `R_t` becomes final); answer the read-back
-with pending seals only (W6 c's read-back case fails: the first read-back returns "none" and a hand-over follows); remove the stay candidate from the provisional head (W5 fails);
+with pending seals only (W6 c's read-back case fails: the first read-back returns "none" and a hand-over follows); let S4 refuse a checkpoint for any seal the client holds, also one held for the witnesses (W6 f fails: `B`'s client approves nothing above `R`); drop the S4 refusal (W6 f's epoch-state check fails: the checkpoint at `R`'s parent that omits `A`'s seal is approved); remove the stay candidate from the provisional head (W5 fails);
 let the gate admit additions before finality (W12 fails); switch to a rotation's key before finality (W12 fails);
 verify approvals at final heights (W13's counting verifier fails); let a witness choose by O5 at a batch (W15 fails);
 drop the epoch floor of H6 (W16 fails); accept `0x03` with the admission threshold only (W10 fails).
@@ -1314,6 +1333,7 @@ of that row for PS-552: W3, W9 (a witness never breaks H1 or H2), W14 (the move 
 | 2026-10-25 | PS-552 (fix-before-QA list of the technical director's approval, TD-PS552R6) | 1: floor intake separate from the latest-head counter filter (2.4), with its bounds in 2.16 and the 2.18 DoS row. 2: H10 a re-checks acceptability (H4 c, not a sibling of a final entry) and work before signing, otherwise the intent lapses unsigned; 2.9 and W5 aligned. 3: the R-W2 row has three cells. 4: the long-run margin breaches (3 with H10 against 13, all R-W12 (ii)) reported in 2.7 and R-W12 |
 | 2026-11-01 | PS-570 (security lead SL-PS570) | Seal keeping stated once in 2.9: a node keeps a seal while its account is an administrator after the last final entry or after any entry on the path from it to the provisional head, and never drops it because the provisional head already follows an entry that removes the account (before: dropped by V3 when not an administrator after the provisional head, so an unjustified replacement that held the witness heads shed the seal that must beat it); kept seals split into pending and held for the witnesses; H4 c, the 2.9 relay rule, 2.15 sync and 2.17 item 10 point to it; W6 split into a to e (c: the replacement already holds most witness heads when the seal arrives, the seal wins and the witnesses keep filtering; e: ADR 0011 tests 1 a and 2 a with witnesses); one mutation control; the W-S row lists the W6 c case and seal keeping; ADR 0011 §2.7 V3, S1, the bounds and the amendment block point to 2.9 |
 | 2026-11-01 | PS-853 (security lead SL-PS853) | 2.9 "Pending and held for the witnesses": both are kept seals, dropped only when the account leaves `K`, and the read-back of ADR 0022 §2.7 path 6 (by `account_id`, one seal or "none") is answered with either and counts both, because the client cannot see which one a node holds. W6 c gains the read-back case (the honest witnesses' re-signed heads held back from every member node the client may read back from until its first read-back answer, so the node asked still heads for `R_t`: its answer carries `A`'s seal held for the witnesses; the client counts it, shows "delivered", not "frozen", then "frozen" once `R_t` loses the provisional head; "lost" in the run that ends as b). One mutation control: a read-back answered with pending seals only fails that case (the first read-back returns "none" and a hand-over follows); fix-before-Done list of TD-PS853R: that failure stated exactly, the held-back heads cover every node the client may ask |
+| 2026-11-01 | PS-854 (security lead SL-PS854) | 2.17 item 11 and test W6 f: ADR 0011 §2.7 S4's refusal covers a pending seal, a seal of an administrator of the checkpoint's epoch state; a seal held for the witnesses is no reason to refuse a checkpoint whose parent is the client's head (under R1 the only ones it approves), while a checkpoint on an older parent where that account is an administrator is still refused (the epoch-state test decides; fix-before-Done of TD-PS854R) (2.9). W6 f: `B` and `C` replace `A` without needing `A`'s approval, `R` holds the provisional head unjustified when `A`'s seal arrives; `B`'s client approves above `R`, every node keeps the seal held for the witnesses until `R` is final; the two-administrator handover justified first; the S4 check by epoch state. Two mutation controls (S4 refusing for a held seal; S4 dropped). Section 2.9 is unchanged |
 
 ## Appendix A. The checkers behind sections 2.5, 2.7 and 9
 

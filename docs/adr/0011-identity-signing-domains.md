@@ -1136,7 +1136,8 @@ competitors and incomplete messages below the last final entry are pruned (ADR 0
 W1, and tests 14, 16 and 17 hold when no witness has voted at that height; tests 1 a and 2 a hold as written only
 without witness information (their witness outcome is ADR 0024 test W6 e). **Which seals a node keeps, and when it
 drops one** (V3, S1, the seal bound and the side-entry bound below), is stated once, in ADR 0024 §2.9, "Seal keeping"
-(card PS-570). The requirements on PS-552 below are answered in ADR 0024 section 11.
+(card PS-570). S4's refusal is decided by the checkpoint's epoch state: a seal held for the witnesses is no reason to
+refuse a checkpoint whose parent is the client's head (ADR 0024 §2.9, test W6 f; card PS-854). The requirements on PS-552 below are answered in ADR 0024 section 11.
 
 **Why the earlier rules fail.** ADR 0022 §2.8 item 3 put every governance entry on one hash chain, including the
 entries below majority (a threshold-1 admission and the *administrator sealed* entry); it held entries at older
@@ -1357,7 +1358,14 @@ quorum-signed pair. Against a stolen key, finality cannot be reached from admini
   for nothing in that entry and in every later one.
 - **S4. Folding a seal into the spine, without spending a vote.** A proposer lists every valid pending seal it holds;
   a client that learns a seal while its proposal is open publishes a new version with the seal listed (R2). An
-  administrator's client refuses to approve a checkpoint that omits a valid seal it holds. When it holds a pending seal
+  administrator's client refuses to approve a checkpoint that omits a seal it holds of an administrator of that
+  checkpoint's epoch state (the state after its parent, where V5 makes the seal valid). The epoch-state test decides.
+  "Pending" in this rule means such a seal, and it equals pending as ADR 0024 §2.9 defines it (the one definition)
+  only because R1 puts the parent of every checkpoint the client approves at its head. So a seal held for the
+  witnesses (ADR 0024 §2.9) is no reason to refuse a checkpoint whose parent is the client's head: no checkpoint
+  there can list it (V5), and its account has no vote there (V2), so omitting it gives the sealed key nothing; a
+  checkpoint on an older parent where that account is an administrator is still refused (ADR 0024 test W6 f). When
+  it holds a pending seal
   and **no proposal is open at its head**, it proposes a checkpoint operation itself and approves checkpoint proposals
   without user action (a checkpoint adds no authority: every listed entry carries its own). Such an automatic approval
   never blocks its user: when the user approves another operation at that height, the client moves its vote to it
@@ -1640,7 +1648,7 @@ set on every node.
 4. **Seal against a spine entry that needs the sealed vote** (ADR 0022 card S6b): `Q` approved by `A` and `B` of
    `{A, B, C}`; with a checkpoint that omits `A`'s seal, `Q` is valid and the seal stays pending; with a checkpoint that
    lists it, `A`'s approval does not count and `Q` is invalid; both orders of arrival; every node converges. An honest
-   client holding the seal refuses to approve the omitting version.
+   client holding the pending seal refuses to approve the omitting version.
 5. **Voiding inside an epoch**: `A`'s admission and `A`'s seal in one epoch: void in both orders; listed together in a
    checkpoint, they make that spine entry invalid.
 6. **Two administrators** (`A` sealed, `B` honest): `B` alone folds the seal in with a checkpoint operation; before
@@ -1793,3 +1801,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-10-30 | PS-327 (technical-director) | 2.6, profile images: the client-side check that a received image matches what its descriptor declares points to PS-373 (received images: cache, decode concurrency cap, `DisplayPng` and core wiring), not to PS-300, which was dropped. No rule changes |
 | 2026-11-01 | PS-480 (technical-director; documentation, no decision changed) | 2.6 size list: the `IdentityDoc` bullet keeps the exact encoded maximum, 21 916 bytes (5 404 + 64 x 258), about 21.4 KiB, and cites the compile-time bound `MAX_IDENTITY_DOC_ENCODED` = 22 550 bytes of `limits.rs` as a bound, never as a measurement (the 22.0 KiB figure of the PS-477 review history is that bound); the two-device bullet adds about 8.8 KiB with the frame (8 979 bytes) next to the 8.7 KiB of the records alone |
 | 2026-11-01 | PS-570 (security lead SL-PS570) | 2.7: which seals a node keeps and when it drops one is stated once in ADR 0024 §2.9 ("Seal keeping"); V3, S1, the side-entry and seal bounds and the "Amended by ADR 0024" block point to it (before: S1 and V3 dropped a seal whose account was not an administrator after the canonical head, which with witnesses is the provisional head, so an unjustified replacement of the sealed administrator could shed the seal); tests 1 a and 2 a state that they hold as written only without witnesses, with the witness outcome in ADR 0024 test W6 e; the checklist's bypass row names the governance intake of seals that a member node stores by other paths (ADR 0022 §2.7 path 6 step 2; card S6, PS-042) |
+| 2026-11-01 | PS-854 (security lead SL-PS854; SL-PS853 follow-up, confirmed by TD-PS853R) | 2.7 S4: the refusal is conditioned on a pending seal, a seal of an administrator of the checkpoint's epoch state (V5; ADR 0024 §2.9), a seal held for the witnesses is no reason to refuse a checkpoint whose parent is the client's head (under R1 the only ones it approves), while a checkpoint on an older parent where that account is an administrator is still refused (the epoch-state test decides; fix-before-Done of TD-PS854R) (before: "omits a valid seal it holds" also covered a held seal that no checkpoint on that branch can list, so an honest administrator's client could approve nothing above an unfinalised replacement of the sealed account: a liveness failure); test 4 says "pending seal"; the "Amended by ADR 0024" block points to ADR 0024 test W6 f. **No security property changes:** S5 gives the sealed key a vote only in an entry whose state has its account as an administrator (V2), which is exactly where V5 makes the seal listable, so every checkpoint in which an omitted seal would leave the sealed key a vote is still refused; above a removal of the account its approvals count in no entry, an honest approval there adds nothing to an omitting quorum, and if that branch loses the provisional head everything above it loses too; an operation that adds the account again makes a kept seal of it pending again (ADR 0024 §2.9, "Pending and held for the witnesses"; a dropped one comes back by sync or the offer of ADR 0022 §2.7 path 6 step 2), so S4 refuses again from there |

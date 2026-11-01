@@ -28,6 +28,16 @@ FROM ${NODE_IMAGE} AS node
 FROM ${BASE}
 ARG WASM_BINDGEN_VERSION
 USER root
+# The keylint base, when selected, carries the pinned analysis nightly whose toolchain
+# stage requires wasm32-unknown-unknown. Install the target for every toolchain of the
+# base, so a base rebuilt under an unchanged tag cannot leave this image without it.
+RUN set -eu; \
+    for toolchain in $(rustup toolchain list | awk '{print $1}'); do \
+      rustup "+$toolchain" target add wasm32-unknown-unknown; \
+      rustup "+$toolchain" target list --installed | grep -qx 'wasm32-unknown-unknown' \
+        || { echo "dev: the $toolchain toolchain lacks the wasm32-unknown-unknown target" >&2; exit 1; }; \
+    done \
+ && chmod -R a+rX /usr/local/rustup
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 RUN apt-get update \
  && apt-get install -y --no-install-recommends chromium chromium-driver \

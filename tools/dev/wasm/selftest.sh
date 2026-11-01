@@ -7,7 +7,8 @@
 # (a check that always passes, one that ignores the expected count); the control
 # section requires the assertions to REJECT each mutant, so an assertion that
 # cannot fail cannot pass. Covers checks.sh and image.sh (image choice, lock
-# parsing, tag); the real Node and Chromium run is `just wasm`.
+# parsing, content-keyed tag, wasm target); the real Node and Chromium run is
+# `just wasm`.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -215,14 +216,86 @@ refused "two wasm-bindgen versions" wasm_bindgen_version "$work/lock"
 refused "no wasm-bindgen" wasm_bindgen_version "$work/lock"
 refused "no lock file" wasm_bindgen_version "$work/absent.lock"
 
+# The same base tag ("pigeon-ps796-nightly:<tag>") after a rebuild: same tag string,
+# another content id.
+base_before=sha256:1111111111111111111111111111111111111111111111111111111111111111
+base_after=sha256:2222222222222222222222222222222222222222222222222222222222222222
 printf 'FROM x\n' >"$work/Dockerfile"
-first=$(wasm_image_tag repo pigeon-dev:aaa 0.2.108 "$work/Dockerfile")
+first=$(wasm_image_tag repo "$base_before" 0.2.108 "$work/Dockerfile")
 [[ $first == repo:???????????? ]] || fail "tag shape: $first"
-[[ $first == "$(wasm_image_tag repo pigeon-dev:aaa 0.2.108 "$work/Dockerfile")" ]] || fail "tag is not stable"
-[[ $first != "$(wasm_image_tag repo pigeon-dev:bbb 0.2.108 "$work/Dockerfile")" ]] || fail "tag ignores the base image"
-[[ $first != "$(wasm_image_tag repo pigeon-dev:aaa 0.2.109 "$work/Dockerfile")" ]] || fail "tag ignores the wasm-bindgen version"
+[[ $first == "$(wasm_image_tag repo "$base_before" 0.2.108 "$work/Dockerfile")" ]] || fail "the same base image id must keep the tag"
+[[ $first != "$(wasm_image_tag repo "$base_after" 0.2.108 "$work/Dockerfile")" ]] || fail "a rebuilt base under the same tag (new id) must change the derived tag"
+[[ $first != "$(wasm_image_tag repo "$base_before" 0.2.109 "$work/Dockerfile")" ]] || fail "tag ignores the wasm-bindgen version"
 printf 'FROM y\n' >"$work/Dockerfile"
-[[ $first != "$(wasm_image_tag repo pigeon-dev:aaa 0.2.108 "$work/Dockerfile")" ]] || fail "tag ignores the Dockerfile"
+[[ $first != "$(wasm_image_tag repo "$base_before" 0.2.108 "$work/Dockerfile")" ]] || fail "tag ignores the Dockerfile"
+
+targets=$'aarch64-unknown-linux-gnu\nwasm32-unknown-unknown'
+ok "wasm32 target present" wasm_target_present "$targets"
+if wasm_target_present "aarch64-unknown-linux-gnu" 2>"$work/no-target"; then
+    fail "a toolchain without wasm32-unknown-unknown must be refused"
+elif ! grep -q 'wasm32-unknown-unknown' "$work/no-target"; then
+    fail "the missing-target message must name wasm32-unknown-unknown: $(cat "$work/no-target")"
+fi
+refused "a lookalike target" wasm_target_present $'wasm32-wasip1\nwasm32-unknown-unknown-x'
+if wasm_target_present "aarch64-unknown-linux-gnu" nightly-2026-10-01 2>"$work/no-target"; then
+    fail "a nightly without the target must be refused"
+elif ! grep -q 'nightly-2026-10-01' "$work/no-target"; then
+    fail "the missing-target message must name the toolchain: $(cat "$work/no-target")"
+fi
+
+# --- toolchain names (PS-870: an empty name reached `rustup +<name>`) -----------------
+# `rustup toolchain list` labels its default toolchain "(default)", "(active, default)" or
+# "(active)", and a plain ./dev command runs on a base with no nightly at all.
+stable="1.99.1-aarch64-unknown-linux-gnu"
+nightly="nightly-2026-10-01-aarch64-unknown-linux-gnu"
+# names_rows <names function>: the rows run against the real function and, below, against
+# the pre-fix logic, which they must reject.
+names_rows() {
+    local names=$1
+    # names_are <description> <expected, one per line> <rustup output>
+    names_are() {
+        local got
+        got=$("$names" "$3" 2>"$work/names-err") || { fail "$1: refused: $(cat "$work/names-err")"; return; }
+        [[ $got == "$2" ]] || fail "$1: expected '$2', got '$got'"
+    }
+    # Real output of `rustup toolchain list` in pigeon-dev (a plain ./dev command: no nightly)
+    # and in pigeon-ps796-nightly (just guards, ci, ci-crate), read 2026-11-01. The pre-fix
+    # logic printed an empty name on the first one.
+    names_are "pigeon-dev: stable only, labelled active and default" "$stable" "$stable (active, default)"
+    names_are "pigeon-ps796-nightly: unlabelled nightly, then stable" "$nightly"$'\n'"$stable" "$nightly"$'\n'"$stable (active, default)"
+    names_are "default label" "$stable" "$stable (default)"
+    names_are "active label only" "$stable" "$stable (active)"
+    names_are "no label" "$stable" "$stable"
+    names_are "stable and nightly, either label" "$stable"$'\n'"$nightly" "$stable (active, default)"$'\n'"$nightly"
+    names_are "nightly first, default second" "$nightly"$'\n'"$stable" "$nightly (default)"$'\n'"$stable"
+    refused "empty output" "$names" ""
+    refused "blank output" "$names" $'\n  \n'
+    refused "no installed toolchains" "$names" "no installed toolchains"
+}
+names_rows wasm_toolchain_names
+if ((failures > 0)); then echo "selftest: the real toolchain parser fails its own rows" >&2; exit 1; fi
+# The planted bug is the logic ./dev had before PS-870: the default toolchain is the line
+# with the literal label "(default)", a nightly line wins, and an empty name goes on.
+mutant_names_label_default_only() {
+    local default nightly_name
+    default=$(awk '/\(default\)/ { print $1; exit }' <<<"$1")
+    nightly_name=$(awk '$1 ~ /^nightly-/ { print $1; exit }' <<<"$1")
+    printf '%s\n' "${nightly_name:-$default}"
+}
+before=$failures
+: >"$work/mutant.err"
+names_rows mutant_names_label_default_only >/dev/null 2>>"$work/mutant.err"
+detected=no
+if ((failures > before)); then detected=yes; fi
+failures=$before
+if [[ $detected == no ]]; then
+    fail "planted bug 'mutant_names_label_default_only' was not detected"
+else
+    echo "control ok: toolchain rows reject 'mutant_names_label_default_only'"
+fi
+
+ok "base unchanged during the build" wasm_base_unchanged "$base_before" "$base_before" base repo:tag
+refused "base rebuilt during the build" wasm_base_unchanged "$base_before" "$base_after" base repo:tag
 
 if ((failures > 0)); then echo "selftest: $failures check(s) failed" >&2; exit 1; fi
 echo "wasm selftest: all checks hold"

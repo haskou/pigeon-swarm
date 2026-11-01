@@ -22,8 +22,10 @@ use pigeon_crypto::local_protection::{
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::password::Password;
+use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::mailbox::MailboxId;
 use pigeon_store::database::Database;
 
 struct UnknownMemory;
@@ -98,6 +100,33 @@ pub fn mailbox_key(root_key: &RootKey) -> MailboxKey {
 
 pub fn write_key(root_key: &RootKey) -> MailboxWriteKey {
     MailboxWriteKey::generate(root_key, &FixedClock).unwrap()
+}
+
+/// The next test scalar: 32 bytes no other call of this test process gets.
+/// Any 32 bytes are a key of a grant record (libsignal clamps them when it reads
+/// them), and a received key has no constructor from bytes, so a test holds a
+/// received key the way the product does: by reading a grant record.
+fn next_scalar() -> [u8; 32] {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut scalar = [0x5a_u8; 32];
+    scalar[..8].copy_from_slice(&NEXT.fetch_add(1, Ordering::SeqCst).to_be_bytes());
+    scalar
+}
+
+/// A write grant as a grantee holds it, read from a hand-composed record with a
+/// fresh scalar (ADR 0021 section 2.5, the layout of `pigeon_crypto::write_grant`).
+pub fn received_grant(
+    network: &NetworkId,
+    mailbox_id: MailboxId,
+    version: u64,
+) -> ReceivedWriteGrant {
+    let id = network.as_bytes();
+    let mut record = vec![1, u8::try_from(id.len()).unwrap()];
+    record.extend_from_slice(id);
+    record.extend_from_slice(mailbox_id.as_bytes());
+    record.extend_from_slice(&next_scalar());
+    record.extend_from_slice(&version.to_be_bytes());
+    WriteGrant::parse(&record).unwrap()
 }
 
 /// Lower-case hex, for the record names the module docs promise.

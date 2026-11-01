@@ -194,6 +194,12 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
         b"pigeon.store.mailbox-write-key.v1",
         Kind::AeadAssociatedData,
     ),
+    // [A30] The AAD label of a received write key sealed under the root key
+    // (PS-864): its own kind, so a received record never opens as an own key.
+    (
+        b"pigeon.store.received-write-key.v1",
+        Kind::AeadAssociatedData,
+    ),
     // [A27] The AAD label of the sealed seed (PS-826).
     (b"pigeon.store.seed.v1", Kind::AeadAssociatedData),
     // [A10] The hedged-randomness infos of ADR 0013 section 3.3 (card PS-234).
@@ -215,6 +221,9 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // (ADR 0013 row 28; PS-510).
     (b"pigeon.random.mailbox-key-nonce.v1", Kind::HkdfInfo),
     (b"pigeon.random.mailbox-write-key-nonce.v1", Kind::HkdfInfo),
+    // [A30] ADR 0013 row 30: the hedged AES-GCM nonce of a sealed received write
+    // key (PS-864).
+    (b"pigeon.random.received-write-key-nonce.v1", Kind::HkdfInfo),
     (b"pigeon.random.node-hedge-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.os-keychain-value.v1", Kind::HkdfInfo),
     (b"pigeon.random.challenge-nonce.v1", Kind::HkdfInfo),

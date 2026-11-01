@@ -106,10 +106,9 @@ fn receive(invitation: &Invitation, existing: &Party, ciphertext: &[u8]) -> Boun
     unbound.bind(&existing.contact, &binding).expect("binds")
 }
 
-fn grant() -> WriteGrant {
-    let key = MailboxWriteKey::generate_for_tests().expect("write key");
+fn grant_of(key: &MailboxWriteKey) -> WriteGrant {
     let network = NetworkId::new(b"public".to_vec()).expect("network id");
-    WriteGrant::new(network, MailboxId::new([7; 32]), &key, 1)
+    WriteGrant::new(network, MailboxId::new([7; 32]), key, 1)
 }
 
 fn reply(text: &[u8]) -> SecretPayload {
@@ -139,7 +138,8 @@ fn the_seed_and_a_grant_written_by_their_exits_read_back_at_the_new_device() {
     let invitation = invitation();
     let mut session = start(&existing, &invitation.target);
     let seed = Seed::from_provisioning(SEED_A).expect("seed");
-    let grant = grant();
+    let grant_key = MailboxWriteKey::generate_for_tests().expect("write key");
+    let grant = grant_of(&grant_key);
     let pending = session
         .bind(&existing.device_key, &existing.list)
         .expect("binding");
@@ -170,7 +170,7 @@ fn the_seed_and_a_grant_written_by_their_exits_read_back_at_the_new_device() {
     assert_eq!(used, payload.len() - 65, "the grant ends the frame");
     assert_eq!(
         received_grant.write_key().public_key().expect("public key"),
-        grant.write_key().public_key().expect("public key")
+        grant_key.public_key().expect("public key")
     );
 }
 

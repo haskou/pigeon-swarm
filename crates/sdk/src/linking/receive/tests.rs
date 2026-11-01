@@ -16,7 +16,7 @@ use pigeon_platform::clock::ManualClock;
 use super::*;
 use crate::linking::{
     LinkingError,
-    payload::{CarriedGrant, PayloadError},
+    payload::{PayloadError, ReceivedCarriedGrant},
     test_support::{
         Existing, NewDevice, bare_payload, grant, manual_clock, millis_now, provision,
         provision_unchecked, seal_payload_bytes, seal_payload_with_binding,
@@ -419,7 +419,7 @@ fn n6_a_replay_of_the_same_account_in_a_later_round_is_not_a_second_account() {
 fn the_secret_fields_of_an_accepted_provisioning_are_wiped_holders() {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
     const _: fn(AcceptedProvisioning) -> Seed = |accepted| accepted.seed;
-    const _: fn(AcceptedProvisioning) -> Vec<CarriedGrant> = |accepted| accepted.grants;
+    const _: fn(AcceptedProvisioning) -> Vec<ReceivedCarriedGrant> = |accepted| accepted.grants;
     const _: fn(AcceptedProvisioning) -> Option<BoundProvisioning> = |accepted| accepted.bound;
     const _: fn(AcceptedProvisioning) = |accepted| {
         let AcceptedProvisioning {
@@ -436,5 +436,5 @@ fn the_secret_fields_of_an_accepted_provisioning_are_wiped_holders() {
         } = accepted;
     };
     assert_zeroize_on_drop::<Seed>();
-    assert_zeroize_on_drop::<pigeon_crypto::write_grant::WriteGrant>();
+    assert_zeroize_on_drop::<pigeon_crypto::write_grant::ReceivedWriteGrant>();
 }

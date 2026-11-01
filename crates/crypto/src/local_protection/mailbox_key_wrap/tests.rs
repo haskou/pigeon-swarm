@@ -4,6 +4,7 @@
 //! records come from `tests/vectors/mailbox_key_wrap_oracle.mjs` (Node's
 //! OpenSSL), not from this crate.
 
+use super::received::{RECEIVED_WRITE_KEY, RECEIVED_WRITE_KEY_AAD, WrappedReceivedWriteKey};
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
@@ -12,7 +13,10 @@ use crate::local_protection::device_key_wrap::WrappedDeviceAuthKey;
 use crate::mailbox_key::MailboxPublicKey;
 use crate::mailbox_write_key::MailboxWritePublicKey;
 use crate::random::tests::{counting, derive_with, kat, with_planted_r};
+use crate::received_write_key::ReceivedWriteKey;
 use crate::registration_id::RegistrationId;
+use crate::secret_payload::SecretPayload;
+use crate::write_grant::{ReceivedWriteGrant, WriteGrant};
 
 const VECTORS: &str = include_str!("../../../tests/vectors/mailbox_key_wrap.txt");
 
@@ -441,6 +445,13 @@ fn the_writer_produces_the_frozen_records_for_the_same_nonce() {
             "wk-public",
             "wk-record",
         ),
+        (
+            RECEIVED_WRITE_KEY_AAD,
+            "wk-scalar",
+            "received-nonce",
+            "wk-public",
+            "received-record",
+        ),
     ] {
         let sealed = seal_block(
             root_key.expose(),
@@ -522,6 +533,15 @@ fn the_nonce_domains_match_their_openssl_known_answers() {
             MAILBOX_WRITE_KEY_AAD,
             "wk-public",
             "mailbox-write-key-nonce",
+        ),
+        // Through the kind the sealer uses, so a sealer with another domain
+        // fails here even though `random.rs` still holds the right string.
+        (
+            RECEIVED_WRITE_KEY.nonce_domain,
+            "wk-scalar",
+            RECEIVED_WRITE_KEY.label,
+            "wk-public",
+            "received-write-key-nonce",
         ),
     ] {
         let context = nonce_context(&vector_aad(label, public));
@@ -658,5 +678,377 @@ fn a_failed_write_check_is_internal_whatever_the_reopening_says() {
     assert_eq!(
         confirm_written(MailboxKey::open_sealed(&root_key, &wrapped, &public)),
         Ok(())
+    );
+}
+
+// The received write key (card PS-864, SL-HOLD863 option A, ADR 0013 row 30).
+
+/// The bytes of a grant record, as a test value of the two kinds below.
+const SHARED_SCALAR: [u8; 32] = [0x42; 32];
+
+fn received_key() -> ReceivedWriteKey {
+    ReceivedWriteKey::from_grant_bytes(&SHARED_SCALAR)
+}
+
+fn received_public() -> MailboxWritePublicKey {
+    received_key().public_key().expect("public")
+}
+
+#[test]
+fn a_received_key_opens_from_the_record_it_was_sealed_to() {
+    let root_key = RootKey::generate(None);
+    let key = received_key();
+    let wrapped = key.wrap(&root_key, &other_mailbox_id()).expect("wrap");
+    let opened =
+        ReceivedWriteKey::open_sealed(&root_key, &wrapped, &other_mailbox_id(), &received_public())
+            .expect("open");
+    assert_eq!(opened.scalar().expose(), &SHARED_SCALAR);
+}
+
+/// The label alone: the same scalar, mailbox id, public half, nonce rule and
+/// root key, so the label is the only difference between the two AADs.
+#[test]
+fn a_received_key_record_does_not_open_as_an_own_write_key() {
+    let root_key = RootKey::generate(None);
+    let wrapped = received_key()
+        .wrap(&root_key, &other_mailbox_id())
+        .expect("wrap");
+    let as_own = WrappedMailboxWriteKey::from_bytes(&wrapped.to_bytes()).expect("record");
+    assert_eq!(
+        MailboxWriteKey::open_sealed(&root_key, &as_own, &other_mailbox_id(), &received_public())
+            .err(),
+        WRONG
+    );
+}
+
+#[test]
+fn an_own_write_key_record_does_not_open_as_a_received_key() {
+    let root_key = RootKey::generate(None);
+    let scalar = CurveScalar::from_private_bytes(&SHARED_SCALAR);
+    let own = Record::seal(
+        &root_key,
+        &MAILBOX_WRITE_KEY,
+        &other_mailbox_id(),
+        &received_public().serialize(),
+        &scalar,
+    )
+    .expect("seal");
+    let as_received = WrappedReceivedWriteKey::from_bytes(&own.0).expect("record");
+    assert_eq!(
+        ReceivedWriteKey::open_sealed(
+            &root_key,
+            &as_received,
+            &other_mailbox_id(),
+            &received_public()
+        )
+        .err(),
+        WRONG
+    );
+}
+
+/// A generated own key, sealed by its public `wrap`, is the same refusal.
+#[test]
+fn a_generated_write_key_sealed_by_wrap_does_not_open_as_a_received_key() {
+    let root_key = RootKey::generate(None);
+    let write = write_key();
+    let wrapped = write.wrap(&root_key, &other_mailbox_id()).expect("wrap");
+    let as_received = WrappedReceivedWriteKey::from_bytes(&wrapped.to_bytes()).expect("record");
+    assert_eq!(
+        ReceivedWriteKey::open_sealed(
+            &root_key,
+            &as_received,
+            &other_mailbox_id(),
+            &write.public_key().expect("public")
+        )
+        .err(),
+        WRONG
+    );
+}
+
+#[test]
+fn a_received_key_record_does_not_open_as_a_mailbox_key() {
+    let root_key = RootKey::generate(None);
+    let mailbox = mailbox_key();
+    let public = mailbox.public_key().expect("public");
+    let received = ReceivedWriteKey::from_grant_bytes(mailbox.scalar().expose());
+    let wrapped = received
+        .wrap(&root_key, &public.mailbox_id())
+        .expect("wrap");
+    let as_mailbox = WrappedMailboxKey::from_bytes(&wrapped.to_bytes()).expect("record");
+    assert_eq!(
+        MailboxKey::open_sealed(&root_key, &as_mailbox, &public).err(),
+        WRONG
+    );
+}
+
+#[test]
+fn another_root_key_mailbox_id_or_public_half_does_not_open_a_received_key() {
+    let root_key = RootKey::generate(None);
+    let wrapped = received_key()
+        .wrap(&root_key, &other_mailbox_id())
+        .expect("wrap");
+    assert_eq!(
+        ReceivedWriteKey::open_sealed(
+            &RootKey::generate(None),
+            &wrapped,
+            &other_mailbox_id(),
+            &received_public()
+        )
+        .err(),
+        WRONG
+    );
+    assert_eq!(
+        ReceivedWriteKey::open_sealed(
+            &root_key,
+            &wrapped,
+            &MailboxId::new([0x88; 32]),
+            &received_public()
+        )
+        .err(),
+        WRONG
+    );
+    assert_eq!(
+        ReceivedWriteKey::open_sealed(
+            &root_key,
+            &wrapped,
+            &other_mailbox_id(),
+            &write_key().public_key().expect("public")
+        )
+        .err(),
+        WRONG
+    );
+}
+
+#[test]
+fn an_edit_of_any_byte_of_a_received_record_is_refused() {
+    let root_key = RootKey::generate(None);
+    let stored = received_key()
+        .wrap(&root_key, &other_mailbox_id())
+        .expect("wrap")
+        .to_bytes();
+    // The first byte is the version: `from_bytes` refuses any other value.
+    for index in 1..stored.len() {
+        let mut edited = stored;
+        edited[index] ^= 0x01;
+        let wrapped = WrappedReceivedWriteKey::from_bytes(&edited).expect("same shape");
+        assert_eq!(
+            ReceivedWriteKey::open_sealed(
+                &root_key,
+                &wrapped,
+                &other_mailbox_id(),
+                &received_public()
+            )
+            .err(),
+            WRONG,
+            "byte {index}"
+        );
+    }
+}
+
+#[test]
+fn the_version_of_a_received_record_is_checked_before_the_length() {
+    assert_eq!(
+        WrappedReceivedWriteKey::from_bytes(&[0; 3]).err(),
+        Some(LocalProtectionError::FormatVersionBelowFloor)
+    );
+    assert_eq!(
+        WrappedReceivedWriteKey::from_bytes(&[2; 3]).err(),
+        Some(LocalProtectionError::FormatVersionUnknown)
+    );
+    assert_eq!(
+        WrappedReceivedWriteKey::from_bytes(&[1; 3]).err(),
+        Some(LocalProtectionError::Malformed)
+    );
+    assert_eq!(
+        WrappedReceivedWriteKey::from_bytes(&[]).err(),
+        Some(LocalProtectionError::Malformed)
+    );
+    assert_eq!(WrappedReceivedWriteKey::LEN, 61);
+}
+
+/// A tag-valid record of another scalar: the opener derives the public half and
+/// refuses, so what the store holds is a key that signs for the registration.
+#[test]
+fn a_tag_valid_received_record_of_another_scalar_is_refused_as_malformed() {
+    let root_key = RootKey::generate(None);
+    let other = ReceivedWriteKey::from_grant_bytes(&[0x43; 32]);
+    let record = Record::seal(
+        &root_key,
+        &RECEIVED_WRITE_KEY,
+        &other_mailbox_id(),
+        &received_public().serialize(),
+        other.scalar(),
+    )
+    .expect("seal");
+    let wrapped = WrappedReceivedWriteKey::from_bytes(&record.0).expect("record");
+    assert_eq!(
+        ReceivedWriteKey::open_sealed(&root_key, &wrapped, &other_mailbox_id(), &received_public())
+            .err(),
+        Some(LocalProtectionError::Malformed)
+    );
+}
+
+#[test]
+fn the_aad_of_a_received_key_is_its_label_the_version_the_mailbox_id_and_the_public_half() {
+    let associated_data = vector_aad(RECEIVED_WRITE_KEY.label, "wk-public");
+    assert_eq!(associated_data.len(), 100);
+    assert_eq!(
+        &associated_data[..34],
+        b"pigeon.store.received-write-key.v1"
+    );
+    assert_eq!(associated_data[34], 1);
+    assert_eq!(associated_data[35..67], row::<32>("mailbox-id"));
+    assert_eq!(associated_data[67..], row::<33>("wk-public"));
+}
+
+#[test]
+fn the_received_label_is_no_prefix_of_another_label_nor_the_other_way_round() {
+    for other in [MAILBOX_KEY_AAD, MAILBOX_WRITE_KEY_AAD] {
+        assert!(!RECEIVED_WRITE_KEY_AAD.starts_with(other));
+        assert!(!other.starts_with(RECEIVED_WRITE_KEY_AAD));
+    }
+}
+
+#[test]
+fn the_frozen_received_record_opens_to_the_key_the_oracle_derived() {
+    let root_key = vector_root_key();
+    let public =
+        MailboxWritePublicKey::from_serialized(&row::<33>("wk-public")).expect("canonical");
+    let wrapped =
+        WrappedReceivedWriteKey::from_bytes(&row::<RECORD_LEN>("received-record")).expect("record");
+    let opened = ReceivedWriteKey::open_sealed(
+        &root_key,
+        &wrapped,
+        &MailboxId::new(row("mailbox-id")),
+        &public,
+    )
+    .expect("open");
+    assert_eq!(opened.scalar().expose(), &row::<32>("wk-scalar"));
+    assert_eq!(opened.public_key().expect("public"), public);
+}
+
+#[test]
+fn the_frozen_write_key_record_does_not_open_as_a_received_key() {
+    let root_key = vector_root_key();
+    let public =
+        MailboxWritePublicKey::from_serialized(&row::<33>("wk-public")).expect("canonical");
+    let as_received =
+        WrappedReceivedWriteKey::from_bytes(&row::<RECORD_LEN>("wk-record")).expect("record");
+    assert_eq!(
+        ReceivedWriteKey::open_sealed(
+            &root_key,
+            &as_received,
+            &MailboxId::new(row("mailbox-id")),
+            &public
+        )
+        .err(),
+        WRONG
+    );
+}
+
+/// ADR 0013 row 30 at the record level, with a planted `R`.
+#[test]
+fn the_nonce_of_a_received_record_is_the_hedged_derivation_of_its_scalar_and_aad() {
+    let root_key = RootKey::generate(None);
+    let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
+    let r = [0x3a_u8; 32];
+    let key = received_key();
+    let mailbox_id = other_mailbox_id();
+    let wrapped = with_planted_r(r, || key.wrap(&root_key, &mailbox_id)).expect("wrap");
+    let expected: [u8; NONCE_LEN] = derive_with(
+        &r,
+        random::RECEIVED_WRITE_KEY_NONCE_DOMAIN,
+        hedge_key.expose(),
+        &SHARED_SCALAR,
+        &[&nonce_context(&aad(
+            RECEIVED_WRITE_KEY_AAD,
+            FORMAT_VERSION,
+            &mailbox_id,
+            &received_public().serialize(),
+        ))],
+    );
+    assert_eq!(wrapped.to_bytes()[1..=NONCE_LEN], expected);
+}
+
+/// The reason for the hedge (ADR 0013 rows 28 and 30): a generator stuck on one
+/// `R` gives another scalar, another mailbox id or the other kind another nonce.
+#[test]
+fn a_constant_generator_repeats_a_received_nonce_only_for_the_same_input() {
+    let root_key = RootKey::generate(None);
+    let nonce_of = |wrapped: [u8; WrappedReceivedWriteKey::LEN]| -> [u8; NONCE_LEN] {
+        wrapped[1..=NONCE_LEN].try_into().expect("nonce")
+    };
+    let key = received_key();
+    let other = ReceivedWriteKey::from_grant_bytes(&[0x43; 32]);
+    let (same_1, same_2, other_key, elsewhere, own_kind) = with_planted_r([0x77; 32], || {
+        (
+            key.wrap(&root_key, &other_mailbox_id())
+                .expect("wrap")
+                .to_bytes(),
+            key.wrap(&root_key, &other_mailbox_id())
+                .expect("wrap")
+                .to_bytes(),
+            other
+                .wrap(&root_key, &other_mailbox_id())
+                .expect("wrap")
+                .to_bytes(),
+            key.wrap(&root_key, &MailboxId::new([0x88; 32]))
+                .expect("wrap")
+                .to_bytes(),
+            Record::seal(
+                &root_key,
+                &MAILBOX_WRITE_KEY,
+                &other_mailbox_id(),
+                &received_public().serialize(),
+                key.scalar(),
+            )
+            .expect("seal")
+            .0,
+        )
+    });
+    assert_eq!(same_1, same_2, "same input, same record");
+    assert_ne!(nonce_of(same_1), nonce_of(other_key), "another scalar");
+    assert_ne!(nonce_of(same_1), nonce_of(elsewhere), "another mailbox id");
+    assert_ne!(nonce_of(same_1), nonce_of(own_kind), "the other kind");
+}
+
+/// SL-ACCEPT864 A1, the pass control at the crypto level: a key read from its
+/// sealed record, as the store loads it, goes back into a payload and parses
+/// back to the same bytes.
+#[test]
+fn a_received_key_opened_from_its_sealed_record_is_carried_on_as_the_same_record() {
+    let root_key = RootKey::generate(None);
+    let mut record = vec![1, 6];
+    record.extend_from_slice(b"family");
+    record.extend_from_slice(other_mailbox_id().as_bytes());
+    record.extend_from_slice(&SHARED_SCALAR);
+    record.extend_from_slice(&9_u64.to_be_bytes());
+    let parsed = WriteGrant::parse(&record).expect("parses");
+    let stored = parsed
+        .write_key()
+        .wrap(&root_key, parsed.mailbox_id())
+        .expect("wrap")
+        .to_bytes();
+    let opened = ReceivedWriteKey::open_sealed(
+        &root_key,
+        &WrappedReceivedWriteKey::from_bytes(&stored).expect("record"),
+        parsed.mailbox_id(),
+        &received_public(),
+    )
+    .expect("opens");
+    let carried = ReceivedWriteGrant::new(
+        parsed.network_id().clone(),
+        *parsed.mailbox_id(),
+        &opened,
+        parsed.registration_version(),
+    );
+    let mut payload = SecretPayload::with_capacity(carried.encoded_len()).expect("payload");
+    carried.append_to(&mut payload).expect("fits");
+    assert_eq!(payload.plaintext_for_tests(), record.as_slice());
+    let read_back = WriteGrant::parse(payload.plaintext_for_tests()).expect("parses");
+    assert_eq!(
+        read_back.write_key().scalar().expose(),
+        &SHARED_SCALAR,
+        "the same private bytes"
     );
 }

@@ -1,0 +1,17 @@
+error[E0599]: no associated function or constant named `write_key` found for struct `WriteGrant` in the current scope
+ --> tests/ui/fail/own_grant_has_no_key_exit.rs:8:25
+  |
+8 |     let _ = WriteGrant::write_key;
+  |                         ^^^^^^^^^ associated function or constant not found in `WriteGrant`
+
+error[E0599]: no associated function or constant named `into_write_key` found for struct `WriteGrant` in the current scope
+ --> tests/ui/fail/own_grant_has_no_key_exit.rs:9:25
+  |
+9 |     let _ = WriteGrant::into_write_key;
+  |                         ^^^^^^^^^^^^^^ associated function or constant not found in `WriteGrant`
+
+error[E0599]: no method named `check_registration` found for reference `&WriteGrant` in the current scope
+  --> tests/ui/fail/own_grant_has_no_key_exit.rs:11:23
+   |
+11 |         let _ = grant.check_registration(registration);
+   |                       ^^^^^^^^^^^^^^^^^^ method not found in `&WriteGrant`

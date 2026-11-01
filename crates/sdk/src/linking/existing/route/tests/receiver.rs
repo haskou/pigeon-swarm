@@ -17,7 +17,7 @@ use pigeon_core::{
     account::Account, envelope::Envelope, error::CoreError, inbox::Inbox,
     padding::PADDED_PLAINTEXT_BYTES,
 };
-use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
+use pigeon_crypto::mailbox_write_proof::PutSigner;
 use pigeon_crypto::{
     clock::Clock, mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
     registration_id::RegistrationId, secret_payload::SecretPayload,
@@ -360,7 +360,7 @@ impl OutboundNode for NoWrites {
         &mut self,
         _mailbox: &MailboxId,
         _blob: Vec<u8>,
-        _write_key: &MailboxWriteKey,
+        _write_key: &dyn PutSigner,
         _timestamp_ms: u64,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))

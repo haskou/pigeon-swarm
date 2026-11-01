@@ -8,10 +8,139 @@
 //! after linking step 4 in overflow batches through the new device's intro
 //! queue, as own-device messages (ADR 0025 section 2.8.6), and
 //! `total_grant_count` in the payload tells the new device to expect it.
+//!
+//! The entries of that list live here too: a grant on its way out and one a
+//! reader got ([`CarriedGrant`], [`ReceivedCarriedGrant`], card PS-864).
 
+use pigeon_crypto::{
+    session::linking::{error::ProvisioningError, plaintext::ProvisioningPlaintext},
+    write_grant::{ReceivedWriteGrant, WriteGrant},
+};
 use pigeon_proto::identity_records::{MAX_NETWORKS, NetworkId};
 
-use super::payload::{CarriedGrant, GrantSender, PAYLOAD_HEADER_BYTES};
+use super::payload::{GRANT_SENDER_BYTES, GrantSender, PAYLOAD_HEADER_BYTES};
+
+/// The record of an entry on its way out: a key this device made or one the
+/// account received. The store of the existing device holds the second kind,
+/// and a record proves nothing about its key, so the two stay apart (card PS-864,
+/// SL-ACCEPT864 A1).
+pub(super) enum OutgoingGrant {
+    Own(WriteGrant),
+    Received(ReceivedWriteGrant),
+}
+
+/// One write grant with the device that sent it, as the writer of the payload
+/// holds it. It holds a private write key and wipes it on drop. It has no
+/// `Debug`, `Clone` or `Display`.
+pub struct CarriedGrant {
+    pub(super) sender: GrantSender,
+    pub(super) grant: OutgoingGrant,
+}
+
+impl CarriedGrant {
+    /// A grant of a key this device made, for `sender`, this device.
+    #[must_use]
+    pub const fn new(sender: GrantSender, grant: WriteGrant) -> Self {
+        Self {
+            sender,
+            grant: OutgoingGrant::Own(grant),
+        }
+    }
+
+    /// A grant `sender` gave to this account, carried on to a new device.
+    #[must_use]
+    pub const fn received(sender: GrantSender, grant: ReceivedWriteGrant) -> Self {
+        Self {
+            sender,
+            grant: OutgoingGrant::Received(grant),
+        }
+    }
+
+    /// The device that sent the grant.
+    #[must_use]
+    pub const fn sender(&self) -> &GrantSender {
+        &self.sender
+    }
+
+    /// The network of the grant.
+    #[must_use]
+    pub fn network_id(&self) -> &NetworkId {
+        match &self.grant {
+            OutgoingGrant::Own(grant) => grant.network_id(),
+            OutgoingGrant::Received(grant) => grant.network_id(),
+        }
+    }
+
+    /// The grant when it is one this account received, for a read of what the
+    /// store listed; `None` for a grant of a key this device made.
+    #[must_use]
+    pub const fn received_grant(&self) -> Option<&ReceivedWriteGrant> {
+        match &self.grant {
+            OutgoingGrant::Own(_) => None,
+            OutgoingGrant::Received(grant) => Some(grant),
+        }
+    }
+
+    /// The bytes the entry takes in the payload.
+    #[must_use]
+    pub fn entry_len(&self) -> usize {
+        GRANT_SENDER_BYTES
+            + match &self.grant {
+                OutgoingGrant::Own(grant) => grant.encoded_len(),
+                OutgoingGrant::Received(grant) => grant.encoded_len(),
+            }
+    }
+
+    /// The order of the payload: sender, then network id.
+    pub(super) fn order_key(&self) -> (&GrantSender, &[u8]) {
+        (&self.sender, self.network_id().as_bytes())
+    }
+
+    /// Writes the grant record of the entry.
+    pub(super) fn append_to(
+        &self,
+        plaintext: &mut ProvisioningPlaintext,
+    ) -> Result<(), ProvisioningError> {
+        match &self.grant {
+            OutgoingGrant::Own(grant) => plaintext.append_grant(grant),
+            OutgoingGrant::Received(grant) => plaintext.append_received_grant(grant),
+        }
+    }
+}
+
+/// One write grant with the device that sent it, as the reader of a payload
+/// gets it: whatever the sender's store held, the key is a received key. It holds
+/// a private write key and wipes it on drop. It has no `Debug`, `Clone` or
+/// `Display`.
+pub struct ReceivedCarriedGrant {
+    pub(super) sender: GrantSender,
+    pub(super) grant: ReceivedWriteGrant,
+}
+
+impl ReceivedCarriedGrant {
+    /// A grant `sender` gave to this account.
+    #[must_use]
+    pub const fn new(sender: GrantSender, grant: ReceivedWriteGrant) -> Self {
+        Self { sender, grant }
+    }
+
+    /// The device that sent the grant.
+    #[must_use]
+    pub const fn sender(&self) -> &GrantSender {
+        &self.sender
+    }
+
+    /// The grant.
+    #[must_use]
+    pub const fn grant(&self) -> &ReceivedWriteGrant {
+        &self.grant
+    }
+
+    /// The order of the payload: sender, then network id.
+    pub(super) fn order_key(&self) -> (&GrantSender, &[u8]) {
+        (&self.sender, self.grant.network_id().as_bytes())
+    }
+}
 
 /// Why the grants cannot be planned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -79,7 +208,7 @@ pub fn plan_grants(
 ) -> Result<GrantPlan, GrantError> {
     // First, before any count or bound: what the new device would refuse is
     // not part of the plan (card PS-723, SL-PS720).
-    grants.retain(|carried| listed.contains(carried.grant().network_id()));
+    grants.retain(|carried| listed.contains(carried.network_id()));
     let total = u32::try_from(grants.len()).map_err(|_| GrantError::TooMany)?;
     grants.sort_by(|left, right| left.order_key().cmp(&right.order_key()));
     if grants
@@ -148,7 +277,7 @@ mod tests {
     fn networks_of(grants: &[CarriedGrant]) -> Vec<NetworkId> {
         grants
             .iter()
-            .map(|carried| carried.grant().network_id().clone())
+            .map(|carried| carried.network_id().clone())
             .collect()
     }
 

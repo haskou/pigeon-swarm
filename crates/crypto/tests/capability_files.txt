@@ -13,12 +13,15 @@
 # keys: the files that can build a `MailboxKey` or a `MailboxWriteKey` from its
 # field (mailbox_key.rs, mailbox_write_key.rs), the owner of their key block,
 # which generates hedged and opens sealed keys in place (mailbox_scalar.rs), and
-# the grant reader, the one holder of the token that turns received bytes into a
-# write key (write_grant.rs).
+# the grant reader (write_grant.rs). Since PS-864 (user decision 2026-11-01,
+# SL-HOLD863 option A) the grant reader yields a `ReceivedWriteKey` and no longer
+# builds a `MailboxWriteKey`; the file that can build a `ReceivedWriteKey` from
+# its field is reviewed too (received_write_key.rs), so a private builder or a
+# conversion into an own write key shows here.
 # One line per file: SHA-256 (lower-case hex) of its exact bytes, two spaces,
 # the path below crates/crypto. `the_capability_files_match_their_reviewed_digests`
 # fails on any difference. To update after a security-lead review of the change:
-#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs
+#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs
 f0f358335a6a59db9238170a0e24dbf651263eea152150088befef85135aba47  src/creation.rs
 786e13d0b86bd8c1a25a97f9301fe71dd0d1a8106d19a3ec06b33e682edf2c99  src/seed.rs
 937f991dc32c4721d84f13adb5e2754dbfceaf4cafdc72ef79b63e3e248dd8d4  src/seed/block.rs
@@ -27,6 +30,7 @@ c3601707291fa25bdbae4a7ee39ee3d2b0b8cf368d93f2cb600df081256cd0cc  src/seed/gener
 86f71d32b552068d6377b512ae0d91ce5fcebecfb9e97c697e975fa10992dba4  src/device_auth.rs
 4758c7253de456522a3eac456e1730fa633ebc2cd0f7670fb0c456b84dec5218  src/local_protection/seal.rs
 619afaee3c8620566522031efa0ad4d955994ff3e54a9dcffe8b9131f075ac72  src/mailbox_key.rs
-c921e71d096de234a612cf488959b5e29dd4cd7c70f00cf87d5747f23b2c42f1  src/mailbox_write_key.rs
-3445c79e4c028923a75f6de1a5d1339d499a6e42a14416fb15837a7241ea4e1d  src/mailbox_scalar.rs
-7521dedfa868586d09190a3d60d7ccb3f6b7d226ced91742fb4ef39882f852a7  src/write_grant.rs
+956a2549f95e550bdd4506204e9aff000920f566dca68b70a16d7f7d8bbfbdfe  src/mailbox_write_key.rs
+8684b176ebe97073fd58e857242a63af9959e08843562402b40270ef97a36175  src/mailbox_scalar.rs
+1cf608819a91210c08e2a7c6980867fc4c7925f40a17c30b9508ef4a664a4b98  src/write_grant.rs
+572f7bc9f73dfd8c20c686894e36fdb118782da799c1ddd3968082b3c679490e  src/received_write_key.rs

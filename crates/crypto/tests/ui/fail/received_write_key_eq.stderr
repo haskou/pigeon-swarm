@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&ReceivedWriteKey`
+ --> tests/ui/fail/received_write_key_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &ReceivedWriteKey
+  |         |
+  |         &ReceivedWriteKey
+  |
+note: `ReceivedWriteKey` does not implement `PartialEq`
+ --> src/received_write_key.rs
+  |
+  | pub struct ReceivedWriteKey(CurveScalar);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ReceivedWriteKey` is defined in another crate

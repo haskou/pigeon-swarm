@@ -22,7 +22,7 @@ use pigeon_core::padding::{self, HEADER_BYTES, PADDED_PLAINTEXT_BYTES, PaddingEr
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     secret_payload::{SecretPayload, SecretPayloadError},
-    write_grant::{WriteGrant, WriteGrantError},
+    write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError},
 };
 
 /// The only reply version (ADR 0025 section 2.8.4).
@@ -97,7 +97,7 @@ pub enum ParsedReply {
 /// keys: no `Debug`, `Clone` or `Display`.
 pub struct ConfirmedReply {
     device_key: DeviceAuthPublicKey,
-    grants: Vec<WriteGrant>,
+    grants: Vec<ReceivedWriteGrant>,
 }
 
 impl ConfirmedReply {
@@ -110,14 +110,14 @@ impl ConfirmedReply {
     /// The write grants of the new device's own mailboxes, ascending by
     /// network id.
     #[must_use]
-    pub fn grants(&self) -> &[WriteGrant] {
+    pub fn grants(&self) -> &[ReceivedWriteGrant] {
         &self.grants
     }
 
     /// Consumes the reply and returns the device key and the grants, which the
     /// caller then owns (and wipes on drop).
     #[must_use]
-    pub fn into_parts(self) -> (DeviceAuthPublicKey, Vec<WriteGrant>) {
+    pub fn into_parts(self) -> (DeviceAuthPublicKey, Vec<ReceivedWriteGrant>) {
         (self.device_key, self.grants)
     }
 }
@@ -239,7 +239,7 @@ fn parse_confirmed(body: &[u8]) -> Result<ConfirmedReply, ReplyError> {
     let device_key =
         DeviceAuthPublicKey::from_serialized(key).map_err(|_| ReplyError::KeyNotCanonical)?;
     let (&count, mut rest) = rest.split_first().ok_or(ReplyError::Truncated)?;
-    let mut grants: Vec<WriteGrant> = Vec::with_capacity(usize::from(count));
+    let mut grants: Vec<ReceivedWriteGrant> = Vec::with_capacity(usize::from(count));
     for _ in 0..count {
         let (grant, used) = WriteGrant::parse_prefix(rest)?;
         rest = rest.get(used..).ok_or(ReplyError::Truncated)?;

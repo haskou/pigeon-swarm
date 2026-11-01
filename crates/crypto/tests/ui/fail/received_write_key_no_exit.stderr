@@ -1,0 +1,65 @@
+error[E0624]: method `scalar` is private
+  --> tests/ui/fail/received_write_key_no_exit.rs:10:21
+   |
+10 |         let _ = key.scalar();
+   |                     ^^^^^^ private method
+   |
+  ::: src/received_write_key.rs
+   |
+   |     pub(crate) fn scalar(&self) -> &CurveScalar {
+   |     ------------------------------------------- private method defined here
+
+error[E0624]: method `duplicate` is private
+  --> tests/ui/fail/received_write_key_no_exit.rs:11:21
+   |
+11 |         let _ = key.duplicate();
+   |                     ^^^^^^^^^ private method
+   |
+  ::: src/received_write_key.rs
+   |
+   |     pub(crate) fn duplicate(&self) -> Self {
+   |     -------------------------------------- private method defined here
+
+error[E0616]: field `0` of struct `ReceivedWriteKey` is private
+  --> tests/ui/fail/received_write_key_no_exit.rs:12:22
+   |
+12 |         let _ = &key.0;
+   |                      ^ private field
+
+error[E0624]: associated function `from_grant_bytes` is private
+  --> tests/ui/fail/received_write_key_no_exit.rs:13:35
+   |
+13 |         let _ = ReceivedWriteKey::from_grant_bytes(&[7; 32]);
+   |                                   ^^^^^^^^^^^^^^^^ private associated function
+   |
+  ::: src/received_write_key.rs
+   |
+   |     pub(crate) fn from_grant_bytes(bytes: &[u8; SCALAR_LEN]) -> Self {
+   |     ---------------------------------------------------------------- private associated function defined here
+
+error[E0599]: no method named `as_bytes` found for reference `&ReceivedWriteKey` in the current scope
+  --> tests/ui/fail/received_write_key_no_exit.rs:16:13
+   |
+16 |         key.as_bytes()
+   |             ^^^^^^^^ method not found in `&ReceivedWriteKey`
+
+error[E0599]: no method named `to_bytes` found for reference `&ReceivedWriteKey` in the current scope
+  --> tests/ui/fail/received_write_key_no_exit.rs:19:13
+   |
+19 |         key.to_bytes()
+   |             ^^^^^^^^ method not found in `&ReceivedWriteKey`
+
+error[E0599]: the method `as_ref` exists for reference `&ReceivedWriteKey`, but its trait bounds were not satisfied
+  --> tests/ui/fail/received_write_key_no_exit.rs:22:13
+   |
+22 |         key.as_ref()
+   |             ^^^^^^ method cannot be called on `&ReceivedWriteKey` due to unsatisfied trait bounds
+   |
+  ::: src/received_write_key.rs
+   |
+   | pub struct ReceivedWriteKey(CurveScalar);
+   | --------------------------- doesn't satisfy `ReceivedWriteKey: AsRef<_>`
+   |
+   = note: the following trait bounds were not satisfied:
+           `ReceivedWriteKey: AsRef<_>`
+           which is required by `&ReceivedWriteKey: AsRef<_>`

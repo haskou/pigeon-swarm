@@ -95,6 +95,7 @@ const fn local_protection::device_key_wrap::WrappedDeviceAuthKey::to_bytes(&self
 const fn local_protection::factor_modes::FactorAccess<'a>::new(source:&'a dyn FactorSource,locator:&'a KeyLocator)->Self in impl<'a>
 const fn local_protection::mailbox_key_wrap::WrappedMailboxKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::to_bytes(&self)->[u8;Self::LEN]
+const fn local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::seed_wrap::SealedSeed::to_bytes(&self)->[u8;Self::LEN]
 const fn prekey_batch::SignedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::SignedPrekeyBatch::device(&self)->&RemoteDevice
@@ -137,6 +138,7 @@ const local_protection::database_key::WrappedDatabaseKey::LEN:usize
 const local_protection::device_key_wrap::WrappedDeviceAuthKey::LEN:usize
 const local_protection::mailbox_key_wrap::WrappedMailboxKey::LEN:usize
 const local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::LEN:usize
+const local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey::LEN:usize
 const local_protection::seed_wrap::SealedSeed::LEN:usize
 const mailbox_key::MAILBOX_SIGNATURE_LEN:usize
 const mailbox_registration::REGISTRATION_CONTENT_LEN:usize
@@ -219,6 +221,7 @@ derive Clone for local_protection::device_key_wrap::WrappedDeviceAuthKey
 derive Clone for local_protection::factor_modes::FactorAccess
 derive Clone for local_protection::mailbox_key_wrap::WrappedMailboxKey
 derive Clone for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
+derive Clone for local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
 derive Clone for local_protection::seed_wrap::SealedSeed
 derive Clone for mailbox_key::MailboxPublicKey
 derive Clone for mailbox_key::MailboxSignature
@@ -439,6 +442,7 @@ derive Eq for local_protection::database_key::WrappedDatabaseKey
 derive Eq for local_protection::device_key_wrap::WrappedDeviceAuthKey
 derive Eq for local_protection::mailbox_key_wrap::WrappedMailboxKey
 derive Eq for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
+derive Eq for local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
 derive Eq for local_protection::seed_wrap::SealedSeed
 derive Eq for mailbox_key::MailboxPublicKey
 derive Eq for mailbox_key::MailboxSignature
@@ -557,6 +561,7 @@ derive PartialEq for local_protection::database_key::WrappedDatabaseKey
 derive PartialEq for local_protection::device_key_wrap::WrappedDeviceAuthKey
 derive PartialEq for local_protection::mailbox_key_wrap::WrappedMailboxKey
 derive PartialEq for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
+derive PartialEq for local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
 derive PartialEq for local_protection::seed_wrap::SealedSeed
 derive PartialEq for mailbox_key::MailboxPublicKey
 derive PartialEq for mailbox_key::MailboxSignature
@@ -789,6 +794,8 @@ fn local_protection::mailbox_key_wrap::MailboxKey::wrap(&self,root_key:&RootKey)
 fn local_protection::mailbox_key_wrap::MailboxWriteKey::wrap(&self,root_key:&RootKey,mailbox_id:&MailboxId)->Result<WrappedMailboxWriteKey,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::WrappedMailboxKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
+fn local_protection::mailbox_key_wrap::received::ReceivedWriteKey::wrap(&self,root_key:&RootKey,mailbox_id:&MailboxId)->Result<WrappedReceivedWriteKey,LocalProtectionError>
+fn local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::prekey_wrap::PrivatePrekeys::open(root_key:&RootKey,sealed:&[u8],registration_id:RegistrationId,device_id:DeviceId)->Result<Self,LocalProtectionError>
 fn local_protection::prekey_wrap::PrivatePrekeys::seal(&self,root_key:&RootKey)->Result<Vec<u8>,LocalProtectionError>
 fn local_protection::reduce_memory_use(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
@@ -836,7 +843,7 @@ fn mailbox_write_proof::BlobDigest::from_bytes(bytes:&[u8])->Result<Self,Mailbox
 fn mailbox_write_proof::BlobDigest::of(blob:&[u8])->Self
 fn mailbox_write_proof::MailboxWriteProof::from_parts(timestamp_ms:u64,signature:&[u8])->Result<Self,MailboxProofError>
 fn mailbox_write_proof::MailboxWriteProof::from_stored_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
-fn mailbox_write_proof::MailboxWriteProof::sign(write_key:&MailboxWriteKey,mailbox_id:&MailboxId,timestamp_ms:u64,blob:&[u8])->Result<Self,MailboxProofError>
+fn mailbox_write_proof::MailboxWriteProof::sign<Signer:PutSigner+?Sized>(write_key:&Signer,mailbox_id:&MailboxId,timestamp_ms:u64,blob:&[u8])->Result<Self,MailboxProofError>
 fn mailbox_write_proof::MailboxWriteProof::signature(&self)->&MailboxSignature
 fn mailbox_write_proof::MailboxWriteProof::signed_bytes(mailbox_id:&MailboxId,timestamp_ms:u64,digest:&BlobDigest)->[u8;WRITE_PROOF_SIGNED_LEN]
 fn mailbox_write_proof::MailboxWriteProof::timestamp_ms(&self)->u64
@@ -860,6 +867,8 @@ fn prekeys::PublicBundle::to_bytes(&self)->Result<Vec<u8>,CryptoError>
 fn prekeys::generate_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn prekeys::generate_static_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn random::check_generator()
+fn received_write_key::ReceivedWriteKey::open_sealed(root_key:&RootKey,wrapped:&WrappedReceivedWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
+fn received_write_key::ReceivedWriteKey::public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 fn registration_id::RegistrationId::generate()->Self
 fn secret_payload::SecretPayload::capacity(&self)->usize
 fn secret_payload::SecretPayload::encrypt(&self,session:&mut Session)->Result<Vec<u8>,CryptoError>
@@ -878,7 +887,6 @@ fn session::Session::accept(own:&IdentityPrivateKey,prekeys:&PrivatePrekeys,remo
 fn session::Session::accept_from_device(own:&IdentityPrivateKey,prekeys:&PrivatePrekeys,remote:&RemoteDevice,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
-fn session::start::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::initiate_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote_account:&AccountId,remote:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::binding::PendingBinding<'_>::seal(self,plaintext:&[u8])->Result<Vec<u8>,BindingError>
 fn session::binding::Session::session_binding(&mut self,device_key:&DeviceAuthKey,own_devices:&VerifiedDeviceList)->Result<PendingBinding<'_>,BindingError>
@@ -892,6 +900,7 @@ fn session::linking::initiator::ProvisioningSession::bind(&mut self,device_key:&
 fn session::linking::initiator::ProvisioningSession::open_reply(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,ProvisioningError>
 fn session::linking::initiator::ProvisioningSession::start(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,target:&VerifiedLinkingTarget,clock:Arc<dyn Clock>)->Result<Self,ProvisioningError>
 fn session::linking::plaintext::ProvisioningPlaintext::append_grant(&mut self,grant:&WriteGrant)->Result<(),ProvisioningError>
+fn session::linking::plaintext::ProvisioningPlaintext::append_received_grant(&mut self,grant:&ReceivedWriteGrant)->Result<(),ProvisioningError>
 fn session::linking::plaintext::ProvisioningPlaintext::extend_from_slice(&mut self,bytes:&[u8])->Result<(),ProvisioningError>
 fn session::linking::plaintext::ProvisioningPlaintext::new(frame_length:usize)->Result<Self,ProvisioningError>
 fn session::linking::plaintext::ProvisioningPlaintext::remaining_frame_bytes(&self)->usize
@@ -901,31 +910,39 @@ fn session::linking::responder::UnboundProvisioning<'a>::bind(self,initiator:&Re
 fn session::linking::responder::UnboundProvisioning<'a>::open(identity:&'a TemporaryIdentity,sender_account_id:&AccountId,sender_device_id:DeviceId,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,ProvisioningError> in impl<'a>
 fn session::linking::responder::UnboundProvisioning<'a>::untrusted_frame(&self)->&[u8] in impl<'a>
 fn session::provenance::Session::confirm_send_ready(&mut self,device:&RemoteDevice)->Result<(),SessionRecordError>
-fn session::start::Session::start_new_state(&mut self,own:&IdentityPrivateKey,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>)->Result<(),CryptoError>
 fn session::record::Session::commit_record(&mut self,store:&mut dyn SessionRecordStore)->Result<(),SessionRecordError>
 fn session::record::Session::export_record(&self)->Result<ExportedSessionRecord,SessionRecordError>
 fn session::record::Session::import_record(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,record:ExportedSessionRecord,clock:Arc<dyn Clock>)->Result<Self,SessionRecordError>
 fn session::record::SessionRecordAddress::as_str(&self)->&str
 fn session::record::SessionRecordAddress::of(device:&RemoteDevice)->Result<Self,CryptoError>
+fn session::start::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+fn session::start::Session::start_new_state(&mut self,own:&IdentityPrivateKey,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>)->Result<(),CryptoError>
 fn session::starts_session(ciphertext:&[u8])->Result<bool,CryptoError>
 fn session::stored::StoredSessions<'a>::new(own:&'a IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,store:&'a dyn SessionRecordStore,clock:Arc<dyn Clock>)->Self in impl<'a>
 fn work_count::reset()
 fn work_count::take()->WorkCounts
+fn write_grant::ReceivedWriteGrant::append_to(&self,payload:&mut SecretPayload)->Result<(),SecretPayloadError>
+fn write_grant::ReceivedWriteGrant::check_registration(&self,registration:&MailboxRegistration)->Result<(),WriteGrantError>
+fn write_grant::ReceivedWriteGrant::encoded_len(&self)->usize
+fn write_grant::ReceivedWriteGrant::mailbox_id(&self)->&MailboxId
+fn write_grant::ReceivedWriteGrant::network_id(&self)->&NetworkId
+fn write_grant::ReceivedWriteGrant::new(network_id:NetworkId,mailbox_id:MailboxId,write_key:&ReceivedWriteKey,registration_version:u64)->Self
+fn write_grant::ReceivedWriteGrant::registration_version(&self)->u64
+fn write_grant::ReceivedWriteGrant::write_key(&self)->&ReceivedWriteKey
 fn write_grant::WriteGrant::append_to(&self,payload:&mut SecretPayload)->Result<(),SecretPayloadError>
-fn write_grant::WriteGrant::check_registration(&self,registration:&MailboxRegistration)->Result<(),WriteGrantError>
 fn write_grant::WriteGrant::encoded_len(&self)->usize
-fn write_grant::WriteGrant::into_write_key(self)->MailboxWriteKey
 fn write_grant::WriteGrant::mailbox_id(&self)->&MailboxId
 fn write_grant::WriteGrant::network_id(&self)->&NetworkId
 fn write_grant::WriteGrant::new(network_id:NetworkId,mailbox_id:MailboxId,write_key:&MailboxWriteKey,registration_version:u64)->Self
-fn write_grant::WriteGrant::parse(bytes:&[u8])->Result<Self,WriteGrantError>
-fn write_grant::WriteGrant::parse_prefix(bytes:&[u8])->Result<(Self,usize),WriteGrantError>
+fn write_grant::WriteGrant::parse(bytes:&[u8])->Result<ReceivedWriteGrant,WriteGrantError>
+fn write_grant::WriteGrant::parse_prefix(bytes:&[u8])->Result<(ReceivedWriteGrant,usize),WriteGrantError>
 fn write_grant::WriteGrant::registration_version(&self)->u64
-fn write_grant::WriteGrant::write_key(&self)->&MailboxWriteKey
 impl Default for kdf::UnlockBudget
 impl From<FactorSourceError> for factor::FactorError
 impl HeldSessions for session::first_message::Vec<Session>
 impl HeldSessions for session::stored::StoredSessions<'_>
+impl PutSigner for mailbox_write_key::MailboxWriteKey
+impl PutSigner for received_write_key::ReceivedWriteKey
 impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
 impl ZeroizeOnDrop for factor::Factor
@@ -941,10 +958,12 @@ impl ZeroizeOnDrop for mailbox_stand_in::StandInMailboxKey
 impl ZeroizeOnDrop for mailbox_stand_in::StandInMailboxWriteKey
 impl ZeroizeOnDrop for mailbox_write_key::MailboxWriteKey
 impl ZeroizeOnDrop for password::Password
+impl ZeroizeOnDrop for received_write_key::ReceivedWriteKey
 impl ZeroizeOnDrop for secret_payload::SecretPayload
 impl ZeroizeOnDrop for seed::Seed
 impl ZeroizeOnDrop for session::linking::plaintext::ProvisioningPlaintext
 impl ZeroizeOnDrop for session::record::ExportedSessionRecord
+impl ZeroizeOnDrop for write_grant::ReceivedWriteGrant
 impl ZeroizeOnDrop for write_grant::WriteGrant
 impl fmt::Debug for dual_signature::DualSignature
 impl fmt::Debug for identity_pq::IdentityPqPublicKey
@@ -956,6 +975,8 @@ impl fmt::Debug for mailbox_write_key::MailboxWritePublicKey
 impl fmt::Debug for mailbox_write_proof::BlobDigest
 impl fmt::Debug for session::binding::SessionBinding
 impl fmt::Display for device_fingerprint::DeviceFingerprint
+impl sealed::Sealed for mailbox_write_key::MailboxWriteKey
+impl sealed::Sealed for received_write_key::ReceivedWriteKey
 mod account
 mod clock
 mod creation
@@ -1006,6 +1027,7 @@ mod local_protection::factor_modes
 mod local_protection::factor_modes::os_keychain
 mod local_protection::hedge_key
 mod local_protection::mailbox_key_wrap
+mod local_protection::mailbox_key_wrap::received
 mod local_protection::prekey_wrap
 mod local_protection::seed_wrap
 mod mailbox_key
@@ -1019,6 +1041,7 @@ mod password
 mod prekey_batch
 mod prekeys
 mod random
+mod received_write_key
 mod registration_id
 mod secret_payload
 mod seed
@@ -1093,6 +1116,7 @@ struct local_protection::factor_modes::FactorAccess
 struct local_protection::hedge_key::HedgeKey
 struct local_protection::mailbox_key_wrap::WrappedMailboxKey
 struct local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
+struct local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
 struct local_protection::seed_wrap::SealedSeed
 struct mailbox_key::MailboxKey
 struct mailbox_key::MailboxPublicKey
@@ -1112,6 +1136,7 @@ struct prekey_batch::VerifiedPrekeyBatch
 struct prekeys::PrivateOneTimePrekeys
 struct prekeys::PrivatePrekeys
 struct prekeys::PublicBundle
+struct received_write_key::ReceivedWriteKey
 struct registration_id::RegistrationId
 struct secret_payload::SecretPayload
 struct seed::Seed
@@ -1132,9 +1157,13 @@ struct session::record::SessionRecordAddress
 struct session::record::SessionStoreFailure
 struct session::stored::StoredSessions
 struct work_count::WorkCounts
+struct write_grant::ReceivedWriteGrant
 struct write_grant::WriteGrant
+trait mailbox_write_proof::PutSigner
 trait session::first_message::HeldSessions
 trait session::record::SessionRecordStore
+trait-item mailbox_write_proof::PutSigner::fn sign_put(&self,message:&sealed::SignedPutMessage)->Result<MailboxSignature,CryptoError>
+trait-item mailbox_write_proof::PutSigner::fn write_public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 trait-item session::first_message::HeldSessions::fn held_session(&self,device:&RemoteDevice)->Result<Option<&Session>,CryptoError>
 trait-item session::record::SessionRecordStore::fn read_record(&self,address:&SessionRecordAddress)->Result<Option<ExportedSessionRecord>,SessionStoreFailure>
 trait-item session::record::SessionRecordStore::fn write_record(&mut self,address:&SessionRecordAddress,record:&[u8])->Result<(),SessionStoreFailure>

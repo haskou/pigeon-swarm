@@ -26,6 +26,8 @@
 # label || version 1 || account id e0 e1 .. ff.
 # The PS-211 row: the T1 `os-keychain` value (ADR 0013 row 20, ADR 0008 section 2.8 row 0x10)
 # with S = HK, no X and an empty context: info = domain || 0x00.
+# The PS-864 row: the nonce of the sealed received write key (row 30, ADR 0001 [A30]) with the WK
+# scalar of mailbox_key_wrap.txt as X and the AAD label || version 1 || mailbox id || WK public half.
 set -euo pipefail
 
 counting() { # <first byte> <count>: hex of first, first + 1, ...
@@ -75,6 +77,7 @@ vector() { # <row name>: the hex value of a row of mailbox_key_wrap.txt
 MAILBOX_ID=$(vector mailbox-id)
 MK_AAD=$(hex_of pigeon.store.mailbox-key.v1)01$MAILBOX_ID$(vector mk-public)
 WK_AAD=$(hex_of pigeon.store.mailbox-write-key.v1)01$MAILBOX_ID$(vector wk-public)
+RECEIVED_AAD=$(hex_of pigeon.store.received-write-key.v1)01$MAILBOX_ID$(vector wk-public)
 
 rows() {
     echo "root-key = $(hedged 32 "$R" "$(hex_of "$SEED")" "$(hex_of pigeon.random.root-key.v1)00$PROCESS_CONTEXT")"
@@ -89,6 +92,7 @@ rows() {
     echo "device-auth-key-nonce = $(hedged 12 "$R" "$HK$DEVICE_KEY" "$(hex_of pigeon.random.device-auth-key-nonce.v1)000024$DEVICE_KEY_AAD")"
     echo "private-prekeys-nonce = $(hedged 12 "$R" "$HK$PREKEYS_PLAINTEXT_LEN$PREKEYS_PLAINTEXT" "$(hex_of pigeon.random.private-prekeys-nonce.v1)000025$PREKEYS_AAD")"
     echo "seed-nonce = $(hedged 12 "$R" "$HK$(hex_of "$SEED")" "$(hex_of pigeon.random.seed-nonce.v1)000035$SEED_AAD")"
+    echo "received-write-key-nonce = $(hedged 12 "$R" "$HK$(vector wk-scalar)" "$(hex_of pigeon.random.received-write-key-nonce.v1)000064$RECEIVED_AAD")"
     echo "os-keychain-value = $(hedged 32 "$R" "$HK" "$(hex_of pigeon.random.os-keychain-value.v1)00")"
 }
 

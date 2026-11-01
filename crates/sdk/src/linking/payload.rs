@@ -15,7 +15,9 @@
 //!
 //! The writer puts the seed and the private write keys straight into the
 //! [`ProvisioningPlaintext`] (one `SecretPayload`, PS-680), through the
-//! `pigeon-crypto` exits of the seed and of the grant. The reader works on a
+//! `pigeon-crypto` exits of the seed and of the grant. It holds a key this device
+//! made or one it received ([`CarriedGrant`]); what a reader gets is always a
+//! received key ([`ReceivedCarriedGrant`], card PS-864). The reader works on a
 //! borrowed slice of the decrypted, `Zeroizing` plaintext and hands the seed's
 //! 64 bytes back as a sub-slice for `Seed::from_provisioning`: no `String`, no
 //! `Vec` copy of the seed is made.
@@ -29,6 +31,8 @@ use pigeon_crypto::{
     session::linking::{error::ProvisioningError, plaintext::ProvisioningPlaintext},
     write_grant::{WriteGrant, WriteGrantError},
 };
+
+pub use super::grants::{CarriedGrant, ReceivedCarriedGrant};
 
 /// The version byte of the payload (ADR 0025 section 2.8.2).
 pub const PROVISIONING_VERSION: u8 = 1;
@@ -161,45 +165,6 @@ fn hex_digit(nibble: u8) -> char {
     }
 }
 
-/// One write grant with the device that sent it: an entry of the payload. It
-/// holds a private write key and wipes it on drop. It has no `Debug`, `Clone`
-/// or `Display`.
-pub struct CarriedGrant {
-    sender: GrantSender,
-    grant: WriteGrant,
-}
-
-impl CarriedGrant {
-    /// A grant `sender` gave to this account.
-    #[must_use]
-    pub const fn new(sender: GrantSender, grant: WriteGrant) -> Self {
-        Self { sender, grant }
-    }
-
-    /// The device that sent the grant.
-    #[must_use]
-    pub const fn sender(&self) -> &GrantSender {
-        &self.sender
-    }
-
-    /// The grant.
-    #[must_use]
-    pub const fn grant(&self) -> &WriteGrant {
-        &self.grant
-    }
-
-    /// The bytes the entry takes in the payload.
-    #[must_use]
-    pub fn entry_len(&self) -> usize {
-        GRANT_SENDER_BYTES + self.grant.encoded_len()
-    }
-
-    /// The order of the payload: sender, then network id.
-    pub(super) fn order_key(&self) -> (&GrantSender, &[u8]) {
-        (&self.sender, self.grant.network_id().as_bytes())
-    }
-}
-
 /// Writes the payload into `plaintext`, which the caller made for exactly the
 /// frame this payload ends.
 ///
@@ -227,7 +192,7 @@ pub fn write_payload(
     for entry in entries {
         plaintext.extend_from_slice(entry.sender.account_id())?;
         plaintext.extend_from_slice(entry.sender.device_key_hash())?;
-        plaintext.append_grant(&entry.grant)?;
+        entry.append_to(plaintext)?;
     }
     Ok(())
 }
@@ -272,7 +237,7 @@ pub struct ProvisioningPayload<'plaintext> {
     seed: &'plaintext [u8],
     nonce: [u8; LINKING_NONCE_BYTES],
     total_grant_count: u32,
-    grants: Vec<CarriedGrant>,
+    grants: Vec<ReceivedCarriedGrant>,
 }
 
 impl ProvisioningPayload<'_> {
@@ -300,13 +265,13 @@ impl ProvisioningPayload<'_> {
 
     /// The grants of this message, in the payload's order.
     #[must_use]
-    pub fn grants(&self) -> &[CarriedGrant] {
+    pub fn grants(&self) -> &[ReceivedCarriedGrant] {
         &self.grants
     }
 
     /// Takes the grants out, leaving none behind.
     #[must_use]
-    pub fn into_grants(self) -> Vec<CarriedGrant> {
+    pub fn into_grants(self) -> Vec<ReceivedCarriedGrant> {
         self.grants
     }
 }
@@ -333,12 +298,13 @@ pub fn parse_payload(payload: &[u8]) -> Result<ProvisioningPayload<'_>, PayloadE
     if u32::from(grant_count) > total_grant_count {
         return Err(PayloadError::CountAboveTotal);
     }
-    let mut grants: Vec<CarriedGrant> = Vec::with_capacity(usize::from(grant_count).min(4096));
+    let mut grants: Vec<ReceivedCarriedGrant> =
+        Vec::with_capacity(usize::from(grant_count).min(4096));
     for _ in 0..grant_count {
         let (sender, after_sender) = take_sender(rest)?;
         let (grant, used) = WriteGrant::parse_prefix(after_sender)?;
         rest = after_sender.get(used..).ok_or(PayloadError::Truncated)?;
-        let entry = CarriedGrant::new(sender, grant);
+        let entry = ReceivedCarriedGrant::new(sender, grant);
         if grants
             .last()
             .is_some_and(|previous| previous.order_key() >= entry.order_key())

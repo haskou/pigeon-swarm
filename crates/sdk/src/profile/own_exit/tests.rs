@@ -12,7 +12,7 @@ use pigeon_crypto::{
     identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
-    mailbox_write_key::MailboxWriteKey,
+    mailbox_write_proof::PutSigner,
     registration_id::RegistrationId,
     seed::Seed,
 };
@@ -250,7 +250,7 @@ impl OutboundNode for NoOutbound {
         &mut self,
         _mailbox: &MailboxId,
         _blob: Vec<u8>,
-        _write_key: &MailboxWriteKey,
+        _write_key: &dyn PutSigner,
         _timestamp_ms: u64,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))

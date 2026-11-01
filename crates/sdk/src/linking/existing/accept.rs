@@ -25,7 +25,7 @@ use pigeon_crypto::{
         device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
         linking_bundle::verified::LINKING_DEVICE_ID,
     },
-    write_grant::WriteGrant,
+    write_grant::ReceivedWriteGrant,
 };
 
 use super::ExistingDevice;
@@ -53,7 +53,7 @@ pub enum ReplyEvent {
 /// device's private write keys: no `Clone`, `Debug` or `Display`.
 pub struct AcceptedReply {
     device_key: DeviceAuthPublicKey,
-    grants: Vec<WriteGrant>,
+    grants: Vec<ReceivedWriteGrant>,
 }
 
 impl AcceptedReply {
@@ -66,14 +66,14 @@ impl AcceptedReply {
     /// The write grants of the new device's own mailboxes, ascending by
     /// network id, each for a network of the account.
     #[must_use]
-    pub fn grants(&self) -> &[WriteGrant] {
+    pub fn grants(&self) -> &[ReceivedWriteGrant] {
         &self.grants
     }
 
     /// Consumes the reply and returns the device key and the grants, which the
     /// caller then owns (and wipes on drop).
     #[must_use]
-    pub fn into_parts(self) -> (DeviceAuthPublicKey, Vec<WriteGrant>) {
+    pub fn into_parts(self) -> (DeviceAuthPublicKey, Vec<ReceivedWriteGrant>) {
         (self.device_key, self.grants)
     }
 }

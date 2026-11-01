@@ -23,8 +23,7 @@ use pigeon_crypto::{
     mailbox_key::MailboxKey,
     mailbox_read_proof::MailboxReadProof,
     mailbox_registration::{MailboxRegistration, VersionFloor},
-    mailbox_write_key::MailboxWriteKey,
-    mailbox_write_proof::{BlobDigest, MailboxWriteProof},
+    mailbox_write_proof::{BlobDigest, MailboxWriteProof, PutSigner},
 };
 use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
@@ -241,7 +240,7 @@ impl OutboundNode for Link {
         &mut self,
         mailbox: &MailboxId,
         blob: Vec<u8>,
-        write_key: &MailboxWriteKey,
+        write_key: &dyn PutSigner,
         timestamp_ms: u64,
     ) -> Result<(), TransportError> {
         assert_eq!(self.class, Class::Outbound, "put on a class U connection");

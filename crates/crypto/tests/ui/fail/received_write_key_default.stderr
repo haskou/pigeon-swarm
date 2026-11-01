@@ -1,0 +1,16 @@
+error[E0599]: no associated function or constant named `default` found for struct `ReceivedWriteKey` in the current scope
+ --> tests/ui/fail/received_write_key_default.rs:6:27
+  |
+6 |         ReceivedWriteKey::default()
+  |                           ^^^^^^^ associated function or constant not found in `ReceivedWriteKey`
+  |
+note: if you're trying to build a new `ReceivedWriteKey`, consider using `ReceivedWriteKey::open_sealed` which returns `Result<ReceivedWriteKey, LocalProtectionError>`
+ --> src/received_write_key.rs
+  |
+  | /     pub fn open_sealed(
+  | |         root_key: &RootKey,
+  | |         wrapped: &WrappedReceivedWriteKey,
+  | |         mailbox_id: &MailboxId,
+  | |         public_key: &MailboxWritePublicKey,
+  | |     ) -> Result<Self, LocalProtectionError> {
+  | |___________________________________________^

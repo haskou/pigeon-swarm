@@ -30,7 +30,7 @@ use pigeon_crypto::{
             verified::VerifiedLinkingBundle,
         },
     },
-    mailbox_write_key::MailboxWriteKey,
+    mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
     registration_id::RegistrationId,
     secret_payload::SecretPayload,
     session::linking::{
@@ -38,7 +38,7 @@ use pigeon_crypto::{
         plaintext::ProvisioningPlaintext,
         responder::{BoundProvisioning, UnboundProvisioning},
     },
-    write_grant::WriteGrant,
+    write_grant::{ReceivedWriteGrant, WriteGrant},
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
@@ -255,13 +255,68 @@ pub(super) fn payload_of(frame_bytes: &[u8]) -> &[u8] {
         .payload(frame_bytes)
 }
 
-/// A grant from `sender_byte`'s device for `network`, with a fresh write key.
+/// A fresh test scalar. Any 32 bytes are a key of a grant record (libsignal
+/// clamps them when it reads them), and a received key has no constructor from
+/// bytes (SL-ACCEPT864), so a test holds one the way the product does: by reading
+/// a record.
+pub(crate) fn fresh_scalar() -> [u8; 32] {
+    rand::random()
+}
+
+/// The grant record of ADR 0021 section 2.5, composed by hand.
+pub(crate) fn grant_record(
+    network: &[u8],
+    mailbox: &MailboxId,
+    scalar: &[u8; 32],
+    version: u64,
+) -> Vec<u8> {
+    let mut record = vec![1, u8::try_from(network.len()).expect("network length")];
+    record.extend_from_slice(network);
+    record.extend_from_slice(mailbox.as_bytes());
+    record.extend_from_slice(scalar);
+    record.extend_from_slice(&version.to_be_bytes());
+    record
+}
+
+/// A write grant as this account holds one: read from its record.
+pub(crate) fn received_write_grant_of(
+    network: &[u8],
+    mailbox: &MailboxId,
+    scalar: &[u8; 32],
+    version: u64,
+) -> ReceivedWriteGrant {
+    WriteGrant::parse(&grant_record(network, mailbox, scalar, version)).expect("a good record")
+}
+
+/// A grant this account received for `network`, with a fresh write key.
+pub(crate) fn received_write_grant(network: &[u8]) -> ReceivedWriteGrant {
+    received_write_grant_of(
+        network,
+        &MailboxId::new([network[0]; 32]),
+        &fresh_scalar(),
+        1,
+    )
+}
+
+/// The public half of `scalar`, as the registration of its mailbox lists it.
+pub(crate) fn public_half_of(scalar: &[u8; 32]) -> MailboxWritePublicKey {
+    received_write_grant_of(b"any", &MailboxId::new([0; 32]), scalar, 1)
+        .write_key()
+        .public_key()
+        .expect("public half")
+}
+
+/// A grant from `sender_byte`'s device for `network`, with a fresh write key:
+/// what the store of the existing device lists.
 pub(super) fn grant(sender_byte: u8, network: &[u8]) -> CarriedGrant {
-    let key = MailboxWriteKey::generate_for_tests().expect("write key");
-    let network_id = NetworkId::new(network.to_vec()).expect("network id");
-    CarriedGrant::new(
+    CarriedGrant::received(
         GrantSender::from_parts([sender_byte; 32], [sender_byte ^ 0xFF; 32]),
-        WriteGrant::new(network_id, MailboxId::new([sender_byte; 32]), &key, 1),
+        received_write_grant_of(
+            network,
+            &MailboxId::new([sender_byte; 32]),
+            &fresh_scalar(),
+            1,
+        ),
     )
 }
 
@@ -661,18 +716,27 @@ pub(super) fn early_grants(count: usize, listed: &[Vec<u8>]) -> Vec<CarriedGrant
     (0..count)
         .map(|index| {
             let device = u8::try_from(index / listed.len()).expect("at most 256 devices");
-            let key = MailboxWriteKey::generate_for_tests().expect("write key");
-            CarriedGrant::new(
+            CarriedGrant::received(
                 GrantSender::from_parts([0; 32], [device; 32]),
-                WriteGrant::new(
-                    NetworkId::new(listed[index % listed.len()].clone()).expect("network id"),
-                    MailboxId::new([device; 32]),
-                    &key,
+                received_write_grant_of(
+                    &listed[index % listed.len()],
+                    &MailboxId::new([device; 32]),
+                    &fresh_scalar(),
                     1,
                 ),
             )
         })
         .collect()
+}
+
+/// The payload a new device reads from a real sealed provisioning of `grants`,
+/// for a test outside `linking`: the bytes that crossed the session.
+pub(crate) fn provisioned_payload(grants: Vec<CarriedGrant>) -> Vec<u8> {
+    let clock = manual_clock();
+    let existing = Existing::new(clock.as_ref());
+    let new = NewDevice::new(clock.as_ref(), 0);
+    let (_sealed, bound) = provision(&existing, &new, &[5; LINKING_NONCE_BYTES], grants, &clock);
+    payload_of(bound.frame()).to_vec()
 }
 
 /// Seals as a sender that does not filter its grants by the networks of its

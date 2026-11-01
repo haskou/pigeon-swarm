@@ -22,7 +22,7 @@ use pigeon_core::{
     account::Account, contact::ContactCard, inbox::Inbox, outbound::OutboundConversation,
 };
 use pigeon_crypto::{
-    clock::Clock, local_protection::MonotonicClock, mailbox_write_key::MailboxWriteKey,
+    clock::Clock, local_protection::MonotonicClock, mailbox_write_proof::PutSigner,
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::own_mailboxes::OwnMailbox;
@@ -192,7 +192,7 @@ impl<C: NodeConnector> Messenger<C> {
         &self,
         card: &ContactCard,
         plaintext: &[u8],
-        write_key: &MailboxWriteKey,
+        write_key: &dyn PutSigner,
     ) -> Result<(), SdkError> {
         // A removed device sends nothing for the account and keeps its data
         // (ADR 0027 section 2.4).

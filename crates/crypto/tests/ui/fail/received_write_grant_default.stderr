@@ -1,0 +1,16 @@
+error[E0599]: no associated function or constant named `default` found for struct `ReceivedWriteGrant` in the current scope
+ --> tests/ui/fail/received_write_grant_default.rs:6:29
+  |
+6 |         ReceivedWriteGrant::default()
+  |                             ^^^^^^^ associated function or constant not found in `ReceivedWriteGrant`
+  |
+note: if you're trying to build a new `ReceivedWriteGrant`, consider using `ReceivedWriteGrant::new` which returns `ReceivedWriteGrant`
+ --> src/write_grant.rs
+  |
+  | /     pub fn new(
+  | |         network_id: NetworkId,
+  | |         mailbox_id: MailboxId,
+  | |         write_key: &ReceivedWriteKey,
+  | |         registration_version: u64,
+  | |     ) -> Self {
+  | |_____________^

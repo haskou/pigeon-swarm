@@ -25,7 +25,7 @@ use crate::{
             LinkedDevice, StepFourError,
             tests::scene::{Publish, Scene, permanent_key},
         },
-        test_support::write_grant,
+        test_support::{received_write_grant, write_grant},
     },
     profile::{ProfileError, own_records::MAX_LISTING_ATTEMPTS},
 };
@@ -415,7 +415,7 @@ async fn grants_that_cannot_be_stored_after_the_publication_clear_the_key_and_st
     let sender = GrantSender::of_device(&account_id, &first);
     scene
         .profile
-        .store_linked_device_grants(&sender, &[write_grant(b"public")], &first)
+        .store_linked_device_grants(&sender, &[received_write_grant(b"public")], &first)
         .expect("a grant is held already");
 
     let failed = scene.apply().await;

@@ -11,8 +11,9 @@ use super::*;
 ///
 /// - `session`: libsignal session state, which libsignal does not wipe (ADR
 ///   0001 section 3, residual risk; it is dropped with the state).
-/// - `reply`: a `ConfirmedReply`, whose grants are `WriteGrant`s.
-/// - `overflow`: `CarriedGrant`s, whose grant is a `WriteGrant`.
+/// - `reply`: a `ConfirmedReply`, whose grants are `ReceivedWriteGrant`s.
+/// - `overflow`: `CarriedGrant`s, whose grant is a `WriteGrant` or a
+///   `ReceivedWriteGrant`.
 /// - the rest is public: account ids, a device id, public keys, a duration, a flag, a count.
 #[test]
 fn the_secret_fields_of_the_pending_linking_are_wiped_holders() {
@@ -35,6 +36,7 @@ fn the_secret_fields_of_the_pending_linking_are_wiped_holders() {
     const _: fn(PendingLinking) -> Option<ConfirmedReply> = |pending| pending.reply;
     const _: fn(PendingLinking) -> Vec<CarriedGrant> = |pending| pending.overflow;
     assert_zeroize_on_drop::<pigeon_crypto::write_grant::WriteGrant>();
+    assert_zeroize_on_drop::<pigeon_crypto::write_grant::ReceivedWriteGrant>();
 }
 
 #[test]

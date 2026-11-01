@@ -12,9 +12,10 @@ use pigeon_crypto::local_protection::{RootKey, Unlocked};
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::password::Password;
+use pigeon_crypto::received_write_key::ReceivedWriteKey;
 use pigeon_crypto::secret_payload::SecretPayload;
 use pigeon_crypto::seed::Seed;
-use pigeon_crypto::write_grant::WriteGrant;
+use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_platform::keystore::{RawOutput, T1Value};
 
 fn borrow(
@@ -32,6 +33,8 @@ fn borrow(
     _: &MailboxWriteKey,
     _: &SecretPayload,
     _: &WriteGrant,
+    _: &ReceivedWriteKey,
+    _: &ReceivedWriteGrant,
     _: &Factor,
     _: &RawOutput,
     _: &T1Value,
@@ -53,6 +56,8 @@ fn consume(
     _: MailboxWriteKey,
     _: SecretPayload,
     _: WriteGrant,
+    _: ReceivedWriteKey,
+    _: ReceivedWriteGrant,
     _: Factor,
     _: RawOutput,
     _: T1Value,

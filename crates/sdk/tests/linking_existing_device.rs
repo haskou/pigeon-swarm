@@ -366,7 +366,7 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
         stored.sender(),
         &GrantSender::of_device(&existing.account_id, &permanent_key)
     );
-    assert_eq!(stored.grant().network_id(), granted.network_id());
+    assert_eq!(stored.network_id(), granted.network_id());
     assert!(
         linking.lock().await.pending().is_none(),
         "the pending state is wiped"

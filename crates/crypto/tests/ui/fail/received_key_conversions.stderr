@@ -1,0 +1,54 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/received_key_conversions.rs:9:31
+  |
+8 |     fn from_received(key: ReceivedWriteKey) -> MailboxWriteKey {
+  |                                                --------------- this return type influences the call expression's return type
+9 |         MailboxWriteKey::from(key)
+  |         --------------------- ^^^ expected `MailboxWriteKey`, found `ReceivedWriteKey`
+  |         |
+  |         arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> $RUST/core/src/convert/mod.rs
+
+error[E0277]: the trait bound `MailboxWriteKey: From<ReceivedWriteKey>` is not satisfied
+  --> tests/ui/fail/received_key_conversions.rs:12:13
+   |
+12 |         key.into()
+   |             ^^^^ the trait `From<ReceivedWriteKey>` is not implemented for `MailboxWriteKey`
+   |
+   = note: required for `ReceivedWriteKey` to implement `Into<MailboxWriteKey>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/received_key_conversions.rs:15:32
+   |
+14 |     fn from_own(key: MailboxWriteKey) -> ReceivedWriteKey {
+   |                                          ---------------- this return type influences the call expression's return type
+15 |         ReceivedWriteKey::from(key)
+   |         ---------------------- ^^^ expected `ReceivedWriteKey`, found `MailboxWriteKey`
+   |         |
+   |         arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> $RUST/core/src/convert/mod.rs
+
+error[E0277]: the trait bound `ReceivedWriteKey: From<MailboxWriteKey>` is not satisfied
+  --> tests/ui/fail/received_key_conversions.rs:18:13
+   |
+18 |         key.into()
+   |             ^^^^ the trait `From<MailboxWriteKey>` is not implemented for `ReceivedWriteKey`
+   |
+   = note: required for `MailboxWriteKey` to implement `Into<ReceivedWriteKey>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/received_key_conversions.rs:21:31
+   |
+20 |     fn from_reference(key: &ReceivedWriteKey) -> MailboxWriteKey {
+   |                                                  --------------- this return type influences the call expression's return type
+21 |         MailboxWriteKey::from(key)
+   |         --------------------- ^^^ expected `MailboxWriteKey`, found `&ReceivedWriteKey`
+   |         |
+   |         arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> $RUST/core/src/convert/mod.rs

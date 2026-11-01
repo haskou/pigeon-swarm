@@ -59,7 +59,7 @@ use pigeon_crypto::{
 pub use self::seal::SealReplyError;
 use super::{
     LinkingError,
-    payload::{CarriedGrant, PayloadError, parse_payload},
+    payload::{PayloadError, ReceivedCarriedGrant, parse_payload},
 };
 
 /// The rule of N1 to N5 that refused a blob. No variant carries a key, a seed
@@ -128,7 +128,7 @@ pub struct AcceptedProvisioning {
     initiator: RemoteDevice,
     account_id: AccountId,
     seed: Seed,
-    grants: Vec<CarriedGrant>,
+    grants: Vec<ReceivedCarriedGrant>,
     total_grants: u32,
     identity_doc_bytes: Vec<u8>,
     device_list_bytes: Vec<u8>,
@@ -159,7 +159,7 @@ impl AcceptedProvisioning {
 
     /// The grants this message carries, in the payload's order.
     #[must_use]
-    pub fn grants(&self) -> &[CarriedGrant] {
+    pub fn grants(&self) -> &[ReceivedCarriedGrant] {
         &self.grants
     }
 
@@ -266,7 +266,7 @@ pub fn judge_blob(
 /// What N3 to N5 read out of a bound payload.
 struct PayloadRead {
     seed: Seed,
-    grants: Vec<CarriedGrant>,
+    grants: Vec<ReceivedCarriedGrant>,
     total_grants: u32,
 }
 

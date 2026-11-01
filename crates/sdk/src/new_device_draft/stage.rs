@@ -28,7 +28,7 @@ use super::{
 };
 use crate::{
     error::SdkError,
-    linking::CarriedGrant,
+    linking::ReceivedCarriedGrant,
     profile::{
         activation_records::ActivationRecords, device_id::RECORD_NAME,
         own_observation::write_activation_baseline, stored_seed,
@@ -45,7 +45,7 @@ pub(super) fn build(
     secrets: &Secrets,
     database_path: &Path,
     (device_id, seed): (DeviceId, &Seed),
-    (grants, records): (&[CarriedGrant], &ActivationRecords),
+    (grants, records): (&[ReceivedCarriedGrant], &ActivationRecords),
     lists: (&VerifiedDeviceList, &VerifiedDeviceList),
     (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
 ) -> Result<(), StoreError> {
@@ -76,7 +76,7 @@ fn stage_database(
     secrets: &Secrets,
     staging: &Path,
     (device_id, seed): (DeviceId, &Seed),
-    (grants, records): (&[CarriedGrant], &ActivationRecords),
+    (grants, records): (&[ReceivedCarriedGrant], &ActivationRecords),
     (provisioning, activation): (&VerifiedDeviceList, &VerifiedDeviceList),
 ) -> Result<(), StoreError> {
     let root_key = secrets.root_key()?;

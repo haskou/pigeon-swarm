@@ -255,7 +255,12 @@ fn the_grants_arrive_in_order_whatever_the_order_they_were_given_in() {
 fn the_grant_the_new_device_reads_holds_the_write_key_the_sender_held() {
     let (clock, existing, new) = devices();
     let sent = grant(4, b"public");
-    let sent_public_key = sent.grant().write_key().public_key().expect("public key");
+    let sent_public_key = sent
+        .received_grant()
+        .expect("a received grant")
+        .write_key()
+        .public_key()
+        .expect("public key");
     let (_sealed, bound) = provision(&existing, &new, &NONCE, vec![sent], &clock);
     let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
     let [received] = parsed.grants() else {

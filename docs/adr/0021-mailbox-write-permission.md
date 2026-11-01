@@ -127,6 +127,10 @@ The record is `version ‖ nonce (12) ‖ AES-256-GCM of the 32-byte scalar ‖ 
 AAD `label ‖ version ‖ mailbox id (32) ‖ public half (33)`; the label is `pigeon.store.mailbox-key.v1` for `MK` and
 `pigeon.store.mailbox-write-key.v1` for `WK`. A sealed record opens only with the same root key, the same kind, and the
 mailbox id and public half it was sealed for; `open` then checks that the scalar has that public half. The nonce is hedged (ADR 0013 row 28).
+**Amendment (PS-864, ADR 0001 [A30], user decision 2026-11-01):** a third kind, the `ReceivedWriteKey` of section 2.5: the
+same layout and the same 61 bytes, in `WrappedReceivedWriteKey` (`crates/crypto/src/local_protection/mailbox_key_wrap/received.rs`),
+under the label `pigeon.store.received-write-key.v1` (AAD 100 bytes) and a nonce of its own domain (ADR 0013 row 30). A
+received key does not open as a `WK`, nor a `WK` as a received key, under one root key, mailbox id and public half.
 
 ### 2.3 Registration (replaces the node-bound proof of possession)
 
@@ -274,7 +278,16 @@ sessions it needs anyway to send.
   (sender device address, network) in SQLCipher and replaces a stored grant of a lower registration version; a lower
   version than the stored one is ignored.
 - The grant record is taken out of the payload before the payload reaches the history, the UI, an SDK event or the
-  Node binding; it is parsed straight into `MailboxWriteKey` and never logged.
+  Node binding; it is parsed straight into `ReceivedWriteKey` and never logged. **Amendment (PS-864, user decision
+  2026-11-01, option A of SL-HOLD863):** a key read from a grant holds any 32 bytes its granter chose, so it is its own
+  type and never a `MailboxWriteKey`, with no conversion in either direction. `WriteGrant::parse` and `parse_prefix`
+  yield a `ReceivedWriteGrant`, which holds a `ReceivedWriteKey` and is built otherwise only from typed parts; `WriteGrant`
+  is written from a `MailboxWriteKey` this device made and has no key getter. A received key is sealed only as its own
+  kind (2.2), carried on to a linked device as the record it was read from (`ReceivedWriteGrant::append_to`,
+  `ProvisioningPlaintext::append_received_grant`) and signs a `Put` through the sealed trait `PutSigner` of
+  `crates/crypto/src/mailbox_write_proof.rs`, implemented only by the two key types; the signer takes a crate-private
+  message type, so no caller chooses what is signed past the domain `pigeon.mailbox-put.v1`. The registration check of a
+  grant (`check_registration`) is on `ReceivedWriteGrant`. The stored grant record is format 2 (ADR 0012 V20).
 
 **What the store enforces for a received grant.** The record is named by (sender device address, network), so there is
 at most one grant per pair, and `crates/store/src/received_grants.rs` (`store`) decides as follows. The checks run in
@@ -758,8 +771,8 @@ New values, for the ADR 0013 §3.3 inventory (follow-up registry card, section 8
 
 | Value | Length | Rule | `S` / `X` | Domain | `context` |
 |---|---|---|---|---|---|
-| Mailbox key `MK` | 32 | Hedged when a profile is unlocked; OS only otherwise (as row 9, the device authentication key) | `HK` / — | `pigeon.random.mailbox-key.v1` | u64 BE process start time (ms) ‖ u64 BE process counter (a value made many times, §3.2) |
-| Write key `WK` | 32 | Same | `HK` / — | `pigeon.random.mailbox-write-key.v1` | the same |
+| Mailbox key `MK` | 32 | Hedged; a profile is always unlocked when a mailbox is made (ADR 0013 row 26, amended by PS-741: an OS-only key is never a `MailboxKey`, the stand-ins are their own types) | `HK` / — | `pigeon.random.mailbox-key.v1` | u64 BE process start time (ms) ‖ u64 BE process counter (a value made many times, §3.2) |
+| Write key `WK` | 32 | Hedged (ADR 0013 row 27, amended by PS-741 and PS-864: an OS-only key or a key read from a grant is never a `MailboxWriteKey`) | `HK` / — | `pigeon.random.mailbox-write-key.v1` | the same |
 
 Row 10 (the mailbox id, `pigeon.random.mailbox-id.v1`, not yet in code, PS-239) is withdrawn: the id is no longer
 drawn, it is derived from `MK_public`. The intro ticket uses row 12 (the challenge nonce) unchanged. The `Put`
@@ -780,6 +793,7 @@ listed here and registered by a follow-up card, which marks each "not yet in cod
 | `pigeon.intro-read.v1` | 20 | signing domain (device auth key) | Intro-queue read proof (2.7), by the active device key or, for linking, the temporary bundle's device key |
 | `pigeon.random.mailbox-key.v1` | 28 | HKDF info | Hedged `MK` (2.9) |
 | `pigeon.random.mailbox-write-key.v1` | 34 | HKDF info | Hedged `WK` (2.9) |
+| `pigeon.store.received-write-key.v1`, `pigeon.random.received-write-key-nonce.v1` | 34, 41 | AEAD associated data, HKDF info | Seal of a key read from a grant (2.2, 2.5; ADR 0001 [A30]) |
 | `pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1` | 21, 26 | signing domain (device auth key) | **Retired**: stay registered (old signatures exist), never signed again |
 | `pigeon.random.mailbox-id.v1` | 27 | HKDF info | **Withdrawn** (2.9); stays registered so no other card takes it |
 
@@ -1203,3 +1217,4 @@ hand-back.
 | 2026-10-30 | PS-601 (ADR 0025 R8) | 2.7, 2.11, 2.14: each live temporary linking queue earmarks 256 KiB of the linking reserve (counted for the larger of its stored bytes and 256 KiB); a queue the reserve cannot hold is refused at publish; an admitted queue always finds its provisioning room. Memory only. `t_q` of a `PutIntro` into a temporary queue stays two in-memory totals. No wire change, no new setting. |
 | 2026-10-30 | PS-797 (user decision 2026-10-30, SL-ASK-1030 Q3 option D) | 2.6, 3, 3.1, 4, 5 (new 15, 16), 6, 7 (new Q12 to Q14, decided 2026-10-30), 2.11, 8: an own-device revoke always rotates the write key of every remaining device's mailbox with the blocking mechanics, after a random delay or at the next app open, on separate connections and nodes (2.13); the 2026-10-24 wording "the revoked device loses mailbox reads because the remaining devices re-register under new keys" is withdrawn as infeasible (mailbox keys are per device and held only by the reading device; the removal needs the device link that PS-477 Q4 took away). The read model is unchanged: no node-side refusal. 2.6 corrected: a revoked key never becomes active again (spec 3.1), an unlocked revoked device has to add a new key. Residuals stated. A correspondent's revoked device still causes no rotation. No wire change, no new signing domain. Q12 to Q14 decided by the user on 2026-10-30: delay uniform 1 h to 48 h per mailbox; sibling grant over the own-device session into the sibling's intro queue with the `DENIED` fallback (2.5 gets one sentence; custom construction for the security lead); the clear-header link accepted until Phase 2 on the PS-744 condition. 2.7 item 3 residual added (the temporary identity header, not the C3 link). Review r2 (SL-PS797): the clear header of the grant-only messages links the new registration to the account whatever the delay (residual, Q14 accepted until Phase 2); the gap in the channel to the account's own devices named (Q13 decided); the rules of the pending mark added (device revoked itself, stored rotated-for set, revoke during a retry, clock clamp, unbiased draw) |
 | 2026-10-31 | PS-827 (ADR 0025 §2.6.8) | 2.4 challenge table: the intro read purpose is also redeemed by `ConfirmLinkingIntro`, the confirm of the temporary queue of device linking (no new purpose) |
+| 2026-11-01 | PS-864 (user decision 2026-11-01, SL-HOLD863 option A, SL-ACCEPT864) | 2.2 a third sealed kind; 2.5 a key read from a grant is `ReceivedWriteKey`, never `MailboxWriteKey`, and how it is sealed, carried on and signs; 2.9 the `MK` and `WK` rows match ADR 0013 rows 26 and 27 (SL-PS741 F1); 2.10 two strings. The grant record on the wire does not change. The stored grant record is format 2 (ADR 0012 V20) |

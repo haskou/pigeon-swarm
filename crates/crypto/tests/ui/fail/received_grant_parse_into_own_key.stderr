@@ -1,0 +1,34 @@
+error[E0599]: no method named `into_write_key` found for struct `ReceivedWriteGrant` in the current scope
+  --> tests/ui/fail/received_grant_parse_into_own_key.rs:11:43
+   |
+11 |         WriteGrant::parse(bytes).unwrap().into_write_key()
+   |                                           ^^^^^^^^^^^^^^
+   |
+help: there is a method `write_key` with a similar name
+   |
+11 -         WriteGrant::parse(bytes).unwrap().into_write_key()
+11 +         WriteGrant::parse(bytes).unwrap().write_key()
+   |
+
+error[E0599]: no method named `into_write_key` found for struct `ReceivedWriteGrant` in the current scope
+  --> tests/ui/fail/received_grant_parse_into_own_key.rs:14:52
+   |
+14 |         WriteGrant::parse_prefix(bytes).unwrap().0.into_write_key()
+   |                                                    ^^^^^^^^^^^^^^
+   |
+help: there is a method `write_key` with a similar name
+   |
+14 -         WriteGrant::parse_prefix(bytes).unwrap().0.into_write_key()
+14 +         WriteGrant::parse_prefix(bytes).unwrap().0.write_key()
+   |
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/received_grant_parse_into_own_key.rs:18:35
+   |
+18 |         let _: &MailboxWriteKey = grant.write_key();
+   |                ----------------   ^^^^^^^^^^^^^^^^^ expected `&MailboxWriteKey`, found `&ReceivedWriteKey`
+   |                |
+   |                expected due to this
+   |
+   = note: expected reference `&MailboxWriteKey`
+              found reference `&ReceivedWriteKey`

@@ -5,7 +5,9 @@
 
 use pigeon_core::padding::{self, PADDED_PLAINTEXT_BYTES};
 use pigeon_crypto::{
-    device_auth::DeviceAuthKey, mailbox_write_key::MailboxWriteKey, write_grant::WriteGrant,
+    device_auth::DeviceAuthKey,
+    mailbox_write_key::MailboxWriteKey,
+    write_grant::{ReceivedWriteGrant, WriteGrant},
 };
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 
@@ -266,7 +268,7 @@ fn the_written_plaintext_equals_the_normal_padding_of_the_reply_at_the_bucket_ed
     }
 }
 
-/// The marker on `ConfirmedReply` is its grants' wipe (a `WriteGrant`); the
+/// The marker on `ConfirmedReply` is its grants' wipe (a `ReceivedWriteGrant`); the
 /// destructuring names every field, so a field added later is classified here
 /// (review SL-PS024 F6).
 #[test]
@@ -278,6 +280,6 @@ fn the_secret_fields_of_a_confirmed_reply_are_wiped_holders() {
             grants: _,
         } = reply;
     };
-    const _: fn(ConfirmedReply) -> Vec<WriteGrant> = |reply| reply.grants;
-    assert_zeroize_on_drop::<WriteGrant>();
+    const _: fn(ConfirmedReply) -> Vec<ReceivedWriteGrant> = |reply| reply.grants;
+    assert_zeroize_on_drop::<ReceivedWriteGrant>();
 }

@@ -85,6 +85,9 @@ pub(crate) const MAILBOX_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.mailbox-key-n
 /// ADR 0013 row 28: the AES-GCM nonce of a sealed mailbox write key `WK`.
 pub(crate) const MAILBOX_WRITE_KEY_NONCE_DOMAIN: &[u8] =
     b"pigeon.random.mailbox-write-key-nonce.v1";
+/// ADR 0013 row 30: the AES-GCM nonce of a sealed received write key (PS-864).
+pub(crate) const RECEIVED_WRITE_KEY_NONCE_DOMAIN: &[u8] =
+    b"pigeon.random.received-write-key-nonce.v1";
 
 /// Length of `R` (ADR 0013 section 3.2).
 const R_LEN: usize = 32;
@@ -546,6 +549,7 @@ pub(crate) mod tests {
             DATABASE_KEY_NONCE_DOMAIN,
             MAILBOX_KEY_NONCE_DOMAIN,
             MAILBOX_WRITE_KEY_NONCE_DOMAIN,
+            RECEIVED_WRITE_KEY_NONCE_DOMAIN,
             DEVICE_AUTH_KEY_DOMAIN,
             DEVICE_AUTH_KEY_NONCE_DOMAIN,
             PRIVATE_PREKEYS_NONCE_DOMAIN,

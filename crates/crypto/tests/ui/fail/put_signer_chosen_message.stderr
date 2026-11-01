@@ -1,0 +1,85 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/put_signer_chosen_message.rs:13:30
+   |
+13 |         let _ = key.sign_put(chosen);
+   |                     -------- ^^^^^^ expected `&SignedPutMessage`, found `&[u8; 93]`
+   |                     |
+   |                     arguments to this method are incorrect
+   |
+   = note: expected reference `&mailbox_write_proof::sealed::SignedPutMessage`
+              found reference `&[u8; 93]`
+note: method defined here
+  --> src/mailbox_write_proof.rs
+   |
+   |     fn sign_put(&self, message: &sealed::SignedPutMessage)
+   |        ^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/put_signer_chosen_message.rs:16:30
+   |
+16 |         let _ = key.sign_put(chosen);
+   |                     -------- ^^^^^^ expected `&SignedPutMessage`, found `&[u8; 93]`
+   |                     |
+   |                     arguments to this method are incorrect
+   |
+   = note: expected reference `&mailbox_write_proof::sealed::SignedPutMessage`
+              found reference `&[u8; 93]`
+note: method defined here
+  --> src/mailbox_write_proof.rs
+   |
+   |     fn sign_put(&self, message: &sealed::SignedPutMessage)
+   |        ^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/put_signer_chosen_message.rs:19:30
+   |
+19 |         let _ = key.sign_put(chosen);
+   |                     -------- ^^^^^^ expected `&SignedPutMessage`, found `&[u8; 93]`
+   |                     |
+   |                     arguments to this method are incorrect
+   |
+   = note: expected reference `&mailbox_write_proof::sealed::SignedPutMessage`
+              found reference `&[u8; 93]`
+note: method defined here
+  --> src/mailbox_write_proof.rs
+   |
+   |     fn sign_put(&self, message: &sealed::SignedPutMessage)
+   |        ^^^^^^^^
+
+error[E0599]: no method named `sign` found for reference `&ReceivedWriteKey` in the current scope
+  --> tests/ui/fail/put_signer_chosen_message.rs:20:21
+   |
+20 |         let _ = key.sign(chosen);
+   |                     ^^^^
+   |
+help: there is a method `sign_put` with a similar name
+   |
+20 |         let _ = key.sign_put(chosen);
+   |                         ++++
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/put_signer_chosen_message.rs:23:30
+   |
+23 |         let _ = key.sign_put(chosen);
+   |                     -------- ^^^^^^ expected `&SignedPutMessage`, found `&[u8; 93]`
+   |                     |
+   |                     arguments to this method are incorrect
+   |
+   = note: expected reference `&mailbox_write_proof::sealed::SignedPutMessage`
+              found reference `&[u8; 93]`
+note: method defined here
+  --> src/mailbox_write_proof.rs
+   |
+   |     fn sign_put(&self, message: &sealed::SignedPutMessage)
+   |        ^^^^^^^^
+
+error[E0624]: method `sign` is private
+  --> tests/ui/fail/put_signer_chosen_message.rs:24:21
+   |
+24 |         let _ = key.sign(chosen);
+   |                     ^^^^ private method
+   |
+  ::: src/mailbox_write_key.rs
+   |
+   |     pub(crate) fn sign(&self, message: &[u8]) -> Result<MailboxSignature, CryptoError> {
+   |     ---------------------------------------------------------------------------------- private method defined here

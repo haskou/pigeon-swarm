@@ -1,0 +1,37 @@
+error[E0616]: field `write_key` of struct `ReceivedWriteGrant` is private
+ --> tests/ui/fail/received_write_grant_no_exit.rs:9:24
+  |
+9 |         let _ = &grant.write_key;
+  |                        ^^^^^^^^^ private field
+  |
+help: a method `write_key` also exists, call it with parentheses
+  |
+9 |         let _ = &grant.write_key();
+  |                                 ++
+
+error[E0599]: no method named `as_bytes` found for reference `&ReceivedWriteGrant` in the current scope
+  --> tests/ui/fail/received_write_grant_no_exit.rs:12:15
+   |
+12 |         grant.as_bytes()
+   |               ^^^^^^^^ method not found in `&ReceivedWriteGrant`
+
+error[E0599]: no method named `to_bytes` found for reference `&ReceivedWriteGrant` in the current scope
+  --> tests/ui/fail/received_write_grant_no_exit.rs:15:15
+   |
+15 |         grant.to_bytes()
+   |               ^^^^^^^^ method not found in `&ReceivedWriteGrant`
+
+error[E0599]: the method `as_ref` exists for reference `&ReceivedWriteGrant`, but its trait bounds were not satisfied
+  --> tests/ui/fail/received_write_grant_no_exit.rs:18:15
+   |
+18 |         grant.as_ref()
+   |               ^^^^^^ method cannot be called on `&ReceivedWriteGrant` due to unsatisfied trait bounds
+   |
+  ::: src/write_grant.rs
+   |
+   | pub struct ReceivedWriteGrant {
+   | ----------------------------- doesn't satisfy `ReceivedWriteGrant: AsRef<_>`
+   |
+   = note: the following trait bounds were not satisfied:
+           `ReceivedWriteGrant: AsRef<_>`
+           which is required by `&ReceivedWriteGrant: AsRef<_>`

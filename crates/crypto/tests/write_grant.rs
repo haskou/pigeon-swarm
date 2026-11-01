@@ -22,7 +22,7 @@ use pigeon_crypto::session::binding::SessionBinding;
 use pigeon_crypto::session::first_message::{
     ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
-use pigeon_crypto::write_grant::{WriteGrant, WriteGrantError};
+use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError};
 use pigeon_proto::identity_records::NetworkId;
 use support::{Peer, SEED_V1, SEED_V2, clock};
 
@@ -152,14 +152,55 @@ fn a_grant_of_a_rotated_mailbox_no_longer_matches_and_its_key_is_refused() {
     );
 }
 
+/// The grant as the session delivers it to the grantee.
+fn delivered(grant: &WriteGrant) -> ReceivedWriteGrant {
+    let (mut at_alice, mut at_bob) = established();
+    let mut payload = SecretPayload::with_capacity(512).expect("payload");
+    grant.append_to(&mut payload).expect("fits");
+    let ciphertext = payload.encrypt(&mut at_alice).expect("encrypts");
+    WriteGrant::parse(&at_bob.decrypt(&ciphertext).expect("decrypts")).expect("parses")
+}
+
 #[test]
 fn a_grant_for_another_mailbox_is_refused_by_the_registration_check() {
     let owner = owner(1);
     let other = self::owner(1);
-    let grant = grant_of(&other, 1);
+    let received = delivered(&grant_of(&other, 1));
     assert_eq!(
-        grant.check_registration(&owner.registration),
+        received.check_registration(&owner.registration),
         Err(WriteGrantError::WrongMailbox)
+    );
+}
+
+/// SL-ACCEPT864 A1: the grantee carries a grant on to another of its devices
+/// through a second session: built from typed parts, never from raw bytes, and
+/// the third device still writes with the registered key.
+#[test]
+fn a_received_grant_carried_on_through_a_second_session_still_writes() {
+    let owner = owner(2);
+    let received = delivered(&grant_of(&owner, 2));
+    let carried = ReceivedWriteGrant::new(
+        received.network_id().clone(),
+        *received.mailbox_id(),
+        received.write_key(),
+        received.registration_version(),
+    );
+    let (mut at_alice, mut at_bob) = established();
+    let mut payload = SecretPayload::with_capacity(512).expect("payload");
+    carried.append_to(&mut payload).expect("fits");
+    let ciphertext = payload.encrypt(&mut at_alice).expect("encrypts");
+    let at_third =
+        WriteGrant::parse(&at_bob.decrypt(&ciphertext).expect("decrypts")).expect("parses");
+    assert_eq!(at_third.check_registration(&owner.registration), Ok(()));
+    let proof = MailboxWriteProof::sign(at_third.write_key(), at_third.mailbox_id(), 1, b"blob")
+        .expect("signs");
+    assert_eq!(
+        proof.verify(
+            owner.registration.write_public_key(),
+            &owner.registration.mailbox_id(),
+            &BlobDigest::of(b"blob")
+        ),
+        Ok(())
     );
 }
 

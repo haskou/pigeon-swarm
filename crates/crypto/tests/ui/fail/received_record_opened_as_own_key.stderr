@@ -1,0 +1,31 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/received_record_opened_as_own_key.rs:18:56
+   |
+18 |         let _ = MailboxWriteKey::open_sealed(root_key, wrapped, mailbox_id, public_key);
+   |                 ----------------------------           ^^^^^^^ expected `&WrappedMailboxWriteKey`, found `&WrappedReceivedWriteKey`
+   |                 |
+   |                 arguments to this function are incorrect
+   |
+   = note: expected reference `&WrappedMailboxWriteKey`
+              found reference `&WrappedReceivedWriteKey`
+note: associated function defined here
+  --> src/mailbox_write_key.rs
+   |
+   |     pub fn open_sealed(
+   |            ^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/received_record_opened_as_own_key.rs:26:57
+   |
+26 |         let _ = ReceivedWriteKey::open_sealed(root_key, wrapped, mailbox_id, public_key);
+   |                 -----------------------------           ^^^^^^^ expected `&WrappedReceivedWriteKey`, found `&WrappedMailboxWriteKey`
+   |                 |
+   |                 arguments to this function are incorrect
+   |
+   = note: expected reference `&WrappedReceivedWriteKey`
+              found reference `&WrappedMailboxWriteKey`
+note: associated function defined here
+  --> src/received_write_key.rs
+   |
+   |     pub fn open_sealed(
+   |            ^^^^^^^^^^^

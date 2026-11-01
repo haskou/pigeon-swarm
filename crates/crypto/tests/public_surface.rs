@@ -77,7 +77,7 @@ use pigeon_crypto::local_protection::factor_modes::{
 };
 use pigeon_crypto::local_protection::hedge_key::HedgeKey;
 use pigeon_crypto::local_protection::mailbox_key_wrap::{
-    WrappedMailboxKey, WrappedMailboxWriteKey,
+    WrappedMailboxKey, WrappedMailboxWriteKey, received::WrappedReceivedWriteKey,
 };
 use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
 use pigeon_crypto::local_protection::{
@@ -103,6 +103,7 @@ use pigeon_crypto::prekeys::{
     MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID, PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle,
     generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
 };
+use pigeon_crypto::received_write_key::ReceivedWriteKey;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::secret_payload::SecretPayload;
 use pigeon_crypto::seed::Seed;
@@ -126,7 +127,7 @@ use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
     first_message_one_time_prekey_id,
 };
-use pigeon_crypto::write_grant::WriteGrant;
+use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox::MailboxId;
 use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes};
@@ -401,6 +402,21 @@ fn every_mailbox_key_wrap_function_has_the_documented_signature() {
         WrappedMailboxWriteKey::from_bytes;
     let _: fn(&WrappedMailboxWriteKey) -> [u8; WrappedMailboxWriteKey::LEN] =
         WrappedMailboxWriteKey::to_bytes;
+    let _: fn(
+        &ReceivedWriteKey,
+        &RootKey,
+        &MailboxId,
+    ) -> Result<WrappedReceivedWriteKey, LocalProtectionError> = ReceivedWriteKey::wrap;
+    let _: fn(
+        &RootKey,
+        &WrappedReceivedWriteKey,
+        &MailboxId,
+        &MailboxWritePublicKey,
+    ) -> Result<ReceivedWriteKey, LocalProtectionError> = ReceivedWriteKey::open_sealed;
+    let _: fn(&[u8]) -> Result<WrappedReceivedWriteKey, LocalProtectionError> =
+        WrappedReceivedWriteKey::from_bytes;
+    let _: fn(&WrappedReceivedWriteKey) -> [u8; WrappedReceivedWriteKey::LEN] =
+        WrappedReceivedWriteKey::to_bytes;
 }
 
 #[test]
@@ -734,6 +750,8 @@ fn every_mailbox_function_has_the_documented_signature() {
     let _: fn() -> Result<MailboxWritePublicKey, CryptoError> = MailboxWritePublicKey::stand_in;
     let _: fn(&MailboxWriteKey) -> Result<MailboxWritePublicKey, CryptoError> =
         MailboxWriteKey::public_key;
+    let _: fn(&ReceivedWriteKey) -> Result<MailboxWritePublicKey, CryptoError> =
+        ReceivedWriteKey::public_key;
     let _: fn(&[u8]) -> Result<MailboxWritePublicKey, IdentityKeyError> =
         MailboxWritePublicKey::from_serialized;
     let _: fn(&MailboxWritePublicKey) -> [u8; 33] = MailboxWritePublicKey::serialize;
@@ -933,6 +951,8 @@ fn every_provisioning_function_has_the_documented_signature() {
         ProvisioningPlaintext::extend_from_slice;
     let _: fn(&mut ProvisioningPlaintext, &WriteGrant) -> Result<(), ProvisioningError> =
         ProvisioningPlaintext::append_grant;
+    let _: fn(&mut ProvisioningPlaintext, &ReceivedWriteGrant) -> Result<(), ProvisioningError> =
+        ProvisioningPlaintext::append_received_grant;
     let _: fn(&ProvisioningPlaintext) -> usize = ProvisioningPlaintext::remaining_frame_bytes;
     let _: fn(&Seed, &mut ProvisioningPlaintext) -> Result<(), ProvisioningError> =
         Seed::provision_into;

@@ -2,9 +2,14 @@
 //! The payload writer and the strict reader (ADR 0025 sections 2.8.2 and
 //! 2.8.3 N3), on payloads that a real provisioning session carried.
 
-use pigeon_crypto::{error::SeedError, identity::IdentityPublicKey, write_grant::WriteGrantError};
+use pigeon_crypto::{
+    error::SeedError,
+    identity::IdentityPublicKey,
+    write_grant::{ReceivedWriteGrant, WriteGrantError},
+};
 
 use super::*;
+use crate::linking::grants::OutgoingGrant;
 use crate::linking::test_support::{
     Existing, NewDevice, grant, manual_clock, payload_of, provision,
 };
@@ -297,6 +302,21 @@ fn a_carried_grant_holds_its_secret_in_a_wiped_grant() {
             grant: _,
         } = carried;
     };
-    const _: fn(CarriedGrant) -> WriteGrant = |carried| carried.grant;
+    // The two kinds of a writer entry, each exhaustively classified.
+    const _: fn(CarriedGrant) -> OutgoingGrant = |carried| carried.grant;
+    const _: fn(OutgoingGrant) = |grant| {
+        let (OutgoingGrant::Own(_) | OutgoingGrant::Received(_)) = grant;
+    };
+    const _: fn(WriteGrant) -> OutgoingGrant = OutgoingGrant::Own;
+    const _: fn(ReceivedWriteGrant) -> OutgoingGrant = OutgoingGrant::Received;
+    // A reader entry holds the received kind and nothing else.
+    const _: fn(ReceivedCarriedGrant) = |carried| {
+        let ReceivedCarriedGrant {
+            sender: _,
+            grant: _,
+        } = carried;
+    };
+    const _: fn(ReceivedCarriedGrant) -> ReceivedWriteGrant = |carried| carried.grant;
     assert_zeroize_on_drop::<WriteGrant>();
+    assert_zeroize_on_drop::<ReceivedWriteGrant>();
 }

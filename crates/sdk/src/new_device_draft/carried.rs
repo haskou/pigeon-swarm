@@ -39,11 +39,11 @@ use pigeon_store::{
 };
 
 use super::activate::ActivationError;
-use crate::{linking::CarriedGrant, profile::activation_records::ActivationRecords};
+use crate::{linking::ReceivedCarriedGrant, profile::activation_records::ActivationRecords};
 
 /// Every grant names a network of `account_networks`.
 pub(super) fn check_networks(
-    grants: &[CarriedGrant],
+    grants: &[ReceivedCarriedGrant],
     account_networks: &[NetworkId],
 ) -> Result<(), ActivationError> {
     let all_listed = grants
@@ -62,7 +62,7 @@ pub(super) fn check_networks(
 pub(super) fn store(
     database: &Database,
     root_key: &RootKey,
-    grants: &[CarriedGrant],
+    grants: &[ReceivedCarriedGrant],
     records: &ActivationRecords,
 ) -> Result<(), StoreError> {
     database.transaction(|transaction| {

@@ -75,7 +75,7 @@ mod sent_accounts;
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 use std::time::Duration;
 
@@ -94,7 +94,10 @@ pub use new_device::{
 };
 pub use offer::{CodeOrigin, ConfirmedOffer, LinkingOffer, check_bundle_age};
 pub use own::{LinkingGuard, OwnLinking};
-pub use payload::{CarriedGrant, GrantSender, PayloadError, ProvisioningPayload, parse_payload};
+pub use payload::{
+    CarriedGrant, GrantSender, PayloadError, ProvisioningPayload, ReceivedCarriedGrant,
+    parse_payload,
+};
 pub use pending::{PENDING_LINKING_TIMEOUT, PendingLinking};
 pub use provisioning::OwnDevice;
 pub use receive::{

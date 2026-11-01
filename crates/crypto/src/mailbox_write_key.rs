@@ -13,13 +13,15 @@
 //! write key this device makes comes from [`MailboxWriteKey::generate`], which
 //! takes the root key of the unlocked profile (never an `Option`) and hedges
 //! the scalar with `HK`, and a stored key from [`MailboxWriteKey::open_sealed`],
-//! which decrypts inside `mailbox_scalar.rs`. A key another device made
-//! arrives in a write grant: `from_granted_bytes` takes a token that only the
-//! grant reader of `write_grant.rs` can make. The field is private to this
-//! file, held by its reviewed digest in `tests/capability_files.txt`; OS-only
-//! write keys exist only as [`crate::mailbox_stand_in::StandInMailboxWriteKey`],
-//! with no conversion into this type and no sealing, and the node gets their
-//! public halves through [`MailboxWritePublicKey::stand_in`].
+//! which decrypts inside `mailbox_scalar.rs`. A key another device made is never
+//! this type: a write grant yields a
+//! [`crate::received_write_key::ReceivedWriteKey`], with no conversion into this
+//! type (card PS-864, user decision 2026-11-01 on SL-HOLD863). The field is
+//! private to this file, held by its reviewed digest in
+//! `tests/capability_files.txt`; OS-only write keys exist only as
+//! [`crate::mailbox_stand_in::StandInMailboxWriteKey`], with no conversion into
+//! this type and no sealing, and the node gets their public halves through
+//! [`MailboxWritePublicKey::stand_in`].
 
 use std::fmt;
 
@@ -35,8 +37,8 @@ use crate::local_protection::mailbox_key_wrap::WrappedMailboxWriteKey;
 use crate::mailbox_key::MailboxSignature;
 use crate::mailbox_scalar::{CurveScalar, SCALAR_LEN, ScalarOpening};
 use crate::mailbox_stand_in::StandInMailboxWriteKey;
+use crate::mailbox_write_proof::{PutSigner, sealed};
 use crate::secret_payload::{SecretPayload, SecretPayloadError};
-use crate::write_grant::GrantKeyImport;
 
 /// Length of the private key of a write grant: the 32-byte scalar.
 pub(crate) const PRIVATE_KEY_LEN: usize = SCALAR_LEN;
@@ -145,21 +147,9 @@ impl MailboxWriteKey {
     }
 
     /// A second holder of the same private key, for a write grant (ADR 0021
-    /// section 2.5). Crate-private: the only callers build or parse a grant.
+    /// section 2.5). Crate-private: the only caller builds a grant.
     pub(crate) fn duplicate(&self) -> Self {
         Self(self.0.duplicate())
-    }
-
-    /// Rebuilds a key from the 32 private bytes of a received grant (ADR 0021
-    /// section 2.5): a key another device made and sent through a session.
-    /// The [`GrantKeyImport`] token has its field private to `write_grant.rs`,
-    /// so the grant reader is the one caller and no other module of the crate
-    /// turns bytes of its own into a write key (card PS-741).
-    pub(crate) fn from_granted_bytes(
-        _import: GrantKeyImport,
-        bytes: &[u8; PRIVATE_KEY_LEN],
-    ) -> Self {
-        Self(CurveScalar::from_private_bytes(bytes))
     }
 
     /// Appends the 32 private bytes to `out`. Crate-private: the one caller is
@@ -181,6 +171,25 @@ impl MailboxWriteKey {
     /// crate.
     pub(crate) fn scalar(&self) -> &CurveScalar {
         &self.0
+    }
+}
+
+impl sealed::Sealed for MailboxWriteKey {}
+
+impl PutSigner for MailboxWriteKey {
+    fn write_public_key(&self) -> Result<MailboxWritePublicKey, CryptoError> {
+        self.public_key()
+    }
+
+    #[expect(
+        private_interfaces,
+        reason = "the sealed signer: the message type is private to this crate (SL-ACCEPT864 A2)"
+    )]
+    fn sign_put(
+        &self,
+        message: &sealed::SignedPutMessage,
+    ) -> Result<MailboxSignature, CryptoError> {
+        self.sign(message.as_bytes())
     }
 }
 

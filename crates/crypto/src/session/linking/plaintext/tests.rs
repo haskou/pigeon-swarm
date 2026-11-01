@@ -110,9 +110,51 @@ fn a_grant_is_written_as_its_record_and_parses_back() {
     let (parsed, used) = WriteGrant::parse_prefix(&bytes[5..]).expect("record");
     assert_eq!(used, grant.encoded_len());
     assert_eq!(parsed.mailbox_id(), grant.mailbox_id());
+    let mut record = SecretPayload::with_capacity(grant.encoded_len()).expect("payload");
+    grant.append_to(&mut record).expect("room");
     assert_eq!(
-        parsed.write_key().public_key().expect("public"),
-        grant.write_key().public_key().expect("public")
+        bytes[5..5 + used],
+        *record.plaintext_for_tests(),
+        "the same private bytes"
+    );
+    assert_eq!(parsed.encoded_len(), grant.encoded_len());
+}
+
+/// SL-ACCEPT864 A1: a key this account received goes on through the same frame,
+/// as the record it was read from.
+#[test]
+fn a_received_grant_is_written_as_the_record_it_was_read_from() {
+    let own = grant();
+    let mut record = SecretPayload::with_capacity(own.encoded_len()).expect("payload");
+    own.append_to(&mut record).expect("room");
+    let (received, _) = WriteGrant::parse_prefix(record.plaintext_for_tests()).expect("record");
+    let mut plaintext = ProvisioningPlaintext::new(received.encoded_len()).expect("fits");
+    plaintext.append_received_grant(&received).expect("room");
+    let bytes = plaintext
+        .into_padded()
+        .expect("complete")
+        .plaintext_for_tests()
+        .to_vec();
+    assert_eq!(
+        bytes[5..5 + received.encoded_len()],
+        *record.plaintext_for_tests()
+    );
+}
+
+#[test]
+fn a_received_grant_that_passes_the_frame_is_refused_and_writes_nothing() {
+    let own = grant();
+    let mut record = SecretPayload::with_capacity(own.encoded_len()).expect("payload");
+    own.append_to(&mut record).expect("room");
+    let (received, _) = WriteGrant::parse_prefix(record.plaintext_for_tests()).expect("record");
+    let mut plaintext = ProvisioningPlaintext::new(received.encoded_len() - 1).expect("fits");
+    assert_eq!(
+        plaintext.append_received_grant(&received),
+        Err(ProvisioningError::FrameLengthMismatch)
+    );
+    assert_eq!(
+        plaintext.remaining_frame_bytes(),
+        received.encoded_len() - 1
     );
 }
 

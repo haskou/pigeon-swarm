@@ -3,11 +3,6 @@ error[E0616]: field `write_key` of struct `WriteGrant` is private
   |
 9 |         let _ = &grant.write_key;
   |                        ^^^^^^^^^ private field
-  |
-help: a method `write_key` also exists, call it with parentheses
-  |
-9 |         let _ = &grant.write_key();
-  |                                 ++
 
 error[E0599]: no method named `as_bytes` found for reference `&WriteGrant` in the current scope
   --> tests/ui/fail/write_grant_no_exit.rs:12:15

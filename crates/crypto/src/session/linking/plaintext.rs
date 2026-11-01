@@ -10,7 +10,7 @@ use zeroize::ZeroizeOnDrop;
 use super::error::ProvisioningError;
 use crate::secret_payload::SecretPayload;
 use crate::session::MAX_PLAINTEXT_BYTES;
-use crate::write_grant::WriteGrant;
+use crate::write_grant::{ReceivedWriteGrant, WriteGrant};
 
 /// The size of every provisioning plaintext: the largest padded size of
 /// `pigeon-core`'s padding (`PADDED_PLAINTEXT_BYTES[3]`, 256 KiB minus the
@@ -86,14 +86,29 @@ impl ProvisioningPlaintext {
         Ok(self.payload.extend_from_slice(bytes)?)
     }
 
-    /// Appends the write-grant record of `grant`, with its private write key
-    /// (ADR 0021 §2.5, `WriteGrant::append_to`).
+    /// Appends the write-grant record of `grant`, a key this device made, with
+    /// its private write key (ADR 0021 §2.5, `WriteGrant::append_to`).
     ///
     /// # Errors
     ///
     /// [`ProvisioningError::FrameLengthMismatch`] when the record would pass
     /// the declared frame length; nothing is written then.
     pub fn append_grant(&mut self, grant: &WriteGrant) -> Result<(), ProvisioningError> {
+        self.ensure_frame_room(grant.encoded_len())?;
+        Ok(grant.append_to(&mut self.payload)?)
+    }
+
+    /// Appends the write-grant record of `grant`, a key this account received,
+    /// with its private write key (ADR 0021 §2.5, `ReceivedWriteGrant::append_to`).
+    ///
+    /// # Errors
+    ///
+    /// [`ProvisioningError::FrameLengthMismatch`] when the record would pass
+    /// the declared frame length; nothing is written then.
+    pub fn append_received_grant(
+        &mut self,
+        grant: &ReceivedWriteGrant,
+    ) -> Result<(), ProvisioningError> {
         self.ensure_frame_room(grant.encoded_len())?;
         Ok(grant.append_to(&mut self.payload)?)
     }

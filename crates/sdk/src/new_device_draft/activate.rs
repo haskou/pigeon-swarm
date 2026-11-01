@@ -107,7 +107,7 @@ use super::{
     stage::build,
 };
 use crate::{
-    linking::{CarriedGrant, Linked},
+    linking::{Linked, ReceivedCarriedGrant},
     profile::{Profile, ProfileError, activation_records::ActivationRecords},
 };
 
@@ -167,7 +167,7 @@ pub(crate) struct LinkedFacts<'a> {
     /// The key the verified listing has active at `device_id`, if any.
     pub(crate) listed_key: Option<DeviceAuthPublicKey>,
     /// The grants the provisioning carried.
-    pub(crate) grants: &'a [CarriedGrant],
+    pub(crate) grants: &'a [ReceivedCarriedGrant],
     /// The networks of the account's `IdentityDoc` of the provisioning.
     pub(crate) networks: &'a [NetworkId],
     /// The version of the `DeviceList` that listed the device.

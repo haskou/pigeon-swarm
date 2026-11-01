@@ -6,6 +6,8 @@
 //   node mailbox_key_wrap_oracle.mjs <file>      check the file, exit 1 on any mismatch
 // Inputs (test values, not keys of any profile): root key = 20 21 .. 3f; MK scalar = 40 41 .. 5f;
 // WK scalar = 60 61 .. 7f; nonce of the MK record = a0 .. ab; nonce of the WK record = b0 .. bb.
+// The received write key (card PS-864, ADR 0001 [A30]) seals the WK scalar for the same mailbox id
+// and public half under its own label; nonce of that record = c0 .. cb.
 import { createCipheriv, createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
@@ -54,6 +56,8 @@ const rows = {
   'wk-nonce': counting(0xb0, 12),
   'wk-public': wkPublic,
   'wk-record': record(rootKey, 'pigeon.store.mailbox-write-key.v1', counting(0xb0, 12), mailboxId, wkPublic, wkScalar),
+  'received-nonce': counting(0xc0, 12),
+  'received-record': record(rootKey, 'pigeon.store.received-write-key.v1', counting(0xc0, 12), mailboxId, wkPublic, wkScalar),
 };
 const printed = Object.entries(rows).map(([key, value]) => `${key} = ${value.toString('hex')}`);
 

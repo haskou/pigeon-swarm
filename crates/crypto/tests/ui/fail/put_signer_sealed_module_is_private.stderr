@@ -1,0 +1,25 @@
+error[E0603]: module `sealed` is private
+ --> tests/ui/fail/put_signer_sealed_module_is_private.rs:4:41
+  |
+4 | use pigeon_crypto::mailbox_write_proof::sealed::{Sealed, SignedPutMessage};
+  |                                         ^^^^^^   ------ trait `Sealed` is not publicly re-exported
+  |                                         |
+  |                                         private module
+  |
+note: the module `sealed` is defined here
+ --> src/mailbox_write_proof.rs
+  |
+  | pub(crate) mod sealed {
+  | ^^^^^^^^^^^^^^^^^^^^^
+
+error[E0603]: module `sealed` is private
+ --> tests/ui/fail/put_signer_sealed_module_is_private.rs:4:41
+  |
+4 | use pigeon_crypto::mailbox_write_proof::sealed::{Sealed, SignedPutMessage};
+  |                                         ^^^^^^ private module
+  |
+note: the module `sealed` is defined here
+ --> src/mailbox_write_proof.rs
+  |
+  | pub(crate) mod sealed {
+  | ^^^^^^^^^^^^^^^^^^^^^

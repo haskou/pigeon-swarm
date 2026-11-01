@@ -11,24 +11,26 @@ use std::fmt::Write as _;
 
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::mailbox_key_wrap::{
-    WrappedMailboxKey, WrappedMailboxWriteKey,
+    WrappedMailboxKey, WrappedMailboxWriteKey, received::WrappedReceivedWriteKey,
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::MailboxId;
 
 use crate::error::StoreError;
 
-/// The only format byte the mailbox and grant records write and read.
+/// The only format byte the own-mailbox records write and read. A received
+/// grant has its own (`received_grants::records`, card PS-864).
 pub(crate) const FORMAT: u8 = 1;
 /// Length of a public key in a record.
 pub(crate) const PUBLIC_LEN: usize = 33;
-/// Length of a sealed key (`WrappedMailboxKey::LEN`, same for the write key).
+/// Length of a sealed key (`WrappedMailboxKey::LEN`, same for both write keys).
 pub(crate) const SEALED_LEN: usize = 61;
 /// Length of a stored registration version.
 pub(crate) const VERSION_LEN: usize = 8;
 
 const _: () = assert!(SEALED_LEN == WrappedMailboxKey::LEN);
 const _: () = assert!(SEALED_LEN == WrappedMailboxWriteKey::LEN);
+const _: () = assert!(SEALED_LEN == WrappedReceivedWriteKey::LEN);
 
 /// A sealed key whose tag does not verify is damage, not a wrong password (the
 /// database already opened under this root key).

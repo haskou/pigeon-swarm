@@ -28,16 +28,8 @@ error[E0599]: no associated function or constant named `from_private_bytes` foun
 16 |     let _ = <MailboxWriteKey>::from_private_bytes;
    |                                ^^^^^^^^^^^^^^^^^^ associated function or constant not found in `MailboxWriteKey`
 
-error[E0624]: associated function `from_granted_bytes` is private
+error[E0599]: no associated function or constant named `from_granted_bytes` found for struct `MailboxWriteKey` in the current scope
   --> tests/ui/fail/mailbox_key_old_constructors_removed.rs:17:30
    |
-17 |       let _ = MailboxWriteKey::from_granted_bytes;
-   |                                ^^^^^^^^^^^^^^^^^^ private associated function
-   |
-  ::: src/mailbox_write_key.rs
-   |
-   | /     pub(crate) fn from_granted_bytes(
-   | |         _import: GrantKeyImport,
-   | |         bytes: &[u8; PRIVATE_KEY_LEN],
-   | |     ) -> Self {
-   | |_____________- private associated function defined here
+17 |     let _ = MailboxWriteKey::from_granted_bytes;
+   |                              ^^^^^^^^^^^^^^^^^^ associated function or constant not found in `MailboxWriteKey`

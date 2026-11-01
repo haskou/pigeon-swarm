@@ -9,7 +9,7 @@
 //! mailboxes. They are stored **after** the `DeviceList` that lists the key was
 //! published, never before ([`crate::linking::ExistingDevice::apply_reply`]).
 
-use pigeon_crypto::{device_auth::DeviceAuthPublicKey, write_grant::WriteGrant};
+use pigeon_crypto::{device_auth::DeviceAuthPublicKey, write_grant::ReceivedWriteGrant};
 use pigeon_store::{
     offered_keys,
     received_grants::{self, SenderDeviceAddress},
@@ -42,7 +42,7 @@ impl Profile {
     pub(crate) fn store_linked_device_grants(
         &self,
         sender: &GrantSender,
-        grants: &[WriteGrant],
+        grants: &[ReceivedWriteGrant],
         device_key: &DeviceAuthPublicKey,
     ) -> Result<(), ProfileError> {
         let address = SenderDeviceAddress::parse(&sender.to_address())?;

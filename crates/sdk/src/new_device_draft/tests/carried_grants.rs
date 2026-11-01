@@ -6,7 +6,6 @@
 //! one transaction that builds the profile. Real keys, a real `SQLCipher`
 //! file, the production Argon2id.
 
-use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, write_grant::WriteGrant};
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use pigeon_store::{database::Database, error::StoreError};
 
@@ -18,7 +17,10 @@ use super::{
     drafted, network, seed,
 };
 use crate::{
-    linking::{CarriedGrant, GrantSender},
+    linking::{
+        GrantSender, ReceivedCarriedGrant,
+        test_support::{fresh_scalar, public_half_of, received_write_grant_of},
+    },
     new_device_draft::{ActivationError, carried, secrets::locked},
     profile::{
         GrantsPending, Profile,
@@ -30,8 +32,8 @@ fn sender(byte: u8) -> GrantSender {
     GrantSender::from_parts([byte; 32], [byte ^ 0xFF; 32])
 }
 
-fn write_key() -> MailboxWriteKey {
-    MailboxWriteKey::generate_for_tests().unwrap()
+fn write_key() -> [u8; 32] {
+    fresh_scalar()
 }
 
 /// A grant of `sender_byte`'s device for the mailbox `[mailbox_byte; 32]` of
@@ -41,13 +43,13 @@ fn carried(
     network_name: &[u8],
     mailbox_byte: u8,
     version: u64,
-    key: &MailboxWriteKey,
-) -> CarriedGrant {
-    CarriedGrant::new(
+    key: &[u8; 32],
+) -> ReceivedCarriedGrant {
+    ReceivedCarriedGrant::new(
         sender(sender_byte),
-        WriteGrant::new(
-            network(network_name),
-            MailboxId::new([mailbox_byte; 32]),
+        received_write_grant_of(
+            network_name,
+            &MailboxId::new([mailbox_byte; 32]),
             key,
             version,
         ),
@@ -61,7 +63,7 @@ fn networks(names: &[&[u8]]) -> Vec<NetworkId> {
 /// Activates a fresh draft with `grants` over an account that lists
 /// `account_networks`; the directory keeps the files of the outcome.
 fn activate_carrying(
-    grants: &[CarriedGrant],
+    grants: &[ReceivedCarriedGrant],
     account_networks: &[NetworkId],
 ) -> (tempfile::TempDir, Result<Profile, ActivationError>) {
     let directory = tempfile::tempdir().unwrap();
@@ -89,21 +91,29 @@ fn activation_stores_every_carried_grant_under_its_sender_and_network() {
     assert_eq!(held.len(), 2);
     let public = held
         .iter()
-        .find(|grant| grant.grant().network_id() == &network(b"public"))
+        .find(|grant| grant.network_id() == &network(b"public"))
         .expect("the public grant is stored");
     assert_eq!(public.sender(), &sender(2));
-    assert_eq!(public.grant().mailbox_id(), &MailboxId::new([0x22; 32]));
-    assert_eq!(public.grant().registration_version(), 1);
     assert_eq!(
-        public.grant().write_key().public_key().unwrap(),
-        key_public.public_key().unwrap()
+        public.received_grant().unwrap().mailbox_id(),
+        &MailboxId::new([0x22; 32])
+    );
+    assert_eq!(public.received_grant().unwrap().registration_version(), 1);
+    assert_eq!(
+        public
+            .received_grant()
+            .unwrap()
+            .write_key()
+            .public_key()
+            .unwrap(),
+        public_half_of(&key_public)
     );
     let private = held
         .iter()
-        .find(|grant| grant.grant().network_id() == &network(b"private"))
+        .find(|grant| grant.network_id() == &network(b"private"))
         .expect("the private grant is stored");
     assert_eq!(private.sender(), &sender(1));
-    assert_eq!(private.grant().registration_version(), 3);
+    assert_eq!(private.received_grant().unwrap().registration_version(), 3);
 }
 
 #[test]
@@ -201,10 +211,15 @@ fn a_second_grant_of_a_lower_version_is_ignored_and_a_higher_one_replaces() {
     let (_directory, outcome) = activate_carrying(&grants, &networks(&[b"public"]));
     let held = outcome.unwrap().received_grants().unwrap();
     assert_eq!(held.len(), 1);
-    assert_eq!(held[0].grant().registration_version(), 5);
+    assert_eq!(held[0].received_grant().unwrap().registration_version(), 5);
     assert_eq!(
-        held[0].grant().write_key().public_key().unwrap(),
-        high.public_key().unwrap()
+        held[0]
+            .received_grant()
+            .unwrap()
+            .write_key()
+            .public_key()
+            .unwrap(),
+        public_half_of(&high)
     );
 
     let grants = [
@@ -214,7 +229,7 @@ fn a_second_grant_of_a_lower_version_is_ignored_and_a_higher_one_replaces() {
     let (_directory, outcome) = activate_carrying(&grants, &networks(&[b"public"]));
     let held = outcome.unwrap().received_grants().unwrap();
     assert_eq!(held.len(), 1);
-    assert_eq!(held[0].grant().registration_version(), 5);
+    assert_eq!(held[0].received_grant().unwrap().registration_version(), 5);
 }
 
 #[test]
@@ -241,7 +256,7 @@ fn the_same_version_with_another_write_key_is_refused() {
 /// Activates a fresh draft that carries `grants` out of `total` the account
 /// holds.
 fn activate_announcing(
-    grants: &[CarriedGrant],
+    grants: &[ReceivedCarriedGrant],
     total: u32,
 ) -> (tempfile::TempDir, Result<Profile, ActivationError>) {
     let directory = tempfile::tempdir().unwrap();
@@ -256,7 +271,7 @@ fn activate_announcing(
     (directory, outcome)
 }
 
-fn public_grants(count: u8) -> Vec<CarriedGrant> {
+fn public_grants(count: u8) -> Vec<ReceivedCarriedGrant> {
     let key = write_key();
     (1..=count)
         .map(|byte| carried(byte, b"public", 0x10 + byte, 1, &key))

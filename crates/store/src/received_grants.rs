@@ -10,9 +10,11 @@
 //! is sealed under the root key like every local secret and stored only in
 //! `SQLCipher`; the grant record is taken out of the payload before the payload
 //! reaches the history, the UI, an SDK event or the Node binding, and parsed
-//! straight into a `WriteGrant`, which [`store`] takes. [`ReceivedGrant`] is a
-//! secret type (no `Debug`, `Clone` or `Serialize`) and no error here carries a
-//! key, an address, a network or a mailbox id.
+//! straight into a `ReceivedWriteGrant`, which [`store`] takes. The key is a
+//! `ReceivedWriteKey`, sealed as its own kind, so it never becomes an own write
+//! key by way of the store (card PS-864). [`ReceivedGrant`] is a secret type (no
+//! `Debug`, `Clone` or `Serialize`) and no error here carries a key, an address,
+//! a network or a mailbox id.
 //!
 //! # Record name and layout
 //!
@@ -22,8 +24,8 @@
 //!
 //! ```text
 //! grant.v1.<sender device address, 129 chars>.<network id, hex>
-//!   format (1) = 1 | mailbox_id (32) | registration_version (8)
-//!     | WK_public (33) | sealed WK (61)                                         135 bytes
+//!   format (1) = 2 | mailbox_id (32) | registration_version (8)
+//!     | WK_public (33) | sealed received key (61)                               135 bytes
 //!
 //! sender device address = <account id, 64 hex> "." <SHA-256 of the device key, 64 hex>
 //!                         (ADR 0011 section 2.6, decision S2)
@@ -57,14 +59,14 @@
 //!
 //! Whether the sender may grant (a bound, send-ready session of an accepted
 //! correspondent; a network the sender's `IdentityDoc` lists), and that the
-//! grant matches the registration (`WriteGrant::check_registration`), are the
+//! grant matches the registration (`ReceivedWriteGrant::check_registration`), are the
 //! session layer's checks before [`store`].
 
 mod records;
 
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
-use pigeon_crypto::write_grant::WriteGrant;
+use pigeon_crypto::received_write_key::ReceivedWriteKey;
+use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::MailboxId;
 
@@ -144,8 +146,12 @@ pub struct ReceivedGrant {
     network: NetworkId,
     mailbox_id: MailboxId,
     registration_version: u64,
-    write_key: MailboxWriteKey,
+    write_key: ReceivedWriteKey,
 }
+
+// SL-ACCEPT864 A4: the secret field is the zeroizing key type itself, whatever
+// the marker of a wrapper says.
+const _: fn(ReceivedGrant) -> ReceivedWriteKey = |grant| grant.write_key;
 
 impl ReceivedGrant {
     /// The device that sent the grant.
@@ -174,7 +180,7 @@ impl ReceivedGrant {
 
     /// The write key, to sign `Put` proofs with.
     #[must_use]
-    pub const fn write_key(&self) -> &MailboxWriteKey {
+    pub const fn write_key(&self) -> &ReceivedWriteKey {
         &self.write_key
     }
 }
@@ -198,7 +204,7 @@ pub fn store(
     database: &Database,
     root_key: &RootKey,
     sender: &SenderDeviceAddress,
-    grant: &WriteGrant,
+    grant: &ReceivedWriteGrant,
 ) -> Result<GrantOutcome, StoreError> {
     store_with(database, root_key, sender, grant)
 }
@@ -218,7 +224,7 @@ pub fn store_in(
     transaction: &Transaction<'_>,
     root_key: &RootKey,
     sender: &SenderDeviceAddress,
-    grant: &WriteGrant,
+    grant: &ReceivedWriteGrant,
 ) -> Result<GrantOutcome, StoreError> {
     store_with(transaction, root_key, sender, grant)
 }
@@ -227,7 +233,7 @@ fn store_with(
     writer: &impl RecordWriter,
     root_key: &RootKey,
     sender: &SenderDeviceAddress,
-    grant: &WriteGrant,
+    grant: &ReceivedWriteGrant,
 ) -> Result<GrantOutcome, StoreError> {
     let name = grant_name(sender, grant.network_id());
     let write_public = grant.write_key().public_key()?;
@@ -283,7 +289,7 @@ pub fn load(
         return Ok(None);
     };
     let record = GrantRecord::decode(&stored)?;
-    let write_key = MailboxWriteKey::open_sealed(
+    let write_key = ReceivedWriteKey::open_sealed(
         root_key,
         &record.sealed,
         &record.mailbox_id,

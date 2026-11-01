@@ -23,13 +23,15 @@ use pigeon_crypto::mailbox_read_proof::MailboxReadProof;
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::mailbox_write_proof::{
-    BLOB_DIGEST_LEN, BlobDigest, MailboxWriteProof, WRITE_PROOF_SIGNED_LEN, WRITE_PROOF_STORED_LEN,
+    BLOB_DIGEST_LEN, BlobDigest, MailboxWriteProof, PutSigner, WRITE_PROOF_SIGNED_LEN,
+    WRITE_PROOF_STORED_LEN,
 };
+use pigeon_crypto::received_write_key::ReceivedWriteKey;
 use pigeon_crypto::secret_payload::{SecretPayload, SecretPayloadError};
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::{BindingError, PendingBinding};
 use pigeon_crypto::write_grant::{
-    MAX_WRITE_GRANT_LEN, WRITE_GRANT_VERSION, WriteGrant, WriteGrantError,
+    MAX_WRITE_GRANT_LEN, ReceivedWriteGrant, WRITE_GRANT_VERSION, WriteGrant, WriteGrantError,
 };
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::identity_records::NetworkId;
@@ -47,6 +49,15 @@ fn the_write_proof_functions_have_the_documented_signatures() {
         u64,
         &[u8],
     ) -> Result<MailboxWriteProof, MailboxProofError> = MailboxWriteProof::sign;
+    let _: fn(
+        &ReceivedWriteKey,
+        &MailboxId,
+        u64,
+        &[u8],
+    ) -> Result<MailboxWriteProof, MailboxProofError> = MailboxWriteProof::sign;
+    let _ = |signer: &dyn PutSigner, mailbox: &MailboxId| {
+        MailboxWriteProof::sign(signer, mailbox, 0, b"blob")
+    };
     let _: fn(u64, &[u8]) -> Result<MailboxWriteProof, MailboxProofError> =
         MailboxWriteProof::from_parts;
     let _: fn(&[u8]) -> Result<MailboxWriteProof, MailboxProofError> =
@@ -140,15 +151,26 @@ fn the_write_grant_functions_have_the_documented_signatures() {
     // The one export: into a payload that only a session can encrypt.
     let _: fn(&WriteGrant, &mut SecretPayload) -> Result<(), SecretPayloadError> =
         WriteGrant::append_to;
-    let _: fn(&[u8]) -> Result<(WriteGrant, usize), WriteGrantError> = WriteGrant::parse_prefix;
-    let _: fn(&[u8]) -> Result<WriteGrant, WriteGrantError> = WriteGrant::parse;
-    let _: fn(&WriteGrant, &MailboxRegistration) -> Result<(), WriteGrantError> =
-        WriteGrant::check_registration;
+    // The readers yield the received type (SL-HOLD863 option A).
+    let _: fn(&[u8]) -> Result<(ReceivedWriteGrant, usize), WriteGrantError> =
+        WriteGrant::parse_prefix;
+    let _: fn(&[u8]) -> Result<ReceivedWriteGrant, WriteGrantError> = WriteGrant::parse;
     let _: for<'a> fn(&'a WriteGrant) -> &'a NetworkId = WriteGrant::network_id;
     let _: for<'a> fn(&'a WriteGrant) -> &'a MailboxId = WriteGrant::mailbox_id;
     let _: fn(&WriteGrant) -> u64 = WriteGrant::registration_version;
-    let _: for<'a> fn(&'a WriteGrant) -> &'a MailboxWriteKey = WriteGrant::write_key;
-    let _: fn(WriteGrant) -> MailboxWriteKey = WriteGrant::into_write_key;
+    // The received grant: built from typed parts, never raw bytes (SL-ACCEPT864 A1).
+    let _: fn(NetworkId, MailboxId, &ReceivedWriteKey, u64) -> ReceivedWriteGrant =
+        ReceivedWriteGrant::new;
+    let _: fn(&ReceivedWriteGrant) -> usize = ReceivedWriteGrant::encoded_len;
+    let _: fn(&ReceivedWriteGrant, &mut SecretPayload) -> Result<(), SecretPayloadError> =
+        ReceivedWriteGrant::append_to;
+    let _: fn(&ReceivedWriteGrant, &MailboxRegistration) -> Result<(), WriteGrantError> =
+        ReceivedWriteGrant::check_registration;
+    let _: for<'a> fn(&'a ReceivedWriteGrant) -> &'a NetworkId = ReceivedWriteGrant::network_id;
+    let _: for<'a> fn(&'a ReceivedWriteGrant) -> &'a MailboxId = ReceivedWriteGrant::mailbox_id;
+    let _: fn(&ReceivedWriteGrant) -> u64 = ReceivedWriteGrant::registration_version;
+    let _: for<'a> fn(&'a ReceivedWriteGrant) -> &'a ReceivedWriteKey =
+        ReceivedWriteGrant::write_key;
     assert_eq!(MAX_WRITE_GRANT_LEN, 329);
     assert_eq!(WRITE_GRANT_VERSION, 1);
 }

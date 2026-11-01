@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&ReceivedWriteGrant`
+ --> tests/ui/fail/received_write_grant_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &ReceivedWriteGrant
+  |         |
+  |         &ReceivedWriteGrant
+  |
+note: `ReceivedWriteGrant` does not implement `PartialEq`
+ --> src/write_grant.rs
+  |
+  | pub struct ReceivedWriteGrant {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ReceivedWriteGrant` is defined in another crate

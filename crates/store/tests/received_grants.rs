@@ -11,11 +11,11 @@ mod mailbox_common;
 
 use mailbox_common::{
     error_of, file_contains, flipped, hex, mailbox_key, network, new_database, other_root_key,
-    real_keys, reopen, write_key,
+    real_keys, received_grant, reopen, write_key,
 };
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::write_grant::WriteGrant;
+use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::MailboxId;
 use pigeon_store::database::Database;
@@ -42,15 +42,6 @@ fn fresh_mailbox_id(root_key: &RootKey) -> MailboxId {
     mailbox_key(root_key).public_key().unwrap().mailbox_id()
 }
 
-fn grant(
-    root_key: &RootKey,
-    network: &NetworkId,
-    mailbox_id: MailboxId,
-    version: u64,
-) -> WriteGrant {
-    WriteGrant::new(network.clone(), mailbox_id, &write_key(root_key), version)
-}
-
 #[test]
 fn an_account_without_grants_holds_none() {
     let (root_key, database_key, _) = real_keys("received grants password");
@@ -74,7 +65,7 @@ fn a_stored_grant_loads_back_after_a_restart_with_a_working_key() {
     let (path, database) = new_database(&directory, &database_key);
     let (from, public) = (sender('a', 'b'), network(b"public"));
     let mailbox_id = fresh_mailbox_id(&root_key);
-    let received = grant(&root_key, &public, mailbox_id, 3);
+    let received = received_grant(&public, mailbox_id, 3);
 
     let outcome = store(&database, &root_key, &from, &received).unwrap();
     drop(database);
@@ -101,7 +92,7 @@ fn the_record_follows_the_documented_layout_and_the_file_holds_it_only_encrypted
     let (path, database) = new_database(&directory, &database_key);
     let (from, public) = (sender('a', 'b'), network(b"public"));
     let mailbox_id = fresh_mailbox_id(&root_key);
-    let received = grant(&root_key, &public, mailbox_id, 3);
+    let received = received_grant(&public, mailbox_id, 3);
     store(&database, &root_key, &from, &received).unwrap();
 
     let record = database
@@ -112,7 +103,10 @@ fn the_record_follows_the_documented_layout_and_the_file_holds_it_only_encrypted
     drop(database);
 
     assert_eq!(record.len(), 135);
-    assert_eq!(record[0], 1);
+    assert_eq!(
+        record[0], 2,
+        "the format of the received kind (ADR 0012 V20)"
+    );
     assert_eq!(&record[1..33], mailbox_id.as_bytes());
     assert_eq!(&record[33..41], &3_u64.to_be_bytes());
     assert_eq!(
@@ -121,7 +115,7 @@ fn the_record_follows_the_documented_layout_and_the_file_holds_it_only_encrypted
     );
     assert!(
         !file_contains(&path, &record[74..]),
-        "sealed WK in the file"
+        "sealed received key in the file"
     );
     assert!(
         !file_contains(&path, from.as_str().as_bytes()),
@@ -140,10 +134,10 @@ fn a_higher_version_of_the_same_mailbox_replaces_the_grant() {
         &database,
         &root_key,
         &from,
-        &grant(&root_key, &public, mailbox_id, 1),
+        &received_grant(&public, mailbox_id, 1),
     )
     .unwrap();
-    let rotated = grant(&root_key, &public, mailbox_id, 2);
+    let rotated = received_grant(&public, mailbox_id, 2);
 
     let outcome = store(&database, &root_key, &from, &rotated).unwrap();
 
@@ -172,7 +166,7 @@ fn a_lower_version_is_ignored_and_the_held_grant_is_untouched() {
         &database,
         &root_key,
         &from,
-        &grant(&root_key, &public, mailbox_id, 5),
+        &received_grant(&public, mailbox_id, 5),
     )
     .unwrap();
     let before = database
@@ -185,7 +179,7 @@ fn a_lower_version_is_ignored_and_the_held_grant_is_untouched() {
         &database,
         &root_key,
         &from,
-        &grant(&root_key, &public, mailbox_id, 4),
+        &received_grant(&public, mailbox_id, 4),
     )
     .unwrap();
 
@@ -207,7 +201,7 @@ fn the_same_grant_again_is_ignored_and_another_key_at_the_same_version_is_a_conf
     let (_, database) = new_database(&directory, &database_key);
     let (from, public) = (sender('a', 'b'), network(b"public"));
     let mailbox_id = fresh_mailbox_id(&root_key);
-    let first = grant(&root_key, &public, mailbox_id, 2);
+    let first = received_grant(&public, mailbox_id, 2);
     store(&database, &root_key, &from, &first).unwrap();
     let before = database
         .get(&record_name(&from, b"public"))
@@ -223,7 +217,7 @@ fn the_same_grant_again_is_ignored_and_another_key_at_the_same_version_is_a_conf
         &database,
         &root_key,
         &from,
-        &grant(&root_key, &public, mailbox_id, 2),
+        &received_grant(&public, mailbox_id, 2),
     ));
 
     assert_eq!(conflict, StoreError::ReceivedGrantConflict);
@@ -248,7 +242,7 @@ fn a_grant_for_another_mailbox_of_the_same_sender_and_network_is_refused() {
         &database,
         &root_key,
         &from,
-        &grant(&root_key, &public, held_id, 1),
+        &received_grant(&public, held_id, 1),
     )
     .unwrap();
 
@@ -256,7 +250,7 @@ fn a_grant_for_another_mailbox_of_the_same_sender_and_network_is_refused() {
         &database,
         &root_key,
         &from,
-        &grant(&root_key, &public, fresh_mailbox_id(&root_key), 9),
+        &received_grant(&public, fresh_mailbox_id(&root_key), 9),
     ));
 
     assert_eq!(refused, StoreError::ReceivedGrantMailboxChanged);
@@ -283,7 +277,7 @@ fn grants_of_other_senders_and_other_networks_are_independent() {
             &database,
             &root_key,
             from,
-            &grant(&root_key, net, fresh_mailbox_id(&root_key), version),
+            &received_grant(net, fresh_mailbox_id(&root_key), version),
         )
         .unwrap();
         assert_eq!(outcome, GrantOutcome::Stored);
@@ -330,7 +324,7 @@ fn stored_record(
         database,
         root_key,
         &from,
-        &grant(root_key, &public, fresh_mailbox_id(root_key), 1),
+        &received_grant(&public, fresh_mailbox_id(root_key), 1),
     )
     .unwrap();
     let name = record_name(&from, b"public");
@@ -415,15 +409,18 @@ fn a_record_that_is_not_canonical_is_refused_before_anything_is_opened() {
     trailing.push(0);
     let mut wrong_type_byte = record.clone();
     wrong_type_byte[41] = 0x06;
-    let mut wrong_format = record.clone();
-    wrong_format[0] = 2;
+    let mut before_the_card = record.clone();
+    before_the_card[0] = 1;
+    let mut unknown_format = record.clone();
+    unknown_format[0] = 3;
 
     for bad in [
         trailing,
         record[..134].to_vec(),
         Vec::new(),
         wrong_type_byte,
-        wrong_format,
+        before_the_card,
+        unknown_format,
     ] {
         database.put(&name, &bad).unwrap();
         assert_eq!(
@@ -435,6 +432,118 @@ fn a_record_that_is_not_canonical_is_refused_before_anything_is_opened() {
             Some(StoreError::ReceivedGrantMalformed)
         );
     }
+}
+
+/// The value of a `grant.v1` record as the store wrote it before card PS-864:
+/// format 1 and a received key sealed under the label of an own write key.
+fn record_before_the_received_kind(root_key: &RootKey, version: u64) -> Vec<u8> {
+    let mailbox_id = fresh_mailbox_id(root_key);
+    let key = write_key(root_key);
+    let mut value = vec![1];
+    value.extend_from_slice(mailbox_id.as_bytes());
+    value.extend_from_slice(&version.to_be_bytes());
+    value.extend_from_slice(&key.public_key().unwrap().serialize());
+    value.extend_from_slice(&key.wrap(root_key, &mailbox_id).unwrap().to_bytes());
+    value
+}
+
+/// SL-ACCEPT864 A5: such a record holds a key under the own-key label. It is
+/// refused on its format byte, before any AEAD: the error is the shape error,
+/// not the failure of a tag.
+#[test]
+fn a_record_from_before_the_received_kind_is_refused_before_any_aead() {
+    let (root_key, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let (from, public) = (sender('a', 'b'), network(b"public"));
+    let name = record_name(&from, b"public");
+    database
+        .put(&name, &record_before_the_received_kind(&root_key, 3))
+        .unwrap();
+
+    assert_eq!(
+        error_of(load(&database, &root_key, &from, &public)),
+        StoreError::ReceivedGrantMalformed
+    );
+    assert_eq!(
+        held_version(&database, &from, &public).err(),
+        Some(StoreError::ReceivedGrantMalformed)
+    );
+}
+
+/// The control of the refusal above: the same bytes with the current format
+/// byte do reach the opener, and the label of the received kind refuses them
+/// there. So the format byte is what stops the old record before the AEAD.
+#[test]
+fn the_same_record_under_the_current_format_reaches_the_opener_and_does_not_open() {
+    let (root_key, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let (from, public) = (sender('a', 'b'), network(b"public"));
+    let mut relabelled = record_before_the_received_kind(&root_key, 3);
+    relabelled[0] = 2;
+    database
+        .put(&record_name(&from, b"public"), &relabelled)
+        .unwrap();
+
+    assert_eq!(
+        error_of(load(&database, &root_key, &from, &public)),
+        StoreError::MailboxKeyDoesNotOpen
+    );
+}
+
+/// SL-ACCEPT864 A5: `store` reads the held record first, so a record from before
+/// the card is neither ignored as an equal version nor overwritten.
+#[test]
+fn a_record_from_before_the_received_kind_is_not_overwritten_and_not_ignored() {
+    let (root_key, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let (from, public) = (sender('a', 'b'), network(b"public"));
+    let name = record_name(&from, b"public");
+    let old = record_before_the_received_kind(&root_key, 3);
+    database.put(&name, &old).unwrap();
+
+    let refused = error_of(store(
+        &database,
+        &root_key,
+        &from,
+        &received_grant(&public, fresh_mailbox_id(&root_key), 3),
+    ));
+
+    assert_eq!(refused, StoreError::ReceivedGrantMalformed);
+    assert_eq!(database.get(&name).unwrap().unwrap().to_vec(), old);
+}
+
+/// SL-ACCEPT864 A1: what the store loads goes on as a received grant, and that
+/// grant is stored again under another sender as the same key.
+#[test]
+fn a_loaded_grant_is_stored_again_through_typed_parts_as_the_same_key() {
+    let (root_key, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let (from, public, _, _) = stored_record(&root_key, &database);
+    let loaded = load(&database, &root_key, &from, &public).unwrap().unwrap();
+    let carried = ReceivedWriteGrant::new(
+        loaded.network().clone(),
+        *loaded.mailbox_id(),
+        loaded.write_key(),
+        loaded.registration_version(),
+    );
+    let other = sender('c', 'd');
+
+    assert_eq!(
+        store(&database, &root_key, &other, &carried).unwrap(),
+        GrantOutcome::Stored
+    );
+
+    let again = load(&database, &root_key, &other, &public)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        again.write_key().public_key().unwrap(),
+        loaded.write_key().public_key().unwrap()
+    );
 }
 
 #[test]
@@ -465,7 +574,7 @@ fn a_held_record_that_is_malformed_is_not_overwritten_by_a_new_grant() {
         &database,
         &root_key,
         &from,
-        &grant(&root_key, &public, fresh_mailbox_id(&root_key), 9),
+        &received_grant(&public, fresh_mailbox_id(&root_key), 9),
     ));
 
     assert_eq!(refused, StoreError::ReceivedGrantMalformed);
@@ -583,7 +692,7 @@ fn a_grant_and_the_removal_of_the_offered_key_commit_together() {
     let key = device_key();
     let set = OfferedKeys::new().with(key).unwrap();
     offered_keys::replace(&database, None, &set).unwrap();
-    let new_grant = grant(&root_key, &public, fresh_mailbox_id(&root_key), 1);
+    let new_grant = received_grant(&public, fresh_mailbox_id(&root_key), 1);
 
     database
         .transaction(|writes| {
@@ -607,8 +716,8 @@ fn store_in_reads_through_the_transaction_and_sees_its_earlier_writes() {
     let (_, database) = new_database(&directory, &database_key);
     let (from, public) = (sender('a', 'b'), network(b"public"));
     let mailbox_id = fresh_mailbox_id(&root_key);
-    let first = grant(&root_key, &public, mailbox_id, 1);
-    let second = grant(&root_key, &public, mailbox_id, 2);
+    let first = received_grant(&public, mailbox_id, 1);
+    let second = received_grant(&public, mailbox_id, 2);
 
     // The second grant replaces the first only if the read sees the first write,
     // which the transaction has not committed yet.
@@ -637,7 +746,7 @@ fn a_lost_swap_of_the_offered_keys_rolls_the_grant_back() {
     let key = device_key();
     let set = OfferedKeys::new().with(key).unwrap();
     offered_keys::replace(&database, None, &set).unwrap();
-    let new_grant = grant(&root_key, &public, fresh_mailbox_id(&root_key), 1);
+    let new_grant = received_grant(&public, fresh_mailbox_id(&root_key), 1);
     let not_stored = OfferedKeys::new().with(device_key()).unwrap();
 
     let result = database.transaction(|writes| {
@@ -665,13 +774,13 @@ fn a_grant_that_conflicts_rolls_back_the_removal_of_the_offered_key() {
         &database,
         &root_key,
         &from,
-        &grant(&root_key, &public, mailbox_id, 1),
+        &received_grant(&public, mailbox_id, 1),
     )
     .unwrap();
     let key = device_key();
     let set = OfferedKeys::new().with(key).unwrap();
     offered_keys::replace(&database, None, &set).unwrap();
-    let conflicting = grant(&root_key, &public, mailbox_id, 1);
+    let conflicting = received_grant(&public, mailbox_id, 1);
 
     let result = database.transaction(|writes| {
         offered_keys::replace_in(writes, Some(&set), &set.without(&key))?;

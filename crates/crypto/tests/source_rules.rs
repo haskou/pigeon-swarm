@@ -2222,7 +2222,7 @@ fn every_planted_way_to_read_the_seed_block_is_found() {
 const CAPABILITY_MANIFEST: &str = include_str!("capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-const CAPABILITY_FILES: [(&str, &[u8]); 11] = [
+const CAPABILITY_FILES: [(&str, &[u8]); 12] = [
     ("src/creation.rs", include_bytes!("../src/creation.rs")),
     ("src/seed.rs", include_bytes!("../src/seed.rs")),
     ("src/seed/block.rs", include_bytes!("../src/seed/block.rs")),
@@ -2245,10 +2245,10 @@ const CAPABILITY_FILES: [(&str, &[u8]); 11] = [
         "src/local_protection/seal.rs",
         include_bytes!("../src/local_protection/seal.rs"),
     ),
-    // PS-741: the files that can build a `MailboxKey` or a `MailboxWriteKey`
-    // from their fields, the owner of their key block (hedged generation and
-    // the in-file opener), and the grant reader, the one holder of the token
-    // that turns received bytes into a write key.
+    // PS-741, PS-864: the files that can build a `MailboxKey` or a
+    // `MailboxWriteKey` from their fields, the owner of their key block (hedged
+    // generation and the in-file opener), and the grant reader, whose result is
+    // a received key and never one of those.
     (
         "src/mailbox_key.rs",
         include_bytes!("../src/mailbox_key.rs"),
@@ -2264,6 +2264,12 @@ const CAPABILITY_FILES: [(&str, &[u8]); 11] = [
     (
         "src/write_grant.rs",
         include_bytes!("../src/write_grant.rs"),
+    ),
+    // PS-864 (SL-HOLD863): the only file that can build a `ReceivedWriteKey`
+    // from its field. New files go at the end, so the positions above hold.
+    (
+        "src/received_write_key.rs",
+        include_bytes!("../src/received_write_key.rs"),
     ),
 ];
 
@@ -2405,8 +2411,6 @@ fn planted_mailbox_key_builders() -> Vec<(&'static str, String, usize)> {
     let write_key = include_str!("../src/mailbox_write_key.rs");
     let write_key_anchor = "pub(crate) struct MailboxWriteKeyOpening(());";
     let scalar = include_str!("../src/mailbox_scalar.rs");
-    let grant = include_str!("../src/write_grant.rs");
-    let grant_anchor = "pub(crate) struct GrantKeyImport(());";
     vec![
         (
             "src/mailbox_key.rs",
@@ -2489,14 +2493,93 @@ fn planted_mailbox_key_builders() -> Vec<(&'static str, String, usize)> {
             ),
             9,
         ),
+    ]
+}
+
+/// The planted edits of card PS-864: the conversions the holder forbids, in the
+/// same shape as [`planted_mailbox_key_builders`].
+fn planted_received_key_conversions() -> Vec<(&'static str, String, usize)> {
+    let write_key = include_str!("../src/mailbox_write_key.rs");
+    let write_key_anchor = "pub(crate) struct MailboxWriteKeyOpening(());";
+    let grant = include_str!("../src/write_grant.rs");
+    let grant_anchor = "pub struct ReceivedWriteGrant {";
+    let received = include_str!("../src/received_write_key.rs");
+    let received_anchor = "pub(crate) struct ReceivedWriteKeyOpening(());";
+    vec![
+        // The one in the file of the own key compiles as it stands (`scalar` is
+        // crate-private): rustc does not hold an edit inside that file, the
+        // digest does.
+        (
+            "src/mailbox_write_key.rs",
+            replaced(
+                write_key,
+                write_key_anchor,
+                "pub(crate) struct MailboxWriteKeyOpening(());\nimpl From<crate::received_write_key::ReceivedWriteKey> for MailboxWriteKey { fn from(key: crate::received_write_key::ReceivedWriteKey) -> Self { Self(key.scalar().duplicate()) } }",
+            ),
+            8,
+        ),
+        (
+            "src/mailbox_write_key.rs",
+            replaced(
+                write_key,
+                write_key_anchor,
+                "pub(crate) struct MailboxWriteKeyOpening(());\nimpl MailboxWriteKey { pub(crate) fn from_granted_bytes(bytes: &[u8; PRIVATE_KEY_LEN]) -> Self { Self(CurveScalar::from_private_bytes(bytes)) } }",
+            ),
+            8,
+        ),
         (
             "src/write_grant.rs",
             replaced(
                 grant,
                 grant_anchor,
-                "pub(crate) struct GrantKeyImport(());\nfn planted() -> MailboxWriteKey { MailboxWriteKey::from_granted_bytes(GrantKeyImport(()), &[7; 32]) }",
+                "fn planted(grant: ReceivedWriteGrant) -> WriteGrant { WriteGrant { network_id: grant.network_id.clone(), mailbox_id: grant.mailbox_id, write_key: MailboxWriteKey::from(grant.write_key.duplicate()), registration_version: grant.registration_version } }\npub struct ReceivedWriteGrant {",
             ),
             10,
+        ),
+        (
+            "src/write_grant.rs",
+            replaced(
+                grant,
+                grant_anchor,
+                "impl ReceivedWriteGrant { pub fn into_write_key(self) -> MailboxWriteKey { MailboxWriteKey::from(self.write_key) } }\npub struct ReceivedWriteGrant {",
+            ),
+            10,
+        ),
+        (
+            "src/received_write_key.rs",
+            replaced(
+                received,
+                received_anchor,
+                "pub(crate) struct ReceivedWriteKeyOpening(());\nimpl From<ReceivedWriteKey> for MailboxWriteKey { fn from(key: ReceivedWriteKey) -> Self { MailboxWriteKey::from_scalar(key.0) } }",
+            ),
+            11,
+        ),
+        (
+            "src/received_write_key.rs",
+            replaced(
+                received,
+                received_anchor,
+                "pub(crate) struct ReceivedWriteKeyOpening(());\nimpl ReceivedWriteKey { pub fn from_bytes(bytes: &[u8; SCALAR_LEN]) -> Self { Self(CurveScalar::from_private_bytes(bytes)) } }",
+            ),
+            11,
+        ),
+        (
+            "src/received_write_key.rs",
+            replaced(
+                received,
+                received_anchor,
+                "pub(crate) struct ReceivedWriteKeyOpening(());\nimpl ReceivedWriteKey { pub fn expose(&self) -> &[u8; SCALAR_LEN] { self.0.expose() } }",
+            ),
+            11,
+        ),
+        (
+            "src/received_write_key.rs",
+            replaced(
+                received,
+                received_anchor,
+                "pub(crate) struct ReceivedWriteKeyOpening(());\nmod planted;",
+            ),
+            11,
         ),
     ]
 }
@@ -2507,12 +2590,16 @@ fn planted_mailbox_key_builders() -> Vec<(&'static str, String, usize)> {
 /// module or an `include!` would mint an unhedged key; inside
 /// `mailbox_scalar.rs` an OS-only arm in the generator or an opener that
 /// writes random bytes instead of decrypting would do the same through
-/// `generate` or `open_sealed`; inside `write_grant.rs` a builder that hands
-/// the import token to random bytes would mint a write key nobody granted.
-/// Each such edit must fail the digest.
+/// `generate` or `open_sealed`. Since PS-864: inside `mailbox_write_key.rs`,
+/// `write_grant.rs` or `received_write_key.rs` a conversion of a received key
+/// into a `MailboxWriteKey`, a constructor from bytes or a bytes getter, which
+/// rustc cannot refuse inside those files. Each such edit must fail the digest.
 #[test]
 fn a_planted_mailbox_key_builder_in_an_owning_file_fails_the_digest() {
-    for (edited_path, edited_text, index) in &planted_mailbox_key_builders() {
+    let planted = planted_mailbox_key_builders()
+        .into_iter()
+        .chain(planted_received_key_conversions());
+    for (edited_path, edited_text, index) in &planted.collect::<Vec<_>>() {
         let mut files = CAPABILITY_FILES;
         assert_eq!(files[*index].0, *edited_path);
         files[*index] = (edited_path, edited_text.as_bytes());

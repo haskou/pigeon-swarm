@@ -30,7 +30,9 @@
 //!   the mailbox key's proof of a `Get` and the device key's proof of a
 //!   `ReadIntro` (ADR 0021 sections 2.4, 2.5 and 2.7, PS-494). [`write_grant`]
 //!   carries the private write key to a grantee, and only inside a
-//!   [`secret_payload::SecretPayload`] that a session encrypts.
+//!   [`secret_payload::SecretPayload`] that a session encrypts; what the grantee
+//!   reads is a [`received_write_key::ReceivedWriteKey`], never a
+//!   [`mailbox_write_key::MailboxWriteKey`] (PS-864).
 //! - [`intro_queue_key`] is the one place that hashes the key of a device's intro
 //!   queue (ADR 0021 section 2.7, PS-555); the node never hashes (ADR 0004).
 //! - [`device_fingerprint`] is the one place that computes the short
@@ -48,8 +50,8 @@
 //! # Secret-type policy (spec §3.4.3, PS-017)
 //!
 //! `Password`, `Seed`, `IdentityPrivateKey`, `DeviceAuthKey`, `MailboxKey`,
-//! `MailboxWriteKey`, `WriteGrant`, `SecretPayload` and `RootKey` are the secret
-//! types of this crate. Every secret type, now
+//! `MailboxWriteKey`, `ReceivedWriteKey`, `WriteGrant`, `ReceivedWriteGrant`,
+//! `SecretPayload` and `RootKey` are the secret types of this crate. Every secret type, now
 //! and in later cards (`HistoryKey`, `PendingSeed`, ...), follows the same rules:
 //!
 //! - the bytes live in zeroize-on-drop storage and are wiped when the value is dropped;
@@ -113,6 +115,7 @@ pub mod password;
 pub mod prekey_batch;
 pub mod prekeys;
 pub mod random;
+pub mod received_write_key;
 pub mod registration_id;
 pub mod secret_payload;
 pub mod seed;

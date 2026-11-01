@@ -4,16 +4,18 @@
 
 use pigeon_crypto::{
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
-    write_grant::WriteGrant,
+    write_grant::ReceivedWriteGrant,
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::mailbox::MailboxId;
 use pigeon_store::offered_keys::{self, OfferedKeys};
 
 use crate::{
     kdf_slots::{KdfSlot, exclusive_memory_lock},
-    linking::GrantSender,
+    linking::{
+        GrantSender,
+        test_support::{fresh_scalar, received_write_grant_of},
+    },
     profile::{Profile, ProfileError},
 };
 
@@ -46,17 +48,12 @@ fn sender() -> (GrantSender, DeviceAuthPublicKey) {
     )
 }
 
-fn write_key() -> MailboxWriteKey {
-    MailboxWriteKey::generate_for_tests().unwrap()
+fn write_key() -> [u8; 32] {
+    fresh_scalar()
 }
 
-fn grant_with(key: &MailboxWriteKey, network: &[u8], version: u64) -> WriteGrant {
-    WriteGrant::new(
-        NetworkId::new(network.to_vec()).unwrap(),
-        MailboxId::new([network[0]; 32]),
-        key,
-        version,
-    )
+fn grant_with(key: &[u8; 32], network: &[u8], version: u64) -> ReceivedWriteGrant {
+    received_write_grant_of(network, &MailboxId::new([network[0]; 32]), key, version)
 }
 
 #[test]

@@ -100,7 +100,7 @@ async fn the_grants_of_the_reply_are_stored_under_the_address_of_the_new_device_
         panic!("the one grant of the reply is stored");
     };
     assert_eq!(stored.sender(), &GrantSender::of_device(&account_id, &key));
-    assert_eq!(stored.grant().network_id().as_bytes(), b"public");
+    assert_eq!(stored.network_id().as_bytes(), b"public");
     assert_eq!(publishes(&scene), 1);
 }
 
@@ -489,12 +489,7 @@ async fn the_grants_that_did_not_fit_the_provisioning_come_back_in_order() {
         .expect("pending")
         .overflow_grants()
         .iter()
-        .map(|carried| {
-            (
-                *carried.sender(),
-                carried.grant().network_id().as_bytes().to_vec(),
-            )
-        })
+        .map(|carried| (*carried.sender(), carried.network_id().as_bytes().to_vec()))
         .collect();
     let key = permanent_key();
     let reply_grants = [write_grant(b"public")];
@@ -503,12 +498,7 @@ async fn the_grants_that_did_not_fit_the_provisioning_come_back_in_order() {
     let returned: Vec<(GrantSender, Vec<u8>)> = linked
         .take_overflow()
         .iter()
-        .map(|carried| {
-            (
-                *carried.sender(),
-                carried.grant().network_id().as_bytes().to_vec(),
-            )
-        })
+        .map(|carried| (*carried.sender(), carried.network_id().as_bytes().to_vec()))
         .collect();
     assert_eq!(returned.len(), scene.receipt.grants_pending);
     assert_eq!(returned, waiting);

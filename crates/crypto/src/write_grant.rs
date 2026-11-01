@@ -10,18 +10,27 @@
 //! ```
 //!
 //! at most 329 bytes (a network id is 1 to 255 bytes). It travels only inside
-//! an end-to-end encrypted payload: [`WriteGrant::append_to`] writes it into a
+//! an end-to-end encrypted payload: `append_to` writes it into a
 //! [`SecretPayload`], which only a session can encrypt. There is no function
-//! that returns the record bytes or the private key bytes. [`WriteGrant`] is a
-//! secret type: zeroized on drop, no `Debug`, `Display`, `Clone`, `Serialize`
-//! or bytes getter (compile-fail tests in `tests/ui/fail/write_grant_*.rs`).
+//! that returns the record bytes or the private key bytes.
+//!
+//! **Two types, one record (card PS-864, user decision 2026-11-01 on
+//! SL-HOLD863).** [`WriteGrant`] holds a key this device made
+//! ([`MailboxWriteKey`]); it is written and never read. What a reader gets is a
+//! [`ReceivedWriteGrant`], holding a [`ReceivedWriteKey`]: any 32 bytes of the
+//! record, with no conversion into a [`MailboxWriteKey`], since a record proves
+//! nothing about how its key was made. Both are secret types: zeroized on drop,
+//! no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter (compile-fail
+//! tests in `tests/ui/fail/write_grant_*.rs` and
+//! `tests/ui/fail/received_write_grant_*.rs`).
 //!
 //! The receiver reads the record straight out of the decrypted payload with
 //! [`WriteGrant::parse_prefix`] or [`WriteGrant::parse`], which refuse every
 //! second encoding of the fixed layout. That the sender was a bound,
 //! send-ready session of an accepted correspondent, and that the network is
 //! one the receiver is in, are the session layer's checks (ADR 0021 section
-//! 2.5, "Rules for sending and accepting a grant").
+//! 2.5, "Rules for sending and accepting a grant"). The content of this file
+//! is held by its reviewed digest in `tests/capability_files.txt`.
 
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::{MAILBOX_ID_BYTES, MailboxId};
@@ -30,6 +39,7 @@ use zeroize::ZeroizeOnDrop;
 
 use crate::mailbox_registration::MailboxRegistration;
 use crate::mailbox_write_key::{MailboxWriteKey, PRIVATE_KEY_LEN};
+use crate::received_write_key::ReceivedWriteKey;
 use crate::secret_payload::{SecretPayload, SecretPayloadError};
 
 /// The version byte of the grant record (ADR 0021 section 2.5: "a version
@@ -78,16 +88,8 @@ pub enum WriteGrantError {
     Internal,
 }
 
-/// The permission to turn the 32 private bytes of a received grant into a
-/// [`MailboxWriteKey`] (`MailboxWriteKey::from_granted_bytes`). Its field is
-/// private to this file, so the grant reader [`WriteGrant::parse_prefix`] is
-/// the one place where bytes become a write key and no other module of the
-/// crate mints a write key from bytes of its own (card PS-741). The content of
-/// this file is held by its reviewed digest in `tests/capability_files.txt`.
-pub(crate) struct GrantKeyImport(());
-
-/// A write grant: the right to write to one mailbox at one registration
-/// version.
+/// A write grant of a key this device made: the right to write to one mailbox
+/// at one registration version, on its way out.
 pub struct WriteGrant {
     network_id: NetworkId,
     mailbox_id: MailboxId,
@@ -121,7 +123,7 @@ impl WriteGrant {
     /// The number of bytes [`Self::append_to`] writes.
     #[must_use]
     pub fn encoded_len(&self) -> usize {
-        FIXED_LEN + self.network_id.as_bytes().len()
+        encoded_len(&self.network_id)
     }
 
     /// Writes the record into `payload` (the export of the private write key:
@@ -132,32 +134,27 @@ impl WriteGrant {
     /// [`SecretPayloadError::Full`] when the record does not fit; nothing is
     /// written then.
     pub fn append_to(&self, payload: &mut SecretPayload) -> Result<(), SecretPayloadError> {
-        let network_id = self.network_id.as_bytes();
-        let Ok(network_id_len) = u8::try_from(network_id.len()) else {
-            // A `NetworkId` is at most 255 bytes; refuse rather than truncate.
-            return Err(SecretPayloadError::Full);
-        };
-        // All or nothing: after this check no single write below can fail.
-        if self.encoded_len() > payload.remaining() {
-            return Err(SecretPayloadError::Full);
-        }
-        payload.push(WRITE_GRANT_VERSION)?;
-        payload.push(network_id_len)?;
-        payload.extend_from_slice(network_id)?;
-        payload.extend_from_slice(self.mailbox_id.as_bytes())?;
-        self.write_key.append_private_bytes_to(payload)?;
-        payload.extend_from_slice(&self.registration_version.to_be_bytes())
+        append_record(
+            payload,
+            (
+                &self.network_id,
+                &self.mailbox_id,
+                self.registration_version,
+            ),
+            |out| self.write_key.append_private_bytes_to(out),
+        )
     }
 
     /// Reads one record from the start of `bytes` (a decrypted payload) and
     /// returns it with the number of bytes it took, so the caller can cut it
-    /// out of the payload.
+    /// out of the payload. What it yields is a [`ReceivedWriteGrant`], whatever
+    /// the record holds.
     ///
     /// # Errors
     ///
     /// [`WriteGrantError::Truncated`], [`WriteGrantError::UnsupportedVersion`]
     /// or [`WriteGrantError::EmptyNetworkId`].
-    pub fn parse_prefix(bytes: &[u8]) -> Result<(Self, usize), WriteGrantError> {
+    pub fn parse_prefix(bytes: &[u8]) -> Result<(ReceivedWriteGrant, usize), WriteGrantError> {
         let mut rest = bytes;
         let [version] = *take_array(&mut rest)?;
         if version != WRITE_GRANT_VERSION {
@@ -172,10 +169,10 @@ impl WriteGrant {
         let mailbox_id: &[u8; MAILBOX_ID_BYTES] = take_array(&mut rest)?;
         let private_key: &[u8; PRIVATE_KEY_LEN] = take_array(&mut rest)?;
         let registration_version: &[u8; REGISTRATION_VERSION_LEN] = take_array(&mut rest)?;
-        let grant = Self {
+        let grant = ReceivedWriteGrant {
             network_id,
             mailbox_id: MailboxId::new(*mailbox_id),
-            write_key: MailboxWriteKey::from_granted_bytes(GrantKeyImport(()), private_key),
+            write_key: ReceivedWriteKey::from_grant_bytes(private_key),
             registration_version: u64::from_be_bytes(*registration_version),
         };
         Ok((grant, bytes.len() - rest.len()))
@@ -187,13 +184,91 @@ impl WriteGrant {
     ///
     /// The errors of [`Self::parse_prefix`] and
     /// [`WriteGrantError::TrailingBytes`] when bytes follow the record.
-    pub fn parse(bytes: &[u8]) -> Result<Self, WriteGrantError> {
+    pub fn parse(bytes: &[u8]) -> Result<ReceivedWriteGrant, WriteGrantError> {
         let (grant, consumed) = Self::parse_prefix(bytes)?;
         if consumed == bytes.len() {
             Ok(grant)
         } else {
             Err(WriteGrantError::TrailingBytes)
         }
+    }
+
+    /// The network the mailbox is in.
+    #[must_use]
+    pub fn network_id(&self) -> &NetworkId {
+        &self.network_id
+    }
+
+    /// The mailbox the grant writes to.
+    #[must_use]
+    pub fn mailbox_id(&self) -> &MailboxId {
+        &self.mailbox_id
+    }
+
+    /// The registration version the write key belongs to.
+    #[must_use]
+    pub fn registration_version(&self) -> u64 {
+        self.registration_version
+    }
+}
+
+/// A write grant as this account holds it: read from a record, or built from
+/// the typed parts of one it holds, to carry it on to another of its devices
+/// (ADR 0021 section 2.5, "Received grants are account-wide"). It never holds a
+/// [`MailboxWriteKey`], and it has no constructor from raw bytes but the reader
+/// of the record.
+pub struct ReceivedWriteGrant {
+    network_id: NetworkId,
+    mailbox_id: MailboxId,
+    write_key: ReceivedWriteKey,
+    registration_version: u64,
+}
+
+// The private key is the only secret field and wipes itself on drop (it is a
+// `ReceivedWriteKey`); the network id, mailbox id and version are public.
+impl ZeroizeOnDrop for ReceivedWriteGrant {}
+
+impl ReceivedWriteGrant {
+    /// A grant of a key this account received, for `mailbox_id` in `network_id`
+    /// at `registration_version`. The grant holds its own copy of the key.
+    #[must_use]
+    pub fn new(
+        network_id: NetworkId,
+        mailbox_id: MailboxId,
+        write_key: &ReceivedWriteKey,
+        registration_version: u64,
+    ) -> Self {
+        Self {
+            network_id,
+            mailbox_id,
+            write_key: write_key.duplicate(),
+            registration_version,
+        }
+    }
+
+    /// The number of bytes [`Self::append_to`] writes.
+    #[must_use]
+    pub fn encoded_len(&self) -> usize {
+        encoded_len(&self.network_id)
+    }
+
+    /// Writes the record into `payload`, to carry the grant on to another device
+    /// of the account (the payload can only be encrypted by a session).
+    ///
+    /// # Errors
+    ///
+    /// [`SecretPayloadError::Full`] when the record does not fit; nothing is
+    /// written then.
+    pub fn append_to(&self, payload: &mut SecretPayload) -> Result<(), SecretPayloadError> {
+        append_record(
+            payload,
+            (
+                &self.network_id,
+                &self.mailbox_id,
+                self.registration_version,
+            ),
+            |out| self.write_key.append_private_bytes_to(out),
+        )
     }
 
     /// Checks the grant against the registration record the grantee holds for
@@ -246,17 +321,39 @@ impl WriteGrant {
         self.registration_version
     }
 
-    /// The write key, to sign `Put` proofs with.
+    /// The write key, to sign `Put` proofs with and to seal for the store.
     #[must_use]
-    pub fn write_key(&self) -> &MailboxWriteKey {
+    pub fn write_key(&self) -> &ReceivedWriteKey {
         &self.write_key
     }
+}
 
-    /// Gives the write key to the caller, for the store that keeps it sealed.
-    #[must_use]
-    pub fn into_write_key(self) -> MailboxWriteKey {
-        self.write_key
+/// The bytes of a record for `network_id`.
+fn encoded_len(network_id: &NetworkId) -> usize {
+    FIXED_LEN + network_id.as_bytes().len()
+}
+
+/// Writes a record of the public fields around the private key, all or nothing:
+/// `(network, mailbox, registration version)`, and `append_key` for the 32 bytes.
+fn append_record(
+    payload: &mut SecretPayload,
+    (network_id, mailbox_id, registration_version): (&NetworkId, &MailboxId, u64),
+    append_key: impl FnOnce(&mut SecretPayload) -> Result<(), SecretPayloadError>,
+) -> Result<(), SecretPayloadError> {
+    let Ok(network_id_len) = u8::try_from(network_id.as_bytes().len()) else {
+        // A `NetworkId` is at most 255 bytes; refuse rather than truncate.
+        return Err(SecretPayloadError::Full);
+    };
+    // After this check no single write below can fail.
+    if encoded_len(network_id) > payload.remaining() {
+        return Err(SecretPayloadError::Full);
     }
+    payload.push(WRITE_GRANT_VERSION)?;
+    payload.push(network_id_len)?;
+    payload.extend_from_slice(network_id.as_bytes())?;
+    payload.extend_from_slice(mailbox_id.as_bytes())?;
+    append_key(payload)?;
+    payload.extend_from_slice(&registration_version.to_be_bytes())
 }
 
 /// Cuts `length` bytes off the front of `rest`.

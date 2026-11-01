@@ -30,7 +30,7 @@ use pigeon_crypto::{
     },
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
-    mailbox_write_key::MailboxWriteKey,
+    mailbox_write_proof::PutSigner,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::{
@@ -71,7 +71,7 @@ pub trait OutboundNode: Send {
         &mut self,
         mailbox: &MailboxId,
         blob: Vec<u8>,
-        write_key: &MailboxWriteKey,
+        write_key: &dyn PutSigner,
         timestamp_ms: u64,
     ) -> impl Future<Output = Result<(), TransportError>> + Send;
 }

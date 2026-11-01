@@ -20,7 +20,7 @@ use crate::{
 };
 use pigeon_crypto::{
     mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
-    mailbox_write_key::MailboxWriteKey,
+    mailbox_write_proof::PutSigner,
 };
 
 /// Node connectors that never connect and count the tries.
@@ -68,7 +68,7 @@ impl OutboundNode for NoOutbound {
         &mut self,
         _mailbox: &MailboxId,
         _blob: Vec<u8>,
-        _write_key: &MailboxWriteKey,
+        _write_key: &dyn PutSigner,
         _timestamp_ms: u64,
     ) -> Result<(), TransportError> {
         Err(TransportError::TimedOut)

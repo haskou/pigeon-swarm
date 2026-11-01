@@ -30,6 +30,21 @@ fn key_bytes(key: &MailboxWriteKey) -> Vec<u8> {
     key.scalar().expose().to_vec()
 }
 
+fn received_bytes(key: &ReceivedWriteKey) -> Vec<u8> {
+    key.scalar().expose().to_vec()
+}
+
+fn written_received(grant: &ReceivedWriteGrant) -> Vec<u8> {
+    let mut payload = SecretPayload::with_capacity(MAX_WRITE_GRANT_LEN + 10).expect("payload");
+    grant.append_to(&mut payload).expect("fits");
+    payload.plaintext_for_tests().to_vec()
+}
+
+/// The grant as the grantee holds it: read back from the record of the owner.
+fn as_received(grant: &WriteGrant) -> ReceivedWriteGrant {
+    WriteGrant::parse(&written(grant)).expect("parses")
+}
+
 #[test]
 fn the_record_is_version_network_mailbox_key_and_registration_version() {
     let key = write_key();
@@ -61,7 +76,7 @@ fn a_record_parses_back_to_the_same_grant() {
     assert_eq!(parsed.network_id(), &network(b"family"));
     assert_eq!(parsed.mailbox_id(), &id(3));
     assert_eq!(parsed.registration_version(), 9);
-    assert_eq!(key_bytes(parsed.write_key()), key_bytes(&key));
+    assert_eq!(received_bytes(parsed.write_key()), key_bytes(&key));
     assert_eq!(
         parsed.write_key().public_key(),
         key.public_key(),
@@ -73,9 +88,44 @@ fn a_record_parses_back_to_the_same_grant() {
 fn the_grant_holds_its_own_copy_of_the_key() {
     let key = write_key();
     let grant = WriteGrant::new(network(b"public"), id(3), &key, 1);
-    assert_eq!(key_bytes(grant.write_key()), key_bytes(&key));
-    let moved = grant.into_write_key();
-    assert_eq!(moved.public_key(), key.public_key());
+    assert_eq!(key_bytes(&grant.write_key), key_bytes(&key));
+    assert_ne!(
+        grant.write_key.scalar().expose().as_ptr(),
+        key.scalar().expose().as_ptr()
+    );
+}
+
+/// SL-ACCEPT864 A1: the grant of a received key, built from its typed parts,
+/// carries it on: the same record comes out as went in.
+#[test]
+fn a_received_grant_built_from_typed_parts_writes_the_record_it_was_read_from() {
+    let record = written(&WriteGrant::new(network(b"family"), id(3), &write_key(), 9));
+    let parsed = WriteGrant::parse(&record).expect("parses");
+    let carried = ReceivedWriteGrant::new(
+        parsed.network_id().clone(),
+        *parsed.mailbox_id(),
+        parsed.write_key(),
+        parsed.registration_version(),
+    );
+    assert_eq!(carried.encoded_len(), record.len());
+    assert_eq!(written_received(&parsed), record);
+    assert_eq!(written_received(&carried), record);
+}
+
+#[test]
+fn the_records_of_both_kinds_of_grant_have_the_same_layout() {
+    // Any 32 bytes are a key of a record: the reader takes the granter's word.
+    let mut record = vec![1, 6];
+    record.extend_from_slice(b"public");
+    record.extend_from_slice(&[7; 32]);
+    record.extend_from_slice(&[0x42; 32]);
+    record.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    let parsed = WriteGrant::parse(&record).expect("parses");
+    assert_eq!(parsed.network_id(), &network(b"public"));
+    assert_eq!(parsed.mailbox_id(), &id(7));
+    assert_eq!(parsed.registration_version(), 0x0102_0304_0506_0708);
+    assert_eq!(received_bytes(parsed.write_key()), [0x42; 32]);
+    assert_eq!(written_received(&parsed), record);
 }
 
 #[test]
@@ -148,11 +198,31 @@ fn a_record_that_does_not_fit_the_payload_is_refused_and_writes_nothing() {
 }
 
 #[test]
+fn a_received_record_that_does_not_fit_the_payload_is_refused_and_writes_nothing() {
+    let parsed = as_received(&WriteGrant::new(network(b"public"), id(3), &write_key(), 1));
+    let mut payload = SecretPayload::with_capacity(parsed.encoded_len() - 1).expect("payload");
+    assert_eq!(
+        parsed.append_to(&mut payload),
+        Err(SecretPayloadError::Full)
+    );
+    assert!(payload.is_empty());
+}
+
+#[test]
 fn a_grant_is_zeroize_on_drop_through_its_key() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
     const _: fn(WriteGrant) -> MailboxWriteKey = |grant| grant.write_key;
     assert_zeroize_on_drop::<MailboxWriteKey>();
     assert_zeroize_on_drop::<WriteGrant>();
+}
+
+/// SL-ACCEPT864 A4: the received grant holds the zeroizing key type itself.
+#[test]
+fn a_received_grant_is_zeroize_on_drop_through_the_type_of_its_key_field() {
+    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    const _: fn(ReceivedWriteGrant) -> ReceivedWriteKey = |grant| grant.write_key;
+    assert_zeroize_on_drop::<ReceivedWriteKey>();
+    assert_zeroize_on_drop::<ReceivedWriteGrant>();
 }
 
 #[test]
@@ -181,7 +251,12 @@ fn a_grant_matches_the_registration_of_its_mailbox_version_and_key() {
     let mailbox_key = MailboxKey::generate_for_tests().expect("mailbox key");
     let key = write_key();
     let record = registration(&mailbox_key, 4, &key);
-    let grant = WriteGrant::new(network(b"public"), record.mailbox_id(), &key, 4);
+    let grant = as_received(&WriteGrant::new(
+        network(b"public"),
+        record.mailbox_id(),
+        &key,
+        4,
+    ));
     assert_eq!(grant.check_registration(&record), Ok(()));
 }
 
@@ -190,17 +265,27 @@ fn a_grant_for_another_mailbox_version_or_key_does_not_match() {
     let mailbox_key = MailboxKey::generate_for_tests().expect("mailbox key");
     let key = write_key();
     let record = registration(&mailbox_key, 4, &key);
-    let other_mailbox = WriteGrant::new(network(b"public"), id(9), &key, 4);
+    let other_mailbox = as_received(&WriteGrant::new(network(b"public"), id(9), &key, 4));
     assert_eq!(
         other_mailbox.check_registration(&record),
         Err(WriteGrantError::WrongMailbox)
     );
-    let other_version = WriteGrant::new(network(b"public"), record.mailbox_id(), &key, 5);
+    let other_version = as_received(&WriteGrant::new(
+        network(b"public"),
+        record.mailbox_id(),
+        &key,
+        5,
+    ));
     assert_eq!(
         other_version.check_registration(&record),
         Err(WriteGrantError::WrongVersion)
     );
-    let other_key = WriteGrant::new(network(b"public"), record.mailbox_id(), &write_key(), 4);
+    let other_key = as_received(&WriteGrant::new(
+        network(b"public"),
+        record.mailbox_id(),
+        &write_key(),
+        4,
+    ));
     assert_eq!(
         other_key.check_registration(&record),
         Err(WriteGrantError::WrongWriteKey)

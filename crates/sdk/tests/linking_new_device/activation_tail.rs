@@ -357,10 +357,13 @@ async fn the_activation_stores_the_grants_the_provisioning_carried() {
             .iter()
             .find(|held| held.sender() == grant.sender())
             .expect("every carried grant is stored under its sender");
-        assert_eq!(held.grant().network_id(), grant.grant().network_id());
-        assert_eq!(held.grant().mailbox_id(), grant.grant().mailbox_id());
+        let held = held
+            .received_grant()
+            .expect("the store lists received keys");
+        assert_eq!(held.network_id(), grant.grant().network_id());
+        assert_eq!(held.mailbox_id(), grant.grant().mailbox_id());
         assert_eq!(
-            held.grant().write_key().public_key().unwrap(),
+            held.write_key().public_key().unwrap(),
             grant.grant().write_key().public_key().unwrap()
         );
     }

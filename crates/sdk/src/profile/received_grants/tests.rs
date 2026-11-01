@@ -5,10 +5,7 @@
 
 use std::{fmt::Write as _, path::PathBuf};
 
-use pigeon_crypto::{
-    mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
-    write_grant::WriteGrant,
-};
+use pigeon_crypto::{mailbox_write_key::MailboxWritePublicKey, write_grant::WriteGrant};
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use pigeon_store::{
     error::StoreError,
@@ -17,7 +14,13 @@ use pigeon_store::{
 
 use crate::{
     kdf_slots::{KdfSlot, exclusive_memory_lock},
-    linking::{CarriedGrant, GrantSender, plan_grants},
+    linking::{
+        CarriedGrant, GrantSender, plan_grants,
+        test_support::{
+            fresh_scalar, grant_record, provisioned_payload, public_half_of,
+            received_write_grant_of,
+        },
+    },
     profile::{Profile, ProfileError},
 };
 
@@ -79,9 +82,9 @@ struct Held {
 /// Stores a grant from `sender_byte`'s device for `network_name` in `profile`
 /// the way the session layer will: through the store, sealed under the root key.
 fn hold(profile: &Profile, sender_byte: u8, network_name: &[u8], version: u64) -> Held {
-    let key = MailboxWriteKey::generate_for_tests().unwrap();
+    let key = fresh_scalar();
     let mailbox = MailboxId::new([sender_byte; 32]);
-    let grant = WriteGrant::new(network(network_name), mailbox, &key, version);
+    let grant = received_write_grant_of(network_name, &mailbox, &key, version);
     received_grants::store(
         &profile.database,
         &profile.root_key,
@@ -94,7 +97,7 @@ fn hold(profile: &Profile, sender_byte: u8, network_name: &[u8], version: u64) -
         network: network(network_name),
         mailbox,
         version,
-        write_public: key.public_key().unwrap(),
+        write_public: public_half_of(&key),
     }
 }
 
@@ -105,19 +108,19 @@ fn assert_lists(listed: &[CarriedGrant], expected: &[Held]) {
             .iter()
             .find(|carried| {
                 carried.sender().account_id() == &[held.sender_byte; 32]
-                    && carried.grant().network_id() == &held.network
+                    && carried.network_id() == &held.network
             })
             .expect("the held grant is listed");
         assert_eq!(
             found.sender().device_key_hash(),
             &[held.sender_byte ^ 0xFF; 32]
         );
-        assert_eq!(found.grant().mailbox_id(), &held.mailbox);
-        assert_eq!(found.grant().registration_version(), held.version);
-        assert_eq!(
-            found.grant().write_key().public_key().unwrap(),
-            held.write_public
-        );
+        let grant = found
+            .received_grant()
+            .expect("the store lists received keys");
+        assert_eq!(grant.mailbox_id(), &held.mailbox);
+        assert_eq!(grant.registration_version(), held.version);
+        assert_eq!(grant.write_key().public_key().unwrap(), held.write_public);
     }
 }
 
@@ -157,8 +160,8 @@ fn a_grant_replaced_by_a_higher_version_is_listed_once_at_that_version() {
     let (_disk, profile) = Disk::new();
     let first = hold(&profile, 7, b"public", 1);
     // A rotation keeps the mailbox and raises the version (ADR 0021 section 2.6).
-    let key = MailboxWriteKey::generate_for_tests().unwrap();
-    let rotated = WriteGrant::new(network(b"public"), first.mailbox, &key, 2);
+    let key = fresh_scalar();
+    let rotated = received_write_grant_of(b"public", &first.mailbox, &key, 2);
     received_grants::store(
         &profile.database,
         &profile.root_key,
@@ -173,7 +176,7 @@ fn a_grant_replaced_by_a_higher_version_is_listed_once_at_that_version() {
         &listed,
         &[Held {
             version: 2,
-            write_public: key.public_key().unwrap(),
+            write_public: public_half_of(&key),
             ..first
         }],
     );
@@ -265,7 +268,7 @@ fn the_listed_grants_are_what_the_provisioning_planner_takes_and_it_orders_them(
     let nobody = GrantSender::from_parts([0xEE; 32], [0xEE; 32]);
     let networks: Vec<NetworkId> = listed
         .iter()
-        .map(|carried| carried.grant().network_id().clone())
+        .map(|carried| carried.network_id().clone())
         .collect();
     let plan = plan_grants(listed, &nobody, ROOM_FOR_TWO_GRANTS, &networks).unwrap();
 
@@ -279,4 +282,33 @@ fn the_listed_grants_are_what_the_provisioning_planner_takes_and_it_orders_them(
         .map(|carried| carried.sender().account_id()[0])
         .collect();
     assert_eq!(senders, vec![2, 9]);
+}
+
+/// SL-ACCEPT864 A1, the pass control of the provisioning path: a key this
+/// account received, sealed in the store and opened again after a restart, goes
+/// through the planner and a real session and arrives as the very record it was
+/// read from. No own-key type stands anywhere on that path.
+#[test]
+fn a_key_loaded_from_the_store_is_provisioned_as_the_record_it_was_read_from() {
+    let (disk, profile) = Disk::new();
+    let mailbox = MailboxId::new([0x41; 32]);
+    let record = grant_record(b"public", &mailbox, &fresh_scalar(), 7);
+    received_grants::store(
+        &profile.database,
+        &profile.root_key,
+        &sender_address(0x41),
+        &WriteGrant::parse(&record).unwrap(),
+    )
+    .unwrap();
+    drop(profile);
+
+    let payload = provisioned_payload(disk.open().received_grants().unwrap());
+
+    // A byte compare only: an assert_eq on these would print the scalar.
+    assert!(
+        payload
+            .windows(record.len())
+            .any(|window| window == record.as_slice()),
+        "the record did not cross the session unchanged"
+    );
 }

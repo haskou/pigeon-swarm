@@ -5,6 +5,8 @@
 
 use super::*;
 use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
+use crate::mailbox_write_key::MailboxWriteKey;
+use crate::received_write_key::ReceivedWriteKey;
 
 const TIMESTAMP: u64 = 1_792_800_000_000;
 
@@ -227,4 +229,39 @@ fn a_digest_reads_back_only_from_exactly_32_bytes() {
 fn the_digest_debug_shows_four_bytes_only() {
     let text = format!("{:?}", BlobDigest::of(b"abc"));
     assert_eq!(text, "BlobDigest(ba7816bf..)");
+}
+
+/// Card PS-864: the signer is a sealed trait of the two key types, reachable as
+/// a generic and as `dyn`, and the proof is the same construction for both.
+#[test]
+fn an_own_and_a_received_key_both_sign_through_the_signer_trait() {
+    let own = write_key();
+    let received = ReceivedWriteKey::from_grant_bytes(&[0x42; 32]);
+    let digest = BlobDigest::of(b"blob");
+    for signer in [&own as &dyn PutSigner, &received as &dyn PutSigner] {
+        let proof =
+            MailboxWriteProof::sign(signer, &mailbox_id(7), TIMESTAMP, b"blob").expect("sign");
+        let public = signer.write_public_key().expect("public");
+        assert_eq!(proof.verify(&public, &mailbox_id(7), &digest), Ok(()));
+    }
+}
+
+/// SL-ACCEPT864 A2: the message of the signer method is what `sign` builds, with
+/// the write domain in front; the one constructor is private to this file.
+#[test]
+fn the_message_of_the_signer_holds_the_write_domain_in_front() {
+    let signed = MailboxWriteProof::signed_bytes(&mailbox_id(7), TIMESTAMP, &BlobDigest::of(b"x"));
+    let message = sealed::SignedPutMessage::new(signed);
+    assert_eq!(&message.as_bytes()[..21], b"pigeon.mailbox-put.v1");
+    let key = ReceivedWriteKey::from_grant_bytes(&[0x42; 32]);
+    let signature = key.sign_put(&message).expect("sign");
+    let proof = MailboxWriteProof::from_parts(TIMESTAMP, signature.as_bytes()).expect("parts");
+    assert_eq!(
+        proof.verify(
+            &key.public_key().expect("public"),
+            &mailbox_id(7),
+            &BlobDigest::of(b"x")
+        ),
+        Ok(())
+    );
 }

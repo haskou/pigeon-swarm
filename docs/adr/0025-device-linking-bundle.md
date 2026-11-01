@@ -631,7 +631,7 @@ How each substitution is caught:
 - **Secret exit (ADR 0001 [A1], ADR 0021 §2.5).** The whole padded plaintext (padding header, frame, payload with the
   seed and the private write keys, zero padding) is written into one `SecretPayload` of 258 048 bytes, whose only exits
   encrypt (`seal_first_message` on the pending CB1 binding). The seed enters it through a `pigeon-crypto` function that
-  writes into the payload (the provisioning exit of ADR 0001 §2.5); the grants through `WriteGrant::append_to`. The
+  writes into the payload (the provisioning exit of ADR 0001 §2.5); the grants through `WriteGrant::append_to` and `ReceivedWriteGrant::append_to` (ADR 0021 §2.5). The
   existing `pad` and frame functions that return a `Vec<u8>` are **not** used for this message (requirement on
   PS-024/PS-594).
 - It travels with `ReserveIntro` and `PutIntro` into the temporary queue (ADR 0021 §2.7 step 2), on the node of the
@@ -1248,7 +1248,7 @@ big-endian:
   Q2 (a user decision, as LV8 was) and would need its own unpad path; it is not proposed (R15 states what the sizes
   tell).
 - **Secret exit (ADR 0001 [A1], ADR 0021 §2.5).** Each padded plaintext is built in one `SecretPayload`, the grants
-  written with `WriteGrant::append_to`, and leaves it only by the session's encrypting exit. The `pad` and frame
+  written with `WriteGrant::append_to` or `ReceivedWriteGrant::append_to`, and leaves it only by the session's encrypting exit. The `pad` and frame
   functions that return a `Vec<u8>` are not used for a batch, as for the provisioning (2.8.1).
 - **Kind.** In v1 a payload that a device receives from a device of its own account is a grant batch and nothing else
   (a copy of each message to the user's other devices is Phase 2, spec §8). The versioned payload envelope of spec §8,

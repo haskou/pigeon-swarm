@@ -15,6 +15,11 @@
 //! order: the digest of the blob and the signature under the **current** write
 //! key of the registration (canonical scalar, `s < L`). The digest is computed
 //! here, because only `pigeon-crypto` names a hash (ADR 0004).
+//!
+//! Who signs is [`PutSigner`], a sealed trait of the two write key types: the
+//! key this device made and the key it read from a grant (card PS-864). The
+//! trait is not an `XEdDSA` oracle: its signing method takes a message that only
+//! [`MailboxWriteProof::sign`] builds, always with the write domain in front.
 
 use std::fmt;
 
@@ -22,9 +27,10 @@ use pigeon_proto::mailbox::{MAILBOX_ID_BYTES, MailboxId};
 use pigeon_proto::mailbox_v1::MAILBOX_PUT_DOMAIN;
 use sha2::{Digest as _, Sha256};
 
+use crate::error::CryptoError;
 use crate::mailbox_key::{MAILBOX_SIGNATURE_LEN, MailboxSignature};
 use crate::mailbox_proof::MailboxProofError;
-use crate::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
+use crate::mailbox_write_key::MailboxWritePublicKey;
 
 /// Length of a blob digest: a full `SHA-256` output.
 pub const BLOB_DIGEST_LEN: usize = 32;
@@ -45,6 +51,62 @@ pub const WRITE_PROOF_STORED_LEN: usize = TIMESTAMP_LEN + MAILBOX_SIGNATURE_LEN;
 const _: () = assert!(MAILBOX_PUT_DOMAIN.len() == 21);
 const _: () = assert!(WRITE_PROOF_SIGNED_LEN == 93);
 const _: () = assert!(WRITE_PROOF_STORED_LEN == 72);
+
+/// A key that signs `Put` proofs: `MailboxWriteKey` or `ReceivedWriteKey`.
+///
+/// Sealed: no type of another crate can implement it, so 32 bytes of a caller's
+/// choice do not reach [`MailboxWriteProof::sign`] dressed as a signer
+/// (`tests/ui/fail/put_signer_implemented_outside.rs`). `Sync`, so a borrowed
+/// `&dyn PutSigner` crosses the `Send` future of a port.
+#[expect(
+    private_bounds,
+    private_interfaces,
+    reason = "the sealed-trait pattern: another crate must not name, implement or call these (SL-ACCEPT864 A2)"
+)]
+pub trait PutSigner: sealed::Sealed + Sync {
+    /// The public half of the key.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if the derived key is not canonical.
+    fn write_public_key(&self) -> Result<MailboxWritePublicKey, CryptoError>;
+
+    /// Signs a message that only [`MailboxWriteProof::sign`] builds, so no
+    /// caller outside this crate reaches it with bytes of its choice, through a
+    /// generic, `dyn` or a concrete key (SL-ACCEPT864 A2,
+    /// `tests/ui/fail/put_signer_chosen_message.rs`).
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if libsignal refuses to sign.
+    fn sign_put(&self, message: &sealed::SignedPutMessage)
+    -> Result<MailboxSignature, CryptoError>;
+}
+
+/// The two names of [`PutSigner`] that another crate must not name.
+pub(crate) mod sealed {
+    use super::WRITE_PROOF_SIGNED_LEN;
+
+    /// The supertrait of [`super::PutSigner`].
+    pub(crate) trait Sealed {}
+
+    /// The bytes a write key signs: built only inside `mailbox_write_proof.rs`,
+    /// from [`super::MailboxWriteProof::signed_bytes`], so the write domain
+    /// `pigeon.mailbox-put.v1` is always in front (ADR 0021 section 2.5).
+    pub(crate) struct SignedPutMessage([u8; WRITE_PROOF_SIGNED_LEN]);
+
+    impl SignedPutMessage {
+        /// Wraps bytes the caller of this module rebuilt from the fields.
+        pub(super) const fn new(bytes: [u8; WRITE_PROOF_SIGNED_LEN]) -> Self {
+            Self(bytes)
+        }
+
+        /// The bytes to sign, for the two key types.
+        pub(crate) const fn as_bytes(&self) -> &[u8; WRITE_PROOF_SIGNED_LEN] {
+            &self.0
+        }
+    }
+}
 
 /// The `SHA-256` of a blob, as the write proof signs it and as a node keeps it
 /// in its duplicate and confirmed sets (ADR 0021 section 2.8). Public data; its
@@ -109,19 +171,19 @@ impl MailboxWriteProof {
     ///
     /// [`MailboxProofError::Internal`] if signing fails or the fresh signature
     /// does not verify.
-    pub fn sign(
-        write_key: &MailboxWriteKey,
+    pub fn sign<Signer: PutSigner + ?Sized>(
+        write_key: &Signer,
         mailbox_id: &MailboxId,
         timestamp_ms: u64,
         blob: &[u8],
     ) -> Result<Self, MailboxProofError> {
         let write_public_key = write_key
-            .public_key()
+            .write_public_key()
             .map_err(|_| MailboxProofError::Internal)?;
         let digest = BlobDigest::of(blob);
         let signed = Self::signed_bytes(mailbox_id, timestamp_ms, &digest);
         let signature = write_key
-            .sign(&signed)
+            .sign_put(&sealed::SignedPutMessage::new(signed))
             .map_err(|_| MailboxProofError::Internal)?;
         let proof = Self {
             timestamp_ms,

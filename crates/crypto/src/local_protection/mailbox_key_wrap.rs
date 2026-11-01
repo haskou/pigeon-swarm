@@ -9,6 +9,7 @@
 //! AAD             = label ‖ version ‖ mailbox_id (32) ‖ public key (33)
 //! label           = "pigeon.store.mailbox-key.v1"        for MK
 //!                   "pigeon.store.mailbox-write-key.v1"  for WK
+//!                   "pigeon.store.received-write-key.v1" for a received key
 //! ```
 //!
 //! The only way the store gets the bytes of a [`MailboxKey`] or a
@@ -26,7 +27,8 @@
 //! **Kind.** Each kind has its own label, so a sealed `MK` does not open as a
 //! `WK` (or as a device key, database key or set of prekeys) even under the
 //! same root key, mailbox id and public key. The two public types differ as
-//! well, so the store cannot mix them up by accident.
+//! well, so the store cannot mix them up by accident. A write key read from a
+//! grant is a third kind, in the child module [`received`] (card PS-864).
 //!
 //! **Mailbox and key are one unit.** The mailbox id and the public half are
 //! stored next to the sealed record in clear, so nothing else would notice an
@@ -53,7 +55,8 @@
 //! or AAD, so two seals under one root key do not share a nonce, which would
 //! leak the XOR of two scalars and the GHASH key. The domain is one per kind
 //! (`pigeon.random.mailbox-key-nonce.v1`,
-//! `pigeon.random.mailbox-write-key-nonce.v1`, ADR 0001 \[A23\]).
+//! `pigeon.random.mailbox-write-key-nonce.v1`, ADR 0001 \[A23\];
+//! `pigeon.random.received-write-key-nonce.v1`, \[A30\]).
 //!
 //! Residual risk, as for every secret in this crate: the AES key schedule and
 //! the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section 2.10
@@ -71,6 +74,8 @@ use crate::mailbox_key::MailboxKey;
 use crate::mailbox_scalar::CurveScalar;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::random;
+
+pub mod received;
 
 /// The purpose string at the start of the AAD of a sealed `MK` (registered in
 /// ADR 0001 section 2.3 \[A4\], amendment \[A23\]).
@@ -259,8 +264,8 @@ impl MailboxWriteKey {
     }
 }
 
-/// The 61 stored bytes, common to both kinds; the kind is the label the caller
-/// passes, so the two public types cannot disagree with their label.
+/// The 61 stored bytes, common to every kind; the kind is the label the caller
+/// passes, so the public types cannot disagree with their label.
 #[derive(Clone, PartialEq, Eq)]
 struct Record([u8; RECORD_LEN]);
 

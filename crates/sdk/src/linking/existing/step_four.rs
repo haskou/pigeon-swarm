@@ -21,7 +21,7 @@ use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
-    write_grant::WriteGrant,
+    write_grant::ReceivedWriteGrant,
 };
 
 pub use error::StepFourError;
@@ -248,7 +248,7 @@ async fn list_and_store<N: DirectoryNode>(
     fetched: &VerifiedDeviceList,
     held: &VerifiedDeviceList,
     offered: &OfferedListing,
-    grants: &[WriteGrant],
+    grants: &[ReceivedWriteGrant],
 ) -> Result<Listed, StepFourError> {
     let device_key = offered.key();
     let known = Known::of(context.profile, context.account_id, fetched, held)?;

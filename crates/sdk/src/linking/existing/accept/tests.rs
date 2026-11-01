@@ -18,7 +18,7 @@ use pigeon_crypto::{
     local_protection::MonotonicClock,
     secret_payload::SecretPayload,
     session::linking::responder::BoundProvisioning,
-    write_grant::WriteGrant,
+    write_grant::{ReceivedWriteGrant, WriteGrant},
 };
 use pigeon_platform::clock::ManualClock;
 
@@ -493,6 +493,6 @@ fn the_secret_fields_of_an_accepted_reply_are_wiped_holders() {
             grants: _,
         } = reply;
     };
-    const _: fn(AcceptedReply) -> Vec<WriteGrant> = |reply| reply.grants;
-    assert_zeroize_on_drop::<WriteGrant>();
+    const _: fn(AcceptedReply) -> Vec<ReceivedWriteGrant> = |reply| reply.grants;
+    assert_zeroize_on_drop::<ReceivedWriteGrant>();
 }

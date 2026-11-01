@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The private curve scalar behind `MailboxKey` and `MailboxWriteKey` (ADR 0021
-//! sections 2.1 and 2.9, ADR 0013 rows 26 and 27).
+//! The private curve scalar behind `MailboxKey`, `MailboxWriteKey` and
+//! `ReceivedWriteKey` (ADR 0021 sections 2.1, 2.5 and 2.9, ADR 0013 rows 26, 27
+//! and 30).
 //!
-//! One crate-private type holds the 32 bytes and does the jobs both keys
-//! share: hedged generation, the opening of a sealed key, the public half and
-//! an `XEdDSA` signature. The two public key types wrap it, so each has its own
-//! type and its own list of signing domains (a mailbox key never signs for the
-//! write key and the other way round), and neither exposes the bytes.
+//! One crate-private type holds the 32 bytes and does the jobs the keys share:
+//! hedged generation, the opening of a sealed key, the public half and an
+//! `XEdDSA` signature. The public key types wrap it, so each has its own type
+//! and its own list of signing domains (a mailbox key never signs for the write
+//! key and the other way round), and none exposes the bytes.
 //!
 //! **This file owns the key block (card PS-741).** A scalar is made hedged
 //! with the profile's `HK` ([`CurveScalar::generate`], which takes the root
@@ -32,6 +33,7 @@ use crate::local_protection::seal::{NONCE_LEN, SEALED_LEN, open_scalar_under_roo
 use crate::mailbox_key::MailboxKeyOpening;
 use crate::mailbox_write_key::MailboxWriteKeyOpening;
 use crate::random::process_context::{PROCESS, ProcessState};
+use crate::received_write_key::ReceivedWriteKeyOpening;
 use crate::secret_payload::{SecretPayload, SecretPayloadError};
 
 /// Length of the private scalar: libsignal clamps 32 bytes when it reads them.
@@ -41,15 +43,22 @@ pub(crate) const SCALAR_LEN: usize = PRIVATE_KEY_LEN;
 /// (`local_protection::seal::open_scalar_under_root_key`). Each variant holds
 /// a token whose field is private to the file of its key type
 /// ([`MailboxKeyOpening`] in `mailbox_key.rs`, [`MailboxWriteKeyOpening`] in
-/// `mailbox_write_key.rs`), so only `MailboxKey::open_sealed` and
-/// `MailboxWriteKey::open_sealed` can open one: no other module of the crate
-/// decrypts a record sealed under the root key through this file (card
-/// PS-741, the pattern of `device_auth::SealedKeyOpening`).
+/// `mailbox_write_key.rs`, [`ReceivedWriteKeyOpening`] in
+/// `received_write_key.rs`), so only the `open_sealed` of those three types can
+/// open one: no other module of the crate decrypts a record sealed under the
+/// root key through this file (cards PS-741 and PS-864, the pattern of
+/// `device_auth::SealedKeyOpening`).
+#[expect(
+    clippy::enum_variant_names,
+    reason = "each variant is named after the key type that asks"
+)]
 pub(crate) enum ScalarOpening {
     /// Asked by `MailboxKey::open_sealed`.
     MailboxKey(MailboxKeyOpening),
     /// Asked by `MailboxWriteKey::open_sealed`.
     MailboxWriteKey(MailboxWriteKeyOpening),
+    /// Asked by `ReceivedWriteKey::open_sealed`.
+    ReceivedWriteKey(ReceivedWriteKeyOpening),
 }
 
 /// A 32-byte private scalar in zeroizing heap storage. No `Debug`, `Display`,
@@ -174,8 +183,10 @@ impl CurveScalar {
 
     /// A scalar from 32 bytes that a verified session delivered, copied
     /// straight into the zeroizing block. Not a key by itself: the one way it
-    /// becomes one is `MailboxWriteKey::from_granted_bytes`, which only the
-    /// grant reader of `write_grant.rs` can call (ADR 0021 section 2.5).
+    /// becomes one is `ReceivedWriteKey::from_grant_bytes`, for the grant reader
+    /// of `write_grant.rs` (ADR 0021 section 2.5, card PS-864). It never becomes
+    /// a `MailboxKey` or a `MailboxWriteKey`: their fields are private to their
+    /// files, which are held by their reviewed digests.
     pub(crate) fn from_private_bytes(bytes: &[u8; SCALAR_LEN]) -> Self {
         Self(CurvePrivateKey::from_bytes(bytes))
     }

@@ -9,7 +9,7 @@
 //! [`CarriedGrant`]s, the entries the linking writer sends
 //! ([`crate::linking::ExistingDevice::send`]).
 
-use pigeon_crypto::write_grant::WriteGrant;
+use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_store::{
     error::StoreError,
     received_grants::{self, ReceivedGrant, SenderDeviceAddress},
@@ -27,9 +27,9 @@ impl Profile {
     /// Each [`CarriedGrant`] holds a private write key and wipes it on drop;
     /// the list is made to be handed to the provisioning writer and dropped,
     /// not kept. The key is opened from its sealed record once; building the
-    /// `WriteGrant` makes the one copy `WriteGrant::new` makes, and the opened
-    /// key is wiped at the end of its turn of the loop, so at most one extra
-    /// copy of a key lives beside the list.
+    /// `ReceivedWriteGrant` makes the one copy `ReceivedWriteGrant::new` makes,
+    /// and the opened key is wiped at the end of its turn of the loop, so at most
+    /// one extra copy of a key lives beside the list.
     ///
     /// A record that is not exactly what the store writes fails the whole
     /// listing: a grant left out silently would leave the new device unable to
@@ -62,13 +62,13 @@ fn carried(sender: &SenderDeviceAddress, held: &ReceivedGrant) -> Result<Carried
     // failure here is the same refusal, not a new case.
     let sender = GrantSender::parse_address(sender.as_str())
         .map_err(|_| StoreError::SenderAddressInvalid)?;
-    let grant = WriteGrant::new(
+    let grant = ReceivedWriteGrant::new(
         held.network().clone(),
         *held.mailbox_id(),
         held.write_key(),
         held.registration_version(),
     );
-    Ok(CarriedGrant::new(sender, grant))
+    Ok(CarriedGrant::received(sender, grant))
 }
 
 #[cfg(test)]

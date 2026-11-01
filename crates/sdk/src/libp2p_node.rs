@@ -21,9 +21,11 @@
 use std::marker::PhantomData;
 
 use pigeon_crypto::{
-    mailbox_key::MailboxKey, mailbox_proof::MailboxProofError,
-    mailbox_read_proof::MailboxReadProof, mailbox_registration::MailboxRegistration,
-    mailbox_write_key::MailboxWriteKey, mailbox_write_proof::MailboxWriteProof,
+    mailbox_key::MailboxKey,
+    mailbox_proof::MailboxProofError,
+    mailbox_read_proof::MailboxReadProof,
+    mailbox_registration::MailboxRegistration,
+    mailbox_write_proof::{MailboxWriteProof, PutSigner},
 };
 use pigeon_net::mailbox_v1::{MailboxV1ClientCodec, protocol};
 use pigeon_proto::{
@@ -168,7 +170,7 @@ impl OutboundNode for Libp2pNode<ClassN> {
         &mut self,
         mailbox: &MailboxId,
         blob: Vec<u8>,
-        write_key: &MailboxWriteKey,
+        write_key: &dyn PutSigner,
         timestamp_ms: u64,
     ) -> Result<(), TransportError> {
         let proof = MailboxWriteProof::sign(write_key, mailbox, timestamp_ms, &blob)

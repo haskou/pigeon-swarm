@@ -34,8 +34,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use pigeon_crypto::error::LocalProtectionError;
-use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
+use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
 use pigeon_platform::key_files::{self as platform_files, ReadError};
 
 use crate::error::StoreError;
@@ -386,19 +386,26 @@ impl<'a> KeyFiles<'a> {
         Ok(())
     }
 
-    /// After a successful unlock under `unlocked_kind`: removes the locators
-    /// of every other kind (left by a crash during a kind change, ADR 0008
-    /// section 2.10). Never called on a failure.
+    /// After a successful unlock: removes the locators of every kind but the
+    /// one `unlocked` names (left by a crash during a kind change, ADR 0008
+    /// section 2.10). The kind comes from the verified unlock, never a raw
+    /// byte (PS-247), and must be the stored key file's, re-read here: a
+    /// token of another kind removes nothing.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Io`].
-    pub fn remove_other_locators(&self, unlocked_kind: u8) -> Result<(), StoreError> {
-        for kind in KINDS_WITH_A_LOCATOR
+    /// [`StoreError::KindMismatch`] before any removal, the errors of
+    /// [`KeyFiles::read_for_unlock`], or [`StoreError::Io`].
+    pub fn remove_other_locators(&self, unlocked: UnlockedKind) -> Result<(), StoreError> {
+        let kind = self.read_for_unlock()?.0.factor_kind();
+        if kind != unlocked.id() {
+            return Err(StoreError::KindMismatch);
+        }
+        for other in KINDS_WITH_A_LOCATOR
             .into_iter()
-            .filter(|kind| *kind != unlocked_kind)
+            .filter(|other| *other != kind)
         {
-            self.files.remove(&self.locator_path(kind))?;
+            self.files.remove(&self.locator_path(other))?;
         }
         Ok(())
     }

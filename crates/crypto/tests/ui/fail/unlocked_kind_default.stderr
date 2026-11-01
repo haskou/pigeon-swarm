@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `UnlockedKind` in the current scope
+ --> tests/ui/fail/unlocked_kind_default.rs:6:27
+  |
+6 |     let _ = UnlockedKind::default();
+  |                           ^^^^^^^ associated function or constant not found in `UnlockedKind`

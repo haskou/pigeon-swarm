@@ -15,7 +15,7 @@ use super::factor_modes::GatedFactor;
 use super::format::{KeySource, Wrap};
 use super::mode::{FactorKindId, Mode, NoPasswordConditions, check_mode};
 use super::wrap_writer::{Parameters, wrap_key, write};
-use super::{RootKey, SeedHedge, UnlockEnvironment, Unlocked, WrappedRootKey, seal};
+use super::{RootKey, SeedHedge, UnlockEnvironment, Unlocked, UnlockedKind, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
 use crate::kdf::RamPolicy;
 use crate::kdf::header::KdfHeader;
@@ -175,7 +175,13 @@ pub(crate) fn unlock(
             environment,
         )
     });
-    Ok(Unlocked { root_key, raised })
+    // The kind is the header's, which the AAD just authenticated (PS-247).
+    let kind = UnlockedKind { kind: wrap.kind };
+    Ok(Unlocked {
+        root_key,
+        raised,
+        kind,
+    })
 }
 
 /// A password-mode re-wrap: opens `current` with `proving` first (so the

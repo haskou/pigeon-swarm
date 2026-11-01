@@ -344,7 +344,9 @@ impl FileSystem for CrashingFiles {
 
 /// ADR 0008 section 2.10 "Changing the kind": a crash before step 1, between
 /// 1 and 2, and between 2 and 3 always leaves a key file whose kind has its
-/// locator; the stray locator goes only after an unlock under the file's kind.
+/// locator; the stray locator stays (it goes only after a real unlock under
+/// the file's kind, PS-247: `tests/database.rs`,
+/// `the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind`).
 #[test]
 fn a_crash_between_any_two_steps_of_a_kind_change_leaves_an_openable_pair() {
     // T1 (0x10) to T0 (0x01): (0) write locator-01, (1) write rootkey, (2) remove locator-10.
@@ -374,11 +376,16 @@ fn a_crash_between_any_two_steps_of_a_kind_change_leaves_an_openable_pair() {
         assert_eq!(read.factor_kind(), expected_kind, "crash at {crash_at}");
         assert_eq!(found.map(|locator| locator.kind()), Some(expected_kind));
 
-        // The completion after a successful unlock under the file's kind.
-        files.remove_other_locators(expected_kind).unwrap();
+        // Nothing is removed by the crash or by the read (section 2.3 rule 1).
+        // A crash after step (0) and before step (2) completes leaves the stray.
+        let stray_left = matches!(crash_at, 1 | 2);
         let other = if expected_kind == 0x01 { 0x10 } else { 0x01 };
-        assert!(!files.locator_path(other).exists());
         assert!(files.locator_path(expected_kind).exists());
+        assert_eq!(
+            files.locator_path(other).exists(),
+            stray_left,
+            "crash at {crash_at}"
+        );
     }
 }
 

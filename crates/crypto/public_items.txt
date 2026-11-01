@@ -86,6 +86,8 @@ const fn identity_records::profile::VerifiedProfile::content(&self)->&ProfileCon
 const fn identity_records::profile::VerifiedProfile::version(&self)->u64
 const fn kdf::KdfError::is_retryable(&self)->bool
 const fn kdf::UnlockBudget::get(self)->Duration
+const fn local_protection::Unlocked::kind(&self)->UnlockedKind
+const fn local_protection::UnlockedKind::id(self)->u8
 const fn local_protection::UpgradeGate::new()->Self
 const fn local_protection::WrappedRootKey::factor_kind_id(&self)->u8
 const fn local_protection::database_key::WrappedDatabaseKey::to_bytes(&self)->[u8;Self::LEN]
@@ -207,6 +209,7 @@ derive Clone for kdf::HeaderError
 derive Clone for kdf::KdfError
 derive Clone for kdf::RamPolicy
 derive Clone for kdf::UnlockBudget
+derive Clone for local_protection::UnlockedKind
 derive Clone for local_protection::WrappedRootKey
 derive Clone for local_protection::database_key::WrappedDatabaseKey
 derive Clone for local_protection::device_key_wrap::WrappedDeviceAuthKey
@@ -273,6 +276,7 @@ derive Copy for kdf::HeaderError
 derive Copy for kdf::KdfError
 derive Copy for kdf::RamPolicy
 derive Copy for kdf::UnlockBudget
+derive Copy for local_protection::UnlockedKind
 derive Copy for local_protection::factor_modes::FactorAccess
 derive Copy for mailbox_key::MailboxPublicKey
 derive Copy for mailbox_key::MailboxSignature
@@ -344,6 +348,7 @@ derive Debug for kdf::HeaderError
 derive Debug for kdf::KdfError
 derive Debug for kdf::RamPolicy
 derive Debug for kdf::UnlockBudget
+derive Debug for local_protection::UnlockedKind
 derive Debug for local_protection::UpgradeGate
 derive Debug for mailbox_key::MailboxSignature
 derive Debug for mailbox_proof::MailboxProofError
@@ -416,6 +421,7 @@ derive Eq for kdf::HeaderError
 derive Eq for kdf::KdfError
 derive Eq for kdf::RamPolicy
 derive Eq for kdf::UnlockBudget
+derive Eq for local_protection::UnlockedKind
 derive Eq for local_protection::WrappedRootKey
 derive Eq for local_protection::database_key::WrappedDatabaseKey
 derive Eq for local_protection::device_key_wrap::WrappedDeviceAuthKey
@@ -526,6 +532,7 @@ derive PartialEq for kdf::HeaderError
 derive PartialEq for kdf::KdfError
 derive PartialEq for kdf::RamPolicy
 derive PartialEq for kdf::UnlockBudget
+derive PartialEq for local_protection::UnlockedKind
 derive PartialEq for local_protection::WrappedRootKey
 derive PartialEq for local_protection::database_key::WrappedDatabaseKey
 derive PartialEq for local_protection::device_key_wrap::WrappedDeviceAuthKey
@@ -1022,6 +1029,7 @@ struct kdf::UnlockBudget
 struct local_protection::RootKey
 struct local_protection::UnlockEnvironment
 struct local_protection::Unlocked
+struct local_protection::UnlockedKind
 struct local_protection::UpgradeGate
 struct local_protection::WrappedRootKey
 struct local_protection::database_key::DatabaseKey

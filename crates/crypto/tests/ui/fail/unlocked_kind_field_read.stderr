@@ -1,0 +1,5 @@
+error[E0616]: field `kind` of struct `UnlockedKind` is private
+ --> tests/ui/fail/unlocked_kind_field_read.rs:6:19
+  |
+6 |     let _ = token.kind;
+  |                   ^^^^ private field

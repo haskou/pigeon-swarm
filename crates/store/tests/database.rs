@@ -13,25 +13,28 @@
 mod kdf_slots;
 
 use kdf_slots::exclusive_memory_lock;
-use std::io::Write as _;
+use std::cell::Cell;
+use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
+use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::{
-    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, change_password,
-    create_password_only, unlock_password_only,
+    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UnlockedKind, UpgradeGate,
+    WrappedRootKey, change_password, create_password_only, unlock_password_only,
 };
 use pigeon_crypto::password::Password;
+use pigeon_platform::key_files::ReadError;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
-use pigeon_store::key_files::{KeyFile, KeyFiles, PlatformFiles};
+use pigeon_store::key_files::{FileSystem, KeyFile, KeyFiles, Locator, PlatformFiles};
 
 /// `SQLCipher` 4 defaults (asserted from the decrypted header below).
 const PAGE_SIZE: usize = 4096;
@@ -363,4 +366,119 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
             MARKER
         ));
     }
+}
+
+/// The real file system, counting the removals (card PS-247).
+#[derive(Default)]
+struct CountingFiles {
+    removals: Cell<usize>,
+}
+
+impl FileSystem for CountingFiles {
+    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
+        PlatformFiles.read_bounded(path, max_len)
+    }
+
+    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(path, bytes)
+    }
+
+    fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(path, bytes)
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        self.removals.set(self.removals.get() + 1);
+        PlatformFiles.remove(path)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        PlatformFiles.restrict_to_owner(path)
+    }
+}
+
+/// The kind token of a real unlock of `key_file` (password only, kind `0x20`).
+fn unlocked_kind_of(key_file: &KeyFile) -> UnlockedKind {
+    let _lock = exclusive_memory_lock();
+    let unlocked = with_environment(|environment| {
+        unlock_password_only(
+            &key_file.root_key,
+            &Password::for_unlock("store test password").unwrap(),
+            RamPolicy::Checked,
+            environment,
+        )
+        .unwrap()
+    });
+    assert_eq!(unlocked.kind().id(), key_file.factor_kind());
+    unlocked.kind()
+}
+
+/// A structurally valid key file of hardware kind `macos-se` (`0x01`): its
+/// wrap never opens, it only names the kind (the layout of PS-021).
+fn hardware_key_file() -> KeyFile {
+    let mut bytes = vec![1, 0x01, 0x01, 0, 1, 0x13];
+    bytes.extend_from_slice(&262_144_u32.to_le_bytes());
+    bytes.extend_from_slice(&3_u32.to_le_bytes());
+    bytes.extend_from_slice(&4_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0x01; 16]);
+    bytes.extend_from_slice(&[0xaa; 12 + 48]);
+    KeyFile {
+        root_key: WrappedRootKey::from_bytes(&bytes).unwrap(),
+        database_key: WrappedDatabaseKey::from_bytes(&[1; 61]).unwrap(),
+    }
+}
+
+/// ADR 0008 section 2.10 (card PS-247): after a real unlock of a password-only
+/// key file, the stray locators a crashed kind change left behind go, with the
+/// kind taken from the unlock itself.
+#[test]
+fn the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind() {
+    let directory = tempfile::tempdir().unwrap();
+    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
+    let (_, _, key_file) = real_keys();
+    files.create(&key_file, None).unwrap();
+    for stray in [0x01, 0x10] {
+        PlatformFiles
+            .write_atomically(&files.locator_path(stray), b"left by a crash")
+            .unwrap();
+    }
+
+    files
+        .remove_other_locators(unlocked_kind_of(&key_file))
+        .unwrap();
+    assert!(!files.locator_path(0x01).exists());
+    assert!(!files.locator_path(0x10).exists());
+}
+
+/// Card PS-247 criterion 1: an unlock token of another kind (here a real
+/// password-only unlock of another profile) cannot delete the hardware
+/// locator of a `macos-se` profile, nor its stray T1 locator: the call is
+/// refused before any removal.
+#[test]
+fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
+    let directory = tempfile::tempdir().unwrap();
+    let counting = CountingFiles::default();
+    let files = KeyFiles::new(&directory.path().join("profile.db"), &counting).unwrap();
+    files
+        .create(
+            &hardware_key_file(),
+            Some(&Locator::new(0x01, vec![0x01; 284]).unwrap()),
+        )
+        .unwrap();
+    PlatformFiles
+        .write_atomically(&files.locator_path(0x10), b"left by a crash")
+        .unwrap();
+    let (_, _, other_profile) = real_keys();
+
+    assert_eq!(
+        files.remove_other_locators(unlocked_kind_of(&other_profile)),
+        Err(StoreError::KindMismatch)
+    );
+    assert_eq!(counting.removals.get(), 0, "nothing removed");
+    assert!(files.locator_path(0x01).exists(), "hardware locator kept");
+    assert!(files.locator_path(0x10).exists());
 }

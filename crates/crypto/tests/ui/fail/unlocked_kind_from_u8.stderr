@@ -1,0 +1,18 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/unlocked_kind_from_u8.rs:7:32
+  |
+7 |     let _ = UnlockedKind::from(0x01_u8);
+  |             ------------------ ^^^^^^^ expected `UnlockedKind`, found `u8`
+  |             |
+  |             arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> $RUST/core/src/convert/mod.rs
+
+error[E0277]: the trait bound `UnlockedKind: From<u8>` is not satisfied
+ --> tests/ui/fail/unlocked_kind_from_u8.rs:8:35
+  |
+8 |     let _: UnlockedKind = 0x01_u8.into();
+  |                                   ^^^^ the trait `From<u8>` is not implemented for `UnlockedKind`
+  |
+  = note: required for `u8` to implement `Into<UnlockedKind>`

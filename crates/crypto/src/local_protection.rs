@@ -68,6 +68,7 @@ use zeroize::ZeroizeOnDrop;
 
 use self::engine::{Secrets, Target};
 use self::format::{ROOT_KEY_LEN, Wrap};
+use self::mode::FactorKindId;
 use crate::clock::Clock;
 use crate::error::LocalProtectionError;
 use crate::kdf::{RamPolicy, UnlockBudget};
@@ -230,6 +231,7 @@ impl WrappedRootKey {
 pub struct Unlocked {
     root_key: RootKey,
     raised: Option<WrappedRootKey>,
+    kind: UnlockedKind,
 }
 
 impl Unlocked {
@@ -237,6 +239,31 @@ impl Unlocked {
     #[must_use]
     pub fn into_parts(self) -> (RootKey, Option<WrappedRootKey>) {
         (self.root_key, self.raised)
+    }
+
+    /// The factor kind of the wrap that opened (a raised wrap keeps it).
+    #[must_use]
+    pub const fn kind(&self) -> UnlockedKind {
+        self.kind
+    }
+}
+
+/// The factor kind of a wrap whose tag has verified in this process (card
+/// PS-247): the kind byte is covered by the wrap's AAD (ADR 0008 section 2.9),
+/// so it is the kind the unlock really used. Only [`Unlocked::kind`] makes
+/// one; there is no constructor from a byte, so `pigeon-store` removes the
+/// locators of the other kinds only after a successful unlock under this one
+/// (section 2.10), never for a kind a caller names. Not a secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnlockedKind {
+    kind: FactorKindId,
+}
+
+impl UnlockedKind {
+    /// The kind byte of ADR 0008 section 2.8.
+    #[must_use]
+    pub const fn id(self) -> u8 {
+        self.kind.byte()
     }
 }
 
@@ -424,7 +451,6 @@ mod tests {
     use super::factor_modes::GatedFactor;
     use super::format::Wrap;
     use super::hedge_key::HedgeKey;
-    use super::mode::FactorKindId;
     use super::*;
     use crate::kdf::KdfError;
     use crate::test_support::exclusive_memory_lock;
@@ -925,6 +951,29 @@ mod tests {
                 Some(LocalProtectionError::WrongPasswordOrFactor),
                 "edit at {offset}"
             );
+        }
+    }
+
+    /// Card PS-247: an unlock reports the kind of the wrap that opened, for
+    /// each of two kinds (so the kind is read from the wrap, not a constant).
+    /// No-password T0 wraps run no Argon2, so this test is fast.
+    #[test]
+    fn an_unlock_reports_the_kind_of_the_wrap_that_opened() {
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(None),
+            SteppingClock::new(1),
+            UpgradeGate::new(),
+        );
+        let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let factor = factor(0x45);
+        let secrets = Secrets::NoPassword { factor: &factor };
+        for byte in [0x01, 0x02] {
+            let kind = FactorKindId::from_byte(byte).expect("a T0 kind");
+            let (_, wrapped) = engine::create(&secrets, kind, &desktop).expect("desktop T0");
+            let unlocked = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
+                .expect("the factor opens it");
+            assert_eq!(unlocked.kind().id(), byte);
+            assert_eq!(unlocked.kind().id(), wrapped.factor_kind_id());
         }
     }
 

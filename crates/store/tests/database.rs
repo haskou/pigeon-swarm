@@ -238,6 +238,8 @@ fn the_sqlcipher_policy_is_applied_and_reads_back() {
         ("secure_delete", "1"),
         ("journal_mode", "delete"),
         ("temp_store", "2"),
+        ("synchronous", "3"),
+        ("fullfsync", "1"),
     ] {
         assert!(
             database
@@ -254,6 +256,78 @@ fn the_sqlcipher_policy_is_applied_and_reads_back() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, ["profile.db"], "no journal, no WAL left behind");
+}
+
+/// PS-882: durability against power loss. `synchronous=EXTRA` (3) and
+/// `fullfsync=ON` (1) hold on the creating handle and again on every reopen.
+#[test]
+fn the_durability_pragmas_hold_on_create_and_on_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profile.db");
+    let (_, key, _) = real_keys();
+    let created = Database::create(&path, &key).unwrap();
+    assert_eq!(created.pragma("synchronous").unwrap(), "3");
+    assert_eq!(created.pragma("fullfsync").unwrap(), "1");
+    drop(created);
+    let reopened = Database::open(&path, &key).unwrap();
+    assert_eq!(reopened.pragma("synchronous").unwrap(), "3");
+    assert_eq!(reopened.pragma("fullfsync").unwrap(), "1");
+}
+
+/// PS-882: commit cost report. Not a pass/fail test (`--ignored
+/// --nocapture`). One database file per setting, each keyed like the store
+/// keys it, written with 300 autocommit inserts of a 64-byte value (one
+/// commit each), the two settings interleaved over 5 rounds so that drift of
+/// the disk hits both alike: the old policy (`synchronous=FULL`,
+/// `fullfsync=OFF`) against the new one (`EXTRA`, `ON`). Set `TMPDIR` to a
+/// disk-backed path (`/tmp` may be a memory file system). The card records
+/// the numbers.
+#[test]
+#[ignore = "measurement, run by hand"]
+fn commit_cost_report() {
+    const COMMITS: u32 = 300;
+    const ROUNDS: u32 = 5;
+    let directory = tempfile::tempdir().unwrap();
+    let (_, key, _) = real_keys();
+    let connect = |name: &str, synchronous: &str, fullfsync: &str| {
+        let connection = rusqlite::Connection::open(directory.path().join(name)).unwrap();
+        key.with_sqlcipher_key_statement(|statement| {
+            connection
+                .execute_batch(statement)
+                .map_err(StoreError::from)
+        })
+        .unwrap();
+        connection
+            .execute_batch(&format!(
+                "PRAGMA secure_delete = ON; PRAGMA journal_mode = DELETE; PRAGMA temp_store = MEMORY; \
+                 PRAGMA synchronous = {synchronous}; PRAGMA fullfsync = {fullfsync}; \
+                 CREATE TABLE records (name TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID;"
+            ))
+            .unwrap();
+        connection
+    };
+    let old_policy = connect("old.db", "FULL", "OFF");
+    let new_policy = connect("new.db", "EXTRA", "ON");
+    let write_commits = |connection: &rusqlite::Connection, round: u32| {
+        let started = std::time::Instant::now();
+        for index in 0..COMMITS {
+            connection
+                .execute(
+                    "INSERT INTO records (name, value) VALUES (?1, ?2)",
+                    (format!("record-{round}-{index}"), [7_u8; 64]),
+                )
+                .unwrap();
+        }
+        started.elapsed().as_micros() / u128::from(COMMITS)
+    };
+    println!("COMMIT_COST dir={}", directory.path().display());
+    for round in 0..ROUNDS {
+        let old = write_commits(&old_policy, round);
+        let new = write_commits(&new_policy, round);
+        println!(
+            "COMMIT_COST round={round} commits={COMMITS} old_FULL_OFF_per_commit_us={old} new_EXTRA_ON_per_commit_us={new}"
+        );
+    }
 }
 
 /// Criterion 5: a deleted secret is not in any decrypted page of the file.

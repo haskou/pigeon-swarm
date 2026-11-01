@@ -10,6 +10,8 @@
 //! | `secure_delete` | `ON` | deleted rows are overwritten with zeros, so a deleted secret is not left in a free page |
 //! | `journal_mode` | `DELETE` | rollback journal, removed at commit; no WAL, whose old frames keep superseded pages until a checkpoint (ADR 0006 section 2.3) |
 //! | `temp_store` | `MEMORY` | temporary tables and indices never reach a temporary file |
+//! | `synchronous` | `EXTRA` | a committed change survives power loss: `EXTRA` also syncs the directory after the rollback journal is deleted, so a committed revocation, ratchet advance or secret deletion cannot come back as the journal's old pages (SL-POWERLOSS F-P5, PS-882). Reads back as `3` |
+//! | `fullfsync` | `ON` | on macOS `SQLite` asks for `F_FULLFSYNC`, because plain `fsync` there does not flush the drive's cache. On other platforms the flag is stored and reads back as `1` but changes nothing (SL-POWERLOSS F-P5, PS-882) |
 //!
 //! Order on every open: memory security (proved by a `MemorySecurityOn`
 //! value, which the key step requires), the key, the `cipher_version` check,
@@ -42,6 +44,8 @@ const POLICY: &[(&str, &str, &str)] = &[
     ("secure_delete", "ON", "1"),
     ("journal_mode", "DELETE", "delete"),
     ("temp_store", "MEMORY", "2"),
+    ("synchronous", "EXTRA", "3"),
+    ("fullfsync", "ON", "1"),
 ];
 
 /// The table of every record (one name, one value).
@@ -346,5 +350,59 @@ mod tests {
                 .iter()
                 .all(|(pragma, _, _)| *pragma != MEMORY_SECURITY.0)
         );
+    }
+
+    /// The policy entry of `pragma`, as `(set, read back)`.
+    fn policy_entry(pragma: &str) -> (&'static str, &'static str) {
+        POLICY
+            .iter()
+            .find(|(name, _, _)| *name == pragma)
+            .map_or_else(
+                || panic!("{pragma} is not in POLICY"),
+                |(_, value, read_back)| (*value, *read_back),
+            )
+    }
+
+    /// A value that reads back differently from what the policy expects
+    /// refuses the open (`PolicyNotApplied`): the same check `apply_policy`
+    /// runs on every open, driven here with a wrong expectation for the
+    /// pragma, so a pragma that would not read back as set cannot pass.
+    fn mismatch_is_refused(pragma: &'static str) {
+        let (value, _) = policy_entry(pragma);
+        let connection = Connection::open_in_memory().expect("in-memory");
+        let refused = set_and_check(&connection, (pragma, value, "not-the-read-back"));
+        assert!(
+            matches!(refused, Err(StoreError::PolicyNotApplied(name)) if name == pragma),
+            "{pragma}: {refused:?}"
+        );
+    }
+
+    /// Power loss (SL-POWERLOSS F-P5): `EXTRA` also syncs the directory after
+    /// the rollback journal is deleted, so a committed change cannot come back
+    /// as the journal's old pages. `SQLite` reads `EXTRA` back as `3`.
+    #[test]
+    fn synchronous_is_extra_in_the_policy_and_reads_back_as_three() {
+        assert_eq!(policy_entry("synchronous"), ("EXTRA", "3"));
+        let connection = Connection::open_in_memory().expect("in-memory");
+        set_and_check(&connection, ("synchronous", "EXTRA", "3")).expect("accepted");
+    }
+
+    #[test]
+    fn a_synchronous_value_that_does_not_read_back_refuses_the_open() {
+        mismatch_is_refused("synchronous");
+    }
+
+    /// `fullfsync` makes `SQLite` ask macOS for `F_FULLFSYNC`; on other
+    /// platforms the flag is stored and read back but has no effect.
+    #[test]
+    fn fullfsync_is_on_in_the_policy_and_reads_back_as_one() {
+        assert_eq!(policy_entry("fullfsync"), ("ON", "1"));
+        let connection = Connection::open_in_memory().expect("in-memory");
+        set_and_check(&connection, ("fullfsync", "ON", "1")).expect("accepted");
+    }
+
+    #[test]
+    fn a_fullfsync_value_that_does_not_read_back_refuses_the_open() {
+        mismatch_is_refused("fullfsync");
     }
 }

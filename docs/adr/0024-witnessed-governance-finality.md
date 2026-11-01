@@ -1353,22 +1353,41 @@ This card does not edit ADR 0022 or ADR 0023.
    vote has its own domain, `pigeon.governance-witness.v1`, and authors no entry.
 7. The delivery path of F2 (PS-528) also hands the seal to the witnesses, which relay it to each other (ADR 0024 §2.9).
 
-**ADR 0023 (follow-up of PS-525; PS-550 or a card the producer names):**
+**ADR 0023 (follow-up of PS-525; applied by card PS-571, 2026-11-01, each item marked below):**
 
 1. §2.7: "member nodes attest the first valid sibling they see at a height, never attest two siblings at one height"
    becomes "member nodes vote for the first acceptable sibling they receive; once a node knows that one sibling is
    justified it never votes for another; before that it changes sides only in a later epoch and only by counting head messages,
-   never by O4 or O5 (ADR 0024 §2.6, §2.8)".
+   never by O4 or O5 (ADR 0024 §2.6, §2.8)". **Applied (PS-571):** ADR 0023 §2.7, "Decision: every conflicting
+   quorum-signed pair…", bullet "Once an entry is final"; §2.7 F4 table, row "PS-552"; §2.7 F4 table, row "Tests" (the
+   witness that knows one sibling is justified).
 2. R1, section 3, the 2.5 table and the "Single-administrator network" row of section 4: "the first one attested wins if
    PS-552 witnessed finality gives it" becomes "the one that becomes final first wins (ADR 0024 §2.14); while no witness
-   is online, the seed holder wins provisionally".
+   is online, the seed holder wins provisionally". **Applied (PS-571):** ADR 0023 section 3, R1; section 5, row R1; §2.5
+   table, row "One: A only"; section 4, row "Single-administrator network"; and, with the same wording, section 1
+   ("Result in one paragraph"), §2.5 item 2, §2.7 "Decision" bullet "Where no witness has voted yet" and the §2.7 F4
+   table, row "Tests".
 3. R11: "until PS-552 witnesses a head" becomes "until an entry is final (ADR 0024)"; and the seed holder's choice exists
-   only where no witness has voted yet, or where it controls the witness plurality.
+   only where no witness has voted yet, or where it controls the witness plurality. **Applied (PS-571):** ADR 0023
+   section 5, row R11; and §2.5 table, row "Three or more"; §2.5 item 2; §2.7 "Decision" bullet "Where no witness has
+   voted yet"; section 8, "Remains".
 4. §2.4 item 2: rotations go to member nodes and are used at finality (ADR 0024 K1, K2); join bundles are delivered at
-   finality (G3).
-5. Section 3, mitigation 1: the handover is done when the client shows it final.
+   finality (G3). **Applied (PS-571):** ADR 0023 §2.4 item 2 (K1, K2, G3) and §2.4 item 1 (the join bundle once the
+   admission is final); §2.4 item 4 adds that a rotation never takes effect where finality stopped for good (K2, Q-W2).
+5. Section 3, mitigation 1: the handover is done when the client shows it final. **Applied (PS-571):** ADR 0023 section
+   3, mitigation 1 (last sentence); section 4, row "Single-administrator network".
 6. §2.7 table, third row ("a seal witnessed first still beats a replacement that is not final yet"): "not justified
-   yet" (ADR 0024 §2.9).
+   yet" (ADR 0024 §2.9). **Already applied (PS-852, kept by PS-854):** ADR 0023 §2.7, table "Order / Result", third row
+   ("A seal of A is pending…"), last sentence; PS-571 aligned the §2.7 F4 table, row "PS-550" ("justify the replacement
+   before the seal reaches them", pending Q3(b)).
+
+**Stale-text alignments in ADR 0023 beyond items 1 to 6 (PS-571, no rule changes):** "canonical head" read as the
+provisional head (§2.6, the attestation's head); "What §2.7 already settles" says that a replacement that met its
+threshold stands against side entries and is final only under 2.5; section 4, row "Member nodes" (witnesses vote,
+member nodes author no governance entry); the Inputs line (witness status); witness status of threshold-1 admissions
+signed as `A` (WS2, 2.13: kind `0x01` only from two administrators on; with one administrator they can carry witness
+status, R-W3) in §2.5 item 7, section 3 R1 and section 5 R4; §2.7 "Decision" gains the state where witnesses have
+spoken and nothing is final yet (2.7, P8). Items that depend on Q3 keep their "pending Q3(a)", "(b)" or "(c)" labels.
 
 **ADR 0003 §3.3 (the membership gate; the card the producer names):** a governance-only connection class for a witness
 that an entry on the provisional head expels, until the expulsion is final or its branch loses (ADR 0024 G1′): the gate
@@ -1489,6 +1508,7 @@ of that row for PS-552: W3, W9 (a witness never breaks H1 or H2), W14 (the move 
 | 2026-11-01 | PS-854 (security lead SL-PS854) | 2.17 item 11 and test W6 f: ADR 0011 §2.7 S4's refusal covers a pending seal, a seal of an administrator of the checkpoint's epoch state; a seal held for the witnesses is no reason to refuse a checkpoint whose parent is the client's head (under R1 the only ones it approves), while a checkpoint on an older parent where that account is an administrator is still refused (the epoch-state test decides; fix-before-Done of TD-PS854R) (2.9). W6 f: `B` and `C` replace `A` without needing `A`'s approval, `R` holds the provisional head unjustified when `A`'s seal arrives; `B`'s client approves above `R`, every node keeps the seal held for the witnesses until `R` is final; the two-administrator handover justified first; the S4 check by epoch state. Two mutation controls (S4 refusing for a held seal; S4 dropped). Section 2.9 is unchanged |
 | 2026-11-01 | PS-856 (security lead SL-PS856; finding of SL-PS854, HIGH liveness) | 2.11: relief from ADR 0011 §2.7 R3: a complete entry left out for a seal the client holds (H4 c at the client: it or an ancestor above the known justified point needs that administrator and omits the seal), that is not the provisional head and that the client knows no justification of, does not count for R3, R4 or S4's open proposal; the client learns the seal by the seal query of ADR 0022 §2.7 path 6; the freed vote moves without user action only to S4's checkpoint (a third automatic move of R3); R2 never across the relief; safety argument (finality does not rest on R3; condition a is H4 c; the seal needs the key and retires it; condition b alone rejected, stale heads count for stay). Before: R3 forbade the move once the entry met its threshold, so a seal that beat a co-approved entry froze governance (`{A, B, C}` with `X` approved by `A` and `C`; `{A, B}` handover), against the W23 claim. 2.9 two-administrator bullet, W23, 2.17 item 12, threat table, section 11 rows 6 and 8 point to it; test W27 and seven mutation controls added; fix-before-Done of TD-PS856R: the ancestor clause of condition a kept and explained (it frees a vote cast above the left-out entry, used once the head reaches that height on the folding branch; W27 e), W27 c case `W` (no automatic move but to S4's checkpoint), three more mutation controls (ancestor clause dropped, seal unverified, freed vote to any entry), and a moved-vote sibling wins at the witnesses that hold the seal (2.8 split while the seal spreads) |
 | 2026-11-01 | PS-861 (security lead SL-PS861; SL-PS860 follow-up 1, LOW liveness) | 2.11 "How the client learns the seal": the seal query of the relief from R3 falls back to the next member node on every answer that does not pass S1 ("none", seal bytes that fail S1 at any step, "yes", an error code, an empty answer, a closed connection), not only on "none", so a gateway that answers with seal bytes that do not verify no longer stalls the relief; one round per needed administrator, gateway first, then the members of the held log in random order, each member node asked at most once per needed administrator and per change of the client's provisional head (or per start), ending at the first answer that passes S1; a member node with an unanswered request for that administrator not asked again until it answers or the connection closes, so a concurrency bound of needed administrators x member nodes requests in flight whatever the head-change rate (2.16 bounds head delivery, by one verification per counter, per-link coalescing and the rate of spec §4.5, but not how fast a witness signs new counters), and a rate bound at each node asked by its per-connection bucket (ADR 0014 §2.1); no wait for an earlier answer and no timer (P6); a byte-identical failed answer dropped without signature work; once every member node has been asked, nothing more until the provisional head changes or the client starts, the seal still taken from the gateway's pending seals (ADR 0022 §2.7 path 6 step 3) and from contacts, a withholding gateway being the eclipse of R-W6; the cost sentence states the worst case, needed administrators x member nodes per change of the provisional head or per start, with the source of each factor (V2 and H4 c, the held log, P8), the in-flight cap as a concurrency bound and each node's per-connection bucket as the rate bound, and no new number. Fix-before-Done of TD-PS861: the 2.16 wording (heads are bounded in delivery, not in signing rate) and the concurrency and rate bounds stated apart. Before: one query per needed administrator and head change, which contradicted the fallback after "none", and no fallback on an answer that fails S1. Test W27 a gains the S1-failure, silent-gateway, round-bound and flipping-head cases; four mutation controls added; 2.18 DoS row names the query bound. ADR 0022 §2.7 path 6 "Second use of the seal query" closes its open point in the same card |
+| 2026-11-01 | PS-571 (security lead SL-PS571) | Section 8 only: the six ADR 0023 items marked applied, each with its ADR 0023 anchor (item 6 already applied by PS-852); the stale-text alignments made in ADR 0023 beyond the six items listed (canonical head, standing against side entries against finality, witness status of members and of threshold-1 admissions, the provisional state before finality); no rule of this ADR changes |
 
 ## Appendix A. The checkers behind sections 2.5, 2.7 and 9
 

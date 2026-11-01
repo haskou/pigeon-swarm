@@ -3,20 +3,24 @@
 //! group of it back, and start again with a new seed after a wrong answer
 //! (spec section 3.5, ADR 0001 section 2.5).
 //!
-//! The seed is written to the output stream (standard output in production)
-//! straight from the borrowed text, in groups, and never to the log. This
-//! program makes no second copy of it, but the standard library does: the
-//! standard output `LineWriter` keeps a copy of the bytes that pass through it,
-//! and nothing wipes that (follow-up card PS-409). The answer is not shown as
-//! it is typed and goes through no buffer of `std`: it is read without echo
-//! straight from standard input (PS-408, `pigeon_platform::terminal`). What is
+//! The seed is written to the output stream straight from the borrowed text,
+//! in groups, and never to the log. In production the stream is
+//! `pigeon_platform::terminal::UnbufferedStdout`, a duplicate of the standard
+//! output descriptor written with `write(2)`: the `LineWriter` of
+//! `std::io::stdout()` would keep a copy of the bytes that pass through it, and
+//! nothing wipes that (PS-409). A standard output that is not a terminal is
+//! refused unless the caller allows it ([`check_seed_destination`]), because a
+//! file or a pipe keeps the seed where this program cannot reach it. The
+//! answer is not shown as it is typed and goes through no buffer of `std`: it
+//! is read without echo straight from standard input (PS-408,
+//! `pigeon_platform::terminal`). What is
 //! said to the user (the instructions, the question) goes to the other stream
 //! (standard error), so the output of a run that is piped holds the seed and
 //! nothing else.
 
 use std::io::Write;
 
-use pigeon_platform::terminal::{Echo, LineEnd, SecretLines};
+use pigeon_platform::terminal::{Echo, LineEnd, SecretLines, UnbufferedStdout};
 use pigeon_sdk::{
     Confirmation, ConfirmedIdentity, PendingIdentity, SEED_GROUP_COUNT, SEED_GROUP_LEN,
     begin_identity,
@@ -37,10 +41,51 @@ const MAX_ANSWER_BYTES: usize = 64;
 const BEFORE_THE_SEED: &str = "Your recovery seed follows. It is shown once and is not kept anywhere.\n\
 Write it on paper now. Anyone who has it controls the account, and nobody can recover it for you.\n";
 
+/// Decides whether the seed may go to this standard output: a terminal always,
+/// anything else only with `--allow-non-terminal-seed-output`.
+///
+/// # Errors
+/// [`CommandError::SeedOutputNotTerminal`] for a standard output that is not a
+/// terminal when `allow_non_terminal` is false.
+pub fn check_seed_destination(
+    stdout_is_terminal: bool,
+    allow_non_terminal: bool,
+) -> Result<(), CommandError> {
+    if stdout_is_terminal || allow_non_terminal {
+        Ok(())
+    } else {
+        Err(CommandError::SeedOutputNotTerminal)
+    }
+}
+
+/// Decides whether the answer to the seed question can be typed: standard input
+/// that is a terminal needs a platform that reads a terminal without echo
+/// (`hidden_input_supported`, false on a Windows console today). Without it the
+/// answer read would fail after the seed was shown, for nothing, so the run is
+/// refused before the password and the seed.
+///
+/// # Errors
+/// [`CommandError::HiddenAnswerUnsupported`] for a terminal that cannot be
+/// read without echo.
+pub fn check_answer_can_be_hidden(
+    stdin_is_terminal: bool,
+    hidden_input_supported: bool,
+) -> Result<(), CommandError> {
+    if stdin_is_terminal && !hidden_input_supported {
+        Err(CommandError::HiddenAnswerUnsupported)
+    } else {
+        Ok(())
+    }
+}
+
 /// Shows `pending`'s seed once on `out`, as numbered groups.
+///
+/// `out` is the concrete [`UnbufferedStdout`], not any `Write`: a caller that
+/// passes `std::io::stdout().lock()` does not compile, so the seed cannot go
+/// back through the `LineWriter` of `std` by a refactor (PS-409).
 fn show_seed(
     pending: &mut PendingIdentity,
-    out: &mut impl Write,
+    out: &mut UnbufferedStdout,
     notes: &mut impl Write,
 ) -> Result<(), CommandError> {
     notes.write_all(BEFORE_THE_SEED.as_bytes())?;
@@ -100,7 +145,7 @@ fn read_answer(input: &mut impl SecretLines) -> Result<Option<Zeroizing<Vec<u8>>
 /// when the seed cannot be made.
 pub fn confirm_identity(
     input: &mut impl SecretLines,
-    out: &mut impl Write,
+    out: &mut UnbufferedStdout,
     notes: &mut impl Write,
 ) -> Result<ConfirmedIdentity, CommandError> {
     loop {

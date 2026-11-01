@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The per-platform parts of [`super`]: the duplicate of standard input and the
-//! switch that turns the echo of a terminal off. The only file of the module
+//! The per-platform parts of [`super`]: the duplicates of standard input and
+//! standard output, the switch that turns the echo of a terminal off and the
+//! answer to whether this platform has that switch. The only file of the module
 //! with platform `cfg`.
 
 #[cfg(unix)]
-pub(super) use unix::{EchoOff, duplicate_stdin};
+pub(super) use unix::{EchoOff, duplicate_stdin, duplicate_stdout, hidden_input_supported};
 
 #[cfg(not(unix))]
-pub(super) use other::{EchoOff, duplicate_stdin};
+pub(super) use other::{EchoOff, duplicate_stdin, duplicate_stdout, hidden_input_supported};
 
 #[cfg(unix)]
 mod unix {
@@ -22,6 +23,16 @@ mod unix {
     /// A copy of the standard input descriptor, as a file nobody buffers.
     pub fn duplicate_stdin() -> io::Result<File> {
         io::stdin().as_fd().try_clone_to_owned().map(File::from)
+    }
+
+    /// Unix terminals can be read without echo (`termios`).
+    pub const fn hidden_input_supported() -> bool {
+        true
+    }
+
+    /// A copy of the standard output descriptor, as a file nobody buffers.
+    pub fn duplicate_stdout() -> io::Result<File> {
+        io::stdout().as_fd().try_clone_to_owned().map(File::from)
     }
 
     /// The terminal of a file with echo, signals and line editing off. The
@@ -90,6 +101,28 @@ mod other {
     /// Targets without a standard input (`wasm32`).
     #[cfg(not(windows))]
     pub fn duplicate_stdin() -> io::Result<File> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
+    /// No safe way to turn the echo of a console off exists here: see
+    /// [`EchoOff`].
+    pub const fn hidden_input_supported() -> bool {
+        false
+    }
+
+    /// A copy of the standard output handle, as a file nobody buffers.
+    #[cfg(windows)]
+    pub fn duplicate_stdout() -> io::Result<File> {
+        use std::os::windows::io::AsHandle as _;
+        io::stdout()
+            .as_handle()
+            .try_clone_to_owned()
+            .map(File::from)
+    }
+
+    /// Targets without a standard output (`wasm32`).
+    #[cfg(not(windows))]
+    pub fn duplicate_stdout() -> io::Result<File> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 

@@ -372,7 +372,7 @@ exit: 0
 --- stdout ---
 Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`.
 
-Takes nothing on standard input but the password line (unless `--password-file` supplies it) and the retyped group. The seed goes to standard output once and no command shows it again: write it down.
+Takes nothing on standard input but the password line (unless `--password-file` supplies it) and the retyped group. The seed goes to standard output once and no command shows it again: write it down. A standard output that is not a terminal is refused unless `--allow-non-terminal-seed-output` is given.
 
 Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORKS>
 
@@ -393,6 +393,9 @@ Options:
           How many one-time prekeys to publish (one batch holds at most 100)
           
           [default: 100]
+
+      --allow-non-terminal-seed-output
+          Write the seed to a standard output that is not a terminal (a pipe, a file). Without this flag the command refuses before it asks for the password
 
   -h, --help
           Print help (see a summary with '-h')
@@ -418,6 +421,8 @@ Options:
           A network the identity enters, as the hexadecimal of its id (1 to 255 bytes). Repeat the flag for several. The node takes a new identity only if it lists a network that the node serves
       --one-time-prekeys <ONE_TIME_PREKEYS>
           How many one-time prekeys to publish (one batch holds at most 100) [default: 100]
+      --allow-non-terminal-seed-output
+          Write the seed to a standard output that is not a terminal (a pipe, a file). Without this flag the command refuses before it asks for the password
   -h, --help
           Print help (see more with '--help')
 
@@ -429,7 +434,7 @@ exit: 0
 --- stdout ---
 Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`.
 
-Takes nothing on standard input but the password line (unless `--password-file` supplies it) and the retyped group. The seed goes to standard output once and no command shows it again: write it down.
+Takes nothing on standard input but the password line (unless `--password-file` supplies it) and the retyped group. The seed goes to standard output once and no command shows it again: write it down. A standard output that is not a terminal is refused unless `--allow-non-terminal-seed-output` is given.
 
 Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORKS>
 
@@ -450,6 +455,9 @@ Options:
           How many one-time prekeys to publish (one batch holds at most 100)
           
           [default: 100]
+
+      --allow-non-terminal-seed-output
+          Write the seed to a standard output that is not a terminal (a pipe, a file). Without this flag the command refuses before it asks for the password
 
   -h, --help
           Print help (see a summary with '-h')

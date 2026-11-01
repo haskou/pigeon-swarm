@@ -564,6 +564,28 @@ fn create_identity_reads_every_flag_and_every_repeated_network_in_order() {
 }
 
 #[test]
+fn create_identity_refuses_a_seed_on_a_non_terminal_unless_the_flag_is_given() {
+    assert!(!create_identity(&create_base()).allow_non_terminal_seed_output);
+
+    let mut arguments = create_base();
+    arguments.push("--allow-non-terminal-seed-output");
+    assert!(create_identity(&arguments).allow_non_terminal_seed_output);
+}
+
+#[test]
+fn only_create_identity_has_the_seed_output_flag() {
+    let error = refusal(&[
+        "recover",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--allow-non-terminal-seed-output",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+}
+
+#[test]
 fn create_identity_requires_a_network() {
     let error = refusal(&["create-identity", "--profile", "p", "--node", NODE]);
     assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);

@@ -122,6 +122,7 @@ fn create_identity(matches: &mut ArgMatches) -> Result<CreateIdentityArgs, Extra
         node: required::<String>(matches, id::NODE)?,
         networks: repeated::<Vec<u8>>(matches, id::NETWORKS)?,
         one_time_prekeys: required::<usize>(matches, id::ONE_TIME_PREKEYS)?,
+        allow_non_terminal_seed_output: switch(matches, id::ALLOW_NON_TERMINAL_SEED_OUTPUT)?,
     })
 }
 

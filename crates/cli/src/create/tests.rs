@@ -2,7 +2,7 @@
 //! Tests of the terminal side of `create-identity`. A scripted user reads what
 //! the program wrote and answers like a person with the paper copy would.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
 
 use pigeon_platform::terminal::TerminalError;
 
@@ -30,10 +30,44 @@ impl Shared {
     }
 }
 
+/// Where the seed goes in a test: a file that the program writes through an
+/// `UnbufferedStdout`, the way it writes to standard output, and that the test
+/// reads back. A `Write` of the test cannot stand in for it: `confirm_identity`
+/// takes the concrete type.
+struct SeedFile {
+    _directory: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl SeedFile {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("seed-output");
+        Self {
+            _directory: directory,
+            path,
+        }
+    }
+
+    /// The program's side: appends, as a duplicate of standard output would.
+    fn output(&self) -> UnbufferedStdout {
+        let file = fs::File::options()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .unwrap();
+        UnbufferedStdout::from_file(file)
+    }
+
+    fn text(&self) -> String {
+        fs::read_to_string(&self.path).unwrap_or_default()
+    }
+}
+
 /// Answers each question with `answer(seed so far, group asked)`, `rounds`
 /// times, then reaches the end of input.
 struct ScriptedUser {
-    out: Shared,
+    out: PathBuf,
     notes: Shared,
     answers_left: usize,
     wrong_first: bool,
@@ -43,9 +77,9 @@ struct ScriptedUser {
 }
 
 impl ScriptedUser {
-    fn new(out: &Shared, notes: &Shared, answers: usize, wrong_first: bool) -> Self {
+    fn new(out: &SeedFile, notes: &Shared, answers: usize, wrong_first: bool) -> Self {
         Self {
-            out: out.clone(),
+            out: out.path.clone(),
             notes: notes.clone(),
             answers_left: answers,
             wrong_first,
@@ -61,7 +95,7 @@ impl ScriptedUser {
         let notes = self.notes.text();
         let question = notes.rsplit("Type group ").next().unwrap();
         let number: usize = question.split_whitespace().next().unwrap().parse().unwrap();
-        let grid = self.out.text();
+        let grid = fs::read_to_string(&self.out).unwrap();
         let words: Vec<&str> = grid.split_whitespace().collect();
         let last_seed = &words[words.len() - 2 * SEED_GROUP_COUNT..];
         let position = last_seed
@@ -99,16 +133,66 @@ impl SecretLines for ScriptedUser {
     }
 }
 
-fn seed_words(out: &Shared) -> Vec<String> {
+#[test]
+fn a_seed_is_refused_for_a_standard_output_that_is_not_a_terminal_without_the_flag() {
+    let result = check_seed_destination(false, false);
+    assert!(matches!(result, Err(CommandError::SeedOutputNotTerminal)));
+}
+
+#[test]
+fn the_refusal_names_the_flag_that_allows_the_seed_on_a_non_terminal() {
+    let shown = CommandError::SeedOutputNotTerminal.to_string();
+    assert!(
+        shown.contains("--allow-non-terminal-seed-output"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn the_flag_lets_the_seed_go_to_a_standard_output_that_is_not_a_terminal() {
+    assert!(check_seed_destination(false, true).is_ok());
+}
+
+#[test]
+fn a_terminal_needs_no_flag_and_the_flag_changes_nothing_there() {
+    assert!(check_seed_destination(true, false).is_ok());
+    assert!(check_seed_destination(true, true).is_ok());
+}
+
+#[test]
+fn a_terminal_that_cannot_be_read_without_echo_is_refused_before_any_seed() {
+    let result = check_answer_can_be_hidden(true, false);
+    assert!(matches!(result, Err(CommandError::HiddenAnswerUnsupported)));
+}
+
+#[test]
+fn a_terminal_that_can_be_read_without_echo_is_accepted() {
+    assert!(check_answer_can_be_hidden(true, true).is_ok());
+}
+
+#[test]
+fn a_pipe_is_accepted_whether_or_not_the_platform_reads_a_terminal_without_echo() {
+    assert!(check_answer_can_be_hidden(false, true).is_ok());
+    assert!(check_answer_can_be_hidden(false, false).is_ok());
+}
+
+#[test]
+fn the_refusal_for_a_terminal_without_hidden_input_says_nothing_was_created() {
+    let shown = CommandError::HiddenAnswerUnsupported.to_string();
+    assert!(shown.contains("without echo"), "{shown}");
+    assert!(shown.contains("nothing was created"), "{shown}");
+}
+
+fn seed_words(out: &SeedFile) -> Vec<String> {
     out.text().split_whitespace().map(str::to_owned).collect()
 }
 
 #[test]
 fn the_seed_is_shown_as_sixteen_numbered_groups_of_four() {
-    let out = Shared::default();
+    let out = SeedFile::new();
     let notes = Shared::default();
     let mut user = ScriptedUser::new(&out, &notes, 1, false);
-    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
 
     let words = seed_words(&out);
     assert_eq!(words.len(), 2 * SEED_GROUP_COUNT);
@@ -129,10 +213,10 @@ fn the_seed_is_shown_as_sixteen_numbered_groups_of_four() {
 
 #[test]
 fn nothing_but_the_seed_goes_to_the_output_stream() {
-    let out = Shared::default();
+    let out = SeedFile::new();
     let notes = Shared::default();
     let mut user = ScriptedUser::new(&out, &notes, 1, false);
-    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
 
     assert!(!notes.text().contains(&seed_words(&out)[1..].concat()));
     for line in out.text().lines() {
@@ -142,10 +226,10 @@ fn nothing_but_the_seed_goes_to_the_output_stream() {
 
 #[test]
 fn a_wrong_answer_discards_the_seed_and_shows_a_new_one() {
-    let out = Shared::default();
+    let out = SeedFile::new();
     let notes = Shared::default();
     let mut user = ScriptedUser::new(&out, &notes, 2, true);
-    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
 
     // Two grids were written, and they are two different seeds.
     let words = seed_words(&out);
@@ -157,11 +241,11 @@ fn a_wrong_answer_discards_the_seed_and_shows_a_new_one() {
 
 #[test]
 fn the_end_of_input_before_an_answer_is_an_error() {
-    let out = Shared::default();
+    let out = SeedFile::new();
     let notes = Shared::default();
     let result = confirm_identity(
         &mut Scripted::piped(b""),
-        &mut out.clone(),
+        &mut out.output(),
         &mut notes.clone(),
     );
     assert!(matches!(result, Err(CommandError::NoAnswer)));
@@ -169,23 +253,23 @@ fn the_end_of_input_before_an_answer_is_an_error() {
 
 #[test]
 fn the_answer_is_always_asked_for_without_echo() {
-    let out = Shared::default();
+    let out = SeedFile::new();
     let notes = Shared::default();
     let mut user = ScriptedUser::new(&out, &notes, 2, true);
 
-    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
 
     assert_eq!(user.echoes, [Echo::Hidden, Echo::Hidden]);
 }
 
 #[test]
 fn on_a_terminal_the_prompt_line_is_ended_because_the_enter_key_is_not_shown() {
-    let out = Shared::default();
+    let out = SeedFile::new();
     let notes = Shared::default();
     let mut user = ScriptedUser::new(&out, &notes, 1, false);
     user.terminal = true;
 
-    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
 
     assert!(
         notes.text().contains("press Enter: \nConfirmed."),
@@ -196,11 +280,11 @@ fn on_a_terminal_the_prompt_line_is_ended_because_the_enter_key_is_not_shown() {
 
 #[test]
 fn when_input_is_not_a_terminal_no_line_end_is_added_to_the_prompt() {
-    let out = Shared::default();
+    let out = SeedFile::new();
     let notes = Shared::default();
     let mut user = ScriptedUser::new(&out, &notes, 1, false);
 
-    confirm_identity(&mut user, &mut out.clone(), &mut notes.clone()).unwrap();
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
 
     assert!(
         notes.text().contains("press Enter: Confirmed."),
@@ -225,11 +309,8 @@ fn a_cancelled_prompt_is_a_prompt_error() {
             Err(TerminalError::Cancelled)
         }
     }
-    let result = confirm_identity(
-        &mut Cancelling,
-        &mut Shared::default(),
-        &mut Shared::default(),
-    );
+    let out = SeedFile::new();
+    let result = confirm_identity(&mut Cancelling, &mut out.output(), &mut Shared::default());
     assert!(matches!(
         result,
         Err(CommandError::Prompt(TerminalError::Cancelled))

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Tests of the line reader on byte slices, and of the terminal switch on a
-//! real pseudo-terminal (unix).
+//! Tests of the line reader on byte slices, of the terminal switch on a real
+//! pseudo-terminal (unix), and of the unbuffered output on a pipe (unix).
 
 use super::*;
 
@@ -194,7 +194,6 @@ fn a_file_is_not_a_terminal_and_a_hidden_read_of_it_is_a_plain_read() {
 #[cfg(unix)]
 mod pseudo_terminal {
     use std::{
-        io::Write as _,
         os::fd::AsFd as _,
         sync::mpsc,
         thread,
@@ -361,4 +360,145 @@ mod pseudo_terminal {
         let screen = shown(&mut master);
         assert!(screen.windows(7).any(|window| window == b"visible"));
     }
+
+    /// A reader that notes what the terminal looked like when it was read, and
+    /// then does what the test asked: fail, or panic.
+    struct HostileReader {
+        terminal: File,
+        panic: bool,
+        echo_was_off: bool,
+    }
+
+    impl Read for HostileReader {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            self.echo_was_off = !echo_is_on(&self.terminal);
+            assert!(self.echo_was_off, "the echo was not off during the read");
+            assert!(!self.panic, "the reader panics on purpose");
+            Err(io::Error::other("the reader fails on purpose"))
+        }
+    }
+
+    #[test]
+    fn a_read_error_in_a_hidden_read_puts_the_echo_back() {
+        let Pair {
+            master: _master,
+            slave,
+        } = pair();
+        let mut reader = HostileReader {
+            terminal: slave.try_clone().unwrap(),
+            panic: false,
+            echo_was_off: false,
+        };
+        let mut line = Vec::with_capacity(64);
+
+        let end = read_hidden_line(&slave, &mut reader, &mut line, 64);
+
+        assert!(matches!(end, Err(TerminalError::Io(_))), "{end:?}");
+        assert!(reader.echo_was_off, "the read ran with the echo off");
+        assert!(echo_is_on(&slave), "the echo is back after a read error");
+    }
+
+    #[test]
+    fn a_panic_in_a_hidden_read_puts_the_echo_back_as_it_unwinds() {
+        let Pair {
+            master: _master,
+            slave,
+        } = pair();
+        let mut reader = HostileReader {
+            terminal: slave.try_clone().unwrap(),
+            panic: true,
+            echo_was_off: false,
+        };
+        let mut line = Vec::with_capacity(64);
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            read_hidden_line(&slave, &mut reader, &mut line, 64)
+        }));
+
+        assert!(result.is_err(), "the read must have panicked");
+        assert!(reader.echo_was_off, "the read ran with the echo off");
+        assert!(echo_is_on(&slave), "the echo is back after a panic");
+    }
+
+    #[test]
+    fn a_pseudo_terminal_is_a_terminal_for_the_output_too() {
+        let Pair {
+            master: _master,
+            slave,
+        } = pair();
+        assert!(UnbufferedStdout::from_file(slave).is_terminal());
+    }
+}
+
+#[cfg(unix)]
+mod output {
+    use std::{
+        io::{LineWriter, PipeReader},
+        os::fd::OwnedFd,
+    };
+
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+
+    use super::*;
+
+    /// A pipe whose read end never blocks: what it holds is what the writer
+    /// has really sent.
+    fn pipe() -> (PipeReader, File) {
+        let (reader, writer) = io::pipe().unwrap();
+        let flags = fcntl_getfl(&reader).unwrap();
+        fcntl_setfl(&reader, flags | OFlags::NONBLOCK).unwrap();
+        (reader, File::from(OwnedFd::from(writer)))
+    }
+
+    fn available(reader: &mut PipeReader) -> io::Result<Vec<u8>> {
+        let mut bytes = [0_u8; 64];
+        let count = reader.read(&mut bytes)?;
+        Ok(bytes[..count].to_vec())
+    }
+
+    #[test]
+    fn written_bytes_reach_the_pipe_with_no_newline_and_no_flush() {
+        let (mut reader, writer) = pipe();
+        let mut output = UnbufferedStdout::from_file(writer);
+
+        output.write_all(b"s3cret").unwrap();
+
+        assert_eq!(available(&mut reader).unwrap(), b"s3cret");
+    }
+
+    #[test]
+    fn a_line_writer_holds_the_same_bytes_back_which_is_why_it_is_not_used() {
+        // The control of the test above, so that test can fail: the standard
+        // output of `std` is a `LineWriter`, which holds bytes that end no line
+        // in a buffer of its own (and keeps a copy there after a flush).
+        let (mut reader, writer) = pipe();
+        let mut output = LineWriter::new(writer);
+
+        output.write_all(b"s3cret").unwrap();
+
+        let error = available(&mut reader).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn write_all_delivers_every_byte_of_a_longer_write_with_no_flush_needed() {
+        let (mut reader, writer) = pipe();
+        let mut output = UnbufferedStdout::from_file(writer);
+        let bytes = vec![b'x'; 32];
+
+        output.write_all(&bytes).unwrap();
+
+        assert_eq!(available(&mut reader).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_pipe_is_not_a_terminal() {
+        let (_reader, writer) = pipe();
+        assert!(!UnbufferedStdout::from_file(writer).is_terminal());
+    }
+}
+
+#[test]
+fn hidden_input_is_supported_on_unix_and_nowhere_else() {
+    assert_eq!(hidden_input_supported(), cfg!(unix));
 }

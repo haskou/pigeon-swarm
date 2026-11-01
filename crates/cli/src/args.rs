@@ -47,7 +47,9 @@ pub enum Command {
     ///
     /// Takes nothing on standard input but the password line (unless
     /// `--password-file` supplies it) and the retyped group. The seed goes to
-    /// standard output once and no command shows it again: write it down.
+    /// standard output once and no command shows it again: write it down. A
+    /// standard output that is not a terminal is refused unless
+    /// `--allow-non-terminal-seed-output` is given.
     CreateIdentity(CreateIdentityArgs),
     /// Recover an existing account on this device from its recovery seed: find
     /// the account on `--node`, make the profile, list this device in a new
@@ -137,6 +139,11 @@ pub struct CreateIdentityArgs {
     pub networks: Vec<Vec<u8>>,
     /// How many one-time prekeys to publish (one batch holds at most 100).
     pub one_time_prekeys: usize,
+    /// Write the seed to a standard output that is not a terminal (a pipe, a
+    /// file). Without it `create-identity` refuses before it asks for the
+    /// password, because a redirected seed lands in a file, a log or a pipe
+    /// buffer that this program cannot wipe (card PS-409).
+    pub allow_non_terminal_seed_output: bool,
 }
 
 /// Arguments of `recover`.

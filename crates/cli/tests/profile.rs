@@ -259,6 +259,9 @@ fn create_identity_refuses_an_existing_profile_before_it_shows_a_seed() {
         .args(["create-identity", "--profile"])
         .arg(&profile)
         .args(["--node", NODE_ADDRESS, "--network", "7075626c6963"])
+        // Standard output is a pipe here, which `create-identity` refuses
+        // unless it is told the seed may go there (PS-409).
+        .arg("--allow-non-terminal-seed-output")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

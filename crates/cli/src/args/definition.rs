@@ -35,6 +35,8 @@ pub(super) mod id {
     pub(in super::super) const TIMEOUT_SECS: &str = "timeout_secs";
     pub(in super::super) const EXPECT_STDIN: &str = "expect_stdin";
     pub(in super::super) const ONE_TIME_PREKEYS: &str = "one_time_prekeys";
+    pub(in super::super) const ALLOW_NON_TERMINAL_SEED_OUTPUT: &str =
+        "allow_non_terminal_seed_output";
     pub(in super::super) const CHANGE: &str = "change";
     pub(in super::super) const ANSWER: &str = "answer";
 }
@@ -162,7 +164,8 @@ fn create_identity() -> Command {
              `--node`.\n\n\
              Takes nothing on standard input but the password line (unless `--password-file` \
              supplies it) and the retyped group. The seed goes to standard output once and no \
-             command shows it again: write it down.",
+             command shows it again: write it down. A standard output that is not a terminal \
+             is refused unless `--allow-non-terminal-seed-output` is given.",
         )
         .arg(single_node(
             "Node that takes the identity: a multiaddr ending in `/p2p/<peer-id>`",
@@ -181,6 +184,16 @@ fn create_identity() -> Command {
                 .value_parser(network_id),
         )
         .arg(one_time_prekeys())
+        .arg(
+            Arg::new(id::ALLOW_NON_TERMINAL_SEED_OUTPUT)
+                .long("allow-non-terminal-seed-output")
+                .help(
+                    "Write the seed to a standard output that is not a terminal (a pipe, a \
+                     file). Without this flag the command refuses before it asks for the \
+                     password",
+                )
+                .action(ArgAction::SetTrue),
+        )
 }
 
 fn recover() -> Command {

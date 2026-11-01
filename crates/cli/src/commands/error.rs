@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The error of the commands, apart from their code so that neither file grows
+//! past the size limit (PS-409).
+
+use std::path::PathBuf;
+
+use pigeon_sdk::{AnswerError, ProfileError, error::SdkError};
+
+use crate::input::InputError;
+
+/// Why a command failed. No variant carries the password, the seed or the
+/// message.
+#[derive(Debug, thiserror::Error)]
+pub enum CommandError {
+    /// The domain or the network refused.
+    #[error(transparent)]
+    Sdk(#[from] SdkError),
+    /// A card file could not be read or written.
+    #[error("cannot access {path}: {source}")]
+    File {
+        /// The file.
+        path: String,
+        /// The operating-system error.
+        source: std::io::Error,
+    },
+    /// The network id is empty or longer than 255 bytes.
+    #[error("the network id must be 1 to 255 bytes")]
+    InvalidNetwork,
+    /// The device holds no write key for the contact's mailbox, so it cannot
+    /// write there (ADR 0021 section 2.5).
+    #[error(
+        "cannot send: this device holds no write grant for the contact's mailbox \
+         (a grant arrives from the contact; ADR 0021 section 2.5)"
+    )]
+    NoWriteGrant,
+    /// The received message differs from the expected one.
+    #[error("payload mismatch")]
+    PayloadMismatch,
+    /// The linking handler took a blob of the mailbox although this command
+    /// started no linking: nothing is pending in its fresh linking state, so
+    /// this cannot happen unless the handler is broken.
+    #[error("the linking handler took a blob, but this command started no linking")]
+    UnexpectedLinkingBlob,
+    /// Standard output could not be written.
+    #[error("cannot write the message to standard output: {0}")]
+    Output(std::io::Error),
+    /// The terminal could not be read or written during `create-identity`.
+    #[error("cannot use the terminal: {0}")]
+    Terminal(#[from] std::io::Error),
+    /// Standard input ended before the user answered the seed question.
+    #[error("standard input ended before the seed group was typed")]
+    NoAnswer,
+    /// The profile could not be opened or created: a wrong password, a damaged
+    /// profile or a password that cannot be used.
+    #[error("cannot open the profile: {0}")]
+    Profile(#[from] ProfileError),
+    /// The profile keeps no seed: it was made before profiles kept their seed
+    /// (card PS-826) and the password alone cannot open it. `send` and
+    /// `receive` read no seed (card PS-698), so the user makes a new profile.
+    #[error(
+        "this profile was made before profiles kept their seed, so the password alone \
+         cannot open it; make a new profile with `create-identity`, or with `recover` \
+         from the account's seed"
+    )]
+    ProfileKeepsNoSeed,
+    /// The account was not found on the node, or the recovery stopped.
+    #[error(transparent)]
+    Recovery(#[from] pigeon_sdk::RecoveryError),
+    /// The seed line is not text.
+    #[error("the recovery seed must be text")]
+    SeedNotText,
+    /// The recovery stopped after the profile was written, so the profile at
+    /// `profile` is kept but unconfirmed. It is never removed by hand: ADR 0025
+    /// 2.8.4 point 3 removes an unconfirmed profile only through a list that
+    /// revokes its key, which `RecoveryCandidate::finish` or `give_up` signs
+    /// behind the gate, and a key that stays listed without a holder is what
+    /// that rule avoids. A second `recover` on the same path is refused. This
+    /// command has no finishing or giving up yet (a follow-up of PS-693).
+    #[error(
+        "{reason}; the profile at {profile} is unconfirmed and is kept: leave the file \
+         where it is, a recovery that is not finished cannot be tried again on this \
+         path yet"
+    )]
+    UnconfirmedProfile {
+        /// Why the node refused, in words.
+        reason: &'static str,
+        /// The profile file the recovery left behind.
+        profile: PathBuf,
+    },
+    /// The password file could not be read.
+    #[error(transparent)]
+    Input(#[from] InputError),
+    /// The password was expected on standard input and is not there.
+    #[error("no password was read")]
+    NoPassword,
+    /// The terminal could not be read during `create-identity`, or the user
+    /// cancelled.
+    #[error(transparent)]
+    Prompt(#[from] pigeon_platform::terminal::TerminalError),
+    /// The two entries of the new password differ.
+    #[error("the two passwords are not the same; nothing was created")]
+    PasswordMismatch,
+    /// The answer to an own-device change was not taken: no such change, or it
+    /// was answered already (ADR 0027 section 2.4).
+    #[error(transparent)]
+    Answer(#[from] AnswerError),
+    /// The notice stream of a freshly opened profile was taken before, so its
+    /// notices could not be shown. Cannot happen unless the CLI is broken.
+    #[error("the own-device notice stream of the profile was already taken")]
+    NoticeStreamTaken,
+    /// The seed would go to a standard output that is not a terminal and the
+    /// flag that allows it was not given (PS-409).
+    #[error(
+        "standard output is not a terminal, so the recovery seed would be written to a file \
+         or a pipe; run on a terminal, or pass --allow-non-terminal-seed-output"
+    )]
+    SeedOutputNotTerminal,
+    /// Standard input is a terminal that cannot be read without echo here (a
+    /// Windows console): `create-identity` stops before any seed exists (PS-409).
+    #[error(
+        "standard input is a terminal that this platform cannot read without echo, so the \
+         seed question could not be answered here; nothing was created"
+    )]
+    HiddenAnswerUnsupported,
+    /// The password file can be read by other users.
+    #[error(
+        "the password file {path} can be read by other users; \
+         restrict it to its owner (chmod 600) and try again"
+    )]
+    PasswordFileNotPrivate {
+        /// The file.
+        path: String,
+    },
+}

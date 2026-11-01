@@ -174,10 +174,13 @@ f01_create() {
   mkdir -p "$fc_dir"
   : >"$fc_dir/stderr"
   mkfifo "$fc_dir/stdin" || die "F01: cannot make a fifo in $fc_dir (reason above)"
+  # The flow reads the seed from standard output, which here is a file, so it
+  # passes the flag that create-identity needs for that (PS-409).
   docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
     create-identity --profile "/profile/$fc_profile" --node "$F01_ADDR" --network "$fc_network" \
+    --allow-non-terminal-seed-output \
     <"$fc_dir/stdin" >"$fc_dir/stdout" 2>"$fc_dir/stderr" &
   fc_pid=$!
   # Opening the write end lets the container's standard input open.

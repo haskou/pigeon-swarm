@@ -156,9 +156,17 @@ node.
 | `--node <multiaddr>` | yes | none | The node that takes the identity: an address ending in `/p2p/<peer-id>`, as the node prints it on its `LISTEN` lines. |
 | `--network <hex>` | yes | none | A network the account enters, written as the hexadecimal of its id (1 to 255 bytes). Repeat the flag to list several. The node takes a new account only if it lists a network that the node serves. |
 | `--one-time-prekeys <n>` | no | `100` | How many one-time prekeys to publish. One batch holds at most 100. |
+| `--allow-non-terminal-seed-output` | no | off | Let the seed go to a standard output that is not a terminal (a pipe, a file, a log collector). Without it the command refuses before it reads anything (see below). A test or a script that captures the seed passes it on purpose. |
 
 What happens, in this order:
 
+0. The command checks where its standard output goes. When it is not a terminal
+   (a pipe, a file, a socket) and `--allow-non-terminal-seed-output` is not
+   given, it stops with `standard output is not a terminal, so the recovery seed
+   would be written to a file or a pipe` and exit code 1. Nothing is read from
+   standard input, no seed exists and no profile is made. Redirected output
+   keeps the seed in a file, a pipe buffer or a log that this program cannot
+   wipe, so the refusal is the default and the flag is a decision of the caller.
 1. The command reads the password (asked twice and not shown when standard
    input is a terminal; one line of standard input when it is a pipe; or the
    first line of `--password-file`) and checks that the profile can be created: no profile at
@@ -193,12 +201,19 @@ What happens, in this order:
 ./dev cargo run -q -p pigeon-cli -- create-identity --profile alice.db --node "$NODE" --network 7075626c6963
 ```
 
+Do not run this example through the container as it stands: a terminal inside a
+container counts as a log, and the seed would stay in it. Read
+[Running `create-identity` in a container](#running-create-identity-in-a-container)
+first.
+
 Standard input is the terminal (or whatever supplies the answer): the password
 comes first unless `--password-file` supplies it, then the question
 is on standard error and the seed is the only thing on standard output until
 the last line, so a script reads the groups from standard output and the number
 asked from standard error. Standard output holds the seed: do not send it to a
-file, a log or a shared terminal.
+file, a log or a shared terminal. A script that must read the groups from
+standard output passes `--allow-non-terminal-seed-output`, and then owns the
+place the seed lands in.
 
 ### Typing without echo
 
@@ -213,13 +228,37 @@ Not covered: if the process is killed without a chance to run (`kill -9`, a
 termination signal sent from outside, a power cut) while it waits at a prompt,
 the terminal stays without echo. The shell usually restores it before the next
 prompt; `stty sane` does it by hand. On Windows a terminal cannot be read
-without echo yet (the safe API for it is not in the project), so the password
-and the answer are refused on a Windows console; pipe them in or use
-`--password-file`.
+without echo yet (the safe API for it is not in the project), so a line that
+would be typed at a Windows console is refused instead of shown. `create-identity`
+stops on a Windows console before it reads a password or shows a seed (exit code
+1, the message says the console cannot be read without echo), and keeps stopping
+until hidden console input lands: nobody can pipe in an answer to a seed that was
+not shown yet, and `--password-file` supplies the password only, not the answer.
+`recover` and the commands that read a password take their input from a pipe or,
+for the password, from `--password-file`.
 
 The node must be set to accept new identities and to serve the network you name
 (see [running a node](node.md)). Otherwise the node refuses with
 `RegistrationClosed` or `NetworkNotListed` and the command exits 1.
+
+## Running `create-identity` in a container
+
+A terminal inside a container counts as a log. Docker keeps what a container
+writes to a terminal in its logging driver, by default a plain file on the
+Docker host that `docker logs` reads, so a seed shown in a container terminal
+stays there, unwiped, after the run (and in backups of the Docker host's disk).
+The refusal of a standard output that is not a terminal cannot see this: the
+container's terminal looks like a terminal to the program.
+
+Run `create-identity` on a terminal of the host, or in a container whose log
+driver is `none`. With the project's development container, set the driver for
+that run:
+
+```sh
+DEV_DOCKER_ARGS="--log-driver none" ./dev cargo run -q -p pigeon-cli -- create-identity --profile alice.db --node "$NODE" --network 7075626c6963
+```
+
+Do not run it in a container whose driver keeps the output.
 
 ## `recover`
 

@@ -24,7 +24,10 @@ mod startup;
 use std::process::ExitCode;
 
 use clap::Parser as _;
-use pigeon_platform::{Hardening, terminal::UnbufferedStdin};
+use pigeon_platform::{
+    Hardening,
+    terminal::{SecretLines as _, UnbufferedStdin, UnbufferedStdout, hidden_input_supported},
+};
 
 use crate::{
     args::{Cli, Command, CreateIdentityArgs, ProfileArgs, RecoverArgs},
@@ -126,11 +129,19 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 /// confirmed seed (Argon2id, before the async runtime exists), and the seed is
 /// gone from this process once the identity is published.
 fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::Error>> {
+    // The seed is written to this duplicate of standard output, which no
+    // buffer of `std` sits in front of (PS-409). The seed never goes through
+    // `std::io::stdout()`.
+    let mut seed_output = UnbufferedStdout::new().map_err(commands::CommandError::Terminal)?;
+    create::check_seed_destination(
+        seed_output.is_terminal(),
+        args.allow_non_terminal_seed_output,
+    )?;
     let mut stdin = UnbufferedStdin::new().map_err(commands::CommandError::Terminal)?;
+    create::check_answer_can_be_hidden(stdin.is_terminal(), hidden_input_supported())?;
     let mut notes = std::io::stderr().lock();
     let password = profile::new_profile_password(&args.profile, &mut stdin, &mut notes)?;
-    let confirmed =
-        create::confirm_identity(&mut stdin, &mut std::io::stdout().lock(), &mut notes)?;
+    let confirmed = create::confirm_identity(&mut stdin, &mut seed_output, &mut notes)?;
     let identity = confirmed
         .open_profile(&args.profile.profile, &password)
         .map_err(commands::CommandError::from)?;

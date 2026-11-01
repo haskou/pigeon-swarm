@@ -202,10 +202,13 @@ sk_create_identity() {
   mkdir -p "$sci_dir"
   : >"$sci_dir/stderr"
   mkfifo "$sci_dir/stdin" || die "skeleton: cannot make a fifo in $sci_dir (reason above)"
+  # Standard output is a file the flow reads the seed from: create-identity
+  # needs the flag for that (PS-409).
   docker run -i --name "$SK_CLI_ID" --network "$NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 128 --memory "$SK_CLI_MEMORY" -v "$sci_volume:/profile" -v "$SK_VOLUME:/share" "$SK_CLI_IMAGE" \
     create-identity --profile "/profile/$sci_file" --node "$SK_ID_ADDR" --network "$SK_NETWORK" \
+    --allow-non-terminal-seed-output \
     <"$sci_dir/stdin" >"$sci_dir/stdout" 2>"$sci_dir/stderr" &
   sci_pid=$!
   exec 3>"$sci_dir/stdin"

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Reading secret lines from standard input: unbuffered, and without echo on a
-//! terminal (PS-408).
+//! Reading secret lines from standard input, unbuffered and without echo on a
+//! terminal (PS-408), and writing a secret that is shown once to standard
+//! output, unbuffered ([`UnbufferedStdout`], PS-409).
 //!
 //! # Why not `std::io::stdin()`
 //!
@@ -44,7 +45,7 @@
 
 use std::{
     fs::File,
-    io::{self, IsTerminal as _, Read},
+    io::{self, IsTerminal as _, Read, Write},
 };
 
 use zeroize::{Zeroize as _, Zeroizing};
@@ -170,17 +171,91 @@ impl SecretLines for UnbufferedStdin {
         echo: Echo,
     ) -> Result<LineEnd, TerminalError> {
         if echo == Echo::Hidden && self.is_terminal() {
-            let guard = echo::EchoOff::enter(&self.file)?;
-            let outcome = read_line_from(&mut &self.file, line, max_len, Mode::Typed);
-            // The read's own failure comes first; the guard puts the terminal
-            // back when it drops, even if this call fails too.
-            let restored = guard.restore();
-            let end = outcome?;
-            restored?;
-            return Ok(end);
+            return read_hidden_line(&self.file, &mut &self.file, line, max_len);
         }
         read_line_from(&mut self.file, line, max_len, Mode::Plain)
     }
+}
+
+/// Reads one line from `reader` while `terminal` has its echo off, and puts the
+/// terminal back whichever way the read ends: a line, a cancel, a read error
+/// or a panic that unwinds (the guard restores it when it drops). Production
+/// passes the same file as both; the tests pass a reader that fails or panics.
+fn read_hidden_line(
+    terminal: &File,
+    reader: &mut impl Read,
+    line: &mut Vec<u8>,
+    max_len: usize,
+) -> Result<LineEnd, TerminalError> {
+    let guard = echo::EchoOff::enter(terminal)?;
+    let outcome = read_line_from(reader, line, max_len, Mode::Typed);
+    // The read's own failure comes first; the guard puts the terminal back
+    // when it drops, even if this call fails too.
+    let restored = guard.restore();
+    let end = outcome?;
+    restored?;
+    Ok(end)
+}
+
+/// Standard output written straight to its descriptor, with no buffer of ours
+/// or of `std` in between. It is the output for a secret that is shown once
+/// (the recovery seed of `create-identity`, PS-409).
+///
+/// `std::io::stdout()` is a `LineWriter`: bytes written without a newline stay
+/// in a buffer of the standard library after a flush, and nothing can wipe it.
+/// This writes a duplicate of the descriptor with `write(2)`, so every byte
+/// leaves the process as soon as `write` returns. What it cannot reach: the
+/// kernel's pipe or terminal buffers, and whatever the reader of the output
+/// keeps. Like [`UnbufferedStdin`], the program must not also write secrets
+/// through `std::io::stdout()`.
+#[derive(Debug)]
+pub struct UnbufferedStdout {
+    file: File,
+}
+
+impl UnbufferedStdout {
+    /// Duplicates the standard output descriptor. Closing this value does not
+    /// close standard output.
+    ///
+    /// # Errors
+    /// The descriptor cannot be duplicated, or the target has no standard
+    /// output.
+    pub fn new() -> io::Result<Self> {
+        echo::duplicate_stdout().map(Self::from_file)
+    }
+
+    /// Writes to `file` instead of standard output (a pipe or a file in the
+    /// tests).
+    #[must_use]
+    pub fn from_file(file: File) -> Self {
+        Self { file }
+    }
+
+    /// Whether the output is a terminal, where a person sees it.
+    #[must_use]
+    pub fn is_terminal(&self) -> bool {
+        self.file.is_terminal()
+    }
+}
+
+impl Write for UnbufferedStdout {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.file.write(bytes)
+    }
+
+    /// Nothing is buffered here, so there is nothing to flush.
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Whether a terminal can be read without echo on this platform. When it is
+/// `false`, [`Echo::Hidden`] on a terminal fails with
+/// [`TerminalError::HiddenInputUnsupported`], so a caller that would show a
+/// secret before such a read can refuse first.
+#[must_use]
+pub const fn hidden_input_supported() -> bool {
+    echo::hidden_input_supported()
 }
 
 /// How the bytes of a line are read.

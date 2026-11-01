@@ -74,6 +74,10 @@ fn every_flag_has_its_documented_default() {
     assert_eq!(config.intro.intro_target_per_hour, 200);
     assert_eq!(config.intro.intro_prefix_per_hour, 100);
     assert_eq!(config.intro.intro_prefix_burst, 20);
+    assert_eq!(
+        config.intro.intro_prefix_queue_divisor,
+        crate::intro::limits::DEFAULT_PREFIX_QUEUE_DIVISOR
+    );
     assert_eq!(config.intro.linking.linking_publish_per_hour, 10);
     assert_eq!(config.intro.linking.linking_publish_burst, 5);
     assert_eq!(config.write.put_replay_window_secs, 300);
@@ -186,6 +190,8 @@ fn every_policy_and_limit_flag_sets_its_own_field() {
         "130",
         "--intro-prefix-burst",
         "131",
+        "--intro-prefix-queue-divisor",
+        "137",
         "--linking-publish-per-hour",
         "132",
         "--linking-publish-burst",
@@ -217,6 +223,7 @@ fn every_policy_and_limit_flag_sets_its_own_field() {
     assert_eq!(config.intro.intro_target_per_hour, 129);
     assert_eq!(config.intro.intro_prefix_per_hour, 130);
     assert_eq!(config.intro.intro_prefix_burst, 131);
+    assert_eq!(config.intro.intro_prefix_queue_divisor, 137);
     assert_eq!(config.intro.linking.linking_publish_per_hour, 132);
     assert_eq!(config.intro.linking.linking_publish_burst, 133);
     assert_eq!(config.write.put_replay_window_secs, 134);

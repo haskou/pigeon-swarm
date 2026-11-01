@@ -4,7 +4,10 @@
 //!
 //! - [`limits`]: the validated budget, reserve, caps, expiry and rates.
 //! - [`limiter`]: the three buckets that gate `ReserveIntro`.
-//! - [`ledger`]: the in-memory accounting, with the per-prefix share.
+//! - [`ledger`]: the in-memory accounting, with the per-prefix share and the
+//!   per-(prefix, queue) sub-cap.
+//! - `unknown_share`: what a restart counts for the blobs whose writer is not
+//!   known, and how it scales the allowances down.
 //! - `earmark`: the 256 KiB of the linking reserve each live temporary queue holds.
 //! - [`store`]: the blobs on disk, without any source prefix.
 //! - [`service`]: the handlers of `ReserveIntro`, `PutIntro`, `ReadIntro` and
@@ -40,10 +43,15 @@ pub mod purge;
 pub mod service;
 pub mod store;
 pub mod sweep;
+mod unknown_share;
 pub mod wiring;
 
 #[cfg(test)]
 mod earmark_tests;
+#[cfg(test)]
+mod ledger_restart_tests;
+#[cfg(test)]
+mod ledger_subcap_tests;
 #[cfg(test)]
 mod ledger_tests;
 #[cfg(test)]
@@ -54,6 +62,8 @@ mod limits_tests;
 mod store_policy_tests;
 #[cfg(test)]
 mod store_tests;
+#[cfg(test)]
+mod unknown_share_tests;
 
 pub use earmark::EARMARK_BYTES;
 pub use ledger::QueueKind;

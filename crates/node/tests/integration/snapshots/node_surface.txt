@@ -84,6 +84,8 @@ Options:
           Intro tickets one source prefix may take per hour over all devices (user decision 2026-10-24, Q7). 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
       --intro-prefix-burst <INTRO_PREFIX_BURST>
           Intro tickets one source prefix may take over all devices at once after being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
+      --intro-prefix-queue-divisor <INTRO_PREFIX_QUEUE_DIVISOR>
+          One source prefix may hold at most `1 / divisor` of a queue's byte cap and of its blob cap in one intro queue, so one prefix cannot fill a queue (user decision 2026-10-30). At least 2; the queue cap divided by it must stay at least 256 KiB, and `--max-blobs-per-mailbox` at least the divisor [env: PIGEON_INTRO_PREFIX_QUEUE_DIVISOR=] [default: 4]
       --linking-publish-per-hour <LINKING_PUBLISH_PER_HOUR>
           `PublishLinkingBundle` tokens one source prefix gets per hour (ADR 0025 section 2.6.6). 1 to 60 [env: PIGEON_LINKING_PUBLISH_PER_HOUR=] [default: 10]
       --linking-publish-burst <LINKING_PUBLISH_BURST>
@@ -188,6 +190,8 @@ Options:
           Intro tickets one source prefix may take per hour over all devices (user decision 2026-10-24, Q7). 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
       --intro-prefix-burst <INTRO_PREFIX_BURST>
           Intro tickets one source prefix may take over all devices at once after being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
+      --intro-prefix-queue-divisor <INTRO_PREFIX_QUEUE_DIVISOR>
+          One source prefix may hold at most `1 / divisor` of a queue's byte cap and of its blob cap in one intro queue, so one prefix cannot fill a queue (user decision 2026-10-30). At least 2; the queue cap divided by it must stay at least 256 KiB, and `--max-blobs-per-mailbox` at least the divisor [env: PIGEON_INTRO_PREFIX_QUEUE_DIVISOR=] [default: 4]
       --linking-publish-per-hour <LINKING_PUBLISH_PER_HOUR>
           `PublishLinkingBundle` tokens one source prefix gets per hour (ADR 0025 section 2.6.6). 1 to 60 [env: PIGEON_LINKING_PUBLISH_PER_HOUR=] [default: 10]
       --linking-publish-burst <LINKING_PUBLISH_BURST>
@@ -308,6 +312,8 @@ Options:
           Intro tickets one source prefix may take per hour over all devices (user decision 2026-10-24, Q7). 1 to 1000 [env: PIGEON_INTRO_PREFIX_PER_HOUR=] [default: 100]
       --intro-prefix-burst <INTRO_PREFIX_BURST>
           Intro tickets one source prefix may take over all devices at once after being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour` [env: PIGEON_INTRO_PREFIX_BURST=] [default: 20]
+      --intro-prefix-queue-divisor <INTRO_PREFIX_QUEUE_DIVISOR>
+          One source prefix may hold at most `1 / divisor` of a queue's byte cap and of its blob cap in one intro queue, so one prefix cannot fill a queue (user decision 2026-10-30). At least 2; the queue cap divided by it must stay at least 256 KiB, and `--max-blobs-per-mailbox` at least the divisor [env: PIGEON_INTRO_PREFIX_QUEUE_DIVISOR=] [default: 4]
       --linking-publish-per-hour <LINKING_PUBLISH_PER_HOUR>
           `PublishLinkingBundle` tokens one source prefix gets per hour (ADR 0025 section 2.6.6). 1 to 60 [env: PIGEON_LINKING_PUBLISH_PER_HOUR=] [default: 10]
       --linking-publish-burst <LINKING_PUBLISH_BURST>
@@ -1020,6 +1026,14 @@ exit: 1
 
 --- stderr ---
 pigeon-node health: --intro-prefix-burst must be between 1 and 100
+
+--- end ---
+=== PIGEON_INTRO_PREFIX_QUEUE_DIVISOR=1 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --intro-prefix-queue-divisor must be at least 2
 
 --- end ---
 === PIGEON_LINKING_PUBLISH_PER_HOUR=0 pigeon-node health

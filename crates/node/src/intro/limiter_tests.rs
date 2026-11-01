@@ -16,6 +16,7 @@ fn limiter() -> IntroLimiter {
         budget_bytes: 64 * 1024 * 1024,
         linking_reserve_bytes: 4 * 1024 * 1024,
         max_blobs_per_queue: 100,
+        prefix_queue_divisor: 4,
         expiry_days: 30,
         requester_per_hour: 10,
         requester_burst: 5,

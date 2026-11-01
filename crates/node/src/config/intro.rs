@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The flags of the intro queues (ADR 0021 section 2.7, card PS-499):
 //! `--intro-budget-bytes`, `--intro-linking-reserve-bytes`, `--intro-expiry-days`
-//! `--intro-expiry-sweep-secs` and the five rates of the intro limiter, validated together with
-//! `--max-total-bytes` and `--max-blobs-per-mailbox` at start-up.
+//! `--intro-expiry-sweep-secs`, `--intro-prefix-queue-divisor` and the five
+//! rates of the intro limiter, validated together with `--max-total-bytes` and
+//! `--max-blobs-per-mailbox` at start-up.
 //!
 //! Without `--intro-budget-bytes` the budget is 1/16 of `--max-total-bytes`; a
 //! quota under 256 MiB gives a budget under the 16 MiB floor, and the node
@@ -63,6 +64,13 @@ pub struct IntroArgs {
     /// being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour`.
     pub intro_prefix_burst: u32,
 
+    /// One source prefix may hold at most `1 / divisor` of a queue's byte cap
+    /// and of its blob cap in one intro queue, so one prefix cannot fill a
+    /// queue (user decision 2026-10-30). At least 2; the queue cap divided by
+    /// it must stay at least 256 KiB, and `--max-blobs-per-mailbox` at least
+    /// the divisor.
+    pub intro_prefix_queue_divisor: u32,
+
     /// The publish rate of the temporary linking bundles (PS-616); nested here
     /// so the settings of the intro queues stay in one place.
     pub linking: LinkingArgs,
@@ -72,7 +80,15 @@ impl IntroArgs {
     /// The arguments of these flags, then those of the linking publish rate
     /// nested here, in the order of the help.
     pub(super) fn arguments() -> Vec<Arg> {
-        let mut arguments = vec![
+        let mut arguments = Self::storage_arguments();
+        arguments.extend(Self::limiter_arguments());
+        arguments.extend(LinkingArgs::arguments());
+        arguments
+    }
+
+    /// The budget, the reserve, the expiry and the sweep.
+    fn storage_arguments() -> Vec<Arg> {
+        vec![
             option(
                 id::INTRO_BUDGET_BYTES,
                 "intro-budget-bytes",
@@ -113,6 +129,13 @@ impl IntroArgs {
             )
             .value_parser(value_parser!(u64))
             .default_value("3600"),
+        ]
+    }
+
+    /// The five rates of the intro limiter and the divisor of the sub-cap of a
+    /// prefix in one queue.
+    fn limiter_arguments() -> Vec<Arg> {
+        vec![
             option(
                 id::INTRO_REQUESTER_PER_HOUR,
                 "intro-requester-per-hour",
@@ -163,9 +186,20 @@ impl IntroArgs {
             )
             .value_parser(value_parser!(u32))
             .default_value("20"),
-        ];
-        arguments.extend(LinkingArgs::arguments());
-        arguments
+            option(
+                id::INTRO_PREFIX_QUEUE_DIVISOR,
+                "intro-prefix-queue-divisor",
+                "INTRO_PREFIX_QUEUE_DIVISOR",
+                "PIGEON_INTRO_PREFIX_QUEUE_DIVISOR",
+                "One source prefix may hold at most `1 / divisor` of a queue's byte cap and of its \
+             blob cap in one intro queue, so one prefix cannot fill a queue (user decision \
+             2026-10-30). At least 2; the queue cap divided by it must stay at least 256 KiB, \
+             and `--max-blobs-per-mailbox` at least the divisor",
+            )
+            .value_parser(value_parser!(u32))
+            // The literal of `DEFAULT_PREFIX_QUEUE_DIVISOR`, which `flag_tests` pins.
+            .default_value("4"),
+        ]
     }
 
     /// Reads the flags out of the matches of [`Self::arguments`].
@@ -180,6 +214,7 @@ impl IntroArgs {
             intro_target_per_hour: required::<u32>(matches, id::INTRO_TARGET_PER_HOUR)?,
             intro_prefix_per_hour: required::<u32>(matches, id::INTRO_PREFIX_PER_HOUR)?,
             intro_prefix_burst: required::<u32>(matches, id::INTRO_PREFIX_BURST)?,
+            intro_prefix_queue_divisor: required::<u32>(matches, id::INTRO_PREFIX_QUEUE_DIVISOR)?,
             linking: LinkingArgs::from_matches(matches)?,
         })
     }
@@ -213,6 +248,7 @@ impl IntroArgs {
             budget_bytes,
             linking_reserve_bytes,
             max_blobs_per_queue,
+            prefix_queue_divisor: self.intro_prefix_queue_divisor,
             expiry_days: self.intro_expiry_days,
             requester_per_hour: self.intro_requester_per_hour,
             requester_burst: self.intro_requester_burst,

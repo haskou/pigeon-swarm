@@ -687,34 +687,30 @@ async fn a_confirm_of_a_name_the_queue_does_not_hold_deletes_nothing_and_is_no_e
     assert_eq!(invitation.reads().await, vec![held]);
 }
 
-/// R2 of ADR 0025 as the code of today gives it, and what the existing device's
-/// retry rests on. The inputs are named here so a change of the bound (the
-/// sub-cap of a later card) changes one place.
+/// R2 of ADR 0025 under the per-(prefix, queue) sub-cap of PS-820. The inputs
+/// are named here so a change of the bound changes one place.
 ///
-/// At the default quota of 1 GiB the cap of one temporary queue is 1 MiB, so a
-/// provisioning of 256 KiB is refused once more than 768 KiB are stored: three
-/// blobs of 256 KiB and one more of the smallest size are enough. The cost is
-/// one source prefix and four tickets, inside the burst of five per prefix and
-/// target: the existing device's own ticket is the fifth.
-///
-/// Both devices connect from the loopback address, so the observer and the
-/// existing device share one source prefix and the cap of the queue and the
-/// share of the prefix (the same 1 MiB) refuse at the same point; this case
-/// cannot tell the two apart. The unit tests of the node's ledger can.
+/// At the default quota of 1 GiB the cap of one temporary queue is 1 MiB and
+/// one source prefix may hold a quarter of it, 256 KiB. One prefix can no longer
+/// fill the queue: an observer needs four prefixes with 256 KiB each (pinned
+/// against the node by `intro_storage::one_prefix_cannot_fill_an_intro_queue_but_four_prefixes_do`).
+/// Over the loopback the observer and the existing device share one prefix and
+/// this test cannot add more, so it pins what one prefix does: a single blob of
+/// the observer, however small, leaves the same prefix less than 256 KiB of its
+/// sub-cap, so the existing device (same prefix) is refused. That is the cost
+/// of an observer in the existing device's own network prefix (one ticket); the
+/// retry of the existing device ends it when the reader confirms the junk.
 #[tokio::test]
-async fn the_r2_bound_four_tickets_from_one_prefix_fill_the_default_queue_so_the_provisioning_is_refused()
- {
+async fn the_r2_bound_a_prefix_holds_a_quarter_of_the_queue_so_one_observer_blob_blocks_the_prefix()
+{
     // Inputs of the bound.
-    const OBSERVER_TICKETS: usize = 4;
-    const OBSERVER_LARGE_BLOBS: usize = 3;
+    const SUB_CAP_BYTES: usize = MAX_BLOB_BYTES;
     const PROVISIONING_BYTES: usize = MAX_BLOB_BYTES;
-    // The source prefixes the observer writes from: the loopback address is one.
-    const SOURCE_PREFIXES: usize = 1;
     // The node's default quota (`--max-total-bytes`, 1 GiB), passed explicitly
     // so that this line is the one to change when the bound is.
     const QUOTA_BYTES: u64 = 1 << 30;
 
-    for tickets in [OBSERVER_TICKETS - 1, OBSERVER_TICKETS] {
+    for observer_blobs in [0_u8, 1] {
         let quota = QUOTA_BYTES.to_string();
         let node = NodeProcess::spawn_with(&[
             "--allow-new-mailboxes",
@@ -724,31 +720,26 @@ async fn the_r2_bound_four_tickets_from_one_prefix_fill_the_default_queue_so_the
             &quota,
         ]);
         let invitation = QueueAtNode::at(node).await;
-        for index in 0..tickets {
-            let length = if index < OBSERVER_LARGE_BLOBS {
-                MAX_BLOB_BYTES
-            } else {
-                JUNK_BLOB_BYTES
-            };
+        for index in 0..observer_blobs {
             invitation
-                .writes(blob_of(u8::try_from(index).unwrap(), length))
+                .writes(blob_of(index, JUNK_BLOB_BYTES))
                 .await
                 .unwrap();
         }
 
         let provisioning = invitation.writes(blob_of(0xEE, PROVISIONING_BYTES)).await;
 
-        if tickets < OBSERVER_TICKETS {
+        if observer_blobs == 0 {
             assert_eq!(
                 provisioning,
                 Ok(()),
-                "{tickets} tickets from {SOURCE_PREFIXES} prefix leave room"
+                "a prefix may hold {SUB_CAP_BYTES} bytes"
             );
         } else {
             assert_eq!(
                 provisioning,
                 Err(TransportError::Rejected(ErrorCode::QuotaExceeded)),
-                "{tickets} tickets from {SOURCE_PREFIXES} prefix fill the queue"
+                "one blob of the same prefix leaves less than {SUB_CAP_BYTES} bytes"
             );
         }
     }
@@ -772,19 +763,10 @@ async fn a_provisioning_refused_as_full_is_stored_after_the_reader_confirmed_the
         "20",
     ]);
     let invitation = QueueAtNode::at(node).await;
-    let mut junk = Vec::new();
-    for index in 0..4_u8 {
-        let length = if index < 3 {
-            MAX_BLOB_BYTES
-        } else {
-            JUNK_BLOB_BYTES
-        };
-        junk.push(blob_of(index, length));
-        invitation
-            .writes(junk[usize::from(index)].clone())
-            .await
-            .unwrap();
-    }
+    // One prefix holds a quarter of the queue (PS-820): a single blob of the
+    // same prefix is enough for the provisioning to be refused as full.
+    let junk = vec![blob_of(0, JUNK_BLOB_BYTES)];
+    invitation.writes(junk[0].clone()).await.unwrap();
     let provisioning = blob_of(0xEE, MAX_BLOB_BYTES);
     assert_eq!(
         invitation.writes(provisioning.clone()).await,

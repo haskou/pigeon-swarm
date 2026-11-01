@@ -145,7 +145,7 @@ fn parser_refusals() -> Vec<Case> {
 
 /// Every flag that reads an environment variable: the variable and a value
 /// that the parser or the start-up validation refuses.
-const ENVIRONMENT_REFUSALS: [(&str, &str); 45] = [
+const ENVIRONMENT_REFUSALS: [(&str, &str); 46] = [
     ("PIGEON_LISTEN", "not-an-address"),
     ("PIGEON_PEERS", "/ip4/10.0.0.1/tcp/1"),
     ("PIGEON_MAX_TOTAL_BYTES", "0"),
@@ -183,6 +183,7 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 45] = [
     ("PIGEON_INTRO_TARGET_PER_HOUR", "0"),
     ("PIGEON_INTRO_PREFIX_PER_HOUR", "0"),
     ("PIGEON_INTRO_PREFIX_BURST", "0"),
+    ("PIGEON_INTRO_PREFIX_QUEUE_DIVISOR", "1"),
     ("PIGEON_LINKING_PUBLISH_PER_HOUR", "0"),
     ("PIGEON_LINKING_PUBLISH_BURST", "0"),
     ("PIGEON_PUT_REPLAY_WINDOW_SECS", "0"),

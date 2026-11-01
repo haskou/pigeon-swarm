@@ -23,6 +23,7 @@ fn ledger() -> Ledger {
             budget_bytes: 64 * MIB,
             linking_reserve_bytes: 4 * MIB,
             max_blobs_per_queue: 100,
+            prefix_queue_divisor: 4,
             expiry_days: 30,
             requester_per_hour: 10,
             requester_burst: 5,
@@ -46,14 +47,19 @@ const fn id(n: i64) -> IntroBlobId {
     IntroBlobId::new(n)
 }
 
-/// Writes blobs of 256 KiB into the linking `queue` from `writer` until the
-/// ledger refuses, and returns how many it admitted.
-fn write_until_refused(ledger: &mut Ledger, queue_key: &IntroQueueKey, writer: u32) -> u64 {
+/// Writes blobs of 256 KiB from `writer` into the linking `queues`, one blob
+/// per queue and round (a prefix holds at most one blob of 256 KiB in a queue,
+/// the sub-cap of 1/4), until the ledger refuses every queue; returns how many
+/// blobs it admitted.
+fn write_until_refused(ledger: &mut Ledger, queues: &[IntroQueueKey], writer: u32) -> u64 {
     let mut written = 0;
-    while ledger
-        .admit(queue_key, QueueKind::Linking, prefix(writer), EARMARK_BYTES)
-        .is_ok()
-    {
+    for queue_key in queues {
+        if ledger
+            .admit(queue_key, QueueKind::Linking, prefix(writer), EARMARK_BYTES)
+            .is_err()
+        {
+            continue;
+        }
         written += 1;
         let blob = i64::from(writer) * 100 + i64::try_from(written).unwrap();
         ledger.record(
@@ -67,6 +73,12 @@ fn write_until_refused(ledger: &mut Ledger, queue_key: &IntroQueueKey, writer: u
     written
 }
 
+/// The four queues attacker `attacker` writes into: its 1 MiB share does not
+/// fit in one queue any more.
+fn attacker_queues(attacker: u8) -> Vec<IntroQueueKey> {
+    (0..4).map(|n| queue(10 + attacker * 4 + n)).collect()
+}
+
 #[test]
 fn the_earmark_is_one_largest_blob() {
     assert_eq!(EARMARK_BYTES, 256 * KIB);
@@ -77,13 +89,13 @@ fn four_prefixes_filling_their_share_cannot_take_the_earmark_of_an_admitted_invi
     let mut ledger = ledger();
     let user = queue(1);
     ledger.earmark(&user).unwrap();
-    // Four attackers, each with an earmarked queue of its own, write their
-    // 1 MiB share into it.
+    // Four attackers, each with an earmarked queue (and three more) of its
+    // own, write their 1 MiB share into them.
     let mut written = 0;
     for attacker in 0..4_u8 {
-        let attacker_queue = queue(10 + attacker);
-        ledger.earmark(&attacker_queue).unwrap();
-        written += write_until_refused(&mut ledger, &attacker_queue, 100 + u32::from(attacker));
+        let queues = attacker_queues(attacker);
+        ledger.earmark(&queues[0]).unwrap();
+        written += write_until_refused(&mut ledger, &queues, 100 + u32::from(attacker));
     }
     // The reserve minus the user's earmark: 15 of the 16 blobs of 256 KiB.
     assert_eq!(written, 15);
@@ -110,7 +122,7 @@ fn without_an_earmark_the_same_attack_leaves_the_user_no_room() {
     for attacker in 0..4_u8 {
         written += write_until_refused(
             &mut ledger,
-            &queue(10 + attacker),
+            &attacker_queues(attacker),
             100 + u32::from(attacker),
         );
     }

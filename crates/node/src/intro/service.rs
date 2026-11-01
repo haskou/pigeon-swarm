@@ -212,7 +212,10 @@ pub struct IntroPorts {
 
 impl IntroService {
     /// A service over `store`, with the ledger restored from the blobs already
-    /// stored (the source prefixes are not stored, so every share starts at zero).
+    /// stored. The source prefixes are not stored, so the restored bytes count
+    /// as one unknown-source share that scales down every prefix's allowance
+    /// until they are confirmed, expire or are purged (ADR 0021 section 2.7,
+    /// Q11; spec section 4).
     ///
     /// Every linking row is deleted first: a linking queue is bound to a
     /// temporary device key kept only in the service state's `linking` map
@@ -236,7 +239,7 @@ impl IntroService {
         store.delete_all_linking()?;
         let mut ledger = Ledger::new(limits);
         for blob in store.usage()? {
-            ledger.restore(&blob.queue, blob.kind, blob.size);
+            ledger.restore(blob.id, &blob.queue, blob.kind, blob.size);
         }
         Ok(Self {
             limits,

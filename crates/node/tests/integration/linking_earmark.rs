@@ -30,8 +30,9 @@ use pigeon_proto::mailbox_v1::{ErrorCode, Response};
 /// One provisioning: a message padded to the 256 KiB bucket (ADR 0025 LV8).
 const PROVISIONING_BYTES: usize = 256 * 1024;
 
-/// The default 1 GiB quota gives a 4 MiB reserve and a 1 MiB share per prefix.
-const SHARE_BLOBS: u32 = 4;
+/// The default 1 GiB quota gives a 4 MiB reserve, a 1 MiB share per prefix and
+/// a 1 MiB cap per queue, of which one prefix may hold a quarter.
+const SHARE_BLOBS: usize = 4;
 
 /// The four prefixes that fill the reserve with queues of their own.
 const ATTACKERS: [u32; 4] = [100, 101, 102, 103];
@@ -50,24 +51,24 @@ fn quota() -> Response {
     Response::Error(ErrorCode::QuotaExceeded)
 }
 
-/// One invitation per attacker prefix, each filled with the whole 1 MiB share
-/// of its prefix. Returns the invitations and the number of blobs stored.
+/// One invitation per attacker prefix, then each attacker prefix writes one
+/// 256 KiB blob into every one of the four invitations, so that each prefix
+/// holds its whole 1 MiB share and each queue its whole 1 MiB cap (a prefix
+/// holds at most 1/4 of a queue, so it cannot fill an invitation of its own).
+/// Returns the invitations and the number of blobs stored.
 fn four_prefixes_fill_their_share(node: &IntroNode) -> (Vec<Invitation>, usize) {
-    let mut stored = 0;
-    let invitations = ATTACKERS
+    let invitations: Vec<Invitation> = ATTACKERS
         .iter()
-        .map(|prefix| {
-            let invitation = published_from(node, *prefix);
-            for _ in 0..SHARE_BLOBS {
-                if deliver_from(node, &invitation.account_id(), *prefix, blob())
-                    == Response::PutIntro
-                {
-                    stored += 1;
-                }
-            }
-            invitation
-        })
+        .map(|prefix| published_from(node, *prefix))
         .collect();
+    let mut stored = 0;
+    for prefix in ATTACKERS {
+        for invitation in &invitations {
+            if deliver_from(node, &invitation.account_id(), prefix, blob()) == Response::PutIntro {
+                stored += 1;
+            }
+        }
+    }
     (invitations, stored)
 }
 
@@ -147,9 +148,10 @@ fn a_refused_invitation_holds_no_earmark() {
         "20",
     ]);
     let attacker = published_from(&node, ATTACKERS[0]);
-    for _ in 0..SHARE_BLOBS {
+    // Four prefixes, a quarter of the queue each, fill the 1 MiB of the queue.
+    for prefix in &ATTACKERS[..SHARE_BLOBS] {
         assert_eq!(
-            deliver_from(&node, &attacker.account_id(), ATTACKERS[0], blob()),
+            deliver_from(&node, &attacker.account_id(), *prefix, blob()),
             Response::PutIntro
         );
     }

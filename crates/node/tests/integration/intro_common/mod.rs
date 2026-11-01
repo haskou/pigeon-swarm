@@ -133,6 +133,7 @@ pub fn settings(budget: usize, reserve: usize) -> IntroSettings {
         budget_bytes: budget as u64,
         linking_reserve_bytes: reserve as u64,
         max_blobs_per_queue: 10_000,
+        prefix_queue_divisor: 4,
         expiry_days: 30,
         // Wide rates so that storage tests are not slowed by the limiter.
         requester_per_hour: 60,

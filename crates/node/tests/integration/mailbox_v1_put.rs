@@ -307,7 +307,13 @@ async fn a_put_below_the_confirm_floor_or_in_the_confirmed_set_is_denied() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_full_mailbox_tells_its_writer_and_nobody_else_and_deletes_nothing() {
     let mut args = OPEN.to_vec();
-    args.extend(["--max-blobs-per-mailbox", "2"]);
+    // The intro queues divide the blob cap too: a cap of 2 needs a divisor of 2.
+    args.extend([
+        "--max-blobs-per-mailbox",
+        "2",
+        "--intro-prefix-queue-divisor",
+        "2",
+    ]);
     let node = serve_v1(&args).await;
     let mut client = TestClient::new();
     let peer = client.connect(&node.addr).await;

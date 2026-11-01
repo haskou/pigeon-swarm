@@ -88,7 +88,7 @@ meaning and what validation refuses.
 | `--max-identities <n>` | `PIGEON_MAX_IDENTITIES` | none | Most identities that entered through this node; over it, a new identity gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-identities`. There is no default: the owner chooses. |
 | `--served-network <hex>` | `PIGEON_SERVED_NETWORKS` | none | A network this node serves, written as the hexadecimal of its id (1 to 255 bytes). A new identity is taken only if it lists one of them. Repeat the flag, or comma-separate in the variable. Needed with `--allow-new-identities`, and only valid with it. |
 | `--max-total-bytes <n>` | `PIGEON_MAX_TOTAL_BYTES` | 1073741824 (1 GiB) | Most blob bytes stored in total. Greater than zero. |
-| `--max-blobs-per-mailbox <n>` | `PIGEON_MAX_BLOBS_PER_MAILBOX` | 10000 | Most blobs in one mailbox. Greater than zero. |
+| `--max-blobs-per-mailbox <n>` | `PIGEON_MAX_BLOBS_PER_MAILBOX` | 10000 | Most blobs in one mailbox. Greater than zero, and at least `--intro-prefix-queue-divisor` (4 by default), because an intro queue holds the same number of blobs. |
 | `--redial-secs <n>` | `PIGEON_REDIAL_SECS` | 5 | Seconds between attempts to reconnect to peers that are down. Greater than zero. |
 | `--request-timeout-secs <n>` | `PIGEON_REQUEST_TIMEOUT_SECS` | 30 | Seconds one mailbox request (up to a 256 KiB blob) may take. Greater than zero. |
 | `--idle-timeout-secs <n>` | `PIGEON_IDLE_TIMEOUT_SECS` | 60 | Seconds an idle connection is kept. Greater than zero. |
@@ -107,8 +107,9 @@ meaning and what validation refuses.
 | `--prekey-requester-burst <n>` | `PIGEON_PREKEY_REQUESTER_BURST` | 5 | One-time prekeys one requester may take from one device at once after being idle. 1 to 20, and not above `--prekey-requester-per-hour`. |
 | `--prekey-target-per-hour <n>` | `PIGEON_PREKEY_TARGET_PER_HOUR` | 200 | One-time prekeys handed out per hour for one device, over all requesters. 1 to 1000, and not below `--prekey-requester-per-hour`. |
 | `--max-one-time-prekeys-per-device <n>` | `PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE` | 100 | Most one-time prekeys kept for one device; keys that do not fit are rejected and none is deleted. 1 to 100. |
-| `--intro-budget-bytes <n>` | `PIGEON_INTRO_BUDGET_BYTES` | none | Bytes of the intro storage budget (first messages from strangers), separate from `--max-total-bytes`. When not set it is 1/16 of `--max-total-bytes`. At least 16777216 (16 MiB): with a quota under 256 MiB the node refuses to start until this is set. One queue, and one source prefix over all queues, may hold at most `max(budget / 64, 256 KiB)`. |
+| `--intro-budget-bytes <n>` | `PIGEON_INTRO_BUDGET_BYTES` | none | Bytes of the intro storage budget (first messages from strangers), separate from `--max-total-bytes`. When not set it is 1/16 of `--max-total-bytes`. At least 16777216 (16 MiB): with a quota under 256 MiB the node refuses to start until this is set. One queue may hold at most `max(budget / 64, 1 MiB)`, and one source prefix over all queues at most `max(budget / 64, 256 KiB)`. |
 | `--intro-linking-reserve-bytes <n>` | `PIGEON_INTRO_LINKING_RESERVE_BYTES` | none | Bytes of the intro budget kept for temporary linking queues; strangers' queues cannot use them and linking cannot use the rest. When not set it is 1/16 of the intro budget. At least 1048576 (1 MiB), and it must leave at least 256 KiB of the budget. |
+| `--intro-prefix-queue-divisor <n>` | `PIGEON_INTRO_PREFIX_QUEUE_DIVISOR` | 4 | One source prefix may hold at most `1 / n` of a queue's byte cap and of its blob cap (`--max-blobs-per-mailbox`, rounded down) in that one queue, so one prefix cannot fill a queue. At least 2. The node refuses to start when the queue's byte cap divided by `n` is under 256 KiB (one largest first message; 1 MiB / 4 at the default) or when `--max-blobs-per-mailbox` is below `n`. |
 | `--intro-expiry-days <n>` | `PIGEON_INTRO_EXPIRY_DAYS` | 30 | Days after which an unread intro blob is deleted. 1 to 30. |
 | `--intro-expiry-sweep-secs <n>` | `PIGEON_INTRO_EXPIRY_SWEEP_SECS` | 3600 | Seconds between two sweeps that delete the expired intro blobs and give their budget back. 60 to 86400. A blob that expired is never served, whether or not a sweep has run; the sweep only frees the space of queues nobody writes to or reads. |
 | `--intro-requester-per-hour <n>` | `PIGEON_INTRO_REQUESTER_PER_HOUR` | 10 | Intro tickets one requester (a source prefix, not a peer id) may take per hour for one device. 1 to 60. |
@@ -268,8 +269,8 @@ it, through a node that holds that device's one-time prekeys (the device's
   the device. A connection with no IP source address gets no ticket.
 - `PutIntro` spends the ticket and stores one blob, at least one byte over
   4 KiB, in the intro storage budget. The answer is `QUOTA_EXCEEDED` when the
-  blob does not fit the queue, the source prefix's share or the budget; nothing
-  is deleted to make room. A request that sets a replica flag is refused when it
+  blob does not fit the queue, the source prefix's part of the queue, the source
+  prefix's share or the budget; nothing is deleted to make room. A request that sets a replica flag is refused when it
   is decoded: the message has no such field.
 - `ReadIntro` is for the device itself: it asks for a challenge (purpose "intro
   read"), signs it with its device key, bound to this node's peer id, and gets
@@ -290,9 +291,19 @@ the host's disk encryption. A blob expires after `--intro-expiry-days` and is ne
 served after that; the node also deletes expired blobs every
 `--intro-expiry-sweep-secs`. When a device list stops listing a key as the active
 holder of its device id, the queue of that device is deleted, once inside the
-list's transaction and once more after it commits. The node never writes a
-source prefix to disk, so after a restart the per-source shares start again at
-zero.
+list's transaction and once more after it commits.
+
+The node never writes a source prefix to disk, so a restart cannot tell who wrote
+the blobs it still holds. Those bytes count as one *unknown-source share*, and
+every allowance shrinks by it: with `U` the restored bytes still stored, an
+allowance `cap` becomes `cap - min(U, cap - 256 KiB)`. This applies to the share
+of a source prefix over all queues (with the `U` of the whole node), to its part
+of one queue (with the `U` of that queue) and to temporary linking queues alike.
+An allowance never falls below one largest blob (256 KiB), so strangers are not
+locked out, and across `R` node restarts a prefix gains at most 256 KiB per restart:
+after `R` restarts it holds at most its cap plus `R x 256 KiB`. The
+unknown-source share shrinks again as its blobs are confirmed, expire (at most 30
+days) or are deleted with a key change.
 
 ## Device linking
 

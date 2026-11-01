@@ -332,7 +332,7 @@ fn a_full_intro_budget_leaves_a_contact_put_unaffected() {
 }
 
 #[test]
-fn a_restart_keeps_the_budget_and_queue_caps_and_starts_the_shares_at_zero() {
+fn a_restart_keeps_the_budget_and_queue_caps_and_scales_the_shares_down() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("intro.db");
     {
@@ -368,16 +368,187 @@ fn a_restart_keeps_the_budget_and_queue_caps_and_starts_the_shares_at_zero() {
         harness.write(&requester(100), 1, 1, BUCKET),
         PutOutcome::QuotaExceeded
     );
-    // ...and the share of the old prefix starts at zero: it may fill queues
-    // again up to its share although it held 272 KiB before.
+    // ...and the old prefix holds nothing by name, but its allowance is scaled
+    // down by the 1.25 MiB nobody can name: it keeps one largest blob.
     let old = requester(0);
     assert_eq!(harness.service.prefix_bytes(old.prefix), 0);
-    for device in 3..=6 {
+    assert_eq!(harness.write(&old, 1, 3, 256 * KIB), PutOutcome::Stored);
+    assert_eq!(harness.write(&old, 1, 4, BUCKET), PutOutcome::QuotaExceeded);
+    // A stranger that never wrote here is scaled down alike.
+    assert_eq!(
+        harness.write(&requester(200), 1, 5, 256 * KIB),
+        PutOutcome::Stored
+    );
+    assert_eq!(
+        harness.write(&requester(200), 1, 6, BUCKET),
+        PutOutcome::QuotaExceeded
+    );
+}
+
+/// Four prefixes fill queue 1 (device 1) to its 1 MiB cap with one 256 KiB blob
+/// each, on a store at `path`; the node then stops.
+fn fill_queue_one_and_stop(path: &std::path::Path) {
+    let harness = Harness::with_store(settings(64 * MIB, 4 * MIB), IntroStore::open(path).unwrap());
+    custodian_of_many(&harness);
+    for prefix in 10..14 {
         assert_eq!(
-            harness.write(&old, 1, device, 256 * KIB),
+            harness.write(&requester(prefix), 1, 1, 256 * KIB),
             PutOutcome::Stored
         );
     }
+}
+
+/// The node started again on the store of [`fill_queue_one_and_stop`]: 1 MiB
+/// is held and no writer is known.
+fn restarted_node(path: &std::path::Path) -> Harness {
+    let harness = Harness::with_store(settings(64 * MIB, 4 * MIB), IntroStore::open(path).unwrap());
+    custodian_of_many(&harness);
+    harness
+}
+
+/// Whether `who` is held to one largest blob: a second write after one 256 KiB
+/// blob is refused.
+fn is_held_to_one_largest_blob(harness: &Harness, who: &Requester, first_device: u8) -> bool {
+    harness.write(who, 1, first_device, 256 * KIB) == PutOutcome::Stored
+        && harness.write(who, 1, first_device + 1, BUCKET) == PutOutcome::QuotaExceeded
+}
+
+#[test]
+fn after_a_restart_a_prefix_is_held_to_one_largest_blob_and_without_one_it_holds_its_share() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("intro.db");
+    fill_queue_one_and_stop(&path);
+    let restarted = restarted_node(&path);
+    assert_eq!(restarted.service.prefix_bytes(requester(10).prefix), 0);
+    assert!(is_held_to_one_largest_blob(&restarted, &requester(10), 2));
+
+    // The planted control: the same writes on a node whose store is empty are
+    // not refused, so the refusal above is the restored share and nothing else.
+    let control = Harness::new(settings(64 * MIB, 4 * MIB));
+    custodian_of_many(&control);
+    assert!(!is_held_to_one_largest_blob(&control, &requester(10), 2));
+}
+
+#[test]
+fn a_confirm_of_the_restored_blobs_gives_the_allowance_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("intro.db");
+    fill_queue_one_and_stop(&path);
+    let harness = restarted_node(&path);
+    let who = requester(10);
+    assert!(is_held_to_one_largest_blob(&harness, &who, 2));
+    let ids = read_ids(&harness, 1);
+    assert_eq!(harness.service.confirm(&[1; 32], 1, &ids[..2]).unwrap(), 2);
+    // Half of the restored bytes are gone: the allowance is 512 KiB, and the
+    // prefix holds 256 KiB + 16 KiB (the refused write was not stored).
+    assert_eq!(harness.write(&who, 1, 4, 256 * KIB), PutOutcome::Stored);
+    assert_eq!(harness.write(&who, 1, 5, BUCKET), PutOutcome::QuotaExceeded);
+    assert_eq!(harness.service.confirm(&[1; 32], 1, &ids[2..]).unwrap(), 2);
+    assert_eq!(harness.write(&who, 1, 5, 256 * KIB), PutOutcome::Stored);
+}
+
+#[test]
+fn the_expiry_of_the_restored_blobs_gives_the_allowance_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("intro.db");
+    fill_queue_one_and_stop(&path);
+    let harness = restarted_node(&path);
+    let who = requester(10);
+    // The restored blobs are 30 days old minus one day when this one is
+    // written, so only they expire on the next day.
+    harness.clock.advance(Duration::from_hours(29 * 24));
+    assert!(is_held_to_one_largest_blob(&harness, &who, 2));
+    harness.clock.advance(Duration::from_secs(86_400 + 1));
+    assert_eq!(harness.service.expire().unwrap(), 4);
+    assert_eq!(harness.write(&who, 1, 4, 256 * KIB), PutOutcome::Stored);
+    assert_eq!(harness.write(&who, 1, 5, 256 * KIB), PutOutcome::Stored);
+}
+
+#[test]
+fn the_purge_of_a_restored_queue_gives_the_allowance_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("intro.db");
+    fill_queue_one_and_stop(&path);
+    let harness = restarted_node(&path);
+    let who = requester(10);
+    assert!(is_held_to_one_largest_blob(&harness, &who, 2));
+    assert_eq!(harness.service.purge_device(&[1; 32], 1).unwrap(), 4);
+    assert_eq!(harness.write(&who, 1, 4, 256 * KIB), PutOutcome::Stored);
+    assert_eq!(harness.write(&who, 1, 5, 256 * KIB), PutOutcome::Stored);
+}
+
+#[test]
+fn a_linking_write_after_a_restart_uses_the_scaled_allowance() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("intro.db");
+    fill_queue_one_and_stop(&path);
+    let harness = restarted_node(&path);
+    let linking = open_temporary(&harness);
+    let who = requester(10);
+    assert_eq!(
+        write_to(&harness, &who, &linking.id(), 1, 256 * KIB),
+        PutOutcome::Stored
+    );
+    assert_eq!(
+        write_to(&harness, &who, &linking.id(), 1, BUCKET),
+        PutOutcome::QuotaExceeded
+    );
+}
+
+#[test]
+fn a_prefix_holds_at_most_the_cap_plus_256_kib_after_each_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("intro.db");
+    let share = MIB as u64;
+    let mut stored = 0_u64;
+    let mut next_device = 1_u8;
+    for restarts in 0..=3_u64 {
+        // The same attacker prefix each time; the node restarts between runs.
+        let harness = Harness::with_store(
+            settings(64 * MIB, 4 * MIB),
+            IntroStore::open(&path).unwrap(),
+        );
+        for device in 1..=100 {
+            harness.custodian(1, device);
+        }
+        let attacker = requester(7);
+        while harness.write(&attacker, 1, next_device, 256 * KIB) == PutOutcome::Stored {
+            stored += 256 * KIB as u64;
+            next_device += 1;
+        }
+        assert_eq!(
+            stored,
+            share + restarts * 256 * KIB as u64,
+            "after {restarts} restarts"
+        );
+        // The next smaller bucket is refused too: the bound is not a bucket edge.
+        assert_eq!(
+            harness.write(&attacker, 1, next_device, BUCKET),
+            PutOutcome::QuotaExceeded
+        );
+    }
+}
+
+#[test]
+fn one_prefix_cannot_fill_an_intro_queue_but_four_prefixes_do() {
+    let harness = harness();
+    custodian_of_many(&harness);
+    let who = requester(1);
+    // 1/4 of the 1 MiB queue: one blob of 256 KiB, then nothing more of it.
+    assert_eq!(harness.write(&who, 1, 1, 256 * KIB), PutOutcome::Stored);
+    assert_eq!(harness.write(&who, 1, 1, BUCKET), PutOutcome::QuotaExceeded);
+    // It still has room in the queue of another device.
+    assert_eq!(harness.write(&who, 1, 2, BUCKET), PutOutcome::Stored);
+    for prefix in 2..=4 {
+        assert_eq!(
+            harness.write(&requester(prefix), 1, 1, 256 * KIB),
+            PutOutcome::Stored
+        );
+    }
+    assert_eq!(
+        harness.write(&requester(5), 1, 1, BUCKET),
+        PutOutcome::QuotaExceeded
+    );
 }
 
 #[test]

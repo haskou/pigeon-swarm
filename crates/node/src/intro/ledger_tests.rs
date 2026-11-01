@@ -11,16 +11,23 @@ use super::{
 };
 use crate::connection_gate::SourcePrefix;
 
-const KIB: u64 = 1024;
-const MIB: u64 = 1024 * KIB;
+pub(super) const KIB: u64 = 1024;
+pub(super) const MIB: u64 = 1024 * KIB;
 
-/// Budget 64 MiB, reserve 4 MiB: caps of 1 MiB, strangers' slice of 60 MiB.
-fn ledger(max_blobs_per_queue: u32) -> Ledger {
+/// Budget 64 MiB, reserve 4 MiB: caps of 1 MiB, a sub-cap of 256 KiB (divisor
+/// 4), strangers' slice of 60 MiB.
+pub(super) fn ledger(max_blobs_per_queue: u32) -> Ledger {
+    ledger_with_divisor(max_blobs_per_queue, 4)
+}
+
+/// As [`ledger`], with the divisor of the per-(prefix, queue) sub-cap given.
+pub(super) fn ledger_with_divisor(max_blobs_per_queue: u32, prefix_queue_divisor: u32) -> Ledger {
     Ledger::new(
         IntroLimits::new(IntroSettings {
             budget_bytes: 64 * MIB,
             linking_reserve_bytes: 4 * MIB,
             max_blobs_per_queue,
+            prefix_queue_divisor,
             expiry_days: 30,
             requester_per_hour: 10,
             requester_burst: 5,
@@ -32,15 +39,15 @@ fn ledger(max_blobs_per_queue: u32) -> Ledger {
     )
 }
 
-fn queue(n: u8) -> IntroQueueKey {
+pub(super) fn queue(n: u8) -> IntroQueueKey {
     IntroQueueKey::new([n; 32])
 }
 
-const fn prefix(n: u32) -> SourcePrefix {
+pub(super) const fn prefix(n: u32) -> SourcePrefix {
     SourcePrefix::V4(n)
 }
 
-const fn id(n: i64) -> IntroBlobId {
+pub(super) const fn id(n: i64) -> IntroBlobId {
     IntroBlobId::new(n)
 }
 
@@ -60,11 +67,20 @@ fn a_queue_over_its_byte_cap_is_refused() {
 
 #[test]
 fn a_queue_over_its_blob_count_is_refused() {
-    let mut ledger = ledger(2);
-    ledger.record(id(1), &queue(1), QueueKind::Stranger, prefix(1), 16 * KIB);
-    ledger.record(id(2), &queue(1), QueueKind::Stranger, prefix(2), 16 * KIB);
+    // 4 blobs is the least the divisor 4 allows; one prefix each, so that the
+    // sub-cap is not what refuses.
+    let mut ledger = ledger(4);
+    for n in 1..=4 {
+        ledger.record(
+            id(i64::from(n)),
+            &queue(1),
+            QueueKind::Stranger,
+            prefix(n),
+            16 * KIB,
+        );
+    }
     assert_eq!(
-        ledger.admit(&queue(1), QueueKind::Stranger, prefix(3), 16 * KIB),
+        ledger.admit(&queue(1), QueueKind::Stranger, prefix(5), 16 * KIB),
         Err(Refusal::QueueFull)
     );
 }
@@ -175,14 +191,15 @@ fn the_reserve_is_refused_to_strangers_queues_and_the_rest_to_linking_queues() {
 #[test]
 fn a_restored_blob_counts_for_the_queue_and_the_slice_but_for_no_prefix() {
     let mut ledger = ledger(100);
-    ledger.restore(&queue(1), QueueKind::Stranger, MIB);
+    ledger.restore(id(7), &queue(1), QueueKind::Stranger, MIB);
     assert_eq!(ledger.slice_bytes(QueueKind::Stranger), MIB);
     assert_eq!(
         ledger.admit(&queue(1), QueueKind::Stranger, prefix(1), 16 * KIB),
         Err(Refusal::QueueFull)
     );
     assert_eq!(ledger.prefix_bytes(prefix(1)), 0);
-    // Releasing an unknown writer frees queue and slice only.
+    // Releasing an unknown writer frees queue, slice and the unknown share.
     ledger.release(id(7), &queue(1), QueueKind::Stranger, MIB);
     assert_eq!(ledger.slice_bytes(QueueKind::Stranger), 0);
+    assert_eq!(ledger.unknown_source_bytes(), 0);
 }

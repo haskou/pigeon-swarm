@@ -40,6 +40,7 @@ pub(super) const INTRO_REQUESTER_BURST: &str = "intro_requester_burst";
 pub(super) const INTRO_TARGET_PER_HOUR: &str = "intro_target_per_hour";
 pub(super) const INTRO_PREFIX_PER_HOUR: &str = "intro_prefix_per_hour";
 pub(super) const INTRO_PREFIX_BURST: &str = "intro_prefix_burst";
+pub(super) const INTRO_PREFIX_QUEUE_DIVISOR: &str = "intro_prefix_queue_divisor";
 pub(super) const LINKING_PUBLISH_PER_HOUR: &str = "linking_publish_per_hour";
 pub(super) const LINKING_PUBLISH_BURST: &str = "linking_publish_burst";
 pub(super) const PUT_REPLAY_WINDOW_SECS: &str = "put_replay_window_secs";

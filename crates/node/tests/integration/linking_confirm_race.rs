@@ -117,6 +117,7 @@ fn intro_settings() -> IntroSettings {
         budget_bytes: 16 * 1024 * 1024,
         linking_reserve_bytes: 1024 * 1024,
         max_blobs_per_queue: 100,
+        prefix_queue_divisor: 4,
         expiry_days: 30,
         requester_per_hour: 60,
         requester_burst: 20,

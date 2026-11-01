@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# F2: a member library re-exports paste::paste and another member calls it as mo_lib::paste!. Origin
+# is the definition, not the path the member wrote.
+[workspace]
+members = ["crates/lib", "crates/m"]
+resolver = "3"

@@ -60,7 +60,8 @@ fn every_form_of_the_escape_in_a_fixture_workspace_is_refused() {
             // The escape itself: the banned call under `not(clippy)` and its twin.
             (platform, "src/lib.rs", 8),
             (platform, "src/lib.rs", 11),
-            // cfg, cfg_attr (nested), cfg!, spacing, raw identifier, key of a pair, multi-line.
+            // cfg, cfg_attr (nested), cfg!, spacing, raw identifier, key of a pair, multi-line, and a
+            // string (the last row of the file).
             (platform, "src/forms.rs", 4),
             (platform, "src/forms.rs", 7),
             (platform, "src/forms.rs", 10),
@@ -69,6 +70,8 @@ fn every_form_of_the_escape_in_a_fixture_workspace_is_refused() {
             (platform, "src/forms.rs", 21),
             (platform, "src/forms.rs", 24),
             (platform, "src/forms.rs", 29),
+            // A string literal that holds the word: a macro can parse it into tokens.
+            (platform, "src/forms.rs", 38),
             // Macros: one that takes the atom from its arguments, one that splits it off a path,
             // bang substitution (the call is assembled from tokens), a lint path in a macro
             // definition, in a `macro_attr` rule and in the arguments of an attribute macro.

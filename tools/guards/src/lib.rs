@@ -201,7 +201,7 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
     report.locked_packages_checked =
         deps::check_local_packages(workspace_root, &members, &mut report)?;
     for member in &members {
-        check_member(member, &members, &mut report)?;
+        check_member(member, &members, workspace_root, &mut report)?;
     }
     report.closure_packages_checked = transitive::check(workspace_root, &members, &mut report)?;
     macrorng::check(
@@ -234,6 +234,7 @@ fn check_all_members_present(report: &mut Report) {
 fn check_member(
     member: &Member<'_>,
     members: &[Member<'_>],
+    workspace_root: &Path,
     report: &mut Report,
 ) -> Result<(), Error> {
     if rules::allowed_deps(member.name).is_none() {
@@ -272,6 +273,7 @@ fn check_member(
         platform_cfg: !is_platform,
         security_random,
         getrandom_names: &getrandom_names,
+        reviewed_strings: clippycfg::reviewed_strings_of(workspace_root),
     };
     scope::scan_sources(member, checks, report)
 }

@@ -2,10 +2,11 @@
 //! The key-type rule: resolve the key types in the unit, then scan every body and every item
 //! outside the adapter and report each place a key type is reachable.
 
-use crate::config::Settings;
+use crate::config::{MacroOrigin, Settings};
 use crate::expansions;
 use crate::finder::Finder;
 use crate::item_files;
+use crate::macro_origin;
 use crate::origin::Trust;
 use crate::scan_bodies;
 use crate::scan_items;
@@ -14,6 +15,7 @@ use crate::source_files;
 use crate::suppressions;
 use crate::unit::Unit;
 use pigeon_keylint_support::location;
+use pigeon_keylint_support::macro_origin::MacroSection;
 use pigeon_keylint_support::report::AdapterSites;
 use pigeon_keylint_support::rows::KeyPath;
 use pigeon_keylint_support::suppressions::SuppressionSection;
@@ -181,17 +183,30 @@ pub struct Outcome {
     pub adapter: Option<AdapterSites>,
     /// The suppression sites and the parser counts of the unit.
     pub suppressions: SuppressionSection,
+    /// The crates whose macros expanded in the unit (PS-855).
+    pub macros: MacroSection,
 }
 
 /// Applies the rules to one analysed unit.
 pub fn run(tcx: TyCtxt<'_>, settings: &Settings, unit: &Unit) -> Outcome {
     let mut reporter = Reporter::new(tcx, unit.base.clone());
+    if settings.macro_origin == MacroOrigin::JudgeOnly {
+        let macros = macro_origin::run(tcx, settings, &mut reporter);
+        return Outcome {
+            violations: reporter.count,
+            adapter: None,
+            suppressions: SuppressionSection::empty(crate::BUILT_WITH, &settings.rows_text),
+            macros,
+        };
+    }
     let suppressions = suppressions::run(tcx, settings, unit, &mut reporter);
+    let macros = macro_origin::run(tcx, settings, &mut reporter);
     let (violations, adapter) = key_rules(tcx, settings, unit, reporter);
     Outcome {
         violations,
         adapter,
         suppressions,
+        macros,
     }
 }
 

@@ -116,6 +116,50 @@ check "equal default target folders are refused" REFUSED "$(verdict keylint_nigh
 check "a run.sh without a test step is refused" REFUSED "$(verdict keylint_nightly_compiles_held "$(comment_out "$run_text" 'nightly_cargo test')")"
 check "a run.sh with the held build commented out is refused" REFUSED "$(verdict keylint_nightly_compiles_held "$(comment_out "$run_text" 'held_cargo build')")"
 
+# The product and wasm build rows of the macro-origin check (PS-855, criterion C4): the run list equals what
+# the justfile `product` recipe and tools/dev/wasm/wasm-test.sh make, a row the recipes lack and a recipe row
+# the list lacks both fail, and every driver run of run.sh is a judging run.
+runs_text=$(cat "$here/macro-origin-runs.tsv")
+justfile_text=$(cat "$here/../../../justfile")
+wasm_text=$(cat "$here/../../dev/wasm/wasm-test.sh")
+runs_verdict() { keylint_macro_runs_verdict "$1" "${2:-$justfile_text}" "${3:-$wasm_text}"; }
+check "the run list equals the rows the recipes make" OK "$(verdict runs_verdict "$runs_text")"
+check "a planted extra product row is refused" REFUSED "$(verdict runs_verdict "$runs_text"$'\nartifact\textra\t-p pigeon-store')"
+check "a planted extra wasm row is refused" REFUSED "$(verdict runs_verdict "$runs_text"$'\nwasm\tother\t-p pigeon-crypto --test other')"
+check "a planted extra members row is refused" REFUSED "$(verdict runs_verdict "$runs_text"$'\nmembers\tagain\t--lib')"
+check "a dropped product artifact row is refused" REFUSED "$(verdict runs_verdict "$(drop_nth "$runs_text" $'artifact\t' 1)")"
+check "a dropped members row is refused" REFUSED "$(verdict runs_verdict "$(drop_nth "$runs_text" $'members\t' 1)")"
+check "a dropped wasm row is refused" REFUSED "$(verdict runs_verdict "$(drop_nth "$runs_text" $'wasm\t' 1)")"
+check "a dropped second wasm row is refused" REFUSED "$(verdict runs_verdict "$(drop_nth "$runs_text" $'wasm\t' 2)")"
+check "an artifact row with another package set is refused" REFUSED "$(verdict runs_verdict "$(mutate "$runs_text" '-p pigeon-node -p pigeon-cli' '-p pigeon-node')")"
+check "a commented-out row is a dropped row" REFUSED "$(verdict runs_verdict "$(comment_out "$runs_text" $'wasm\twasm-node')")"
+check "an empty run list is refused" REFUSED "$(verdict runs_verdict "# nothing")"
+check "a justfile that builds one more product package is refused" REFUSED "$(verdict runs_verdict "$runs_text" "$(mutate "$justfile_text" 'build -p pigeon-node -p pigeon-cli' 'build -p pigeon-node -p pigeon-cli -p pigeon-store')")"
+check "a justfile without the member check is refused" REFUSED "$(verdict runs_verdict "$runs_text" "$(comment_out "$justfile_text" 'bash tools/dev/product-member-check.sh')")"
+check "a justfile without the artifact build is refused" REFUSED "$(verdict runs_verdict "$runs_text" "$(comment_out "$justfile_text" 'product-artifact-check.sh build')")"
+check "a wasm script with one more test target is refused" REFUSED "$(verdict runs_verdict "$runs_text" "" "$wasm_text"$'\nrun_target wasm_extra node')"
+check "a wasm script without its cargo test line is refused" REFUSED "$(verdict runs_verdict "$runs_text" "" "$(mutate "$wasm_text" 'cargo test --locked --target wasm32-unknown-unknown' 'cargo build')")"
+check "a wasm script without a run_target line is refused" REFUSED "$(verdict runs_verdict "$runs_text" "" "$(comment_out "$wasm_text" 'run_target wasm_')")"
+check "run.sh starts every driver run as a judging run and judges the union" OK "$(verdict keylint_macro_origin_wired "$run_text")"
+drop_text_nth() { # drop_text_nth <text> <snippet> <n>: the snippet is removed from the n-th line that holds it
+  printf '%s\n' "$1" | awk -v needle="$2" -v n="$3" 'index($0, needle) && ++seen == n { i = index($0, needle); $0 = substr($0, 1, i - 1) substr($0, i + length(needle)) } { print }'
+}
+swap_text_nth() { # swap_text_nth <text> <snippet> <replacement> <n>: the snippet of the n-th line that holds it is replaced
+  printf '%s\n' "$1" | awk -v needle="$2" -v rep="$3" -v n="$4" 'index($0, needle) && ++seen == n { i = index($0, needle); $0 = substr($0, 1, i - 1) rep substr($0, i + length(needle)) } { print }'
+}
+check "a workspace run in the judge-only mode is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(swap_text_nth "$run_text" ' KEYLINT_MACRO_ORIGIN=judge ' ' KEYLINT_MACRO_ORIGIN=judge-only ' 1)")"
+check "a doctest run in the judge-only mode is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(swap_text_nth "$run_text" ' KEYLINT_MACRO_ORIGIN=judge ' ' KEYLINT_MACRO_ORIGIN=judge-only ' 3)")"
+check "product rows in the full judge mode are refused (exactly one judge-only run)" REFUSED "$(verdict keylint_macro_origin_wired "$(mutate "$run_text" 'KEYLINT_MACRO_ORIGIN=judge-only' 'KEYLINT_MACRO_ORIGIN=judge')")"
+check "an unknown macro-origin mode is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(mutate "$run_text" 'KEYLINT_MACRO_ORIGIN=judge-only' 'KEYLINT_MACRO_ORIGIN=skip')")"
+for place in 1 2 3 4; do
+  check "a run.sh whose driver run $place lacks KEYLINT_MACRO_ORIGIN=judge is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(drop_text_nth "$run_text" ' KEYLINT_MACRO_ORIGIN=judge' "$place")")"
+done
+check "a run.sh with a collect run is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(mutate "$run_text" 'KEYLINT_MACRO_ORIGIN=judge' 'KEYLINT_MACRO_ORIGIN=collect')")"
+check "a run.sh without the product rows is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(comment_out "$run_text" 'check_product_rows')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text
+check "a run.sh without the union judgement is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(comment_out "$run_text" '"$helper" macro-origin --root "$root"')")"
+check "a run.sh that does not compare the run list with the recipes is refused" REFUSED "$(verdict keylint_macro_origin_wired "$(comment_out "$run_text" 'keylint_macro_runs_verdict')")"
+
 # The planted-crate run, the canary, the cargo-configuration stage and the two real clippy rows are called.
 check "run.sh has the canary, the planted-crate run and the cargo-config stage" OK "$(verdict keylint_canary_present "$run_text")"
 check "a run.sh without the canary call is refused" REFUSED "$(verdict keylint_canary_present "$(comment_out "$run_text" '  check_stable_canary')")"

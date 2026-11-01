@@ -7,6 +7,7 @@
 //! pigeon-keylint audit-pass --root <repository> [--directory <folder for the generated configuration>]
 //! pigeon-keylint adapter-sites --reports <dir> [--reports <dir>...]
 //! pigeon-keylint suppression-sites --rows <suppression-sites.txt> --pin <rustc commit> --reports <dir> (x4) --wasm-reports <dir>
+//! pigeon-keylint macro-origin --root <repository> --reports <dir> [--reports <dir>...] [--list]
 //! pigeon-keylint doctests --log <cargo test --doc log> --reports <dir>
 //! pigeon-keylint currency --lock <Cargo.lock> --clippy-toml <file> --exclusions <file> --rustdoc <json>...
 //! ```
@@ -17,6 +18,8 @@
 use pigeon_keylint_support::audit;
 use pigeon_keylint_support::coverage::{self, FeatureMode};
 use pigeon_keylint_support::currency::{self, Exclusions};
+use pigeon_keylint_support::macro_origin::rows::{ROWS_TEXT, Rows};
+use pigeon_keylint_support::macro_origin::{Lock, MacroSection, union_problems};
 use pigeon_keylint_support::pinned_sites::Table;
 use pigeon_keylint_support::{doctest, report, rows, suppressions};
 use std::collections::BTreeSet;
@@ -153,6 +156,74 @@ fn run_suppression_sites(mut arguments: Vec<String>) -> Outcome {
     Ok(problems)
 }
 
+/// The macro-origin judgement over the report folders of every run (PS-855, H-MO): the crates whose
+/// macros expanded in any unit of any run against the reviewed rows and the lock (stale rows, closure
+/// rows, the agreement of driver and table). `--list` also prints the expanded crates, one per line.
+fn run_macro_origin(mut arguments: Vec<String>) -> Outcome {
+    let list = if let Some(position) = arguments.iter().position(|argument| argument == "--list") {
+        arguments.remove(position);
+        true
+    } else {
+        false
+    };
+    let lock = Lock::read(Path::new(&take_flag(&mut arguments, "--root")?))
+        .map_err(|error| error.to_string())?;
+    let mut reports = Vec::new();
+    while arguments.iter().any(|argument| argument == "--reports") {
+        let directory = take_flag(&mut arguments, "--reports")?;
+        reports.extend(report::read_all(Path::new(&directory)).map_err(|error| error.to_string())?);
+    }
+    if let Some(extra) = arguments.first() {
+        return Err(format!("unexpected argument {extra}"));
+    }
+    if reports.is_empty() {
+        return Err("no unit report was given".to_owned());
+    }
+    let rows = Rows::shipped().map_err(|error| error.to_string())?;
+    let sections: Vec<&MacroSection> = reports.iter().map(|unit| &unit.macros).collect();
+    if list {
+        let expanded: BTreeSet<String> = sections
+            .iter()
+            .flat_map(|section| section.expanded.iter())
+            .map(|found| {
+                format!(
+                    "{} {} {}",
+                    found.package,
+                    found.version,
+                    if found.proc_macro {
+                        "proc-macro"
+                    } else {
+                        "declarative"
+                    }
+                )
+            })
+            .collect();
+        for line in &expanded {
+            println!("expanded: {line}");
+        }
+        println!(
+            "expanded: {} crates in {} unit reports",
+            expanded.len(),
+            reports.len()
+        );
+    }
+    let problems = union_problems(&rows, ROWS_TEXT, &lock, &sections);
+    if problems.is_empty() {
+        let crates: BTreeSet<(&str, &str)> = sections
+            .iter()
+            .flat_map(|section| section.expanded.iter())
+            .map(|found| (found.package.as_str(), found.version.as_str()))
+            .collect();
+        println!(
+            "keylint: macro origin: {} macro crates expanded in {} unit reports, every one a reviewed row ({} rows, none stale, closures complete)",
+            crates.len(),
+            reports.len(),
+            rows.0.len()
+        );
+    }
+    Ok(problems)
+}
+
 /// Prints the workspace member names, one per line, for `cargo clean -p`.
 fn run_members(mut arguments: Vec<String>) -> Outcome {
     let metadata = read(&take_flag(&mut arguments, "--metadata")?)?;
@@ -213,7 +284,7 @@ fn main() -> ExitCode {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.is_empty() {
         eprintln!(
-            "usage: pigeon-keylint coverage|members|adapter-sites|suppression-sites|audit-pass|doctests|currency ..."
+            "usage: pigeon-keylint coverage|members|adapter-sites|suppression-sites|macro-origin|audit-pass|doctests|currency ..."
         );
         return ExitCode::from(2);
     }
@@ -224,6 +295,7 @@ fn main() -> ExitCode {
         "adapter-sites" => run_adapter_sites(arguments),
         "suppression-sites" => run_suppression_sites(arguments),
         "audit-pass" => run_audit_pass(arguments),
+        "macro-origin" => run_macro_origin(arguments),
         "doctests" => run_doctests(arguments),
         "currency" => run_currency(arguments),
         other => Err(format!("unknown command {other}")),

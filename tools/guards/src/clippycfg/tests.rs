@@ -171,22 +171,285 @@ fn f() {}
 }
 
 #[test]
-fn comments_strings_and_other_names_pass() {
+fn comments_and_other_names_pass() {
     let src = r##"
 // #[cfg(clippy)]
 /// Never write `#[cfg(not(clippy))]` here.
 /* #![cfg(clippy)] */
-const A: &str = "#[cfg(clippy)]";
-const B: &str = r#"cfg!(clippy)"#;
-#[cfg(feature = "clippy")]
+const A: &str = "#[cfg(clipp)]";
+const B: &str = r#"cfg!(clippyx)"#;
+#[cfg(feature = "clippy_x")]
 fn f() {}
-fn g() { let clippy_toml = 1; let _ = clippy_utils::x(); let _ = std::process::Command::new("cargo").arg("clippy"); }
+fn g() { let clippy_toml = 1; let _ = clippy_utils::x(); let _ = std::process::Command::new("cargo").arg("clippyd"); }
 "##;
     assert!(
         source_findings(src, false).is_empty(),
         "{:?}",
         source_findings(src, false)
     );
+}
+
+#[test]
+fn a_string_literal_that_names_the_word_is_found_in_every_form_and_every_file() {
+    // The libp2p-swarm-derive shape: a string of an attribute that a macro parses into a type.
+    let wrapped =
+        "#[behaviour(to_swarm = \"Event<cfg_select! { clippy => A, _ => B }>\")]\nstruct S;";
+    for (name, src) in [
+        ("plain", "fn f() { let _ = \"not(clippy)\"; }"),
+        ("raw", "fn f() { let _ = r#\"not(clippy)\"#; }"),
+        ("byte", "fn f() { let _ = b\"not(clippy)\"; }"),
+        ("C", "fn f() { let _ = c\"not(clippy)\"; }"),
+        ("hex escape", "fn f() { let _ = \"not(\\x63lippy)\"; }"),
+        (
+            "unicode escape",
+            "fn f() { let _ = \"not(\\u{63}lippy)\"; }",
+        ),
+        (
+            "line continuation",
+            "fn f() { let _ = \"not(cl\\\n        ippy)\"; }",
+        ),
+        (
+            "concat",
+            "fn f() { let _ = concat!(\"not(cl\", \"ippy)\"); }",
+        ),
+        ("attribute", wrapped),
+        (
+            "a derive helper",
+            "#[derive(Foo)]\nstruct S { #[foo(ty = \"clippy\")] x: u8 }",
+        ),
+        ("a call argument", "fn f() { g(\"clippy\"); }"),
+        ("whole literal", "const A: &str = \"clippy\";"),
+    ] {
+        for build_script in [false, true] {
+            assert!(
+                !source_findings(src, build_script).is_empty(),
+                "{name} (build script: {build_script}): {src}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_string_literal_with_a_look_alike_word_is_not_found() {
+    let src = r#"
+fn f() {
+    let _ = ["clippy_x", "myclippy", "clippyx", "CLIPPY", "cl", "ippy", "clippy2"];
+}
+"#;
+    assert_eq!(source_findings(src, false), vec![]);
+}
+
+#[test]
+fn a_reviewed_row_excuses_exactly_its_count_and_texts() {
+    let src = "fn f() { let _ = (\"clippy\", \"clippy.toml\"); }\n";
+    let row = exact_row("pigeon-x", "src/lib.rs", src);
+    assert_eq!(row.count, 2);
+    assert_eq!(
+        string_row_problems(&[row], "pigeon-x", "src/lib.rs", src, false),
+        Vec::<String>::new()
+    );
+    for wrong_count in [1, 3] {
+        let table = [super::ReviewedStrings {
+            count: wrong_count,
+            ..row
+        }];
+        let problems = string_row_problems(&table, "pigeon-x", "src/lib.rs", src, false);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("2 string literals"), "{problems:?}");
+        assert!(
+            problems[0].contains(&format!("says {wrong_count}")),
+            "{problems:?}"
+        );
+    }
+}
+
+#[test]
+fn a_reviewed_literal_swapped_for_another_of_the_same_count_is_refused() {
+    // The count alone would pass: two literals name the word in both versions.
+    let reviewed = "fn f() { let _ = (\"clippy.toml\", \"a clippy message\"); }\n";
+    let swapped =
+        "fn f() { let _ = (\"clippy.toml\", \"[u8; if cfg!(clippy) { 4 } else { 8 }]\"); }\n";
+    let row = exact_row("pigeon-x", "src/lib.rs", reviewed);
+    assert_eq!(super::string_hits_of(swapped).0, row.count);
+    assert_eq!(
+        string_row_problems(&[row], "pigeon-x", "src/lib.rs", reviewed, false),
+        Vec::<String>::new()
+    );
+    let problems = string_row_problems(&[row], "pigeon-x", "src/lib.rs", swapped, false);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("sha256"), "{problems:?}");
+    // The same texts in another order are another file too: the digest follows the file order.
+    let reordered = "fn f() { let _ = (\"a clippy message\", \"clippy.toml\"); }\n";
+    assert_eq!(
+        string_row_problems(&[row], "pigeon-x", "src/lib.rs", reordered, false).len(),
+        1
+    );
+}
+
+#[test]
+fn the_digest_does_not_depend_on_where_the_texts_are_cut() {
+    assert_ne!(
+        super::atomstrings::digest(&["ab clippy", "c"]),
+        super::atomstrings::digest(&["ab clippy c"])
+    );
+    assert_ne!(
+        super::atomstrings::digest(&["clippy a", "b"]),
+        super::atomstrings::digest(&["clippy ", "ab"])
+    );
+}
+
+#[test]
+fn a_row_does_not_excuse_another_file_or_another_crate() {
+    let src = "fn f() { let _ = \"clippy\"; }\n";
+    let row = exact_row("pigeon-x", "src/lib.rs", src);
+    assert_eq!(
+        string_row_problems(&[row], "pigeon-x", "src/other.rs", src, false).len(),
+        1
+    );
+    assert_eq!(
+        string_row_problems(&[row], "pigeon-y", "src/lib.rs", src, false).len(),
+        1
+    );
+}
+
+#[test]
+fn a_row_for_a_file_without_a_hit_is_a_mismatch() {
+    let row = exact_row("pigeon-x", "src/lib.rs", "fn f() { let _ = \"clippy\"; }\n");
+    let problems = string_row_problems(&[row], "pigeon-x", "src/lib.rs", "fn f() {}\n", false);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("0 string literals"), "{problems:?}");
+}
+
+#[test]
+fn a_row_never_excuses_a_build_script() {
+    let src = "fn main() { println!(\"cargo:rustc-cfg=clippy\"); }\n";
+    let row = exact_row("pigeon-x", "build.rs", src);
+    let problems = string_row_problems(&[row], "pigeon-x", "build.rs", src, true);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("build script"), "{problems:?}");
+}
+
+#[test]
+fn a_row_does_not_excuse_the_atom_itself() {
+    let src = "#[cfg(not(clippy))]\nfn f() { let _ = \"clippy\"; }\n";
+    let row = exact_row("pigeon-x", "src/lib.rs", src);
+    let problems = string_row_problems(&[row], "pigeon-x", "src/lib.rs", src, false);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("identifier `clippy`"), "{problems:?}");
+}
+
+#[test]
+fn a_row_is_recorded_as_used_only_when_its_file_is_scanned() {
+    let src = "fn f() { let _ = \"clippy\"; }\n";
+    let table = [exact_row("pigeon-x", "src/lib.rs", src)];
+    let mut report = crate::report::Report::default();
+    super::check_source(
+        &table,
+        "pigeon-x",
+        "src/lib.rs",
+        src,
+        (false, false),
+        &mut report,
+    );
+    assert_eq!(report.violations.len(), 0, "{:?}", report.violations);
+    assert_eq!(
+        super::atomstrings::stale_rows(&table, &report.approvals_used),
+        Vec::<String>::new()
+    );
+    let untouched = crate::report::Report::default();
+    assert_eq!(
+        super::atomstrings::stale_rows(&table, &untouched.approvals_used),
+        vec!["pigeon-x src/lib.rs".to_owned()]
+    );
+}
+
+#[test]
+fn two_rows_for_one_file_are_reported() {
+    let src = "fn f() { let _ = \"clippy\"; }\n";
+    let table = [
+        exact_row("pigeon-x", "src/lib.rs", src),
+        exact_row("pigeon-x", "src/lib.rs", src),
+        exact_row("pigeon-x", "src/other.rs", src),
+    ];
+    assert_eq!(
+        super::atomstrings::duplicate_rows(&table),
+        vec!["pigeon-x src/lib.rs".to_owned()]
+    );
+}
+
+#[test]
+fn every_row_of_the_real_table_is_well_formed() {
+    let table = super::REVIEWED_ATOM_STRINGS;
+    assert!(table.len() > 50, "the table lost its rows");
+    assert_eq!(
+        super::atomstrings::duplicate_rows(table),
+        Vec::<String>::new()
+    );
+    for row in table {
+        assert!(row.count > 0, "{}: a row with no literal", row.path);
+        assert!(
+            row.sha256.len() == 64
+                && row
+                    .sha256
+                    .chars()
+                    .all(|k| k.is_ascii_hexdigit() && !k.is_ascii_uppercase()),
+            "{}: the digest is 64 lowercase hex digits",
+            row.path
+        );
+        assert!(
+            row.reason.len() > 30,
+            "{}: a reason that says nothing",
+            row.path
+        );
+        assert!(
+            !row.path.contains('\\'),
+            "{}: a path with a backslash",
+            row.path
+        );
+        assert!(
+            std::path::Path::new(row.path)
+                .extension()
+                .is_some_and(|extension| extension == "rs"),
+            "{}: a row names a Rust file",
+            row.path
+        );
+    }
+}
+
+/// The row that matches `src` exactly (the digest is leaked: a test table holds `&'static str`).
+fn exact_row(crate_name: &'static str, path: &'static str, src: &str) -> super::ReviewedStrings {
+    let (count, sha256) = super::string_hits_of(src);
+    super::ReviewedStrings {
+        crate_name,
+        path,
+        count,
+        sha256: Box::leak(sha256.into_boxed_str()),
+        reason: "a test row",
+    }
+}
+
+/// What `check_source` reports for one file judged against `table`.
+fn string_row_problems(
+    table: &[super::ReviewedStrings],
+    crate_name: &str,
+    path: &str,
+    src: &str,
+    build_script: bool,
+) -> Vec<String> {
+    let mut report = crate::report::Report::default();
+    super::check_source(
+        table,
+        crate_name,
+        path,
+        src,
+        (build_script, false),
+        &mut report,
+    );
+    report
+        .violations
+        .into_iter()
+        .map(|violation| violation.detail)
+        .collect()
 }
 
 #[test]
@@ -349,29 +612,29 @@ fn a_gate_row_is_matched_by_repository_path_in_the_tooling_scan_only() {
     let row = super::ALLOWED_FEATURE_GATES[0].0;
     let mut report = crate::report::Report::default();
     super::check_source(
+        &[],
         "probe",
         row,
         "#![feature(rustc_private)]",
-        false,
-        true,
+        (false, true),
         &mut report,
     );
     assert!(report.violations.is_empty(), "{:?}", report.violations);
     super::check_source(
+        &[],
         "probe",
         row,
         "#![feature(rustc_private)]",
-        false,
-        false,
+        (false, false),
         &mut report,
     );
     assert_eq!(report.violations.len(), 1);
     super::check_source(
+        &[],
         "probe",
         "src/main.rs",
         "#![feature(rustc_private)]",
-        false,
-        true,
+        (false, true),
         &mut report,
     );
     assert_eq!(report.violations.len(), 2);
@@ -485,10 +748,14 @@ fn a_build_script_directive_that_names_the_atom_is_found() {
 }
 
 #[test]
-fn a_string_that_names_the_atom_is_read_only_in_a_build_script() {
+fn a_build_script_string_is_reported_with_the_directive_message() {
     let src = "fn f() { println!(\"cargo:rustc-cfg=clippy\"); }";
-    assert_eq!(source_findings(src, false), vec![]);
-    assert_eq!(source_findings(src, true).len(), 1);
+    let in_build_script = source_findings(src, true);
+    let elsewhere = source_findings(src, false);
+    assert_eq!(in_build_script.len(), 1);
+    assert_eq!(elsewhere.len(), 1);
+    assert!(in_build_script[0].detail.contains("build script"));
+    assert!(elsewhere[0].detail.contains("procedural macro"));
 }
 
 #[test]
@@ -647,8 +914,14 @@ fn scratch_root(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
 }
 
 fn pin_problems(root: &std::path::Path) -> Vec<String> {
+    pin_problems_with_locks(root, &[])
+}
+
+/// The problems of a scratch tree judged against `locks` instead of the table of the repository.
+fn pin_problems_with_locks(root: &std::path::Path, locks: &[super::ReviewedLock]) -> Vec<String> {
     let mut report = crate::report::Report::default();
-    super::check_tooling(root, &[], &mut report).expect("the scratch tree can be read");
+    super::tooling::check_with(root, &[], &mut report, locks, &[])
+        .expect("the scratch tree can be read");
     report
         .violations
         .into_iter()
@@ -739,6 +1012,164 @@ fn in_the_repository_every_build_script_needs_its_reviewed_digest() {
         );
     }
     assert_eq!(problems.len(), 4, "{problems:#?}");
+}
+
+/// The findings about `Cargo.lock` files only: the scratch tree is a guard-bearing repository, so the
+/// rows of the real repository (build scripts, feature gates) are reported stale next to them.
+fn lock_problems(root: &std::path::Path, locks: &[super::ReviewedLock]) -> Vec<String> {
+    pin_problems_with_locks(root, locks)
+        .into_iter()
+        .filter(|problem| problem.contains("Cargo.lock"))
+        .collect()
+}
+
+fn lock_row(
+    path: &'static str,
+    text: &str,
+    macro_crates: &'static [&'static str],
+) -> super::ReviewedLock {
+    super::ReviewedLock {
+        path,
+        sha256: Box::leak(scripts::hex_digest(text.as_bytes()).into_boxed_str()),
+        macro_crates,
+        reason: "test",
+    }
+}
+
+const SERDE_LOCK: &str =
+    "version = 4\n\n[[package]]\nname = \"serde_derive\"\nversion = \"1.0.229\"\n";
+
+#[test]
+fn a_tooling_lock_that_matches_its_row_passes() {
+    let root = tooling_root(
+        "lock-pass",
+        vec![package("tools/guards", "guards", "")],
+        &[("tools/guards/Cargo.lock", SERDE_LOCK)],
+    );
+    let rows = [lock_row(
+        "tools/guards/Cargo.lock",
+        SERDE_LOCK,
+        &["serde_derive"],
+    )];
+    let problems = lock_problems(&root, &rows);
+    remove(&root);
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[test]
+fn a_tooling_lock_that_gains_a_dependency_edge_fails_until_its_row_is_reviewed() {
+    let rows = [lock_row(
+        "tools/guards/Cargo.lock",
+        SERDE_LOCK,
+        &["serde_derive"],
+    )];
+    let grown = format!("{SERDE_LOCK}dependencies = [\n \"syn\",\n]\n");
+    let root = tooling_root(
+        "lock-edge",
+        vec![package("tools/guards", "guards", "")],
+        &[("tools/guards/Cargo.lock", grown.as_str())],
+    );
+    let problems = lock_problems(&root, &rows);
+    remove(&root);
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert!(
+        problems[0].starts_with("tools/guards/Cargo.lock: sha256 is"),
+        "{problems:#?}"
+    );
+}
+
+#[test]
+fn a_new_tooling_lock_without_a_row_fails() {
+    let root = tooling_root(
+        "lock-unlisted",
+        vec![
+            package("tools/guards", "guards", ""),
+            package("tools/new", "new", ""),
+        ],
+        &[
+            ("tools/guards/Cargo.lock", SERDE_LOCK),
+            ("tools/new/Cargo.lock", SERDE_LOCK),
+        ],
+    );
+    let rows = [lock_row(
+        "tools/guards/Cargo.lock",
+        SERDE_LOCK,
+        &["serde_derive"],
+    )];
+    let problems = lock_problems(&root, &rows);
+    remove(&root);
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert!(
+        problems[0].starts_with("tools/new/Cargo.lock: tooling lock without a reviewed row"),
+        "{problems:#?}"
+    );
+}
+
+#[test]
+fn a_row_for_a_tooling_lock_that_is_gone_is_stale() {
+    let root = tooling_root(
+        "lock-stale",
+        vec![package("tools/guards", "guards", "")],
+        &[("tools/guards/Cargo.lock", SERDE_LOCK)],
+    );
+    let rows = [
+        lock_row("tools/guards/Cargo.lock", SERDE_LOCK, &["serde_derive"]),
+        lock_row("tools/gone/Cargo.lock", SERDE_LOCK, &[]),
+    ];
+    let problems = lock_problems(&root, &rows);
+    remove(&root);
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert!(
+        problems[0].starts_with("tools/gone/Cargo.lock: a reviewed row names a tooling lock"),
+        "{problems:#?}"
+    );
+}
+
+#[test]
+fn a_joiner_or_a_discriminator_in_a_tooling_lock_fails_even_with_a_matching_row() {
+    for name in ["paste", "pastey", "rustversion"] {
+        let text = format!("{SERDE_LOCK}\n[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\n");
+        let root = tooling_root(
+            "lock-joiner",
+            vec![package("tools/guards", "guards", "")],
+            &[("tools/guards/Cargo.lock", text.as_str())],
+        );
+        let rows = [lock_row(
+            "tools/guards/Cargo.lock",
+            &text,
+            &["serde_derive"],
+        )];
+        let problems = lock_problems(&root, &rows);
+        remove(&root);
+        assert_eq!(problems.len(), 1, "{name}: {problems:#?}");
+        assert!(
+            problems[0].contains(&format!("the lock holds `{name}`")),
+            "{problems:#?}"
+        );
+    }
+}
+
+#[test]
+fn the_lock_rows_name_their_macro_crates_and_those_are_in_the_real_lock() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for row in super::REVIEWED_TOOLING_LOCKS {
+        assert_eq!(row.sha256.len(), 64, "{}", row.path);
+        assert!(row.reason.contains("no joiner") && row.reason.contains("no discriminator"));
+        let text = std::fs::read_to_string(root.join(row.path)).expect("the locked file exists");
+        for name in row.macro_crates {
+            assert!(row.reason.contains(name), "{}: {name}", row.path);
+            assert!(
+                text.contains(&format!("name = \"{name}\"")),
+                "{}: {name}",
+                row.path
+            );
+        }
+        assert!(
+            super::locks::forbidden_packages(&text).is_empty(),
+            "{}",
+            row.path
+        );
+    }
 }
 
 #[test]

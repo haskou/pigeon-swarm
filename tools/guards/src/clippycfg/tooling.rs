@@ -26,7 +26,7 @@
 //! without either (the studio's Python tools) is ignored. Symbolic links inside a crate directory
 //! are findings of the crate scan itself.
 
-use super::{Finding, scripts};
+use super::{Finding, atomstrings, locks, scripts};
 use crate::buildcode;
 use crate::error::{Error, FileAction};
 use crate::metadata::{self, Member};
@@ -41,6 +41,14 @@ const TOOLING_LABEL: &str = "(tooling)";
 
 /// Present in a workspace that holds the guard tool, which is when the build-script pins apply.
 const GUARD_MANIFEST: &str = "tools/guards/Cargo.toml";
+
+/// True where the workspace at `workspace_root` holds the guard tool: the repository itself, not a
+/// hand-written fixture workspace.
+pub(super) fn guard_present(workspace_root: &Path) -> bool {
+    scope::resolve(workspace_root)
+        .join(GUARD_MANIFEST)
+        .is_file()
+}
 
 /// The tooling tree, relative to the workspace root.
 const TOOLS_DIRECTORY: &str = "tools";
@@ -58,6 +66,8 @@ pub const EXEMPT_FIXTURE_TREES: &[&str] = &[
 #[derive(Default)]
 struct Tree {
     manifests: Vec<PathBuf>,
+    /// `Cargo.lock` files: the holder of the procedural macros a tooling workspace can load.
+    lockfiles: Vec<PathBuf>,
     /// `.cargo/config.toml` and `.cargo/config`: cargo reads cfg expressions from them.
     configs: Vec<PathBuf>,
     symlinks: Vec<PathBuf>,
@@ -73,6 +83,24 @@ pub(crate) fn check(
     members: &[Member<'_>],
     report: &mut Report,
 ) -> Result<usize, Error> {
+    check_with(
+        workspace_root,
+        members,
+        report,
+        locks::REVIEWED_TOOLING_LOCKS,
+        atomstrings::REVIEWED_ATOM_STRINGS,
+    )
+}
+
+/// [`check`] with the tables of reviewed tooling locks and reviewed string files given (the tests
+/// plant their own).
+pub(super) fn check_with(
+    workspace_root: &Path,
+    members: &[Member<'_>],
+    report: &mut Report,
+    reviewed_locks: &[locks::ReviewedLock],
+    reviewed_strings: &[atomstrings::ReviewedStrings],
+) -> Result<usize, Error> {
     let root = scope::resolve(workspace_root);
     let tools = root.join(TOOLS_DIRECTORY);
     let exempt: Vec<PathBuf> = EXEMPT_FIXTURE_TREES
@@ -81,7 +109,8 @@ pub(crate) fn check(
         .filter(|path| path.is_dir())
         .map(|path| scope::resolve(&path))
         .collect();
-    let guard_present = root.join(GUARD_MANIFEST).is_file();
+    let guard_present = guard_present(&root);
+    let applied_strings = if guard_present { reviewed_strings } else { &[] };
     super::cargoconfig::check(&root, &exempt, guard_present, report)?;
     if guard_present {
         stale_gate_rows(&root, report)?;
@@ -100,6 +129,7 @@ pub(crate) fn check(
         walk(&tools, &exempt, &mut tree)?;
     }
     tree.manifests.sort();
+    tree.lockfiles.sort();
     tree.configs.sort();
     for path in &tree.symlinks {
         report.push(
@@ -112,6 +142,7 @@ pub(crate) fn check(
         );
     }
     let mut read = 0;
+    let locks_found = read_locks(&root, &tree.lockfiles, report)?;
     for path in tree.manifests.iter().chain(&tree.configs) {
         let text = read_text(path)?;
         read += 1;
@@ -145,16 +176,77 @@ pub(crate) fn check(
             platform_cfg: false,
             security_random: randscan::Policy::product(&[]),
             getrandom_names: &[],
+            reviewed_strings: applied_strings,
         };
         scope::scan_sources(member, checks, report)?;
         record_build_scripts(&root, member, &mut scripts_found)?;
     }
     if guard_present {
-        for problem in scripts::problems(scripts::REVIEWED_BUILD_SCRIPTS, &scripts_found) {
-            report.push(Rule::ClippyCfg, TOOLING_LABEL, problem);
-        }
+        pin_problems(
+            report,
+            (&scripts_found, &locks_found),
+            reviewed_locks,
+            reviewed_strings,
+        );
     }
     Ok(read)
+}
+
+/// The digest of every tooling lock by workspace-relative path; a lock that holds a forbidden package
+/// is reported on the way.
+fn read_locks(
+    root: &Path,
+    lockfiles: &[PathBuf],
+    report: &mut Report,
+) -> Result<BTreeMap<String, String>, Error> {
+    let mut found = BTreeMap::new();
+    for path in lockfiles {
+        let bytes =
+            std::fs::read(path).map_err(|source| Error::io(FileAction::Read, path, source))?;
+        let shown_path = shown(root, path);
+        for name in locks::forbidden_packages(&String::from_utf8_lossy(&bytes)) {
+            report.push(
+                Rule::ClippyCfg,
+                TOOLING_LABEL,
+                format!("{shown_path}: the lock holds `{name}`, which can join identifiers or tell the toolchains apart and so spell a cfg predicate no text names; no tooling workspace may depend on it"),
+            );
+        }
+        found.insert(shown_path, scripts::hex_digest(&bytes));
+    }
+    Ok(found)
+}
+
+/// Reports what is wrong between the repository-wide tables (reviewed build scripts, tooling locks and
+/// string files) and what the walk found: `found` is the digests of the build scripts and of the
+/// tooling locks.
+fn pin_problems(
+    report: &mut Report,
+    found: (&BTreeMap<String, String>, &BTreeMap<String, String>),
+    reviewed_locks: &[locks::ReviewedLock],
+    reviewed_strings: &[atomstrings::ReviewedStrings],
+) {
+    let (scripts_found, locks_found) = found;
+    for problem in scripts::problems(scripts::REVIEWED_BUILD_SCRIPTS, scripts_found) {
+        report.push(Rule::ClippyCfg, TOOLING_LABEL, problem);
+    }
+    for problem in locks::problems(reviewed_locks, locks_found) {
+        report.push(Rule::ClippyCfg, TOOLING_LABEL, problem);
+    }
+    for row in atomstrings::duplicate_rows(reviewed_strings) {
+        report.push(
+            Rule::ClippyCfg,
+            TOOLING_LABEL,
+            format!("{row}: two rows of REVIEWED_ATOM_STRINGS (tools/guards/src/clippycfg/atomstrings.rs) name this file; remove one"),
+        );
+    }
+    let used = report.approvals_used.clone();
+    for row in atomstrings::stale_rows(reviewed_strings, &used) {
+        report.push(
+            Rule::ClippyCfg,
+            TOOLING_LABEL,
+            format!("{row}: a row of REVIEWED_ATOM_STRINGS (tools/guards/src/clippycfg/atomstrings.rs) names a file the run did not scan; remove the row"),
+        );
+    }
 }
 
 /// Reports a row of the feature-gate allowlist whose file is gone or no longer enables a gate of the row.
@@ -266,6 +358,8 @@ fn walk(directory: &Path, exempt: &[PathBuf], tree: &mut Tree) -> Result<(), Err
             }
         } else if name == "Cargo.toml" {
             tree.manifests.push(path);
+        } else if name == "Cargo.lock" {
+            tree.lockfiles.push(path);
         } else if matches!(name.as_str(), "config" | "config.toml")
             && directory
                 .file_name()

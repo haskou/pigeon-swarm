@@ -31,7 +31,8 @@ pub fn pair() {}
 )]
 pub fn multi_line() {}
 
-// Not a violation: lint paths and strings.
+// Not a violation: a lint path.
 #[allow(clippy::needless_return)]
 pub fn lint_path() {}
+// A violation: a string that holds the word (a macro can parse a string into tokens).
 pub const TEXT: &str = "#[cfg(clippy)]";

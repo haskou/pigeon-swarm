@@ -20,8 +20,12 @@
 #              profile (code under cfg(not(debug_assertions)) exists only in the latter, criterion 15);
 #              each run starts from a clean slate of the members and every unit of every member must
 #              have filed a report; then `pigeon-platform` on wasm32-unknown-unknown (code only that
-#              target compiles, A10 of PS-833); then the macro coverage of the key adapter and the
-#              suppression sites (suppression-sites.txt) over all five runs together
+#              target compiles, A10 of PS-833); then the product and wasm build rows of the justfile
+#              recipes (macro-origin-runs.tsv, PS-855), each under the driver as built; then the macro
+#              origin of every run together (`pigeon-keylint macro-origin`: every macro that expands in a
+#              member comes from a reviewed row of expanded-macro-crates.toml, and no row is stale);
+#              then the macro coverage of the key adapter and the suppression sites
+#              (suppression-sites.txt) over the five workspace and wasm runs together
 #   release-clippy  the clippy rows of `just clippy` over the release profile (workspace and the wasm
 #              run of pigeon-platform): clippy never sees cfg(not(debug_assertions)) code otherwise
 #   audit      second clippy pass over pigeon-crypto with --cfg pigeon_keys_audit and a clippy.toml
@@ -261,7 +265,7 @@ check_workspace() {
   while read -r member; do
     (cd "$root" && nightly_cargo clean --package "$member" --target-dir "$workspace_target" ${profile:+"$profile"})
   done < <("$helper" members --metadata "$metadata")
-  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" \
+  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_MACRO_ORIGIN=judge \
     RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" \
     cargo check --workspace --all-targets --keep-going --locked ${flag:+"$flag"} ${profile:+"$profile"})
   "$helper" coverage --metadata "$metadata" --mode "$mode" --reports "$reports"
@@ -276,9 +280,81 @@ check_wasm_platform() {
   wasm_reports=$(mktemp -d "${TMPDIR:-/tmp}/keylint-reports.XXXXXX")
   # `cargo clean -p` without --target leaves the wasm32 artifacts, and a fresh unit never starts the driver.
   (cd "$root" && nightly_cargo clean --package pigeon-platform --target wasm32-unknown-unknown --target-dir "$workspace_target")
-  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$wasm_reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" \
+  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$wasm_reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_MACRO_ORIGIN=judge \
     RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" \
     cargo check -p pigeon-platform --target wasm32-unknown-unknown --all-targets --all-features --locked)
+}
+
+# The product and wasm build rows (PS-855, holder H-MO, criterion C4): the builds of the justfile `product`
+# recipe (the artifacts, each member alone) and of the wasm recipe, as they are built. Each differs from
+# every workspace run in the feature set cargo unifies (fixture f10), so a macro crate that no workspace
+# run expands can expand here. The rows come from macro-origin-runs.tsv, which `keylint_macro_runs_verdict`
+# compares with the recipes first; the members come from `pmc_plan`, the plan the recipe itself runs. Every
+# row starts from a clean slate of the members for its profile and target (a fresh unit never starts the
+# driver) and must file a report; the reports of every row go to the union judgement
+# (`"$helper" macro-origin`) with those of the workspace runs. The rows run the driver in `judge-only`
+# mode: the macro-origin rule alone. The key lint and the suppression-site rule are judged over the
+# workspace runs, whose pinned sites and digests are those of the feature sets they compile; a product
+# feature set is another set of nodes (the pinned digest of a function that a feature changes differs), so
+# running those rules there would refuse code the workspace runs already judged for what it is.
+# The check after each row (`product_run`) asks only that the report folder is not empty: it does not count
+# the units that filed. That is enough because every row first cleans every member for its profile and
+# target, so no member unit of the row is fresh and each one runs the driver (the wrapper of the row); the
+# workspace runs clean the host dev and release units first for the same reason; and the macro-origin
+# rule judges every expansion of every unit that the driver sees, so a unit that did not run the driver
+# could only be one cargo skipped as fresh, which the clean rules out. A folder with no report at all
+# (the driver never ran) is what the check refuses.
+product_reports=()
+product_run() { # product_run <label> <profile flag or empty> <target flag or empty> <cargo check arguments...>
+  local label=$1 profile=$2 target=$3 reports member
+  shift 3
+  reports=$(mktemp -d "${TMPDIR:-/tmp}/keylint-reports.XXXXXX")
+  product_reports+=("$reports")
+  while read -r member; do
+    (cd "$root" && nightly_cargo clean --package "$member" --target-dir "$workspace_target" ${profile:+"$profile"} ${target:+--target "$target"})
+  done < <("$helper" members --metadata "$product_metadata")
+  echo "keylint: product row $label: cargo check --locked $*${profile:+ $profile}${target:+ --target $target}"
+  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_MACRO_ORIGIN=judge-only \
+    RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" \
+    cargo check --locked "$@" ${profile:+"$profile"} ${target:+--target "$target"})
+  [ -n "$(ls -A "$reports")" ] || die "the product row '$label' filed no driver report (every unit was fresh, or the driver never ran)"
+}
+
+check_product_rows() {
+  local kind name arguments plan_kind member detail rows=0 profile
+  # The plan of the member-alone product check (`pmc_plan`); sourcing defines functions and runs nothing.
+  # shellcheck source=../../dev/product-member-check.sh
+  source "$root/tools/dev/product-member-check.sh"
+  keylint_macro_runs_verdict "$(cat "$here/macro-origin-runs.tsv")" "$(cat "$root/justfile")" "$(cat "$root/tools/dev/wasm/wasm-test.sh")" || exit 1
+  product_metadata=$(mktemp "${TMPDIR:-/tmp}/keylint-metadata.XXXXXX")
+  (cd "$root" && nightly_cargo metadata --no-deps --format-version 1 --locked > "$product_metadata")
+  while IFS=$'\t' read -r kind name arguments; do
+    case $kind in
+      artifact)
+        for profile in "" --release; do
+          # shellcheck disable=SC2086 # the arguments are a reviewed row of words
+          product_run "$name${profile:+ (release)}" "$profile" "" $arguments
+          rows=$((rows + 1))
+        done
+        ;;
+      wasm)
+        # shellcheck disable=SC2086
+        product_run "$name" "" wasm32-unknown-unknown $arguments
+        rows=$((rows + 1))
+        ;;
+      members)
+        while IFS=$'\t' read -r plan_kind member detail; do
+          [ "$plan_kind" = check ] || continue
+          # shellcheck disable=SC2086
+          product_run "member $member" "" "" -p "$member" $detail
+          rows=$((rows + 1))
+        done < <(pmc_plan "$product_metadata")
+        ;;
+      *) die "macro-origin-runs.tsv has the unknown kind '$kind'" ;;
+    esac
+  done < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$here/macro-origin-runs.tsv")
+  rm -f "$product_metadata"
+  echo "keylint: $rows product and wasm build rows ran under the driver"
 }
 
 if stage_enabled workspace; then
@@ -296,13 +372,19 @@ if stage_enabled workspace; then
   check_workspace default "" --release
   stage "workspace, pigeon-platform on wasm32-unknown-unknown"
   check_wasm_platform
+  stage "workspace, product and wasm build rows"
+  check_product_rows
+  stage "workspace, macro origin of every run"
+  origin_arguments=()
+  for reports in "${workspace_reports[@]}" "$wasm_reports" "${product_reports[@]}"; do origin_arguments+=(--reports "$reports"); done
+  "$helper" macro-origin --root "$root" "${origin_arguments[@]}"
   stage "workspace, macro coverage of the key adapter"
   adapter_arguments=()
   for reports in "${workspace_reports[@]}"; do adapter_arguments+=(--reports "$reports"); done
   "$helper" adapter-sites "${adapter_arguments[@]}"
   stage "workspace, suppression sites of every run"
   "$helper" suppression-sites --rows "$suppression_rows" --pin "$commit" "${adapter_arguments[@]}" --wasm-reports "$wasm_reports"
-  rm -rf "${workspace_reports[@]}" "$wasm_reports"
+  rm -rf "${workspace_reports[@]}" "$wasm_reports" "${product_reports[@]}"
 fi
 
 # Stable clippy for the release-clippy stage (PS-845, H5): `held_stable_clippy <root> <target dir> <clippy arguments>`.
@@ -483,7 +565,7 @@ if stage_enabled doctests; then
   stage doctests
   reports=$(mktemp -d "${TMPDIR:-/tmp}/keylint-doctests.XXXXXX")
   log=$(mktemp "${TMPDIR:-/tmp}/keylint-doctests-log.XXXXXX")
-  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" \
+  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_MACRO_ORIGIN=judge \
     RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" RUSTDOCFLAGS="-Zunstable-options --test-builder $driver" \
     env -u RUSTC_WRAPPER -u CARGO_BUILD_RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
     cargo test --doc --workspace --locked > "$log" 2>&1) || { cat "$log" >&2; die "the doctests failed or hold a key type outside the adapter"; }

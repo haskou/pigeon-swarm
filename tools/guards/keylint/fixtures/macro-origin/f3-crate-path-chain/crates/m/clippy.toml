@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+disallowed-methods = [{ path = "std::process::abort", reason = "planted: the banned call of the probe" }]

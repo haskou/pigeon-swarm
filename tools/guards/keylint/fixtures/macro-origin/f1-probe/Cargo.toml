@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# F1 (SL-HOLD855 probe): paste! joins the identifier clippy out of two pieces inside a macro_rules!
+# gate, so no text names it. The product keeps the banned call, clippy keeps the clean twin.
+[workspace]
+members = ["crates/m"]
+resolver = "3"

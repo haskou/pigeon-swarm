@@ -3,6 +3,7 @@
 //! files nothing, and the coverage check turns a missing record into a failure (SL-PS799 holder,
 //! FAIL CLOSED: unit coverage).
 
+use crate::macro_origin::MacroSection;
 use crate::suppressions::SuppressionSection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -34,6 +35,9 @@ pub struct UnitReport {
     /// The facts of the suppression-site rule (PS-833). Required: a record without the section is
     /// malformed, so a driver that forgot to file it fails the run instead of passing silently.
     pub suppressions: SuppressionSection,
+    /// The macro-origin facts (PS-855, H-MO): the crates whose macros expanded in the unit. Required, like
+    /// the suppression section: a record without it is malformed.
+    pub macros: MacroSection,
 }
 
 /// The two views of "which macros run inside the key adapter", each as sorted `file:start-end` strings
@@ -143,6 +147,7 @@ mod tests {
             violations: 0,
             adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
+            macros: MacroSection::empty(""),
         }
     }
 

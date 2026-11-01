@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# F6: a member wraps paste! in #[rustversion::stable]. The keylint nightly removes the item, the
+# product stable compiler keeps it, so the discriminator itself is refused.
+[workspace]
+members = ["crates/m"]
+resolver = "3"

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# J1: a suppression of a guarded lint that the table of pinned sites does not hold. The full mode
+# refuses it (suppression-site rule); the judge-only mode of the product rows runs the macro-origin
+# rule alone and passes.
+[workspace]
+members = ["crates/m"]
+resolver = "3"

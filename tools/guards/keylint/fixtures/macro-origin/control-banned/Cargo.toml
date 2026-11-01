@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Control: the banned call written plainly. Plain clippy -D warnings must refuse it, which proves the
+# disallowed-methods row of the probes is live.
+[workspace]
+members = ["crates/m"]
+resolver = "3"

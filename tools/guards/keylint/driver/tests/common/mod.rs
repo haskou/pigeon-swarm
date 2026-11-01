@@ -169,12 +169,27 @@ pub fn cargo_check_libraries(setup: &Setup<'_>) -> Run {
 }
 
 fn check(setup: &Setup<'_>, all_targets: bool, release: bool) -> Run {
+    let mut arguments = vec!["check", "--workspace"];
+    if all_targets {
+        arguments.push("--all-targets");
+    }
+    if release {
+        arguments.push("--release");
+    }
+    if setup.all_features {
+        arguments.push("--all-features");
+    }
+    cargo_check_args(setup, &arguments)
+}
+
+/// Runs `cargo <arguments>` (a `check` command line, `--keep-going --offline --message-format=json` are
+/// added) with the driver as the workspace wrapper: the way to run one row of the product build, for
+/// example `["check", "-p", "mo-m", "--lib"]`. `setup.all_features` is ignored here.
+pub fn cargo_check_args(setup: &Setup<'_>, arguments: &[&str]) -> Run {
     let mut command = Command::new(std::env::var("CARGO").expect("cargo sets CARGO for tests"));
     command
         .current_dir(setup.workspace)
-        .args(["check", "--workspace"])
-        .args(all_targets.then_some("--all-targets"))
-        .args(release.then_some("--release"))
+        .args(arguments)
         .args(["--keep-going", "--offline", "--message-format=json"])
         .env(
             "RUSTC_WORKSPACE_WRAPPER",
@@ -183,11 +198,9 @@ fn check(setup: &Setup<'_>, all_targets: bool, release: bool) -> Run {
         .env("KEYLINT_ROOT", setup.workspace)
         .env("KEYLINT_REPORT_DIR", setup.reports)
         .env("KEYLINT_SUPPRESSION_ROWS", default_rows())
+        .env("KEYLINT_MACRO_ORIGIN", "collect")
         .env("CARGO_TARGET_DIR", setup.target)
         .env_remove("RUSTC_WRAPPER");
-    if setup.all_features {
-        command.arg("--all-features");
-    }
     for (name, value) in &setup.environment {
         match value {
             Some(value) => command.env(name, value),
@@ -201,6 +214,51 @@ fn check(setup: &Setup<'_>, all_targets: bool, release: bool) -> Run {
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         reports: report::read_all(setup.reports).unwrap_or_default(),
     }
+}
+
+/// What plain stable `cargo clippy -- -D warnings` said about a workspace: the run an attacker's code
+/// has to pass. No driver, no wrapper, the stable toolchain of the repository's `rust-toolchain.toml`.
+pub struct Clippy {
+    /// Clippy exited with success.
+    pub success: bool,
+    /// Standard error, for failure messages.
+    pub stderr: String,
+}
+
+/// Runs stable clippy on `workspace` with its own target folder `target`.
+pub fn stable_clippy(workspace: &Path, target: &Path) -> Clippy {
+    let channel = stable_channel();
+    let output = Command::new("cargo")
+        .current_dir(workspace)
+        .args(["clippy", "--workspace", "--all-targets", "--offline"])
+        .args(["--", "-D", "warnings"])
+        .env("RUSTUP_TOOLCHAIN", channel)
+        .env("CARGO_TARGET_DIR", target)
+        .env_remove("CARGO")
+        .env_remove("RUSTC")
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .env_remove("RUSTDOC")
+        .output()
+        .expect("start cargo clippy");
+    Clippy {
+        success: output.status.success(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+/// The stable channel of the repository (`rust-toolchain.toml`, `channel = "..."`).
+fn stable_channel() -> String {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../rust-toolchain.toml");
+    let text = fs::read_to_string(&file).expect("read rust-toolchain.toml");
+    text.lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("channel")
+                .and_then(|rest| rest.split('"').nth(1))
+        })
+        .expect("a channel line in rust-toolchain.toml")
+        .to_owned()
 }
 
 fn parse_errors(stdout: &str, workspace: &Path) -> Vec<Diagnostic> {
@@ -344,6 +402,7 @@ pub fn cargo_doctests(setup: &Setup<'_>) -> DocRun {
         .env("KEYLINT_ROOT", setup.workspace)
         .env("KEYLINT_REPORT_DIR", setup.reports)
         .env("KEYLINT_SUPPRESSION_ROWS", default_rows())
+        .env("KEYLINT_MACRO_ORIGIN", "collect")
         .env("CARGO_TARGET_DIR", setup.target)
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER");

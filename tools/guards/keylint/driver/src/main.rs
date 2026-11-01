@@ -30,6 +30,7 @@ mod expansions;
 mod finder;
 mod item_files;
 mod keys;
+mod macro_origin;
 mod origin;
 mod scan_bodies;
 mod scan_items;
@@ -66,6 +67,7 @@ impl rustc_driver::Callbacks for KeyLint {
             outcome.violations,
             outcome.adapter,
             outcome.suppressions,
+            outcome.macros,
         );
         Compilation::Continue
     }

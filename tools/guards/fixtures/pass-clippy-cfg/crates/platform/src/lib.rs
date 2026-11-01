@@ -12,7 +12,7 @@
 #[clippy::cognitive_complexity = "30"]
 pub fn lint_paths() {}
 
-#[cfg(feature = "clippy")]
+#[cfg(feature = "clippyish")]
 pub fn a_feature_named_like_the_tool() {}
 
 // The cargo feature predicate and an item named `feature` are not feature gates.
@@ -38,5 +38,7 @@ macro_rules! quiet {
 quiet!();
 
 // #[cfg(clippy)] in a comment
-pub const TEXT: &str = "#[cfg(clippy)]";
-pub const COMMAND: [&str; 2] = ["cargo", "clippy"];
+// A string is never excused by being quoted: a string that holds the word is a finding, so the
+// look-alikes below stand for the text the old fixture quoted.
+pub const TEXT: &str = "#[cfg(clippy_x)]";
+pub const COMMAND: [&str; 2] = ["cargo", "clippy_driver"];

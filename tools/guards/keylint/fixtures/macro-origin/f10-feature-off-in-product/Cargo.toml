@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# F10: paste! only under cfg(not(feature = "f")). The workspace run unifies f on through the member
+# `other`, the product row builds mo-m alone with f off.
+[workspace]
+members = ["crates/m", "crates/other"]
+resolver = "3"

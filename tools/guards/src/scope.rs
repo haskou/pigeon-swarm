@@ -201,6 +201,9 @@ pub(crate) struct SourceChecks<'a> {
     /// The names under which the member reaches the `getrandom` package
     /// (PS-242: the draw-site scan).
     pub(crate) getrandom_names: &'a [String],
+    /// The reviewed files whose string literals name the word `clippy` (empty for a workspace that
+    /// holds no guard tool).
+    pub(crate) reviewed_strings: &'a [crate::clippycfg::ReviewedStrings],
 }
 
 /// The scan of one member.
@@ -351,11 +354,11 @@ impl CrateScan<'_> {
                 lintcheck::check_source(self.member.name, &portable(&shown), &src, self.report);
             }
             clippycfg::check_source(
+                self.checks.reviewed_strings,
                 self.member.name,
                 &portable(&shown),
                 &src,
-                file.build_script,
-                tooling,
+                (file.build_script, tooling),
                 self.report,
             );
             self.report.clippy_cfg_files_checked += 1;

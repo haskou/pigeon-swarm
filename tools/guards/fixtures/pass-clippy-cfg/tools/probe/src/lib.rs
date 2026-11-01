@@ -9,5 +9,5 @@ pub mod target;
 #[expect(clippy::too_many_lines, reason = "fixture")]
 #[clippy::cognitive_complexity = "30"]
 pub fn run() -> [&'static str; 2] {
-    ["cargo", "clippy"]
+    ["cargo", "clippy_driver"]
 }

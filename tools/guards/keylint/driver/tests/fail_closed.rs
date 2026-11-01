@@ -56,6 +56,26 @@ fn a_missing_workspace_root_variable_fails_the_build() {
 }
 
 #[test]
+fn a_missing_or_unknown_macro_origin_mode_fails_the_build() {
+    let scratch = Scratch::new("fc-macro-origin");
+    let missing = run_with(
+        &scratch,
+        &scratch.workspace("clean"),
+        vec![("KEYLINT_MACRO_ORIGIN", None)],
+    );
+    assert_refused(&missing, "KEYLINT_MACRO_ORIGIN is not set");
+    let unknown = run_with(
+        &scratch,
+        &scratch.workspace("clean"),
+        vec![("KEYLINT_MACRO_ORIGIN", Some("off".to_owned()))],
+    );
+    assert_refused(
+        &unknown,
+        "KEYLINT_MACRO_ORIGIN must be `judge`, `judge-only` or `collect`",
+    );
+}
+
+#[test]
 fn a_missing_report_folder_variable_fails_the_build() {
     let scratch = Scratch::new("fc-reports");
     let run = run_with(

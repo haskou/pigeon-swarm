@@ -13,6 +13,22 @@ pub const ADAPTER_MODULE: &str = "keys";
 /// The one list of key types: the `disallowed-types` rows of this file, relative to the workspace root.
 pub const KEY_ROWS_FILE: &str = "crates/crypto/clippy.toml";
 
+/// What the driver does with the macros that expand in a unit (PS-855, H-MO).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacroOrigin {
+    /// Judge every expansion against the reviewed rows and emit an error for each refusal.
+    Judge,
+    /// Only record which registry crates expanded macros, and emit nothing: for the driver's own
+    /// fixture tests of the other rules. The unit report says it was not judged, and the helper
+    /// refuses a run that holds such a report, so a run of the lint cannot use this mode.
+    Collect,
+    /// Judge the macro origins like [`Self::Judge`] and run no other rule: for the product and wasm
+    /// build rows of `run.sh`, whose feature sets differ from every workspace run (cargo unifies
+    /// features per invocation) and so would meet code the pinned sites of the suppression rule and
+    /// the key lint never judged. The report holds an empty suppression section.
+    JudgeOnly,
+}
+
 /// The folder the unit reports go to and the key list.
 pub struct Settings {
     /// The repository being analysed (`KEYLINT_ROOT`): the adapter is `crates/crypto/src/keys` below it.
@@ -25,6 +41,8 @@ pub struct Settings {
     pub rows_text: String,
     /// The table parsed from [`Self::rows_text`] (PS-833).
     pub table: Table,
+    /// `KEYLINT_MACRO_ORIGIN`: `judge`, `judge-only` or `collect` (PS-855). Required, so a missing variable fails.
+    pub macro_origin: MacroOrigin,
 }
 
 impl Settings {
@@ -56,12 +74,29 @@ impl Settings {
         })?;
         let table = Table::parse(&rows_text)
             .map_err(|error| format!("{}: {error}", rows_file.display()))?;
+        let macro_origin = match std::env::var("KEYLINT_MACRO_ORIGIN").as_deref() {
+            Ok("judge") => MacroOrigin::Judge,
+            Ok("judge-only") => MacroOrigin::JudgeOnly,
+            Ok("collect") => MacroOrigin::Collect,
+            Ok(other) => {
+                return Err(format!(
+                    "KEYLINT_MACRO_ORIGIN must be `judge`, `judge-only` or `collect`, got `{other}`"
+                ));
+            }
+            Err(_) => {
+                return Err(
+                    "KEYLINT_MACRO_ORIGIN is not set; run the driver through tools/guards/keylint/run.sh"
+                        .to_owned(),
+                );
+            }
+        };
         Ok(Self {
             root,
             report_dir,
             key_paths,
             rows_text,
             table,
+            macro_origin,
         })
     }
 }

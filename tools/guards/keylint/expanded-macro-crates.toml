@@ -1,0 +1,260 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The reviewed macro-defining crates of PS-855 (holder H-MO, SL-HOLD855). Every macro that expands in
+# member code (bang, attribute, derive, every link of an expansion chain) and is not defined in the unit
+# itself or in core, alloc or std of the sysroot is defined by a crate with a row here, keyed by name,
+# exact version, registry source and the checksum of the root Cargo.lock. The keylint driver judges each
+# expansion against this file in every unit of every member (build scripts, tests, examples and benches
+# included), and the helper (`pigeon-keylint macro-origin`) judges the union of all runs: an unlisted,
+# changed (lock version, source or checksum differs from the row), stale or duplicate row, and a
+# malformed one, fail the run.
+#
+# Classes: proc-macro (a procedural-macro crate whose macros expand in member code), declarative (a
+# library whose macro_rules macros expand in member code), expansion-closure (a crate in the lock
+# closure of a reviewed procedural-macro crate: it is loaded when that macro expands, so it is reviewed
+# with it). A procedural-macro row brings a row for every package of its lock closure.
+#
+# `paste`, `pastey` (identifier joiners: they can spell a cfg predicate from pieces that no text names)
+# and `rustversion` (a toolchain discriminator: the nightly of the lint and the stable product compiler
+# expand it differently) never get a row; a parse error refuses one, and a member that expands them is
+# refused by the driver (SL-HOLD855 rulings E1, E3, fixtures f1 to f6).
+#
+# What a row claims, for the pinned bytes (the checksum) and nothing else:
+#   - no identifier, path or string-to-token conversion built from input pieces reaches an attribute, a
+#     cfg predicate or a macro invocation in the output (an identifier joined from a fixed prefix or
+#     suffix and an input name is a binding or member name and never the bare atom). A conversion of a
+#     string of the member's input into a path or type (a position where a const-generic or array-length
+#     expression can hold `cfg!`) is named in `evidence` with its source line and the position of its
+#     output; it is covered by the string rule of the clippy-cfg guard: the word `clippy` may not stand
+#     in any string literal of a member or tooling file (tools/guards/src/clippycfg/atomstrings.rs), so
+#     no member string literal can carry the atom into such a conversion. Doc comments are not
+#     literals, so each row of a procedural-macro crate also states that the macro reads no `doc`
+#     attribute (a macro that parsed doc text into tokens would break the claim). Tokens of the member's input (a path,
+#     a meta, a type) are written in the member's own file, where the atom rule sees them; and the
+#     macros that a reviewed macro invokes are judged expansions of their own, each with its own row;
+#   - no output depends on the environment, the command line, files, time or the identity of the
+#     compiler (a build script that probes the compiler only sets cfg flags for its own crate, and none
+#     of them names the clippy atom);
+#   - no cfg or cfg_attr predicate it writes names clippy;
+#   - the build script, if any, was read and its outputs are named.
+# Evidence is the fixed risky-pattern list, in two groups. Environment and identity: clippy, env::,
+# env!, option_env!, std::fs, include_, current_exe, args(, SystemTime, Instant,
+# RUSTC_WORKSPACE_WRAPPER, CLIPPY, rustc_version, version_check, autocfg. Text to tokens, as API
+# classes and not as one spelling: syn::parse_str, `.parse::<T>()` and a typed `.parse()?`,
+# `meta.value()?.parse`, LitStr (`.value()`, `.parse`, `parse_with`, `LitStr::new`), a helper that
+# unwraps a string literal (`require_str_lit`), `FromStr`/`from_str` on a TokenStream, `parse2`,
+# `parse_quote` (and `_spanned`), Ident::new and new_raw, format_ident, quote of a parsed string and
+# `stringify`. A grep that finds nothing is not evidence; each hit is read at its line and named in
+# `evidence` with the position of its output (attribute, cfg predicate, macro path, path, type, expression,
+# binding name). For a declarative crate the patterns are applied to the bodies of its macro_rules
+# macros (what a member can expand) and to its build script; the text-to-token classes apply to a
+# procedural-macro crate's own source (tests and examples excluded).
+#
+# Updating a row: read the new release for the same claims, replace the row (version, checksum, reason,
+# evidence), run `bash tools/guards/keylint/run.sh`, and have the security lead review the diff.
+
+[[crate]]
+package = "async-trait"
+version = "0.1.92"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
+class = "proc-macro"
+reason = """Attribute that rewrites async fns of traits and impls into boxed futures. The output is the input item with generated bindings (__self, __arg0..), lifetimes and the fixed Box<dyn Future> wrapper; attributes of the input stay as the member wrote them (the cfg attributes of arguments are copied through, src/expand.rs, so a member-written cfg stays visible as text). It writes no cfg or cfg_attr predicate of its own and no macro invocation; no output depends on env, argv, files, time or the compiler. No build script."""
+evidence = """clippy: 27 hits, all lint paths of generated allow attributes and comments (src/lib.rs, expand.rs). String to tokens: none; no parse_str, LitStr, `.value()`, require_str_lit or from_str hit. format_ident!("__arg{}", i) src/expand.rs:452: fixed prefix with a counter, a parameter binding. Ident::new: src/expand.rs:366 and src/receiver.rs:86 the literal __self, src/bound.rs:41 `Ident::new(self.as_str())` on a fixed bound name. parse_quote and parse_quote_spanned (src/expand.rs 125 142 198-244 294 315 328 447, lifetime.rs:77) build fixed templates with the member's own pieces (#param_name, #bounds, #box_pin tokens). `.parse::<T>()` and `.parse()` (args.rs 25 26, parse.rs 16 20 24, verbatim.rs 18-21) read the member's own tokens (the `Send` keyword, an item trait or impl, a verbatim fn), parse2 at expand.rs:107 re-parses the item tokens. No env, fs, include_, current_exe, args(, time or wrapper hits. It reads no `doc` attribute (attributes are copied through)."""
+
+[[crate]]
+package = "libp2p-swarm-derive"
+version = "0.36.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fbfd25141698cdf6878f26a839f28caa54a7906fbb3e6d0988b9eeb34dea3103"
+class = "proc-macro"
+reason = """Derive NetworkBehaviour (attribute helper behaviour(..)). The output is an out-event enum and the trait impl over the fields of the input struct; the enum name is the input type name plus the literal suffix Event and variant names are the upper-camel field names. It does not read the cfg attributes of the input and writes none of its own except fixed attributes. Two strings of the member's `#[behaviour(..)]` attribute are converted to tokens (`require_str_lit`, then `syn::parse_str`, src/lib.rs 515-525): `prelude = "path"` into a path (lib.rs:517) used as the prelude path of every generated item, and `to_swarm = "type"` (the old name `out_event`) into a type (lib.rs:525) printed as `type ToSwarm = #out_event_reference;` (lib.rs:421), in type position, where a const-generic block or an array length can hold `cfg!(clippy)`. Both strings are member text; with the string rule of the clippy-cfg guard no member string can name the atom (the word is refused in every string literal, escapes and concat! included), so neither conversion can carry it, and a fixture keeps that shape (tools/guards/fixtures/adversarial/string-channel-type-position). No output depends on env, argv, files, time or the compiler. No build script."""
+evidence = """clippy: 4 hits, lint paths in generated allow attributes. String to tokens (each read): parse_str src/lib.rs:517 (`prelude` string, path position) and lib.rs:525 (`to_swarm` string, type position, printed at lib.rs:421), as in the reason; lib.rs:111 parses the input type name plus the fixed suffix Event into a type (the name is a member identifier, so the atom rule sees it, and the suffix keeps it from being the bare atom); lib.rs:114 and :390 parse the upper-camel field name into a variant, which is capitalised and so never the lower-case atom. `require_str_lit` (syn_ext.rs:4, 8) returns the `LitStr::value` of a string literal only. parse_quote lib.rs:502 is the fixed path ::libp2p::swarm::derive_prelude. No Ident::new, env, fs, include_, current_exe, args(, time or wrapper hits. It reads no `doc` attribute; the one `doc` it handles is the `#[doc = #msg]` it writes at lib.rs:165."""
+
+[[crate]]
+package = "prost-derive"
+version = "0.14.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
+class = "proc-macro"
+reason = """Derives Message, Enumeration and Oneof for the prost types of the generated code. The output is the encode/decode impls built from the prost attribute values of the fields; method names are a fixed prefix (get_, set_, push_, insert_) plus the field name, so they are never the bare atom and sit in item-name position. Several strings of `#[prost(..)]` attributes are parsed into tokens with `syn::parse_str`: an `enumeration = "path"` (src/field/scalar.rs:459, and the `enum(Path)` form at :498) and a `oneof = "path"` (src/field/oneof.rs:30) into paths printed in type and expression position (a path can hold generic arguments), the `prost_path` string into the crate path of the generated impls (src/lib.rs:560), an enumeration default into an identifier (scalar.rs:675) and a number default into a literal (scalar.rs 718 749). In this repository no member file writes a `#[prost(..)]` attribute: the only expansions are in the files that prost-build generates from the three proto3 files of crates/proto (pinned in APPROVED_BUILD_SCRIPTS: the build script is digest-pinned in REVIEWED_BUILD_SCRIPTS and writes nothing else). prost-build emits `enumeration`, `oneof` and `map` strings from proto identifiers (`[A-Za-z_][A-Za-z0-9_]*` joined by `.`), proto3 has no `default`, and it emits no `prost_path`, so no string reaches these conversions with text other than an identifier path; a member that wrote such an attribute by hand carries the string in its own file, where the string rule of the clippy-cfg guard refuses the word `clippy` in every string literal. No cfg or cfg_attr predicate is written; no output depends on env, argv, files, time or the compiler. No build script."""
+evidence = """String to tokens (each read): parse_str src/lib.rs:560 (`prost_path`), field/scalar.rs:459 and :498 (`enumeration` path), field/oneof.rs:30 (`oneof` path), as in the reason; scalar.rs:675 `parse_str::<Ident>` of the default variant, printed as `#path::#variant`; scalar.rs 718 and 749 `parse_str::<Lit>` of a default value into a literal (a literal holds no cfg); scalar.rs:279 `parse_str::<Index>` of the field name to detect a tuple index. Fixed strings: lib.rs:569, scalar.rs 683-711 (::core::f32::INFINITY and its relatives). `LitStr::value`: map.rs:77 (the `map = "key, value"` text, split and matched against scalar type names by ValueTy::from_str, map.rs 103 382 383, scalar.rs 408 450 468), scalar.rs 663-671 (default values) and field/mod.rs 271-349 (bool and u32 `parse::<T>` of attribute text). Ident::new: scalar.rs 281 288 332 and map.rs 261 262 with the fixed prefixes get_, set_, push_, insert_ (a field name from the generated file); scalar.rs 560 561 and map.rs 26 27 301 302 are fixed type and module names. parse2 at lib.rs 24 261 376 parses the item tokens of the derive input. stringify! at lib.rs 120 131 217 229 231 482 503 prints the input name as a string. Tests at scalar.rs 829-834 are cfg(test). No clippy, env, fs, include_, current_exe, args(, time or wrapper hits. It reads no `doc` attribute; the `#[doc=..]` attributes at lib.rs 325 334, field/scalar.rs 297-366 and map.rs 275 282 are written by the macro."""
+
+[[crate]]
+package = "thiserror-impl"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+class = "proc-macro"
+reason = """Derive Error (attributes error, from, source, backtrace). The output is the Display and Error impls and From impls; binding names are a fixed underscore prefix with the field name or index (formatvar), source_var and the traits are literal. It writes no cfg or cfg_attr predicate and copies no input attribute into an attribute position except lint allows. No output depends on env, argv, files, time or the compiler beyond one env! of CARGO_PKG_VERSION_PATCH in a private-name suffix. No build script."""
+evidence = """clippy: 26 hits, lint paths in allow attributes. format_ident!: src/fmt.rs 127 129 133 142, attr.rs 216 232, expand.rs 406 412 519 all build binding or tuple-field names from a fixed underscore (or formatvar) prefix with an index or field name. Ident::new: fmt.rs:79, attr.rs:386 (trait name literal), lib.rs:50 (the private name `__private` plus the patch version of this crate), expand.rs 171 454 (literal source), unraw.rs:26 new_raw of a parsed identifier. String to tokens: the `#[error("..")]` string is the one string input. attr.rs:133 `parse::<LitStr>` reads it, fmt.rs:31 `LitStr::value` splits it, and fmt.rs:157 `LitStr::new` writes the rewritten format string back as a string literal: the text outside braces is never turned into tokens, the placeholders inside braces become binding names with a fixed underscore prefix (fmt.rs 127-142, a `{0.1}` index goes through `syn::parse_str::<Index>`, attr.rs:226), so the output of the string is a format string literal and bindings, in expression position inside a fixed `write!`. `parse::<TokenStream>`: src/fmt.rs:185 consumes the rest of the member's argument tokens and drops the result (unwrap on a stream that always parses). parse2: fmt.rs:21 reads the member's explicit format arguments, fmt.rs:266 parses a fixed quote! to detect syn's full mode. parse_quote: generics.rs:79 a fixed where-predicate with the member's type and bounds. env!: src/lib.rs:51 CARGO_PKG_VERSION_PATCH of this crate. parse_str: unraw.rs:22 (identifier check). from_str hits are from_struct names. args( hits are fn names (explicit_named_args). No clippy atom, fs, include_, current_exe, time or wrapper hits. It reads no `doc` attribute (it reads the `error`, `source`, `backtrace` and `from` attributes only, attr.rs 80-100)."""
+
+[[crate]]
+package = "tokio-macros"
+version = "2.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
+class = "proc-macro"
+reason = """Attributes tokio::main and tokio::test and the select! macro. The output wraps the input fn body in a runtime builder call; flavour, worker and name settings come from attribute arguments the member writes; binding names for select are a fixed underscore prefix with an index. The one string-to-path conversion is the `crate = "path"` argument (parse_path, src/entry.rs lines 281-292, `LitStr::parse::<syn::Path>`): its output is the crate path printed in path position in `use #crate_path::runtime::Builder;` (entry.rs:465) and in `#crate_path::pin!(body)` (entry.rs:546). The string is member text; with the string rule of the clippy-cfg guard no member string can name the atom, so the path cannot carry it; a path given as tokens is written in the member's file. No cfg or cfg_attr predicate is written and no macro is invoked except the fixed pin!; no output depends on env, argv, files, time or the compiler. No build script."""
+evidence = """clippy: 5 hits, lint paths in allow attributes. String to tokens (each read): src/entry.rs:292 `s.parse::<syn::Path>()` of the `crate` string (parse_path, 281-292) into path position at entry.rs:465 and 546, as in the reason. entry.rs 109, 119, 177 and 270-272 (parse_string, `LitStr::value`) return a String from the `name`, `flavor` and `unhandled_panic` arguments; entry.rs 121 and 179 (`from_str`, 17, 37) match the strings against fixed enum names, and `name` is printed only as a string literal, so none becomes tokens. entry.rs:256 base10_parse::<usize> parses an integer literal. Ident::new: entry.rs:460 the literal tokio, select.rs:14 `_{num}` bindings, select.rs:18 the fixed mask type names u8..u64. parse2 at entry.rs 586, 596, 639, 648 and `parse()` at 729-749 parse the member's own item and argument tokens, not strings. No env, fs, include_, current_exe, args(, time, wrapper, format_ident or parse_quote hits. The macro reads no `doc` attribute (no "doc" or doc-comment read in src)."""
+
+[[crate]]
+package = "wasm-bindgen-test-macro"
+version = "0.3.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f579cdd0123ac74b94e1a4a72bd963cf30ebac343f2df347da0b8df24cdebed2"
+class = "proc-macro"
+reason = """Attribute wasm_bindgen_test (and the bench variant). The output is the input fn registered with the wasm test harness; its own cfg_attr predicates are the fixed not(all(target_arch = wasm32, any(target_os = unknown, target_os = none))) around should_panic, ignore and allow(dead_code) the member wrote, and the function name of the generated item is a fixed prefix plus the input name. Two attribute arguments are parsed from member tokens, not strings: `crate = <path>` (src/lib.rs:360, `meta.value()?.parse::<syn::Path>()`) is printed as the path of a macro invocation, `#wasm_bindgen_path::__rt::wasm_bindgen::__wbindgen_coverage!` (lib.rs:135, macro path position); `unsupported = <meta>` (lib.rs:362, `parse::<syn::Meta>`) is printed as the second argument of a fixed `cfg_attr(not(...), #path)` (lib.rs:149, attribute position). Both are tokens written in the member's own file, where the atom rule sees them (the identifier `clippy` is refused anywhere in the arguments of an attribute macro, a lint path included: fixture bad-clippy-cfg, src/macros.rs, `#[my_attribute(allow(clippy::..))]`). No string is converted. No output depends on env, argv, files, time or the compiler. No build script."""
+evidence = """String to tokens: none. `parse::<T>` of tokens: src/lib.rs:360 (`crate`, a syn::Path, output at lib.rs:135, macro path position) and lib.rs:362 (`unsupported`, a syn::Meta, output at lib.rs:149, attribute position) as in the reason; lib.rs:349 parse_quote of the fixed path ::wasm_bindgen_test. format_ident!: src/lib.rs:109 __wbg_bench_{ident}, a fixed prefix with the input name (binding name). stringify! and concat!: lib.rs 136 and 139 print the input fn name as a string literal for the export name and the test name. cfg text: lib.rs 137 149 160 172 177 are the fixed target_arch and target_os predicates above. No clippy, Ident::new, parse_str, from_str, LitStr, require_str_lit, env, fs, include_, current_exe, args(, time or wrapper hits. The macro reads no `doc` attribute (no "doc" or doc-comment read in src)."""
+
+[[crate]]
+package = "clap_builder"
+version = "4.6.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec0797fb7aeb1406c84efac526901f7ec3ead2124f946b494e72879d4b54704d"
+class = "declarative"
+reason = """Library with 16 macro_rules macros (arg!, command!, value_parser!, crate_version! and the crate_name!, crate_authors!, crate_description! group, and helpers). The bodies build clap builder calls from the tokens of the call; the crate_* macros read the CARGO_PKG_* variables cargo sets for the expanding crate. No macro body writes a cfg or cfg_attr, none builds an identifier from pieces, none reads any other environment variable, argument, file or time, and none depends on the compiler. No build script."""
+evidence = """env!: src/macros.rs 18 45 56 76 105 are env!(CARGO_PKG_VERSION | AUTHORS | DESCRIPTION | NAME) only. args(: src/macros.rs 348 377 401 are the builder method num_args. No clippy, format_ident, Ident::new, parse_str, from_str, env::, std::fs, include_, current_exe, time or wrapper hits in macro bodies. cfg text in macro bodies: none."""
+
+[[crate]]
+package = "proptest"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8530004ccb15eae51c7e40009fbe317f341f804db54dc033eec1c50be28cfa0"
+class = "declarative"
+reason = """Library with 69 macro_rules macros (proptest!, prop_assert!, prop_compose!, prop_oneof! and the tuple and strategy helpers). The bodies build strategy and test-runner calls from the tokens of the call. The only cfg attributes in bodies are the feature predicates std, alloc and test of the crate itself (src/num.rs, std_facade.rs); none names clippy; no identifier is built from pieces; no environment, argument, file, time or compiler dependence in a body. No build script."""
+evidence = """clippy: 10 hits in macro bodies, all clippy:: lint paths of allow attributes. cfg in macro bodies: src/num.rs:588 cfg(test), 811 and std_facade.rs 15 17 feature predicates std and alloc. No format_ident, Ident::new, parse_str, from_str, env, fs, include_, current_exe, args(, time or wrapper hits in macro bodies."""
+
+[[crate]]
+package = "quote"
+version = "1.0.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
+class = "declarative"
+reason = """Library with 22 macro_rules macros (quote!, quote_spanned!, format_ident! and their recursive helpers). A member expands them only at run time of its own tests to build token streams (the crypto source-scan tests): the expansion is Rust code that pushes tokens through the runtime API, no attribute, cfg predicate or item reaches the member's compiled items from them. No macro body writes a cfg or cfg_attr. format_ident! joins a literal format string with runtime values at run time, which is not a compile-time joiner. The build script runs the compiler for a version probe and sets only cfg no_diagnostic_namespace for the crate."""
+evidence = """build.rs: reads RUSTC (build.rs:24), runs `$RUSTC --version` through Command (build.rs:25), emits rerun-if-changed=build.rs (build.rs:6), rustc-cfg=no_diagnostic_namespace and its check-cfg (build.rs:13, 19). format_ident: src/format.rs 113-165 are the recursive format_ident_impl! calls of the macro itself. Ident::new: five hits are the literal idents quote! pushes for keywords it parses. No clippy, parse_str, from_str, std::fs, include_, current_exe, args(, time or wrapper hits in macro bodies. cfg text in macro bodies: none."""
+
+[[crate]]
+package = "syn"
+version = "2.0.119"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
+class = "declarative"
+reason = """Library with 62 macro_rules macros (parse_quote!, Token!, custom_keyword!, the ast_struct and ast_enum helpers, ...). A member expands them in tests that parse source at run time (the crypto source-scan tests). The cfg attributes in the bodies are the crate's own feature predicates (full, printing, parsing, clone-impls, extra-traits) and doc cfgs; $cfg_attr tokens of ast_enum are the caller's. None names clippy, no identifier is joined from pieces (Ident::new of stringify! of a token or keyword name), no environment, argument, file, time or compiler dependence in a body. No build script."""
+evidence = """from_str: src/macros.rs:81 is a macro name (ast_enum_from_struct!). Ident::new: src/custom_keyword.rs:181 and src/ident.rs:19 with stringify! of the keyword token. clippy: 2 hits, lint paths. cfg in macro bodies (85): feature predicates full, printing, parsing, clone-impls, extra-traits, docsrs, doc, test, and the caller-supplied $cfg_attr of ast_enum_of_structs. No format_ident, parse_str, env, fs, include_, current_exe, args(, time or wrapper hits in macro bodies."""
+
+[[crate]]
+package = "rusqlite"
+version = "0.40.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23f2a97da3e3873c73cb2a2e71b35c40ff95e0b1eefa8d72d8499a6928c3b5b3"
+class = "declarative"
+reason = """Library with 18 macro_rules macros (params!, named_params!, the cfg_select! polyfill and the error and type-conversion helpers). params! and named_params! expand to run-time parameter arrays. cfg_select! (src/error.rs) turns caller-written cfg predicates into cfg and cfg(not()) twins of the caller's own output, it joins nothing. No macro body names clippy, builds an identifier, or reads environment, argument, file, time or the compiler. No build script of rusqlite itself is part of its macros (the libsqlite3-sys build script is a separate package outside the expansion)."""
+evidence = """No hits for any pattern of the list in macro bodies. cfg in macro bodies: src/error.rs 13-26 the cfg_select! polyfill (cfg($cfg), cfg(not($cfg)) of the caller's meta)."""
+
+[[crate]]
+package = "tokio"
+version = "1.54.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+class = "declarative"
+reason = """Library with 110 macro_rules macros: the exported select!, join!, try_join!, pin!, ready!, task_local!, thread_local! shims and many crate-internal cfg_* gate macros. The cfg predicates in the bodies are tokio's feature, tokio_unstable, loom, docsrs and target predicates and the caller's $meta of cfg_select-like helpers. None names clippy, no identifier is built from pieces, no environment, argument, file, time or compiler dependence in a body. No build script."""
+evidence = """clippy: 1 hit in a macro body, a clippy:: lint path. cfg in macro bodies (113 lines): src/macros/cfg.rs defines the gate macros over the predicates feature = rt, net, time, sync, signal, process, io-util, io-std, fs, macros, test-util, rt-multi-thread, schedule-latency, tracing, plus tokio_unstable, loom, docsrs, doc, unix, windows, target_os wasi, freebsd, emscripten, target_has_atomic, target_env p1; src/macros/cfg.rs:30 passes the caller's $meta to cfg; the rest is crate-internal tests and runtime modules. No format_ident, Ident::new, parse_str, from_str, env, fs, include_, current_exe, args(, time or wrapper hits in macro bodies."""
+
+[[crate]]
+package = "tracing"
+version = "0.1.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+class = "declarative"
+reason = """Library with 29 macro_rules macros (span!, event!, info!, debug!, ... and the metadata and callsite helpers). The expansions are run-time callsite and metadata statics built from the tokens and fixed paths of tracing-core, and they call tracing-core macros (identify_callsite!, metadata!), which are judged on their own. No macro body writes a cfg or cfg_attr, builds an identifier, or reads environment, argument, file, time or the compiler. No build script."""
+evidence = """No hits for any pattern of the list in macro bodies; cfg in macro bodies: none."""
+
+[[crate]]
+package = "tracing-core"
+version = "0.1.36"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
+class = "declarative"
+reason = """Library with 6 macro_rules macros (metadata!, identify_callsite!, callsite!, the field helpers) that expand to static callsite and metadata items at run time of the member. No macro body writes a cfg or cfg_attr, builds an identifier, or reads environment, argument, file, time or the compiler. No build script."""
+evidence = """clippy: 5 hits in macro bodies, clippy:: lint paths. cfg in macro bodies: none. No other pattern hits in macro bodies."""
+
+[[crate]]
+package = "wasm-bindgen"
+version = "0.2.108"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64024a30ec1e37399cf85a7ffefebdb72205ca1c972291c51512360d90bd8566"
+class = "declarative"
+reason = """Library with 18 macro_rules macros (the exported wasm_bindgen_macro re-export users, closure and describe helpers, link_to!, ...). Their cfg predicates are the fixed target_arch = wasm32 with target_os unknown or none, feature std, panic = unwind and wasm_bindgen_unstable_test_coverage. None names clippy; no identifier is built from pieces; no macro body reads environment, argument, file, time or the compiler. The build script reads only CARGO_CFG_TARGET_ARCH, CARGO_CFG_TARGET_OS and CARGO_CFG_TARGET_FEATURE and emits rustc-cfg wbg_diagnostic and wbg_reference_types (plus their check-cfg and one warning), which depend on the target, not on a clippy run."""
+evidence = """env::: build.rs 28 29 31 CARGO_CFG_TARGET_ARCH, CARGO_CFG_TARGET_OS, CARGO_CFG_TARGET_FEATURE. clippy: 1 hit, a lint path. cfg in macro bodies: build.rs:8 cfg(feature = $name) of its own feature table, src/lib.rs 91 98, src/convert/closures.rs 72 77, src/describe.rs:36 as above. No format_ident, Ident::new, parse_str, from_str, std::fs, include_, current_exe, args(, time or wrapper hits in macro bodies."""
+
+[[crate]]
+package = "wasm-bindgen-test"
+version = "0.3.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "45649196a53b0b7a15101d845d44d2dda7374fc1b5b5e2bbf58b7577ff4b346d"
+class = "declarative"
+reason = """Library with 4 macro_rules macros (wasm_bindgen_test_configure! and the console and bench helpers). The only cfg in the bodies is cfg(target_arch = wasm32). None names clippy, builds an identifier, or reads environment, argument, file, time or the compiler. No build script."""
+evidence = """No hits for any pattern of the list in macro bodies; cfg in macro bodies: src/lib.rs:66 cfg(target_arch = wasm32)."""
+
+[[crate]]
+package = "anyhow"
+version = "1.0.104"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+class = "expansion-closure"
+reason = """Error library, a dependency of prost-derive and so loaded when its macros expand in the host process. It has no macro that reaches member output. The build script probes the compiler by running it (through RUSTC_WRAPPER and RUSTC_WORKSPACE_WRAPPER when set, the way cargo hands them to build scripts) and emits only rustc-cfg anyhow_no_core_error, error_generic_member_access and anyhow_no_clippy_format_args (a version probe of clippy's format_args lint support) plus their check-cfg, for the compilation of anyhow itself; those cfgs select anyhow's own error plumbing and no token that prost-derive emits."""
+evidence = """build.rs reads CARGO_ENCODED_RUSTFLAGS, RUSTC_BOOTSTRAP, RUSTC_STAGE, RUSTC_WORKSPACE_WRAPPER, RUSTC_WRAPPER, TARGET and runs the compiler (Command::new); emits rerun-if-changed=src/nightly.rs, rerun-if-env-changed=RUSTC_BOOTSTRAP, the three rustc-cfg above and check-cfg. clippy: 36 hits, lint paths and the cfg name anyhow_no_clippy_format_args (a name of anyhow's own code, not the atom). std::fs: build.rs:5, 103 and 156 (create_dir and remove_dir_all of its own subfolder of OUT_DIR for the probe). args(: build.rs:118 (the probe command line). option_env!: src/nightly.rs:39 (RUSTC_BOOTSTRAP, a const of its own check). from_str: 4 hits in the error type's own parsing, none reaches a token. No Ident::new, format_ident or parse_str hits."""
+
+[[crate]]
+package = "either"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+class = "expansion-closure"
+reason = """Two-variant enum library loaded by prost-derive's itertools dependency. No macro, no build script reaches member output."""
+evidence = """clippy: 1 hit, a lint path. from_str: 2 hits, both in documentation comments. No other pattern hits. No build script."""
+
+[[crate]]
+package = "heck"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+class = "expansion-closure"
+reason = """Case-conversion library loaded by libp2p-swarm-derive (to_upper_camel_case of field names for variant names). It is a pure string function over the input name. No macro, no build script."""
+evidence = """No hits for any pattern of the list. No build script."""
+
+[[crate]]
+package = "itertools"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
+class = "expansion-closure"
+reason = """Iterator adaptors loaded by prost-derive. No macro reaches member output and there is no build script."""
+evidence = """clippy: 2 hits, lint paths. std::fs: 2 hits in documentation examples. No other pattern hits. No build script."""
+
+[[crate]]
+package = "proc-macro2"
+version = "1.0.107"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+class = "expansion-closure"
+reason = """Token-stream library used by every procedural macro above. Its build script probes the compiler (runs it, reading RUSTC_WRAPPER and RUSTC_WORKSPACE_WRAPPER the way cargo passes them to build scripts) and emits only rustc-cfg flags for proc-macro2's own compilation (proc_macro_span, wrap_proc_macro, super_unstable, no_* probes); they change which span and diagnostic APIs it calls, never the tokens, and none names clippy. The library builds identifiers only from caller input one-to-one (Ident::new of a given string, from_str of given text)."""
+evidence = """build.rs reads CARGO_ENCODED_RUSTFLAGS, RUSTC_BOOTSTRAP, RUSTC_STAGE, RUSTC_WORKSPACE_WRAPPER, RUSTC_WRAPPER, TARGET and runs the compiler (Command::new); emits rerun-if-changed (build.rs, src/probe/), rerun-if-env-changed=RUSTC_BOOTSTRAP, rustc-cfg no_is_available, no_literal_byte_character, no_literal_c_string, no_source_text, proc_macro_span, proc_macro_span_file, proc_macro_span_location, procmacro2_semver_exempt, span_locations, super_unstable, wrap_proc_macro and their check-cfg. clippy: 31 hits, lint paths. from_str: 34 (FromStr for TokenStream, Literal and Ident, the generic API), Ident::new: 20 (the fallback and wrapper implementations), env::: 8 (build.rs and the span-location probe), std::fs: 4 (build probe), parse_str: 2, option_env!: 1, args(: 1. None is driven by anything but caller tokens or the build probe."""
+
+[[crate]]
+package = "syn"
+version = "3.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d78c8dee4c7bf0e14673097256fed6142ce9d3b85a408189d07482442145823b"
+class = "expansion-closure"
+reason = """Parsing library of the procedural macros above (async-trait, libp2p-swarm-derive, thiserror-impl, tokio-macros). It parses caller tokens into syntax trees and prints them back; Ident::new, parse_str and from_str are its parse and print API and map input to output one-to-one (a string parsed is a string printed). It reads no environment, file or time except one Instant in an optional benchmark path. No build script."""
+evidence = """Ident::new: src/attr.rs:720 (the literal unsafe), error.rs 378 389 (literals core and compile_error), ident.rs 19 33, ext.rs:110, lit.rs:576, lifetime.rs 61 62 and token.rs 539 1090 (identifier from a parsed token text). parse_TokenStream: ty.rs:568, expr.rs:2051, item.rs 1563 1570 parse a delimited group's content as a token stream (no joining). parse_str: lib.rs 1073 1074 1129, expr.rs:3167, parse.rs:1268 the public API and the float-literal split. from_str: lit.rs 250 1111-1121 and parse.rs:1269 literal and token-stream parsing. clippy: 67 hits, lint paths. args(: src/item.rs:1816 and 2034, the parse_fn_args function of fn items (a name, not a call of args). Instant: 1 hit in a test helper. std::fs: 4 in file-parsing helpers behind a feature. env::: 1. No format_ident hits."""
+
+[[crate]]
+package = "unicode-ident"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+class = "expansion-closure"
+reason = """Unicode identifier-class lookup tables used by proc-macro2 and syn. Pure functions, no macro, no build script."""
+evidence = """clippy: 3 hits, lint paths. No other pattern hits. No build script."""

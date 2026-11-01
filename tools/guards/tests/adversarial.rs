@@ -49,6 +49,7 @@ const FIXTURES: &[&str] = &[
     "rng-impl-escapes",
     "macro-rng-escapes",
     "generated-code-escapes",
+    "string-channel-type-position",
 ];
 
 fn adversarial_root() -> PathBuf {
@@ -833,4 +834,72 @@ fn binary_fails_on_every_reported_bypass() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+/// Runs `cargo` with `arguments` (then `--locked --offline`, then `after`) in the tooling workspace of
+/// the string-channel fixture, with a
+/// target directory of its own so no build output lands in the repository. `CLIPPY_CONF_DIR` is
+/// dropped for the reason `tests/clippy_bans.rs` gives.
+fn swarm_cargo(arguments: &[&str], after: &[&str], target: &Path) -> std::process::Output {
+    Command::new(env!("CARGO"))
+        .args(arguments)
+        .args(["--locked", "--offline"])
+        .args(after)
+        .current_dir(adversarial_root().join("string-channel-type-position/tools/swarm"))
+        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_TERM_COLOR", "never")
+        .env_remove("CLIPPY_CONF_DIR")
+        .env_remove("RUSTFLAGS")
+        .output()
+        .expect("cargo can be started")
+}
+
+#[test]
+fn a_string_a_macro_parses_into_a_type_is_refused_though_stable_clippy_passes() {
+    // The guard names the one string of the leaking crate and nothing in the control crate.
+    let report = run("string-channel-type-position");
+    let found: Vec<String> = report
+        .violations
+        .iter()
+        .filter(|violation| violation.rule == Rule::ClippyCfg)
+        .map(|violation| {
+            format!(
+                "{} {}",
+                violation.crate_name,
+                violation
+                    .detail
+                    .split(": a string literal")
+                    .next()
+                    .unwrap_or_default()
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        ["swarm-leaky tools/swarm/leaky/src/lib.rs:9"],
+        "{:?}",
+        report.violations
+    );
+    // The gap is real: stable clippy passes the file, and the product build of the same file fails.
+    let target =
+        std::env::temp_dir().join(format!("td-ps855-string-channel-{}", std::process::id()));
+    let lint_run = swarm_cargo(
+        &["clippy", "-p", "swarm-leaky"],
+        &["--", "-D", "warnings"],
+        &target,
+    );
+    let product = swarm_cargo(&["check", "-p", "swarm-leaky"], &[], &target);
+    let control = swarm_cargo(&["check", "-p", "swarm-clean"], &[], &target);
+    let _ = std::fs::remove_dir_all(&target);
+    let clippy_stderr = String::from_utf8_lossy(&lint_run.stderr);
+    let product_stderr = String::from_utf8_lossy(&product.stderr);
+    assert!(
+        lint_run.status.success(),
+        "stable clippy must pass the fixture:\n{clippy_stderr}"
+    );
+    assert!(
+        !product.status.success() && product_stderr.contains("evaluation panicked"),
+        "the product build must differ from the clippy build:\n{product_stderr}"
+    );
+    assert!(control.status.success(), "the control crate builds");
 }

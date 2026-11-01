@@ -507,6 +507,123 @@ keylint_config_control_verdict() {
   fi
 }
 
+# The product and wasm build rows of the macro-origin check (PS-855, holder H-MO, criterion C4).
+# Cargo unifies features per invocation, so a macro crate that the workspace runs never enable can still
+# expand in a product build (fixture f10-feature-off-in-product). Every build the product and wasm
+# recipes make is therefore also a driver run, and the rows of macro-origin-runs.tsv
+# (`kind<TAB>name<TAB>cargo arguments`) are compared with what the recipes say:
+#   artifact  the arguments of `product-artifact-check.sh build` in the justfile `product` recipe
+#   members   the justfile `product` recipe calls `product-member-check.sh` (one run per member, the
+#             plan of `pmc_plan`: `--lib` and `--bins`, no feature switch)
+#   wasm      one row per `run_target <test> <mode>` of tools/dev/wasm/wasm-test.sh, for the package
+#             of its `cargo test --target wasm32-unknown-unknown` line
+# A row that the recipes do not have, and a recipe row that the file does not have, both fail.
+
+# Prints the rows the product and wasm recipes imply, from the text of the justfile and of
+# tools/dev/wasm/wasm-test.sh (`kind<TAB>name<TAB>arguments`, sorted). Fails when the recipes have
+# no build row at all or no unique wasm package: an empty derivation must not match an empty list.
+keylint_macro_runs_expected() {
+  local justfile_code wasm_code arguments test package rows=""
+  justfile_code=$(keylint_code_of "$1")
+  wasm_code=$(keylint_code_of "$2")
+  while IFS= read -r arguments; do
+    [ -z "$arguments" ] || rows+=$(printf 'artifact\tproduct-binaries\t%s' "$arguments")$'\n'
+  done < <(printf '%s\n' "$justfile_code" | sed -n -E 's/^[[:space:]]+bash tools\/dev\/product-artifact-check\.sh build (.+)$/\1/p')
+  if printf '%s\n' "$justfile_code" | grep -qE '^[[:space:]]+bash tools/dev/product-member-check\.sh$'; then
+    rows+=$(printf 'members\teach-member-alone\t--lib --bins')$'\n'
+  fi
+  # shellcheck disable=SC2016 # `$test_file` is literal wasm-test.sh text
+  package=$(printf '%s\n' "$wasm_code" | sed -n -E 's/.*cargo test --locked --target wasm32-unknown-unknown -p ([a-z0-9-]+) --test "\$test_file".*/\1/p')
+  if [ "$(printf '%s\n' "$package" | grep -c .)" -ne 1 ]; then
+    echo "keylint: tools/dev/wasm/wasm-test.sh has no single 'cargo test --target wasm32-unknown-unknown -p <package> --test \"\$test_file\"' line" >&2
+    return 1
+  fi
+  while IFS= read -r test; do
+    [ -z "$test" ] || rows+=$(printf 'wasm\t%s\t-p %s --test %s' "${test//_/-}" "$package" "$test")$'\n'
+  done < <(printf '%s\n' "$wasm_code" | sed -n -E 's/^run_target ([a-z_]+) (node|browser)$/\1/p')
+  if ! printf '%s' "$rows" | grep -q '^artifact'; then
+    echo "keylint: the justfile has no 'product-artifact-check.sh build' line, so no product artifact row is derived" >&2
+    return 1
+  fi
+  if ! printf '%s' "$rows" | grep -q '^wasm'; then
+    echo "keylint: tools/dev/wasm/wasm-test.sh has no 'run_target <test> <mode>' line, so no wasm row is derived" >&2
+    return 1
+  fi
+  printf '%s' "$rows" | LC_ALL=C sort
+}
+
+# The verdict on a run list: `keylint_macro_runs_verdict <macro-origin-runs.tsv text> <justfile text>
+# <wasm-test.sh text>`. Prints every row the list lacks and every row the recipes do not have.
+keylint_macro_runs_verdict() {
+  local declared expected missing extra problems=0
+  declared=$(printf '%s\n' "$1" | grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' | LC_ALL=C sort || true)
+  expected=$(keylint_macro_runs_expected "$2" "$3") || return 1
+  missing=$(LC_ALL=C comm -13 <(printf '%s\n' "$declared") <(printf '%s\n' "$expected"))
+  extra=$(LC_ALL=C comm -23 <(printf '%s\n' "$declared") <(printf '%s\n' "$expected"))
+  if [ -n "$missing" ]; then
+    echo "keylint: macro-origin-runs.tsv lacks the build rows the recipes make (the driver would not judge them):" >&2
+    printf '%s\n' "$missing" | sed 's/^/  /' >&2
+    problems=1
+  fi
+  if [ -n "$extra" ]; then
+    echo "keylint: macro-origin-runs.tsv has rows no product or wasm recipe makes (drift):" >&2
+    printf '%s\n' "$extra" | sed 's/^/  /' >&2
+    problems=1
+  fi
+  [ "$problems" -eq 0 ]
+}
+
+# Every driver run of run.sh is a judging run (PS-855): a logical line (continuations joined) that sets
+# the driver as the workspace wrapper, or passes it to rustdoc as the test builder, also sets
+# KEYLINT_MACRO_ORIGIN to `judge` or `judge-only`, because the driver refuses to start without the
+# variable and a `collect` run never passes the helper. `judge-only` (the macro-origin rule alone, no key
+# rule and no suppression rule) is for the product and wasm build rows only, whose feature sets no
+# workspace run compiles: exactly one driver line has it, the one of `product_run`, which passes the
+# row's cargo arguments as "$@". Run.sh must have at least the workspace, wasm platform, product and
+# doctest runs, call the run-list comparison and the product rows, and call the helper that judges the
+# union of every run's reports.
+keylint_macro_origin_wired() {
+  local code logical line runs=0 only=0 problems=0
+  code=$(keylint_code_of "$1")
+  logical=$(printf '%s\n' "$code" | awk '{ if (sub(/\\$/, "")) { printf "%s", $0 } else { print } }')
+  while IFS= read -r line; do
+    # shellcheck disable=SC2016 # the patterns are literal run.sh text
+    case $line in
+      *'RUSTC_WORKSPACE_WRAPPER="$driver"'* | *'--test-builder $driver'*)
+        runs=$((runs + 1))
+        if [[ $line =~ KEYLINT_MACRO_ORIGIN=(judge|judge-only)([[:space:]]|$) ]]; then
+          if [ "${BASH_REMATCH[1]}" = judge-only ]; then
+            only=$((only + 1))
+            case $line in
+              *'cargo check --locked "$@"'*) ;;
+              *) echo "keylint: run.sh uses KEYLINT_MACRO_ORIGIN=judge-only outside the product rows: '${line:0:120}'" >&2; problems=1 ;;
+            esac
+          fi
+        else
+          echo "keylint: run.sh starts the driver without KEYLINT_MACRO_ORIGIN=judge: '${line:0:120}'" >&2
+          problems=1
+        fi
+        ;;
+    esac
+  done <<< "$logical"
+  if [ "$runs" -lt 4 ]; then
+    echo "keylint: run.sh has $runs driver runs; the workspace, wasm platform, product and doctest runs make at least 4" >&2
+    problems=1
+  fi
+  if [ "$only" -ne 1 ]; then
+    echo "keylint: run.sh has $only judge-only driver runs; the product rows are exactly one" >&2
+    problems=1
+  fi
+  # shellcheck disable=SC2016 # the needles are literal run.sh text
+  for needle in 'check_product_rows' '"$helper" macro-origin --root "$root"' 'keylint_macro_runs_verdict'; do
+    if ! printf '%s\n' "$code" | grep -qF -- "$needle"; then
+      echo "keylint: run.sh has no '$needle'" >&2
+      problems=1
+    fi
+  done
+  [ "$problems" -eq 0 ]
+}
+
 # The stages of run.sh, in the order they run.
 KEYLINT_ALL_STAGES="selftest toolchain cargo-config build workspace release-clippy audit doctests currency"
 

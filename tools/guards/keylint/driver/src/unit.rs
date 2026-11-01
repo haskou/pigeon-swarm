@@ -4,6 +4,7 @@
 use crate::config::Settings;
 use pigeon_keylint_support::doctest::DOCTEST_ENTRY;
 use pigeon_keylint_support::location;
+use pigeon_keylint_support::macro_origin::MacroSection;
 use pigeon_keylint_support::report::{AdapterSites, UnitReport};
 use pigeon_keylint_support::suppressions::SuppressionSection;
 use rustc_middle::ty::TyCtxt;
@@ -115,6 +116,7 @@ impl Unit {
         violations: u32,
         adapter: Option<AdapterSites>,
         suppressions: SuppressionSection,
+        macros: MacroSection,
     ) {
         let report = UnitReport {
             package: self.package.clone(),
@@ -125,6 +127,7 @@ impl Unit {
             violations,
             adapter,
             suppressions,
+            macros,
         };
         if let Err(error) = report.write(&settings.report_dir) {
             tcx.dcx()

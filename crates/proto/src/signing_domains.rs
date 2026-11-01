@@ -251,11 +251,11 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.handle-name-key.v1",
     "pigeon.governance-op.v1",
     "pigeon.mls-binding.v1",
-    // [A10] ADR 0013: PS-235 defined the first six and PS-238 the device auth
-    // key; PS-239, PS-240 and PS-211 follow.
+    // [A10] ADR 0013: PS-235 defined the first six, PS-238 the device auth
+    // key and PS-211 the T1 value (`pigeon-crypto` `random.rs`); PS-239 and
+    // PS-240 follow.
     "pigeon.random.mailbox-id.v1",
     "pigeon.random.node-hedge-key.v1",
-    "pigeon.random.os-keychain-value.v1",
     "pigeon.random.challenge-nonce.v1",
     // [A17] and [A18] ADR 0013 rows 23 and 24: PS-238 defined both hedged
     // nonces in `pigeon-crypto` ([A25]), so they left this list.

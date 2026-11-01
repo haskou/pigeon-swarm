@@ -70,6 +70,10 @@ pub(crate) const DATABASE_KEY_DOMAIN: &[u8] = b"pigeon.random.database-key.v1";
 pub(crate) const DATABASE_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.database-key-nonce.v1";
 /// ADR 0013 row 9: the device auth key of an unlocked profile.
 pub(crate) const DEVICE_AUTH_KEY_DOMAIN: &[u8] = b"pigeon.random.device-auth-key.v1";
+/// ADR 0013 row 20: the 32-byte value of the T1 kind `os-keychain` (ADR 0008
+/// section 2.8 row `0x10`), drawn when the T1 tier is set up, after the root
+/// key, so `HK` always exists (card PS-211).
+pub(crate) const OS_KEYCHAIN_VALUE_DOMAIN: &[u8] = b"pigeon.random.os-keychain-value.v1";
 /// ADR 0013 row 23: the AES-GCM nonce of the wrapped device auth key.
 pub(crate) const DEVICE_AUTH_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.device-auth-key-nonce.v1";
 /// ADR 0013 row 24: the AES-GCM nonce of the sealed private prekeys.
@@ -883,6 +887,10 @@ pub(crate) mod tests {
             &[&process_context],
         );
         assert_eq!(device_key, kat("device-auth-key"));
+        // ADR 0013 row 20 (PS-211): S = HK, no X, empty context.
+        let os_keychain_value: [u8; 32] =
+            derive_with(&r, OS_KEYCHAIN_VALUE_DOMAIN, &hedge_key, &[], &[]);
+        assert_eq!(os_keychain_value, kat("os-keychain-value"));
     }
 
     #[test]

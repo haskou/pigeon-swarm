@@ -757,6 +757,7 @@ fn local_protection::device_key_wrap::DeviceAuthKey::wrap(&self,root_key:&RootKe
 fn local_protection::device_key_wrap::WrappedDeviceAuthKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::factor_modes::change_password_with_factor(current:&WrappedRootKey,old_password:&Password,new_password:&Password,access:FactorAccess<'_>,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::factor_modes::create_with_factor(password:Option<&Password>,access:FactorAccess<'_>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
+fn local_protection::factor_modes::os_keychain::create_with_os_keychain(password:&Password,source:&dyn FactorSource,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey,KeyLocator),LocalProtectionError>
 fn local_protection::factor_modes::unlock_with_factor(wrapped:&WrappedRootKey,password:Option<&Password>,access:FactorAccess<'_>,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::MailboxKey::wrap(&self,root_key:&RootKey)->Result<WrappedMailboxKey,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::MailboxWriteKey::wrap(&self,root_key:&RootKey,mailbox_id:&MailboxId)->Result<WrappedMailboxWriteKey,LocalProtectionError>
@@ -966,6 +967,7 @@ mod local_protection
 mod local_protection::database_key
 mod local_protection::device_key_wrap
 mod local_protection::factor_modes
+mod local_protection::factor_modes::os_keychain
 mod local_protection::hedge_key
 mod local_protection::mailbox_key_wrap
 mod local_protection::prekey_wrap

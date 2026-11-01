@@ -271,6 +271,7 @@ pub trait FactorSource: Send + Sync {
     fn available(&self) -> Availability;
     fn presence(&self, locator: &KeyLocator) -> Presence;           // [PS-210] 2.9 rule 1, asked before raw_output
     fn create(&self, locator: &mut KeyLocator, value: Option<&T1Value>) -> Result<(), FactorSourceError>; // [PS-210] rule 5
+    fn remove(&self, locator: &KeyLocator) -> Result<(), FactorSourceError>; // [PS-211] undo of a failed creation (2.8 rule 2), 2.3 rule 7 (c)
     fn raw_output(&self, locator: &KeyLocator, input: HardwareInput<'_>, out: &mut RawOutput)
         -> Result<usize, FactorSourceError>;                       // [PS-210] the count written (rule 1)
 }
@@ -306,7 +307,7 @@ Rules:
 2. **The adapter never sees a label.** It receives `HardwareInput` bytes and returns raw bytes. Labels, DSTs,
    HKDF and `hash_to_curve` are in `crypto` only (ADR 0004 rule 2).
 3. **T1 values are made by `crypto`.** At creation `crypto` draws 32 bytes from the OS CSPRNG and passes them to
-   `create`; the adapter only stores and loads them. `create` for T0 kinds takes no value (the hardware makes its
+   `create`; the adapter only stores and loads them. **[PS-211]** The 32 bytes are the hedged draw of ADR 0013 row 20 (2.8 row `0x10`), not a bare OS draw. `create` for T0 kinds takes no value (the hardware makes its
    own key).
 4. **The kind comes from the header, not from the adapter.** At unlock `crypto` reads the kind from the wrap
    header (2.9) and asks for that kind's adapter; if the adapter for that kind is missing or reports another kind,
@@ -336,7 +337,7 @@ Rules:
 | `0x02` | `windows-tpm` | T0 | peer point, DST `pigeon.factor.windows-tpm.peer.v1`, 65 B | PCP ECDH x-coordinate, 32 B big-endian (reversed from CNG's little-endian, 2.4) | `pigeon.factor.windows-tpm.v1` (28 B) |
 | `0x03` | `windows-tpm-rsa` | T0 | `SHA-256("pigeon.factor.windows-tpm-rsa.input.v1")`, 32 B | RSA-2048 PKCS#1 v1.5 signature (SHA-256 `DigestInfo`), 256 B big-endian | `pigeon.factor.windows-tpm-rsa.v1` (32 B) |
 | `0x04` | `linux-tpm` | T0 | message `pigeon.factor.linux-tpm.input.v1` (32 ASCII bytes) | `TPM2_HMAC` (SHA-256) by the TPM-resident key, 32 B | `pigeon.factor.linux-tpm.v1` (26 B) |
-| `0x10` | `os-keychain` | T1 | at creation only: 32 B from the OS CSPRNG, given to the store | the stored 32 B | `pigeon.factor.os-keychain.v1` (28 B) |
+| `0x10` | `os-keychain` | T1 | at creation only: 32 B **[PS-211]** drawn through the hedged derivation of ADR 0013 §3.2 (row 20: `R` from the OS CSPRNG, `S` = the client hedge key `HK` of the root key, which the set-up makes first, domain `pigeon.random.os-keychain-value.v1`, empty context), refused when all zero (rule 2), given to the store | the stored 32 B | `pigeon.factor.os-keychain.v1` (28 B) |
 | `0x20` | `none` | T2 | — | — (no adapter is called) | no factor; unlock label `pigeon.unlock.pwonly.v1` (2.9) |
 | other | — | — | refused before any adapter call, HKDF or AEAD | — | — |
 
@@ -556,6 +557,20 @@ Negative / accepted:
   vectors, the double derivation at creation and the per-platform tests are the defence.
 - **[PS-093]** T1 is only as strong as the user's login collection: an unencrypted Secret Service collection
   makes it T2, and any process of the same user can read the item (2.3 rule 7 (b)).
+- **[PS-211] Residual: an orphan T1 item after a failed set-up.** *Causes:* (1) the set-up fails after
+  `FactorSource::create` stored the item and the rollback `remove` fails too (the set-up still returns its own
+  error); (2) a faulty adapter reports success from `create` but leaves the locator empty, so no item can be named,
+  read back or removed (`AdapterFault`, 2.8 rule 2). *Bound:* at most one orphan item of 32 bytes per failed set-up.
+  Its exposure is that of a live T1 item to the same user (2.3 rule 7 (b)); it protects no wrap (no wrap was written
+  for it), is never read (no locator names it) and is never reused (every `create` makes a new item under a unique
+  name). *Tests* (`crates/crypto/src/local_protection/factor_modes/os_keychain/tests.rs`):
+  `a_failed_removal_does_not_replace_the_set_ups_error` (exactly one item remains) and
+  `a_store_that_leaves_the_locator_empty_is_an_adapter_fault_and_is_not_asked_again`. *Requirements on the adapter
+  cards PS-839 and PS-840* (also in the `create` and `remove` docs of `crates/platform/src/keystore.rs`): a unique
+  item name per `create`; create-new only, never overwrite; a `create` error leaves nothing behind; `remove` refuses
+  an empty locator; a missing item is success for `remove`. *Requirement on the card that calls the set-up from the
+  profile flow:* the locator is persisted before the wrap or atomically with it, with a crash test per step as for
+  the 2.10 re-wrap; otherwise a crash between the two is key loss, not an orphan.
 
 ## 4. Alternatives rejected
 
@@ -666,3 +681,4 @@ the node image (one-time pull).
 | 2026-10-24 | PS-189 | New 2.12: the no-password presence rule as shipped by PS-307 (`check_mode`), a table of what same-user malware can do per tier, the statement that with a password the T0 factor has no presence requirement and presence protects only the no-password mode, and the threat-model sentence proposed for spec §9 |
 | 2026-10-30 | PS-327 (technical-director) | 2.3 rule 7 (b) note marked done (PS-189 put it into `docs/security/threat-model.md` section 2.3); the 2.12 threat-model text is now the last risk bullet of spec §9, which links the threat model. No rule changes |
 | 2026-10-31 | PS-210 | Implementation record of 2.7-2.11, no change to a kind, label, DST, construction or vector: the port lives in `crates/platform/src/keystore.rs` and gains `presence(&locator)` (2.9 rule 1, asked before `raw_output`) and the written count as the return of `raw_output` (2.7 rule 1); `create` takes the sealed `T1Value` (2.7 rule 5); the factor module `crates/crypto/src/factor.rs` with `p256` =0.14.0 (`arithmetic`, `group-digest`; resolved with `elliptic-curve` 0.14.3, `hash2curve` 0.14.0, `primeorder` 0.14.0, `primefield` 0.14.0); the tests named in 2.8 rules 2 and 3 and the peer-point rows of 2.11 bound in the crate; the factor modes of the root-key wrap take the adapter, never a presence value |
+| 2026-10-31 | PS-211 | 2.8 row `0x10`: the T1 value is the hedged derivation of ADR 0013 row 20 (`S` = `HK`, domain `pigeon.random.os-keychain-value.v1`, known answer `os-keychain-value` in `crates/crypto/tests/vectors/hedge_kat.txt`, OpenSSL oracle `hedge_kat_openssl.sh`), not a bare OS draw; the length, the label, the construction and the vectors of 2.11 are unchanged. The set-up `pigeon_crypto::local_protection::factor_modes::os_keychain::create_with_os_keychain` runs: password and adapter-kind checks, the root key (seed-hedged), the T1 value from its `HK`, the all-zero refusal, `FactorSource::create`, the read-back twice through the PS-210 gate (equal to the factor of the drawn value), then the wrap; on a failure after `create` (load, another value, two different read-backs, the wrap) it removes the item it stored through the new port method `FactorSource::remove(&locator)` (2.8 rule 2: no T1 item is left) and returns its own error, also when the removal fails (the orphan item is then the residual of §3, "Residual: an orphan T1 item after a failed set-up", producer decision 2026-11-01; the removal's outcome is matched exhaustively, never dropped); `remove` is asked only to undo a failed creation and for 2.3 rule 7 (c), never on an unlock failure (2.3 rule 1). A `create` that succeeds with an empty locator is an `AdapterFault` with no read-back and no removal (nothing names the item). The adapter contract for the binding cards PS-839 and PS-840 is in the `create` and `remove` docs of `crates/platform/src/keystore.rs`: a non-empty locator, a unique item per `create`, nothing left on a `create` error, `remove` refuses an empty locator and treats a missing item as success. `create_with_factor` refuses an `os-keychain` adapter, so no caller-made value reaches a wrap (2.7 rule 3); 2.7 rule 3 points at ADR 0013 row 20 |

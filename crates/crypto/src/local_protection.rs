@@ -1403,94 +1403,150 @@ mod tests {
         )
     }
 
-    /// Card PS-210: the password-and-factor mode through the public entry
-    /// points and the T1 adapter: create, unlock, change the password; the
-    /// old password, and another stored value, no longer open it.
-    #[test]
-    fn password_and_factor_wraps_are_made_opened_and_rewrapped_through_the_adapter() {
-        use crate::clock::tests::clock_at_millis;
-        use factor_modes::{
-            FactorAccess, change_password_with_factor, create_with_factor, unlock_with_factor,
-        };
+    /// Tier T1 (`os-keychain`) through the public entry points, with the
+    /// real Argon2id (cards PS-210 and PS-211). The store is the counting
+    /// `T1TestStore`: it stands in for the OS credential store, not for
+    /// cryptography.
+    mod os_keychain {
+        use factor_modes::os_keychain::create_with_os_keychain;
+        use factor_modes::{FactorAccess, change_password_with_factor, unlock_with_factor};
         use pigeon_platform::keystore::KeyLocator;
 
-        let _lock = exclusive_memory_lock();
-        let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
-            UpgradeGate::new(),
-        );
-        let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
-        let (source, locator) = (keychain(0x80), KeyLocator::new(b"pigeon/profile".to_vec()));
-        let access = FactorAccess::new(&source, &locator);
-        let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
-        let (root_key, wrapped) = create_with_factor(
-            Some(&password("with a factor")),
-            access,
-            &seed,
-            &clock_at_millis(1_792_800_000_123),
-            &environment,
-        )
-        .expect("create");
-        assert_eq!(wrapped.factor_kind_id(), 0x10);
-        assert_eq!(
-            source.call_order(),
-            "prr",
-            "presence, then the factor twice"
-        );
-        let typed = password_for_unlock("with a factor");
-        let (opened, _) = unlock_with_factor(
-            &wrapped,
-            Some(&typed),
-            access,
-            RamPolicy::Checked,
-            &environment,
-        )
-        .expect("unlock")
-        .into_parts();
-        assert!(opened.same_as(&root_key));
+        use super::*;
+        use crate::clock::tests::clock_at_millis;
+        use crate::factor::test_source::{StoreBehaviour, T1TestStore};
+        use crate::random::tests::{counting, derive_with, with_planted_r};
 
-        let changed = change_password_with_factor(
-            &wrapped,
-            &typed,
-            &password("a changed password"),
-            access,
-            &environment,
-        )
-        .expect("change");
-        let (reopened, _) = unlock_with_factor(
-            &changed,
-            Some(&password_for_unlock("a changed password")),
-            access,
-            RamPolicy::Checked,
-            &environment,
-        )
-        .expect("the new password opens")
-        .into_parts();
-        assert!(reopened.same_as(&root_key));
-        assert_eq!(
-            unlock_with_factor(
-                &changed,
-                Some(&typed),
-                access,
-                RamPolicy::Checked,
-                &environment
+        /// Sets T1 up through `store` with `typed` (a password built for a new wrap).
+        fn set_up_os_keychain(
+            store: &T1TestStore,
+            typed: &str,
+            environment: &UnlockEnvironment<'_>,
+        ) -> (RootKey, WrappedRootKey, KeyLocator) {
+            create_with_os_keychain(
+                &password(typed),
+                store,
+                &Seed::from_provisioning(KAT_SEED).expect("canonical"),
+                &clock_at_millis(1_792_800_000_123),
+                environment,
             )
-            .err(),
-            Some(LocalProtectionError::WrongPasswordOrFactor)
-        );
-        let other = keychain(0x81);
-        assert_eq!(
-            unlock_with_factor(
+            .expect("set-up")
+        }
+
+        /// Card PS-211 criterion 2 (ADR 0013 row 20): the set-up makes the root key
+        /// first and stores exactly `hedged(S = HK of that root key, X = empty,
+        /// "pigeon.random.os-keychain-value.v1", empty)`; with `R` planted, the stored
+        /// value is recomputed from the returned root key alone. The store is asked
+        /// to create once and read back twice (ADR 0008 section 2.8 rule 2), and the
+        /// wrap opens with the password and the stored value.
+        #[test]
+        fn t1_stores_the_hedged_value_of_the_new_root_key_and_the_wrap_opens_with_it() {
+            let _lock = exclusive_memory_lock();
+            let (probe, clock, gate) = (
+                ScriptedProbe::fixed(None),
+                SteppingClock::new(1),
+                UpgradeGate::new(),
+            );
+            let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
+            let store = T1TestStore::new(StoreBehaviour::Keep);
+            let r = counting::<32>(0xa0);
+            let (root_key, wrapped, locator) = with_planted_r(r, || {
+                set_up_os_keychain(&store, "a t1 set-up password", &environment)
+            });
+
+            let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
+            let expected: [u8; 32] = derive_with(
+                &r,
+                crate::random::OS_KEYCHAIN_VALUE_DOMAIN,
+                hedge_key.expose(),
+                &[],
+                &[],
+            );
+            assert_eq!(store.stored(), Some(expected));
+            assert_eq!(
+                (
+                    store.create_calls(),
+                    store.load_calls(),
+                    store.remove_calls()
+                ),
+                (1, 2, 0),
+                "stored once, read back twice, kept"
+            );
+            assert_eq!(wrapped.factor_kind_id(), 0x10);
+            assert_eq!(locator.bytes(), T1TestStore::ITEM_NAME);
+
+            let (opened, _) = unlock_with_factor(
                 &wrapped,
-                Some(&typed),
-                FactorAccess::new(&other, &locator),
+                Some(&password_for_unlock("a t1 set-up password")),
+                FactorAccess::new(&store, &locator),
                 RamPolicy::Checked,
                 &environment,
             )
-            .err(),
-            Some(LocalProtectionError::WrongPasswordOrFactor)
-        );
+            .expect("unlock")
+            .into_parts();
+            assert!(opened.same_as(&root_key));
+        }
+
+        /// Card PS-210, now over the T1 set-up: a T1 wrap is unlocked and its password
+        /// changed through the store; the old password, and another stored value, no
+        /// longer open it.
+        #[test]
+        fn a_t1_wrap_is_rewrapped_through_the_store_and_another_value_does_not_open_it() {
+            let _lock = exclusive_memory_lock();
+            let (probe, clock, gate) = (
+                ScriptedProbe::fixed(None),
+                SteppingClock::new(1),
+                UpgradeGate::new(),
+            );
+            let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
+            let store = T1TestStore::new(StoreBehaviour::Keep);
+            let (root_key, wrapped, locator) =
+                set_up_os_keychain(&store, "with a factor", &environment);
+            let access = FactorAccess::new(&store, &locator);
+            let typed = password_for_unlock("with a factor");
+
+            let changed = change_password_with_factor(
+                &wrapped,
+                &typed,
+                &password("a changed password"),
+                access,
+                &environment,
+            )
+            .expect("change");
+            let (reopened, _) = unlock_with_factor(
+                &changed,
+                Some(&password_for_unlock("a changed password")),
+                access,
+                RamPolicy::Checked,
+                &environment,
+            )
+            .expect("the new password opens")
+            .into_parts();
+            assert!(reopened.same_as(&root_key));
+            assert_eq!(
+                unlock_with_factor(
+                    &changed,
+                    Some(&typed),
+                    access,
+                    RamPolicy::Checked,
+                    &environment
+                )
+                .err(),
+                Some(LocalProtectionError::WrongPasswordOrFactor)
+            );
+            let other = keychain(0x81);
+            assert_eq!(
+                unlock_with_factor(
+                    &wrapped,
+                    Some(&typed),
+                    FactorAccess::new(&other, &locator),
+                    RamPolicy::Checked,
+                    &environment,
+                )
+                .err(),
+                Some(LocalProtectionError::WrongPasswordOrFactor)
+            );
+        }
     }
 
     /// A password-only wrap takes no factor: the factor entry points refuse it

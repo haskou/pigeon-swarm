@@ -23,6 +23,9 @@
 //!   gate of `crypto` can refuse first (ADR 0008 section 2.9 rule 1, card
 //!   PS-226).
 //! - Errors carry a class and a reason, never bytes (section 2.3 rule 1).
+//! - [`FactorSource::remove`] is asked only to undo a failed creation or to
+//!   complete an explicit re-wrap, never because an unlock failed (section
+//!   2.3 rule 1).
 
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
@@ -299,6 +302,14 @@ pub trait FactorSource: Send + Sync {
     /// stores `value` (T1: the [`T1Value`] made by `crypto`, section 2.7 rule
     /// 3), and writes the state that finds it into `locator`.
     ///
+    /// Adapter contract (card PS-211, binding cards PS-839 and PS-840):
+    /// - on success `locator` is set and not empty (`crypto` refuses an empty
+    ///   one as an adapter fault, and cannot remove an item it cannot name);
+    /// - every call makes a new key or item (create-new, never overwrite)
+    ///   under a name unique to it, so it never replaces the item of another
+    ///   profile or of an earlier set-up;
+    /// - on an error nothing is left behind: no key, no item.
+    ///
     /// # Errors
     ///
     /// [`FactorSourceError`] of the class the binding card pins.
@@ -307,6 +318,25 @@ pub trait FactorSource: Send + Sync {
         locator: &mut KeyLocator,
         value: Option<&T1Value>,
     ) -> Result<(), FactorSourceError>;
+
+    /// Deletes the key or the stored item that `locator` names (T0: the
+    /// hardware key; T1: the credential-store item).
+    ///
+    /// Never asked because an unlock failed (ADR 0008 section 2.3 rule 1).
+    /// `crypto` asks it to undo a creation that failed after [`Self::create`]
+    /// succeeded, so a failed set-up leaves no item behind (section 2.8 rule
+    /// 2, card PS-211). Completing an explicit re-wrap away from the kind
+    /// (section 2.3 rule 7 (c), section 2.10 "Changing the kind") is the
+    /// other use; that caller lands in the store and SDK re-wrap flow.
+    ///
+    /// Adapter contract (binding cards PS-839 and PS-840): an empty `locator`
+    /// is refused with an error and removes nothing (it names no item); a key
+    /// or item that no longer exists is success, not an error.
+    ///
+    /// # Errors
+    ///
+    /// [`FactorSourceError`] of the class the binding card pins.
+    fn remove(&self, locator: &KeyLocator) -> Result<(), FactorSourceError>;
 
     /// Asks the hardware for the raw output over `input` and writes it into
     /// `out`; returns the number of bytes written, which `crypto` requires to

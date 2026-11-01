@@ -157,9 +157,16 @@ fn no_factor_call_happens_when_the_gate_refuses_a_new_wrap() {
         );
         assert_eq!(result.err(), NOT_ALLOWED, "{kind:?} {presence:?} {rule:?}");
         assert_eq!(source.raw_calls(), 0, "{kind:?}: no factor call");
+        // PS-211: an `os-keychain` adapter is refused before it is asked
+        // anything (only the T1 set-up draws and stores a T1 value).
+        let asked = if kind == FactorKind::OsKeychain {
+            ""
+        } else {
+            "p"
+        };
         assert_eq!(
             source.call_order(),
-            "p",
+            asked,
             "{kind:?}: presence asked, then refused"
         );
     }

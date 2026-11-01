@@ -71,6 +71,7 @@ use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
+use pigeon_crypto::local_protection::factor_modes::os_keychain::create_with_os_keychain;
 use pigeon_crypto::local_protection::factor_modes::{
     FactorAccess, change_password_with_factor, create_with_factor, unlock_with_factor,
 };
@@ -954,4 +955,14 @@ fn every_factor_function_has_the_documented_signature() {
         FactorAccess<'a>,
         &UnlockEnvironment<'b>,
     ) -> Result<WrappedRootKey, LocalProtectionError> = change_password_with_factor;
+    // PS-211: the T1 set-up takes the store adapter and returns the locator
+    // of the item it stored; the T1 value never leaves `crypto` but to it.
+    let _: for<'a> fn(
+        &Password,
+        &dyn FactorSource,
+        &Seed,
+        &dyn Clock,
+        &UnlockEnvironment<'a>,
+    ) -> Result<(RootKey, WrappedRootKey, KeyLocator), LocalProtectionError> =
+        create_with_os_keychain;
 }

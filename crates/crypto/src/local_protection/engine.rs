@@ -126,6 +126,26 @@ pub(crate) fn create_with(
     )?;
     secrets.require_new_password()?;
     let root_key = RootKey::generate(hedge);
+    let wrapped = wrap_new(&root_key, secrets, kind, environment)?;
+    Ok((root_key, wrapped))
+}
+
+/// Wraps a root key made just before under `secrets` at the floor, `pinned`
+/// clear: the T1 set-up makes the root key first, then the T1 value from its
+/// `HK`, then the factor (ADR 0013 row 20, card PS-211). The pair is checked
+/// again here, before any derivation.
+pub(crate) fn wrap_new(
+    root_key: &RootKey,
+    secrets: &Secrets<'_>,
+    kind: FactorKindId,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<WrappedRootKey, LocalProtectionError> {
+    check_mode(
+        no_password_conditions(environment, secrets),
+        secrets.mode(),
+        kind,
+    )?;
+    secrets.require_new_password()?;
     let parameters = Parameters {
         mode: secrets.mode(),
         kind,
@@ -133,14 +153,14 @@ pub(crate) fn create_with(
         pinned: false,
     };
     let (wrapped, _) = write(
-        &root_key,
+        root_key,
         parameters,
         environment.password_rule,
         secrets,
         environment.memory.read(),
         None,
     )?;
-    Ok((root_key, wrapped))
+    Ok(wrapped)
 }
 
 /// Opens `wrapped`, then tries one raise (ADR 0002 section 2.5).

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A counting keystore adapter for the tests of the factor module and of the
-//! factor modes of `local_protection` (compiled only under `cfg(test)`).
+//! factor modes of `local_protection`, and a counting T1 store for the T1
+//! set-up (compiled only under `cfg(test)`).
 //!
 //! It stands in for the hardware, not for cryptography: the ECDH kinds do a
 //! real P-256 scalar multiplication with a software key (the ADR 0008 section
@@ -18,7 +19,7 @@ use p256::{NonZeroScalar, PublicKey};
 use pigeon_platform::capability::Presence;
 use pigeon_platform::keystore::{
     Availability, FactorKind, FactorSource, FactorSourceError, HardwareInput, KeyLocator,
-    RawOutput, T1Value,
+    KeyLossReason, RawOutput, T1Value, TemporaryReason,
 };
 use sha2::Sha256;
 
@@ -46,6 +47,8 @@ pub(crate) struct TestSource {
     behaviour: Behaviour,
     presence_calls: AtomicUsize,
     raw_calls: AtomicUsize,
+    create_calls: AtomicUsize,
+    remove_calls: AtomicUsize,
     /// The order of the calls: `'p'` for presence, `'r'` for raw output.
     calls: Mutex<String>,
     last_input: Mutex<Option<Vec<u8>>>,
@@ -59,6 +62,8 @@ impl TestSource {
             behaviour,
             presence_calls: AtomicUsize::new(0),
             raw_calls: AtomicUsize::new(0),
+            create_calls: AtomicUsize::new(0),
+            remove_calls: AtomicUsize::new(0),
             calls: Mutex::new(String::new()),
             last_input: Mutex::new(None),
         }
@@ -70,6 +75,14 @@ impl TestSource {
 
     pub(crate) fn presence_calls(&self) -> usize {
         self.presence_calls.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn create_calls(&self) -> usize {
+        self.create_calls.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn remove_calls(&self) -> usize {
+        self.remove_calls.load(Ordering::SeqCst)
     }
 
     /// The calls in order: `p` presence, `r` raw output.
@@ -137,6 +150,12 @@ impl FactorSource for TestSource {
         _locator: &mut KeyLocator,
         _value: Option<&T1Value>,
     ) -> Result<(), FactorSourceError> {
+        self.create_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn remove(&self, _locator: &KeyLocator) -> Result<(), FactorSourceError> {
+        self.remove_calls.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
@@ -172,5 +191,152 @@ impl FactorSource for TestSource {
         let written = bytes.len().min(buffer.len());
         buffer[..written].copy_from_slice(&bytes[..written]);
         Ok(count)
+    }
+}
+
+/// What the counting T1 store does.
+pub(crate) enum StoreBehaviour {
+    /// Stores the value and returns it on every load.
+    Keep,
+    /// `create` fails with this error and stores nothing.
+    FailCreate(FactorSourceError),
+    /// Stores the value; every load fails with this error.
+    FailLoad(FactorSourceError),
+    /// Stores the value but returns it with its last byte flipped on every
+    /// load (a store that loses or replaces the value, the same way twice).
+    ReturnAnother,
+    /// Stores the value, returns it on the first load and a flipped one on
+    /// the second (a store that does not answer the same twice).
+    ChangeOnSecondLoad,
+    /// Stores the value and reports success but leaves the locator unset (an
+    /// adapter that breaks the `create` contract).
+    LeaveLocatorUnset,
+}
+
+/// A counting `os-keychain` store for the T1 set-up tests (card PS-211): it
+/// stands in for the OS credential store, not for cryptography. It counts the
+/// `create`, load and `remove` calls and keeps the one item it stored, so a
+/// test can prove that no item is left after a failure point.
+pub(crate) struct T1TestStore {
+    behaviour: StoreBehaviour,
+    remove_fails: bool,
+    item: Mutex<Option<zeroize::Zeroizing<[u8; T1Value::LEN]>>>,
+    create_calls: AtomicUsize,
+    load_calls: AtomicUsize,
+    remove_calls: AtomicUsize,
+}
+
+impl T1TestStore {
+    /// The item name the store writes into the locator.
+    pub(crate) const ITEM_NAME: &'static [u8] = b"pigeon-test/profile";
+
+    pub(crate) fn new(behaviour: StoreBehaviour) -> Self {
+        Self {
+            behaviour,
+            remove_fails: false,
+            item: Mutex::new(None),
+            create_calls: AtomicUsize::new(0),
+            load_calls: AtomicUsize::new(0),
+            remove_calls: AtomicUsize::new(0),
+        }
+    }
+
+    /// The same store whose `remove` fails (a locked store) and keeps the item.
+    pub(crate) fn with_failing_remove(mut self) -> Self {
+        self.remove_fails = true;
+        self
+    }
+
+    pub(crate) fn create_calls(&self) -> usize {
+        self.create_calls.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn load_calls(&self) -> usize {
+        self.load_calls.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn remove_calls(&self) -> usize {
+        self.remove_calls.load(Ordering::SeqCst)
+    }
+
+    /// The stored value, if an item exists.
+    pub(crate) fn stored(&self) -> Option<[u8; T1Value::LEN]> {
+        self.item.lock().expect("item lock").as_deref().copied()
+    }
+}
+
+impl FactorSource for T1TestStore {
+    fn kind(&self) -> FactorKind {
+        FactorKind::OsKeychain
+    }
+
+    fn available(&self) -> Availability {
+        Availability::Present
+    }
+
+    fn presence(&self, _locator: &KeyLocator) -> Presence {
+        Presence::NotEnforced
+    }
+
+    fn create(
+        &self,
+        locator: &mut KeyLocator,
+        value: Option<&T1Value>,
+    ) -> Result<(), FactorSourceError> {
+        self.create_calls.fetch_add(1, Ordering::SeqCst);
+        if let StoreBehaviour::FailCreate(error) = self.behaviour {
+            return Err(error);
+        }
+        let value = value.expect("a T1 store is given the value");
+        *self.item.lock().expect("item lock") = Some(zeroize::Zeroizing::new(*value.bytes()));
+        if !matches!(self.behaviour, StoreBehaviour::LeaveLocatorUnset) {
+            locator.set(Self::ITEM_NAME.to_vec());
+        }
+        Ok(())
+    }
+
+    fn remove(&self, locator: &KeyLocator) -> Result<(), FactorSourceError> {
+        self.remove_calls.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(
+            locator.bytes(),
+            Self::ITEM_NAME,
+            "the locator names the item"
+        );
+        if self.remove_fails {
+            return Err(FactorSourceError::Temporary(TemporaryReason::StoreLocked));
+        }
+        *self.item.lock().expect("item lock") = None;
+        Ok(())
+    }
+
+    fn raw_output(
+        &self,
+        locator: &KeyLocator,
+        input: HardwareInput<'_>,
+        out: &mut RawOutput,
+    ) -> Result<usize, FactorSourceError> {
+        let load = self.load_calls.fetch_add(1, Ordering::SeqCst);
+        assert!(matches!(input, HardwareInput::Stored), "T1 has no input");
+        assert_eq!(
+            locator.bytes(),
+            Self::ITEM_NAME,
+            "the locator names the item"
+        );
+        if let StoreBehaviour::FailLoad(error) = self.behaviour {
+            return Err(error);
+        }
+        let mut bytes = self
+            .stored()
+            .ok_or(FactorSourceError::KeyLost(KeyLossReason::KeyMissing))?;
+        let flip = match self.behaviour {
+            StoreBehaviour::ReturnAnother => true,
+            StoreBehaviour::ChangeOnSecondLoad => load == 1,
+            _ => false,
+        };
+        if flip {
+            bytes[T1Value::LEN - 1] ^= 1;
+        }
+        out.buffer_mut().copy_from_slice(&bytes);
+        Ok(T1Value::LEN)
     }
 }

@@ -21,7 +21,11 @@
 //!
 //! The engine checks the pair again before it derives, and `write` checks it
 //! once more before it seals (defence in depth).
+//!
+//! Tier T1 (`os-keychain`), whose factor input `crypto` draws itself, is set
+//! up through [`os_keychain`] (card PS-211), over the same gate.
 
+pub mod os_keychain;
 #[cfg(test)]
 mod tests;
 
@@ -159,7 +163,9 @@ fn secrets<'a>(password: Option<&'a Password>, factor: &'a GatedFactor) -> Secre
 /// [`Password::for_set`]; [`LocalProtectionError::ModeNotAllowed`] for a
 /// refused (mode, kind) pair, for example no password on the web or mobile,
 /// with T1 or `linux-tpm`, or with a key whose adapter does not report
-/// "presence enforced"; [`LocalProtectionError::Factor`] for key loss, a
+/// "presence enforced", and for an adapter of kind `os-keychain`, whose value
+/// only [`os_keychain::create_with_os_keychain`] draws and stores (asked
+/// nothing); [`LocalProtectionError::Factor`] for key loss, a
 /// temporary failure of the adapter, an adapter of kind `none`, or an adapter
 /// fault (wrong length, all zero bytes, two different factors); and as
 /// [`super::create_password_only`]. Nothing is returned to store on any error.
@@ -173,8 +179,14 @@ pub fn create_with_factor(
     if password.is_some_and(|password| !password.is_for_set()) {
         return Err(LocalProtectionError::PasswordNotForSet);
     }
-    let kind = FactorKindId::from_byte(access.source.kind().id())
-        .ok_or(LocalProtectionError::ModeNotAllowed)?;
+    let source_kind = access.source.kind();
+    if source_kind == FactorKind::OsKeychain {
+        // T1 values are made by `crypto` (ADR 0008 section 2.7 rule 3): only
+        // `os_keychain::create_with_os_keychain` draws one and stores it.
+        return Err(LocalProtectionError::ModeNotAllowed);
+    }
+    let kind =
+        FactorKindId::from_byte(source_kind.id()).ok_or(LocalProtectionError::ModeNotAllowed)?;
     let mode = mode_of_inputs(password);
     let factor = gated_factor(
         access,

@@ -24,6 +24,8 @@
 # label || version 1 || registration id 4242 (u32 BE) || device id 2.
 # The PS-826 row: the nonce of the sealed seed (row 29) with the seed above as X and the AAD
 # label || version 1 || account id e0 e1 .. ff.
+# The PS-211 row: the T1 `os-keychain` value (ADR 0013 row 20, ADR 0008 section 2.8 row 0x10)
+# with S = HK, no X and an empty context: info = domain || 0x00.
 set -euo pipefail
 
 counting() { # <first byte> <count>: hex of first, first + 1, ...
@@ -87,6 +89,7 @@ rows() {
     echo "device-auth-key-nonce = $(hedged 12 "$R" "$HK$DEVICE_KEY" "$(hex_of pigeon.random.device-auth-key-nonce.v1)000024$DEVICE_KEY_AAD")"
     echo "private-prekeys-nonce = $(hedged 12 "$R" "$HK$PREKEYS_PLAINTEXT_LEN$PREKEYS_PLAINTEXT" "$(hex_of pigeon.random.private-prekeys-nonce.v1)000025$PREKEYS_AAD")"
     echo "seed-nonce = $(hedged 12 "$R" "$HK$(hex_of "$SEED")" "$(hex_of pigeon.random.seed-nonce.v1)000035$SEED_AAD")"
+    echo "os-keychain-value = $(hedged 32 "$R" "$HK" "$(hex_of pigeon.random.os-keychain-value.v1)00")"
 }
 
 if [ $# -eq 0 ]; then

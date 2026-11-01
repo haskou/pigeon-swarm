@@ -40,7 +40,7 @@ mod tests;
 
 use hkdf::Hkdf;
 use pigeon_platform::keystore::{
-    FactorKind, FactorSource, FactorSourceError, KeyLocator, KeyLossReason, RawOutput,
+    FactorKind, FactorSource, FactorSourceError, KeyLocator, KeyLossReason, RawOutput, T1Value,
     TemporaryReason,
 };
 use sha2::Sha256;
@@ -74,7 +74,7 @@ impl Factor {
 
     /// Constant-time equality (the creation check of ADR 0008 section 2.8
     /// rule 2).
-    fn same_as(&self, other: &Self) -> bool {
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
         self.expose().ct_eq(other.expose()).into()
     }
 
@@ -176,6 +176,24 @@ pub(crate) fn derive_factor_for_creation(
     } else {
         Err(ADAPTER_FAULT)
     }
+}
+
+/// The factor of a T1 value that `crypto` drew (ADR 0008 section 2.7 rule 3),
+/// computed before the store adapter is given the value: the checks of a raw
+/// output (exact length, all zero refused, section 2.8 rule 2: "the same check
+/// runs on the T1 value at creation") and the HKDF of the `os-keychain`
+/// label. The T1 set-up refuses an all-zero value with it before anything is
+/// stored, and then requires the stored value to read back as this factor.
+pub(crate) fn t1_factor(value: &T1Value) -> Result<Factor, FactorError> {
+    let construction = Construction::of(FactorKind::OsKeychain).ok_or(FactorError::Internal)?;
+    let mut raw = RawOutput::with_length(construction.raw_length).ok_or(FactorError::Internal)?;
+    let buffer = raw.buffer_mut();
+    if buffer.len() != T1Value::LEN {
+        return Err(FactorError::Internal);
+    }
+    buffer.copy_from_slice(value.bytes());
+    check_raw_output(&raw, T1Value::LEN, construction.raw_length)?;
+    expand(&raw, construction.label)
 }
 
 /// Refuses a source whose kind is not `expected` (ADR 0008 section 2.7 rule

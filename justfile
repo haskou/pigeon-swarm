@@ -36,14 +36,15 @@ ci-selftest:
     bash tools/dev/keylint-image-selftest.sh
     bash tools/dev/sccache-selftest.sh
     bash tools/dev/product-artifact-check-selftest.sh
+    bash tools/dev/product-member-check-selftest.sh
     bash tools/dev/nextest-groups-selftest.sh
     bash tools/dev/ci-crate-selftest.sh
     bash tools/guards/clippy-sets-selftest.sh
 
 # Card tier (PS-624): fmt, clippy, tests and doc of the named packages and all their
 # reverse dependents (`cargo metadata --all-features`, a superset of the nextest
-# `rdeps()` set), then the cheap
-# global stages (guards, reuse, flows); `product` and `wasm` only when a package
+# `rdeps()` set), a standalone `cargo check` of each of those crates (`members`, PS-782),
+# then the cheap global stages (guards, reuse, flows); `product` and `wasm` only when a package
 # they cover is in that set. Keeps going after a red stage. The full `just ci` is
 # unchanged and stays the release tier. Example: `./dev just ci-crate pigeon-sdk`.
 # With crypto or platform in the set run `DEV_WASM=1 ./dev just ci-crate ...` (wasm image).
@@ -99,11 +100,18 @@ test:
 # checker's own tests, the scan of the recipes (justfile, Dockerfiles) and the
 # comparison of its marker list with the test-support items of the source run first.
 # Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must fail.
+# Then every workspace member is checked ALONE, one `cargo check -p <member> --locked
+# --lib --bins` each, no dev targets and no feature switch: cargo unifies features per
+# invocation, so a name gated behind a feature that only another member (or a
+# dev-dependency) enables would otherwise compile in a product crate unseen
+# (PS-782, SL-PS743 finding 3). The check's own tests run first.
 product:
     bash tools/dev/product-artifact-check-selftest.sh
+    bash tools/dev/product-member-check-selftest.sh
     bash tools/dev/product-artifact-check.sh scan justfile Dockerfile e2e/cli/Dockerfile
     bash tools/dev/product-artifact-check.sh sync
     bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli
+    bash tools/dev/product-member-check.sh
 
 # Crypto tests on wasm32-unknown-unknown in Node 22 or later and in headless
 # Chromium (ADR 0005 section 2.2 gate G1, PS-068). Needs the wasm image: `./dev`

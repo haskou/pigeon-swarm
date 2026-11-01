@@ -30,7 +30,9 @@
 #   wiring  <root>                           the recipes of <root> really run the
 #           checks: `product` is a stage, its recipe body runs `build`, `scan`
 #           and `sync`, each alone on its line with plain arguments (no `||`,
-#           `;`, `&`, `$`), and the body has no other line; each product
+#           `;`, `&`, `$`), plus `product-member-check.sh` and its self-test, each
+#           alone on its line without arguments (PS-782), and the body has no
+#           other line; each product
 #           Dockerfile is a closed list: only the instructions of
 #           PAC_DOCKERFILE_INSTRUCTIONS, no exec-form RUN, no `cargo` word in a
 #           RUN or a non-comment line, and every RUN has a shape of
@@ -421,7 +423,7 @@ pac_check_wiring() {
         return 1
     fi
     local root=$1 status=0 dockerfile subcommand body line
-    local body_pattern='^[[:space:]]+bash[[:space:]]+tools/dev/product-artifact-check(-selftest)?\.sh([[:space:]][A-Za-z0-9_./ -]*)?$'
+    local body_pattern='^[[:space:]]+bash[[:space:]]+tools/dev/product-(artifact|member)-check(-selftest)?\.sh([[:space:]][A-Za-z0-9_./ -]*)?$'
     if ! grep -E '^ci_stages := ' "$root/justfile" | grep -qw 'product'; then
         pac_say "FAIL: 'product' is not in ci_stages of $root/justfile"
         status=1
@@ -432,6 +434,14 @@ pac_check_wiring() {
         # the checker could skip it or add flags that the scan cannot read.
         if ! grep -qE "^[[:space:]]+bash tools/dev/product-artifact-check\\.sh $subcommand( [A-Za-z0-9_./ -]*)?\$" <<<"$body"; then
             pac_say "FAIL: the body of the 'product' recipe does not run 'product-artifact-check.sh $subcommand' alone on a line (plain arguments, no '||', ';', '&', '\$')"
+            status=1
+        fi
+    done
+    # PS-782: the member-by-member check runs without arguments (every member), alone
+    # on its line, together with its own self-test.
+    for subcommand in product-member-check product-member-check-selftest; do
+        if ! grep -qE "^[[:space:]]+bash tools/dev/$subcommand\\.sh\$" <<<"$body"; then
+            pac_say "FAIL: the body of the 'product' recipe does not run '$subcommand.sh' alone on a line (no arguments, no '||', ';', '&', '\$')"
             status=1
         fi
     done

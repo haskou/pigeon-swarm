@@ -303,6 +303,32 @@ for subcommand in build scan sync; do
     expect_fail "recipe body without $subcommand" "'product-artifact-check.sh $subcommand'" pac_check_wiring "$tree"
 done
 
+# PS-782: the member-by-member check must stay in the recipe, alone on its line and
+# without arguments, and so must its self-test.
+# The self-test line also sits in `ci-selftest`, so its anchor starts at the recipe name.
+member_anchor_head=$'product:\n    bash tools/dev/product-artifact-check-selftest.sh\n'
+for member_script in product-member-check product-member-check-selftest; do
+    if [[ $member_script == product-member-check ]]; then
+        anchor="    bash tools/dev/$member_script.sh"
+        prefix=""
+    else
+        anchor="${member_anchor_head}    bash tools/dev/$member_script.sh"
+        prefix=$member_anchor_head
+    fi
+    tree=$(copy_wiring_tree "wiring-member-$member_script")
+    plant "$tree" justfile "$anchor" "${prefix}    bash tools/dev/nothing-$member_script.sh"
+    expect_fail "recipe body without $member_script" "'$member_script.sh' alone" pac_check_wiring "$tree"
+    tree=$(copy_wiring_tree "wiring-member-tail-$member_script")
+    plant "$tree" justfile "$anchor" "${anchor} || true"
+    expect_fail "$member_script followed by '|| true'" "'$member_script.sh' alone" pac_check_wiring "$tree"
+    tree=$(copy_wiring_tree "wiring-member-comment-$member_script")
+    plant "$tree" justfile "$anchor" "${prefix}    # bash tools/dev/$member_script.sh"
+    expect_fail "$member_script only in a comment" "'$member_script.sh' alone" pac_check_wiring "$tree"
+done
+tree=$(copy_wiring_tree wiring-member-args)
+plant "$tree" justfile "    bash tools/dev/product-member-check.sh" "    bash tools/dev/product-member-check.sh pigeon-node"
+expect_fail "member check limited to one member by an argument" "'product-member-check.sh' alone" pac_check_wiring "$tree"
+
 # The checker only in a comment of the recipe body, or in another recipe, does not count.
 tree=$(copy_wiring_tree wiring-recipe-comment)
 plant "$tree" justfile '    bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli' '    # bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli'

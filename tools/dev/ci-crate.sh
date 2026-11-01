@@ -400,6 +400,15 @@ cc_stage_product() {
     cc_exec "${CI_CRATE_JUST:-just}" product
 }
 
+# PS-782: every crate of the closure checked ALONE, one `cargo check -p <crate>
+# --locked --lib --bins` each (tools/dev/product-member-check.sh), so a name gated
+# behind a feature that only another crate enables cannot compile in a crate that
+# never enables it. For every closure, not only the product ones: the closure is
+# the changed crates and their dependents, and any of them can hold such a call.
+cc_stage_members() {
+    cc_exec bash tools/dev/product-member-check.sh "${CC_CLOSURE[@]}"
+}
+
 cc_stage_wasm() {
     # Skipping silently would report a green card that never ran the wasm
     # tests; the fix is to re-run from the wasm image (docs/dev.md).
@@ -411,9 +420,11 @@ cc_stage_wasm() {
 }
 
 # Fixed cheap stages plus the two conditional ones, in dependency order: a
-# compile error should be reported before the slow product/wasm builds.
+# compile error should be reported before the slow product/wasm builds. `members`
+# follows clippy: it is a plain `cargo check` per crate and a name that only
+# compiles through unified features is a compile error there.
 cc_select_stages() {
-    CC_STAGES=(fmt clippy test doc guards reuse flows)
+    CC_STAGES=(fmt clippy members test doc guards reuse flows)
     if cc_has_any pigeon-crypto pigeon-platform pigeon-node pigeon-cli; then
         CC_STAGES+=(product)
     fi

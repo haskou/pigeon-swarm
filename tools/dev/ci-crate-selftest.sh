@@ -830,7 +830,7 @@ plan_run() {
 plan_run pigeon-cli
 [[ $plan_code -eq 0 ]] || fail "plan pigeon-cli: exit $plan_code: $plan_out"
 grep -qx 'crates: pigeon-cli' <<<"$plan_out" || fail "plan pigeon-cli: crates line"
-grep -qx 'stages: fmt clippy test doc guards reuse flows product' <<<"$plan_out" \
+grep -qx 'stages: fmt clippy members test doc guards reuse flows product' <<<"$plan_out" \
     || fail "plan pigeon-cli: stages line"
 grep -qx -- '+ echo product' <<<"$plan_out" || fail "plan pigeon-cli: no product line"
 grep -qF -- 'env RUSTDOCFLAGS=-Dwarnings cargo doc' <<<"$plan_out" \
@@ -842,7 +842,7 @@ fi
 
 plan_run pigeon-platform
 [[ $plan_code -eq 0 ]] || fail "plan pigeon-platform: exit $plan_code: $plan_out"
-grep -qx 'stages: fmt clippy test doc guards reuse flows product wasm' <<<"$plan_out" \
+grep -qx 'stages: fmt clippy members test doc guards reuse flows product wasm' <<<"$plan_out" \
     || fail "plan pigeon-platform: stages line"
 grep -qF -- 'cargo clippy -p pigeon-platform --target wasm32-unknown-unknown' <<<"$plan_out" \
     || fail "plan pigeon-platform: wasm clippy line"
@@ -852,7 +852,7 @@ grep -qx -- '+ echo product' <<<"$plan_out" || fail "plan pigeon-platform: no pr
 # proto is not a product crate itself, but node and cli depend on it.
 plan_run pigeon-proto
 [[ $plan_code -eq 0 ]] || fail "plan pigeon-proto: exit $plan_code: $plan_out"
-grep -qx 'stages: fmt clippy test doc guards reuse flows product' <<<"$plan_out" \
+grep -qx 'stages: fmt clippy members test doc guards reuse flows product' <<<"$plan_out" \
     || fail "plan pigeon-proto: product must run, wasm must not"
 if grep -q 'wasm' <<<"$plan_out"; then
     fail "plan pigeon-proto: wasm stage must be absent"
@@ -861,17 +861,20 @@ fi
 # net is reached by node and cli through sdk, so product runs too.
 plan_run pigeon-net
 [[ $plan_code -eq 0 ]] || fail "plan pigeon-net: exit $plan_code: $plan_out"
-grep -qx 'stages: fmt clippy test doc guards reuse flows product' <<<"$plan_out" \
+grep -qx 'stages: fmt clippy members test doc guards reuse flows product' <<<"$plan_out" \
     || fail "plan pigeon-net: product must run, wasm must not"
 
 # A leaf with no dependents and no dependencies needs neither conditional stage.
 plan_run pigeon-image
 [[ $plan_code -eq 0 ]] || fail "plan pigeon-image: exit $plan_code: $plan_out"
-grep -qx 'stages: fmt clippy test doc guards reuse flows' <<<"$plan_out" \
+grep -qx 'stages: fmt clippy members test doc guards reuse flows' <<<"$plan_out" \
     || fail "plan pigeon-image: stages line"
-if grep -Eq 'product|wasm' <<<"$plan_out"; then
+if grep -Eq '^\+ echo (product|wasm)$' <<<"$plan_out"; then
     fail "plan pigeon-image: product and wasm must be absent"
 fi
+# PS-782: the member check is not gated: even a leaf without dependents is checked alone.
+grep -qx -- '+ bash tools/dev/product-member-check.sh pigeon-image' <<<"$plan_out" \
+    || fail "plan pigeon-image: no member check line: $plan_out"
 
 # One rdeps() term per GIVEN package, not per closure member: sdk is in the
 # closure of both but must not get a term of its own.
@@ -1186,10 +1189,11 @@ echo "== golden plan: every command line verbatim =="
 export CI_CRATE_JUST=echo
 golden_platform=$(cat <<'EOF'
 crates: pigeon-cli pigeon-client pigeon-core pigeon-crypto pigeon-node pigeon-platform pigeon-sdk pigeon-sdk-node
-stages: fmt clippy test doc guards reuse flows product wasm
+stages: fmt clippy members test doc guards reuse flows product wasm
 + cargo fmt -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node --check
 + cargo clippy --locked --all-targets -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node -- -D warnings
 + cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
++ bash tools/dev/product-member-check.sh pigeon-cli pigeon-client pigeon-core pigeon-crypto pigeon-node pigeon-platform pigeon-sdk pigeon-sdk-node
 + python3 -I tools/dev/nextest-groups-check.py
 + cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-platform) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node
@@ -1212,9 +1216,10 @@ fi
 # lines, no wasm clippy run and no wasm stage.
 golden_cli=$(cat <<'EOF'
 crates: pigeon-cli
-stages: fmt clippy test doc guards reuse flows product
+stages: fmt clippy members test doc guards reuse flows product
 + cargo fmt -p pigeon-cli --check
 + cargo clippy --locked --all-targets -p pigeon-cli -- -D warnings
++ bash tools/dev/product-member-check.sh pigeon-cli
 + python3 -I tools/dev/nextest-groups-check.py
 + cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-cli) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli
@@ -1347,7 +1352,7 @@ $(diff <(printf '%s\n' "$log_want") "$work/main-exec.log")"
 fi
 
 # One row per command of the plan: make just that command red and the stage that
-# owns it must be the ONLY red stage. Counting the PASS lines (nine stages minus
+# owns it must be the ONLY red stage. Counting the PASS lines (ten stages minus
 # the red one) and requiring the last command to be `just wasm` is what proves
 # keep-going really went on after the red stage instead of stopping there.
 while IFS='|' read -r prefix stage; do
@@ -1360,14 +1365,15 @@ while IFS='|' read -r prefix stage; do
         || fail "e2e $stage: want exactly 1 FAIL line: $summary"
     grep -q "^FAIL  $stage " <<<"$main_out" \
         || fail "e2e $stage: the red stage is not $stage: $summary"
-    [[ $(grep -c '^PASS ' <<<"$main_out") -eq 8 ]] \
-        || fail "e2e $stage: want 8 PASS lines: $summary"
+    [[ $(grep -c '^PASS ' <<<"$main_out") -eq 9 ]] \
+        || fail "e2e $stage: want 9 PASS lines: $summary"
     [[ $(tail -n 1 "$work/main-exec.log") == "just wasm" ]] \
         || fail "e2e $stage: the wasm stage did not run after the red stage"
 done <<'ROWS'
 cargo fmt|fmt
 cargo clippy --locked|clippy
 cargo clippy -p pigeon-platform|clippy
+bash tools/dev/product-member-check.sh|members
 python3|test
 cargo nextest|test
 env RUSTDOCFLAGS|doc
